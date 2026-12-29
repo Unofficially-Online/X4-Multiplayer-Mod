@@ -10,9 +10,9 @@
 //! by import: the switches, every counter (the JOIN status row reads them by name), the table's test
 //! header, the lock and the add (tests replace both; the natives behind them call X4), join_poke,
 //! join_object.
+use crate::win_ffi::c_long;
 use x4::Address;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::image;
 
 use super::c_api::{self, Tables};

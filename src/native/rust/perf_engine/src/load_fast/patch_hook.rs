@@ -1159,11 +1159,7 @@ extern "C" fn get_file_attributes_ex_w_hook(
         info_level,
         |bytes| out_addr.write_bytes(bytes),
         || {
-            if call_orig() != 0 {
-                out_addr.read::<u32>()
-            } else {
-                None
-            }
+            if call_orig() != 0 { out_addr.read::<u32>() } else { None }
         },
         os::set_last_error,
     )

@@ -3,7 +3,7 @@
 /* The gate's Lua methods (gate.*), in the order of the Rust probe's NAMES. core/gate.c's luaopen includes
  * this file first without METHOD (the count), then with METHOD(name) defined (the list). */
 #ifndef METHOD
-#define GATE_METHOD_COUNT 1169
+#define GATE_METHOD_COUNT 1186
 #else
     METHOD(sha256);
     METHOD(x4_build);
@@ -121,6 +121,8 @@
     METHOD(speech_local_rows);
     METHOD(speech_clock);
     METHOD(speech_clock_status);
+    METHOD(speak_order);
+    METHOD(speak_order_status);
     METHOD(world_hash_shields);
     METHOD(world_hash_shields_status);
     METHOD(nav_cadence);
@@ -203,13 +205,17 @@
     METHOD(mpp_cmd_note);
     METHOD(mpp_status);
     METHOD(mpp_sched);
+    METHOD(mpp_ties);
     METHOD(mpp_owner);
     METHOD(mpp_generate);
     METHOD(mpp_story);
     METHOD(mpp_first);
+    METHOD(mpp_mod_script);
+    METHOD(mpp_mod_word);
     METHOD(md_presentation);
     METHOD(md_presentation_help);
     METHOD(md_presentation_status);
+    METHOD(md_raise_marks);
     METHOD(md_media);
     METHOD(speech_line_picture);
     METHOD(area_jobs);
@@ -243,7 +249,10 @@
     METHOD(conversation_owner_status);
     METHOD(conversation_owner_state);
     METHOD(conversation_owner_restore);
+    METHOD(conversation_gone_frame);
+    METHOD(conversation_gone_status);
     METHOD(mpp_ai_frames);
+    METHOD(mpp_company_ai);
     METHOD(mpp_notices);
     METHOD(shared_groups);
     METHOD(mpp_waypoint);
@@ -388,6 +397,8 @@
     METHOD(zone_pending_status);
     METHOD(shield_settle);
     METHOD(shield_settle_status);
+    METHOD(write_back_order);
+    METHOD(write_back_order_status);
     METHOD(anim_listeners);
     METHOD(anim_listeners_status);
     METHOD(anim_listeners_row);
@@ -414,6 +425,7 @@
     METHOD(player_colours);
     METHOD(player_colours_set);
     METHOD(player_colours_status);
+    METHOD(ui_function_env);
     METHOD(render_stats);
     METHOD(sound_census);
     METHOD(hud_boxes);
@@ -867,6 +879,7 @@
     METHOD(ui_replay_resolve);
     METHOD(ui_replay_lua);
     METHOD(ui_replay_bypass);
+    METHOD(ui_replay_mute);
     METHOD(ui_replay_result);
     METHOD(ui_replay_frame);
     METHOD(ui_replay_status);
@@ -1069,6 +1082,7 @@
     METHOD(research_status);
     METHOD(research_receipt);
     METHOD(research_list);
+    METHOD(library_quiet);
     METHOD(join_t1_row);
     METHOD(join_arm);
     METHOD(join_result);
@@ -1142,6 +1156,7 @@
     METHOD(join_mpp_admit);
     METHOD(join_pk_attn);
     METHOD(join_mute_load_npcs);
+    METHOD(join_mute_mod_load);
     METHOD(join_hold_fire);
     METHOD(join_hold_bullets);
     METHOD(join_keep_stamps);
@@ -1156,6 +1171,8 @@
     METHOD(join_avdc);
     METHOD(join_viewm);
     METHOD(join_plans);
+    METHOD(join_spoken);
+    METHOD(join_speakers);
     METHOD(join_sjob);
     METHOD(join_avdc_at);
     METHOD(join_porders);

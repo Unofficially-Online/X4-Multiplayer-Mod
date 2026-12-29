@@ -1,5 +1,6 @@
-//! With the known GetOffset change an empty controller chain still applies the camera's local pose.
-//! Hold that pose at identity in the scope. A concurrent camera update keeps its own row.
+//! With the known GetOffset change an empty controller chain still applies the camera's local pose, and X4's own
+//! GetOffset does with a chain of this slot's own shakes. Hold that pose at identity in the scope. A concurrent camera
+//! update keeps its own row.
 use x4::data::camera;
 use x4::{Address, Ordering, patch};
 
@@ -25,13 +26,15 @@ fn swap(at: Address, index: usize, from: &[u8; 64], to: &[u8; 64]) -> bool {
     patch::cas_block(at.offset(start), old, new) == Some(old)
 }
 
-/// Install the hold only on the patched path and undo a partial installation in reverse order.
-pub fn enter(camera: Address) {
+/// Install the hold only on the patched path, or with a chain of our own on the camera, and undo a partial
+/// installation in reverse order.
+pub fn enter(camera: Address, has_own_chain: bool) {
     STATE.hold_open.set(false);
-    if c_api::patched_offset() == 0 {
+    if c_api::patched_offset() != 0 {
+        STATE.foreign.set(true);
+    } else if !has_own_chain {
         return;
     }
-    STATE.foreign.set(true);
     let at = camera.offset(camera::OFFSET);
     let mut saved = [0; 64];
     if !at.value().is_multiple_of(16) || !at.read_into(&mut saved) {

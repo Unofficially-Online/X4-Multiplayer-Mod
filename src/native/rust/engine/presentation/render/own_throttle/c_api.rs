@@ -1,10 +1,10 @@
 //! What the C unit sees of own throttle while C code still reads it (tools/dev/rust_shell.py), and the module's C
 //! neighbours: own_predict's bank reads, records, held fold and slot ring; pilot_stock's capture; the session's
 //! stats; the hook kept in C (c_kept.h) with its own state (c_shared.h); the pin table in types.h.
-use x4::c::*;
 use crate::win_ffi::c_long;
-use x4::data::{input, input_mapping, options, player, player_controller, player_input};
 use x4::CText;
+use x4::c::*;
+use x4::data::{input, input_mapping, options, player, player_controller, player_input};
 
 use super::state::STATE;
 use super::types::{

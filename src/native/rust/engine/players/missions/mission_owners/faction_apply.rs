@@ -58,7 +58,12 @@ pub fn faction_leave(k: u32) {
         if let Some(after) = crate::presentation::ui::menus::ui_trade::safe_balance(faction)
             && after != before
         {
-            crate::presentation::ui::menus::md_presentation::note_money_transfer(k, before, after, gate::tick());
+            crate::presentation::ui::menus::md_presentation::note_money_transfer(
+                k,
+                before,
+                after,
+                gate::tick(),
+            );
         }
     }
     if Opaque::of_value(cell.get()) != STATE.faction_put.get() {
@@ -88,9 +93,13 @@ pub fn resolve_faction_literal(
 
 /// Live entry point called by the expression literal and constant attribute hooks (`mpp_faction_literal`).
 pub fn faction_literal(value: usize) -> usize {
+    let open = STATE.faction_open.get();
+    if open < 2 || value == 0 {
+        return value;
+    }
     resolve_faction_literal(
         value,
-        STATE.faction_open.get(),
+        open,
         STATE.faction_saved.get().value(),
         STATE.faction_put.get().value(),
         x4::gate::on_frame_thread(),

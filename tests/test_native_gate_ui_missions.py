@@ -646,6 +646,9 @@ class ConversationTests(unittest.TestCase):
             lua.execute(f"owner_calls={{}};OWNER_TAKE=0;DUE={{[60]='1:73:{event}'}};S.apply(60)")
             self.assertEqual((uirep.values(g.owner_calls), uirep.values(g.RAISED)), (['take:1'], [4]))
             self.assertTrue(any('slot=1 op=73 result=refused what=busy' in l for l in uirep.values(g.logs)), uirep.values(g.logs)[-3:])
+            # refused because somebody talks: the question stays on that player's monitor, and their key answers it again
+            lua.execute(f"X4LAN_CHAT={{answered=7}};DUE={{[70]='2:73:{event}'}};S.apply(70)")
+            self.assertEqual(lua.eval('X4LAN_CHAT.answered'), None if client == 2 else 7)
             self.assertIsNone(g.FAILED)
 
     def test_an_answer_takes_the_callers_offer_as_the_boards_accept_does(self):
@@ -797,6 +800,17 @@ class ConversationTests(unittest.TestCase):
     def start_hex(self, lua, call):
         lua.execute(f"LOCAL=1;pushed={{}};env.StartConversationFromMenu({call});LOCAL=0")
         return uirep.values(lua.globals().pushed)[0][2][2:]
+
+    def test_the_scripts_hear_whose_conversation_it_is_in_that_players_scope(self):
+        for client in (1, 2):
+            lua, g = self.owner_session(client)
+            lua.execute("TOLD={S.talk_of(2),S.talk_of(1),S.talk_of(0)}")
+            self.assertEqual(uirep.values(g.TOLD), ['signalled'] * 3)
+            self.assertEqual([c.split('/id:')[0] for c in uirep.values(g.stock_calls)],
+                             ['scope:2', 'generate:2', 'SignalObject:777/x4lan_talk_of/2', 'generate:0', 'unscope:2',
+                              'SignalObject:777/x4lan_talk_of/1', 'SignalObject:777/x4lan_talk_of/0'])
+            self.assertEqual(uirep.values(g.pushed), [])   # nothing goes to the relay: every client says it itself
+            self.assertIsNone(g.FAILED)
 
     def test_a_busy_manager_and_an_unknown_conversation_refuse_the_same_everywhere(self):
         lua, g = self.owner_session(1)
@@ -968,7 +982,7 @@ class ProbeTests(unittest.TestCase):
         for c in clients:
             self.assertEqual(c.errors(), [], c.values('logs')[-3:])
             calls = c.values('ui_calls')
-            self.assertEqual(calls[calls.index(f'arm:{MASK}')+1:calls.index(f'arm:{MASK}')+3], ['guard:16383', 'missions'])
+            self.assertEqual(calls[calls.index(f'arm:{MASK}')+1:calls.index(f'arm:{MASK}')+3], ['guard:65535', 'missions'])
             logs = c.values('logs')
             self.assertTrue(any(f'UI_MISSIONS_ARMED slot={c.slot} families={MASK}' in line for line in logs))
             self.assertTrue(any('UI_MISSIONS_STATE' in line and 'active=0' in line for line in logs))
@@ -1269,15 +1283,21 @@ class MissionsPerPlayerProbeTests(ProbeTests):
 
     def test_hud_looks_again_when_a_course_goes_on(self):
         # The mission under a player's course ended and the course goes on: that client's HUD heard X4's change ('no
-        # mission'), so it is told once more, outside every scope. With a refused mission in the same frame: once.
+        # mission'), so it is told once more, outside every scope. With a refused mission in the same frame: once. The two
+        # numbers come out of the row's text, or with X4MP_V3_PROBE part 4 as numbers: the same looks at the same steps.
         told = PROBE_MPP + r'''
           REFUSED,KEPT=0,0
           gate.mpp_status=function() return 'armed=1 active_refused='..REFUSED..'/0 coursemsg=4/1/'..KEPT..' x=1' end
           gate.hud_mission=function() mpp_calls[#mpp_calls+1]='hud@'..state.issued;return 1 end
           gate.hud_event_status=function() return 'why=x' end
         '''
-        for slot in (1, 2):
-            c = self.client(slot, prelude=told, native_gate_missions_per_player=True, native_gate_script_rng='key')
+        numbers = r'''
+          asked,row={},gate.mpp_status
+          gate.mpp_status=function(what) if what=='counts' then asked[#asked+1]=state.issued;return REFUSED,KEPT end;return row() end
+          gate.path_parallel_status=function(what) return what=='v3_probe' and 1 or 'pp=1' end
+        '''
+        for slot, prelude in ((1, told), (2, told), (1, told + numbers), (2, told + numbers)):
+            c = self.client(slot, prelude=prelude, native_gate_missions_per_player=True, native_gate_script_rng='key')
             for tick in range(1, 60):
                 if tick == 45:
                     c.lua.execute('KEPT=1')
@@ -1288,6 +1308,8 @@ class MissionsPerPlayerProbeTests(ProbeTests):
             calls = [call for call in c.values('mpp_calls') if call.startswith('hud')]
             self.assertEqual(calls, ['hud@38', 'hud@45', 'hud@50'])
             self.assertTrue(any('HUD_MISSION tick=45 why=course told=1 why=x' in line for line in c.values('logs')))
+            if prelude != told:
+                self.assertEqual(c.values('asked')[-3:], [57, 58, 59])
 
     def test_a_client_lists_its_own_missions(self):
         # Missions 11 (slot 1's), 12 (slot 2's), 13 (nobody's: e.g. a client's own guidance) in X4's list; the menus' two

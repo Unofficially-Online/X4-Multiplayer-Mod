@@ -138,6 +138,12 @@ static void test_code_protect(void) {
     assert(VirtualProtect(page + 0x800, 16, o1, &x));
     pmath_thaw();
     assert(!cprot_owner && !cprot_depth && tcp_protection(page) == PAGE_EXECUTE_READ);
+    /* The lock if it is free, by its owner again as often as it likes. */
+    assert(cprot_try_enter() && cprot_owner == GetCurrentThreadId() && cprot_depth == 1);
+    assert(cprot_try_enter() && cprot_depth == 2);
+    cprot_leave();
+    cprot_leave();
+    assert(!cprot_owner && !cprot_depth);
     /* The race: a thread runs the page's code while two threads restore a site each on it. */
     tcp_page = page;
     tcp_stop = tcp_faults = tcp_run_faults = tcp_errors = tcp_wrong = 0;

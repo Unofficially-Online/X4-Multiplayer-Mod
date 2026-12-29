@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import console, dlcs, extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, shop, steam, timelines
+from . import console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modoptions, mods, netkit, netlan, netplay, netprep, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, timelines, waitroom
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -438,6 +438,9 @@ class Form:
     overlay: Path | None = None
     snapshot: Path | None = None
     clients: int = 0
+    # X4 stands on the page with it and no game is under way: its save is not in X4's folder (LobbyGame.save_there), where
+    # X4's own menu would list it, and as the newest its Continue would find it instead of the player's own
+    waits: bool = dataclasses.field(default=False, compare=False)
 
     def same(self, other):
         if other is None:
@@ -450,6 +453,14 @@ class Form:
 
 def resolved(path):
     return str(Path(path).resolve()).lower() if path else ''
+
+
+def other_mods(lobby_game):
+    """Why the running X4 must start again for the game's mods, or None: it reads its extensions, and what their menus keep
+    on the PC, only at its start."""
+    if mods.key() != lobby_game.mods_key:
+        return 'the game\'s mods are not the ones this X4 started with'
+    return modoptions.start_again_why(profile.profile_dir(lobby_game.profile_id))
 
 
 # What an overlay installed in lobby form has that X4 reads when the session starts, not when X4 starts: the page runs
@@ -618,8 +629,8 @@ def install_page_only(extensions, show=False, single=False, pipe=None):
     extension.figure_macros(target, Path(extensions).parent)
     shutil.copyfile(lobby.LOBBY_LUA, target / lobby.LOBBY_UI)
     (target / 'content.xml').write_text(extension.content_text(), encoding='utf-8')
-    (target / 'ui.xml').write_text(extension.ui_xml([*extension.BASE_UI, lobby.LOBBY_UI]))
-    (target / 'ui' / 'config.lua').write_text(lobby.lobby_config([], show, netplay=True, single=single, pipe=pipe))
+    (target / 'ui.xml').write_text(extension.ui_xml([*extension.BASE_UI, lobby.LOBBY_UI]), encoding='utf-8')
+    (target / 'ui' / 'config.lua').write_text(lobby.lobby_config([], show, netplay=True, single=single, pipe=pipe), encoding='utf-8')
     (target / 'lobby').mkdir()
     return target, []
 
@@ -665,6 +676,7 @@ class LobbyGame:
         self.capture_import_file = None   # customgamestart/<name>.xml written for same-X4 import_start capture
         self.log_from = None       # (generation, byte offset): this X4's log is read from there (a kept X4)
         self.requests_from = None  # (generation, byte offset): the page's requests count from there (a kept X4: its menu)
+        self.own_game = False      # the player opened a game of his own in this X4 (over_again): it may be writing a save
 
     def view_dlcs(self):
         """{DLC id: version} actually linked into this X4's view/extensions, or None when no view exists."""
@@ -733,8 +745,10 @@ class LobbyGame:
         return profile.profile_dir(self.profile_id) / self.log_name
 
     def runs(self, form):
+        """This X4 runs that session. The same paths alone do not say so: an X4 started anew waits with the game played last,
+        and that game's mods come only with the join."""
         with self.lock:
-            return self.proc is not None and self.proc.poll() is None and form.same(self.form)
+            return self.proc is not None and self.proc.poll() is None and form.same(self.form) and other_mods(self) is None
 
     def exited(self):
         with self.lock:
@@ -800,8 +814,8 @@ class LobbyGame:
                     expected = set(game.installed_dlcs(install)) - set(want_leave)
                     if set(loaded) != expected:
                         why = 'the session\'s save was made with other DLCs than this X4 runs'
-            if why is None and mods.key() != self.mods_key:   # the extensions X4 runs are fixed at its start too
-                why = 'the game\'s mods are not the ones this X4 started with'
+            if why is None:
+                why = other_mods(self)
         except Exception as error:   # noqa: BLE001 - any failure: X4 starts again with the session, said
             why = f'the session could not be read ({type(error).__name__}: {error})'
         return why
@@ -810,7 +824,7 @@ class LobbyGame:
         """Why X4 must close and start again for this form, or None (it runs it already, it takes it in place, or no X4
         runs here: then X4 only starts)."""
         with self.lock:
-            if self.proc is None or self.proc.poll() is not None or form.overlay is None or form.same(self.form):
+            if self.proc is None or self.proc.poll() is not None or form.overlay is None or self.runs(form):
                 return None
             if self.target is None:
                 return 'this X4 cannot take a session in place'
@@ -900,8 +914,8 @@ class LobbyGame:
                 why = self.refusal(Path(overlay), int(seed))
             except Exception as error:   # noqa: BLE001 - any failure: the capture X4 of before makes it
                 return f'the capture could not be read ({type(error).__name__}: {error})'
-            if why is None and mods.key() != self.mods_key:
-                why = 'the game\'s mods are not the ones this X4 started with'
+            if why is None:
+                why = other_mods(self)
             if why is None:
                 why = self.other_dlcs()   # a new game has every DLC of this PC but the ones the host turned off
             return why
@@ -1049,6 +1063,8 @@ class LobbyGame:
                 config += inplace_lines(int(getattr(self, 'inplace_left', 0) or 0))
                 config += foreign_lines(self, again=getattr(self, 'join_again', False))
                 self.join_again = False
+                if mods.borrowed():
+                    modoptions.plays_borrowed(profile.profile_dir(self.profile_id))
                 lobby.write_atomic(self.target / 'ui' / 'config.lua', config)
             except Exception as error:   # noqa: BLE001 - any failure: the hot join's own X4, said
                 self.log(f'lobby: the drop-in join starts X4 again: {type(error).__name__}: {error}')
@@ -1142,14 +1158,28 @@ class LobbyGame:
         if placed:
             self.log(f'lobby: {len(placed)} empty patch file(s) for the sessions to come: {", ".join(placed)}')
         profile.prepare(self.profile_id, [*game.dlc_ids(self.view), extension.EXTENSION_ID], self.o.width,
-                        self.o.height, form.snapshot, own=lobby.own_settings(self.o),
+                        self.o.height, None if form.waits else form.snapshot, own=lobby.own_settings(self.o),
                         game=self.view, disabled=self.leave)   # the player's own settings (ownsettings.py)
         if profile.last_note:
             self.log(f'lobby: {profile.last_note}')
+        self.bring_back()
         # the extensions this X4 loads (its view's: the DLCs, ours, the game's mods; nothing else of the X4 folder): a
         # report's summary compares this row between the players (reportsummary GAME_EXTENSIONS_ROW), not the X4 folder's
         self.log_extensions()
         return self.spawn(form)
+
+    def bring_back(self):
+        """The player's own saves of earlier versions' days, once (profile.bring_back)."""
+        runs = Path(self.run_dir).parent
+        if lobby.own_settings(self.o) is None:
+            return
+        try:
+            got = profile.bring_back(self.profile_id, runs, self.lane)
+        except OSError as error:   # tried again at the next start
+            self.log(f"lobby: the player's own saves of earlier runs: {type(error).__name__}")
+            return
+        if got is not None and any(got):
+            self.log(f'lobby: own saves back={got[0]} from earlier runs, left={got[1]} in {runs}')
 
     def spawn(self, form):
         """X4 started in the view and with the profile that launch() has made ready: its process."""
@@ -1158,6 +1188,9 @@ class LobbyGame:
         # a moment ago, or one whose launcher keeps it), and X4 would then say "Game is already running" and quit (3 Dec:
         # a page preview beside other sessions' clients)
         session.release_beside({self.proc.pid} if getattr(self, 'proc', None) is not None else set(), self.log)
+        steam_now = steamwhy.facts()   # an X4 that does not reach Steam: the log then says how both run
+        if steam_now is not None:
+            self.log(f'lobby: before X4 starts: {steamwhy.row(steam_now)}')
         proc = subprocess.Popen(session.client_command(self.view, self.profile_id, self.lane, form.seed()),
                                 cwd=self.view, env=steam.client_environment(),
                                 startupinfo=session.no_activate_startup() if preview else None)
@@ -1180,10 +1213,18 @@ class LobbyGame:
         """Until X4 stands in its start menu. False: this launcher itself closed that X4 before (a host whose new game began
         the moment X4 had started: 'X4 exited before its start menu' ended the launcher and the game, 26 Dec)."""
         proc = self.proc
+        watch = menuwait.MenuWait(self.log, progress.menu_late, progress.load_asked)
         while True:
             try:
-                session.wait_for_log(self.log_path, 'Entering startmenu', proc, getattr(self, 'start_wait', START_MENU_WAIT_S))
+                session.wait_for_log(self.log_path, 'Entering startmenu', proc, getattr(self, 'start_wait', START_MENU_WAIT_S),
+                                     watch=watch)
                 break
+            except menuwait.StartAgain as why:
+                watch.begin()
+                proc, first = self.start_anew(proc, why), proc
+                if proc is None:
+                    self.log(f'lobby: X4 pid {first.pid} was closed here before its start menu')
+                    return False
             except SystemExit:
                 second = self.start_again(proc) if getattr(self, 'closed_here', None) is not proc else None
                 if second is None and getattr(self, 'closed_here', None) is not proc:
@@ -1192,6 +1233,7 @@ class LobbyGame:
                     self.log(f'lobby: X4 pid {proc.pid} was closed here before its start menu')
                     return False
                 proc = second
+        watch.over()
         self.log(f'lobby: released {instance.freed(proc.pid)} instance mutex handle(s)')
         return True
 
@@ -1220,8 +1262,58 @@ class LobbyGame:
             progress.event('x4_started', pid=self.proc.pid)
             return self.proc
 
+    def start_anew(self, proc, why):
+        """An X4 that does not come to its start menu is ended and started once more, with the same view and profile
+        (menuwait.StartAgain): the new process, or None when somebody here closed X4 meanwhile. Its log is kept."""
+        with self.lock:
+            if self.proc is not proc:
+                return None
+            self.log(f'lobby: X4 pid {proc.pid} is ended before its start menu and started again: {why}')
+            if proc.poll() is None:
+                session.kill(proc.pid)
+                try:
+                    proc.wait(30)
+                except subprocess.TimeoutExpired:   # no second X4 beside it, on the same profile
+                    raise SystemExit(menuwait.STAYS) from None
+        time.sleep(NEVER_BEGAN_PAUSE_S + why.pause_s)
+        with self.lock:
+            if self.proc is not proc:
+                return None
+            if self.log_path.is_file():
+                out = self.run_dir / f'client{self.lane}-before{proc.pid}'
+                menuwait.keep_log(self.log_path, out)
+            self.proc = self.spawn(self.form)
+            self.note_process()
+            self.log(f'lobby: X4 pid {self.proc.pid}, started again')
+            progress.event('x4_started', pid=self.proc.pid)
+            return self.proc
+
     def stage(self, snapshot):
         profile.stage(self.profile_id, snapshot, game=self.view)
+
+    def save_there(self, form):
+        """A game begins with the session X4 waits with: its save goes into X4's folder now. False when it cannot."""
+        with self.lock:
+            if self.form is None or not self.form.waits:
+                return True
+            try:
+                if form.snapshot:
+                    self.stage(form.snapshot)
+            except OSError as error:
+                self.log(f'lobby: X4 starts again for the session: its save was not put into X4\'s folder: {error}')
+                return False
+            self.form = form
+            return True
+
+    def no_game(self):
+        """X4 stays open on the page and no game is under way: the session's save leaves X4's own list."""
+        with self.lock:
+            if self.form is not None:
+                self.form = dataclasses.replace(self.form, waits=True)
+            try:
+                profile.unstage(self.profile_id)
+            except OSError as error:   # X4 holds it: it goes at X4's end
+                self.log(f'lobby: the ended session\'s save stays in X4\'s folder until X4 ends: {error}')
 
     def stop_process(self, why=''):
         """End X4 (if it runs) and keep its log: a restart wipes the profile. An X4 that still runs is one the player
@@ -1234,6 +1326,9 @@ class LobbyGame:
         self.end_process()
 
     def end_process(self):
+        if self.own_game:
+            self.own_game = False
+            loadguard.let_save_finish(profile.profile_dir(self.profile_id) / 'save', self.log)
         if self.proc.poll() is None:
             session.kill(self.proc.pid)
             try:
@@ -1402,6 +1497,13 @@ def start_machine_facts(local, kit, install, log):
         log(f'report: the PC facts for reports not started ({type(error).__name__})')
 
 
+def own_lobby(o):
+    """This is the player's own lobby and not a test lane (--lane K). run_once notes it before a lane is chosen: after that
+    the options name a lane in both."""
+    noted = getattr(o, 'own_lobby', None)
+    return not getattr(o, 'lane', 0) if noted is None else bool(noted)
+
+
 def player_name(o, profile_id):
     """(name, source) of this lobby's player (playername.resolve): the Steam name only in the player's own lobby, not on
     a test lane (--lane K), so that the lanes of one PC keep their own names."""
@@ -1410,7 +1512,7 @@ def player_name(o, profile_id):
         kept = savedgames.profile_chat_name(profile.profile_dir(profile_id))
     except (OSError, ValueError, SystemExit):
         kept = ''
-    return playername.resolve(getattr(o, 'chat_name', None) or '', kept, own_lobby=getattr(o, 'own_lobby', not getattr(o, 'lane', 0)))
+    return playername.resolve(getattr(o, 'chat_name', None) or '', kept, own_lobby=own_lobby(o))
 
 
 def chat_key_lines(o, profile_id, log):
@@ -1461,7 +1563,7 @@ class LobbyBackend(netplay.Backend):
 
     def steam_username(self):
         from . import playername
-        return playername.steam_username(own_lobby=getattr(self.o, 'own_lobby', not getattr(self.o, 'lane', 0)))
+        return playername.steam_username(own_lobby=own_lobby(self.o))
 
     def chat_keys_view(self):
         """The page's "Chat key" row (chatkeys.page_view): the keys that open this player's chat at the next start."""
@@ -1512,6 +1614,18 @@ class LobbyBackend(netplay.Backend):
             kw['open_slots'] = ahead_open
         if pack_dir is not None:
             kw['pack_dir'] = pack_dir
+        door = (getattr(self, 'flow', None) and getattr(self.flow, 'session_info', None) or {}).get('wait_room')   # letin.Door
+        friends = door.coming() if door is not None else []
+        if isinstance(info, dict):
+            friends = [*rejoin.played_since({'save_players': saved_players, 'save_id': saved.get('id')}, info, friends), *friends]
+        if friends:   # the next round is made with them (rejoin.next_round's shape): here too, or it would be made twice
+            from . import nethost
+            new = rejoin.new_friends({'friends': friends, 'never': getattr(door, 'never', ()), 'save_players': saved_players})
+            if new and max(new) > saved_players:   # (such a round has no open place)
+                ahead_players = max(new)
+                kw.pop('open_slots', None)
+            starts = {k: one['start'] for k, one in new.items() if k > saved_players and one.get('start') and not one.get('card')}
+            kw.update(nethost.friend_starts({'friends': rejoin.friend_rows(new)}, saved_players), **({'new_start': starts} if starts else {}))
         return netkit.prepare_ahead(self.kit, saved['save'], ahead_players, self.log, **kw)
 
     def installed_dlcs(self):
@@ -1542,10 +1656,10 @@ class LobbyBackend(netplay.Backend):
         is taken in place (LobbyGame.take: the same start-time files), else the Multiplayer page alone."""
         own = self.kit_session()
         if own is not None:
-            return Form(own.overlay, own.snapshot, own.players)
+            return Form(own.overlay, own.snapshot, own.players, waits=True)
         kept = self.kept_session()
         if kept is not None:
-            return Form(kept.overlay, kept.snapshot, kept.players)
+            return Form(kept.overlay, kept.snapshot, kept.players, waits=True)
         return Form()
 
     def kept_session(self):
@@ -1739,9 +1853,11 @@ class LobbyBackend(netplay.Backend):
                 except netkit.KitError as error:
                     if cancelled is not None and cancelled.is_set():
                         raise
-                    if not netkit.retry_alone(error):   # refused before its capture X4 started: X4 closed changes nothing
-                        self.log(f'lobby: the session could not be made beside this X4 ({error}): its capture X4 never '
-                                 'started, so X4 stays open (with X4 closed it would fail the same way)')
+                    if not netkit.retry_alone(error):   # refused before its capture X4 started, or behind its save
+                        self.log(f'lobby: the session could not be made beside this X4 ({error}): '
+                                 + ('its save was made, our own files for the game were not'
+                                    if getattr(error, 'own_files', False) else 'its capture X4 never started')
+                                 + ', so X4 stays open (with X4 closed it would fail the same way)')
                         raise
                     self.log(f'lobby: the session could not be made beside this X4 ({error}): once more with X4 closed')
                     why = 'preparing it beside X4 did not work'
@@ -1798,13 +1914,16 @@ class LobbyBackend(netplay.Backend):
         started = time.time()
         try:
             staged = self.save_folder() / profile.SNAPSHOT_SLOT   # hn3 live: a session save staged in the page profile
+            profile.free_slot(staged)        # the player's own over it stays
             staged.unlink(missing_ok=True)   # stops the capture's Lua ('snapshot slot occupied'); a take stages it again
+            profile.note_saves(staged.parent.parent, staged, ours=True)
             import_start = request.get('import_start')
             if import_start:
                 game_.capture_install(overlay, gamestart, seed, request.get('tail', ''), tuple(import_start))
             else:
                 game_.capture_install(overlay, gamestart, seed, request.get('tail', ''))
         except Exception as error:   # noqa: BLE001 - nothing started yet: the page back, the capture X4 of before
+            profile.note_saves(self.save_folder().parent, self.save_folder() / profile.SNAPSHOT_SLOT)
             self.log(f'host: this X4 makes the capture: no ({type(error).__name__}: {error})')
             game_.capture_back()
             game_.capture_clear()
@@ -1858,6 +1977,7 @@ class LobbyBackend(netplay.Backend):
                 game_.capture_clear()
             elif not left or not game_.open() or self.capture_menu_wait(mark, menu_s):
                 game_.capture_clear()
+                profile.note_saves(self.save_folder().parent, self.save_folder() / profile.SNAPSHOT_SLOT)   # X4 writes no more for us
             else:   # never left the new game: the one way back left is X4 started again (said, counted)
                 self.log('host: X4 restart: this X4 did not come back to its start menu after the capture')
                 game_.capture_clear()
@@ -1923,7 +2043,7 @@ class LobbyBackend(netplay.Backend):
         later, for its story overlay)."""
         form = Form(files.overlay, files.snapshot, files.players)
         t0 = time.monotonic()
-        if self.game.runs(form):
+        if self.game.runs(form) and self.game.save_there(form):
             self.note_played(files)
             perflog.record('load', 'x4_launch_or_reload', (time.monotonic() - t0) * 1000.0,
                            inplace=True, already_running=True)
@@ -2030,7 +2150,7 @@ class Pump:
                     self.left = True   # the player's own leave: a kept X4's round that ends so is not a stuck one
                 self.log(f'lobby: the page asks {text[:80]}')
                 progress.request(text)
-                self.flow.request(text)
+                self.flow.request(text, **({'word': reader.word} if reader.word else {}))
             stamp, phase, lines, fields = self.flow.state.view()
             if stamp != observed:   # the progress window follows the page's phases (progress.py)
                 observed = stamp
@@ -2168,8 +2288,7 @@ def run_once(o, log=print, kept=None):
         raise SystemExit(message)
     game.verify_exe(install)
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
-    if not hasattr(o, 'own_lobby'):
-        o.own_lobby = not o.lane   # the player's own lobby (no --lane): it takes the Steam name (player_name)
+    o.own_lobby = own_lobby(o)   # it takes the Steam name (player_name), in every later round too (next_round_options)
     if kept is not None:   # this lane's own X4, kept open by the last round (its record names it)
         pass
     elif not o.lane:
@@ -2194,7 +2313,7 @@ def run_once(o, log=print, kept=None):
     record = lobby.launcher_record(run_dir)   # the pid with its stamp: a reused pid is not this launcher (12 Dec)
 
     def save_record():
-        state_file.write_text(json.dumps(record, indent=2) + '\n')
+        state_file.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
     if kept is not None:
         lobby_game = kept
         lobby_game.o, lobby_game.run_dir, lobby_game.record, lobby_game.save_record, lobby_game.log = (
@@ -2243,7 +2362,7 @@ def run_once(o, log=print, kept=None):
     try:
         from . import playername
         pname, psource = player_name(o, lobby_game.profile_id)
-        sname = pname if psource == 'steam' else playername.steam_username(getattr(o, 'own_lobby', not getattr(o, 'lane', 0)))
+        sname = pname if psource == 'steam' else playername.steam_username(own_lobby(o))
         log(playername.identity_line(name=pname, steam_name=sname))
     except Exception:   # noqa: BLE001
         pass
@@ -2263,7 +2382,12 @@ def run_once(o, log=print, kept=None):
             relay, relay_log = start_relay(o, start, run_dir, record, save_record, log)
             result = play_session(o, flow, lobby_game, start, relay, run_dir, log)
             if note_ids_refused(lobby_game, result, log) or load_again(result):
-                result = start_over(o, flow, lobby_game, start, relay, run_dir, result, log)
+                result = over_again(o, flow, lobby_game, start, relay, run_dir, result, log)
+    except SystemExit as error:   # the log's last row and the summary say why, not 'failed' alone (28 Dec)
+        if isinstance(result, dict):
+            result.setdefault('ended', str(error))
+        log(f'lobby: it ends here: {error}')
+        raise
     finally:
         flow.end_session(result)
         pump.stop()
@@ -2311,18 +2435,19 @@ def may_start_over(lobby_game, info):
 
 
 def load_again(result):
-    """'never' / 'asked' when this round ended because its X4 did not load (loadguard.Guard, session.monitor_play)."""
+    """'never' / 'asked' when this round ended because its X4 did not load, 'own_game' because its player had opened another
+    game in it (loadguard, session.monitor_play)."""
     return result.get('load_again') if isinstance(result, dict) else None
 
 
 def load_guard(o, flow, lobby_game, arm_at, log):
-    """The watch over this PC's load of a resync's round (loadguard.py), or None: another game's, and the round's second
-    X4 (started again once already: never twice)."""
+    """The watches over this PC's load (loadguard.py): every round's for a game the player opened himself, and a resync's round
+    for a load that does not come, but not in the round's second X4 (started again for that once already: never twice)."""
     info = flow.session_info.get('rejoin')
     if not getattr(o, 'rejoin', None) or not isinstance(info, dict) or info.get('role') not in ('host', 'join') \
             or getattr(lobby_game, 'over_round', None) == rejoin.ROUNDS[0]:
-        return None
-    return loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=progress.load_asked)
+        return loadguard.OwnGame()
+    return loadguard.OwnGame(loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=progress.load_asked))
 
 
 def start_over(o, flow, lobby_game, start, relay, run_dir, result, log):
@@ -2332,12 +2457,19 @@ def start_over(o, flow, lobby_game, start, relay, run_dir, result, log):
     page runs the session's config once, at its first 'session', and it is not written yet. The running game cannot be
     joined instead: every place of it was taken at its start (test game ib2). Returns the new session's result, or
     `result` when there is none: X4 closed by its player, or it did not start (the relay is told: the others play on).
-    The same way for an X4 that did not load (load_again, 25 Dec), which then need not be a kept one."""
+    The same way for an X4 that did not load (load_again, 25 Dec), which then need not be a kept one, and for one whose
+    player had opened a game of his own (28 Dec), in every round."""
     why = load_again(result)
     if result.get('exited') or not (why or may_start_over(lobby_game, flow.session_info.get('rejoin'))):
         return result
-    lobby_game.over_round = rejoin.ROUNDS[0]   # once a round (load_guard)
-    if why:
+    if why != 'own_game':
+        lobby_game.over_round = rejoin.ROUNDS[0]   # once a round (load_guard)
+    if why == 'own_game':
+        lobby_game.own_game = True
+        log(f'{netkit.RESTART_MARK}: {loadguard.OWN_TEXT} The others wait at the load')
+        flow.session_info['load_note'] = loadguard.OWN_TEXT   # the page's line until the load
+        progress.load_again(loadguard.OWN_TEXT)
+    elif why:
         text = loadguard.NEVER_TEXT if why == 'never' else loadguard.ASKED_TEXT
         log(f'{netkit.RESTART_MARK}: load guard: {text} The others wait at the load')
         flow.state.stick(resync={'phase': 'restarting', 'text': text, 'running': True, 'news': text})
@@ -2361,6 +2493,20 @@ def start_over(o, flow, lobby_game, start, relay, run_dir, result, log):
         return play_session(o, flow, lobby_game, again, relay, run_dir, log)
     finally:
         alive.stop()
+
+
+def over_again(o, flow, lobby_game, start, relay, run_dir, result, log):
+    """start_over, once a round. A player who opens a game of his own in the new X4, too, is out of this one: the others hear
+    it at once, and the window says why."""
+    again = start_over(o, flow, lobby_game, start, relay, run_dir, result, log)
+    if again is result or load_again(again) != 'own_game':
+        return again
+    log('load guard: the player opened a game of his own a second time: this round ends here, the others do not wait')
+    alive = session.Alive(start.relay_host, start.port, start.token, {o.lane: start.slot}, live=lambda _: False).start()
+    alive.gone(o.lane)
+    alive.stop()
+    lobby_game.own_game = True
+    return {**again, 'outcome': 'failed', 'ended': loadguard.OWN_TWICE_TEXT, 'error': True}
 
 
 def resync_follows(result):
@@ -2659,7 +2805,7 @@ def start_relay(o, start, run_dir, record, save_record, log):
     command = session.relay_command(play, plan.port, plan.token, run_dir) + ['--allow-file', str(plan.allow_file)]
     if '--stall-drop-ms' in command and '--adaptive' in command:   # this release's DLLs wait 900 s for the first permit
         command += ['--load-alive-drop-ms', str(session.OWN_RELAY_LOAD_ALIVE_MS)]
-    relay_log = (run_dir / 'relay.log').open('w')
+    relay_log = (run_dir / 'relay.log').open('w', encoding='utf-8')
     priority.raise_own(log=log)   # the host's launcher and relay ahead of other programs on its PC (priority.py)
     relay = subprocess.Popen(command, cwd=session.ROOT, stdout=relay_log, stderr=subprocess.STDOUT,
                              creationflags=priority.relay_flags())
@@ -2803,6 +2949,8 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
     left = inplace_prepare(lobby_game, start, again, log)
     text += inplace_lines(left)
     text += foreign_lines(lobby_game, again=again)   # fail-closed floor rebuild for reused or capture-kept X4
+    if mods.borrowed():   # from here on X4 keeps the game's mod options in this profile, not the player's own
+        modoptions.plays_borrowed(profile.profile_dir(lobby_game.profile_id))
     lobby.write_atomic(lobby_game.target / 'ui/config.lua', text)
     installed = run_dir / f'client{o.lane}' / 'installed'
     installed.mkdir(parents=True, exist_ok=True)
@@ -2833,6 +2981,8 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         play.rejoin = watch
         watch.inplace = left > 0   # its words: X4 stays open (rejoin.inplace_words)
         flow.session_info['rejoin_watch'] = watch
+    if relay is not None and isinstance(info, dict) and callable(info.get('ask_server')):   # nobody heard: whose line is it?
+        play.relay_hook = both(play.relay_hook, ownline.Watch(info['ask_server'], flow.relay_control, log).relay_line)
     play.client_hook = both(play.client_hook, progress.client_line)   # the load's passes, the first steps (progress.py)
     play.relay_hook = both(play.relay_hook, progress.relay_line)
     if again:
@@ -2842,7 +2992,8 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         play.client_hook = both(play.client_hook, loadview.client_line)
         play.relay_hook = both(play.relay_hook, loadview.relay_line)
     if getattr(o, 'rejoin', None) and callable(getattr(flow, 'arm_resync_hold', None)):   # its first steps watched
-        flow.arm_resync_hold(int(start.slot) == 1, rejoin.ROUNDS[0], flow.session_info.get('tick'))
+        flow.arm_resync_hold(int(start.slot) == 1, rejoin.ROUNDS[0], flow.session_info.get('tick'),
+                             alone=resynchold.nobody_else(start))
     elif callable(getattr(flow, 'arm_resync_hold', None)):
         flow.resync_hold = None   # a new game, not a resync's: no watch
     if getattr(o, 'rejoin', None):   # this round restarted the game; in sync is said once its first steps ran equal
@@ -2860,8 +3011,34 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         loadview.end()
     result.update(slot=start.slot, relay=f'{start.relay_host}:{start.port}', mode=start.mode,
                   log_start=log_start(lobby_game) if log_from is None else log_from)   # this round's rows (hand_over)
+    out_of_the_room(flow, result, info)
     note_next_round(result, info)
     return result
+
+
+def out_of_the_room(flow, result, info):
+    """The session is over: its waiting room closes (nethost.HostJob.in_session opened it). After a Resync the friends who are ready
+    there go into the next round, and that round continues the room, which has the join code."""
+    door, told = flow.session_info.pop('wait_room', None), result.get('rejoin')   # letin.Door
+    friends = door.close() if door is not None else []
+    if door is not None and isinstance(info, dict) and door.holder():
+        info['code_holder'] = door.holder()
+    if door is not None and isinstance(info, dict):
+        info['for_friends'] = door.reloaded_for_friends()   # the next round's room lets nobody in for five minutes (letin.PAUSE_S)
+    if isinstance(told, dict) and isinstance(info, dict) and info.get('role') == 'host':
+        friends = [*rejoin.played_since(told, info, friends), *friends]
+    if friends and isinstance(told, dict):
+        told.update(friends=friends, never=list(getattr(door, 'never', ())))
+
+
+def written(result):
+    """The session's result for its summary.json, which goes into reports: of the waiting room's friends their places alone."""
+    told = result.get('rejoin')
+    if isinstance(told, dict) and told.get('friends'):
+        result = dict(result, rejoin=dict(told, friends=[one.get('slot') for one in told['friends']]))
+    if isinstance(result.get('rejoin_info'), dict):   # nor what they brought (nethost.brought_of)
+        result = dict(result, rejoin_info={k: v for k, v in result['rejoin_info'].items() if k != 'brought'})
+    return json.dumps(result, indent=2, default=str) + '\n'
 
 
 def note_next_round(result, info):
@@ -3033,6 +3210,8 @@ def hand_over(o, flow, lobby_game, result, log):
                     pass
             why = free_refusal_at_menu(log, pid=pid, held=held)
         if why is None:
+            if is_to_page:
+                lobby_game.no_game()
             HANDED[0] = lobby_game
             return True
     except Exception as error:   # noqa: BLE001 - every failure falls back to the restart of before
@@ -3451,12 +3630,48 @@ def continued_look(flow, info):
         master = flow.master()[0]
         if master is None:
             return False
+        errors = netplay.master_error_types(flow.net)
         try:
             found = master.code(code)
-        except netplay.master_error_types(flow.net):
-            return False   # no game has the code now
-        return isinstance(found, dict) and str(found.get('game_id') or '') not in ('', old)
+        except errors as error:   # no game has the code now
+            return getattr(error, 'status', 0) == 404 and host_continues(flow, master, info, errors)
+        # (the running game's waiting room stands under its code too: it is no continued game)
+        return isinstance(found, dict) and str(found.get('game_id') or '') not in ('', old) and not waitroom.is_room(found)
     return look
+
+
+HOST_ASK_S = 4   # the host's lobby is asked for this long, in the look's own thread
+
+
+def host_continues(flow, master, info, errors):
+    """No game has the old code. A server that was started again gives the continued game a new one, and a player who fell out
+    before has only the old: the host of a game over its own line is asked at its lobby's address. The question takes no place
+    there (netlan.GameHost.load_query): the running old game answers it, the continued game's lobby refuses it and names its
+    code, a lobby of an ended game says it is over. The server then has to know that code as a game of the same name."""
+    address, port, nat = str(info.get('address') or ''), int(info.get('tcp_port') or 0), flow.net.get('nat')
+    if info.get('mode') != 'direct' or not address or not port or nat is None:
+        return False
+    try:
+        sock = netlan.connect_first([(address, port)], HOST_ASK_S, lambda text: None)[0]
+    except OSError:
+        return False
+    try:
+        answer = netlan.ask(sock, {'loads': str(info.get('game_id') or ''), 'slot': int(info.get('slot') or 0)}, HOST_ASK_S)[1]
+    except OSError:
+        return False
+    finally:
+        sock.close()
+    if not isinstance(answer, dict) or answer.get('ok') or answer.get('over'):
+        return False
+    new = nat.normalize_code(str(answer.get('code') or ''))
+    if not new or new == nat.normalize_code(str(info.get('code') or '')):
+        return False
+    try:
+        found = master.code(new)
+    except errors:
+        return False
+    return (isinstance(found, dict) and str(found.get('game_id') or '') not in ('', str(info.get('game_id') or ''))
+            and netplay.clean_name(str(found.get('name') or '')) == str(info.get('game_name') or ''))
 
 
 def rejoin_watch(flow, start, relay, run_dir, log, info):
@@ -3486,6 +3701,9 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
         rejoin_set = set(recipe_rejoin(getattr(start, 'overlay', None))) if getattr(start, 'overlay', None) else set()
         open_set = {int(k) for k in (getattr(start, 'open_slots', ()) or info.get('open') or ()) if str(k).isdigit()}
         join_slots = tuple(sorted(k for k in (rejoin_set | open_set) if k != host_slot))
+        if join_slots and not joinchoice.quick_resync(info):   # (no place of such a game should be open: nethost.in_this_way)
+            log(f'rejoin: place(s) {", ".join(map(str, join_slots))} could be joined while the game runs: not used, a Resync is everybody\'s')
+            join_slots = ()
         if join_slots:
             if relay is not None:
                 tell_slot = control_slot_teller(run_dir / session.RELAY_CONTROL, log)
@@ -3494,7 +3712,8 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
     return rejoin.Watch(role, run_dir, start.arm_at, log, tell=tell, where=info.get('where'),
                         show=show, own_relay=relay is not None, off=info.get('off'), share=share, origin=origin,
                         echo=role == 'host' and bool(info.get('echo')),
-                        origin_walk=role == 'host' and rejoin.by_restart(getattr(start, 'snapshot', None)),
+                        # (a hosted continue's folder does not tell a restart's from a saved game's: the job does)
+                        origin_walk=role == 'host' and (bool(info.get('again')) or rejoin.by_restart(getattr(start, 'snapshot', None))),
                         on_saved=getattr(getattr(flow, 'backend', None), 'prepare_ahead', None) if role == 'host' else None,
                         join_slots=join_slots, tell_slot=tell_slot, player_names=info.get('names'),
                         away=info.get('away') or (), look=continued_look(flow, info) if role == 'join' else None)
@@ -3608,7 +3827,7 @@ def late_join(o, flow, lobby_game, start, log):
 
 def relay_tick(status_file):
     try:
-        return int(json.loads(Path(status_file).read_text()).get('tick') or 0)
+        return int(json.loads(Path(status_file).read_text(encoding='utf-8')).get('tick') or 0)
     except (OSError, ValueError, TypeError):
         return 0
 
@@ -3629,12 +3848,14 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
         perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
         if perf_rollup:
             result['perf'] = perf_rollup
-        (run_dir / 'summary.json').write_text(json.dumps(result, indent=2, default=str) + '\n')
+        (run_dir / 'summary.json').write_text(written(result), encoding='utf-8')
         why_kept = 'the Multiplayer page' if result.get('to_page') and not result.get('rejoin') else 'the continued game'
         log(f"{result['outcome']}: {run_dir} (X4 pid {lobby_game.proc.pid} stays open for {why_kept})")
         return
     with lobby_game.lock:
         lobby_game.busy = True
+        if getattr(lobby_game, 'own_game', False):
+            loadguard.let_save_finish(profile.profile_dir(lobby_game.profile_id) / 'save', log)
         if lobby_game.proc is not None and lobby_game.proc.poll() is None:
             session.kill(lobby_game.proc.pid)
         time.sleep(2)
@@ -3658,5 +3879,5 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
     perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
     if perf_rollup:
         result['perf'] = perf_rollup
-    (run_dir / 'summary.json').write_text(json.dumps(result, indent=2, default=str) + '\n')
+    (run_dir / 'summary.json').write_text(written(result), encoding='utf-8')
     log(f"{result['outcome']}: {run_dir}")

@@ -321,9 +321,10 @@ pub fn bullet_macro(bullet: Address, out: &mut [u8]) -> bool {
     true
 }
 
-/// A beam's motion behind its first 0x60 bytes: the beam's own controller at its own offsets (+0x60 the sweep's start,
-/// +0x80 the wobble, the sweep's angle and its life), then the length's start, value, growth and end. The flag when
-/// there is such a controller.
+/// A growing shot's motion behind its first 0x60 bytes: from +0x90 the length's start, value, growth and end, below
+/// them the controller inside. A beam's own one at its own offsets (+0x60 the sweep's start, +0x80 the wobble, the
+/// sweep's angle and its life), and the flag; of a shot that stands still (a railgun's) the place and turn, three
+/// floats of each vector.
 fn beam(motion: Address, out: &mut [u8; BULLET_MOTION]) -> u32 {
     let reader = c_api::reader();
     for (from, to) in [(0x60, 0x90), (0x98, 0x98), (0xa8, 0xa0), (0xb8, 0xa8)] {
@@ -332,10 +333,19 @@ fn beam(motion: Address, out: &mut [u8; BULLET_MOTION]) -> u32 {
         }
     }
     let inner = reader.read::<usize>(motion.offset(BULLET_INNER)).unwrap_or(0);
-    if inner == 0 || reader.read::<usize>(Address::new(inner)) != Some(image::address(BULLET_SWEEP).value()) {
+    if inner == 0 {
         return 0;
     }
     let inner = Address::new(inner);
+    let vtable = reader.read::<usize>(inner);
+    if vtable == Some(image::address(BULLET_STATIC).value()) {
+        for (i, vector) in out[0x60..0x90].chunks_exact_mut(12).enumerate() {
+            reader.read_into(inner.offset(0x10 + 16 * i), vector);
+        }
+    }
+    if vtable != Some(image::address(BULLET_SWEEP).value()) {
+        return 0;
+    }
     if !reader.read_into(inner.offset(0x60), &mut out[0x60..0x68])
         || !reader.read_into(inner.offset(0x80), &mut out[0x80..0x8c])
     {

@@ -109,7 +109,9 @@ x4::c_api! {
         GZD_THREADS_MAX = THREADS_MAX;
     }
     layouts {
-        type gzd_out = Out { data: data, size: size, cap: cap, bits: bits, nbits: nbits, failed: failed };
+        type gzd_out = Out {
+            data: data, size: size, cap: cap, bits: bits, nbits: nbits, failed: failed, depth: depth, pad: pad
+        };
     }
     c_includes {
         "session/join/deflate/c_kept.h";

@@ -9,6 +9,8 @@ use x4::data::{navigation_agent, pathing_manager, steering_flight_control_model 
 use x4::guard::{self, Flow};
 use x4::{Address, Ordering, call, gate, image, os, tls};
 
+use crate::determinism::flight::dock_pause;
+
 use super::avoidance_read::read_avoidance;
 use super::c_api;
 use super::faults_log::fault;
@@ -78,7 +80,7 @@ pub fn execute(
     );
 }
 
-/// X4 calls this through the swapped entry for every Steering update: the observer around it, the dock note,
+/// X4 calls this through the swapped entry for every Steering update: the observer around it, the dock note, `dock_pause`,
 /// the thread's current model and slot for its length (the outer ones back, also on an exception).
 pub fn update(model: Opaque, slot: Opaque, dt: f32, time: f64, cheap: u8, player: u8) {
     let outer_model = c_api::flight_current_model.get();
@@ -87,8 +89,10 @@ pub fn update(model: Opaque, slot: Opaque, dt: f32, time: f64, cheap: u8, player
     if let Some(observe) = observer {
         observe(model, slot, 0, cheap);
     }
+    let mut asks = None;
     if admitted() {
         c_api::ptf_gate_note(Address::new(model.value()), time, cheap);
+        asks = dock_pause::before(Address::new(model.value()));
     }
     c_api::flight_current_model.set(model.value() as *mut c_void);
     c_api::flight_current_slot.set(slot.value() as *mut c_void);
@@ -99,6 +103,9 @@ pub fn update(model: Opaque, slot: Opaque, dt: f32, time: f64, cheap: u8, player
             c_api::flight_current_slot.set(outer_slot);
         },
     );
+    if let Some(before) = &asks {
+        dock_pause::after(Address::new(model.value()), before, time);
+    }
     if let Some(observe) = observer {
         observe(model, slot, 1, cheap);
     }

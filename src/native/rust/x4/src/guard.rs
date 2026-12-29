@@ -237,7 +237,8 @@ unsafe extern "C" {
 #[cfg(windows)]
 pub fn owns_fault(address: usize) -> bool {
     let fast = (&raw const x4_guard_fast_start) as usize..(&raw const x4_guard_fast_end) as usize;
-    let sample = (&raw const x4_guard_sample_fast_start) as usize..(&raw const x4_guard_sample_fast_end) as usize;
+    let sample =
+        (&raw const x4_guard_sample_fast_start) as usize..(&raw const x4_guard_sample_fast_end) as usize;
     fast.contains(&address)
         || sample.contains(&address)
         || address == (&raw const x4_guard_fault_point) as usize

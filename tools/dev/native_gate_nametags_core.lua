@@ -136,8 +136,21 @@ function K.clean_name(name, slot)
   if s == '' then
     return 'Player ' .. tostring(slot or '?')
   end
-  if #s > K.NAME_CHARS then
-    s = s:sub(1, K.NAME_CHARS):gsub('%s+$', '')
+  -- at most NAME_CHARS letters (a letter is one to four bytes), and the number behind a name X4 cannot draw stays
+  local tail = s:match(' %(player %d%)$') or ''
+  local letters, stop = 0, nil
+  for at = 1, #s - #tail do
+    local byte = s:byte(at)
+    if byte < 0x80 or byte >= 0xC0 then
+      letters = letters + 1
+      if letters > K.NAME_CHARS then
+        stop = at - 1
+        break
+      end
+    end
+  end
+  if stop then
+    s = s:sub(1, stop):gsub('%s+$', '') .. tail
   end
   return s ~= '' and s or ('Player ' .. tostring(slot or '?'))
 end

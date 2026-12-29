@@ -7,6 +7,8 @@ use x4::data::player;
 
 use super::c_api;
 use super::charge_compute::{delay, power_at};
+use super::charge_sound;
+use super::finds;
 use super::mode_read::mode_on;
 use super::state::STATE;
 use super::types::{FULL_SECONDS, NO_START_ABOVE, PLAYER_SLOTS, SLOT_TEXT_BYTES, SLOTS_TEXT_BYTES};
@@ -38,6 +40,8 @@ pub fn look(row: &mut Row<'_>, k: u32, now: f64) {
     row.fixed("t", if running { now - slot.start } else { -1.0 }, 3);
     row.fixed("duration", f64::from(slot.duration), 3);
     row.fixed("window", FULL_SECONDS + delay(), 3);
+    let player_object = c_api::slot_player(k);
+    row.int("voice", i32::from(!player_object.is_null() && charge_sound::voice(player_object) != 0));
 }
 
 /// Each slot's "k:<mode><held><charging>", comma-separated, into `text` (C's slots text of scl_status).
@@ -94,4 +98,15 @@ pub fn status(row: &mut Row<'_>) {
     row.append_i64(ring.step_moved.load(Ordering::SeqCst));
     row.append_text("/");
     row.append_i64(ring.step_still.load(Ordering::SeqCst));
+    finds::fields(row);
+    row.key("sound"); // started / with a voice / stopped / no sound known; '-': X4's code is not the one read
+    if c_api::sound_set() {
+        row.append_u64(STATE.sound_starts.get());
+        for count in [&STATE.sound_voices, &STATE.sound_stops, &STATE.sound_none] {
+            row.append_text("/");
+            row.append_u64(count.get());
+        }
+    } else {
+        row.append_text("-");
+    }
 }

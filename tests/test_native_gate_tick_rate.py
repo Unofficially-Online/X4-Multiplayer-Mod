@@ -708,5 +708,25 @@ class SessionTests(unittest.TestCase):
             self.assertIn('tick-dynamic', run.stderr, extra)
 
 
+
+class ModuleTests(unittest.TestCase):
+    """The relay's loop asks for the module many times a step (relay._tick_rate)."""
+    def test_asking_again_looks_no_path_up(self):
+        relay._tick_rate()
+        with mock.patch.object(relay, 'Path') as path:
+            for _ in range(100):
+                self.assertIs(relay._tick_rate(), tick_rate)
+        path.assert_not_called()
+
+    def test_a_switch_changed_later_still_counts(self):
+        rates = relay._tick_rate()
+        with mock.patch.dict(os.environ, {tick_rate.RATE_120HZ_SWITCH: '1', tick_rate.RATE_TEST_ENV: '40,30:300'}):
+            self.assertEqual((rates.rate_120hz_enabled(), rates.rate_test(20, 60)), (True, ((40, 30), 300)))
+        with mock.patch.dict(os.environ):
+            for name in (tick_rate.RATE_120HZ_SWITCH, tick_rate.RATE_TEST_ENV):
+                os.environ.pop(name, None)
+            self.assertEqual((relay._tick_rate().rate_120hz_enabled(), relay._tick_rate().rate_test(20, 60)), (False, None))
+
+
 if __name__ == '__main__':
     unittest.main()

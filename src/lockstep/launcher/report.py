@@ -75,7 +75,9 @@ RING_FILES = ('x4lan-damage-ring.txt', 'x4lan-event-ring.txt', 'x4lan-view-ring.
 
 
 # ---- what is taken out ----
-IPV4 = re.compile(r'(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)')
+# Not the vote for faster time in a step's receipt (session/seta.h: |V<rule>.<running>.<held>.<non-voting>|, one digit, one digit, two hex
+# masks): four numbers with points, but no address, and the same on every PC, while an address's name counts up in each PC's own report.
+IPV4 = re.compile(r'(?<![\d.])(?!(?<=\|V)\d\.\d\.\d{1,3}\.\d{1,3}(?=\|))(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)')
 IPV6 = re.compile(r'(?<![0-9A-Fa-f:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![0-9A-Fa-f:])')
 # C:\Users\<name>, /home/<name>, /Users/<name> (a Mac), Z:\home\<name> (Proton), %-encoded (the gate's K.pct rows) and
 # "Documents and Settings" (an old profile path); a name with spaces when a separator follows it (C:\Users\Mara Lind\x)
@@ -86,7 +88,7 @@ STEAM_ID = re.compile(r'(?<!\d)7656119\d{10}(?!\d)')
 # a folder by it, it goes by the place; the 17 digits also in hex and with the bytes turned round, and in Steam's two older
 # forms; an account that is known (this PC's: steam_accounts, or one the text itself told) wherever its number stands.
 STEAM_BASE = 76561197960265728
-STEAM_ACCOUNT = re.compile(r'(?i)(\bSteam user |\buserdata(?:[\\/]|%5C|%2F)+|\bEgosoft(?:[\\/]|%5C|%2F)+X4(?:[\\/]|%5C|%2F)+(?=\d{6})'
+STEAM_ACCOUNT = re.compile(r'(?i)(\bSteam user |(?:\b|(?<=%5C)|(?<=%2F))userdata(?:[\\/]|%5C|%2F)+|(?:\b|(?<=%5C)|(?<=%2F))Egosoft(?:[\\/]|%5C|%2F)+X4(?:[\\/]|%5C|%2F)+(?=\d{6})'
                            r'|\bGalaxy user nickname for user ID (?=\d{6}))(\d+)')
 STEAM_ACCOUNT_MARKS = ('Steam user ', 'userdata', 'Egosoft', 'EgoSoft', 'egosoft',      # (native Linux writes EgoSoft)
                        'user nickname for user ID ')      # GOG's X4 in its own log: the number of the player's GOG account
@@ -95,7 +97,9 @@ STEAM_ID_OLD = re.compile(r'\bU:1:(\d+)|\bSTEAM_[0-5]:([01]):(\d+)')
 ACCOUNT_MIN = 100000               # a smaller one is no number to look for (and a test lane's folder is called 45851)
 # bounded parts: a long run of letters in a log must not make the search quadratic
 EMAIL = re.compile(r'(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}')
-TOKEN = re.compile(r'(?i)((?:token|secret|ticket)\W{0,3})([0-9a-f]{32})')
+# up to eight signs between the word and the number: summary.json is written indented ('"secret": "..'), and such a
+# text quoted inside another has a backslash before each quote
+TOKEN = re.compile(r'(?i)((?:token|secret|ticket)\W{0,8})([0-9a-f]{32})')
 CHAT_ROW = re.compile(r'NATIVE_GATE (?:CHAT|CHAT_EVENT|CHAT_LOCAL) ')
 CHAT_FIELD = re.compile(r'\b(name|old|text)=\S*')
 CHAT_TEXT_FIELD = re.compile(r'\btext=\S*')
@@ -110,7 +114,7 @@ CODE_EXTRAS = re.compile(r'(?:\|(?:start=[A-Za-z0-9_]{0,64}|fresh=[01]))+\Z')
 CODE_LEFT = re.compile(r'(?:-|(?:X4MP-|x4mp-)\S*|(?:(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z]+-\d+|<[^<>\r\n]*>)(?::\d{1,5})?(?:[\s,;]+|\Z))*)\Z')
 CODE_REFUSED = re.compile(r'(?m)(?:^|(?<=: )|(?<=[\'"=|]))[^\'":=|\r\n]{1,80}?(?= is (?:not a join code \(codes use|neither a join code, an invite code))')
 CODE_MARKS = (b'JOINCODE', b'RESYNC_WORD ', b'RESYNC_END_SEEN ')
-LAN_INVITE = re.compile(r'(?i)X4MP-(?:\d{1,3}\.){3}\d{1,3}-\d{1,5}-[0-9a-f]{32}')
+LAN_INVITE = re.compile(r'(?i)X4MP-(?:\d{1,3}\.){3}\d{1,3}(?:-(?:\d{1,5}(?:-[0-9a-f]{0,32})?)?)?')
 # What every player sent in a step, byte for byte in hex: the probe's row 'INPUTS tick=.. blobs=<slot 1>,<slot 2>,..' and the
 # relay's native-barrier.json ("blob": per step and slot). A blob (tools/dev/native_gate_inputs.py) is a pilot record or orders
 # alone, or 4d 01 and sections of kind, length and bytes in rising kinds. Section 0x43 is the chat: the names the players
@@ -151,8 +155,8 @@ RECORD_FILE = re.compile(r'\bslot(\d{1,2})-(?!player\d+(?:-\d+)?\.zip)[A-Za-z0-9
 # What the player typed on the Multiplayer page, as the logs write a request, whatever stands before it (the page asks, first
 # request, LOBBY REQUEST, <the request> asked for: ..): the game's name, the player's own, a report's note, a custom start's
 # name. The launcher's next row says what it understood.
-REQUEST = re.compile(r'(?<![A-Za-z0-9_])(HOST|CONTINUE|NAME|REPORT|CARD)\|')
-REQUEST_MARKS = ('HOST|', 'CONTINUE|', 'NAME|', 'REPORT|', 'CARD|')
+REQUEST = re.compile(r'(?<![A-Za-z0-9_])(HOST|CONTINUE|NAME|REPORT|CARD|CHANGESAVESDIR)\|')
+REQUEST_MARKS = ('HOST|', 'CONTINUE|', 'NAME|', 'REPORT|', 'CARD|', 'CHANGESAVESDIR|')
 REQUEST_AFTER = re.compile(r' asked for: waiting for X4 to close| while a game runs \(ignored\)')
 JSON_ROW = re.compile(r'[ \t]*(?:[\[{][ \t]*)*"')
 JSON_TEXT = re.compile(r'(?:[^"\\\r\n]|\\[^rn])*')      # to its end or that of a row in it
@@ -161,6 +165,11 @@ ROW_REST = re.compile(r'[^\r\n]*')
 # Python's own for a name with one in it).
 START_NAME = re.compile(r"""(\bcustom start )(?:(\\?['"])[^\r\n]*?\2(?= (?:chosen|sent with|of player \d|as player \d|is not |\()|: )|'[^"\r\n]*')""")
 START_OF_PLAYER = re.compile(r"(\bplayer \d: )'[^\r\n]*?'(?=, player \d: |\)|[\r\n]|\Z)")
+# The folder a player picked for the saves, as the launcher tells it (netplay.change_saves_folder); the one in use now goes
+# wherever it stands (own_folders).
+SAVES_FOLDER = re.compile(r'(\b[Ss]aves folder (?:set to |not writable \()|\bmoving saves to |\bstill in )(?=[A-Za-z]:|[\\/~])[^\r\n]*?(?=\.? \(moved \d|\): | failed: |\.?(?:[\r\n]|\Z))')
+FOLDER_WORDS = {'program files', 'program files (x86)', 'games', 'steam', 'steamlibrary', 'steamapps', 'common', 'x4 foundations', 'x4foundations',
+                'gog games', 'gog galaxy', 'x4online', 'x4 online', 'mnt', 'media', 'run', 'home', 'users', 'opt', 'usr', 'var'}
 SAVE_FAILED = re.compile(r'(\bPLAYER_SAVE_FAILED why=request text=)[^\r\n]*?(?= at=\d+|[\r\n]|\Z)')   # what a save's request held, whole
 # A continued game: 'CONTINUE: <which save> of <the game's name> (2 players, ..', and X4's own name of its saves.
 GAME_OF = re.compile(r'(\bCONTINUE: )([^\r\n]*?)( of )([^\r\n]*?)(?= \(\d+ players)')
@@ -182,11 +191,29 @@ SAVE_TOLD_SHORT = re.compile(r'(\b(?:Saving the game for everyone|game saved) \(
 GAME_WORDS = {'x4 game', 'a game', 'a lan game', 'game'}      # a game nobody gave a name
 LEARN_WHOLE = 8 * MIB              # learn_file: a file up to this is read whole, of a longer one the rows of NAME_MARKS
 NAME_MARKS = (b'NATIVE_GATE CHAT', b'NATIVE_GATE SAVE_SLOT ', b'identity steam=', b'request HOST ', b'request CONTINUE ', b'LOBBY REQUEST ',
-              b'the page asks ')
+              b'the page asks ', b'what=SetComponentName(', b', class=player)')
+# A name typed in the game, for a ship, a station or the player's own character: a stand-in, the same one through the whole
+# report (Scrubber.typed). Told by the row of a rename at its step (UI_BUILD_APPLIED .. what=SetComponentName(<component>,<name>),
+# to the end of the row: a name may hold brackets itself), and the character's by X4's own rows, the object of class player,
+# and by our script's row of a repair.
+RENAME_ROW = re.compile(r'(\bwhat=SetComponentName\([^,\n]*,)([^\r\n]*?)(\)(?: scope)?(?: result=error)?)(?=\r?$)', re.M)
+CHARACTER = re.compile(r"(\(name=')((?:(?!\(name=')[^\n])*?)(', class=player\))")
+CHARACTER_ROW = re.compile(r'(\[X4LAN\] REPAIR_EVENT name=\S* player=)([^\r\n]*?)( suit=)')
+TYPED_PLACES = ((RENAME_ROW, 'what=SetComponentName('), (CHARACTER, ', class=player)'), (CHARACTER_ROW, 'REPAIR_EVENT '))
+# Where X4 calls an object by its name: (name='X', class=ship_s), component: X (ID: 9), component: 0x9 X. A typed name of one
+# plain word (a ship called Miner) is looked for there alone, the logs are full of such words; any other one everywhere.
+OBJECT_NAME = r"(\(name='|\bcomponent: (?:[^\r\n()]{1,80}? - )?|\b0x[0-9a-fA-F]+ )(%s)(?=', class=| \(ID: \d+\)|[ ,.;)\]\r\n]|\Z)"
+TYPED_MIN = 5
+STAND_IN = re.compile(r'(?:typed|slot|name)-\d+|-')
 COMPANY_ROW = re.compile(r'(NATIVE_GATE COMPANY_NAME [^\n]*?\bslot=(\d{1,2})\b[^\n]*?\bname=)\S+')
 # X4's script log writes the same once more (native_gate_ui_replay.xml CompanyName): a company is called as its player, and
 # `short` is that name's first three letters.
 COMPANY_SCRIPT = re.compile(r'(\[X4LAN\] COMPANY_NAME slot=(\d{1,2}) faction=\S+ )name=([^\r\n]*) short=[^\r\n]* now=([^\r\n]*)( time=)')
+# a control profile's file the player named himself (inputmap_<name>.xml), in any text: the own settings' note names the
+# files it brought over (28 Dec: a report without the player's name carried one). X4's own file names stay, and the
+# stand-in machine.settings_facts gives. Up to the first .xml of the row: a word too many goes sooner than a name stays.
+INPUTMAP_FILE = re.compile(r'(?i)inputmap(?:[_\-](?:\\u[0-9a-f]{4}|[^\\/:*?"<>|\r\n]){0,255}?|\w{1,255}?)\.xml')
+INPUTMAP_KEPT = re.compile(r'(?i)inputmap(?:_\d+|-other\d*)?\.xml')
 CHAT_NAME_SETTING = re.compile(r'(native_gate_chat_name\s*=\s*)(\'(?:[^\'\\\n]|\\.)*\'|"(?:[^"\\\n]|\\.)*")')
 # the host's game name as the launcher logs the page's request (netplay.describe HOST / CONTINUE)
 GAME_NAME_FIELD = re.compile(r'(\b(?:HOST|CONTINUE) [^\n]*?\bname=)(\'(?:[^\'\\\n]|\\.)*\'|"(?:[^"\\\n]|\\.)*")')
@@ -366,7 +393,8 @@ class Scrubber:
     """Takes personal data out of a text (apply), counting what it took (counts)."""
 
     def __init__(self, user_names=(), pc_names=(), home='', keep_ips=(), names=False, players=None, games=(),
-                 keep_usernames=False, accounts=()):
+                 keep_usernames=False, accounts=(), folders=()):
+        self.folders = [folder_pattern(folder) for folder in sorted(set(folders), key=len, reverse=True)]
         self.accounts, self.account_marks, self.account_pattern = set(), (), None
         self.codes, self.code_marks, self.code_pattern = set(), (), None
         for account in accounts:
@@ -384,6 +412,7 @@ class Scrubber:
         self.pcs = [word(name) for name in dict.fromkeys(pc_names) if name and len(name) >= 2]
         self.keep = set(keep_ips)
         self.ips = {}
+        self.typed_known, self.typed_object, self.typed_anywhere, self.typed_spellings = 0, None, None, {}
         self.counts = {}
         self.players = {}            # name -> its replacement (slot-K, name-N)
         self.player_pattern = None
@@ -428,8 +457,8 @@ class Scrubber:
         spelled = [f'{code[:4]}[-_ ]?{code[5:]}' if '.' not in code else re.escape(code) for code in sorted(self.codes)]
         self.code_pattern = re.compile(rf"(?i)(?<![A-Za-z0-9])(?:{'|'.join(spelled)})(?![A-Za-z0-9])")
 
-    def learn_codes(self, text):
-        """The join codes `text` tells: typed, in the Resync's word, or as the launcher writes them."""
+    def learn_codes(self, text, written=True):
+        """The join codes `text` tells: typed, in the Resync's word, or (written) as the launcher writes them."""
         if 'JOINCODE' in text:
             for begin, end in typed_codes(text):
                 self.learn_code(text[begin:end])
@@ -438,14 +467,21 @@ class Scrubber:
                 code = re.match(r'(?:.*where=|2:)([0-9a-f]{2,32}):', m.group(0))
                 if code and len(code.group(1)) % 2 == 0:
                     self.learn_code(bytes.fromhex(code.group(1)).decode('ascii', 'replace'))
-        if '-' in text:
+        if written and '-' in text:
             for code in set(JOIN_CODE.findall(text)):
-                if any(ch.isdigit() for ch in code):       # (four capitals, a hyphen, four capitals may be two words)
-                    self.learn_code(code)
+                self.written_code(code)
+
+    def written_code(self, code):
+        if any(ch.isdigit() for ch in code):       # (four capitals, a hyphen, four capitals may be two words)
+            self.learn_code(code)
+        return '<code>'
 
     def scrub_codes(self, text):
         """The join codes, whatever the switch for the names says."""
-        self.learn_codes(text)
+        self.learn_codes(text, written=False)
+        if '-' in text:
+            text, found = JOIN_CODE.subn(lambda m: self.written_code(m.group(0)), text)
+            self.count('code', found)
         if 'JOINCODE' in text:
             parts, at = [], 0
             for begin, end in typed_codes(text):
@@ -509,10 +545,11 @@ class Scrubber:
             if value != '-' and m.group(1) != 'COMPANY_NAME':
                 self.learn(value, int(m.group(2)))
 
-    def learn_text(self, text):
+    def learn_text(self, text, codes=True):
         """Every name `text` holds at a known place, players' and the game's. A report's files are all read for names before
         the first one is cleaned: the launcher's logs go over many games, and stand before the X4 logs that tell who played."""
-        self.learn_codes(text)
+        if codes:
+            self.learn_codes(text)
         if self.names or self.keep_usernames:
             return
         self.learn_rows(text)
@@ -552,6 +589,10 @@ class Scrubber:
                     self.learn_game(ast.literal_eval(m.group(2)))
                 except (ValueError, SyntaxError):
                     pass
+        for pattern, mark in TYPED_PLACES:
+            if mark in text:
+                for m in pattern.finditer(text):
+                    self.typed(m.group(2))
 
     def learn_game(self, name):
         name = str(name or '').strip()
@@ -559,6 +600,38 @@ class Scrubber:
                 and not re.match(r'[a-z0-9_]+=', name)):   # (a request without a name goes on with slot=1, start=..)
             self.game_names.add(name)
             self.games.append(word(name))
+
+    def typed(self, name):
+        """The stand-in of a name typed in the game: typed-1, typed-2 ..; a player's name keeps the player's."""
+        name = name.strip()
+        if not name or STAND_IN.fullmatch(name):
+            return name
+        return self.players.get(name) or self.pseudonym(name, 'typed')
+
+    def scrub_typed(self, text):
+        """The typed names at their places, and wherever else one stands."""
+        found = 0
+        for pattern, mark in TYPED_PLACES:
+            if mark in text:
+                text, n = pattern.subn(lambda m: m.group(1) + self.typed(m.group(2)) + m.group(3), text)
+                found += n
+        known = {name: token for (kind, name), token in self.ips.items() if kind == 'typed'}
+        if len(known) != self.typed_known:
+            self.typed_known = len(known)
+            longest = sorted(known, key=len, reverse=True)
+            self.typed_object = re.compile(OBJECT_NAME % '|'.join(map(re.escape, longest)))
+            self.typed_spellings = {spelled: known[name] for name in longest if not re.fullmatch('[A-Za-z]*', name)
+                                    for spelled in spellings(name) if len(spelled) >= TYPED_MIN and re.search('[^\\W\\d_]{2}', spelled)}
+            anywhere = sorted(self.typed_spellings, key=len, reverse=True)
+            self.typed_anywhere = re.compile(ALONE % '_' + '(' + '|'.join(map(re.escape, anywhere)) + ')(?![A-Za-z0-9_])') if anywhere else None
+        if any(name in text for name in known):
+            text, n = self.typed_object.subn(lambda m: m.group(1) + known[m.group(2)], text)
+            found += n
+        if self.typed_anywhere is not None and any(spelled in text for spelled in self.typed_spellings):
+            text, n = self.typed_anywhere.subn(lambda m: self.typed_spellings[m.group(1)], text)
+            found += n
+        self.count('typed', found)
+        return text
 
     def known_places(self, text):
         """The names at their known places out of `text`, whatever they are."""
@@ -582,7 +655,8 @@ class Scrubber:
             text, n = without_requests(text)
             found += n
         for mark, pattern, instead in (('custom start ', START_NAME, '<start name>'), ("player ", START_OF_PLAYER, '<start name>'),
-                                       ('PLAYER_SAVE_FAILED ', SAVE_FAILED, '-')):
+                                       ('PLAYER_SAVE_FAILED ', SAVE_FAILED, '-'), ('aves ', SAVES_FOLDER, '<folder>'),
+                                       ('still in ', SAVES_FOLDER, '<folder>')):
             if mark in text:
                 text, n = pattern.subn(lambda m, instead=instead: m.group(1) + instead, text)
                 found += n
@@ -668,6 +742,13 @@ class Scrubber:
         self.count('user')
         return f'{match.group(1)}{match.group(2)}<user>'
 
+    def control_profile(self, match):
+        """A control profile's file name in a text without the player's name: X4's own stays, one he typed goes."""
+        if INPUTMAP_KEPT.fullmatch(match.group(0)):
+            return match.group(0)
+        self.count('control_profile')
+        return 'inputmap-other.xml'
+
     def chat(self, line):
         if self.names or not CHAT_ROW.search(line):
             return line
@@ -700,6 +781,8 @@ class Scrubber:
         return (match.group(1) or match.group(3)) + WHERE_NONE['0' in word.rpartition(':')[2].split(',')][2:]
 
     def apply(self, text):
+        if text.startswith('WORLD_RECORD_') and only_census(text):
+            return Clean(text)
         text = self.scrub_codes(text)
         if 'blobs=' in text:
             text = BLOBS_FIELD.sub(lambda m: m.group(1) + self.blobs(m.group(2)), text)
@@ -715,13 +798,15 @@ class Scrubber:
         if 'X4MP-' in text or 'x4mp-' in text:
             text, found = LAN_INVITE.subn('<invite>', text)
             self.count('code', found)
-        if '-' in text:
-            text, found = JOIN_CODE.subn('<code>', text)
-            self.count('code', found)
         if not self.names:
             if not self.keep_usernames:
-                self.learn_text(text)
-                text = self.known_places(text)
+                self.learn_text(text, codes=False)          # (scrub_codes had them)
+                if 'inputmap' in text.lower():
+                    text = INPUTMAP_FILE.sub(self.control_profile, text)
+                text = self.scrub_typed(self.known_places(text))
+                for pattern in self.folders:
+                    text, found = pattern.subn('<folder>', text)
+                    self.count('user', found)
             if 'NATIVE_GATE CHAT' in text:
                 text = '\n'.join(self.chat(line) for line in text.split('\n'))
             if 'COMPANY_NAME' in text:   # a company's name a player typed (factions mode)
@@ -788,7 +873,7 @@ def learn_file(scrubber, path, start=0, pause=0.0):
                     while at >= 0:
                         after = block.find(b'\n', at, cut)
                         after = cut if after < 0 else after
-                        scrubber.learn_text(block[at:after].decode('utf-8', 'replace'))
+                        scrubber.learn_text(block[block.rfind(b'\n', 0, at) + 1:after].decode('utf-8', 'replace'))
                         at = block.find(mark, after, cut)
                 if not data:
                     return
@@ -811,6 +896,35 @@ def steam_accounts():
     return found
 
 
+def own_part(folder, home=''):
+    """`folder` down to its last word that is no program's (D:\\Mara\\SteamLibrary\\steamapps: D:\\Mara), or None: nothing of
+    it is the player's own, or only the home folder, which goes by itself."""
+    parts = re.split(r'([\\/]+)', str(folder).rstrip('\\/'))
+    own = [i for i in range(2, len(parts), 2) if parts[i].casefold() not in FOLDER_WORDS]
+    if not own:
+        return None
+    part = ''.join(parts[:own[-1] + 1])
+    inside = [re.sub(r'[\\/]+', '/', text).rstrip('/').casefold() + '/' for text in (str(home), part)]
+    return None if home and inside[0].startswith(inside[1]) else part
+
+
+def folder_pattern(folder):
+    """`folder` in every spelling a log has: \\, / and a doubled \\ between its words, JSON's letters, %5C."""
+    words = [word for word in re.split(r'[\\/]+', folder) if word]
+    spelled = r'(?:\\+|/+|%5C|%2F)'.join('(?:' + '|'.join(sorted({re.escape(s) for s in spellings(word)}, key=len, reverse=True)) + ')' for word in words)
+    return re.compile(('(?<![A-Za-z0-9])' if folder[:1] not in '\\/' else r'(?:\\|/)+') + spelled + r'(?![A-Za-z0-9_])', re.IGNORECASE)
+
+
+def own_folders(home=''):
+    """The words of this PC's folders that a player chose: the saves', X4's (the folder he named, Steam's library, GOG's)."""
+    from . import game
+    found = []
+    for ask in ('chosen_saves_folder', 'chosen_folder', 'steam_install', 'gog_install'):
+        with contextlib.suppress(Exception):
+            found.append(getattr(game, ask)())
+    return [part for folder in found if folder and (part := own_part(folder, home))]
+
+
 def this_pc_scrubber(keep_ips=(), names=False, env=os.environ, keep_usernames=False, extra_players=()):
     """A Scrubber for this PC: its user name (USERNAME and the profile folder's name), its names, its home folder."""
     home = env.get('USERPROFILE') or os.path.expanduser('~')
@@ -823,7 +937,7 @@ def this_pc_scrubber(keep_ips=(), names=False, env=os.environ, keep_usernames=Fa
     pcs = [env.get('COMPUTERNAME', ''), socket.gethostname().split('.')[0]]
     players = {**{name: None for name in own_names(env)}, **{name: None for name in extra_players if name}, **KNOWN_PLAYERS}
     return Scrubber(user_names=users, pc_names=pcs, home=home if len(home) > 3 else '', keep_ips=keep_ips, names=names,
-                    players=players, games=KNOWN_GAMES, keep_usernames=keep_usernames, accounts=steam_accounts())
+                    players=players, games=KNOWN_GAMES, keep_usernames=keep_usernames, accounts=steam_accounts(), folders=own_folders(home))
 
 
 def own_names(env=os.environ):
@@ -1041,13 +1155,15 @@ class ZipWriter:
         self.zip.writestr(name, text.encode('utf-8'))
 
     def add(self, name, text, reserve=0):
-        """True when the entry went in. The compressed size is measured first, so the cap holds."""
+        """True when the entry went in. The compressed size is measured first, so the cap holds; not while the text would
+        fit as it is (each text was compressed twice until 28 Dec)."""
         data = text.encode('utf-8')
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as probe:
-            probe.writestr(name, data)
-        if self.size() + len(buffer.getvalue()) + reserve > self.cap:
-            return False
+        if self.size() + len(data) + len(data) // 1000 + 1024 + reserve > self.cap:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as probe:
+                probe.writestr(name, data)
+            if self.size() + len(buffer.getvalue()) + reserve > self.cap:
+                return False
         self.put(name, text)
         return True
 
@@ -1069,6 +1185,27 @@ CENSUS_HEAD = re.compile(rb'WORLD_RECORD_([12]) tick=(\d+) objects=\d+ changed=\
 # hull, shield value and shield changed-time bits to each row
 CENSUS_ROWS = {b'1': 120, b'2': 171}
 CENSUS_ROW = CENSUS_ROWS[b'2']
+CENSUS_ONLY = re.compile(r'WORLD_RECORD_([12]) tick=\d+ objects=\d+ changed=\d+ rows=\d+ state=[A-Z0-9_]+(?::[0-9a-f]+)*\n')
+CENSUS_NUMBERS = re.compile(r'[0-9a-f \n-]*')
+CENSUS_CUT = re.compile(r'\n\[\.\.\. X4 Online report: \d+ bytes of the middle are left out \.\.\.\]\n')   # CUT_MARK
+
+
+def only_census(text):
+    """Whether a text is a census record and nothing besides: the gate's head line, then rows of hex numbers of the record's
+    fixed width (read_text may have cut its middle). Such a text holds nothing of a person, and it goes into a report as
+    it is (Scrubber.apply): the records were nearly all of the 19 to 40 s a report took (28 Dec), and a number of a row
+    that looks like the player's Steam account broke the row."""
+    head = CENSUS_ONLY.match(text)
+    if head is None:
+        return False
+    width = CENSUS_ROWS[head.group(1).encode('ascii')]
+    for rows in CENSUS_CUT.split(text[head.end():], maxsplit=1):
+        count, rest = divmod(len(rows), width)
+        if rest or rows.count('\n') != count or rows[width - 1::width] != '\n' * count or not CENSUS_NUMBERS.fullmatch(rows):
+            return False
+    return True
+
+
 CENSUS_BEFORE = 2                 # a desync report takes the last records before the first differing step ...
 CENSUS_AFTER = 2                  # ... and the first ones at or after it (the capture that names the split, and the next)
 
@@ -1632,10 +1769,10 @@ def show_in_explorer(path):
         subprocess.Popen(['explorer', f'/select,{path}'], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
-def send_with(master, path, meta, names=False, auto=False, rate=None):
+def send_with(master, path, meta, names=False, auto=False, rate=None, hold=None):
     """master.send_report for a report's meta: the desync's step, the part (a desync report), and the reporter's
     username / Steam name (opt-out) go along when known (a master of an older release ignores them); rate: bytes a
-    second at most (an upload while a game runs)."""
+    second at most (an upload while a game runs); hold: masterclient.Throttled's."""
     more = {}
     extra = {name: meta[key] for key, name in (('part', 'part'), ('desync_tick', 'tick'))
              if isinstance(meta.get(key), int) and not isinstance(meta.get(key), bool)}
@@ -1647,6 +1784,8 @@ def send_with(master, path, meta, names=False, auto=False, rate=None):
         more['extra'] = extra
     if rate:
         more['rate'] = rate
+    if hold is not None:
+        more['hold'] = hold
     return master.send_report(path, meta.get('game', ''), meta.get('release', ''), meta.get('slot', 0),
                               meta.get('kind', 'ended'), meta.get('note', ''), names, auto=auto, **more)
 
@@ -2244,20 +2383,20 @@ def entry_scrubber(entry, names=False):
 # session has the session's places. The text at any other place becomes '<text>', or the stand-in SIDECAR_TYPED gives it.
 SIDECAR_TEXTS = frozenset("""
 .base_class .base_start .base_story[] .build .cards.N.base .cards.N.shaN .cards.N.start .companies .continue.format
-.continue.from.shaN .continue.kind .continue.mission_keys[][] .continue.refs.format .continue.refs.paths[] .continue.refs.vars[]
-.continue.slots.N.active[] .continue.slots.N.blueprints[] .continue.slots.N.foot.room .continue.slots.N.inventory[].ware
-.continue.slots.N.research[] .continue.slots.N.suit .dlcs.* .fixture_form .format .gate_dll_sha .gate_so_sha .hulls.N .join_mode
-.kind .lua_block .mode .mods[].folder .mods[].id .mods[].link .mods[].name .mods[].shaN .mods[].version .mods[].workshop
-.player_macro .player_sector .player_ship .relations .role .saved_game.id .seed .set[] .seta .ships .slots.N.class
-.slots.N.gamestart .slots.N.hull.equipment[].kind .slots.N.hull.equipment[].macro .slots.N.hull.equipment[].path
-.slots.N.hull.macro .slots.N.hull.sector .slots.N.hull.software[] .slots.N.hull.thrusters[] .slots.N.hull.zone
-.slots.N.kit.blueprints[] .slots.N.kit.gamestart .slots.N.kit.inventory[].ware .slots.N.kit.known.sectors[]
-.slots.N.kit.reputation[].faction .slots.N.kit.research[] .slots.N.plots[].copy .slots.N.plots[].cue .slots.N.plots[].extension
-.slots.N.plots[].faction .slots.N.plots[].file .slots.N.plots[].id .slots.N.plots[].keep[] .slots.N.plots[].links.*
-.slots.N.plots[].module .slots.N.plots[].script .slots.N.plots[].set.* .slots.N.plots[].shaN .slots.N.plots[].sources[][]
-.slots.N.plots[].target .slots.N.sector .slots.N.ship .slots.N.world_omitted[] .snapshot.path .snapshot.shaN .snapshot_sha
-.spec_shaN .switches.*
-""".split())
+.continue.from.shaN .continue.kind .continue.mission_keys[][] .continue.refs.format .continue.refs.paths[]
+.continue.refs.vars[] .continue.slots.N.active[] .continue.slots.N.blueprints[] .continue.slots.N.foot.room
+.continue.slots.N.inventory[].ware .continue.slots.N.research[] .continue.slots.N.suit .dlcs.* .fixture_form .format
+.gate_dll_sha .gate_so_sha .hulls.N .join_mode .kind .lua_block .mode .mods[].folder .mods[].id .mods[].link .mods[].name
+.mods[].shaN .mods[].version .mods[].workshop .player_macro .player_sector .player_ship .relations .role .saved_game.id
+.seed .set[] .seta .ships .slots.N.class .slots.N.gamestart .slots.N.hull.equipment[].kind .slots.N.hull.equipment[].macro
+.slots.N.hull.equipment[].path .slots.N.hull.macro .slots.N.hull.sector .slots.N.hull.software[] .slots.N.hull.thrusters[]
+.slots.N.hull.zone .slots.N.kit.blueprints[] .slots.N.kit.gamestart .slots.N.kit.inventory[].ware
+.slots.N.kit.known.sectors[] .slots.N.kit.reputation[].faction .slots.N.kit.research[] .slots.N.sector .slots.N.ship
+.slots.N.world_omitted[] .snapshot.path .snapshot.shaN .snapshot_sha .spec_shaN .switches.* .terran_way.station.macro
+.terran_way.station.owner .terran_way.station.plan .terran_way.station.sector
+""".split()) | {plots + field for plots in ('.slots.N.plots[]', '.own_plots[]') for field in """
+.before[] .copy .cue .extension .faction .file .id .keep[] .links.* .module .script .set.* .shaN .sources[][] .target
+""".split()}
 SIDECAR_TYPED = {'.saved_game.name': '<game name>', '.cards.N.name': '<start name>', '.continue.name': '<save name>',
                  '.continue.from.file': '<save name>'}
 SIDECAR_KEY = re.compile(r'[a-z0-9_:]+')     # how our own keys look
@@ -2820,8 +2959,14 @@ def send_queue(folder, master, log=print, now=None, errors=(OSError,), may_send=
 
 
 def low_priority():
-    """This thread at Windows' lowest priority (the auto report is collected and sent beside other programs)."""
+    """This thread at the lowest priority (the auto report is collected and sent beside other programs). Only for a thread
+    of its own that starts no X4: on Linux it stays so for good, and what it starts has it too."""
     if os.name != 'nt':
+        if sys.platform.startswith('linux'):   # a thread has a nice value of its own there
+            try:
+                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
+            except OSError:
+                pass
         return
     try:
         import ctypes

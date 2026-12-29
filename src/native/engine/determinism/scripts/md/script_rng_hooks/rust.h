@@ -61,4 +61,8 @@ int x4srh_script_rng_status(char *out, size_t capacity);
 static inline int script_rng_status(char *out, size_t capacity) {
     return x4srh_script_rng_status(out, capacity);
 }
+
+/* ---- C headers the Rust module still needs, in this order ---- */
+
+#include "determinism/scripts/md/script_rng_hooks/c_shared_load.h"
 #endif /* X4_RUST_SHELL_SCRIPT_RNG_HOOKS_H */

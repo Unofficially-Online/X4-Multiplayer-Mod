@@ -89,11 +89,7 @@ pub fn join_snapshot(epoch: &mut u64, start: &mut u64, hz: &mut c_uint, armed: &
 
 /// Hot-join admission: restore live dynamic tick-rate epoch at save tick T (C's trate_join_adopt).
 pub fn join_adopt(epoch: u64, start: u64, hz: c_uint, pending: i32) -> bool {
-    if STATE.armed.get() == 0
-        || !tick_hz_valid(hz)
-        || hz < STATE.min_hz.get()
-        || hz > STATE.max_hz.get()
-    {
+    if STATE.armed.get() == 0 || !tick_hz_valid(hz) || hz < STATE.min_hz.get() || hz > STATE.max_hz.get() {
         return false;
     }
     if epoch == 0 {
@@ -105,9 +101,15 @@ pub fn join_adopt(epoch: u64, start: u64, hz: c_uint, pending: i32) -> bool {
     if start == 0 {
         return false;
     }
+    STATE.pending.set(0);
+    STATE.fresh.set(0);
+    // A change on its way: `hz` is step T's rate, not the one it brings. Every permit up to its step
+    // carries it whole, and it is taken from there as the others took it.
+    if pending != 0 {
+        STATE.epoch.set(epoch - 1);
+        return true;
+    }
     hold(Entry { epoch, start, hz });
     STATE.epoch.set(epoch);
-    STATE.pending.set(i32::from(pending != 0));
-    STATE.fresh.set(0);
     true
 }

@@ -5,11 +5,13 @@
  * admission. Compare a ship's row by its key: the first group apart names what the join did not carry. All groups equal
  * and the ship apart after T+1: the cause lies in step T+1 itself. Both write the same rows after T+1, too: there another
  * class or other words of a behaviour name one X4 made anew in that step.
- * JOIN_STEER_IN: key: the classes of its two behaviours, then a hash per group, in the order of join_steer_in_names.
+ * JOIN_STEER_IN: key: the classes of its two behaviours, then a hash per group, in the order of join_steer_in_names,
+ * and in plain numbers what the group way is made of.
  * X4's addresses count as one mark (which differ on every PC), its object numbers as their keys. Read only. */
 #define JOIN_STEER_IN_GROUPS 16u
 #define JOIN_STEER_IN_ROWS 260u /* our bound: ships */
 #define JOIN_STEER_IN_ADDRESS(q) ((q) >= 0x100000000ull && (q) < 0x800000000000ull && !((q) & 7u))
+#define JOIN_STEER_IN_WAY 5u
 #define JOIN_STEER_IN_BANKS 0xad0u /* an Agent's two pathing state banks, behind each other */
 static const char join_steer_in_names[] = "aim,set,want,frames,size,wander,rest,behaviour,fallback,probes,lengths,limits,"
                                           "now,target,way,solver";
@@ -39,7 +41,7 @@ static uint32_t join_steer_in_add(uint32_t h, const unsigned char *p, size_t n) 
 }
 /* n bytes from `at`, eight by eight, an address as one mark. */
 static int join_steer_in_raw(uint32_t *h, const unsigned char *at, size_t n) {
-    static unsigned char bytes[JOIN_SOLVER_BYTES]; /* the main thread's, at a join's step alone */
+    unsigned char bytes[2u * JOIN_PROBE_BANK];
     if (n > sizeof(bytes) || !join_read(at, bytes, n)) {
         return 0;
     }
@@ -68,9 +70,30 @@ static uint64_t join_steer_in_key(const unsigned char *at) {
     uint64_t runtime = 0;
     return join_read(at, &runtime, 8) && runtime ? join_key(runtime, &klass) : 0;
 }
+/* The solver as the package takes it: its own places as offsets, X4's memory as one mark wherever it lies. */
+static int join_steer_in_solver(uint32_t *h, const unsigned char *solver) {
+    const uint32_t mapped = join_cap.solver_mapped; /* the capture's number, not ours */
+    memset(&join_solver_scratch, 0, sizeof(join_solver_scratch));
+    const int ok = join_solver_fill(&join_solver_scratch, solver) &&
+                   !(join_solver_scratch.flags & JOIN_SOLVER_OVERFLOW);
+    join_cap.solver_mapped = mapped;
+    *h = ok ? join_steer_in_add(*h, join_solver_scratch.data, JOIN_SOLVER_BYTES) : *h;
+    return ok;
+}
+/* The group it leads and the formation it follows (is there one); which of X4's two ways to keep clear it uses. */
+static int join_steer_in_way(const unsigned char *agent, unsigned char way[JOIN_STEER_IN_WAY]) {
+    uint64_t group[2]; /* not by JOIN_STEER_IN_ADDRESS: under Proton X4's memory begins below 4 GB */
+    if (!join_read(agent + 0xf18u, group, 16) || !join_read(agent + 0xf5cu, way + 2, 2) ||
+        !join_read(agent + 0xac8u, way + 4, 1)) {
+        return 0;
+    }
+    way[0] = group[0] != 0;
+    way[1] = group[1] != 0;
+    return 1;
+}
 /* One Agent's groups: 1, 2 when something could not be read (its group says nothing then), 0 without a steering model. */
 static int join_steer_in_of(const unsigned char *agent, uint32_t h[JOIN_STEER_IN_GROUPS], uint32_t kind[2]) {
-    unsigned char *model = NULL, *solver = NULL, *target;
+    unsigned char *model = NULL, *solver = NULL, *target, way[JOIN_STEER_IN_WAY];
     uint64_t runtime = 0;
     uintptr_t vt = 0;
     unsigned read = 0, write = 0;
@@ -117,11 +140,9 @@ static int join_steer_in_of(const unsigned char *agent, uint32_t h[JOIN_STEER_IN
         target = object ? join_nav_agent(object) : NULL;
         ok &= !target || join_steer_in_ranges(&h[13], target + now, join_steer_in_bank, 2);
     }
-    ok &= join_steer_in_raw(&h[14], agent + 0xf18u, 0x10u); /* the group it leads, the formation it follows: is there one */
-    ok &= join_steer_in_raw(&h[14], agent + 0xf5cu, 2u);    /* which of X4's two ways to keep clear it uses */
-    ok &= join_steer_in_raw(&h[14], agent + 0xac8u, 1u);
+    ok &= join_steer_in_way(agent, way) && join_steer_in_raw(&h[14], way, sizeof(way));
     ok &= join_read(agent + JOIN_AGENT_SOLVER, &solver, 8);
-    ok &= !solver || join_steer_in_raw(&h[15], solver, JOIN_SOLVER_BYTES);
+    ok &= !solver || join_steer_in_solver(&h[15], solver);
     return ok ? 1 : 2;
 }
 static void join_steer_in_rows(uint64_t tick) {
@@ -131,7 +152,7 @@ static void join_steer_in_rows(uint64_t tick) {
     if (!join_shape_hold_on) {
         return;
     }
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s), **list = NULL;
         uint64_t slots = 0;
         if (!system || !join_read(system + 0x10, &slots, 8) || slots > 0x800000u ||
@@ -161,6 +182,11 @@ static void join_steer_in_rows(uint64_t tick) {
                          (unsigned long long)tick, join_shape_joiner, key, kind[0], kind[1]);
             for (unsigned g = 0; g < JOIN_STEER_IN_GROUPS && n > 0 && n < (int)sizeof(row) - 12; g++) {
                 n += snprintf(row + n, sizeof(row) - (size_t)n, " %08x", h[g]);
+            }
+            unsigned char way[JOIN_STEER_IN_WAY];
+            if (join_steer_in_way(agent, way) && n > 0 && n < (int)sizeof(row) - 24) {
+                n += snprintf(row + n, sizeof(row) - (size_t)n, " way=%x:%x:%x:%x:%x", way[0], way[1], way[2],
+                              way[3], way[4]);
             }
             join_moved_write(row, n, (int)sizeof(row));
         }

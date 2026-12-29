@@ -97,3 +97,9 @@ is in the history before that commit.
 Restored on the Rust release line (0.27.0) as a C module, session default 'sync' as in 0.26.5.9 (10 Dec, a9743593b):
 a continued save split for one step at step 3 in 3 of 4 replays (a docked ship's bay platform one step ahead on
 one PC); with 'sync' 5 of 5 replays had no desync line. Its patches are rows of the gate's original-byte view.
+
+## 28 Dec: a late join's admission
+
+The same two games as in shape_order.md: 35 and 23 animated parts of the other player's sector did not stand at the third
+player in step T+1 (0 in joins without another sector). The admission's makings run on X4's main thread; 'sync' loaded on
+the MoveWorker alone. They count as it now; their rows say thread=a.

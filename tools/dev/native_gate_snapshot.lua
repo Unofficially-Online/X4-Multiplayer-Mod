@@ -47,6 +47,13 @@ assert(hulls==nil or (type(hulls)=='number' and hulls%1==0 and hulls>=1 and hull
 local fixed=cfg.native_gate_snapshot_fixed~=false and assert(package.loadlib('./extensions/x4_lan_lab/native/x4lan_fixedtick_64.dll','luaopen_x4lan_fixedtick'))() or nil
 local owner,spawned,ready,refreshed,saving,done,inspecting,nearby
 local hulls_raised,hulls_count,save_wait,save_why
+-- X4 asks 'may I save' twice: in SaveGame, and once more three frames later, just before it writes. A call that begins
+-- between the two (27 Dec, the Terran cadet's wingmate) makes the second answer no: gameSaved then says so, and no file was
+-- opened. The save is asked for again, SAVE_AGAIN real seconds later at the earliest, once X4 allows it (frame()).
+local SAVE_TRIES=5       -- so many refused in a row stop the capture
+local SAVE_AGAIN=1       -- real seconds (the game may be paused)
+local save_fails=0
+local save_failed_at
 local own_seat_asked   -- game time of the last seat click of player 1's own hull (below)
 -- Optional: a start whose player stands on a station beside a ship its start docks there (native_gate_session_start.py
 -- base form 'seat'): the overlay's generated MD X4LAN_SessionSeat seats the player in that ship (X4's teleport_player)
@@ -199,8 +206,18 @@ RegisterEvent('X4LAN_NativeGate.Refused',function(_,why)
 end)
 RegisterEvent('gameSaved',function(_,success)
  if saving and not done then
-  assert(success==true or success==1,'native snapshot save failed');done=true
-  log('SAVED slot='..slot..' time='..string.format('%.17g',C.GetCurrentGameTime()))
+  if success~=true and success~=1 then
+   save_fails=save_fails+1
+   save_failed_at=getElapsedTime()
+   saving=nil
+   log('SAVE_FAILED count='..save_fails..' time='..string.format('%.17g',C.GetCurrentGameTime())..' '..save_refusal())
+   -- the pause of this capture off again: a call X4 waits for ends only while the game runs
+   Unpause()
+   if C.IsGamePaused() then Unpause(true) end
+   return
+  end
+  done=true
+  log('SAVED slot='..slot..' time='..string.format('%.17g',C.GetCurrentGameTime())..' failed='..save_fails)
  end
 end)
 RegisterEvent('X4LAN_NativeGate.Attention',function(_,count) nearby=tonumber(count) end)
@@ -290,6 +307,15 @@ local function frame()
  if saving then
   waiting('saved','the save was asked for; no gameSaved yet')
   return
+ end
+ assert(save_fails<SAVE_TRIES,'native snapshot save failed '..save_fails..' times')
+ if save_failed_at then
+  local since=getElapsedTime()-save_failed_at
+  if since>=0 and since<SAVE_AGAIN then
+   waiting('save_again','X4 refused the save it had allowed; asked again')
+   return
+  end
+  save_failed_at=nil
  end
  if not inspecting then inspecting=true;AddUITriggeredEvent('X4LAN_NativeGate','InspectAttention',{});return end
  if nearby==nil then

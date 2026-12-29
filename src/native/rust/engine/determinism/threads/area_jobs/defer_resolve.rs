@@ -1,12 +1,13 @@
 //! The area job's request (MoveWorker, simulation thread): queued on X4's job threads with its post kept for the
-//! tick T + DEFER_TICKS, or run at once (C's areaj_defer). A full table, a refused QueueJob, a save's window or a
-//! request outside an admitted frame runs at once as before.
+//! tick T + DEFER_TICKS, or run at once (C's areaj_defer). In a save's window it runs on this thread, and its post is
+//! made behind this very step. A full table, a refused QueueJob or a request outside an admitted frame runs at once
+//! as before.
 use x4::{Address, Ordering};
 
 use super::c_api::{self, QueueFn};
 use super::state::STATE;
-use super::types::{DEFER_TICKS, JOB_FREE, JOB_QUEUED, PAYLOAD_BYTES};
-use super::{keys_compute, posts_apply};
+use super::types::{AREA_SITE, DEFER_TICKS, JOB_DONE, JOB_FAILED, JOB_FREE, JOB_QUEUED, PAYLOAD_BYTES};
+use super::{jobs_apply, keys_compute, posts_apply};
 
 /// A request may be deferred: deferral on, the post site ours, an admitted frame on the UI thread (C's
 /// areaj_live_request; its reads in C's order).
@@ -18,10 +19,11 @@ fn request_live() -> bool {
         && x4::os::thread_id() == c_api::ui_thread()
 }
 
-/// The request: (true, key) when queued; (false, key) when it runs at once with `key` (0: not live, the place
-/// in the tick not taken yet) (C's areaj_defer).
+/// The request: (true, key) when queued, or done in a save's window; (false, key) when it runs at once with
+/// `key` (0: not live, the place in the tick not taken yet) (C's areaj_defer).
 pub fn request_defer(
     queue: Option<QueueFn>,
+    tls: Address,
     mgr: Address,
     callback: Address,
     payload: Address,
@@ -33,9 +35,10 @@ pub fn request_defer(
     }
     let (key, ordinal) = keys_compute::key_compute();
     let tick = c_api::issued_tick();
-    if STATE.window_to.get() != 0 && (STATE.window_from.get()..=STATE.window_to.get()).contains(&tick) {
+    let in_window =
+        STATE.window_to.get() != 0 && (STATE.window_from.get()..=STATE.window_to.get()).contains(&tick);
+    if in_window {
         STATE.window_inline.set(STATE.window_inline.get() + 1);
-        return (false, key);
     }
     let free = STATE.jobs.iter().find(|job| posts_apply::state_read(job) == JOB_FREE);
     let Some(job) = free else {
@@ -48,7 +51,7 @@ pub fn request_defer(
     job.hash.set(0);
     job.us.set(0);
     job.callback.set(callback);
-    job.release.set(tick.wrapping_add(DEFER_TICKS));
+    job.release.set(if in_window { tick } else { tick.wrapping_add(DEFER_TICKS) });
     if STATE.window_to.get() != 0
         && tick < STATE.window_from.get()
         && job.release.get() > STATE.window_from.get()
@@ -63,6 +66,14 @@ pub fn request_defer(
     job.event.set(Address::NULL);
     job.time.set(0.0);
     job.posted.set(0);
+    if in_window {
+        let ok = jobs_apply::job_run(job, tls);
+        job.state.swap(if ok { JOB_DONE } else { JOB_FAILED }, Ordering::SeqCst);
+        if ok {
+            c_api::site_inlined_count(AREA_SITE);
+        }
+        return (true, key);
+    }
     job.state.swap(JOB_QUEUED, Ordering::SeqCst);
     let queued_at = c_api::job_queued_payload(job);
     if c_api::queue_call(queue, mgr, c_api::background_callback(), queued_at, cat, prio) < 0 {

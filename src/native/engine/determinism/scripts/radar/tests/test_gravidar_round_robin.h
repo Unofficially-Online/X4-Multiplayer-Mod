@@ -37,7 +37,9 @@ static void test_as_reset(void) {
     ai_sched_stage = "idle";
     ai_sched_mask = 0;
     ai_sched_held = ai_sched_released = ai_sched_permuted = 0;
-    ai_sched_order_count = 0;
+    ai_sched_order_count = ai_sched_left = 0;
+    memset(ai_sched_left_out, 0, sizeof(ai_sched_left_out));
+    ai_sched_left_passes = 0;
     ai_sched_hold_phase = ai_sched_hold_enabled = ai_sched_orders = ai_sched_order_restores =
             ai_sched_order_moved = 0;
     ai_sched_order_hash = ai_sched_order_unmapped = ai_sched_priority_native = ai_sched_priority_portable = 0;
@@ -434,6 +436,17 @@ static void test_ai_schedule(void) {
     *(unsigned char **)(sectors[0] + 0x60) = macro_other;
     assert(ai_sched_publish_with(test_as_native, worker, 0) && ai_sched_order_fallback == 2 &&
            ai_sched_settle() && !memcmp(order, before, sizeof(order)));
+    { /* A late joiner whose load lists two sectors of one name that the session's radar never heard of. */
+        const uint64_t session[4] = {10, 20, 40, UINT64_MAX};
+        *(unsigned char **)(sectors[0] + 0x60) = macro_long;
+        assert(ai_sched_leave_out(session, 4) && ai_sched_left == 2 && ai_sched_left_out[0] &&
+               ai_sched_left_out[3]);
+        assert(ai_sched_publish_with(test_as_native, worker, 0) && ai_sched_permuted &&
+               *(unsigned char **)(worker + 0x68c0) == order + 4 * 32);
+        assert(ai_sched_settle() && !memcmp(order, before, sizeof(order)));
+        assert(ai_sched_leave_out(NULL, 0) && !ai_sched_left && !ai_sched_left_out[0]);
+        *(unsigned char **)(sectors[0] + 0x60) = macro_other;
+    }
     *(uint64_t *)(sectors[0] + 8) = 101;
     *(unsigned char **)(sectors[0] + 0x60) = NULL;
     *(unsigned char **)(sectors[0] + 0x70) = NULL;
@@ -443,6 +456,53 @@ static void test_ai_schedule(void) {
     *(void **)(X4P(0x2ba5430) + 18 * 8) = prior_getter;
     assert(ai_sched_publish_with(test_as_native, worker, 0) && !ai_sched_order_fallback &&
            !ai_sched_fallbacks(note, sizeof(note)) && ai_sched_settle());
+    { /* A late joiner's load lists a sector (saved 30) that the session's round does not have: it goes behind all
+       * others and the list ends before it, for the pass alone; count, cursor and hash are the session's. */
+        const uint64_t session[5] = {10, 20, 40, 50, UINT64_MAX}, more[6] = {10, 20, 35, 40, 50, UINT64_MAX};
+        const unsigned round[6] = {1, 4, 2, 0, 5, 3};
+        unsigned char *const *end = (unsigned char *const *)(worker + 0x68c0);
+        uint64_t count = 0, rounds = ai_sched_left_passes;
+        /* the session: the same list without that sector */
+        memcpy(swap, order + 3 * 32, 32);
+        memmove(order + 3 * 32, order + 4 * 32, 2 * 32);
+        *(unsigned char **)(worker + 0x68c0) = order + 5 * 32;
+        assert(ai_sched_publish_with(test_as_native, worker, 0) && ai_sched_settle());
+        uint64_t session_hash = ai_sched_order_hash;
+        memmove(order + 4 * 32, order + 3 * 32, 2 * 32);
+        memcpy(order + 3 * 32, swap, 32);
+        *(unsigned char **)(worker + 0x68c0) = order + 6 * 32;
+        assert(!memcmp(order, before, sizeof(order)) && ai_sched_list(worker, &count) && count == 6);
+        assert(ai_sched_publish_with(test_as_native, worker, 0) && ai_sched_settle() &&
+               ai_sched_order_hash != session_hash && ai_sched_left_passes == rounds); /* nothing left out yet */
+        assert(!ai_sched_leave_out(more, 6) && !ai_sched_left &&
+               !ai_sched_left_out[3]); /* the session has one that is not here: refused */
+        worker[0x6988] = 0;
+        assert(!ai_sched_leave_out(session, 5) && !ai_sched_left); /* a pass is running */
+        worker[0x6988] = 1;
+        assert(ai_sched_leave_out(session, 5) && ai_sched_left == 1 && ai_sched_left_out[3]);
+        assert(ai_sched_list(worker, &count) && count == 5);
+        *t.slot = 4;
+        ai_sched_cursor = 4;
+        ai_sched_count = 5;
+        ai_sched_pending = 0;
+        ai_sched_admitted = 1;
+        assert(ai_sched_frame());
+        assert(ai_sched_publish_with(test_as_native, worker, 0) && ai_sched_permuted &&
+               ai_sched_order_hash == session_hash && *end == order + 5 * 32 &&
+               ai_sched_left_passes == rounds + 1);
+        for (unsigned i = 0; i < 6; i++) {
+            assert(!memcmp(order + i * 32, before + round[i] * 32, 32));
+        }
+        order[5 * 32 + 16] ^= 0xff; /* the entry behind the end is still the list's own */
+        assert(ai_sched_settle() && *end == order + 6 * 32 && order[3 * 32 + 16] != before[3 * 32 + 16]);
+        order[3 * 32 + 16] ^= 0xff;
+        assert(!memcmp(order, before, sizeof(order)));
+        *t.slot = 0; /* from 4 over five entries: 0, not 5 */
+        assert(ai_sched_frame() && ai_sched_cursor == 0 && ai_sched_count == 5);
+        assert(ai_sched_leave_out(NULL, 0) && !ai_sched_left);
+        ai_sched_admitted = ai_sched_pending = 0;
+        ai_sched_cursor = ai_sched_count = 0;
+    }
     assert(ai_sched_publish_with(test_as_native, worker, 0) && ai_sched_permuted);
     *(unsigned char **)(order + 5 * 32) = sectors[0];
     assert(!ai_sched_settle() && !strcmp(ai_sched_stage, "order_changed"));
@@ -468,7 +528,7 @@ static void test_ai_schedule(void) {
     ai_sched_armed = 1;
     assert(ai_sched_bind());
 
-    /* Worst-case status fits the 1024-byte Lua buffer. */
+    /* Worst-case status fits the 1280-byte Lua buffer. */
     ai_sched_armed = 1;
     ai_sched_mask = 7;
     ai_sched_failures = INT64_MIN;
@@ -480,9 +540,10 @@ static void test_ai_schedule(void) {
     ai_sched_irregular = ai_sched_hold_phase = ai_sched_hold_enabled = ai_sched_orders =
             ai_sched_order_restores = ai_sched_order_moved = UINT64_MAX;
     ai_sched_priority_native = ai_sched_priority_portable = UINT64_MAX;
-    ai_sched_order_count = UINT_MAX;
+    ai_sched_order_count = ai_sched_left = UINT_MAX;
+    ai_sched_left_passes = UINT64_MAX;
     ai_sched_order_fallback = ai_sched_order_unmapped = ai_sched_order_collisions = UINT64_MAX;
-    char wide[1024];
+    char wide[1280];
     int width = ai_sched_status(wide, sizeof(wide));
     assert(width > 0);
     printf("AI schedule worst-case status %d bytes\n", width);

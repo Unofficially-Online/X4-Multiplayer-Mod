@@ -6,12 +6,12 @@ use x4::lua::Lua;
 use super::c_api;
 use super::entry_install::install;
 
-/// gate.mpp_discovery(1): 1 when missions per player is armed, no tick was issued yet, the argument is 1 and the
-/// hook is installed, else 0 (C's lua_mpp_discovery, its checks in C's order).
+/// gate.mpp_discovery(1): 1 when missions per player is armed, no tick was issued yet or the hook is in
+/// already (scripts that start again), the argument is 1 and the hook is installed, else 0 (C's order).
 pub fn mpp_discovery(lua: &mut Lua) -> i32 {
     let ok = gate::accept_frame_thread()
         && c_api::missions_armed()
-        && c_api::issued() == 0
+        && (c_api::issued() == 0 || c_api::installed())
         && lua.number(1) == 1.0
         && install();
     lua.push_flag(ok);

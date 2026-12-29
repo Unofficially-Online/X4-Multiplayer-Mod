@@ -29,6 +29,19 @@ pub(crate) fn open_cue() -> Option<(Address, u64)> {
 
 /// The key of whose script or cue runs on this thread, and its name; None outside one.
 pub(crate) fn running() -> Option<(u64, [c_char; types::NAME_BYTES])> {
+    name_running();
     let frame = c_api::frame(c_api::current_frame())?;
     Some((frame.id.owner.get(), frame.id.name.get()))
+}
+
+/// The script that runs on this thread gets its name back when its frame was opened without one (part DICE of
+/// X4MP_SCRIPT_CUTS). Whoever reads the running frame's name asks this first.
+pub(crate) fn name_running() {
+    if let Some(frame) = c_api::frame(c_api::current_frame())
+        && frame.id.kind.get() == types::KIND_AI
+        && frame.id.name.at(0) == 0
+        && x4::gate::on_frame_thread()
+    {
+        owners_resolve::fill_ai_name(&frame.id);
+    }
 }

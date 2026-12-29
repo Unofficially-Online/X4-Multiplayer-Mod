@@ -6,7 +6,9 @@ use x4::data::cue;
 use super::c_api::{self, NAME_BYTES, sample_u32, sample_u64};
 use super::owners_find::{self, definition_of, is_cue_at};
 use super::state::{STATE, count};
-use super::types::{PLACE_DENIED_CUE, PLACE_DENIED_NAMES, PLACE_DENIED_SCRIPTS, PLACE_SEEN, STORY_STEP};
+use super::types::{
+    PLACE_DENIED_CUE, PLACE_DENIED_NAMES, PLACE_DENIED_SCRIPTS, PLACE_SEEN, STORY_PASS, STORY_STEP,
+};
 
 /// A cue's state, all ones when unreadable (mpp_cue_state).
 pub fn cue_state(cue_at: Address) -> u32 {
@@ -60,11 +62,21 @@ pub fn script_denied(cue_at: Address) -> bool {
     n > 0 && &name[..n as usize] == PLACE_DENIED_CUE
 }
 
-/// The step of ours that stands for its whole story, by its own name (mpp_story_step).
-pub fn story_step(cue_at: Address) -> bool {
+/// This cue's own name is this one (mpp_cue_named).
+fn named(cue_at: Address, wanted: &[u8]) -> bool {
     let mut name = [0u8; NAME_BYTES];
     let n = c_api::cue_string_at(definition_of(cue_at).value().wrapping_add(cue::OWN_NAME), &mut name);
-    n > 0 && &name[..n as usize] == STORY_STEP
+    n > 0 && &name[..n as usize] == wanted
+}
+
+/// The step of ours that also takes a story somebody holds (mpp_story_pass).
+pub fn story_pass(cue_at: Address) -> bool {
+    named(cue_at, STORY_PASS)
+}
+
+/// The steps of ours that stand for their whole story (mpp_story_step).
+pub fn story_step(cue_at: Address) -> bool {
+    named(cue_at, STORY_STEP) || story_pass(cue_at)
 }
 
 /// The forward does not hand a place event to this cue (its script or its own name above); counted

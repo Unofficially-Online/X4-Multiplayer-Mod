@@ -225,8 +225,8 @@ fn release_component_ref_with(
     let Some(vtable) = read_addr(interface).filter(|v| !v.is_null()) else {
         return;
     };
-    let Some(entry) =
-        read_addr(vtable.offset(reference::slot::REFERENCE_INTERFACE_RELEASE.offset())).filter(|e| !e.is_null())
+    let Some(entry) = read_addr(vtable.offset(reference::slot::REFERENCE_INTERFACE_RELEASE.offset()))
+        .filter(|e| !e.is_null())
     else {
         return;
     };
@@ -416,7 +416,10 @@ mod tests {
         assert_eq!(base.offset(component::REFERENCE_COUNT).load_plain::<i32>(), 0);
         assert_eq!(base.offset(component::REFERENCE_STATE).load_plain::<i32>(), 3);
         assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
-        assert_eq!(LAST_IFACE.load(Ordering::SeqCst), base.offset(reference::XLIB_REFERENCE_INTERFACE).value());
+        assert_eq!(
+            LAST_IFACE.load(Ordering::SeqCst),
+            base.offset(reference::XLIB_REFERENCE_INTERFACE).value()
+        );
 
         // Already state 3 (queued on ReleaseList): second release is a no-op.
         release_component_ref_with(base, read_i32, read_addr);

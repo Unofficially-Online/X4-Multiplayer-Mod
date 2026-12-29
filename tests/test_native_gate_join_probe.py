@@ -515,6 +515,22 @@ end
                 self.assertEqual(rows, [f'JoinPlotWatch@{T+1}'] if enabled else [])
                 self.assertEqual(lua.eval('named'), '101,0,103' if enabled else None)
 
+    def test_the_waiting_steps_are_tied_anew_at_t_plus_1_on_every_client(self):
+        # native_gate_own_ties: only the guest's X4 loaded and tied every step to player 1; so every client ties them anew
+        save_at = {4: (3, join.record_blob(join.encode_record(op=join.OP_SAVE_AT, slot=3, tick=T, mask=3, nonce=7)))}
+        for enabled in (False, True):
+            extra = f'X4LAN_CONFIG.native_gate_own_ties={str(enabled).lower()}'
+            extra += """
+tie_calls=0
+package.loadlib('gate')().mpp_ties=function() tie_calls=tie_calls+1;return 3 end
+"""
+            host, text = self.session(extra, inputs=save_at)
+            for lua in (host, self.joiner(text, extra)):
+                self.assertEqual(lua.eval('tie_calls'), int(enabled))
+                rows = [r for call in lua.globals().logs.values() for r in str(call).splitlines() if 'MPP_TIES' in r]
+                self.assertEqual(len(rows), int(enabled))
+                self.assertTrue(all(f'MPP_TIES tick={T+1} why=join tied=3' in r for r in rows), rows)
+
     def test_the_join_census_captures_the_world_at_t_plus_1_on_the_session_and_the_joiner(self):
         # native_gate_world_hash_join (1.6): a session client that applied the SAVE_AT of T captures its world at T+1 (in the
         # mask or not), the joiner at its tick base + 1; both declare that capture from T+1 on, the strides stay. T+1 is a

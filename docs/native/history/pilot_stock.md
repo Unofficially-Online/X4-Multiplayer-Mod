@@ -340,3 +340,15 @@ the player's step sees the byte. A further slot in travel has it still on (the h
 played in the step of the first record with the bit (`pstk_menu_hold_turned`), without a second event for the HUD. A
 slot's first record never counts as turned: a late joiner's would. The session's start forgets who had one, so
 that the players who were there before a Resync and one who comes with a new X4 say the same of the first record.
+
+## 28 Dec: direct mouse steering for players 2 to 8
+
+X4's direct mouse steering (key 0x144) sends ranges 0x1d to 0x20 to `0xd87f70`, which writes the mouse's way to
+`0x2f4b744..74c`; the cursor read `0xd88a10` turns it into the steering output `0x2f4b738..740` and sets the way to zero.
+The ranges are local ones, so on a presenting client the handler ran inside the presentation scope, and its end put the
+bytes back before the read: the mode did nothing for players 2 and up. The client now keeps the way itself
+(`pstk_direct`), taken inside the scope and laid under the one cursor read the record takes.
+
+The read also moves the output from its last value towards the new one (at most twice the frame time a frame). In a
+session the last step's replayed record stands there, for player 1 six steps old, for the others player 1's. Both now
+begin from this client's own last value, as X4 alone does. Status: `direct=kept/read` in PILOT_STOCK_STATUS.

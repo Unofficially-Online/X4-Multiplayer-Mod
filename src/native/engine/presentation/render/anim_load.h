@@ -133,11 +133,11 @@ static int animld_fail(const char *why) {
 static sorder_loader animld_loader(void) {
     return animld_loader_test ? animld_loader_test() : sorder_native_loader();
 }
-/* The simulation's thread in a frame where loads are synchronous: admitted frames, and the boot frames after
- * X4's own loading. */
+/* The simulation's thread in a frame where loads are synchronous: admitted frames, a late join's admission,
+ * and the boot frames after X4's own loading. */
 static int animld_sync_frame(const sorder_loader *loader) {
-    if (animld_mode != ANIMLD_SYNC || !animld_installed || !stats.active ||
-        GetCurrentThreadId() != ui_thread || InterlockedCompareExchange64(&animld_failures, 0, 0)) {
+    if (animld_mode != ANIMLD_SYNC || !animld_installed || !stats.active || !step_makes_here() ||
+        InterlockedCompareExchange64(&animld_failures, 0, 0)) {
         return 0;
     }
     if (boot_phase == 3) {
@@ -227,7 +227,7 @@ static int animld_before(const sorder_loader *loader, uint64_t key, int *loaded)
 
 /* Rows only in admitted frames on the simulation's thread (the boot's makings would fill the ring). */
 static int animld_rows_live(void) {
-    return animld_installed && stats.active && boot_phase == 3 && GetCurrentThreadId() == ui_thread;
+    return animld_installed && stats.active && boot_phase == 3 && step_makes_here();
 }
 /* The set's name, portable: the template's. */
 static void animld_name(const unsigned char *set, char out[ANIMLD_NAME]) {
@@ -278,7 +278,7 @@ static void animld_note(char kind, unsigned char *set, uint64_t owner, int befor
     r.kind = (uint8_t)kind;
     r.owner = owner;
     r.set = (uint64_t)(uintptr_t)set;
-    r.thread = GetCurrentThreadId() == ui_thread ? 'm' : 'o';
+    r.thread = GetCurrentThreadId() == ui_thread ? 'm' : 'a'; /* a: at a late join's admission */
     r.before = (uint8_t)(before < 0 ? 3 : before);
     r.after = (uint8_t)(after != 0);
     r.loaded = (uint8_t)loaded;
@@ -353,7 +353,7 @@ static int animld_row_text(uint64_t index, char *out, size_t cap) {
  * passes X4's 1 on. */
 static void *animld_make_with(animld_asset_fn original, void *manager, uint64_t key, uint64_t a3,
                               unsigned char *set) {
-    if (GetCurrentThreadId() != ui_thread) {
+    if (!step_makes_here()) {
         InterlockedIncrement64(&animld_foreign);
         return original(manager, key, a3, 1);
     }
@@ -386,7 +386,7 @@ static int animld_read_alone(animld_reader_fn original, unsigned char *timeline,
     unsigned char *set = NULL;
     uint64_t key = 0, owner = 0;
     uint8_t was = 0, now = 0;
-    if (GetCurrentThreadId() != ui_thread) {
+    if (!step_makes_here()) {
         InterlockedIncrement64(&animld_foreign);
         return original(timeline);
     }
@@ -447,7 +447,7 @@ static int animld_read_with(animld_reader_fn original, unsigned char *timeline) 
 static void *animld_init_with(animld_part_fn original, animld_reader_fn reader, void *part) {
     unsigned char *set = original(part);
     uint8_t was = 1, now = 1;
-    if (!set || GetCurrentThreadId() != ui_thread) {
+    if (!set || !step_makes_here()) {
         return set;
     }
     ++animld_inits;

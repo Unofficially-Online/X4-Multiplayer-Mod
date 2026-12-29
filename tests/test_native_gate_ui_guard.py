@@ -56,6 +56,18 @@ class TableTests(unittest.TestCase):
         self.assertEqual(uirep.options.UI_GUARD_GROUPS, inv.GROUPS)
         self.assertEqual(uirep.players.UI_GUARD_GROUPS, inv.GROUPS)
 
+    def test_the_deeds_only_a_mod_could_call(self):
+        # No prototype of X4's names them: they answer a number, a flag or nothing, and none is an order's own entry.
+        rows = [r for r in table_rows() if r['group'] == 'mods']
+        self.assertEqual({r['name'] for r in rows}, set((inv.MODS_FFI + ' ' + inv.MODS_LUA).split()))
+        self.assertEqual((len(rows), {(r['ret'], r['covered'], r['checkonly']) for r in rows}), (24, {('ZERO', 0, -1)}))
+
+    def test_x4s_readers_of_a_rule(self):
+        # A rule made in the session has a number of ours until X4's is known: the faction family claims these, nobody refuses.
+        rows = [r for r in table_rows() if r['group'] == 'reads']
+        self.assertEqual({r['name'] for r in rows}, set(inv.READS_FFI.split()))
+        self.assertEqual({(r['kind'], r['covered'], r['checkonly']) for r in rows}, {('ffi', 0, -1)})
+
     def test_the_p3_and_economy_entry_points_of_the_report_are_in(self):
         names = {name for _, name in inv.INVENTORY}
         for name in ('StartConversationFromMenu', 'StartSubConversationFromMenu', 'SelectDialogOption', 'AddUITriggeredEvent', 'SignalObject',
@@ -67,7 +79,8 @@ class TableTests(unittest.TestCase):
         for name in ('SetGuidance', 'EndGuidance', 'ShowInfoLine', 'SetPlayerCameraCockpitView', 'SetMapRenderTradeOffers', 'OpenMenu'):
             self.assertNotIn(name, names)
         query = re.compile(r'^(Get|Is|Has|Can|Are|Check|Count|Does|Was|Find)[A-Z]')
-        self.assertFalse([n for n in names if query.match(n) and n != 'GetUp'])   # GetUp: the docked menu's "Get up", an action
+        # GetUp: the docked menu's "Get up", an action. The group 'reads' is let through and claimed for the numbers alone.
+        self.assertFalse([n for n in names - set(inv.READS_FFI.split()) if query.match(n) and n != 'GetUp'])
 
     def test_what_the_replay_hooks_itself_is_covered_by_its_family(self):
         hooks = re.findall(r'\{"(\w+)",0x([0-9a-f]+)u,\d+,(UIREP_\w+|0),', code(REPLAY_H, True))
@@ -199,11 +212,12 @@ class EventsTests(unittest.TestCase):
         self.assertEqual(uirep.values(g.stock_calls), [])
         self.assertTrue(any('UI_REPLAY_REFUSED what=AddUITriggeredEvent why=unmapped' in l for l in uirep.values(g.logs)))
 
-    def test_a_ui_only_event_runs_where_it_was_made_on_every_slot(self):
+    def test_a_ui_only_event_reaches_no_script_on_any_slot(self):
+        # Handed to X4 it woke every cue that listens for a UI event, on the clicking PC alone (md-0296m8-click-w, step 1823).
         for slot in (1, 2):
             lua, g = self.session(slot)
             lua.execute("LOCAL=1;env.AddUITriggeredEvent('TopLevelMenu','');env.AddUITriggeredEvent('TopLevelMenu','menu_close')")
-            self.assertEqual(uirep.values(g.stock_calls), ['AddUITriggeredEvent:TopLevelMenu//nil'])
+            self.assertEqual(uirep.values(g.stock_calls), [])
             logs = uirep.values(g.logs)
             self.assertIn('UI_REPLAY_LOCAL what=AddUITriggeredEvent args=TopLevelMenu/ why=ui_only', logs)
             if slot == 1:   # the other control is a world event: captured as before
@@ -235,8 +249,8 @@ class EventsTests(unittest.TestCase):
         lua, _ = uirep.client()
         self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.families({'events'})"), 256)
         self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.families({'flight','events'})"), 512+256)
-        self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.guard_groups('all')"), 2**14-1)
-        self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.guard_groups(true)"), 2**14-1)
+        self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.guard_groups('all')"), 2**16-1)
+        self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.guard_groups(true)"), 2**16-1)
         self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.guard_groups({'trade','missions'})"), 8+256)
         for text in ("{}", "{'trade','trade'}", "{'seta'}", "'some'", "false"):
             mask, why = lua.eval(f'X4LAN_UI_REPLAY_CORE.guard_groups({text})')
@@ -255,7 +269,7 @@ class GuardLogTests(unittest.TestCase):
     def test_refusals_are_logged_and_shown_at_most_every_90_ticks(self):
         lua, g = uirep.client()
         lua.execute(GUARD + '''
-          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=1,slot_ships=function() return {} end,guard=16383,
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=1,slot_ships=function() return {} end,guard=65535,
             notify=function(text) notices[#notices+1]=text end})
           GUARD_ROWS='60:AddPlayerMoney:trade:refused:-,60:SetComponentName:assets:refused:-';S.frame(60)
           GUARD_ROWS='100:StartConversationFromMenu:conversation:refused:-';S.frame(100)
@@ -264,6 +278,7 @@ class GuardLogTests(unittest.TestCase):
           GUARD_ROWS='250:AddUITriggeredEvent:events:ui_only:TopLevelMenu/,250:AddUITriggeredEvent:events:refused:MapMenu/,'..
             '251:SignalObject:events:refused:accept';S.frame(251)
           GUARD_ROWS='300:AddUITriggeredEvent:events:ui_only:TopLevelMenu/';S.frame(400)
+          GUARD_ROWS='500:SetCommander:mods:refused:a_mod/menu.lua';S.frame(501)
         ''')
         rows = [l for l in uirep.values(g.logs) if l.startswith('UI_GUARD')]
         self.assertEqual(rows, ['UI_GUARD_REFUSED tick=60 op=AddPlayerMoney group=trade', 'UI_GUARD_REFUSED tick=60 op=SetComponentName group=assets',
@@ -272,8 +287,10 @@ class GuardLogTests(unittest.TestCase):
                                 'UI_GUARD_PASSED tick=250 op=AddUITriggeredEvent group=events args=TopLevelMenu/ why=ui_only',
                                 'UI_GUARD_REFUSED tick=250 op=AddUITriggeredEvent group=events args=MapMenu/',
                                 'UI_GUARD_REFUSED tick=251 op=SignalObject group=events args=accept',
-                                'UI_GUARD_PASSED tick=300 op=AddUITriggeredEvent group=events args=TopLevelMenu/ why=ui_only'])
-        # The info line: refusals only, at most every 90 ticks (the last refusal of a frame); a UI-only event shows nothing.
+                                'UI_GUARD_PASSED tick=300 op=AddUITriggeredEvent group=events args=TopLevelMenu/ why=ui_only',
+                                'UI_GUARD_REFUSED tick=500 op=SetCommander group=mods args=a_mod/menu.lua quiet=1'])
+        # The info line: refusals only, at most every 90 ticks (the last refusal of a frame); a UI-only event shows nothing,
+        # and what a mod's page alone calls stands in the log only.
         self.assertEqual(uirep.values(g.notices), ['Multiplayer: SetComponentName is not shared between the players yet - nothing happened.',
                                                    'Multiplayer: AbortMission is not shared between the players yet - nothing happened.',
                                                    'Multiplayer: SignalObject is not shared between the players yet - nothing happened.'])
@@ -363,10 +380,10 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(c.errors(), [], c.values('logs')[-3:])
             calls = c.values('ui_calls')
             self.assertLess(calls.index('guard_pins'), calls.index('arm:3'))
-            self.assertEqual(calls[calls.index('arm:3')+1], 'guard:16383')
+            self.assertEqual(calls[calls.index('arm:3')+1], 'guard:65535')
             logs = c.values('logs')
             self.assertTrue(any('UI_GUARD_PINS ok=1' in line for line in logs))
-            self.assertTrue(any(f'UI_GUARD_ARMED slot={c.slot} groups=16383 entries=280' in line for line in logs))
+            self.assertTrue(any(f'UI_GUARD_ARMED slot={c.slot} groups=65535 entries=280' in line for line in logs))
             self.assertIn('mark:1', calls)                    # the probe's own frame is marked: its calls pass the guard
 
     def test_a_refusal_reaches_the_log_and_never_the_screen(self):

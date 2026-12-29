@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tools/dev'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lockstep.launcher import lobby, masterclient, nethost, netjoin, netkit, netlan, netplay  # noqa: E402
+from lockstep.launcher import linuxplat, lobby, masterclient, nethost, netjoin, netkit, netlan, netplay  # noqa: E402
 from lockstep.master import games, server  # noqa: E402
 import master_support  # noqa: E402
 import native_gate_milestones as milestones  # noqa: E402
@@ -195,6 +195,13 @@ class LobbyFirstFlowTests(unittest.TestCase):
         ok = fakes.wait_for(lambda: fl.state.phase == phase, seconds)
         self.assertTrue(ok, f'phase {fl.state.phase} {fl.state.lines}, not {phase}; logs: {fl.logs[-8:]}')
 
+    @staticmethod
+    def both_here(host):
+        """The host may start alone (the places still empty stay open), so 'can start' alone is true before the joiner is in
+        the lobby: a Start then makes the session without that player, and once more when they come (make_room)."""
+        page = host.state.view()[3]
+        return len(page.get('players') or ()) == 2 and page.get('can_start') is True
+
     def test_master_lobby_first_zero_precapture_single_build_and_autostart(self):
         with tempfile.TemporaryDirectory() as tmp:
             master = server.Master(server.MasterOptions(
@@ -223,7 +230,7 @@ class LobbyFirstFlowTests(unittest.TestCase):
 
                 joiner = self.flow('joiner', real_net(), master_url=url, dlcs={'ego_dlc_terran': '900'})
                 joiner.request('JOINCODE|' + code)
-                self.assertTrue(fakes.wait_for(lambda: host.state.view()[3].get('can_start') is True, 15),
+                self.assertTrue(fakes.wait_for(lambda: self.both_here(host), 15),
                                 (host.state.lines, joiner.state.lines, joiner.logs[-8:]))
                 # Still ZERO session builds and ZERO downloads while in waiting room!
                 self.assertEqual(host.backend.hosted, [])
@@ -392,7 +399,7 @@ class LobbyFirstFlowTests(unittest.TestCase):
                 # Only the joiner's own_card() returns p2_card (host has no own card)
                 with mock.patch.object(netjoin.JoinJob, 'own_card', return_value=p2_card):
                     joiner.request('JOINCODE|' + code)
-                    self.assertTrue(fakes.wait_for(lambda: host.state.view()[3].get('can_start') is True, 15),
+                    self.assertTrue(fakes.wait_for(lambda: self.both_here(host), 15),
                                     (host.state.lines, joiner.state.lines, joiner.logs[-8:]))
                     host.request('START')
                     mine = host.take_start(timeout=20)
@@ -446,7 +453,7 @@ class LobbyFirstFlowTests(unittest.TestCase):
                 joiner = self.flow('joiner-picks', real_net(), master_url=url, dlcs={'ego_dlc_terran': '900'})
                 with mock.patch.object(netjoin.JoinJob, 'own_card', return_value=p2_pick):
                     joiner.request('JOINCODE|' + code)
-                    self.assertTrue(fakes.wait_for(lambda: host.state.view()[3].get('can_start') is True, 15),
+                    self.assertTrue(fakes.wait_for(lambda: self.both_here(host), 15),
                                     (host.state.lines, joiner.state.lines, joiner.logs[-8:]))
                     host.request('START')
                     mine = host.take_start(timeout=20)
@@ -620,6 +627,20 @@ class OptionBPlusTemplateTests(unittest.TestCase):
             self.assertEqual(built.sha256, save_sha)
             self.assertEqual(built.recipe['session']['late_slots'], [2, 3])
             self.assertNotIn('continue', built.recipe['session'])
+            # The autosave: every 15 minutes, with open places too (off there until 27 Dec); a native Linux host has none
+            # (build_play_overlay refuses an interval there).
+            (kit.root / 'native/libx4lan_gate_64.so').write_bytes(b'a native Linux gate')
+            for opened, rejoin, linux, minutes in (((), False, False, 15), ((2, 3), False, False, 15), ((), True, False, 15),
+                                                   ((3,), True, False, 15), ((2, 3), False, True, 0), ((), False, True, 0)):
+                with self.subTest(opened=opened, rejoin=rejoin, linux=linux), \
+                        mock.patch.object(linuxplat, 'is_native_linux', lambda environ=None: linux):
+                    builds.clear()
+                    netkit.build_from_template(
+                        kit, tpl_save, tpl_data, self.sample_spec(players=3), 3, mode='factions', open_slots=opened,
+                        rejoin=rejoin, base_start='x4ep1_gamestart_discover', log=lambda *a: None, run=fakes.fake_build(builds))
+                    command = [str(a) for a in builds[-1]]
+                    self.assertEqual('--open' in command, bool(opened))
+                    self.assertEqual(float(command[command.index('--save-every') + 1]), minutes)
             # Default ON on experimental; X4MP_BASE_TEMPLATE=0 disables and =1 enables try_template_session
             self.assertTrue(netkit.base_template_on({}))
             self.assertTrue(netkit.base_template_on({netkit.BASE_TEMPLATE_ENV: '1'}))

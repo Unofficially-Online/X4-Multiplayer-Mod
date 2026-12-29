@@ -132,12 +132,18 @@ static void test_rrc_admit(test_rrc_client **c, unsigned clients, unsigned simul
      * the joiner too) */
     if (handover_after && recycle && t + 30u == join_at) {
         for (unsigned k = 0; k < simulated; k++) {
-            rrc_join_open(&c[k]->r, join_at);
+            rrc_join_open(&c[k]->r, simulated + 1u, join_at);
+        }
+    }
+    /* another player's ABORT while the joiner is still silent: the rounds stay held */
+    if (handover_after && recycle && t == join_at + 40u) {
+        for (unsigned k = 0; k < simulated; k++) {
+            rrc_join_close(&c[k]->r, 1u, 0);
         }
     }
     if (handover_after && recycle && t + 10u == handover) {
         for (unsigned k = 0; k < simulated; k++) {
-            rrc_join_close(&c[k]->r, (uint64_t)handover + 1u);
+            rrc_join_close(&c[k]->r, joiner + 1u, (uint64_t)handover + 1u);
         }
     }
     /* the admission of t: the proposals of t-LAG, the same string on every client */
@@ -225,7 +231,7 @@ static test_rrc_client *test_rrc_join_client(test_rrc_client **c, unsigned simul
            !strcmp(j->r.stage, "joined") && j->r.own_slot == simulated + 1u && j->r.wait == RRC_WAIT);
     j->r.wait = test_rrc_wait; /* as the session's clients */
     free(state.b);
-    assert(j->r.join_open == (handover_after ? 1u : 0u) && j->r.join_t == c[0]->r.join_t);
+    assert(j->r.join_open == (handover_after ? 1u << simulated : 0u) && j->r.join_t == c[0]->r.join_t);
     assert(j->r.round == c[0]->r.round && j->r.phase == c[0]->r.phase && j->r.pool_n == c[0]->r.pool_n);
     for (unsigned f = RID_F_LIVE; f < RID_F_BLOCKS; f += 4) {
         if (f != 0x48 && f != RID_F_GENERATION) {
@@ -694,6 +700,25 @@ static void test_rrc_wire(void) {
     puts("runtime IDs recycling wire: payloads, refusals, resends PASS");
 }
 #include "determinism/creation/tests/test_recycle_apart.h"
+/* Two joins at once: each slot's records end its own hold only, and a slot that is none opens nothing. */
+static void test_rrc_two_joins(void) {
+    rrc_t *r = calloc(1, sizeof(*r));
+    assert(r);
+    r->on = 1;
+    rrc_join_open(r, 0, 90);
+    rrc_join_open(r, RRC_CLIENTS + 1u, 90);
+    assert(!r->join_open);
+    rrc_join_open(r, 2, 100);
+    rrc_join_open(r, 3, 700);
+    assert(r->join_open == 6u && r->join_t == 100u && r->join_end == 700u + RRC_JOIN_HOLD);
+    rrc_join_close(r, 2, 0); /* its ABORT */
+    assert(r->join_open == 4u && !r->hold_until);
+    rrc_join_close(r, 1, 0); /* a player's who left */
+    assert(r->join_open == 4u);
+    rrc_join_close(r, 3, 901); /* its HANDOVER */
+    assert(!r->join_open && r->hold_until == 901u);
+    free(r);
+}
 static void test_runtime_ids_recycle(void) {
     unsigned char *saved_map = test_rid_map();
     const uint32_t saved_base = rid_base;
@@ -703,6 +728,7 @@ static void test_runtime_ids_recycle(void) {
     rid_base = 1;
     test_rrc_table();
     test_rrc_wire();
+    test_rrc_two_joins();
     test_rrc_session(2, 2, 0, 12000u, 100u); /* the control: set mode alone appends block 1 */
     test_rrc_session(1, 1, 1, 12000u, 100u);
     test_rrc_session(2, 2, 1, 12000u, 100u);

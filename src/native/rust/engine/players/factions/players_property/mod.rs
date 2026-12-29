@@ -35,6 +35,7 @@ pub(in crate::players) mod tree;
 pub(crate) mod wares;
 mod world;
 
+pub(super) use doors::account_changed;
 pub(crate) use doors::restore;
 pub(crate) use messages::is_ours;
 pub(crate) use steps_run::{apply, fields, forget, is_valid, step};

@@ -16,6 +16,7 @@ use crate::facts;
 
 mod block;
 mod code;
+mod doors;
 mod freeze;
 mod near_selftest;
 mod page;
@@ -28,12 +29,13 @@ mod site;
 mod unwind;
 
 pub use block::{
-    CodeWord, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, call_bytes, cas_block, cas_bytes, flush_code,
-    jump_bytes, protect_code, rel32, swap_block, swap_code, swap_code_flushing, swap_entry,
+    CodeWord, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, call_bytes, cas_block, cas_bytes,
+    flush_code, jump_bytes, protect_code, rel32, swap_block, swap_code, swap_code_flushing, swap_entry,
     swap_entry_unprotected, write_code, write_code_checked, write_jump,
 };
 pub(crate) use code::absolute_jump;
 pub use code::{CodePage, CodeWriter};
+pub use doors::{Door, Doors};
 pub use freeze::{Frozen, MAX_THREADS, freeze};
 pub use page::{Anchor, OwnPage, Reach, Stub, Word, alloc_near, disp_fits, disp_to, make_jump_stub};
 pub use region::{CodeRegion, RegionWriter};

@@ -329,6 +329,10 @@ class RobustLinkTests(unittest.TestCase):
         lost = sum(link.dropped() for _ in range(20000))
         self.assertTrue(300 <= lost <= 500, lost)
         self.assertTrue(link)
+        link = relay.LinkDelay(seed=7, slot_of={'b': 2, 'c': 3}.get, loss_slots={3: .10})   # one bad line among good ones
+        self.assertTrue(link)
+        self.assertEqual(sum(link.dropped('b') for _ in range(5000)), 0)
+        self.assertTrue(400 <= sum(link.dropped('c') for _ in range(5000)) <= 600)
         self.assertFalse(relay.LinkDelay())
         self.assertTrue(relay.is_permit(b'NGGO|5|t|1|2|-|1|0:2:3|00|'))
         self.assertFalse(relay.is_permit(b'NGPING|5|t|1|9'))

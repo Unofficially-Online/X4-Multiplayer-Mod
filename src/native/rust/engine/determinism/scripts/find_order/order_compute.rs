@@ -1,10 +1,12 @@
 //! The canonical order shared by both sites: the raw candidates into the work entries in saved-ID order (a
 //! repeated pointer keeps its first place), the keys' order-free set hash, the native sequence hash and the moved
 //! count. UI thread only.
+use core::cmp::Ordering;
+
 use x4::Address;
 use x4::c::Reader;
-use x4::crt;
 use x4::data::component;
+use x4::script_cuts;
 
 use super::c_api::{self, Lookup};
 use super::state::{STATE, fail};
@@ -31,14 +33,15 @@ fn entry_less(a: &Entry, b: &Entry) -> bool {
     a.index < b.index
 }
 
-/// The qsort comparator over entry_less (C's find_order_compare).
-fn entry_compare(a: &Entry, b: &Entry) -> i32 {
+/// Total-order comparator over `entry_less` (unique `index` breaks all ties).
+#[inline]
+fn entry_cmp(a: &Entry, b: &Entry) -> Ordering {
     if entry_less(a, b) {
-        -1
+        Ordering::Less
     } else if entry_less(b, a) {
-        1
+        Ordering::Greater
     } else {
-        0
+        Ordering::Equal
     }
 }
 
@@ -82,7 +85,8 @@ fn next_stamp() {
     }
 }
 
-/// The kept entries into canonical order: by insertion up to 32, else by the CRT's qsort.
+/// The kept entries into canonical order: by insertion up to 32, else inlined unstable sort
+/// (strict total order via unique `index`, identical permutation to `qsort`).
 fn order_entries(count: u32) {
     if count <= 1 {
         return;
@@ -100,7 +104,7 @@ fn order_entries(count: u32) {
                 entries[j] = v;
             }
         } else {
-            crt::sort(entries, entry_compare);
+            entries.sort_unstable_by(entry_cmp);
         }
     });
 }
@@ -127,9 +131,44 @@ fn count_moved(count: u32) -> Option<u32> {
 /// The raw candidates [0, raw) measured into the work entries in canonical order; None on a failure (counted:
 /// an unreadable component, two components with one key). C's find_order_measure.
 pub fn measure(raw: u32, reader: Reader, lookup: Lookup) -> Option<Measure> {
+    let mut m = Measure { native: NATIVE_SEED, ..Measure::default() };
+    if raw == 0 {
+        return Some(m);
+    }
+    if raw == 1 && script_cuts::taken(script_cuts::ORDER) {
+        let p = STATE.work.raw.at(0);
+        let mut runtime = 0u64;
+        let mut saved = 0u64;
+        let mut klass = world_key::NONE;
+        if p != 0 {
+            match reader.read::<u64>(Address::new(p).offset(component::RUNTIME_ID.offset)) {
+                Some(id) => runtime = id,
+                None => {
+                    fail(&STATE.counters.unreadable);
+                    return None;
+                }
+            }
+        }
+        if p != 0 && runtime != 0 {
+            saved = lookup.key(runtime, &mut klass);
+        }
+        if saved == 0 || klass > world_key::NONE {
+            klass = world_key::NONE;
+        }
+        STATE.work.entries.set_at(0, Entry { saved, runtime, pointer: p, index: 0, klass });
+        if saved == 0 {
+            m.unmapped = 1;
+            m.set = UNMAPPED_WEIGHT;
+        } else {
+            m.set = c_api::lockstep_mix(saved);
+            m.created = u32::from(klass == world_key::CREATED);
+        }
+        m.native = c_api::lockstep_mix(m.native ^ saved);
+        m.count = 1;
+        return Some(m);
+    }
     let mask = table_mask(raw);
     next_stamp();
-    let mut m = Measure { native: NATIVE_SEED, ..Measure::default() };
     for i in 0..raw as usize {
         let p = STATE.work.raw.at(i);
         if !first_seen(p, mask) {
@@ -154,10 +193,10 @@ pub fn measure(raw: u32, reader: Reader, lookup: Lookup) -> Option<Measure> {
         if saved == 0 || klass > world_key::NONE {
             klass = world_key::NONE;
         }
-        STATE.work.entries.set_at(
-            m.count as usize,
-            Entry { saved, runtime, pointer: p, index: m.count, klass },
-        );
+        STATE
+            .work
+            .entries
+            .set_at(m.count as usize, Entry { saved, runtime, pointer: p, index: m.count, klass });
         if saved == 0 {
             m.unmapped += 1;
         } else {
@@ -171,4 +210,36 @@ pub fn measure(raw: u32, reader: Reader, lookup: Lookup) -> Option<Measure> {
     order_entries(m.count);
     m.moved = count_moved(m.count)?;
     Some(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Inlined unstable sort produces the exact same canonical permutation as insertion sort for >32 entries.
+    #[test]
+    fn sort_unstable_matches_insertion_order_over_32_entries() {
+        let mut a = [Entry::ZERO; 64];
+        for (i, slot) in a.iter_mut().enumerate() {
+            let klass = (i % 3) as u32;
+            let saved = if klass == world_key::NONE { 0 } else { ((i as u64 * 17) % 13) + 1 };
+            let runtime = if klass == world_key::NONE { ((i as u64 * 7) % 5) * 10 } else { i as u64 + 100 };
+            *slot = Entry { saved, runtime, pointer: 0x1000 + i * 8, index: i as u32, klass };
+        }
+        let mut b = a;
+        a.sort_unstable_by(entry_cmp);
+        for i in 1..b.len() {
+            let v = b[i];
+            let mut j = i;
+            while j > 0 && entry_less(&v, &b[j - 1]) {
+                b[j] = b[j - 1];
+                j -= 1;
+            }
+            b[j] = v;
+        }
+        for i in 0..a.len() {
+            assert_eq!(a[i].index, b[i].index);
+            assert_eq!(a[i].pointer, b[i].pointer);
+        }
+    }
 }

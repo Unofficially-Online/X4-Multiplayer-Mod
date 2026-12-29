@@ -95,6 +95,37 @@ own, let go the same way at the release.
 
 A save (periodic, milestone, a player's, a hot join's) gets a window: from T - 6 to T a request runs at once and a job
 in flight is released at the window's start, so no save holds a job in flight and a joiner starts with none, as every
-session client. A full table, a refused QueueJob or a job asked outside an admitted frame runs at once as before. A
+session client. Since 27 Dec such a request is also answered behind its own step (`areaj_settle`, before the join's and
+the periodic save): X4's PostEvent at the step's time, on the main thread, its dice from the request's key. Until then
+the answer of a request in step T lay in the save as a waiting `resourcearearespawnjobfinished`. X4 does not save the
+query that event speaks of (area +0x98), so its handler (`0x7805b0`) read an empty pointer at the load: such a save ended
+X4 at every Continue and Resync, and a late guest at its join. One save in 512 of ours held one. A full table, a refused QueueJob or a job asked outside an admitted frame runs at once as before. A
 job that does not end within 30 s stops the gate (reason 259). Off in mixed Windows/Linux sessions (no Linux twin of
 the deferral).
+
+## 2026-12-28: the probes' scans beside the load
+
+The time before the first step of a busy save was measured by call chains (one machine, three loads): X4 builds the
+whole save on one thread, 27.5 s of processor time, and 9.7 s of them were the scans of 1,169 probe and region pairs,
+8 ms each, run at once since 16 Nov. Six of fourteen saves looked at have no probe. In play a probe put out makes four
+scans inside one step.
+
+Now a scan leaves its event where it always was and only the number in it comes later (Rust alone,
+`src/native/rust/engine/perf/probe_helpers`). The asking thread does what the body `0x76ae40` does around the work: the
+region's size (its table `+0xa8`), nothing for one below 0.0001, the event of 0x28 bytes, and the post, in the same
+context and with the same place in the tick as the inline run. The work itself (`0x96f9d0`) goes to X4's job threads.
+So the queue holds the same events in the same order, and nothing in the world tells a PC with this from one without
+it.
+
+No reader can meet an event without its number. X4 files an event unread (FlushCommandQueue `0x99abe0`) and reads it
+by its class's table: slot 2 takes it to the probe (`0x9d4ff0`), slot 5 writes it into a save (`0x9d5020`), slot 0
+ends it. Ours stand in front of those three entries (three pointers, no code changed) and finish the scan first, or
+drop it with the event; a scan nobody has begun is worked out by the one who needs it, and so is one whose thread has
+not come back after two seconds, so a job thread that never comes costs time and nothing else. Behind every step what
+is left is finished, before a save, a package or a digest looks. A scan's object is never freed and keeps its
+reference to the probe: X4 queues it with the cleanup word of the payload (`+0x20`) at 0, so it did both before as
+well, and nothing is let go here either.
+
+The addresses are read out of the pinned body, so there is no new one. `X4MP_PROBE_HELPERS=1` works every scan out both
+ways and compares (`pscan_apart=` in PERF_ENGINE must stay 0); 0 is the inline run. Not played yet when this was
+written.

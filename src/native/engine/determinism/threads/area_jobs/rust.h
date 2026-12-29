@@ -110,6 +110,10 @@ int x4areaj_areaj_release(uint64_t tick, unsigned timeout_ms);
 static inline int areaj_release(uint64_t tick, unsigned timeout_ms) {
     return x4areaj_areaj_release(tick, timeout_ms);
 }
+void x4areaj_areaj_settle(uint64_t tick);
+static inline void areaj_settle(uint64_t tick) {
+    x4areaj_areaj_settle(tick);
+}
 unsigned x4areaj_areaj_in_flight(void);
 static inline unsigned areaj_in_flight(void) {
     return x4areaj_areaj_in_flight();

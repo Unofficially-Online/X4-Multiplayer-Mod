@@ -9,6 +9,7 @@ mod anchor_restore;
 pub(crate) mod c_api;
 mod fault_filter;
 mod fault_restore;
+pub(crate) mod orders_moved;
 mod plan_find;
 mod plan_restore;
 mod plan_set;

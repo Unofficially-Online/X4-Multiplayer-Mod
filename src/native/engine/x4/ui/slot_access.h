@@ -41,6 +41,7 @@ typedef struct {
     volatile LONG64 calls, keyed, created, parent, unkeyed, threads, ui, failures;
     volatile LONG64 draws, keyset, drawset, made;
     volatile LONG64 named, moved, unnamed, numbers; /* x4/ui/slot_walk/names.h */
+    volatile LONG64 keys_unlike, keys_unread; /* names of shield groups in a late join's package */
     int menu; /* the walk under way is a menu's */
     const char *stage;
     slotw_fn native;

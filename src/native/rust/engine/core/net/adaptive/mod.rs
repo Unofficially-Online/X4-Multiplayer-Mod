@@ -21,6 +21,7 @@ mod parts_join;
 mod paths_punch;
 mod permits_apply;
 mod permits_decode;
+mod ports_renew;
 mod protocol_arm;
 mod reports_write;
 mod schedule_resolve;
@@ -30,10 +31,13 @@ mod types;
 
 use x4::CText;
 
-use c_api::{completed_tick, mark_send_time, seal_report, send_new_report, set_source_set};
 pub(crate) use c_api::wire_send;
+use c_api::{
+    completed_tick, mark_send_time, report_copies, seal_report, send_new_report, set_report_copies,
+    set_source_set,
+};
 use state::STATE;
-use types::{Copies, Entry, FWD_TOP_FIRST, Permit, Run, STOP_OWN_PROPOSAL};
+use types::{CARRY_FIRST, Copies, Entry, FWD_TOP_FIRST, Permit, Run, STOP_OWN_PROPOSAL};
 
 /// This session replays a recorded journal (test only: X4LAN_REPLAY_INPUTS=1); false in every played game.
 pub(crate) fn replays() -> bool {
@@ -52,6 +56,8 @@ pub fn reset() {
     c_api::set_source(0);
     set_source_set(0);
     STATE.pings.set(0);
+    STATE.ports_opened.set(0);
+    STATE.ports_kept.set(0);
     STATE.gaps.set(0);
     c_api::set_ready_count(0);
     STATE.idle.set(0);
@@ -79,6 +85,9 @@ pub fn reset() {
     STATE.parts_joined.set(0);
     STATE.lost_asked.set(0);
     STATE.ring_waits.set(0);
+    if report_copies() > CARRY_FIRST {
+        set_report_copies(CARRY_FIRST); // the last session's line lost packets (NGCARRY)
+    }
     parts_join::reset();
     paths_punch::reset();
 }

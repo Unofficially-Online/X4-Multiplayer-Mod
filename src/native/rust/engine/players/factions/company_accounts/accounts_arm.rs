@@ -2,9 +2,9 @@
 //! restore chain).
 use x4::{CText, Ordering};
 
-use super::c_api;
 use super::sites_install::{install, uninstall};
 use super::state::STATE;
+use super::{c_api, refund};
 
 /// The counters cleared, the page and the sites in; true armed (cacc_arm).
 pub fn arm() -> bool {
@@ -22,6 +22,11 @@ pub fn arm() -> bool {
     if !install() {
         return false;
     }
+    if !refund::take() {
+        uninstall();
+        STATE.why.set(CText::of(c"refund"));
+        return false;
+    }
     STATE.armed.set(true);
     STATE.why.set(CText::of(c"-"));
     true
@@ -33,6 +38,9 @@ pub fn restore() {
         return;
     }
     uninstall();
+    if !refund::give_back() {
+        STATE.why.set(CText::of(c"restore_refused"));
+    }
     if !STATE.installed.is_set() {
         STATE.armed.set(false);
     }

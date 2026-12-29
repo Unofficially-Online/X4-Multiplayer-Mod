@@ -6,8 +6,8 @@
 //! their pointers, missions per player's owners and scopes, the slots, the mission manager's list, read_local.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::*;
 use crate::win_ffi::c_ulong;
+use x4::c::*;
 use x4::hook::Code;
 use x4::mem::Plain;
 use x4::{Address, CText};

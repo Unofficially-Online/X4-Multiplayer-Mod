@@ -1,5 +1,8 @@
 //! Restore this module's instructions in a copy before verifying each pinned code range.
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use core::sync::atomic::{
+    AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 use x4::{Cell, Row, image, mem};
 

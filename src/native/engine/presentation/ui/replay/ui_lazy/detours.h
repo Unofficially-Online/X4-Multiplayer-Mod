@@ -23,7 +23,7 @@ static uint64_t *ul_key_word(unsigned target, const void *container, uint64_t bi
     uint64_t runtime = 0, key = 0;
     unsigned klass = WORLD_KEY_NONE;
     if (container && read_local((const unsigned char *)container + 8, &runtime, 8) && runtime) {
-        key = world_identity_key(runtime, &klass);
+        key = script_rng_saved_with(runtime, &klass);
     }
     uint64_t *word = key ? (ul_tls_word_fn ? ul_tls_word_fn : actor_all_tls_rng)() : NULL;
     if (!word) {
@@ -57,6 +57,10 @@ static void ul_cargo(void *container, double now, uint64_t force) {
         ++ul_replayed_depth;
     }
     uint64_t *word = ul_key_word(UL_CARGO, container, bits, &seed);
+    if (!word && !in_step) {
+        ((ul_cargo_fn)(void *)ul_trampoline(UL_CARGO))(container, now, force);
+        return;
+    }
     uint64_t saved = 0;
     if (word) {
         saved = *word;
@@ -84,6 +88,9 @@ static uint64_t ul_trade(void *container, uint64_t force, uint64_t a3, uint64_t 
         ++ul_replayed_depth;
     }
     uint64_t seed = 0, *word = ul_key_word(UL_TRADE, container, 0, &seed);
+    if (!word && !in_step) {
+        return ((ul_trade_fn)(void *)ul_trampoline(UL_TRADE))(container, force, a3, a4);
+    }
     uint64_t saved = 0, result = 0;
     if (word) {
         saved = *word;
@@ -112,6 +119,9 @@ static uint64_t ul_units(void *container, void *filter, uint64_t flag) {
         ++ul_replayed_depth;
     }
     uint64_t seed = 0, *word = ul_key_word(UL_UNITS, container, 0, &seed);
+    if (!word && !in_step) {
+        return ((ul_units_fn)(void *)ul_trampoline(UL_UNITS))(container, filter, flag);
+    }
     uint64_t saved = 0, result = 0;
     if (word) {
         saved = *word;
@@ -142,6 +152,10 @@ static void ul_build(void *container, double now, uint64_t force) {
     }
     /* a container of a player's own faction (factions mode): built as that player's */
     const int own = fpres_sim_enter(container);
+    if (!own && !in_step) {
+        ((ul_build_fn)(void *)ul_trampoline(UL_BUILD))(container, now, force);
+        return;
+    }
     __try {
         ((ul_build_fn)(void *)ul_trampoline(UL_BUILD))(container, now, force);
     } __finally {

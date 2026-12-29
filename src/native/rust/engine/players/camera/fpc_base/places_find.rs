@@ -1,8 +1,8 @@
 //! Whose controller X4 copies and where that player is: the canonical player's place, slot k by its controller.
 use core::ffi::{c_int, c_void};
 
-use x4::{Address, image};
 use x4::data::{component, player, positional};
+use x4::{Address, image};
 
 use super::c_api;
 

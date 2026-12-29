@@ -14,7 +14,7 @@ static volatile LONG64 pvehk_delivered_scoped, pvehk_delivered_plain, pvehk_deli
 static int (*pvehk_trade_coop_test)(unsigned k);
 #endif
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (deliver.rs) */
-#define PVEHK_TRADE_COMPLETED_TYPE 0x1f2u
+#include "x4/pilot_death/company_events.h"
 static int pvehk_deliver_enter(void *source) {
     if (!source || !pvehk_events_more) {
         return 0;
@@ -108,25 +108,26 @@ static int pvehk_slot_is_coop(unsigned slot) {
     void *const slot_faction = uitrade_slot_faction(slot);
     return p1_faction && slot_faction && slot_faction == p1_faction;
 }
-static int pvehk_trade_has_listener(unsigned char *source, unsigned only_owner, unsigned char *skip_on) {
+static int pvehk_trade_has_listener(unsigned type, unsigned char *source, unsigned only_owner,
+                                    unsigned char *skip_on) {
     unsigned char *list[PVEHK_FWD_MAX];
-    const unsigned n = pvehk_trade_snapshot(pvehk_trade_lookup(source, PVEHK_TRADE_COMPLETED_TYPE), list);
+    const unsigned n = pvehk_trade_snapshot(pvehk_trade_lookup(source, type), list);
     void *const cue_vt = X4B(pnat_base, SCRIPT_RNG_CUE_VT);
     for (unsigned i = 0; i < n; i++) {
         unsigned char *const cue = list[i];
         void *vt = NULL;
-        if (!cue || !pvehk_trade_registered(source, cue, PVEHK_TRADE_COMPLETED_TYPE) ||
-            !read_local(cue, &vt, 8) || vt != cue_vt) {
+        if (!cue || !pvehk_trade_registered(source, cue, type) || !read_local(cue, &vt, 8) || vt != cue_vt) {
             continue;
         }
-        if (skip_on && pvehk_trade_registered(skip_on, cue, PVEHK_TRADE_COMPLETED_TYPE)) {
+        if (skip_on && pvehk_trade_registered(skip_on, cue, type)) {
             continue;
         }
         if (only_owner) {
             if (!pvehk_forward_owner_test) {
                 mpp_once_check(cue);
             }
-            const unsigned owner = pvehk_forward_owner_test ? pvehk_forward_owner_test(cue) : mpp_slot_of(cue);
+            const unsigned owner =
+                    pvehk_forward_owner_test ? pvehk_forward_owner_test(cue) : mpp_slot_of(cue);
             if (owner != only_owner) {
                 continue;
             }
@@ -135,43 +136,44 @@ static int pvehk_trade_has_listener(unsigned char *source, unsigned only_owner, 
     }
     return 0;
 }
-static void pvehk_trade_notify(unsigned char *source, unsigned char *target, unsigned char *event, double due,
-                               unsigned only_owner, unsigned char *skip_on) {
+static void pvehk_trade_notify(unsigned type, unsigned char *source, unsigned char *target,
+                               unsigned char *event, double due, unsigned only_owner,
+                               unsigned char *skip_on) {
     typedef void (*notify_fn)(void *, void *, double, unsigned, void *);
     unsigned char *list[PVEHK_FWD_MAX];
-    const unsigned n = pvehk_trade_snapshot(pvehk_trade_lookup(source, PVEHK_TRADE_COMPLETED_TYPE), list);
+    const unsigned n = pvehk_trade_snapshot(pvehk_trade_lookup(source, type), list);
     void *const cue_vt = X4B(pnat_base, SCRIPT_RNG_CUE_VT);
     for (unsigned i = 0; i < n; i++) {
         unsigned char *const cue = list[i];
         void *vt = NULL;
-        if (!cue || !pvehk_trade_registered(source, cue, PVEHK_TRADE_COMPLETED_TYPE) ||
-            !read_local(cue, &vt, 8) || vt != cue_vt) {
+        if (!cue || !pvehk_trade_registered(source, cue, type) || !read_local(cue, &vt, 8) || vt != cue_vt) {
             continue;
         }
-        if (skip_on && pvehk_trade_registered(skip_on, cue, PVEHK_TRADE_COMPLETED_TYPE)) {
+        if (skip_on && pvehk_trade_registered(skip_on, cue, type)) {
             continue;
         }
         if (only_owner) {
             if (!pvehk_forward_owner_test) {
                 mpp_once_check(cue);
             }
-            const unsigned owner = pvehk_forward_owner_test ? pvehk_forward_owner_test(cue) : mpp_slot_of(cue);
+            const unsigned owner =
+                    pvehk_forward_owner_test ? pvehk_forward_owner_test(cue) : mpp_slot_of(cue);
             if (owner != only_owner) {
                 continue;
             }
         }
-        ((notify_fn)((void **)cue_vt)[4])(cue, target, due, PVEHK_TRADE_COMPLETED_TYPE, event);
+        ((notify_fn)((void **)cue_vt)[4])(cue, target, due, type, event);
     }
 }
-static void pvehk_trade_slot_dispatch(unsigned k, unsigned char *source, unsigned char *target,
+static void pvehk_trade_slot_dispatch(unsigned type, unsigned k, unsigned char *source, unsigned char *target,
                                       unsigned char *event, double due, int own_has, int p1_has,
                                       unsigned char *first) {
     if (pvehk_forward_lookup_test) {
         if (own_has) {
-            pvehk_trade_notify(target, target, event, due, 0, NULL);
+            pvehk_trade_notify(type, target, target, event, due, 0, NULL);
         }
         if (p1_has) {
-            pvehk_trade_notify(first, target, event, due, k, target);
+            pvehk_trade_notify(type, first, target, event, due, k, target);
         }
         (void)source;
         return;
@@ -180,10 +182,10 @@ static void pvehk_trade_slot_dispatch(unsigned k, unsigned char *source, unsigne
     if (pstk_scope_slot == k) {
         const int faction = mpp_faction_enter(k);
         if (own_has) {
-            pvehk_trade_notify(target, target, event, due, 0, NULL);
+            pvehk_trade_notify(type, target, target, event, due, 0, NULL);
         }
         if (p1_has) {
-            pvehk_trade_notify(first, target, event, due, k, target);
+            pvehk_trade_notify(type, first, target, event, due, k, target);
         }
         if (faction) {
             mpp_faction_leave(k);
@@ -215,28 +217,30 @@ static void pvehk_deliver_after(void *source, void *event, double due) {
         if (!read_local(event, &evt_vt, 8) || !evt_vt) {
             return;
         }
-        if (((type_fn)evt_vt[1])(event) != PVEHK_TRADE_COMPLETED_TYPE) {
+        const unsigned type = ((type_fn)evt_vt[1])(event);
+        if (!pvehk_company_event(type)) {
             return;
         }
         if (source_slot >= 2 && pslots[source_slot].seated &&
-            pvehk_trade_has_listener(first, source_slot, src)) {
-            pvehk_trade_slot_dispatch(source_slot, src, src, (unsigned char *)event, due, 0, 1, first);
+            pvehk_trade_has_listener(type, first, source_slot, src)) {
+            pvehk_trade_slot_dispatch(type, source_slot, src, src, (unsigned char *)event, due, 0, 1, first);
         }
         if (!pvehk_slot_is_coop(source_slot)) {
             return;
         }
-        if (source_slot >= 2 && pvehk_trade_has_listener(first, 1u, NULL)) {
-            pvehk_trade_notify(first, first, (unsigned char *)event, due, 1u, NULL);
+        if (source_slot >= 2 && pvehk_trade_has_listener(type, first, 1u, NULL)) {
+            pvehk_trade_notify(type, first, first, (unsigned char *)event, due, 1u, NULL);
         }
         for (unsigned m = 2; m <= PILOT_SLOTS; m++) {
             if (m == source_slot || !pslots[m].seated || !pvehk_slot_is_coop(m) || !pslots[m].player) {
                 continue;
             }
             unsigned char *const player_m = pslots[m].player;
-            const int own_has = pvehk_trade_has_listener(player_m, 0, NULL);
-            const int p1_has = source_slot != 1 && pvehk_trade_has_listener(first, m, player_m);
+            const int own_has = pvehk_trade_has_listener(type, player_m, 0, NULL);
+            const int p1_has = source_slot != 1 && pvehk_trade_has_listener(type, first, m, player_m);
             if (own_has || p1_has) {
-                pvehk_trade_slot_dispatch(m, src, player_m, (unsigned char *)event, due, own_has, p1_has, first);
+                pvehk_trade_slot_dispatch(type, m, src, player_m, (unsigned char *)event, due, own_has,
+                                          p1_has, first);
             }
         }
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
@@ -292,7 +296,7 @@ static unsigned char *pvehk_due_lookup(unsigned char *source, unsigned type, uns
         return entry;
     }
     if (source == first) {
-        if (type == PVEHK_TRADE_COMPLETED_TYPE && pvehk_due_none(entry)) {
+        if (pvehk_company_event(type) && pvehk_due_none(entry)) {
             for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
                 if (pslots[k].player && pslots[k].seated && pvehk_slot_is_coop(k) &&
                     !pvehk_due_none(pvehk_trade_lookup(pslots[k].player, type))) {

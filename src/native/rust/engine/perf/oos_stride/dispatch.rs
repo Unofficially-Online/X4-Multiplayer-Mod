@@ -406,10 +406,7 @@ pub(super) const fn parent_cache_slot(parent_ptr: usize) -> usize {
 /// Safe because `apply_ai_wake_budget` runs synchronously on the frame thread while hierarchy pointers are immutable.
 #[inline]
 fn resolve_entity_sector_cached(pass_gen: u64, entity_ptr: usize) -> (u64, bool) {
-    let parent_ptr = Address::new(entity_ptr)
-        .offset(component::PARENT.offset)
-        .read::<usize>()
-        .unwrap_or(0);
+    let parent_ptr = Address::new(entity_ptr).offset(component::PARENT.offset).read::<usize>().unwrap_or(0);
     if parent_ptr != 0 {
         let idx = parent_cache_slot(parent_ptr);
         let hit = PARENT_SECTOR_CACHE.with_mut(|tbl| {
@@ -602,15 +599,15 @@ extern "C" fn wake_insert_hook(
     wake_time_ptr: usize,
     ctx_slot_ptr: usize,
 ) -> usize {
-    if tree != 0 && gate::on_frame_thread() {
+    if tree != 0 && WAKE_TREE_PTR.load(Relaxed) != tree && gate::on_frame_thread() {
         WAKE_TREE_PTR.store(tree, Relaxed);
     }
-    if gate::active()
+    if x4::perf_hooks::oos_stride_mode() != 0
+        && gate::active()
         && gate::boot_phase() == 3
         && gate::on_frame_thread()
         && wake_time_ptr != 0
         && ctx_slot_ptr != 0
-        && x4::perf_hooks::oos_stride_mode() != 0
     {
         let wake_addr = Address::new(wake_time_ptr);
         if let (Some(orig_wake), Some(ctx_ptr)) =
@@ -633,11 +630,7 @@ extern "C" fn wake_insert_hook(
                     if entity_key != 0 && sector_key != 0 {
                         let step_dt = read_step_dt_s();
                         let next_wake = x4::perf_hooks::oos_stagger_wake(
-                            orig_wake,
-                            step_dt,
-                            sector_key,
-                            entity_key,
-                            attention,
+                            orig_wake, step_dt, sector_key, entity_key, attention,
                         );
                         if next_wake.to_bits() != orig_wake.to_bits() {
                             OOSH_W_STAG.fetch_add(1, Relaxed);

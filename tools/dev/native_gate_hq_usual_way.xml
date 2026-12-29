@@ -17,6 +17,8 @@
        same company either way: X4's own check, and nobody waits for a friend who left.
      Player 1's own ending, a player alone and every other start: no note is written and nothing above runs.
      X4LAN_Ears: whoever of the players 2..8 this script goes on with, by this way or by X4's usual one, it hears what THEY do.
+     X4LAN_Sleep, X4LAN_Arrival, X4LAN_HolderTold: one shared company in which every player has a copy of this script
+       (native_gate_plot_copies.py share_way). See there.
      Simulation state alone is read, so every client decides at the same step.
      Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
 <diff>
@@ -70,6 +72,89 @@
     <signal_cue_instantly cue="Phase_Terranborn" param="$X4LAN_Handover"/>
     <remove_value name="$X4LAN_Handover"/>
     <remove_value name="$X4LAN_HolderSlot"/>
+   </actions>
+  </cue>
+  <!-- A HEADQUARTERS FOR EVERY PLAYER OF ONE COMPANY. Every player, player 1 too, plays the usual way as a copy of this script.
+       X4LAN_Sleep: before the first copy begins, this script stops its own usual way and waits (X4's own step behind a stopped
+         way lets the ordinary signal leaks come). Never when it has a station or somebody plays it: a saved game of before
+         27 Dec, in which the one way was one player's. Then it stays theirs and X4LAN_HolderTold ends the copy they got.
+       X4LAN_Arrival: the first copy at the end of the raid hands its station over, and Boso Ta comes to it here, so research and
+         every later story that asks this script find it as X4 has it. The office stands already: no second one.
+       X4LAN_Arrival_Home: its player is in the station's sector: from now on the mission is this script's; the copy leaves.
+       X4LAN_HolderTold: the Terran way's station came here: the copy of the player who flew it has nothing left to do. Nor has the
+         copy of the player who met Boso Ta's station in Heretic's End, which this script plays as X4 has it, nor of the player
+         whose half played or ended way this script has been since before there were copies. -->
+  <cue name="X4LAN_Sleep">
+   <conditions><event_cue_signalled/></conditions>
+   <actions>
+    <set_value name="$X4LAN_Copies" exact="not @$HQ.exists and not @$BoronMet and not $X4LAN_HolderSlot?
+     and (not @$CurrentPhase or $CurrentPhase == Phase_SignalLeak) and @Phase_SignalLeak_Unlocked.state != cuestate.complete
+     and not @$MissionCue.hasmission and not @$MissionCue.hasoffer"/>
+    <debug_text text="'[X4LAN] HQ_COPIES sleeps=%s first=%s phase=%s station=%s player=%s time=%s'.[$X4LAN_Copies, Phase_SignalLeak.state, @$CurrentPhase, @$HQ, player.entity, player.age]"/>
+    <do_if value="$X4LAN_Copies and Phase_SignalLeak.state != cuestate.waiting">
+     <do_if value="@$Leaks.count gt 0"><destroy_group group="$Leaks"/></do_if>
+     <do_if value="@$SignalLeakActors.count gt 0">
+      <do_all exact="$SignalLeakActors.count" counter="$X4LAN_I"><destroy_object object="$SignalLeakActors.{$X4LAN_I}"/></do_all>
+      <clear_list list="$SignalLeakActors"/>
+      <remove_value name="$X4LAN_I"/>
+     </do_if>
+     <cancel_cue cue="Phase_SignalLeak"/>
+    </do_if>
+   </actions>
+  </cue>
+  <cue name="X4LAN_Arrival">
+   <conditions><event_cue_signalled/></conditions>
+   <actions>
+    <set_value name="$X4LAN_Arrived" exact="event.param"/>
+    <set_value name="$HQ" exact="$X4LAN_Arrived.$hq"/>
+    <set_value name="$HQPosition" exact="$X4LAN_Arrived.$position"/>
+    <do_if value="$HQ.sector.exists">
+     <set_value name="$HQSector" exact="$HQ.sector"/>
+     <set_value name="$HQSpawnSector" exact="$HQ.sector"/>
+    </do_if>
+    <set_value name="$AttackStart" exact="$X4LAN_Arrived.$attack"/>
+    <do_if value="@$X4LAN_Arrived.$module.exists"><set_value name="$ResearchModule" exact="$X4LAN_Arrived.$module"/></do_if>
+    <do_if value="@$X4LAN_Arrived.$office.exists">
+     <set_value name="$OfficeRoom" exact="$X4LAN_Arrived.$office"/>
+     <set_value name="$OfficeCorridor" exact="$X4LAN_Arrived.$corridor"/>
+     <set_value name="$OfficeInterior" exact="$X4LAN_Arrived.$interior"/>
+    </do_if>
+    <debug_text text="'[X4LAN] HQ_ARRIVAL slot=%s station=%s owner=%s office=%s player=%s time=%s'.[$X4LAN_Arrived.$slot, $HQ, $HQ.trueowner.id, @$OfficeRoom.exists, player.entity, player.age]"/>
+    <signal_cue_instantly cue="Manage_PlayerOffice_Room"/>
+    <signal_cue_instantly cue="Boron_Arrives" param="$X4LAN_Arrived.$wait"/>
+   </actions>
+   <cues>
+    <cue name="X4LAN_Arrival_Home" checkinterval="1s">
+     <conditions><check_value value="Boron_Arrives.state == cuestate.complete and player.sector.exists and player.sector == $HQ.sector"/></conditions>
+     <actions>
+      <set_value name="$X4LAN_Holder" exact="$X4LAN_Arrived.$slot"/>
+      <debug_text text="'[X4LAN] HQ_HOME slot=%s mission=%s time=%s'.[$X4LAN_Holder, $MissionCue.hasmission, player.age]"/>
+     </actions>
+     <cues>
+      <cue name="X4LAN_Arrival_Mission">
+       <delay exact="1500ms" comment="the copy's mission goes first"/>
+       <actions>
+        <do_if value="not $MissionCue.hasmission and not @$BoronMet">
+         <create_mission cue="$MissionCue" name="{30201,240}" description="{30201,242}" type="missiontype.plot" group="missiongroup.story_boso" faction="faction.civilian" difficulty="level.medium" abortable="false"/>
+         <update_mission cue="$MissionCue" icon="'briefing_boso_ta_02'" iconcaption="{30201,2}"/>
+         <set_objective cue="$MissionCue" step="5" updatebriefing="true" action="objective.dockat" object="$HQ"/>
+        </do_if>
+       </actions>
+      </cue>
+     </cues>
+    </cue>
+   </cues>
+  </cue>
+  <cue name="X4LAN_HolderTold" checkinterval="1s">
+   <conditions>
+    <check_value value="$X4LAN_Copies? and not $X4LAN_Holder? and (Phase_Terranborn.state != cuestate.waiting or not $X4LAN_Copies
+     or (X4LAN_Arrival.state == cuestate.waiting and Phase_Boron_Player_Enters_Heretics_End.state == cuestate.complete))"/>
+    <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.indexof.{player.entity} gt 0"/>
+   </conditions>
+   <actions>
+    <set_value name="$X4LAN_Holder" exact="if $X4LAN_HolderSlot? then $X4LAN_HolderSlot else global.$X4LAN_Players.indexof.{player.entity}" comment="the place in the list; the copies go by the player's number"/>
+    <do_if value="global.$X4LAN_PlayerSlots?"><set_value name="$X4LAN_Holder" exact="(global.$X4LAN_PlayerSlots.{$X4LAN_Holder})i"/></do_if>
+    <debug_text text="'[X4LAN] HQ_HOLDER slot=%s time=%s'.[$X4LAN_Holder, player.age]"/>
    </actions>
   </cue>
   <!-- Whose doings the script hears. X4 ties a waiting step 'the player does X' to whoever is the player when the step BEGINS to
@@ -143,7 +228,7 @@
      <do_if value="RM_Warp_HQ_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
      <do_if value="RM_Warp_HQ_ProductionFinished.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionFinished"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
     </do_if>
-    <debug_text text="'[X4LAN] HQ_EARS why=player player=%s company=%s renewed=%s time=%s'.[player.entity, $X4LAN_EarsCompany, $X4LAN_EarsCount, player.age]"/>
+    <debug_text text="'[X4LAN] HQ_EARS why=player player=%s company=%s renewed=%s time=%s'.[player.entity, @$X4LAN_EarsCompany.id, $X4LAN_EarsCount, player.age]"/>
     <remove_value name="$X4LAN_EarsCompany"/>
     <remove_value name="$X4LAN_EarsCount"/>
    </actions>
@@ -204,9 +289,13 @@
      <do_if value="RM_Warp_HQ_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
      <do_if value="RM_Warp_HQ_ProductionFinished.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionFinished"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
     </do_if>
-    <debug_text text="'[X4LAN] HQ_EARS why=guest player=%s company=%s renewed=%s time=%s'.[player.entity, $X4LAN_EarsCompany, $X4LAN_EarsCount, player.age]"/>
+    <debug_text text="'[X4LAN] HQ_EARS why=guest player=%s company=%s renewed=%s time=%s'.[player.entity, @$X4LAN_EarsCompany.id, $X4LAN_EarsCount, player.age]"/>
     <remove_value name="$X4LAN_EarsCompany"/>
     <remove_value name="$X4LAN_EarsCount"/>
+    <!-- the station kept on the player's object (X4LAN_OwnStation) is gone on the guest's PC alone: all ask again, in one step -->
+    <do_if value="player.entity.$X4LAN_HQ?">
+     <remove_value name="player.entity.$X4LAN_HQ"/>
+    </do_if>
    </actions>
    <cues>
     <cue name="X4LAN_EarsJoin_Again">
@@ -215,7 +304,48 @@
     </cue>
    </cues>
   </cue>
+  <!-- Two stations of one company: X4's research page takes the first free room of the company's list. The player's own station is kept
+       on the player's object (gone behind a load for players 2..8, so asked again), and that client's page puts it first
+       (native_gate_ui_inventory_core.lua). -->
+  <cue name="X4LAN_OwnStation" checkinterval="5s">
+   <conditions>
+    <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.count gt 1 and player.entity.exists and global.$X4LAN_Players.indexof.{player.entity} gt 0"/>
+    <check_value value="@$HQ.exists and not @player.entity.$X4LAN_HQ.exists"/>
+   </conditions>
+   <actions>
+    <set_value name="player.entity.$X4LAN_HQ" exact="$HQ"/>
+    <debug_text text="'[X4LAN] HQ_OWN player=%s station=%s time=%s'.[player.entity, $HQ, player.age]"/>
+   </actions>
+   <cues>
+    <cue name="X4LAN_OwnStation_Again">
+     <delay exact="1s"/>
+     <actions><reset_cue cue="X4LAN_OwnStation"/></actions>
+    </cue>
+   </cues>
+  </cue>
  </add>
+ <!-- The office stands already where a player's own copy built the station (X4LAN_Arrival). -->
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Manage_PlayerOffice_Room']/actions/create_dynamic_interior" type="@chance">if @$OfficeRoom.exists then 0 else 100</add>
+ <!-- TWO STATIONS OF ONE COMPANY: X4 tells every research of the company to every script that waits for one. In a game in which every
+      player has a copy, this script hears its own station's alone, as a copy does (plot_copies.share_way): what the friend researches
+      is no news of this Boso Ta's, and ends no mission here. The list of what the company knows is one. -->
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Research_Started']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Research_Cancelled']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Research_Completed']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_DeliverResources']/cues/cue[@name='RM_DeliverResources_Production_Ended']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_EngineMod']/cues/cue[@name='RM_EngineMod_Mission']/cues/cue[@name='RM_EngineMod_ProductionStarted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_EngineMod']/cues/cue[@name='RM_EngineMod_Mission']/cues/cue[@name='RM_EngineMod_ProductionAborted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_ShieldMod']/cues/cue[@name='RM_ShieldMod_Mission']/cues/cue[@name='RM_ShieldMod_ProductionStarted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_ShieldMod']/cues/cue[@name='RM_ShieldMod_Mission']/cues/cue[@name='RM_ShieldMod_ProductionAborted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_ShipMod']/cues/cue[@name='RM_ShipMod_Mission']/cues/cue[@name='RM_ShipMod_ProductionStarted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_ShipMod']/cues/cue[@name='RM_ShipMod_Mission']/cues/cue[@name='RM_ShipMod_ProductionAborted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_WeaponMod']/cues/cue[@name='RM_WeaponMod_Mission']/cues/cue[@name='RM_WeaponMod_ProductionStarted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_WeaponMod']/cues/cue[@name='RM_WeaponMod_Mission']/cues/cue[@name='RM_WeaponMod_ProductionAborted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_SETA']/cues/cue[@name='RM_SETA_Mission']/cues/cue[@name='RM_SETA_ProductionStarted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_SETA']/cues/cue[@name='RM_SETA_Mission']/cues/cue[@name='RM_SETA_ProductionAborted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_Warp_HQ']/cues/cue[@name='RM_Warp_HQ_Intro_Talkto']/cues/cue[@name='RM_Warp_HQ_Intro_Conv_Next_Section']/cues/cue[@name='RM_Warp_HQ_Intro_Conv_End']/cues/cue[@name='RM_Warp_HQ_ProductionStarted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_Warp_HQ']/cues/cue[@name='RM_Warp_HQ_Intro_Talkto']/cues/cue[@name='RM_Warp_HQ_Intro_Conv_Next_Section']/cues/cue[@name='RM_Warp_HQ_Intro_Conv_End']/cues/cue[@name='RM_Warp_HQ_ProductionAborted']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='RM_Warp_HQ']/cues/cue[@name='RM_Warp_HQ_Intro_Talkto']/cues/cue[@name='RM_Warp_HQ_Intro_Conv_Next_Section']/cues/cue[@name='RM_Warp_HQ_Intro_Conv_End']/cues/cue[@name='RM_Warp_HQ_ProductionFinished']/conditions"><check_value value="not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies? or (@md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and @event.param.container == md.X4Ep1_Mentor_Subscriptions.Start.$HQ)"/></add>
  <!-- $X4LAN_PlayerSlots: the players' numbers are not their places in the list just now (one of several left): X4's own check. -->
  <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Phase_Terranborn']/cues/cue[@name='Phase_Terranborn_Intro_Conv_Start']/cues/cue[@name='Phase_Terranborn_Ownership_Speak_2']/cues/cue[@name='Phase_Terranborn_On_Ship']/conditions">
   <check_value value="not $X4LAN_HolderSlot? or not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or global.$X4LAN_PlayerSlots? or player.entity == @global.$X4LAN_Players.{$X4LAN_HolderSlot}"/>

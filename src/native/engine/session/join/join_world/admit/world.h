@@ -167,7 +167,10 @@ static int join_admit_world(void) {
     if (s->version >= 3) {
         join_admit_shield(s, &mine);
         join_admit_nav(s, &mine);
+        join_admit_scenes(s, &mine); /* the other players' sectors have their physics when they wake */
+        join_stay_begin(&mine); /* a ship that wakes stays where it is, as in a load */
         join_admit_attn(s, &mine);
+        join_stay_end(s->gate.tick);
         join_admit_keys(s);
     }
 #ifdef JW_PLANT_WOFLIGHT
@@ -192,7 +195,7 @@ static int join_admit_world(void) {
         join_admit_steer(s, &mine);
     }
     if (s->version >= 13) {
-        join_admit_undk(s, &mine); /* the undocking behaviours, after STEER */
+        join_admit_undk_in_line(s, &mine); /* the undocking behaviours, after STEER */
     }
     if (s->version >= 10) {
         join_admit_solver(s, &mine); /* the Agents' motion solvers */
@@ -203,6 +206,7 @@ static int join_admit_world(void) {
     if (s->version >= 13) {
         join_admit_gravb(s, &mine); /* the radar's mapped bounds */
         join_admit_plans(s, &mine); /* where the planned modules of the stations stand */
+        join_admit_speakers(s, &mine); /* whose the spoken lines are */
     }
     if (s->version >= 13) {
         join_admit_viewl(s, &mine); /* the live and player view flags (opt-in) */
@@ -257,6 +261,7 @@ static int join_admit_world(void) {
         join_admit_resv(s, &mine); /* the zones' space reservations' boxes and expiries (opt-in) */
     }
     if (s->version >= 13) {
+        join_admit_cells(s, &mine); /* the rocks around the players; their cells hold zones */
         join_admit_zref(s, &mine); /* the zone reference table the kill checks ask (opt-in) */
     }
     if (s->version >= 13) {
@@ -515,12 +520,18 @@ static int join_admit_world(void) {
         join_admit_keep_stamps(s, &mine); /* the stamps the first step's republication must not write */
     }
     if (s->version >= 13) {
-        join_body_place(s, &mine); /* first: a refresh makes a body's box where the body stands */
+        join_admit_scene_bodies(s, &mine); /* what the wake left without a body */
+        join_body_place(s, &mine);         /* first: a refresh makes a body's box where the body stands */
         /* every compound from the poses of T (experiment), before BODY's motion properties */
         join_shape_hold_admit(s);
     }
     if (s->version >= 13) {
         join_admit_ldc(s, &mine); /* the drift controllers, before the bodies they set */
+        join_admit_pickups(s, &mine); /* the things on their way to a ship */
+        join_admit_rows(s, &mine);    /* the order of a ship's parts, before a place in it */
+        join_admit_turns(s, &mine);   /* whose turn it is among a ship's turrets */
+        join_admit_fuses(s, &mine);   /* when a missile asks again whether it explodes */
+        join_admit_clips(s, &mine);   /* what a person does next */
     }
     if (s->version >= 13) {
         join_admit_body(s, &mine); /* last: the bodies of the objects as admitted */
@@ -561,6 +572,9 @@ static int join_admit_world(void) {
         join_avdc_admit(s->gate.tick);
     }
     join_tables_free(&mine);
+    if (strict && join_scenes_refused()) {
+        return join_fail_rx(JOIN_WHY_MISMATCH, join_scenes_refused());
+    }
 #ifdef JW_PLANT_WOSTRICT
     if (strict && !join_rx.health_missing && (join_rx.health_shape || join_rx.health_conflict)) {
 #else

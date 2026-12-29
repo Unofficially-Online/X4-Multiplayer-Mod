@@ -1,17 +1,26 @@
-/* Pilot join modules, part: player 1 on foot at the join save T.
+/* Pilot join modules, part: the walking controllers at the join save T, on foot or not.
  * X4's save writes the walking controller (U::FirstPersonController) in a few numbers as text and leaves the rest out; a
  * load begins with a new one. So a joiner stood 1e-6 m beside the session's player 1, without the speed, and made the
  * walking body, which takes two object numbers, in the first step it played.
  * Two halves:
- * - after T, before the save, every playing client ends player 1's walking body as X4 does with the controller (0xd7cc30)
- *   and tells the player that the posture is over, as X4's update does at a change. X4 makes the body anew in the next
+ * - after T, before the save, every playing client ends player 1's walking body as X4 does with the
+ *   controller (0xd7cc30), on foot and in the suit: X4 keeps a body it once made, a joiner makes it in T+1.
+ *   In a ship's seat it stays, with floor and posture: a joiner's load ends with one, and T+1 makes none.
+ *   The bodies players 2..8 keep in their seats go: a joiner has none until they stand up.
+ *   Player 1 is told that the posture is over, as X4's update does at a change. X4 makes the body anew in the next
  *   update (0xd7cf00) and begins the posture: in step T+1 on every client, the joiner too.
  *   The floor under its feet goes the same way, by X4's own setter (0xd7df10) as X4 itself takes it off before a new
  *   place (0xd7ddf0): place, speed and view turn back from the floor's frame into the room's, a hold on the component is
  *   given back. The update of T+1 asks the new body what it stands on and sets the floor again, from the same numbers.
  * - the controller's numbers go with b1 (hands.h): what X4's own copy of one copies (0xd66e30), without its addresses.
- * Row JOIN_WALK, every playing client at T: whether there was a body and a floor, and the posture that ended.
- * History: docs/native/history/pilot_join.md, 24 and 25 Dec */
+ *   The joiner takes them twice: at its admission, before any step (pjoin_walk_early: X4 answers from them
+ *   where player 1 is, and the scripts of T+1 ask before the slots' pass), and in that pass with the rest.
+ * Row JOIN_WALK_AGAIN, every client behind T+1: whether player 1 has a body again; alike on every PC.
+ * Row JOIN_WALK, every playing client at T: what player 1 does (pfoot_state), whether X4 has them sitting,
+ * whether a body and a floor ended (0:0 in a ship's seat), how many bodies of players 2..8, the posture, and
+ * apart=, on the PC that made the package: its bytes that are not the controller's by then (0; -1: none made).
+ * Row JOIN_FEET, the joiner at its admission: the bytes that differed, the load's place, the session's.
+ * History: docs/native/history/pilot_join.md, 24, 25 and 27 Dec */
 
 #define PJOIN_WALK_MADE 0x81u     /* the body was made */
 #define PJOIN_WALK_CROUCHED 0xf0u /* read when a body is made; X4's save asks the body first */
@@ -64,12 +73,12 @@ static void pjoin_walk_floor_native(void *controller, void *component, void *par
 static void (*pjoin_walk_floor)(void *, void *, void *) = pjoin_walk_floor_native; /* tests replace it */
 
 static unsigned char *pjoin_b1_player(void);
-/* Player 1's walking controller, NULL when it does not walk or X4's globals are another slot's now. */
-static unsigned char *pjoin_walk_controller(unsigned char **player) {
+/* The walking controller of X4's player 1, NULL when it has another one or X4's globals are a slot's now. */
+static unsigned char *pjoin_walk_of_player(unsigned char **player) {
     unsigned char *c = NULL;
     void *vtable = NULL;
     *player = NULL;
-    if (!pfoot_armed || pfoot_state != PFOOT_WALKING || !pnat_base || pres_open || pstk_scope_slot) {
+    if (!pfoot_armed || !pnat_base || pres_open || pstk_scope_slot) {
         return NULL;
     }
     *player = pjoin_b1_player();
@@ -77,6 +86,11 @@ static unsigned char *pjoin_walk_controller(unsigned char **player) {
                            vtable == (void *)(X4B(pnat_base, PFOOT_FPC_VTABLE))
                    ? c
                    : NULL;
+}
+/* The same, NULL when player 1 does not walk by this module's word. */
+static unsigned char *pjoin_walk_controller(unsigned char **player) {
+    *player = NULL;
+    return pfoot_state == PFOOT_WALKING ? pjoin_walk_of_player(player) : NULL;
 }
 /* The walking body ends as in X4's destructor of the controller; 1: there was one. */
 static int pjoin_walk_body_over(unsigned char *c) {
@@ -107,27 +121,69 @@ static int pjoin_walk_floor_over(unsigned char *c) {
     memset(c + PJOIN_WALK_FLOOR + 8, 0, 0x18);
     return floor != NULL;
 }
-/* After step T, before the save, on every playing client (session/join/join/saver.h). */
-static void pjoin_walk_over_at(uint64_t t) {
-    unsigned char *player = NULL, *const c = pjoin_walk_controller(&player);
-    uint32_t posture = 0;
-    char row[160];
-    if (!c || !read_local(c + PJOIN_WALK_POSTURE, &posture, 4)) {
-        return;
-    }
-    const int body = pjoin_walk_body_over(c);
+static int pjoin_walk_told(uint64_t t, const unsigned char *c);
+/* Player 1 sits in a ship. X4 has them sitting in the suit too, and there a joiner makes the body in T+1. */
+static int pjoin_walk_sits(const unsigned char *c) {
+    return pfoot_state != PFOOT_WALKING && c[PFSLOT_FPC_SEAT] && !pveh_in_suit;
+}
+/* What player 1 was told of its posture is over, by X4's own calls. */
+static void pjoin_walk_posture_over(unsigned char *c, unsigned char *player, uint32_t posture) {
     for (unsigned i = 0; i < sizeof(pjoin_walk_over) / sizeof(*pjoin_walk_over); i++) {
         if (posture == pjoin_walk_over[i][0]) {
             ((void (*)(void *))((*(void ***)player)[pjoin_walk_over[i][1] / 8u]))(player);
         }
     }
     memset(c + PJOIN_WALK_POSTURE, 0, 4);
-    const int floor = pjoin_walk_floor_over(c);
-    const int n = snprintf(row, sizeof(row), "[X4LAN] NATIVE_GATE JOIN_WALK tick=%llu body=%d floor=%d posture=%x\r\n",
-                           (unsigned long long)t, body, floor, posture);
-    if (n > 0 && n < (int)sizeof(row)) {
+}
+/* Players 2..8 in their seats: their controller stays, with a body once they have walked. While one of them
+ * walks there is no save. */
+static unsigned pjoin_walk_slots_over(void) {
+    unsigned ended = 0;
+    for (unsigned k = 2; pfslot_armed && !pres_open && !pstk_scope_slot && k <= PILOT_SLOTS; k++) {
+        unsigned char *const c =
+                pslots[k].player && !pfslots[k].walking ? pfslot_fpc_of(pslots[k].player) : NULL;
+        ended += c && pjoin_walk_body_over(c);
+    }
+    return ended;
+}
+static void pjoin_walk_row(const char *row, int n, int size) {
+    if (n > 0 && n < size) {
         crash_note_write(row, n);
     }
+}
+/* After step T, before the save, on every playing client (session/join/join/saver.h). */
+static void pjoin_walk_over_at(uint64_t t) {
+    unsigned char *player = NULL, *const c = pjoin_walk_of_player(&player);
+    const unsigned slots = pjoin_walk_slots_over();
+    uint32_t posture = 0;
+    char row[192];
+    if (!c || !read_local(c + PJOIN_WALK_POSTURE, &posture, 4)) {
+        return;
+    }
+    int body = 0, floor = 0;
+    if (!pjoin_walk_sits(c)) {
+        body = pjoin_walk_body_over(c);
+        pjoin_walk_posture_over(c, player, posture);
+        floor = pjoin_walk_floor_over(c);
+    }
+    pjoin_walk_row(row,
+                   snprintf(row, sizeof(row),
+                            "[X4LAN] NATIVE_GATE JOIN_WALK tick=%llu state=%d seat=%d body=%d floor=%d slots=%u "
+                            "posture=%x apart=%d\r\n",
+                            (unsigned long long)t, (int)pfoot_state, c[PFSLOT_FPC_SEAT], body, floor, slots,
+                            posture, pjoin_walk_told(t, c)),
+                   (int)sizeof(row));
+}
+/* Behind step T+1, on every client. */
+static void pjoin_walk_again(uint64_t completed) {
+    unsigned char *player = NULL, *const c = pjoin_walk_of_player(&player);
+    char row[128];
+    pjoin_walk_row(row,
+                   snprintf(row, sizeof(row),
+                            "[X4LAN] NATIVE_GATE JOIN_WALK_AGAIN tick=%llu state=%d seat=%d body=%d\r\n",
+                            (unsigned long long)completed, (int)pfoot_state, c ? c[PFSLOT_FPC_SEAT] : -1,
+                            c ? c[PJOIN_WALK_MADE] : -1),
+                   (int)sizeof(row));
 }
 /* Player 1 stands on a floor still: its place counts from there, and the package has no word for a floor. Never so behind
  * pjoin_walk_over_at; the save says it by name if it is (walker_floor). */
@@ -136,11 +192,10 @@ static int pjoin_walk_stands(void) {
     return c && (!read_local(c + PJOIN_WALK_FLOOR, &floor, 8) || floor);
 }
 
-/* The numbers into `out`; 0: player 1 does not walk. */
-static uint32_t pjoin_walk_pack(unsigned char *out) {
-    unsigned char *player = NULL, *const c = pjoin_walk_controller(&player);
+/* The numbers of a controller, or of its copy, into `out`. */
+static uint32_t pjoin_walk_numbers(unsigned char *out, const unsigned char *c) {
     unsigned n = 0;
-    for (unsigned p = 0; c && p < PJOIN_WALK_PARTS; p++) {
+    for (unsigned p = 0; p < PJOIN_WALK_PARTS; p++) {
         const uint32_t size = pjoin_walk_parts[p][1] - pjoin_walk_parts[p][0];
         if (!read_local(c + pjoin_walk_parts[p][0], out + n, size)) {
             return 0;
@@ -149,9 +204,15 @@ static uint32_t pjoin_walk_pack(unsigned char *out) {
     }
     return n == PJOIN_WALK_BYTES;
 }
-/* The joiner: the numbers into its own controller; how many bytes differed, -1: it has none. */
-static int pjoin_walk_apply(const unsigned char *in) {
+/* The numbers into `out` as they are behind pjoin_walk_over_at, which runs after the package is made: until
+ * 27 Dec they counted from the floor and the joiner took them for the room's. 0: player 1 does not walk. */
+static uint32_t pjoin_walk_pack(unsigned char *out) {
+    _Alignas(16) unsigned char copy[WFLOOR_BYTES];
     unsigned char *player = NULL, *const c = pjoin_walk_controller(&player);
+    return c && wfloor_without(copy, c, pjoin_walk_floor) ? pjoin_walk_numbers(out, copy) : 0;
+}
+/* The joiner: the numbers into its own controller `c`; how many bytes differed, -1: it has none. */
+static int pjoin_walk_apply(unsigned char *c, const unsigned char *in) {
     int differed = 0;
     unsigned n = 0;
     if (!c) {

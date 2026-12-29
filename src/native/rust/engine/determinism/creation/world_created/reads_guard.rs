@@ -37,8 +37,7 @@ pub fn thread_class() -> u32 {
     if slot.is_null() {
         return THREAD_OTHER;
     }
-    let mut view = [0u8; 1];
-    if read_bytes(slot.offset(thread_state::VIEW_SELECTOR), &mut view) && view[0] == 1 {
+    if slot.offset(thread_state::VIEW_SELECTOR).read::<u8>() == Some(1) {
         return THREAD_MOVEWORKER;
     }
     THREAD_OTHER

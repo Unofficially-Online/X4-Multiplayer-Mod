@@ -290,6 +290,26 @@ class ReportFiles(unittest.TestCase):
         self.assertEqual(data['session'], {'game_id': 'G-1', 'slot': 1, 'players': 2, 'role': 'host',
                                            'start': 'x4ep1_gamestart_discover', 'universe': None})
 
+    def test_a_control_profiles_name(self):
+        """The player types it, and it may be his own; X4 keeps it in the map's first row."""
+        own = '<?xml version="1.0"?>\n<inputmap id="player_1" name="Bravos stick" version="3"><action id="1" name="x"/></inputmap>'
+        write(self.profile / 'inputmap.xml', own)
+        write(self.profile / 'inputmap_2.xml', own)
+        write(self.profile / 'inputmap_1.xml', own)
+        (self.profile / 'inputmap_2.xml').rename(self.profile / 'inputmap Bravo.xml')
+        for keep in (False, True):
+            self.scrubber = report.Scrubber(keep_usernames=keep)
+            files, data = self.files(profile=self.profile)
+            self.assertEqual('Bravo' in '\n'.join([*files, *files.values()]), keep)
+            self.assertEqual(data['settings']['files'], [name for name in files if name != 'machine.json'])
+            self.assertIn('settings/inputmap_1.xml', files)
+            self.assertIn('settings/inputmap.xml', files)
+            self.assertEqual(len(files), 5)
+            self.assertIn('id="player_1" name="' + ('Bravos stick' if keep else '-') + '" version="3"><action id="1" name="x"/>', files['settings/inputmap.xml'])
+        write(self.profile / 'inputmap Bravo.xml', 'x' * machine.SMALL_FILE)
+        self.scrubber = report.Scrubber()
+        self.assertNotIn('Bravo', json.dumps(self.files(profile=self.profile)))
+
     def test_nothing_that_names_the_pc_or_the_player(self):
         files, data = self.files(profile=self.profile)
         text = '\n'.join(files.values())

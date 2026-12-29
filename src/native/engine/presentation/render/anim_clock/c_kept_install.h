@@ -184,7 +184,11 @@ static int animc_install(void) {
         animc_why = "site";
         return 0;
     }
+    char value[4];
+    animc_catch_up_on =
+            !(GetEnvironmentVariableA("X4MP_ANIM_CATCH_UP", value, sizeof(value)) == 1 && value[0] == '0');
     if (animc_local_rule == 3 && animc_catch_up_on) {
+        animc_trigger_vt = (uintptr_t)X4P(X4_RVA_TRIGGER_ANIMATION_EVENT_VTABLE);
         event_order_catch_up = animc_catch_up;
     }
     return 1;

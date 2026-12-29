@@ -9,6 +9,7 @@ use x4::{Address, Component, Ordering};
 use super::c_api;
 use super::changes_log;
 use super::kept_end;
+use super::neighbours;
 use super::objects_filter;
 use super::state::STATE;
 use super::types::*;
@@ -44,6 +45,9 @@ pub fn attention_answer(rule: AttentionRule, object: Option<Component>) -> c_int
     frame_counts_start();
     STATE.counts.calls.bump();
     STATE.counts.frame_calls.bump();
+    if let Some(kept) = neighbours::neighbour_noted(object) {
+        return kept_end::question_kept(object, kept);
+    }
     let filtered = STATE.trigger_mode.get() != FilterMode::OFF;
     let rows = STATE.rows_armed.is_set();
     // One short walk answers the row and the filter; else each walks the stack for itself.

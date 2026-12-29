@@ -61,9 +61,10 @@ static void tp_reset(void) {
     tp_members_reset();
     tp_lanes_reset();
     tp_mode = TP_OFF;
-    tp_thread = tp_render_state.skip = tp_render_state.only = 0;
+    tp_thread = 0;
+    tp_render_state.skip = tp_render_state.only = 0;
     tp_render_state.calls = tp_render_state.held = tp_render_state.full = 0;
-    tp_render_state.kept = tp_render_state.met = 0;
+    tp_render_state.kept = tp_render_state.own = tp_render_state.refused = tp_render_state.met = 0;
     tp_zones = tp_calls = tp_place_skipped = tp_filter_skipped = tp_draw_skipped = tp_relative = tp_grown = 0;
     tp_near = tp_near_apart = 0;
     tp_kept_count = 0;

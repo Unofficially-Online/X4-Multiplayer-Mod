@@ -161,6 +161,8 @@ pub struct State {
     pub ui_element_allocs: AtomicI64,
     /// Numbers the UI's own listeners took in the load, before the seal.
     pub load_ui_calls: AtomicI64,
+    /// Maps of space (the cockpit's radar, a menu's map) the load made for this PC's display, before the seal.
+    pub load_maps: AtomicI64,
     /// UI element stacks whose object could not be read.
     pub ui_element_misses: AtomicI64,
     /// SetAttention's object on this stack (tests replace it).
@@ -280,6 +282,7 @@ pub static STATE: State = State {
     ui_elements_on: Cell::new(0),
     ui_element_allocs: AtomicI64::new(0),
     load_ui_calls: AtomicI64::new(0),
+    load_maps: AtomicI64::new(0),
     ui_element_misses: AtomicI64::new(0),
     setatt_object: Cell::new(Some(c_api::setatt_object_native)),
     body_pending: Cell::new([Opaque::NULL; BODY_PENDING]),

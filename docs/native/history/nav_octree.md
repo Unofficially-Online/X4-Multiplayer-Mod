@@ -198,3 +198,13 @@ count) for a session that was apart: the joiner then adopts no list, waits for n
 check starts in the short form the others have, also when nobody is apart at that moment.
 
 `native_gate_nav_octree_delay` set by hand still chooses 'deadline' with that many steps there (a test).
+
+## 2026-12-28: the shapes are worked out ahead in every session
+
+`perf/octree_store` works each shape out once, ahead, on threads of its own. It was on with sector loading only. A late
+join into a busy save waits for the octrees of everything near the players in the friend's first step: MEASURED on one
+machine, 16 of them, 50.6 s with X4's own way and 8.7 s with the store (octree-0296m17-late-off, -late-on-b); 26.9 and
+5.2 s on another. 39 octrees compared with X4's own in two games with sector loading off: none different, none refused.
+So it is on in every session. The bytes are X4's and the step at which an octree shows is agreed as before, so a PC may
+have it on beside one that has it off: the switch is a PC's own now, the host sends it to nobody (hostswitches.py). A
+shape the store refuses is worked out by X4 itself and counted in octs_refused= of every PERF_ENGINE row.

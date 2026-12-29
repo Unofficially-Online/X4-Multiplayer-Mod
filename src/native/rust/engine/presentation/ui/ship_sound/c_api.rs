@@ -4,8 +4,8 @@
 //! (the slot swap), seed_core (lockstep_seed), actor_all (the thread's word and its step count).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, Word, flag, row};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, Word, flag, row};
 use x4::data::ship;
 use x4::{Address, CText};
 

@@ -37,7 +37,8 @@ pub type TrafficRelFn = extern "C" fn(Opaque, *mut f32, Opaque, u8) -> Opaque;
 /// X4's BuildLanes waypoint filter 0x8b04f0(traffic, wp_vec) (C's rc_mt_wp_filter_fn).
 pub type MtWpFilterFn = extern "C" fn(Opaque, *mut Opaque);
 /// X4's BuildLanes 0x8b38b0 waypoint RB-tree emplace 0x966d90(tree, out, hint, wp) (C's rc_mt_wp_emplace_fn).
-pub type MtWpEmplaceFn = extern "C" fn(Opaque, *mut MtEmplaceResult, Opaque, *const c_void) -> *mut MtEmplaceResult;
+pub type MtWpEmplaceFn =
+    extern "C" fn(Opaque, *mut MtEmplaceResult, Opaque, *const c_void) -> *mut MtEmplaceResult;
 /// X4's BuildLanes 0x8b38b0 waypoint RB-tree node allocator 0xd03d0(tree) (C's rc_mt_wp_alloc_fn).
 pub type MtWpAllocFn = extern "C" fn(Opaque) -> Opaque;
 /// X4's BuildLanes 0x8b38b0 waypoint RB-tree node value constructor 0x96aa80(at, wp) (C's rc_mt_wp_construct_fn).

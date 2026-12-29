@@ -32,9 +32,7 @@ fn company(owner: Address) -> u32 {
         let mut ship = if k <= count { c_api::pilot_slot_object(k - 1) } else { Address::NULL };
         if live && !ship.is_null() {
             let runtime = c_api::pilot_slot_runtime(k - 1);
-            if c_api::pilot_slot_dead(k - 1) != 0
-                || (runtime != 0 && c_api::component_of(runtime) != ship)
-            {
+            if c_api::pilot_slot_dead(k - 1) != 0 || (runtime != 0 && c_api::component_of(runtime) != ship) {
                 ship = Address::NULL;
             }
         }

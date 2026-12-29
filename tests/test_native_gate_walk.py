@@ -140,6 +140,20 @@ class WalkerOpenRoomTests(unittest.TestCase):
         want = math.atan2(10 - S.x, 4 - S.z)
         self.assertLess(abs((S.yaw - want + math.pi) % (2 * math.pi) - math.pi), 0.1)
 
+    def test_a_turn_of_more_than_half_a_circle_is_not_read_as_the_other_way_round(self):
+        # The model has learned from short turns only (the key speeds up while held): its first large turn goes past half a
+        # circle. Read from its two ends alone that is a turn the other way round: the turn sense flipped, the next turn went
+        # wrong and flipped it back, for ever ('cannot_aim', md-0294g-oberth-3c4).
+        for sense in (1, -1):
+            for yaw in (-2.23, 2.23):
+                with self.subTest(sense=sense, yaw=yaw):
+                    lua = lua_runtime()
+                    lua.execute('M=X4LAN_UI_REPLAY_CORE.walk_model(2);M.sign=%d;M.lat=6;M.turn[1]=0.038;M.rate=0.21' % sense)
+                    W, S, rows = walk(lua, '{yaw=%s,dt=1/20,lat=6,sign=%d}' % (yaw, sense), '{{x=0,z=3}}', '{tol=0.4,model=M}')
+                    self.assertTrue(W.ok, rows[-2:])
+                    self.assertEqual(lua.globals().M.sign, sense)
+                    self.assertEqual(lua.globals().M.flips, 0)
+
     def test_already_there_ends_at_once(self):
         lua = lua_runtime()
         W, S, rows = walk(lua, '{x=1,z=1}', '{{x=1.1,z=1}}', '{tol=0.4}')

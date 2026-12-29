@@ -10,6 +10,7 @@ use super::state::{CURRENT, STATE};
 use super::types::{
     JOB_DONE, JOB_FAILED, Job, PAYLOAD_BYTES, RESULT_BYTES, RESULT_FLAG_BYTES, RESULT_TRANSFORM_AT,
 };
+use crate::perf::pipe_events::as_move_worker;
 
 /// The thread block's values a job's context replaces: game time, previous game time, random word, view.
 struct Saved {
@@ -49,9 +50,9 @@ fn context_restore(tls: Address, saved: &Saved) {
     tls.offset(thread_state::RNG_STATE).store_plain::<u64>(saved.rng);
 }
 
-/// A site's job at once on the asking thread with a job thread's context, keyed (C's areaj_run_keyed): true
-/// when it ran. The callback is the test's when one is set (C chose it at the call).
-pub fn job_run_inline(callback: Address, payload: Address, tls: Address, key: u64) -> bool {
+/// `run` with a job thread's context and the stream `key` on this thread, whose X4 thread block is `tls`: true
+/// when it ran to its end.
+pub fn in_job_context(tls: Address, key: u64, run: impl FnOnce()) -> bool {
     if tls.is_null() {
         return false;
     }
@@ -60,12 +61,35 @@ pub fn job_run_inline(callback: Address, payload: Address, tls: Address, key: u6
         guard::finally(
             || {
                 context_set(tls, key);
-                c_api::job_call(callback, payload);
+                run();
             },
             || context_restore(tls, &saved),
         )
     })
     .is_ok()
+}
+
+/// A site's job at once on the asking thread with a job thread's context, keyed (C's areaj_run_keyed): true
+/// when it ran. The callback is the test's when one is set (C chose it at the call).
+pub fn job_run_inline(callback: Address, payload: Address, tls: Address, key: u64) -> bool {
+    in_job_context(tls, key, || c_api::job_call(callback, payload))
+}
+
+/// `run` on the main thread behind a step, as X4's step itself would do it: at its game time, on the thread that
+/// X4's lists of listeners want, its dice from `key` (C's x4_post_now).
+pub fn at_step(tls: Address, now: f64, key: u64, run: impl FnOnce()) {
+    if tls.is_null() {
+        return run();
+    }
+    let saved = context_read(tls);
+    guard::finally(
+        || {
+            tls.offset(thread_state::GAME_TIME).store_plain::<f64>(now);
+            tls.offset(thread_state::RNG_STATE).store_plain::<u64>(key);
+            as_move_worker(run);
+        },
+        || context_restore(tls, &saved),
+    );
 }
 
 /// The query's result for the rows: its two flags and the transform the tries found, not the padding between

@@ -34,7 +34,10 @@ pub fn slot_faction(slot: u32) -> Option<Address> {
         return Some(settled);
     }
     if !owner.is_null() && c_api::company_named(owner) != 0 {
-        kept.store(owner.value() as u64, Ordering::SeqCst);
+        let value = owner.value() as u64;
+        if kept.load(Ordering::Relaxed) != value {
+            kept.store(value, Ordering::SeqCst);
+        }
         return Some(owner);
     }
     let company = Address::new(kept.load(Ordering::SeqCst) as usize);

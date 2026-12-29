@@ -17,9 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lockstep.launcher import hotjoin, joinfiles, lobby, netlan, netlobby, netplay  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 from test_launcher_hotjoin import TOKEN, package_for  # noqa: E402
-from test_launcher_netlobby import fake_overlay  # noqa: E402
+from test_launcher_netlobby import FakeGame, fake_overlay  # noqa: E402
 from test_launcher_netplay import FlowCase  # noqa: E402
-from lockstep.launcher import nethost, netjoin  # noqa: E402
+from lockstep.launcher import masterclient, nethost, netjoin, netkit, rejoin  # noqa: E402
+from lockstep.master import server  # noqa: E402
+from master_support import MasterLimits, free_relay_ports  # noqa: E402
 
 
 def setUpModule():
@@ -254,7 +256,225 @@ class HotJoinFilesAddress(unittest.TestCase):
             hotjoin.files_address(o, '192.0.2.1', 47000)
 
 
+class PlacesBack(unittest.TestCase):
+    def test_every_place_a_player_may_leave_and_take_again_is_named(self):
+        self.assertEqual(nethost.places_back((), (2,)), {'rejoin_slots': [2]})
+        self.assertEqual(nethost.places_back((2, 4), (3,)), {'rejoin_slots': [2, 3, 4]})
+        self.assertEqual(nethost.places_back((2, 3), ()), {'rejoin_slots': [2, 3]})
+        self.assertEqual(nethost.places_back((), ()), {})             # an ordinary game: nothing is sent, as before
+
+
+class BackBehindAQuickResync(FlowCase):
+    """28 Dec, a real game: a friend came into an open place of a running game on the host's own relay. The host pressed Resync,
+    the friend's launcher left the game to come back into it, and the server refused him his own place until the host gave up
+    waiting; then his launcher refused the host's next round. A real server, both launchers' own flows."""
+    def setUp(self):
+        super().setUp()
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        self.master = server.Master(server.MasterOptions(bind='127.0.0.1', http_port=0, echo_port=0, relay_ports=free_relay_ports(),
+                                                         data=Path(data.name) / 'data', limits=MasterLimits()), log=lambda line: None).start()
+        self.addCleanup(self.master.close)
+        self.addCleanup(netjoin.PLACES_KEPT.clear)
+        self.addCleanup(lambda: [flow.cancel() for flow in self.flows])
+        self.master.probe_passed = lambda ip, ports: True   # the server reaches the host
+
+    def real(self, nat=None):
+        net = fakes.network(nat=nat or fakes.FakeNat(reachable=False))
+        net.modules['masterclient'] = masterclient
+        return net
+
+    def friend(self, name='friend', **config):
+        flow = self.flow(name, self.real(), master_url=f'http://127.0.0.1:{self.master.http_port}')
+        for key, value in config.items():
+            setattr(flow.config, key, value)
+        return flow
+
+    def played(self):
+        """The host's game runs with one open place, and a friend came into it: (the game at the server, the friend's flow, what
+        his next round needs)."""
+        host = self.flow('host', self.real(fakes.FakeNat(reachable=True)), master_url=f'http://127.0.0.1:{self.master.http_port}',
+                         host_files=fakes.make_session(self.root / 'host-session', 2, open_slots=(2,)))
+        host.request('HOST|0|1+1|x')
+        self.wait_phase(host, 'hosting', 30)
+        host.request('START')
+        start = host.take_start(timeout=60)
+        self.assertIsNotNone(start, (host.state.lines, host.logs[-6:]))
+        host.session_running()
+        game = next(iter(self.master.games.values()))
+        self.assertEqual((start.mode, game.state, game.open_slots, tuple(game.rejoin_slots)), ('direct', 'started', (2,), ()))
+        friend = self.friend()
+        friend.request('JOINCODE|' + game.code)
+        late = friend.take_start(timeout=60)
+        self.assertIsNotNone(late, (friend.state.lines, friend.logs[-6:]))
+        self.assertEqual((late.slot, late.late, late.mode), (2, True, 'direct'))
+        friend.session_running()
+        return host, game, friend, dict(friend.session_info['rejoin'])
+
+    def ends(self, friend, info, where):
+        """The friend's session ends for a Resync with the host's word `where`; what his next round starts from."""
+        job = friend.job
+        result = {'rejoin': {'role': 'join', 'where': where}}
+        friend.end_session(result)
+        job.thread.join(20)
+        self.assertFalse(job.thread.is_alive())
+        return rejoin.next_info(result, info, friend.log)
+
+    def test_he_comes_back_into_his_own_place(self):
+        _host, game, friend, info = self.played()
+        info = self.ends(friend, info, {'kept': True, 'code': game.code})
+        again = self.friend('again', rejoin=info)
+        again.request('JOINCODE|' + game.code)
+        late = again.take_start(timeout=30)
+        self.assertIsNotNone(late, (again.state.lines, again.logs[-6:]))
+        self.assertEqual((late.slot, late.late, late.mode), (2, True, 'direct'))
+        self.assertEqual(netjoin.PLACES_KEPT, {})
+        again.session_running()
+        job = again.job                              # he leaves for good: the place is left, as ever
+        again.end_session({})
+        job.thread.join(20)
+        self.assertNotIn(2, game.players)
+
+    def ended_page(self, friend, game, word):
+        """What X4 does when a Resync ends its session, seconds before the launcher has the session's end: its log tells the
+        host's word, and the page asks LEAVE by itself. The rows of 28 Dec's game, read as the launcher reads them."""
+        x4 = FakeGame(self.root / 'x4')
+        pump = netlobby.Pump(x4, friend, None, log=friend.logs.append).start()
+        self.addCleanup(pump.stop)
+        where = word.split(':', 1)[1]
+        with x4.log_path.open('ab') as log:
+            for row in (f'NATIVE_GATE RESYNC_WORD slot=2 word={word} at=13863', f'NATIVE_GATE RESYNC_END_SEEN slot=2 where={where} at=13863',
+                        'NATIVE_GATE SESSION_ENDED slot=p2 cause=resync reason=0 tick=13863 text=The game is saved',
+                        'LOBBY REQUEST LEAVE'):
+                log.write(f'[=ERROR=] 573.86 [X4LAN] {row}\n'.encode())
+        self.assertTrue(fakes.wait_for(lambda: any('request LEAVE' in line for line in friend.logs)), friend.logs[-6:])
+        self.assertTrue(fakes.wait_for(lambda: 2 not in game.players or netjoin.PLACES_KEPT), friend.logs[-6:])
+        for secret in (where, game.code.encode().hex(), '0a00020f', '10.0.2.15'):
+            self.assertFalse([line for line in friend.logs if secret in line])
+        return rejoin.parse_where(where)
+
+    def test_the_ended_pages_own_leave_does_not_give_his_place_away(self):
+        # 28 Dec, the cure's first real game: the page's LEAVE came a second before the session's end, and the place was left
+        _host, game, friend, info = self.played()
+        where = self.ended_page(friend, game, rejoin.kept_word(rejoin.where_word(game.code, 47328, ['10.0.2.15'])))
+        self.assertIn(2, game.players)
+        info = self.ends(friend, info, where)
+        self.assertIn(2, game.players)
+        self.assertEqual(sum('comes back at once' in line for line in friend.logs), 1)
+        again = self.friend('again', rejoin=info)
+        again.request('JOINCODE|' + game.code)
+        late = again.take_start(timeout=30)
+        self.assertIsNotNone(late, (again.state.lines, again.logs[-6:]))
+        self.assertEqual((late.slot, late.late, late.mode, netjoin.PLACES_KEPT), (2, True, 'direct', {}))
+
+    def test_who_closes_x4_instead_of_coming_back_leaves_the_place(self):
+        _host, game, friend, _info = self.played()
+        self.ended_page(friend, game, rejoin.kept_word(rejoin.where_word(game.code, 47328, ['10.0.2.15'])))
+        job = friend.job
+        friend.end_session({})
+        job.thread.join(20)
+        self.assertEqual((netjoin.PLACES_KEPT, 2 in game.players), ({}, False))
+
+    def test_the_ended_pages_leave_behind_a_whole_resync_leaves_the_place(self):
+        _host, game, friend, _info = self.played()
+        self.ended_page(friend, game, rejoin.where_word(game.code, 47328, ['10.0.2.15']))
+        self.assertEqual((netjoin.PLACES_KEPT, 2 in game.players), ({}, False))
+
+    def test_one_word_goes_with_one_leave(self):
+        log = self.root / 'x4ls.log'
+        log.write_text('[X4LAN] LOBBY REQUEST LEAVE\n[X4LAN] NATIVE_GATE RESYNC_END_SEEN slot=2 where=4148:b8e2:0a00020f,0 at=9\n'
+                       '[X4LAN] LOBBY REQUEST BROWSE\n[X4LAN] LOBBY REQUEST LEAVE\n[X4LAN] LOBBY REQUEST LEAVE\n')
+        page = lobby.Request(log)
+        self.assertEqual([(page.poll(), page.word) for _ in range(5)],
+                         [('LEAVE', ''), ('BROWSE', ''), ('LEAVE', '4148:b8e2:0a00020f,0'), ('LEAVE', ''), (None, '')])
+
+    def test_a_place_the_server_gave_up_is_asked_for_and_a_whole_resync_leaves_it(self):
+        _host, game, friend, info = self.played()
+        self.ends(friend, info, {'code': game.code})         # the whole Resync: this game ends for him
+        self.assertEqual((netjoin.PLACES_KEPT, 2 in game.players), ({}, False))
+
+    def test_a_cancelled_way_back_leaves_the_place(self):
+        _host, game, friend, info = self.played()
+        info = self.ends(friend, info, {'kept': True, 'code': game.code})
+        self.assertIn(2, game.players)
+        again = self.friend('again', rejoin=info)
+        with mock.patch.object(netjoin.JoinJob, 'look_up', lambda job, *_: job.sleep(60)):
+            again.request('JOINCODE|' + game.code)
+            self.wait_phase(again, 'joining', 10)
+            job = again.job
+            again.cancel()
+            job.thread.join(20)
+        self.assertEqual((netjoin.PLACES_KEPT, 2 in game.players), ({}, False))
+
+    def test_a_way_back_cancelled_before_its_session_runs_leaves_the_place_too(self):
+        # one flow for both rounds, as on X4's page: what the first session ended with is not the second one's end
+        _host, game, friend, info = self.played()
+        friend.config.rejoin = self.ends(friend, info, {'kept': True, 'code': game.code})
+        friend.request('JOINCODE|' + game.code)
+        self.assertIsNotNone(friend.take_start(timeout=30), (friend.state.lines, friend.logs[-6:]))
+        self.assertEqual((netjoin.PLACES_KEPT, 2 in game.players), ({}, True))   # taken up again, no session yet
+        job = friend.job
+        friend.cancel()
+        job.thread.join(20)
+        self.assertEqual((netjoin.PLACES_KEPT, 2 in game.players), ({}, False))
+
+    def test_the_hosts_next_round_is_joined_when_he_gave_up_waiting(self):
+        _host, game, friend, info = self.played()
+        info = self.ends(friend, info, {'kept': True, 'code': game.code})
+        client = masterclient.MasterClient(f'http://127.0.0.1:{self.master.http_port}')
+        files = fakes.make_session(self.root / 'next', 2)
+        new = client.create_game('x', False, friend.config.release, 2, files.sha256, want='relay',
+                                 continues={'game_id': game.game_id, 'secret': game.secret})
+        self.assertEqual(new['code'], game.code)
+        for name, path in netkit.upload_files(files, self.root / 'next-up').items():
+            client.upload(new['game_id'], new['secret'], name, path)
+        again = self.friend('again', rejoin=info)
+        again.request('JOINCODE|' + game.code)
+        self.wait_phase(again, 'waiting', 30)
+        self.assertIn(2, self.master.games[new['game_id']].players)
+        self.assertEqual(netjoin.PLACES_KEPT, {})
+
+
 class DirectDropIn(FlowCase):
+    def hosted(self, reachable, env=''):
+        """A game with one open place at the master: (the game as the master has it, the host's start, its NAT)."""
+        master, nat = fakes.FakeMaster(), fakes.FakeNat(reachable=reachable)
+        files = fakes.make_session(self.root / 'host-session', 2, open_slots=(2,))
+        host = self.flow('host', fakes.network(master, nat), host_files=files)
+        with mock.patch.dict('os.environ', {netplay.DROPIN_DIRECT_ENV: env}):
+            host.request('HOST|1|1+1|')
+            start = host.take_start(timeout=10)
+        self.assertIsNotNone(start, (host.state.lines, host.logs[-6:]))
+        return next(iter(master.games.values())), start, nat
+
+    def test_a_host_the_server_reaches_keeps_his_open_place_on_his_own_relay(self):
+        # 27 Dec, a test game: Start alone played on the host's PC and the friend could join; behind the Resync the same place
+        # was open at the server's relay, where today's server lets nobody join late
+        game, start, _nat = self.hosted(reachable=True)
+        self.assertEqual((game['want'], game['direct'], game['open_slots']),
+                         ('auto', {'udp_port': self.port, 'tcp_port': self.port}, (2,)))
+        self.assertEqual((start.mode, start.open_slots), ('direct', (2,)))
+        self.assertIsNotNone(start.relay)
+        # 28 Dec: the friend who came late left it for a Resync and was refused his own place: the server is told to give it again
+        self.assertEqual(game['rejoin_slots'], (2,))
+
+    def test_a_host_the_server_does_not_reach_plays_over_its_relay_as_before(self):
+        game, start, _nat = self.hosted(reachable=False)
+        self.assertEqual((game['direct'], start.mode, start.open_slots), (None, 'relay', (2,)))
+        self.assertIsNone(start.relay)
+        self.assertEqual(game['rejoin_slots'], ())     # its own relay tells the server who left
+
+    def test_by_default_a_continued_game_opens_no_place_the_server_brings_nobody_into(self):
+        # nobody knows before the probe whether this PC is reached, and a place left open costs the game Cloudflare
+        master = mock.Mock(health=mock.Mock(return_value={'ok': True}), spec=['health'])
+        def flow(**config):
+            return mock.Mock(config=netplay.FlowConfig(kit=None, release='r', **config), master=lambda: (master, ''))
+        with mock.patch.dict('os.environ', {netplay.DROPIN_DIRECT_ENV: ''}):
+            self.assertTrue(nethost.server_takes_nobody_late(flow()))
+            self.assertFalse(nethost.server_takes_nobody_late(flow(dropin_direct=True)))   # he says his PC is reached
+        with mock.patch.dict('os.environ', {netplay.DROPIN_DIRECT_ENV: '1'}):
+            self.assertFalse(nethost.server_takes_nobody_late(flow()))
+
     def test_with_the_switch_a_master_game_puts_its_drop_in_slots_on_the_hosts_relay(self):
         master = fakes.FakeMaster()
         nat = fakes.FakeNat(reachable=True)
@@ -282,15 +502,8 @@ class DirectDropIn(FlowCase):
         master.games.clear()   # the host left: the join's wait for the relay ends by this (hotjoin.request)
         self.assertTrue(fakes.wait_for(late.over, 15))
 
-    def test_without_the_switch_the_masters_relay_as_before(self):
-        master = fakes.FakeMaster()
-        nat = fakes.FakeNat(reachable=True)
-        files = fakes.make_session(self.root / 'host-session', 2, open_slots=(2,))
-        host = self.flow('host', fakes.network(master, nat), host_files=files)
-        with mock.patch.dict('os.environ', {netplay.DROPIN_DIRECT_ENV: ''}):
-            host.request('HOST|1|1+1|')
-            start = host.take_start(timeout=10)
-        game = next(iter(master.games.values()))
+    def test_the_switch_at_0_puts_them_on_the_masters_relay_as_before(self):
+        game, start, nat = self.hosted(reachable=True, env='0')
         self.assertEqual((game['want'], game['direct'], start.mode, nat.mappings), ('relay', None, 'relay', []))
 
 

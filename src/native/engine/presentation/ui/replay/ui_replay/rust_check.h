@@ -188,6 +188,11 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_note_refusal), void
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_guard_refuse), void (unsigned slot)), "c_api.rs function uirep_guard_refuse: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_op_name), const char *(unsigned op)), "c_api.rs function uirep_op_name: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_push), int (unsigned op, const uint8_t *data, unsigned length)), "c_api.rs function uirep_push: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_mute), unsigned (int slot, unsigned first)), "c_api.rs function uirep_mute: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_mute_slot), int (int slot)), "c_api.rs function uirep_mute_slot: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_answerer), unsigned (void)), "c_api.rs function uirep_answerer: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_take_made), unsigned (void)), "c_api.rs function uirep_take_made: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_mute_creates), unsigned (void)), "c_api.rs function uirep_mute_creates: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_check_of), uint32_t (uint64_t runtime)), "c_api.rs function uirep_check_of: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_put_ref), void (uint8_t *out, uint64_t runtime)), "c_api.rs function uirep_put_ref: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_get_ref), uint64_t (const uint8_t *bytes, uint32_t *check)), "c_api.rs function uirep_get_ref: not the C prototype");

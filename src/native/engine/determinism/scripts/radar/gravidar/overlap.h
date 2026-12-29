@@ -135,6 +135,11 @@ static int gravidar_overlap_status(char *out, size_t capacity) {
         return 0;
     }
     status_counted(&row, scanned);
+    const int worked = gravidar_work_status(status_at(&row), status_room(&row));
+    if (worked < 0) {
+        return 0;
+    }
+    status_counted(&row, worked);
     if (gravidar_first) {
         status_text(&row, "first", "1");
     }

@@ -23,7 +23,8 @@ K.REPUTATION={mirror=true,keep=true}
 local PLAN_KEYS={version=true,mode=true,tick=true,occupied=true,reputation=true,slots=true,relations=true,starts=true,kits=true}
 -- Per-player starts (kits): the player-level parts of slot k's stock start (native_gate_gamestarts.py resolves
 -- them at session setup; reports/LOCKSTEP-STARTS-20261101.txt).
-local KIT_KEYS={slot=true,gamestart=true,money=true,reputation=true,blueprints=true,research=true,known=true,omitted=true,inventory=true}
+-- own_standings (factions): the reputation rows are all that X4 alone gives that start's player: nothing of player 1's is copied.
+local KIT_KEYS={slot=true,gamestart=true,money=true,reputation=true,own_standings=true,blueprints=true,research=true,known=true,omitted=true,inventory=true}
 local KIT_INVENTORY_KEYS={ware=true,amount=true}
 local KIT_REPUTATION_KEYS={faction=true,value=true}
 local KIT_KNOWN_KEYS={sectors=true,faction=true,shipyards=true}
@@ -214,6 +215,9 @@ function K.kits(plan,P,n)
    reputation[j]={faction=row.faction,value=row.value};names[j]=row.faction
   end
   if not ascending(names) then refuse('kit_order') end
+  local own=r.own_standings
+  if own==nil then own=false end
+  if type(own)~='boolean' or own and (not factions or count<1) then refuse('kit_reputation') end
   local blueprints,research=wares(r,'blueprints',factions),wares(r,'research',factions)
   local known=nil
   if r.known~=nil then
@@ -253,7 +257,7 @@ function K.kits(plan,P,n)
   if not ascending(inventory_wares) then refuse('kit_order') end
   local given={blueprints=#blueprints>0,research=#research>0,reputation=#reputation>0,known=known~=nil,inventory=#inventory>0}
   for _,o in ipairs(omit) do if given[o] then refuse('kit_omitted_conflict') end end
-  out[#out+1]={slot=r.slot,gamestart=r.gamestart,money=r.money,reputation=reputation,blueprints=blueprints,research=research,
+  out[#out+1]={slot=r.slot,gamestart=r.gamestart,money=r.money,reputation=reputation,own_standings=own,blueprints=blueprints,research=research,
    known=known,omitted=omit,inventory=inventory}
  end
  table.sort(out,function(a,b) return a.slot<b.slot end)
@@ -295,6 +299,7 @@ function K.kit_label(k)
  for _,i in ipairs(k.inventory or {}) do inv[#inv+1]=string.format('%s/%d',i.ware,i.amount) end
  return string.format('%d:%s:money=%d:rep=%s:bp=%s:rs=%s:known=%s:omit=%s',k.slot,k.gamestart,k.money,joined(rep),joined(k.blueprints),
   joined(k.research),known,joined(k.omitted))..(#inv>0 and ':inv='..table.concat(inv,'+') or '')   -- kits without one keep their text
+  ..(k.own_standings and ':own=1' or '')
 end
 local function value_text(v) return v==0 and '0' or tostring(v) end
 -- Ordered setup steps. Each carries its machine-neutral head for the PLAYER_IDENTITY_APPLIED line;
@@ -305,13 +310,15 @@ function K.steps(P,digest)
  local function head(step,text) step.head=string.format('tick=%d ordinal=%d step=%s slot=%d %s',P.tick,step.ordinal,step.step,step.slot,text) end
  local factions=P.mode=='factions'
  local begin=add({step='begin',slot=0})
- local prepared={}
+ local prepared,own={},{}
+ for _,k in ipairs(P.kits or {}) do own[k.slot]=k.own_standings and 1 or nil end
  for _,row in ipairs(P.slots) do
   if factions and row.faction~='player' and not prepared[row.faction] then   -- once per company
    prepared[row.faction]=true
-   local s=add({step='faction',slot=row.index,faction=row.faction,mirror=P.reputation=='mirror' and 1 or 0,
+   local s=add({step='faction',slot=row.index,faction=row.faction,own=own[row.index],
+    mirror=P.reputation=='mirror' and not own[row.index] and 1 or 0,
     name='Player '..row.index,short='P'..row.index})
-   head(s,string.format('faction=%s mirror=%d',row.faction,s.mirror))
+   head(s,string.format('faction=%s mirror=%d',row.faction,s.mirror)..(s.own and ' own=1' or ''))
   end
  end
  for _,row in ipairs(P.slots) do
@@ -342,7 +349,8 @@ function K.steps(P,digest)
   head(s,string.format('wallet=%s op=%s money=%d',faction,s.op,k.money))
   -- Factions: slot k's faction takes the start's value. Coop: the shared faction only ever gains (reputation_raise).
   for _,r in ipairs(k.reputation) do
-   s=add({step=factions and 'reputation' or 'reputation_raise',slot=k.slot,faction=faction,other=r.faction,value=r.value/K.VALUE_SCALE})
+   s=add({step=factions and 'reputation' or 'reputation_raise',slot=k.slot,faction=faction,other=r.faction,value=r.value/K.VALUE_SCALE,
+    own=k.own_standings and 1 or nil})
    head(s,string.format('faction=%s other=%s value=%d',faction,r.faction,r.value))
   end
   -- Coop: the one player library, here. Factions: slot k's faction has a library of its own and the probe gives the

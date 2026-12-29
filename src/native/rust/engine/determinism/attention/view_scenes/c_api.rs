@@ -3,8 +3,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{
     character_virtual, first_person_controller, highway, movement_controller, physics, physics_scene, zone,
 };
@@ -20,8 +20,8 @@ use super::{
 
 /// view_points' VIEW_MAX: one view point per pilot slot (compared with C at start).
 pub const VIEW_POINTS_MAX: usize = 8;
-/// determinism/physics/contact.h's VSC_EXTRA: the new scenes C, D, E..H (compared with C at start).
-pub const EXTRA_SCENES: usize = 6;
+/// determinism/physics/contact.h's VSC_EXTRA: the new scenes C, D, E.. (compared with C at start).
+pub const EXTRA_SCENES: usize = 15;
 /// players/input's PILOT_SLOTS (compared with C at start).
 pub const PILOT_SLOTS: u32 = 8;
 /// C's array lengths by their C names.
@@ -71,6 +71,9 @@ x4::c_api! {
         vsc_blocked_ticks: u64 = STATE.blocked_ticks;
         vsc_follows: u64 = STATE.follows;
         vsc_pre: u64 = STATE.pre;
+        vsc_grown: u64 = STATE.grown;
+        vsc_returns: u64 = STATE.returns;
+        vsc_spare_on: c_int = STATE.spare_on;
         vsc_a: Entry = STATE.a;
         vsc_pins: u64 = STATE.pins;
         vsc_unpins: u64 = STATE.unpins;
@@ -110,6 +113,9 @@ x4::c_api! {
         fn vsc_view_forget() = table_latch::views_forget();
         fn vsc_extra_count() -> c_uint = scenes_arm::extra_count();
         fn vsc_create() -> c_int = flag(scenes_arm::scenes_arm());
+        fn vsc_grow() -> c_uint = scenes_arm::grown_place();
+        fn vsc_free(entry: *const Entry, tick: u64) -> c_int =
+            table_latch::entry_free(refer(entry).expect("vsc_free entry"), tick);
         fn vsc_home_sector(home: Opaque) -> Opaque = opaque(table_latch::home_sector(Address::new(home.value())));
         fn vsc_latch_home(tick: u64, home: Opaque) = table_latch::table_latch(tick, Address::new(home.value()));
         fn vsc_latch(tick: u64) = table_latch::latch(tick);
@@ -200,7 +206,8 @@ x4::c_api! {
         VSC_SCENE_SYSTEM = physics_scene::proposed::SYSTEM;
     }
     layouts {
-        type vsc_entry_t = Entry { scene: scene, sector: sector, point: point, released: released, view: view };
+        type vsc_entry_t = Entry { scene: scene, sector: sector, point: point, released: released, left: left,
+            view: view };
         type vsc_name_t = SceneName { text: text, size: size, capacity: capacity };
         type vsc_ask = Ask { tick: tick, zone: zone, sector: sector, own: own, scope: scope, home: home, frames: frames, native: native, cue: cue, rva: rva };
     }

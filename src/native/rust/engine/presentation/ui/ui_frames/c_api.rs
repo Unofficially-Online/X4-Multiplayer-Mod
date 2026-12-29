@@ -3,8 +3,8 @@
 use core::ffi::c_void;
 use core::sync::atomic::Ordering::SeqCst;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::{Address, CText};
 
 use super::state::STATE;

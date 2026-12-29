@@ -28,6 +28,7 @@ GATE_SO = 'native/libx4lan_gate_64.so'
 CONFIG = 'ui/config.lua.append'   # the session's config block (named on its own: a config line apart says 'config')
 # the launcher's own files of an overlay (the host's carry its paths, the served recipe has none): not in the digest
 METADATA = frozenset(('play-recipe.json', 'session.json', 'x4lane-manifest.json'))
+SAME_SAVE = 'session-save.same.json'   # beside the save: note_same_save
 _SHA_CACHE = {}   # (path, size, mtime_ns) -> SHA-256: a 55 MB save is hashed once per launcher
 
 
@@ -51,6 +52,22 @@ def file_sha(path):
                 digest.update(block)
         _SHA_CACHE[key] = digest.hexdigest()
     return _SHA_CACHE[key]
+
+
+def note_same_save(save, host_sha):
+    """This PC packed the host's save into other bytes (another zlib, savepack.unpack): its XML was compared with the host's
+    there, and from here on this very file counts as the host's."""
+    Path(save).with_name(SAME_SAVE).write_text(json.dumps({'file': file_sha(save), 'host': str(host_sha)}) + '\n', encoding='utf-8')
+
+
+def save_sha(save):
+    """The SHA-256 of a session's save as its host has it (note_same_save), else the file's own."""
+    own = file_sha(save)
+    try:
+        noted = json.loads(Path(save).with_name(SAME_SAVE).read_text(encoding='utf-8'))
+        return str(noted['host']) if noted['file'] == own else own
+    except (OSError, ValueError, KeyError, TypeError):
+        return own
 
 
 def overlay_files(overlay):
@@ -128,7 +145,7 @@ def of_session(files, release):
     active_mods = mods.active_record()
     chosen_mods = _canonical_mods(active_mods if active_mods else (recipe_mods or []))
     found = {'release': str(release or ''), 'gate_dll': file_sha(dll) if dll.is_file() else '',
-             'save': file_sha(files.snapshot), 'config': file_sha(config) if config.is_file() else '',
+             'save': save_sha(files.snapshot), 'config': file_sha(config) if config.is_file() else '',
              'overlay': overlay_digest(overlay),
              'slots': {str(slot): row for slot, row in slot_roles(files).items()}}
     if chosen_mods:
@@ -187,7 +204,7 @@ def self_check(files, recipe):
     save, every overlay file by its manifest (extension.verify_overlay)."""
     from . import extension
     overlay = Path(files.overlay)
-    if file_sha(files.snapshot) != str(recipe.get('snapshot_sha') or ''):
+    if save_sha(files.snapshot) != str(recipe.get('snapshot_sha') or ''):
         return 'save'
     dll = _gate_file(overlay)
     want_gate = str(recipe.get('gate_so_sha') or recipe.get('gate_dll_sha') or '') if dll.name == Path(GATE_SO).name else str(recipe.get('gate_dll_sha') or '')

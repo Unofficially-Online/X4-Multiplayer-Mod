@@ -232,7 +232,7 @@ def table(cat, names=None, mode='coop', log=print):
     for row in [r for r in rows if r.get('universe') and not others_rows(rows, r)]:   # its galaxy's slot starts all refused
         rows.remove(row)
         refused[row['id']] = f"no start of its galaxy {row['universe']} the other players can take"
-    for row in rows:   # the Continue page leaves such a start out for a saved game's new players
+    for row in rows:   # the Continue page greys such a start for a saved game's new players, with this reason
         why = new_player_refusal(cat, row['id'], mode)
         if why:
             row['new_why'] = why
@@ -442,7 +442,8 @@ def slot_starts(rows, row, text, others_named=False):
     """{slot: gamestart id} of the Host form's own start per slot (HOST's slots=<k>:<id>,...; 'host': the host's own
     start): each must be one of others_rows(rows, row) (a base game start, a game mod's start with its copy: each slot its
     own copy). The host's base game start, as 'host' or by its own name, is no entry when the other players play it anyway
-    (no others start named): a player with an entry gets that start's ship and kit alone, without its story.
+    (no others start named), so that they keep that start's session; a player with another start's entry gets that start's
+    ship, kit and own story (new-session --story-if), not its other world parts.
     ValueError names a start the other players cannot take."""
     out = {}
     own = others_rows(rows, row)

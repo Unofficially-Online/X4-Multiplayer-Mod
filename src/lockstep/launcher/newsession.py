@@ -69,6 +69,7 @@ class NewSessionOptions:
     starts: dict = field(default_factory=dict)   # slot -> gamestart id (slots 2..players)
     omit: dict = field(default_factory=dict)     # slot -> kit parts left out (money, reputation, ...)
     story: tuple = ()                            # slots whose start's story script runs for that slot's player
+    story_if: tuple = ()                         # slots that play their start's story when it has one (a picked start), as a copy
     plots: dict = field(default_factory=dict)    # slot -> [plot ids] it runs as its own copy (native_gate_plot_copies.py: hq)
     unpiloted: tuple = ()                        # every slot's start ship has no NPC pilot now; kept for older scripts
     piloted: tuple = ()                          # slots whose start ship keeps an NPC pilot (the form before)
@@ -215,6 +216,10 @@ def own_starts(o, cat, log=print):
     return starts, omit
 
 
+# our own files behind a save that is made: no other X4 changes that (netkit.retry_alone)
+OVERLAY_REFUSED = 'the play overlay was refused'
+
+
 def new_session(o, log=print):
     """Spec, capture, register and the play overlay of a session (see the module text); returns the result dict."""
     from . import session
@@ -230,7 +235,8 @@ def new_session(o, log=print):
             cards['1'] = own_card
         starts, omit = own_starts(replace(o, starts=card_starts, omit=card_omit), cat, log)
         spec = session_start.build_spec(cat, o.base_start, o.players, o.mode, starts, omit,
-                                        story=o.story, unpiloted=o.unpiloted, piloted=o.piloted, hulls=o.hulls)
+                                        story=o.story, unpiloted=o.unpiloted, piloted=o.piloted, hulls=o.hulls,
+                                        story_if=o.story_if)
         if o.plots:
             install = Path(o.game) if o.game else game.find_install()
             session_start.add_plots(spec, o.plots, gamedata.unpack(install, o.cache or gamedata.default_cache(), log))
@@ -251,6 +257,8 @@ def new_session(o, log=print):
     (out / 'spec.json').write_text(json.dumps(spec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     for e in spec.get('first_plots') or []:
         log(f"slot 1: begins with the result of plot {e['id']}")
+    for line in session_start.left_out_words(spec.get('left_out')):
+        log(line)
     for k, slot in sorted(spec['slots'].items(), key=lambda kv: int(kv[0])):
         log(f"slot {k}: start {slot['gamestart']} (class {slot['class']}) in {slot['hull']['sector']}, kit "
             + ', '.join(sorted(slot['kit']))
@@ -287,11 +295,11 @@ def new_session(o, log=print):
     for item in o.sets:
         cmd += ['--set', item]
     with perflog.span('host', 'overlay_build', players=o.players, mode=o.mode):
-        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors='replace')
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])
         sys.stderr.write(result.stderr[-3000:])
-        raise SystemExit(f'the play overlay was refused ({result.returncode})')
+        raise SystemExit(f'{OVERLAY_REFUSED} ({result.returncode})')
     run = (f'python tools/x4ls.py play --clients {o.players} --overlay "{out / "overlay"}" --snapshot "{save}"'
            + (f' --open {o.open}' if o.open else ''))
     log(f'session {out}: base start {o.base_start}, {o.players} players ({o.mode}); play it with:\n  {run}')

@@ -293,15 +293,19 @@ static void join_zref_give_native(uint64_t runtime) {
     ((void (*)(void *))(void *)(X4P(JOIN_ZREF_GIVE)))(zone);
 }
 static void (*join_zref_give)(uint64_t) = join_zref_give_native; /* tests replace it */
+/* X4 holds a cell's zone only where its macro says temporary. */
+static int join_zref_temporary(const unsigned char *zone) {
+    uintptr_t macro = 0, data = 0;
+    unsigned char temporary = 0;
+    return join_read(zone + JOIN_ZREF_MACRO, &macro, 8) && macro &&
+           join_read((void *)(macro + JOIN_ZREF_DATA), &data, 8) && data &&
+           join_read((void *)(data + JOIN_ZREF_TEMPORARY), &temporary, 1) && temporary;
+}
 static void join_zref_cells_visit(unsigned char *zone, void *p) {
     join_zref_cells *c = (join_zref_cells *)p;
-    uintptr_t macro = 0, data = 0;
     uint64_t runtime = 0;
-    unsigned char temporary = 0;
-    if (!join_read(zone + 8, &runtime, 8) || !runtime || !join_read(zone + JOIN_ZREF_MACRO, &macro, 8) || !macro ||
-        !join_read((void *)(macro + JOIN_ZREF_DATA), &data, 8) || !data ||
-        !join_read((void *)(data + JOIN_ZREF_TEMPORARY), &temporary, 1) || !temporary) {
-        return; /* X4 takes no hold on such a zone */
+    if (!join_read(zone + 8, &runtime, 8) || !runtime || !join_zref_temporary(zone)) {
+        return;
     }
     (void)JOIN_PUSH(c->ids, c->n, c->cap, runtime);
 }

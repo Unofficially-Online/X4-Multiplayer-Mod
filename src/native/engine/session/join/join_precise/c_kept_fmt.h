@@ -41,22 +41,29 @@ static double join_fmt_number(double v, uintptr_t ret) {
 }
 static __attribute__((noinline)) void *join_fmt_hook(void *out, double v, unsigned precision) {
     const uintptr_t ret = (uintptr_t)__builtin_return_address(0);
-    InterlockedIncrement64(&join_fmt_calls);
+    const LONG several = join_fmt_several;
+    if (!several) {
+        InterlockedIncrement64(&join_fmt_calls);
+    }
     /* a float site's call: the float is in the low lane */
     if (join_fmtf_caller(ret)) {
         float f;
         memcpy(&f, &v, sizeof(f));
         f = (float)join_fmt_number((double)f, ret);
-        if (join_fmt_thread && join_fmt_thread == GetCurrentThreadId() && f != 0.0f) {
+        if (join_fmt_thread && (several || join_fmt_thread == GetCurrentThreadId()) && f != 0.0f) {
             precision = join_fmt_precision((double)f);
-            InterlockedIncrement64(&join_fmtf_raised);
+            if (!several) {
+                InterlockedIncrement64(&join_fmtf_raised);
+            }
         }
         return join_fmtf_next(out, f, precision);
     }
     v = join_fmt_number(v, ret);
-    if (join_fmt_thread && join_fmt_thread == GetCurrentThreadId() && v != 0.0) {
+    if (join_fmt_thread && (several || join_fmt_thread == GetCurrentThreadId()) && v != 0.0) {
         precision = join_fmt_precision(v);
-        InterlockedIncrement64(&join_fmt_raised);
+        if (!several) {
+            InterlockedIncrement64(&join_fmt_raised);
+        }
     }
     return join_fmt_next(out, v, precision);
 }

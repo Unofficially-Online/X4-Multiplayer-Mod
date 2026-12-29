@@ -4,6 +4,7 @@
 //! when the owner is a player's own faction, and the load after it that names the money's destination calls a stub
 //! that loads that owner instead. SIMULATION-AFFECTING: money and accounts (saves, the world hash); the answer
 //! depends on the owner alone, the same on every PC.
+//! `refund`: what such a company paid at a yard comes back when X4 takes the order back.
 //! `offers_sum` only looks: what the players' stations offer, need and lack, in the row. `known_sum` too: whose offers
 //! each player knows. `search_watch` and `search_ask`: what the players' traders are told when they look for an offer.
 //! History: docs/native/history/company_accounts.md
@@ -13,6 +14,7 @@ mod known_sum;
 mod lua_export;
 mod offers_sum;
 mod owner_resolve;
+mod refund;
 mod search_ask;
 pub(crate) mod search_watch;
 mod sites_install;

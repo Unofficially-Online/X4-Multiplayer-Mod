@@ -36,8 +36,24 @@ The repoint (plan, applied by the continue in its one copy of the save, so every
     signal to the ship it protects (md.$X4LAN_RefShips; native_gate_player_escort.xml's handler), which takes its
     leader pilot and escort list from the player groups again (fix=signal). Another AI script: named (fix=none).
   - a reference inside a list, table or group: named (fix=none; the user's save held none).
+  - a player who is away (27 Dec 2026): each player's references are pointed at their new object when that one is there. Before,
+    the MD waited for ALL the players it had anything for: in a game of three continued by two, player 2's own story and
+    offers stayed without a player until player 3 came. md.$X4LAN_RefDone names the slots that are done; the lists stay in
+    the world, and in its saves, until everybody is. The next continue of such a save takes over what still waits
+    (unfinished): X4 has dropped the references themselves, so the lists are all that knows of them. Its own lists then have
+    names of their own (lists_of a generation). Before, that continue repaired nothing at all ("the save holds ... already").
 A hot joiner loads the gate's join save, which keeps every player object: its references stay as the session's (the
 lists and the MD's instance travel in that save until the repoint ran, so a joiner before it repoints with the others).
+
+What scripts keep ON a player 2..N (27 Dec 2026, the disguise behind a Resync): X4's scripts, and a mod's, write values on
+the player's person (player.entity.$x4ep1_player_cover_ability: the ships whose flag it can change, a story's reward; the
+HQ's research; a mod's settings). Player 1's person is in the save with them. A player 2..N's is taken out with its values
+and a new one is made at the take, so behind every Resync and Continue those were gone: player 2 flew on under a foreign
+flag, without the ability that takes it off. The copy now keeps each such value under a name of ours among the md-level
+variables (memory_place, rewrite 'persons': tables, lists and groups are in the save's pools and stay there), and this
+session's MD (memory_md, md/x4lan_player_memory.xml, from the slots' 'memory' in the 'continue' block) puts them on the
+slot's new person once it is named, and the cover on the person whose ship still wears one. A value the new person has
+already stays. One row each: PLAYER_MEMORY. Until a player is there its values wait in the save, also over the next one.
 
     python tools/dev/native_gate_player_refs.py check SAVE [--sidecar JSON] [--live]
 (--live: a save of a running session judged as it is, nothing taken out: only another player's objects are findings.)
@@ -59,6 +75,9 @@ LISTS = ('$X4LAN_RefCues', '$X4LAN_RefSlots', '$X4LAN_RefVars', '$X4LAN_RefWant'
 # group's member ({group}); anything else in a list, table or group stays named only.
 TABLE_KEY = re.compile(r'\$?[A-Za-z_][A-Za-z0-9_]{0,63}')
 CONTAINER = re.compile(r"(?:\{\d{1,4}\}){1,4}|\{group\}|\{'\$?[A-Za-z_][A-Za-z0-9_]{0,63}'\}")
+DONE = '$X4LAN_RefDone'       # the slots whose references are done, while the MD waits for another player
+GENERATION = re.compile(r'\$X4LAN_RefCues(?:_(\d{1,3}))?')
+MAX_GENERATION = 999
 SIGNAL = 'x4lan_player_repoint'
 ESCORT = 'order.fight.protect.ship'
 VAR = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]{0,63}')
@@ -86,6 +105,18 @@ ATTACKER = re.compile(rb'^\s*<attacker object="\[0x([0-9a-f]{1,16})\]"')
 BOARDING_SCRIPT = 'Boarding'          # md/boarding.xml: OperationCreated's instance is the operation's mission cue
 BOARDING_VAR = '$Operation'           # ...and holds its operation
 POOLED = ('list', 'table', 'group')
+
+
+# What scripts keep on a player 2..N's person, over a load (memory_of ... memory_md)
+MEMORY_FILE = 'md/x4lan_player_memory.xml'
+MEMORY_SCRIPT = 'X4LAN_PlayerMemory'
+MEMORY_OURS = ('$X4LAN_LastExposedObject',)   # of our own values only this: the others are made anew by the session's scripts
+MEMORY_MAX = 512
+MEMORY_ATTRS = {'type', 'value'}
+ABILITY, COOLDOWN = '$x4ep1_player_cover_ability', '$x4ep1_player_cover_ability_cooldown'
+SAVED_ID = re.compile(r'[0-9a-f]{16}')
+MARK = re.compile(r'\$X4LAN_Kept_([0-9a-f]{16})')
+EARLIER_MAX = 8
 
 
 class RefsError(ValueError):
@@ -130,7 +161,7 @@ class Scan:
         self.list_end_line = None     # the </refs> of the list pool
         self.max_ref = 0              # the highest pool ID of any pool
         self.players = []             # saved numbers of every class="player" component
-        self.lists = {}               # list pool ID -> [(type, value)] of its cue and integer entries (the owner table)
+        self.lists = {}               # list pool ID -> [(type, value)] of its cue, integer and object entries (the owner table)
         self.active = None            # (line, index in accepted) of the mission X4 saved as its own active one, or None
         self.ref_of, self.state_of = {}, {}   # a cue's library or library cue (its ref=), its saved state
         self.base_of = {}             # an instance's sub-cue: its static cue (base=)
@@ -301,7 +332,7 @@ def read_lines(s, objects, lines, hits, children, spans=True, in_md=False, init_
                 if ref[0] == 'list' and kind in ('cue', 'integer'):
                     s.lists.setdefault(ref[1], []).append((kind, value))
                 elif ref[0] == 'list':
-                    s.lists.setdefault(ref[1], []).append((kind, None))
+                    s.lists.setdefault(ref[1], []).append((kind, value if kind == 'component' else None))
                 if kind in POOLED and value:
                     children.setdefault(ref, []).append((piece, (kind, value)))
                 elif value and value.startswith('[0x'):
@@ -731,13 +762,55 @@ def lost_listeners(s, cue, var):
     return [name for name, _ in lost_waiting(s, cue, var)]
 
 
-Plan = namedtuple('Plan', 'edits entries vars ships slots findings counts lost paths resets', defaults=((), (), ()))
+Plan = namedtuple('Plan', 'edits entries vars ships slots findings counts lost paths resets generation taken', defaults=((), (), (), 0, 0))
+Unfinished = namedtuple('Unfinished', 'generation entries ships resets')
 
 
-def plan(s, findings, objects, keep=None, definition=None):
+def lists_of(generation=0):
+    """The md-level names of a continue's lists: a save that still holds unfinished ones gets new ones beside them."""
+    return tuple(f'{name}_{generation}' if generation else name for name in LISTS)
+
+
+def done_of(generation=0):
+    return f'{DONE}_{generation}' if generation else DONE
+
+
+def unfinished(s, block):
+    """What the MD of the session that saved still waited for (block: that session's refs block): the save's lists, less the
+    slots that are done. generation: the free one behind them. entries: (cue, slot, variable, path, lost)."""
+    held = [int(m.group(1) or 0) for m in map(GENERATION.fullmatch, s.md_vars) if m]
+    if not held:
+        return Unfinished(0, [], [], [])
+    last = max(held)
+    if last >= MAX_GENERATION:
+        raise RefsError(f'the save holds md.{lists_of(last)[0]} (too many)')
+    nothing = Unfinished(last + 1, [], [], [])
+    try:
+        block = check_block(block)
+    except RefsError:
+        return nothing   # a save whose session names no block: its lists can not be read (their variables' names are in it)
+
+    def column(name):
+        return s.lists.get((s.md_vars.get(name) or (None, None))[1]) or []
+    cues, slots, which, want, ships, resets = map(column, lists_of(last))
+    if (block.get('gen') or 0) != last or not len(cues) == len(slots) == len(which) == len(want) == block.get('entries', 0):
+        return nothing
+    names, done = block.get('vars') or [], {int(v or 0) for _, v in column(done_of(last))}
+    entries = []
+    for i, ((kind, cue), (_, slot), (_, var), (wanted, _)) in enumerate(zip(cues, slots, which, want)):
+        slot, var = int(slot or 0), int(var or 0)
+        if kind == 'cue' and cue and wanted == 'integer' and slot not in done and 2 <= slot <= MAX_SLOTS and 1 <= var <= len(names):
+            entries.append((cue, slot, names[var - 1], (block.get('paths') or [''] * len(cues))[i], (block.get('lost') or [''] * len(cues))[i]))
+    if not entries:
+        return nothing
+    return Unfinished(last + 1, entries, [_obj(v) for kind, v in ships if kind == 'component' and v], [v for kind, v in resets if kind == 'cue' and v])
+
+
+def plan(s, findings, objects, keep=None, definition=None, before=None):
     """The copy's edits for these findings: {source line number: bytes to write in its place}, the MD entries
     [(cue, slot, var index, want)] (want: a saved number, or 0 for the slot's new player object), the variables' names,
-    the ships to signal, the slots whose new objects the MD waits for. Raises RefsError on a save it cannot edit."""
+    the ships to signal, the slots whose new objects the MD waits for. before: the refs block of the session that saved,
+    for what its MD had not done yet (unfinished). Raises RefsError on a save it cannot edit."""
     ships = {slot: obj for obj, (slot, kind) in objects.items() if kind == 'ship'}
     players = {slot: obj for obj, (slot, kind) in objects.items() if kind == 'player'}
     if keep is not None:
@@ -768,6 +841,19 @@ def plan(s, findings, objects, keep=None, definition=None):
         lost.append(','.join(name for name, _ in gone))
         paths.append(f.var if f.fix == 'md' and var != f.var else '')
         resets.extend(c for _, c in gone if c not in resets)
+    left, here = unfinished(s, before), {(e[0], names[e[2] - 1], path) for e, path in zip(entries, paths)}
+    taken = 0
+    for cue, slot, var, path, waits in left.entries:   # a player who did not come in the session that saved
+        if (cue, var, path) in here:
+            continue
+        if var not in names:
+            names.append(var)
+        entries.append((cue, slot, names.index(var) + 1, 0))
+        lost.append(waits)
+        paths.append(path)
+        taken += 1
+    signal.extend(o for o in left.ships if o not in signal)
+    resets.extend(c for c in left.resets if c not in resets)
     if len(names) > MAX_VARS:
         raise RefsError(f'{len(names)} variable names (at most {MAX_VARS})')
     slots = sorted({e[1] for e in entries if e[3] == 0})
@@ -797,19 +883,16 @@ def plan(s, findings, objects, keep=None, definition=None):
                     pools += b'<value type="%s" value="%s"/>' % (kind.encode(), str(value).encode()) + end
             pools += b'</ref>' + end
         edits[s.list_end_line] = ('before', pools)
-        values = b''.join(b'<value name="%s" type="list" value="%d"/>' % (name.encode(), pid) + end for name, pid in zip(LISTS, ids))
+        values = b''.join(b'<value name="%s" type="list" value="%d"/>' % (name.encode(), pid) + end for name, pid in zip(lists_of(left.generation), ids))
         if s.md_vars_line is not None:
             edits[s.md_vars_line] = ('after', values)
         else:
             edits[s.md_end_line] = ('before', b'<vars>' + end + values + b'</vars>' + end)
-        for name in LISTS:
-            if name in s.md_vars:
-                raise RefsError(f'the save holds md.{name} already (a repoint that never ran)')
     for line, (was, want) in rewrites.items():
         if line in edits:
             raise RefsError(f'line {line} edited twice')
         edits[line] = ('value', was, want)
-    return Plan(edits, entries, names, signal, slots, findings, counts, tuple(lost), tuple(paths), tuple(resets))
+    return Plan(edits, entries, names, signal, slots, findings, counts, tuple(lost), tuple(paths), tuple(resets), left.generation, taken)
 
 
 def active_edit(s, missions):
@@ -825,9 +908,92 @@ def active_edit(s, missions):
     return ({line: ('drop', ACTIVE)} if who >= 2 else {}), who
 
 
-def rewrite(line, edit):
-    """What the copy writes for a source line with an edit (plan().edits, active_edit()): the line with its value written
-    anew, an attribute taken out, or the line with lines inserted before or after it."""
+def memory_of(person):
+    """What scripts keep on a saved player's person (its component's element): {'values': [[name, {attribute: text}]], 'left':
+    [names of values left out], 'cover': it wears a faction's cover}. X4 writes one element per value, tables, lists,
+    groups and strings by their pool's number."""
+    values, left = [], []
+    board = person.find('blackboard')
+    for v in board if board is not None else ():
+        name = v.get('name') or ''
+        if OURS.search(name) and name not in MEMORY_OURS:
+            continue
+        rest = {key: value for key, value in v.attrib.items() if key != 'name'}
+        if v.tag != 'value' or len(v) or not VAR.fullmatch(name) or not set(rest) <= MEMORY_ATTRS or len(values) >= MEMORY_MAX:
+            left.append(name)
+            continue
+        values.append([name, rest])
+    return {'values': values, 'left': left, 'cover': bool(person.get('cover'))}
+
+
+def memory_name(saved, n=0):
+    """The md-level name of value n of the person saved as `saved` (16 hex digits); 0: the mark that they are there."""
+    return f'$X4LAN_Kept_{saved}' + (f'_{n}' if n else '')
+
+
+def memory_state(saved, memory):
+    """A slot's 'memory' in the 'continue' block, of what memory_of gave for its person; None: nothing to give back."""
+    if not saved or not memory or not (memory['values'] or memory['cover']):
+        return None
+    return {'object': saved, 'names': [name for name, _ in memory['values']], **({'cover': True} if memory['cover'] else {})}
+
+
+def memory_marks(s):
+    """The saved numbers of the persons whose values still wait in this save among the md-level variables."""
+    return [m.group(1) for m in map(MARK.fullmatch, s.md_vars) if m]
+
+
+def memory_waiting(state, before, marks):
+    """The slot's 'memory' (state, or None) with what the session that saved was to give back (before: its own 'memory') and had
+    not: a second Resync within seconds of the first, the new person not named yet. That person has nothing on it, or not what
+    waits. The save says it: the mark is still there (share-audit's reading, 27 Dec)."""
+    left, state = [], {key: value for key, value in state.items() if key != 'earlier'} if state else None
+    for one in [before, *(before.get('earlier') or [])] if before else []:
+        one = {key: value for key, value in one.items() if key != 'earlier'}
+        if one.get('object') in marks and one['object'] not in [(state or {}).get('object'), *(other['object'] for other in left)]:
+            left.append(one)
+    if state is None and left:
+        state = left.pop(0)
+    return {**state, 'earlier': left[:EARLIER_MAX]} if left else state
+
+
+def memory_place(s, edits):
+    """The copy's edits with the place where the removed persons' values go: among the md-level variables, beside the lists
+    of plan(). The copy knows the persons when it comes there (the universe is before the md section)."""
+    edits, end = dict(edits), s.line_ending
+    if s.md_vars_line is not None:
+        edits[s.md_vars_line] = ('persons', 'after', edits.get(s.md_vars_line, ('after', b''))[1])
+    elif s.md_end_line is not None:
+        held = edits.get(s.md_end_line, ('before', b''))[1]
+        edits[s.md_end_line] = ('persons', 'wrap', held[len(b'<vars>' + end):-len(b'</vars>' + end)] if held else b'')
+    return edits
+
+
+def memory_lines(removed, end):
+    """The md-level values of the persons taken out ({saved ID: player_state}): the mark and each value as it was saved."""
+    from xml.sax.saxutils import escape
+    out = b''
+    for saved in sorted(removed or {}):
+        memory = removed[saved].get('memory')
+        if not SAVED_ID.fullmatch(saved or '') or not memory_state(saved, memory):
+            continue
+        out += b'<value name="%s" type="integer" value="1"/>' % memory_name(saved).encode() + end
+        for n, (_, rest) in enumerate(memory['values'], 1):
+            attrs = ''.join(f' {key}="{escape(value, {chr(34): "&quot;"})}"' for key, value in rest.items())
+            out += f'<value name="{memory_name(saved, n)}"{attrs}/>'.encode() + end
+    return out
+
+
+def rewrite(line, edit, removed=None):
+    """What the copy writes for a source line with an edit (plan().edits, active_edit(), memory_place()): the line with its
+    value written anew, an attribute taken out, or the line with lines inserted before or after it. removed: the persons
+    the copy took out, for the place of their values."""
+    if edit[0] == 'persons':
+        end = line[len(line.rstrip(b'\r\n')):] or b'\n'
+        data = edit[2] + memory_lines(removed, end)
+        if edit[1] == 'after':
+            return line + data
+        return (b'<vars>' + end + data + b'</vars>' + end if data else b'') + line
     if edit[0] == 'before':
         return edit[1] + line
     if edit[0] == 'after':
@@ -883,6 +1049,8 @@ def block(p):
         out['paths'] = list(p.paths)
     if p.resets:      # the waiting sub-cues the MD resets after the repoint, so their listeners are made on the new object
         out['resets'] = len(p.resets)
+    if p.generation:  # the save holds older lists: these have names of their own
+        out['gen'] = p.generation
     return out
 
 
@@ -900,6 +1068,8 @@ def check_block(refs):
     for key in ('entries', 'ships', 'resets'):
         if type(refs.get(key, 0)) is not int or not 0 <= refs.get(key, 0) <= 100000:
             raise RefsError(f'refs: {key}')
+    if type(refs.get('gen', 0)) is not int or not 0 <= refs.get('gen', 0) <= MAX_GENERATION:
+        raise RefsError('refs: gen')
     lost = refs.get('lost')
     if lost is not None and not (isinstance(lost, list) and len(lost) == refs.get('entries', 0) and all(
             isinstance(v, str) and (v == '' or all(LOST.fullmatch(part) for part in v.split(','))) and len(v) <= 400 for v in lost)):
@@ -954,27 +1124,46 @@ def add_container(branch, full):
 
 
 def refs_md(refs):
-    """md/x4lan_player_refs.xml of a continued session (its 'continue' block's refs): once every slot it repoints to has its
-    new player object (the probe's naming, global.$X4LAN_Players), every entry the continue put in the save's lists is
-    set (a player 2..N's object) and checked, one row each and the count; the protected ships are signalled. An instance
-    per set of lists: they are removed at once, so a later continue's lists make a new one."""
+    """md/x4lan_player_refs.xml of a continued session (its 'continue' block's refs): once a slot it repoints to has its new
+    player object (the probe's naming, global.$X4LAN_Players), that slot's entries of the lists the continue put in the
+    save are set (a player 2..N's object) and checked, one row each and the count; the protected ships are signalled. A
+    player who is away is waited for, by nobody else: the slots done stand in md.$X4LAN_RefDone, and the lists go when all
+    are (a later continue's lists make a new instance)."""
     refs = check_block(refs)
-    names, slots = refs.get('vars') or [], refs.get('slots') or []
+    names, slots, generation = refs.get('vars') or [], refs.get('slots') or [], refs.get('gen') or 0
+    lists, done = lists_of(generation), f'md.{done_of(generation)}'
     root = ET.Element('mdscript', {'name': SCRIPT, 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
                                    'xsi:noNamespaceSchemaLocation': 'md.xsd'})
     cue = ET.SubElement(ET.SubElement(root, 'cues'), 'cue', {'name': 'Repoint', 'instantiate': 'true', 'checkinterval': CHECK_INTERVAL})
-    ready = ' and '.join([f'md.{LISTS[0]}?', 'global.$X4LAN_Players?'] + [f'@global.$X4LAN_Players.{{{k}}}.exists' for k in slots])
+    there = [f'(@global.$X4LAN_Players.{{{k}}}.exists and not @{done}.indexof.{{{k}}})' for k in slots]
+    ready = ' and '.join([f'md.{lists[0]}?', 'global.$X4LAN_Players?'] + ([f"({' or '.join(there)})"] if there else []))
     ET.SubElement(ET.SubElement(cue, 'conditions'), 'check_value', {'value': ready})
     a = ET.SubElement(cue, 'actions')
-    for local, name in zip(('$cues', '$slots', '$vars', '$want', '$ships', '$resets'), LISTS):
+    for local, name in zip(('$cues', '$slots', '$vars', '$want', '$ships', '$resets'), lists):
         ET.SubElement(a, 'set_value', {'name': local, 'exact': f'if md.{name}? then md.{name} else []'})
-        ET.SubElement(a, 'remove_value', {'name': f'md.{name}'})
+    # whose turn it is: the players who are there and were not before; what names an object of the save only the first time
+    ET.SubElement(a, 'set_value', {'name': '$first', 'exact': f'not {done}?'})
+    ET.SubElement(ET.SubElement(a, 'do_if', {'value': '$first'}), 'set_value', {'name': done, 'exact': '[]'})
+    ET.SubElement(a, 'set_value', {'name': '$turn', 'exact': '[]'})
+    for k, value in zip(slots, there):
+        come = ET.SubElement(a, 'do_if', {'value': value})
+        ET.SubElement(come, 'append_to_list', {'name': '$turn', 'exact': str(k)})
+        ET.SubElement(come, 'append_to_list', {'name': done, 'exact': str(k)})
+    ET.SubElement(a, 'set_value', {'name': '$later', 'exact': f'{len(slots)} - {done}.count'})
+    over = ET.SubElement(a, 'do_if', {'value': '$later == 0'})
+    for name in (*lists, done_of(generation)):
+        ET.SubElement(ET.SubElement(over, 'do_if', {'value': f'md.{name}?'}), 'remove_value', {'name': f'md.{name}'})
+    for older in range(generation):   # taken over by these
+        for name in (*lists_of(older), done_of(older)):
+            ET.SubElement(ET.SubElement(a, 'do_if', {'value': f'md.{name}?'}), 'remove_value', {'name': f'md.{name}'})
     ET.SubElement(a, 'set_value', {'name': '$names', 'exact': '[' + ', '.join(f"'{n}'" for n in names) + ']'})
     lost = refs.get('lost') or []
     ET.SubElement(a, 'set_value', {'name': '$lost', 'exact': '[' + ', '.join(f"'{v}'" for v in lost) + ']'})
-    for counter in ('$repointed', '$right', '$wrong', '$gone', '$changed', '$signalled', '$listeners', '$reset'):
+    for counter in ('$checked', '$repointed', '$right', '$wrong', '$gone', '$changed', '$signalled', '$listeners', '$reset'):
         ET.SubElement(a, 'set_value', {'name': counter, 'exact': '0'})
-    each = ET.SubElement(a, 'do_all', {'exact': '$cues.count', 'counter': '$i'})
+    each = ET.SubElement(ET.SubElement(a, 'do_all', {'exact': '$cues.count', 'counter': '$i'}), 'do_if', {
+        'value': 'if typeof $want.{$i} == datatype.component then $first else $turn.indexof.{@$slots.{$i}}'})
+    ET.SubElement(each, 'set_value', {'name': '$checked', 'exact': '1', 'operation': 'add'})
     ET.SubElement(each, 'set_value', {'name': '$c', 'exact': '$cues.{$i}'})
     ET.SubElement(each, 'set_value', {'name': '$k', 'exact': '@$slots.{$i}'})
     ET.SubElement(each, 'set_value', {'name': '$w', 'exact': 'if typeof $want.{$i} == datatype.component then $want.{$i} '
@@ -1039,8 +1228,87 @@ def refs_md(refs):
     ET.SubElement(alive, 'signal_objects', {'object': '$ships.{$i}', 'param': f"'{SIGNAL}'"})
     ET.SubElement(alive, 'set_value', {'name': '$signalled', 'exact': '1', 'operation': 'add'})
     ET.SubElement(a, 'debug_text', {'text': "'[X4LAN] PLAYER_REFS checked=%s repointed=%s right=%s wrong=%s gone=%s changed=%s "
-                                            "ships=%s/%s vars=" + ','.join(names) + " listeners_lost=%s reset=%s/%s time=%s'.[$cues.count, $repointed, $right, "
-                                            "$wrong, $gone, $changed, $signalled, $ships.count, $listeners, $reset, $resets.count, player.age]"})
+                                            "ships=%s/%s vars=" + ','.join(names) + " listeners_lost=%s reset=%s/%s later=%s time=%s'.[$checked, $repointed, $right, "
+                                            "$wrong, $gone, $changed, $signalled, $ships.count, $listeners, $reset, $resets.count, $later, player.age]"})
+    ET.indent(root, ' ')
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<!-- Generated by tools/dev/native_gate_player_refs.py for one continued session (overlay only, never in git). -->\n'
+            + ET.tostring(root, encoding='unicode') + '\n')
+
+
+def check_memory(memory):
+    """A slot's 'memory' of a session's 'continue' block, checked (its names reach the generated MD)."""
+    names = memory.get('names') if isinstance(memory, dict) else None
+    earlier = memory.get('earlier', []) if isinstance(memory, dict) else None
+    if not isinstance(earlier, list) or len(earlier) > EARLIER_MAX or any(isinstance(one, dict) and 'earlier' in one for one in earlier) or \
+            len({check_memory(one)['object'] for one in earlier} | {memory.get('object')}) != len(earlier) + 1:
+        raise RefsError('refs: memory')
+    if not isinstance(names, list) or not set(memory) <= {'object', 'names', 'cover', 'earlier'} or len(names) > MEMORY_MAX or \
+            len(set(map(str, names))) != len(names) or not all(isinstance(v, str) and VAR.fullmatch(v) for v in names) or \
+            not SAVED_ID.fullmatch(str(memory.get('object'))) or memory.get('cover', True) is not True or not (names or memory.get('cover')):
+        raise RefsError('refs: memory')
+    return memory
+
+
+def memory_md(slots):
+    """md/x4lan_player_memory.xml of a continued session ({slot: its 'memory'}): once a slot's new person is named (the
+    probe's global.$X4LAN_Players), what scripts kept on the one before is put on it and leaves the md-level variables. A
+    value it has already stays. A cooldown of the cover that still runs is told to the cue that ends it
+    (native_gate_player_cover_manager.xml X4LAN_CoverCooldownSlots); the person wears the cover again when the ship it is
+    in still does; its docked menu hears that the ability is back (X4's own event, on that player's PC by its relay). What an
+    earlier load had not given back yet ('earlier') comes behind it, by a cue of its own."""
+    root = ET.Element('mdscript', {'name': MEMORY_SCRIPT, 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
+                                   'xsi:noNamespaceSchemaLocation': 'md.xsd'})
+    cues = ET.SubElement(root, 'cues')
+
+    def put(parent, tag, **attrs):
+        return ET.SubElement(parent, tag, attrs)
+
+    def count(parent, name):
+        put(parent, 'set_value', name=name, exact='1', operation='add')
+    for k, turn, memory in [(k, n, one) for k in sorted(slots) for n, one in enumerate([check_memory(slots[k]), *slots[k].get('earlier', [])])]:
+        saved, names = memory['object'], memory['names']
+        mark = f'md.{memory_name(saved)}'
+        cue = put(cues, 'cue', name=f'Person_{k}' + (f'_{turn}' if turn else ''), instantiate='true', checkinterval=CHECK_INTERVAL)
+        put(put(cue, 'conditions'), 'check_value', value=f'{mark}? and global.$X4LAN_Players? and @global.$X4LAN_Players.{{{k}}}.exists')
+        a = put(cue, 'actions')
+        put(a, 'remove_value', name=mark)
+        put(a, 'set_value', name='$p', exact=f'global.$X4LAN_Players.{{{k}}}')
+        for counter in ('$given', '$gone'):
+            put(a, 'set_value', name=counter, exact='0')
+        put(a, 'set_value', name='$kept', exact="''")
+        for n, name in enumerate(names, 1):
+            value = f'md.{memory_name(saved, n)}'
+            there = put(a, 'do_if', value=f'{value}?')
+            has = put(there, 'do_if', value=f'$p.{name}?')
+            put(has, 'set_value', name='$kept', exact=f"$kept + ' {name[1:]}'")
+            new = put(there, 'do_else')
+            put(new, 'set_value', name=f'$p.{name}', exact=value)
+            count(new, '$given')
+            put(there, 'remove_value', name=value)
+            count(put(a, 'do_else'), '$gone')
+        if COOLDOWN in names:
+            runs = put(a, 'do_if', value=f'$p.{COOLDOWN}?')
+            over = put(runs, 'do_if', value=f'$p.{COOLDOWN} le player.age')
+            put(over, 'remove_value', name=f'$p.{COOLDOWN}')
+            still = put(runs, 'do_else')
+            none = put(still, 'do_if', value='not global.$X4LAN_CoverDue?')
+            put(none, 'set_value', name='global.$X4LAN_CoverDue', exact='[]')
+            put(still, 'append_to_list', name='global.$X4LAN_CoverDue', exact='$p')
+            first = put(still, 'do_if', value=f'not global.$X4LAN_CoverDueNext? or global.$X4LAN_CoverDueNext gt $p.{COOLDOWN}')
+            put(first, 'set_value', name='global.$X4LAN_CoverDueNext', exact=f'$p.{COOLDOWN}')
+        if memory.get('cover'):
+            wears = put(a, 'do_if', value='@$p.object.coverowner and not $p.coverowner')
+            put(wears, 'set_cover_owner', object='$p', faction='$p.object.coverowner')
+        if ABILITY in names:
+            put(a, 'signal_cue_instantly', cue=f'md.X4LAN_SlotP{k}.Relay', param=f"[$p, md.{MEMORY_SCRIPT}.Ability, $p.object, table[]]")
+        shown = ','.join(name[1:] for name in names[:12]) + (',...' if len(names) > 12 else '')
+        put(a, 'debug_text', text=f"'[X4LAN] PLAYER_MEMORY slot={k} of={len(names)} given=%s gone=%s kept=%s cover=%s ship=%s ship_cover=%s "
+                                  f"names={shown or '-'} time=%s'.[$given, $gone, (if $kept == '' then '-' else $kept), @$p.coverowner, "
+                                  "@$p.object.idcode, @$p.object.coverowner, player.age]")
+    told = put(cues, 'cue', name='Ability', instantiate='true')   # in that player's scope: on its PC
+    put(put(told, 'conditions'), 'event_cue_signalled')
+    put(put(told, 'actions'), 'raise_lua_event', name="'coverabilitychanged'", param='event.param')
     ET.indent(root, ' ')
     return ('<?xml version="1.0" encoding="utf-8"?>\n'
             '<!-- Generated by tools/dev/native_gate_player_refs.py for one continued session (overlay only, never in git). -->\n'
@@ -1048,14 +1316,20 @@ def refs_md(refs):
 
 
 def write_md(out, session):
-    """The refs MD of a continued session in an overlay folder; [] when its continue block repoints nothing in MD."""
-    refs = ((session or {}).get('continue') or {}).get('refs')
-    if not refs or not (refs.get('entries') or refs.get('ships')):
-        return []
-    path = Path(out) / MD_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(refs_md(refs), encoding='utf-8')
-    return [MD_FILE]
+    """The MD of a continued session in an overlay folder that its continue block asks for: the repoint of the references
+    (refs) and the players' own values (the slots' memory); the files written, [] when it asks for neither."""
+    block = (session or {}).get('continue') or {}
+    refs, files = block.get('refs'), {}
+    if refs and (refs.get('entries') or refs.get('ships')):
+        files[MD_FILE] = refs_md(refs)
+    memory = {int(k): slot['memory'] for k, slot in (block.get('slots') or {}).items() if isinstance(slot, dict) and slot.get('memory')}
+    if memory:
+        files[MEMORY_FILE] = memory_md(memory)
+    for name, text in files.items():
+        path = Path(out) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+    return list(files)
 
 
 def main(argv=None):

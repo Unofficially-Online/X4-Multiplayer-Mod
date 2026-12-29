@@ -90,6 +90,79 @@ static uint32_t test_pstk_bits(float f) {
     memcpy(&v, &f, 4);
     return v;
 }
+/* X4's direct mouse steering: the ranges' handler (0xd87f70) and the cursor read that uses the way up (0xd88a10). */
+static float test_pstk_way[3], test_pstk_ramp[3];
+static void test_pstk_direct_handler(int id, float value) {
+    ((float *)(pnat_base + 0x2f4b744))[id - 0x1d] = value;
+}
+static void test_pstk_direct_cursor(void *controller) {
+    (void)controller;
+    float *out = (float *)(pnat_base + 0x2f4b738), *way = (float *)(pnat_base + 0x2f4b744);
+    memcpy(test_pstk_way, way, sizeof(test_pstk_way));
+    memcpy(test_pstk_ramp, out, sizeof(test_pstk_ramp));
+    for (unsigned i = 0; i < 3; i++) {
+        out[i] = 0.2f * way[i];
+        way[i] = 0.0f;
+    }
+}
+/* Every slot's client: the mouse's way reaches its own record, X4's ramp goes on from its own last value, and the bytes the
+ * other player's canonical update reads stay as they were; with the mode off nothing is touched. */
+static void test_pstk_direct(unsigned char *map, unsigned char *input, void *controller, unsigned k) {
+    void (*const original)(void *) = pnat_fn.cursor_original;
+    float *const out = (float *)(pnat_base + 0x2f4b738), *const way = (float *)(pnat_base + 0x2f4b744);
+    static const float others[3] = {9.0f, 8.0f, 7.0f};
+    const int scoped = k >= 2;
+    const LONG64 kept = pstk_direct_kept, read = pstk_direct_read;
+    unsigned char mode[0x10];
+    memcpy(mode, input + 0x9053, sizeof(mode));
+    memset(input + 0x9053, 0, sizeof(mode));
+    memset(pstk_direct, 0, sizeof(pstk_direct));
+    memcpy(way, others, sizeof(others));
+    pstk_capture_slot = k;
+    pstk_scope_slot = 0;
+    pnat_fn.cursor_original = test_pstk_direct_cursor;
+    for (int id = 0x1d; id <= 0x1f; id++) {
+        if (k == 1) {
+            test_pnat_insert(map + 0x40 * PSTK_RANGE, id, (void *)test_pstk_direct_handler);
+        }
+        pstk_local_walk(PSTK_RANGE, map, id, test_pstk_bits(5.0f * (float)(id - 0x1c)), scoped);
+    }
+    assert(pstk_direct_kept == kept + 3 * scoped && way[0] == (scoped ? 9.0f : 5.0f));
+    input[0x9058] = 0; /* the mode off: X4's cursor read as before */
+    input[0x9062] = 1;
+    out[0] = 0.75f;
+    pstk_cursor(controller);
+    assert(pstk_direct_read == read && test_pstk_ramp[0] == 0.75f &&
+           pstk_direct[0] == (scoped ? 5.0f : 0.0f));
+    if (!scoped) {
+        const float again[3] = {5.0f, 10.0f, 15.0f};
+        memcpy(way, again, sizeof(again));
+    } else {
+        memcpy(way, others, sizeof(others));
+    }
+    input[0x9058] = 1;
+    out[0] = 0.75f; /* what the step before replayed: not this client's last value */
+    pstk_cursor_live[0] = 0.125f;
+    pstk_cursor(controller);
+    assert(test_pstk_way[0] == 5.0f && test_pstk_way[1] == 10.0f && test_pstk_way[2] == 15.0f &&
+           test_pstk_ramp[0] == 0.125f && pstk_direct_read == read + 1);
+    assert(pstk_cursor_live[0] == 0.2f * 5.0f && pstk_cursor_live[1] == 0.2f * 10.0f &&
+           pstk_cursor_live[2] == 0.2f * 15.0f);
+    assert(!pstk_direct[0] && !pstk_direct[1] && !pstk_direct[2] && way[0] == (scoped ? 9.0f : 0.0f) &&
+           way[2] == (scoped ? 7.0f : 0.0f));
+    pstk_cursor(controller); /* the mouse stands still: used up, the ramp from what was just recorded */
+    assert(test_pstk_way[0] == 0.0f && test_pstk_ramp[0] == 0.2f * 5.0f && pstk_direct_read == read + 1);
+    input[0x9056] = 1; /* cursor steering goes before it */
+    assert(!pstk_direct_mode());
+    input[0x9056] = 0;
+    input[0x9059] = 1; /* only while its key is held */
+    assert(!pstk_direct_mode());
+    input[0x9128] = 1;
+    assert(pstk_direct_mode());
+    input[0x9128] = 0;
+    memcpy(input + 0x9053, mode, sizeof(mode));
+    pnat_fn.cursor_original = original;
+}
 #include "x4/tests/input/adaptive.h"
 /* Aim fixtures: the ship sits at +10/+20/+30 in its zone, axes aligned; the cursor
  * ray point is 1/2/3 in the ship's frame; the stock aim reports what it read. */
@@ -423,6 +496,14 @@ static void test_pstk_lever(unsigned char *input, unsigned char *map, unsigned t
 }
 /* Each player's own flight options: X4's byte is slot 1's while the world runs, slot k's in its scope, this PC's
  * while its UI runs, and its own again when the session stops. */
+/* X4's find for one ship (another ship's chair, below). */
+static unsigned char *test_pstk_other_ship;
+static void *test_pstk_find_other(void *map, uint64_t id, unsigned kind) {
+    (void)map;
+    (void)kind;
+    return test_pstk_other_ship && !memcmp(test_pstk_other_ship + 8, &id, 8) ? test_pstk_other_ship : NULL;
+}
+
 static void test_pstk_flight(unsigned char *region) {
     unsigned char *const roll = region + X4_RVA_OPTIONS_OPTION_AUTOROLL,
                          *const avoid = region + X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST,
@@ -1309,6 +1390,88 @@ static void test_pilot_stock(void) {
         pstk_build = build_was;
         stats.issued = issued_was;
     }
+    /* The map's Teleport took slot 1 out of its chair with flight control on, and no edge came: both words stay on
+     * while it walks. In another ship's chair X4 clears its own; ours follows and the slot's client sends the on edge
+     * again, else the session stops PFOOT_GRACE ticks later. */
+    for (unsigned way = 0; way < 4; way++) {
+        static _Alignas(16) unsigned char other_ship[0x1000], other_ctl[0x100];
+        unsigned char *const other = other_ship, *const ctl_was = pnat_controller, *const ship_was = pnat_ship;
+        const uint64_t other_id = 0x21407, foot_tr_was = pfoot_transition_tick, issued_was = stats.issued,
+                       allow_was = pveh_allow_until, adopts_was = pveh_adopts;
+        const pilot_slot slot_was = pilot_slots[0];
+        const pdeath_slot death_was = pdeath_slots[0];
+        const pilot_find_fn find_was = pdeath_find;
+        void *const map_was = pdeath_map;
+        const int foot_armed_was = pfoot_armed, foot_state_was = pfoot_state, death_armed_was = pdeath_armed,
+                  fire_armed_was = pfire_armed, suit_was = pveh_in_suit, held_was = pfoot_k1_held,
+                  local_active_was = pstk_local_active;
+        const unsigned flight_was = pstk_flight, flight_known_was = pstk_flight_known;
+        const char *const foot_stage_was = pfoot_stage;
+        const pstk_record build_was = pstk_build;
+        memset(other_ship, 0, sizeof(other_ship));
+        memset(other_ctl, 0, sizeof(other_ctl));
+        memcpy(other_ship + 8, &other_id, 8);
+        memcpy(other_ctl + 0x28, &other, 8);
+        test_pstk_other_ship = other_ship;
+        pdeath_find = test_pstk_find_other;
+        pdeath_map = other_ship;
+        pdeath_armed = 1;
+        pfire_armed = 0;
+        pilot_slots[0].dead = 0;
+        pfoot_armed = 1;
+        pfoot_state = PFOOT_WALKING;
+        pfoot_transition_tick = 10;
+        pnat_controller = NULL;
+        pveh_allow(40);
+        /* 0: the word left on; 1: the same, K1 left the off edge out and the on edge is still to come; 2: a menu is
+         * open here, its edge comes by itself; 3: an ordinary seat, both words off */
+        pstk_flight = way == 3 ? 0u : 1u;
+        pstk_flight_known = 1;
+        *flight = 0;
+        pstk_local_active = way == 0;
+        pfoot_k1_held = way == 1;
+        memset(&pstk_build, 0, sizeof(pstk_build));
+        stats.issued = 50;
+        assert(pnat_check(other_ctl, counter, contexts));
+        assert(pnat_ship == other_ship && pnat_controller == other_ctl && pveh_adopts == adopts_was + 1 &&
+               pfoot_state == PFOOT_SEATED && pfoot_transition_tick == 50);
+        assert(*flight == 0 && pnat_flight_seen == 0 && pstk_flight == 0 && pstk_flight_known == 1);
+        assert(pstk_build.count == (way < 2 ? 1u : 0u));
+        if (way < 2) {
+            assert(pstk_build.events[0].kind == PSTK_SPACE && pstk_build.events[0].id == 8u &&
+                   pstk_build.events[0].value == 1u);
+        }
+        stats.issued = 50 + PFOOT_GRACE + 10; /* red without it: stock_flight_drift */
+        assert(pnat_check(other_ctl, counter, contexts));
+        *flight = 1; /* a drift in the chair still stops */
+        assert(!pnat_check(other_ctl, counter, contexts) && !strcmp(pnat_stage, "stock_flight_drift"));
+        (void)pdeath_take_events();
+        pnat_failed = 0;
+        pnat_stage = "live";
+        pilot_stage = "live";
+        *flight = 1;
+        pilot_slots[0] = slot_was;
+        pdeath_slots[0] = death_was;
+        pdeath_find = find_was;
+        pdeath_map = map_was;
+        pdeath_armed = death_armed_was;
+        pfire_armed = fire_armed_was;
+        pveh_in_suit = suit_was;
+        pveh_allow_until = allow_was;
+        pveh_adopts = adopts_was;
+        pfoot_armed = foot_armed_was;
+        pfoot_state = foot_state_was;
+        pfoot_transition_tick = foot_tr_was;
+        pfoot_stage = foot_stage_was;
+        pfoot_k1_held = held_was;
+        pnat_controller = ctl_was;
+        pnat_ship = ship_was;
+        pstk_flight = flight_was;
+        pstk_flight_known = flight_known_was;
+        pstk_local_active = local_active_was;
+        pstk_build = build_was;
+        stats.issued = issued_was;
+    }
     /* SPACE left on the capturing client (a menu): recorded, replayed through d9c250 and Flight Stopped. */
     stats.issued = 12;
     test_pstk_call_count = 0;
@@ -1709,6 +1872,10 @@ static void test_pilot_stock(void) {
                 pnat_fn.cursor_original = original;
                 player[0x6ab0] = 0;
             }
+            if (k == 2) {
+                test_pstk_direct(map, input, controller, 1);
+            }
+            test_pstk_direct(map, input, controller, k);
             pslots[k].seated = 0;
             pstk_capture_slot = k;
             assert(!pslot_bank_u8(k, 0x2f4b787u, &mode));

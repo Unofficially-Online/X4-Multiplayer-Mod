@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 'Watch the archive entry' (28 Dec): the Envoy Pack's story (md/story_unbihexium.xml, in every ordinary game with that pack)
+     waits behind the data vault until the timeline's article was opened. X4 tells it by the article's film or by its first
+     spoken line, and the page starts both on the one PC where it is open: that PC's story went on alone, and the game parted
+     for good, a friend's reading even behind every Resync. In a session the article comes as a signal of the player who opened
+     it (native_gate_ui_replay_core.lua K.article_page), at the same step on every PC, with that player's slot in param3. X4's
+     own script is player 1's: it hears player 1's page only. (The film's end, which nothing reads, waits for no film.)
+     Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Setup']/cues/cue[@name='Data_Vault_Seen']/conditions">
+  <conditions>
+   <event_object_signalled object="player.galaxy" param="'x4lan_article'" param2="'timeline_unbihexium'"/>
+   <check_value value="event.param3 == 1"/>
+  </conditions>
+ </replace>
+ <remove sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Setup']/cues/cue[@name='Data_Vault_Seen']/cues/cue[@name='Data_Vault_Seen_Complete']/conditions"/>
+</diff>

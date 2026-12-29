@@ -3,9 +3,9 @@
 use x4::{CText, Cell};
 
 use super::types::{
-    BLOCK_MAX_BYTES, IDS_MAX, OFD_MAX, OfdEntry, PCTL_WORDS, PILOT_RING_ENTRIES, PK_WORDS, PLAYERS_TEXT_BYTES,
-    PilotStaged, SEAT_FLAG_BYTES, SLOTS, SNAP_BYTES, STATE_TEXT_BYTES, STOCK_RING_ENTRIES, STOCK_SCALARS,
-    SlotReceived, StockStaged, WHY_TEXT_BYTES,
+    BLOCK_MAX_BYTES, IDS_MAX, OFD_MAX, OfdEntry, PCTL_WORDS, PILOT_RING_ENTRIES, PK_WORDS,
+    PLAYERS_TEXT_BYTES, PilotStaged, SEAT_FLAG_BYTES, SLOTS, SNAP_BYTES, STATE_TEXT_BYTES,
+    STOCK_RING_ENTRIES, STOCK_SCALARS, SlotReceived, StockStaged, WHY_TEXT_BYTES,
 };
 
 /// The module's state (C's statics of players/slots/pilot_join and its Lua file).

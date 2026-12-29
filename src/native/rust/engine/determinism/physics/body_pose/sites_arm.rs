@@ -215,20 +215,29 @@ pub fn nav_state() -> SiteState {
 fn nav_swap(on: bool) -> bool {
     let mut ok = true;
     let w1_now = x4::image::address(NAV_WALK1).load_plain::<[u8; NAV_WALK_BYTES]>();
-    let (w1_from, w1_want) =
-        if on { (&NAV_WALK1_ORIGINAL, &NAV_WALK1_PATCHED) } else { (&NAV_WALK1_PATCHED, &NAV_WALK1_ORIGINAL) };
+    let (w1_from, w1_want) = if on {
+        (&NAV_WALK1_ORIGINAL, &NAV_WALK1_PATCHED)
+    } else {
+        (&NAV_WALK1_PATCHED, &NAV_WALK1_ORIGINAL)
+    };
     if w1_now != *w1_want {
         ok &= c_api::view_cas_bytes_nav_walk(NAV_WALK1, w1_from, w1_want);
     }
     let w2_now = x4::image::address(NAV_WALK2).load_plain::<[u8; NAV_WALK_BYTES]>();
-    let (w2_from, w2_want) =
-        if on { (&NAV_WALK2_ORIGINAL, &NAV_WALK2_PATCHED) } else { (&NAV_WALK2_PATCHED, &NAV_WALK2_ORIGINAL) };
+    let (w2_from, w2_want) = if on {
+        (&NAV_WALK2_ORIGINAL, &NAV_WALK2_PATCHED)
+    } else {
+        (&NAV_WALK2_PATCHED, &NAV_WALK2_ORIGINAL)
+    };
     if w2_now != *w2_want {
         ok &= c_api::view_cas_bytes_nav_walk(NAV_WALK2, w2_from, w2_want);
     }
     let l_now = x4::image::address(NAV_LAYER).load_plain::<[u8; NAV_LAYER_BYTES]>();
-    let (l_from, l_want) =
-        if on { (&NAV_LAYER_ORIGINAL, &NAV_LAYER_PATCHED) } else { (&NAV_LAYER_PATCHED, &NAV_LAYER_ORIGINAL) };
+    let (l_from, l_want) = if on {
+        (&NAV_LAYER_ORIGINAL, &NAV_LAYER_PATCHED)
+    } else {
+        (&NAV_LAYER_PATCHED, &NAV_LAYER_ORIGINAL)
+    };
     if l_now != *l_want {
         ok &= c_api::view_cas_bytes(NAV_LAYER, l_from, l_want);
     }
@@ -338,6 +347,7 @@ pub fn arm(mode: Mode) -> bool {
         || c_api::dock_state() != 0
         || nav_state() != SiteState::Original
         || (STATE.refs.is_set() && refs_state() != SiteState::Original)
+        || (STATE.refs.is_set() && dodge::dead_state() != SiteState::Original)
     {
         stage_set(c"site");
         return false;
@@ -412,6 +422,11 @@ pub fn arm(mode: Mode) -> bool {
                 stage_set(c"refs_cas");
                 return false;
             }
+            if !dodge::dead_set() {
+                restore();
+                stage_set(c"dodge_cas");
+                return false;
+            }
         }
     }
     stage_set(c"armed");
@@ -427,7 +442,9 @@ pub fn owned() -> bool {
     }
     if site_state() != SiteState::Ours
         || (STATE.mode.get() == Mode::SIM
-            && (active_state() != SiteState::Ours || c_api::dock_state() != 1 || nav_state() != SiteState::Ours))
+            && (active_state() != SiteState::Ours
+                || c_api::dock_state() != 1
+                || nav_state() != SiteState::Ours))
     {
         return false;
     }

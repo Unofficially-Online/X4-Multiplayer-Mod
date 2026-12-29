@@ -1,5 +1,6 @@
-/* A due event of a slot's player (players/slots/pilot_death.h): what the delivery answers for the scope, and that an event
- * delivered while the slot's scope is open already is forwarded to the cues nobody owns like any other. */
+/* A due event of a slot's player (players/slots/pilot_death.h): what the delivery answers for the scope,
+ * and that an event delivered while the slot's scope is open already is forwarded to the cues nobody owns
+ * like any other. */
 static struct {
     unsigned calls;
     unsigned owner;
@@ -45,7 +46,7 @@ static int test_pdl_trade_coop(unsigned k) {
 static unsigned char *test_pdl_trade_p1, *test_pdl_trade_p2;
 static unsigned char *test_pdl_trade_p1_entry, *test_pdl_trade_p2_entry;
 static unsigned char *test_pdl_trade_lookup(void *source, unsigned type) {
-    if (type != 0x1f2u) {
+    if (type != test_pdl.type) {
         return NULL;
     }
     if (source == test_pdl_trade_p1) {
@@ -71,7 +72,7 @@ static unsigned test_pdl_trade_hits;
 static void test_pdl_trade_listener(void *cue, void *source, double now, unsigned type, void *event) {
     (void)now;
     (void)event;
-    assert(type == 0x1f2u);
+    assert(type == test_pdl.type);
     if (test_pdl_trade_hits < 8) {
         test_pdl_trade_cues_hit[test_pdl_trade_hits] = cue;
         if (test_pdl_trade_hits < 4) {
@@ -130,7 +131,8 @@ static void test_pilot_deliver(void) {
     assert(pvehk_deliver_enter(p2) == -2 && pvehk_delivered_inside == inside + 1);
     pvehk_deliver_leave(-2);
     assert(pstk_scope_slot == 2);
-    /* Forwarded with that answer: the cue nobody owns is called for player 1's object and for the slot's player. */
+    /* Forwarded with that answer: the cue nobody owns is called for player 1's object and for the slot's
+     * player. */
     event_vt[1] = (void *)test_pdl_type;
     event[0] = event_vt;
     cue[0] = X4P(SCRIPT_RNG_CUE_VT);
@@ -250,8 +252,9 @@ static void test_pilot_deliver(void) {
         test_pdl_calls = 4;
     }
 #include "x4/pilot_death/test_answer.h"
-    /* The due pass's question about a slot's player: nobody on it listens and player 1's object has listeners of
-     * the type: an entry that is not empty, with nothing behind it; counted. Everything else is X4's answer. */
+    /* The due pass's question about a slot's player: nobody on it listens and player 1's object has
+     * listeners of the type: an entry that is not empty, with nothing behind it; counted. Everything else
+     * is X4's answer. */
     {
         static unsigned char own[0x30], empty[0x30];
         const LONG64 batched = pvehk_due_batched;
@@ -298,7 +301,8 @@ static void test_pilot_deliver(void) {
         assert(pvehk_due_batched == batched + 2);
         InterlockedExchange64(&pvehk_due_batched, batched);
     }
-    /* TradeCompletedEvent (0x1f2) post-delivery: co-op fan-out, split-company isolation, and save/continue recovery. */
+    /* TradeCompletedEvent (0x1f2) post-delivery: co-op fan-out, split-company isolation, and save/continue
+     * recovery. */
     {
         static unsigned char p1_ent[0x30], p2_ent[0x30];
         static void *cue0[6], *cue1[6], *cue2[6], *p1_list[3], *p2_list[2];
@@ -338,10 +342,34 @@ static void test_pilot_deliver(void) {
         pvehk_deliver_after(p1, event, 2.0);
         assert(test_pdl_trade_hits == 1 && test_pdl_trade_cues_hit[0] == cue2 && test_pdl_sources[0] == p2);
 
-        /* Co-op: P2's piloted ship trade (source=p2) fans out to slot 1's owned cue (cue1), NOT unowned cue0. */
+        /* Co-op: P2's piloted ship trade (source=p2) fans out to slot 1's owned cue (cue1), NOT unowned
+         * cue0. */
         test_pdl_trade_hits = 0;
         pvehk_deliver_after(p2, event, 2.0);
         assert(test_pdl_trade_hits == 1 && test_pdl_trade_cues_hit[0] == cue1 && test_pdl_sources[0] == p1);
+
+        /* A shared company's library notices (research unlocked, production started, finished, cancelled,
+         * blueprint added) go the same way: player 1 is told, player 2's own step hears it as player 2. */
+        for (unsigned i = 0; i < RSCH_NOTICES; i++) {
+            const LONG64 b = pvehk_due_batched;
+            test_pdl.type = rsch_notices[i].type;
+            test_pdl_trade_hits = 0;
+            pvehk_deliver_after(p1, event, 2.0);
+            assert(test_pdl_trade_hits == 1 && test_pdl_trade_cues_hit[0] == cue2 &&
+                   test_pdl_sources[0] == p2);
+            test_pdl_trade_p1_entry =
+                    NULL; /* nobody of player 1's waits for it: X4 must deliver it all the same */
+            assert(pvehk_due_lookup(p1, rsch_notices[i].type, 0) == pvehk_due_fake &&
+                   pvehk_due_batched == b + 1);
+            test_pdl_trade_p1_entry = p1_ent;
+            test_pdl_coop_flag = 0; /* a company each: player 1's research is player 1's */
+            test_pdl_trade_hits = 0;
+            pvehk_deliver_after(p1, event, 2.0);
+            assert(test_pdl_trade_hits == 0 && pvehk_due_lookup(p1, rsch_notices[i].type, 0) == p1_ent);
+            test_pdl_coop_flag = 1;
+            InterlockedExchange64(&pvehk_due_batched, b);
+        }
+        test_pdl.type = 0x1f2u;
 
         /* Split-company: P1 trade (source=p1) does NOT credit P2; P2 trade (source=p2) does NOT credit P1. */
         test_pdl_coop_flag = 0;
@@ -351,8 +379,8 @@ static void test_pilot_deliver(void) {
         pvehk_deliver_after(p2, event, 2.0);
         assert(test_pdl_trade_hits == 0);
 
-        /* Split-company continue/hot-join: P2's owned cue (cue2) left on p1 (not on p2) still fires ONCE for P2,
-         * while slot 1's cue1 is untouched. */
+        /* Split-company continue/hot-join: P2's owned cue (cue2) left on p1 (not on p2) still fires ONCE
+         * for P2, while slot 1's cue1 is untouched. */
         p1_list[0] = cue1;
         p1_list[1] = cue2;
         test_pdl_trade_p2_entry = NULL;

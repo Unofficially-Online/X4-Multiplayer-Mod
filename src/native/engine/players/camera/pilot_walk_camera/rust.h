@@ -89,4 +89,32 @@ int x4pwcam_pwcam_status(char *out, size_t capacity);
 static inline int pwcam_status(char *out, size_t capacity) {
     return x4pwcam_pwcam_status(out, capacity);
 }
+void x4pwcam_pwcam_seat_refilled(unsigned char *camera);
+static inline void pwcam_seat_refilled(unsigned char *camera) {
+    x4pwcam_pwcam_seat_refilled(camera);
+}
+int x4pwcam_pwcam_seat_moved(unsigned char *link, unsigned char *out);
+static inline int pwcam_seat_moved(unsigned char *link, unsigned char *out) {
+    return x4pwcam_pwcam_seat_moved(link, out);
+}
+int x4pwcam_pwcam_shake_sampled(void);
+static inline int pwcam_shake_sampled(void) {
+    return x4pwcam_pwcam_shake_sampled();
+}
+void x4pwcam_pwcam_shake_off(unsigned char *eye);
+static inline void pwcam_shake_off(unsigned char *eye) {
+    x4pwcam_pwcam_shake_off(eye);
+}
+void x4pwcam_pwcam_shake_on(unsigned char *eye, double s);
+static inline void pwcam_shake_on(unsigned char *eye, double s) {
+    x4pwcam_pwcam_shake_on(eye, s);
+}
+void x4pwcam_pwcam_shake_row(unsigned char *row, double s);
+static inline void pwcam_shake_row(unsigned char *row, double s) {
+    x4pwcam_pwcam_shake_row(row, s);
+}
+void x4pwcam_pwcam_shake_drawn(unsigned char *row);
+static inline void pwcam_shake_drawn(unsigned char *row) {
+    x4pwcam_pwcam_shake_drawn(row);
+}
 #endif /* X4_RUST_SHELL_PILOT_WALK_CAMERA_H */

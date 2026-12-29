@@ -2,7 +2,9 @@
 //! frame thread; the kill query on any thread X4 kills on (counters interlocked); the status row from any thread.
 use x4::{Address, AtomicI64, CText, Cell, Flag};
 
-use super::types::{AttentionFn, CAMERA_BYTES, ConnectFn, LAST_SLOT, MarkFn, ParentChangeFn, RebaseFn, SetCameraFn};
+use super::types::{
+    AttentionFn, CAMERA_BYTES, ConnectFn, LAST_SLOT, MarkFn, ParentChangeFn, RebaseFn, SetCameraFn,
+};
 use x4::data::component;
 
 /// The module's state.

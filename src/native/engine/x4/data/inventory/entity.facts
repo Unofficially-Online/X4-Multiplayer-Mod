@@ -160,6 +160,10 @@ site tick_speak_next_line_call_site  0x564108  in=tick_head  kind=call  target=0
 global set  0x2f57660  status=verified  -- the speak data set's header (its end) (also comment lines 179, 394)
 global set_first  0x2f57680  status=verified  -- pointer to the speak data set's first node
 
+class long_range_scan_ping_event
+pin get_type  0x974ca0  len=0x6  status=audited  -- GetType, vtable slot 1: a function no other event has
+const size  0x20  status=audited  -- its bytes; X4 writes the first 0x19 of them
+
 class npc
 pin move_player_on_foot_test  0x6bc494  len=0x2e  status=proposed  -- pin 0x2e bytes over cmp [rcx+0x6ab8],eax; sete; test; je; the attention test's jl (sha 66cf43bd1a4ca94d...)
 function stamp_animation_times  0x6bd830  status=proposed  -- SHA-256 pin of its 256 bytes (37a40a4e...)
@@ -328,9 +332,13 @@ function input_action_handler  0x71bac0  pin=0  status=proposed  -- U::Player's 
 function input_state_handler  0x71c640  pin=0  status=proposed  -- the player's own input state handler (LOOTMAGNET case at 0x71c79e)
 function on_range  0x71ca10  pin=0  status=proposed  -- player entity range handler
 function scan_progress  0x71cf10  pin=0  status=proposed  -- a player's scan and unlock progress (player, flag): six immediate posts; pinned 0x70 head, entry hooked
-function add_blueprint  0x720e30  pin=0  status=proposed  -- comment only: adds a blueprint
-function add_research_blueprints  0x7220f0  pin=0  status=proposed  -- comment only: research add calls the blueprint add
+function add_blueprint  0x720e30  status=proposed  -- (player, item, known, silent): adds a blueprint; without silent it posts "blueprint added"
+function add_research_blueprints  0x7220f0  status=proposed  -- (player, item, silent): adds a research and its blueprints; silent goes on to the blueprint add
+function learn_blueprint  0x1547c0  status=proposed  -- (player, ware, time x3): what LearnBlueprint calls; never silent
+site learn_blueprint_add_call  0x154828  in=learn_blueprint  kind=call  target=0x720e30  status=proposed  -- r9b = 0: not silent
+site add_research_add_call  0x15489e  in=add_research  kind=call  target=0x7220f0  status=proposed  -- r8b = 0: not silent
 rva has_researched_7224a0  0x7224a0  status=proposed  -- Player::HasResearched; pinned for the research list's place and entry size
+function pilots_its_ship  0x735cf0  pin=0  status=proposed  -- (player): 1 when the controllable it stands in is the one it steers
 function hack_control_panel  0x72a150  pin=0  status=proposed  -- the hack itself on X4's player (comment only)
 function discover_mission_offer_72b060  0x72b060  pin=0  status=proposed  -- (player, entry, 1): adds to the offer memory and posts PlayerDiscoveredMissionOfferEvent; pinned only
 function stop_autopilot  0x72bb10  pin=0  status=proposed  -- UI replay hook AutopilotStop (family autopilot); entry prefix 5 bytes hooked; pinned, 682 bytes
@@ -341,7 +349,17 @@ function ramp_down_seta  0x72d5f0  pin=0  status=proposed  -- X4's SETA ramp dow
 function update_seta_ramp  0x72dac0  pin=0  status=verified  -- U::Player::UpdateSetaRamp: X4's SETA step
 function quick_dock  0x730ff0  pin=0  status=proposed  -- UI replay hook QuickDock (family dock); entry prefix 5 bytes hooked; pinned, 1392 bytes
 function dock_step  0x731560  pin=0  status=proposed  -- a docked player's step: for a spacesuit the entry 0x710390 (player); pinned 0x75 head
-function lrs_charge_sound  0x731730  pin=0  status=proposed  -- the charge's sound, a handle in the player (comment only)
+pin lrs_ship_scanner  0x354020  len=0x84  status=audited  -- the long-range scanner a ship carries (ship): only reads
+pin lrs_equipment_macro  0x8fa5c0  len=0x63  status=audited  -- an equipment's macro (equipment), looked up once and kept in it
+function lrs_scanner_defaults  0x7ae550  pin=0xc1  status=audited  -- a scanner macro's defaults (macro): the charge's sound at +0x140
+function lrs_charge_sound  0x731730  pin=0xa7  status=audited  -- starts the charge's sound (player, sound) when none plays, its voice in the player's +0x8a640
+function lrs_charge_sound_stop  0x7317e0  pin=0x49  status=audited  -- ends that voice (player); the send does it itself
+pin lrs_ping_met  0x6d0f70  len=0xa9  status=audited  -- what a ping meets (object, object, event's time): an object nobody sees now goes into the memory of X4's player
+function lrs_memory_add  0x727d80  pin=0x26a  status=audited  -- a long-range memory takes an object's ID (memory, ID, seconds it lasts, -1 for good): 1 when it was new
+pin lrs_remember  0x728e40  len=0xd4  status=audited  -- a player remembers an object a ping met (player, object, seconds) and hears of it when it is new
+pin lrs_ping_post_1_block  0x732a5f  len=0x43  status=audited  -- the scan makes a ping and posts it on what it will meet; the event has 0x20 bytes, X4 writes 0x19 of them
+pin lrs_ping_post_2_block  0x732cbb  len=0x42  status=audited  -- the same, at another place of the scan
+function lrs_ping_zone  0x733a00  pin=0x6a4  status=audited  -- the scan's pings for the objects of one place (player, place, ...)
 function can_long_range_scan  0x731830  pin=0  status=proposed  -- SCL_CAN: X4's can-scan-now test (player, arg); pinned, 0x90 bytes
 function start_lrs_charge  0x731a50  pin=0  status=proposed  -- the charge's start on the press (start time, drawn duration, +0x8a660 = 1); pinned, 0x16d bytes
 function send_long_range_scan  0x731bc0  pin=0  status=proposed  -- SCL_SEND: the scan itself (player), clears +0x8a660; pinned, 0x93 bytes
@@ -432,8 +450,10 @@ field hazard_click_interval  0x8a4f0  status=audited  -- click interval of the l
 field region_music_hold  0x8a4f8  status=audited  -- the region music hold
 field fleet_rebuild_due  0x8a538  status=verified  -- Player +0x8a538: fleet rebuild deadline (double, game time)
 field autopilot_failure_due  0x8a540  status=verified  -- Player +0x8a540: the autopilot failure deadline (double; restored by the save import)
+field lrs_memory  0x4d9d0  status=audited  -- what this player's long-range scans found (an object with its own vtable); the map asks it
 field fire_history  0x8a550  status=verified  -- player +0x8a550: trigger history bits
 field fire_time  0x8a558  status=verified  -- player +0x8a558: last trigger time (double)
+field lrs_charge_voice  0x8a640  status=audited  -- int32: the charge's sound while it plays, 0 for none
 field lrs_resource  0x8a648  status=verified  -- SCL_RESOURCE: what a charge needs before it starts (non-null)
 field lrs_charging  0x8a660  status=verified  -- SCL_CHARGING: byte, a charge runs (the indicator draws only then)
 field scan_target  0x8a668  status=verified  -- SCM_TARGET: the scanned component, 0 when no scan runs
@@ -524,6 +544,10 @@ site trade_subscription_flush_call  0x725d13  kind=call  target=0x719e90  status
 site scan_memory_flush_call  0x727533  kind=call  target=0x719e90  status=proposed  -- call 0x719e90 in U::Player::ScanMemoryType slot 7 (+0x203)
 site long_range_scan_memory_flush_call  0x7283a3  kind=call  target=0x719e90  status=proposed  -- call 0x719e90 in U::Player::LongRangeScanMemoryType slot 7 (+0x233)
 site control_panel_hack_memory_flush_call  0x7294e1  kind=call  target=0x719e90  status=proposed  -- call 0x719e90 in U::Player::ControlPanelHackMemoryType slot 7 (+0x141)
+site lrs_ping_met_call  0x6d1009  kind=call  target=0x728e40  status=audited  -- the ping's object goes into the player's memory (e8 rel32)
+site lrs_ping_post_1  0x732a9d  kind=call  target=event_source.post_event  status=audited  -- the scan's post of a ping (e8 rel32)
+site lrs_ping_post_2  0x732cf8  kind=call  target=event_source.post_event  status=audited  -- the scan's post of a ping (e8 rel32)
+site lrs_ping_post_3  0x733d7f  in=lrs_ping_zone  kind=call  target=event_source.post_event  status=audited  -- the scan's post of a ping (e8 rel32)
 site dock_core_suit_enter_call  0x7313e6  in=quick_dock  kind=call  target=0x710390  status=proposed  -- the dock core 0x730ff0's call of the entry (dock key, suit at an entry; e8 rel32)
 site dock_step_suit_enter_call  0x7315d5  in=dock_step  kind=call  target=0x710390  status=proposed  -- 0x731560's call of the entry (the player's update waits for the suit's arrival; e8 rel32)
 site trigger_entity_present_entry  0x739e30  in=trigger_entity_present_739e30  status=proposed  -- entry 5 bytes 48 89 4c 24 08 (mov [rsp+8],rcx) -> jmp to wrapper; trampoline runs the head then jumps to +5
@@ -543,6 +567,7 @@ global lrs_charge_start  0x2f4b6c0  status=verified  -- SCL_START: double, the c
 global autopilot_ship_id  0x2f4b7d8  status=audited  -- the runtime ID of the player's own ship while on autopilot (0 when off)
 global undock_context_requested  0x38f0719  status=verified  -- byte: the undock routine's own 'requested'
 global triggers  0x38f0728  status=verified  -- four trigger bytes (primary 0x38f0728, secondary 0x38f072a)
+global lrs_defaults  0x6cf17b8  status=audited  -- the object whose +0x18f0 is the scanner macro of a ship that carries none
 global lrs_can_argument  0x38f0870  status=verified  -- SCL_CAN_ARG: the pointer handed to the can test as its second argument
 global control_position_pilot  0x395cdb0  status=verified  -- int32: the pilot control position value (runtime)
 global on_highway  0x6b661d0  status=audited  -- byte: on a highway

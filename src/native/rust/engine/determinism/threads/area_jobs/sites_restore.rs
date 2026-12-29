@@ -4,10 +4,12 @@ use super::c_api;
 use super::posts_apply;
 use super::state::STATE;
 use super::types::{JOIN_MS, SITES};
+use crate::perf::probe_helpers;
 
 /// Deferral off, the jobs in flight released, every site of ours back to X4's call (C's areaj_restore).
 pub fn sites_restore() {
     STATE.defer_on.set(0);
+    probe_helpers::remove();
     if posts_apply::in_flight() != 0 {
         let _ = posts_apply::posts_apply(u64::MAX, JOIN_MS);
     }

@@ -35,14 +35,14 @@ static int ul_stack_from_lua(uint32_t *chain, int *display) {
         if (rva == 0xffffffffu) {
             continue;
         }
-        if (!*display && ul_display_rva(rva)) {
+        if (!*display && rva >= 0xdb8580u && rva < 0xe1c019u && ul_display_rva(rva)) {
             *display = 1;
         }
         if (k < UL_CHAIN) {
             chain[k++] = rva;
         }
     }
-    if (InterlockedCompareExchange(&unwind_compare_on, 0, 0)) {   /* native_gate_unwind_compare */
+    if (unwind_compare_on) {   /* native_gate_unwind_compare */
         void *old[48];
         const USHORT m = RtlCaptureStackBackTrace(0, 48, old, NULL);
         unwind_compare_note(UNWIND_TEST_UI_LUA, n + 1 > m, (uint32_t)ul_lua_in(old, m), (uint32_t)lua,

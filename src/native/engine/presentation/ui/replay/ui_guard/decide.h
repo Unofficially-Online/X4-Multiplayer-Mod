@@ -23,19 +23,6 @@ static void uiguard_kinds(void) {
                                                                          : UIGUARD_ARGS_NONE;
     }
 }
-/* A Lua argument as the rows show it, UIGUARD_ARG_TEXT at most: letters, digits and _ . - as they are,
- * anything else '?'. */
-static void uiguard_arg_text(const char *s, size_t length, char *out) {
-    unsigned n = 0;
-    for (size_t i = 0; s && i < length && n < UIGUARD_ARG_TEXT; i++) {
-        unsigned char c = (unsigned char)s[i];
-        out[n++] = (char)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                                          c == '_' || c == '.' || c == '-'
-                                  ? c
-                                  : '?');
-    }
-    out[n] = 0;
-}
 /* The call's arguments into out ("screen/control" or "signal"); 1 when it is a UI-only
  * AddUITriggeredEvent. */
 static int uiguard_args_of(unsigned kind, void *L, char out[UIGUARD_ARGS_TEXT]) {
@@ -51,8 +38,8 @@ static int uiguard_args_of(unsigned kind, void *L, char out[UIGUARD_ARGS_TEXT]) 
         a = uiguard_lua_string(L, 1, &n1);
     }
     b = uiguard_lua_string(L, 2, &n2);
-    uiguard_arg_text(a, a ? n1 : 0, ta);
-    uiguard_arg_text(b, b ? n2 : 0, tb);
+    uiguard_text(a, a ? n1 : 0, UIGUARD_ARG_TEXT, ta);
+    uiguard_text(b, b ? n2 : 0, UIGUARD_ARG_TEXT, tb);
     if (kind == UIGUARD_ARGS_UI_EVENT) {
         snprintf(out, UIGUARD_ARGS_TEXT, "%s/%s", ta, tb);
     } else {
@@ -145,7 +132,14 @@ static int uiguard_decide(uint64_t index, const uint64_t *frame) {
     }
     uiguard_ret = value;
     InterlockedIncrement64(&uiguard_refused);
-    InterlockedIncrement64(&uiguard_refused_by[index]);
+    const LONG64 times = InterlockedIncrement64(&uiguard_refused_by[index]);
+    if (e->group == UIGUARD_G_MODS) { /* one row a function and run of X4, with the page that called */
+        if (times > 1) {
+            return 1;
+        }
+        uiguard_page_name(e->kind == UIGUARD_LUA ? (void *)(uintptr_t)uiguard_arg(frame, 0) : uiguard_lua,
+                          args);
+    }
     if (uiguard_ring_head - uiguard_ring_tail < UIGUARD_RING) {
         uiguard_refusal *r = &uiguard_ring[uiguard_ring_head % UIGUARD_RING];
         r->tick = stats.issued;

@@ -54,6 +54,7 @@ x4::hub! {
         Cell::new(PaceState {
             origin: 0, count: 0, rebases: 0, slips: 0, slipped: 0, debt_on: 0, debt: 0, debt_paid: 0,
             holds: 0, debt_made: 0, debt_steps: 0, debt_dropped: 0,
+            lead_low: 0, lead_before: 0, lead_steps: 0,
         }) => "gate_pace";
 }
 x4::hub! {

@@ -18,7 +18,7 @@ static int lua_ai_schedule(lua_State *L) {
 /* ---- Status ---- */
 
 static int lua_ai_schedule_status(lua_State *L) {
-    char out[1024];
+    char out[1280];
     out[0] = 0;
     int n = srow_done("ai_schedule_status", out, sizeof(out),
                       accept_ui() ? ai_sched_status(out, sizeof(out)) : 0);

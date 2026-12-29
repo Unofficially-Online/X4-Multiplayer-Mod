@@ -1,14 +1,17 @@
-//! Two calls of the probe made cheaper, with the same bytes and the same receipts (X4MP_V3_PROBE: 0 or unset off, 1 the
+//! Calls of the probe made cheaper, with the same bytes and the same receipts (X4MP_V3_PROBE: 0 or unset off, 1 the
 //! new way made beside the old one and compared, 2 on; X4MP_V3_PROBE_PARTS: a bit per part, unset all). The parts and
 //! what is counted of them: x4::v3_probe. Each sits at its own place: 1 determinism/physics/hit_native/access.h (C),
-//! 2 players/factions/research_owner (lists_kept.rs).
+//! 2 players/factions/research_owner (lists_kept.rs), 4 the probe's looks for the log, every fourth step, and its
+//! texts made for a number (Lua; nothing to compare), 8 x4/diagnostics/motion_spaces.h (C), 16
+//! diagnostics/lua/motion_beside.h (C; nothing is compared under 1).
 //!
 //! X4MP_AB with X4MP_AB_OF=v3_probe turns all of it off and on between two steps.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::Row;
-use x4::v3_probe::{self, HITS, RESEARCH};
+use x4::lua::Lua;
+use x4::v3_probe::{self, BAYS, Count, HITS, LOOKS, PIECES, RESEARCH};
 
 use super::ab::{self, Change};
 use super::pipe_checks::state_of;
@@ -62,6 +65,22 @@ pub(crate) fn step_begin() {
     v3_probe::set(on, compared);
 }
 
+/// `gate.path_parallel_status('v3_probe', n)` (the probe, once a step, frame thread): 1 when its looks rest three steps
+/// of four in this step, 0 when not, nil when that part is not named; `n` looks that rested since it last told are counted.
+pub(crate) fn lua_looks(lua: &mut Lua) -> i32 {
+    let state = state();
+    if state >> 8 != 2 || state & LOOKS == 0 {
+        lua.push_nil();
+        return 1;
+    }
+    let rested = lua.number(2);
+    if (1.0..=1e6).contains(&rested) {
+        v3_probe::count(LOOKS, Count::Done, rested as u64);
+    }
+    lua.push_number(f64::from(u8::from(v3_probe::on(LOOKS))));
+    1
+}
+
 /// The status row's fields, only with the switch set: the mode and parts, the steps they ran in, then by part the
 /// results compared, those that differed, those left to the old way and those the new way made alone.
 pub(crate) fn fields(row: &mut Row<'_>) {
@@ -70,7 +89,14 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         return;
     }
     row.uint("v3p_mode", state >> 8).uint("v3p_parts", state & ALL).u64("v3p_steps", STEPS.load(Relaxed));
-    for (name, part) in [("v3p_hits", HITS), ("v3p_research", RESEARCH)] {
+    let shown = [
+        ("v3p_hits", HITS),
+        ("v3p_research", RESEARCH),
+        ("v3p_looks", LOOKS),
+        ("v3p_bays", BAYS),
+        ("v3p_pieces", PIECES),
+    ];
+    for (name, part) in shown {
         let [compared, rest @ ..] = v3_probe::counts(part);
         row.u64(name, compared);
         for count in rest {
@@ -82,16 +108,17 @@ pub(crate) fn fields(row: &mut Row<'_>) {
 #[cfg(test)]
 mod tests {
     use super::{ALL, parts, state_of};
-    use x4::v3_probe::{Count, HITS, RESEARCH, compared, count, counts, x4_v3_probe_count};
+    use x4::v3_probe::{Count, HITS, LOOKS, RESEARCH, compared, count, counts, x4_v3_probe_count};
 
     /// Unset and 0 are off, 1 compares and never runs the new way, 2 runs it in the steps the comparison leaves on.
     #[test]
     fn the_switch_picks_the_parts() {
         assert_eq!(parts(state_of(b"", b""), true), (0, 0));
         assert_eq!(parts(state_of(b"0", b"3"), true), (0, 0));
-        assert_eq!(parts(state_of(b"1", b""), true), (0, ALL));
+        assert_eq!((parts(state_of(b"1", b""), true), ALL), ((0, ALL), 31));
         assert_eq!(parts(state_of(b"1", b"2"), false), (0, 2));
         assert_eq!(parts(state_of(b"2", b""), true), (ALL, 0));
+        assert_eq!(parts(state_of(b"2", b"4"), true), (LOOKS, 0));
         assert_eq!(parts(state_of(b"2", b""), false), (0, 0));
     }
 

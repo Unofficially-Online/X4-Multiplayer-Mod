@@ -3,7 +3,8 @@
  * to ask after the recharge has ended writes "full, time 0". A menu or the HUD asks on one PC alone. When a
  * generator then comes, goes, breaks or is repaired, X4 reckons on from what stands there: two PCs had two
  * shields (a real game of 27 December). Now asking writes nothing, and right before a group's figures change
- * the step itself writes a full shield down, as X4 does for the ship everybody looks at.
+ * the step itself writes a full shield down, as X4 does for the ship everybody looks at. A ship's boost
+ * energy is kept and asked for in the same way: asking for it writes nothing either.
  * Turn on: native_gate_shield_settle (a session default; Windows gate). History:
  * docs/native/history/shield_state.md */
 
@@ -17,6 +18,7 @@
 
 enum {
     SHS_ASK, /* the getter's write: never taken */
+    SHS_ASK_BOOST, /* the same in the boost energy's getter */
     SHS_SHIP_ADD, /* a generator comes to a ship, to a station; one's hull or state changes */
     SHS_STATION_ADD,
     SHS_CHANGE,
@@ -151,7 +153,8 @@ static int shs_known(void) {
     static const x4_function *const needs[] = {
             &x4_pin_shield_group_current_value,     &x4_fn_shield_group_add_generator,
             &x4_fn_defensible_component_connected,  &x4_fn_defensible_refresh_shield_group,
-            &x4_pin_defensible_removed_generator_loop, &x4_fn_container_component_connected};
+            &x4_pin_defensible_removed_generator_loop, &x4_fn_container_component_connected,
+            &x4_pin_boost_energy_current_value};
     static unsigned char copy[0x400];
     return shield_canonical_pins() && x4_require(needs, sizeof(needs) / sizeof(needs[0]), copy, sizeof(copy));
 }
@@ -176,6 +179,7 @@ static void shs_aim(shs_state *s) {
     static const char owner[] = "shield_settle";
     const unsigned char *add = s->page + SHS_ADD_STUB;
     x4_patch_aim_always(&s->site[SHS_ASK], &x4_site_shield_group_current_value_write_branch, owner);
+    x4_patch_aim_always(&s->site[SHS_ASK_BOOST], &x4_site_boost_energy_current_value_write_branch, owner);
     x4_patch_aim_call(&s->site[SHS_SHIP_ADD], &x4_site_defensible_connected_add_generator_call, owner, add);
     x4_patch_aim_call(&s->site[SHS_STATION_ADD], &x4_site_container_connected_add_generator_call, owner, add);
     x4_patch_aim_call(&s->site[SHS_CHANGE], &x4_site_defensible_refresh_add_generator_call, owner, add);
@@ -191,7 +195,7 @@ static int shs_restore(void) {
     }
     return back;
 }
-/* 1: all five places are ours. All or none: with some of them the PCs would not be alike. */
+/* 1: all places are ours. All or none: with some of them the PCs would not be alike. */
 static int shs_arm(void) {
     shs_state *s = shs_self();
     if (shs_installed() == SHS_SITES) {
@@ -212,7 +216,8 @@ static int shs_arm(void) {
     shs_aim(s);
     for (unsigned i = 0; i < SHS_SITES; i++) {
         x4_patch_site *site = &s->site[i];
-        if (!site->aimed || (i != SHS_ASK && !x4_patch_reaches(site, s->page)) || !x4_patch_install(site)) {
+        if (!site->aimed || (i > SHS_ASK_BOOST && !x4_patch_reaches(site, s->page)) ||
+            !x4_patch_install(site)) {
             s->why = "site";
             (void)shs_restore();
             return 0;

@@ -10,14 +10,14 @@ use x4::mem::prefetch;
 use x4::{Address, Cell, Ordering, gate, os, perf_hooks};
 
 use super::c_api;
-use super::groups_run::spin;
 use super::keyed_turns::keyed_cheap_fast;
 use super::map_find::{map_get, map_get_at, map_put_at, slot_at, slot_of_masked, union_at};
+use super::sleep;
 use super::state::STATE;
 use super::tables_make::{TOKEN_AUX, token_index, us};
+use super::types::{Group, MAP, MAX_BATCHES, MAX_TASKS, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
 use crate::perf::pipe_far::{self, lists, quiet, third};
 use crate::perf::v3_register;
-use super::types::{Group, MAP, MAX_BATCHES, MAX_TASKS, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
 
 /// FNV-1a's offset basis.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -119,10 +119,7 @@ pub fn cancel_parallel_hashes(t: Address) {
         let aux = &TOKEN_AUX[idx];
         let _ = help_hashes(t);
         let total = aux.hash_total.load(Ordering::Relaxed);
-        let mut spins = 0u32;
-        while aux.hash_done.load(Ordering::Acquire) < total {
-            spin(&mut spins);
-        }
+        sleep::joined(|| aux.hash_done.load(Ordering::Acquire) >= total);
         aux.hash_ready.store(0, Ordering::Release);
     }
 }
@@ -137,10 +134,7 @@ fn finish_batch_hashes() -> u64 {
             let aux = &TOKEN_AUX[idx];
             let _ = help_hashes(t);
             let total = aux.hash_total.load(Ordering::Relaxed);
-            let mut spins = 0u32;
-            while aux.hash_done.load(Ordering::Acquire) < total {
-                spin(&mut spins);
-            }
+            sleep::joined(|| aux.hash_done.load(Ordering::Acquire) >= total);
             aux.hash_ready.store(0, Ordering::Release);
             let mut hash = FNV_BASIS;
             for b in 0..total as usize {
@@ -503,7 +497,8 @@ pub(super) fn groups_build(t: u32) -> (u32, u32) {
             if r != p {
                 p_addr.store_plain::<u32>(r);
             }
-            let at = groups_base.offset(word(root_group, r).load_plain::<u32>() as usize * size_of::<Group>());
+            let at =
+                groups_base.offset(word(root_group, r).load_plain::<u32>() as usize * size_of::<Group>());
             let mut group = at.load_plain::<Group>();
             tasks_base
                 .offset(group.last as usize * size_of::<Task>() + offset_of!(Task, next))
@@ -631,7 +626,12 @@ pub(super) fn schedule_key(g: Group, prioritize_full: bool) -> u32 {
 /// Deterministic 2-pass counting/radix bucket sort of `groups` into `schedule` using `keys` as scratch:
 /// keys in `0..128` scatter in O(N) through L1-resident stack buckets; overflow keys `>= 128` are placed at
 /// the front and sorted deterministically by `(key desc, orig_idx asc)`.
-pub(super) fn radix_schedule(groups: &[Group], keys: &mut [u32], schedule: &mut [u32], prioritize_full: bool) {
+pub(super) fn radix_schedule(
+    groups: &[Group],
+    keys: &mut [u32],
+    schedule: &mut [u32],
+    prioritize_full: bool,
+) {
     let n = groups.len();
     if n == 0 || keys.len() < n || schedule.len() < n {
         return;
@@ -888,12 +888,8 @@ mod tests {
             let hdr_addr = batch_hdrs.as_ptr() as usize + b * 64;
             Address::new(hdr_addr).store_plain::<u8>(u8::from(b < 8));
             Address::new(hdr_addr).offset(BATCH_MEMBERS).store_plain::<u64>(sz as u64);
-            Address::new(hdr_addr)
-                .offset(pathing_batch::proposed::SENTINEL)
-                .store_plain::<usize>(sent_addr);
-            Address::new(hdr_addr)
-                .offset(pathing_batch::RESUME_NODE)
-                .store_plain::<usize>(first_addr);
+            Address::new(hdr_addr).offset(pathing_batch::proposed::SENTINEL).store_plain::<usize>(sent_addr);
+            Address::new(hdr_addr).offset(pathing_batch::RESUME_NODE).store_plain::<usize>(first_addr);
             let _ = pathing_list_node::proposed::AGENT;
             let _ = NODE_NEXT;
             let mut job = JOB_EMPTY;
@@ -1056,11 +1052,8 @@ mod tests {
                 agents.push(a);
                 // Mix of mapped (keyed) and unmapped (id = 0) tasks.
                 let is_mapped = u8::from(idx % 11 != 0);
-                let id = if is_mapped != 0 {
-                    (idx as u64 + 1).wrapping_mul(0x517c_c1b7_2722_0a95) | 1
-                } else {
-                    0
-                };
+                let id =
+                    if is_mapped != 0 { (idx as u64 + 1).wrapping_mul(0x517c_c1b7_2722_0a95) | 1 } else { 0 };
                 ids.push(id);
                 mapped.push(is_mapped);
                 task_batch.push(b as u32);
@@ -1074,12 +1067,12 @@ mod tests {
         // wingmen (stressing 4-slot L1 cache evictions), and unknown external leader pointers (not in pass).
         for i in 0..total as usize {
             let la = match i % 13 {
-                0 => agents[i],                           // self-leader
-                1 => agents[i.saturating_sub(1)],         // immediate wingman
+                0 => agents[i],                             // self-leader
+                1 => agents[i.saturating_sub(1)],           // immediate wingman
                 2 => agents[(i * 7 + 19) % total as usize], // cross-batch wingman
-                3 => 0xdead_beef_0000 + i * 16,           // external leader not in pass
-                4 => agents[(i + 65) % total as usize],   // forward leader (larger task index!)
-                _ => 0,                                   // solo
+                3 => 0xdead_beef_0000 + i * 16,             // external leader not in pass
+                4 => agents[(i + 65) % total as usize],     // forward leader (larger task index!)
+                _ => 0,                                     // solo
             };
             leaders.push(la);
         }
@@ -1311,7 +1304,8 @@ mod tests {
             map_open(total);
             let _ = map_and_unkeyed_with_all(total, true);
             let (_members, full) = leaders_and_turns_with_turn(total, now, tick_turn);
-            let wingman_task = tasks_base.offset((total as usize - 1) * size_of::<Task>()).load_plain::<Task>();
+            let wingman_task =
+                tasks_base.offset((total as usize - 1) * size_of::<Task>()).load_plain::<Task>();
             (wingman_task.cheap, full)
         };
 

@@ -82,27 +82,31 @@ fn tls_time(tls: Address) -> Option<f64> {
     tls.offset(thread_state::GAME_TIME).read::<f64>().filter(|time| time.is_finite())
 }
 
-/// The npc site: the other's published active bit (the bank the stock test reads) against its live in-universe
-/// byte; true when they disagree, false when a read fails.
-fn active_disagrees(other: Address, tls: Address) -> bool {
-    if other.is_null() || tls.is_null() {
-        return false;
+/// Which of a component's two view-cache banks this thread reads, as bytes from bank 0; None when a read fails.
+pub fn view_bank(tls: Address) -> Option<usize> {
+    if tls.is_null() {
+        return None;
     }
-    let Some(moveworker) = tls.offset(thread_state::VIEW_SELECTOR).read::<u32>() else {
-        return false;
-    };
+    let moveworker = tls.offset(thread_state::VIEW_SELECTOR).read::<u32>()?;
     let bank_global = if moveworker != 0 {
         &component::global::VIEW_CACHE_LATEST_INDEX
     } else {
         &component::global::VIEW_CACHE_INDEX
     };
-    let Some(bank) = x4::image::read_global::<u32>(bank_global) else {
-        return false;
-    };
-    if bank > 1 {
+    let bank = x4::image::read_global::<u32>(bank_global)?;
+    (bank <= 1).then_some(bank as usize * component::VIEW_CACHE_STRIDE)
+}
+
+/// The npc site: the other's published active bit (the bank the stock test reads) against its live in-universe
+/// byte; true when they disagree, false when a read fails.
+pub fn active_disagrees(other: Address, tls: Address) -> bool {
+    if other.is_null() {
         return false;
     }
-    let flags_at = component::VIEW_BANK_FLAGS + bank as usize * component::VIEW_CACHE_STRIDE;
+    let Some(bank) = view_bank(tls) else {
+        return false;
+    };
+    let flags_at = component::VIEW_BANK_FLAGS + bank;
     let Some(word) = other.offset(flags_at).read::<u32>() else {
         return false;
     };

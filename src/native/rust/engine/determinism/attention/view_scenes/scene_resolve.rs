@@ -6,7 +6,7 @@ use x4::Address;
 
 use super::anchors_set::{a_home_set, a_pin_from, anchor_set};
 use super::state::STATE;
-use super::table_latch::{entry_assign, entry_free, point_read, points_count};
+use super::table_latch::{entry_assign, first_free, point_read, points_count};
 use super::types::*;
 use super::{asks_log, c_api};
 
@@ -37,12 +37,13 @@ pub fn lazy_scene(sector: Address) -> Address {
         found = Some((room, STATE.arrival_view.get()));
     }
     let Some((point, view)) = found else { return Address::NULL };
-    let Some(entry) = STATE.entries.iter().find(|entry| entry_free(entry, c_api::issued_tick()) != 0) else {
-        return Address::NULL;
-    };
+    let Some((entry, free)) = first_free(sector, c_api::issued_tick()) else { return Address::NULL };
     entry_assign(entry, point, view, sector);
     STATE.lazy.bump();
     STATE.assigns.bump();
+    if free == 3 {
+        STATE.returns.bump();
+    }
     if arrival {
         STATE.arrival_made.bump();
     }

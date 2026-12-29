@@ -93,11 +93,11 @@ class OpTests(unittest.TestCase):
     def test_every_entry_names_what_its_cue_is(self):
         lua, g = base.lua_client()
         kinds = {}
-        for name in ('subscribe', 'tutorial', 'showcase16', 'embassy', 'sod_gate', 'leaks', 'coverage', 'distress'):
+        for name in ('subscribe', 'tutorial', 'showcase16', 'embassy', 'sod_gate', 'leaks', 'coverage', 'distress', 'xenon_carrier'):
             kinds[name] = lua.eval("X4LAN_MISSION_BOT.MD_SIGNAL.names['%s'].kind" % name)
         self.assertEqual(kinds, {'subscribe': 'instance', 'tutorial': 'static', 'showcase16': 'instance',
                                  'embassy': 'static', 'sod_gate': 'static', 'leaks': 'instance',
-                                 'coverage': 'library', 'distress': 'library'})
+                                 'coverage': 'library', 'distress': 'library', 'xenon_carrier': 'visit'})
 
     def test_without_a_session_nothing_is_signalled(self):
         lua, g = base.lua_client()
@@ -152,6 +152,22 @@ class MdTests(unittest.TestCase):
         signalling = self.branch("$Name == 'tutorial'")
         self.assertLess(actions.index(refused), actions.index(signalling))
         self.assertIsNotNone(self.branch("$Name != 'coverage' and $Name != 'distress' and $Result == 'unknown_name'"))
+
+    def test_the_carriers_visit_moves_the_ship_and_signals_no_cue(self):
+        visit = self.branch("$Name == 'xenon_carrier'")
+        self.assertEqual(visit.find('find_ship').get('owner'), 'faction.xenon')
+        self.assertEqual(visit.find('.//warp').get('zone'), '$Carrier.zone')
+        self.assertIsNone(visit.find(".//set_value[@name='$Cue']"))
+        results = [text for value in visit.findall(".//set_value[@name='$Result']") for text in re.findall(r"'(\w+)'", value.get('exact'))]
+        self.assertEqual(sorted(results), ['no_carrier', 'no_ship', 'slot1_only', 'visited'])   # none leaves the signal block open
+        source = X4RE / 'gamescripts/resolved/base/md/cpu_ship_manager.xml'
+        if source.exists():   # the ship the stock script makes is the one that is looked for
+            spawn = [cue for cue in ET.parse(source).iter('cue') if cue.get('name') == 'Initial_CPU_Ship_Spawn'][0]
+            self.assertEqual(spawn.find('.//create_ship').get('macro'), visit.find('find_ship').get('macro'))
+        lua, g = compile_plan("{{1,'md_signal','xenon_carrier',1},{2,'md_signal','xenon_carrier',2}}")
+        self.assertEqual(lua.eval('run(1)'), 'signalled md_signal xenon_carrier slot=1')
+        self.assertTrue(lua.eval('run(2)').startswith('refused xenon_carrier slot=2'))
+        self.assertEqual(base.values(g.calls), ['slot_signal:1:x4lan_md_signal:1:xenon_carrier/1001'])
 
     def test_embassy_for_another_slot_is_coop_only(self):
         refused = self.branch("$Name == 'embassy' and $Slot != 1 and @$Ship.owner.id != 'player'")

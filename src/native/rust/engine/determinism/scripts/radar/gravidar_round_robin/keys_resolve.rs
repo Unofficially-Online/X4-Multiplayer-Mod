@@ -115,7 +115,8 @@ fn resolve(index: usize, sector: Address, note: &mut usize) -> Option<()> {
     Some(())
 }
 
-/// Fill the permutation from new positions to old positions. Repeated empty slots are allowed.
+/// Fill the permutation from new positions to old positions. Repeated empty slots are allowed. Equal keys refuse,
+/// but the permutation is whole then, too.
 pub fn plan(begin: Address, count: usize) -> Result<(), PlanError> {
     let mut note = 0;
     c::order_fallback.set(0);
@@ -131,7 +132,9 @@ pub fn plan(begin: Address, count: usize) -> Result<(), PlanError> {
         }
     }
     let keys = table(&c::keys);
-    let key = |slot: u32| keys.at(slot as usize);
+    let left = table(&c::left_out);
+    // Entries left out of the round go behind all others.
+    let key = |slot: u32| (left.at(slot as usize), keys.at(slot as usize));
     perm.with_mut(|slots| {
         let slots = &mut slots[..count];
         for index in 1..count {
@@ -143,7 +146,10 @@ pub fn plan(begin: Address, count: usize) -> Result<(), PlanError> {
             }
             slots[pos] = old;
         }
-        if slots.windows(2).any(|pair| key(pair[0]) == key(pair[1]) && key(pair[0]) != u64::MAX) {
+        if slots
+            .windows(2)
+            .any(|pair| key(pair[0]) == key(pair[1]) && matches!(key(pair[0]), (0, k) if k != u64::MAX))
+        {
             add(&c::order_collisions, 1);
             return Err(PlanError::Collision);
         }

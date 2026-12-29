@@ -525,6 +525,47 @@ static void test_xp_jump_over(void) {
     printf("x4 patch: a rip-relative instruction (displacement inside, immediate after) jumped over "
            "to a stub; X4's bytes carry the running displacement; wrong facts and far stubs refused PASS\n");
 }
+/* A function that another build has compiled otherwise holds our call at another distance from its start (the
+ * save's 9f1a2b: 0xc5b bytes in 9.00, 0x121e in GOG's X4). X4's bytes are read there in every build, and
+ * someone else's bytes are refused there. */
+static void test_xp_moved_inside(void) {
+    static const unsigned char ours[5] = {0xe8, 1, 2, 3, 4};
+    static unsigned char was[0x15b4], view[0x15b4];
+    const unsigned build = x4_build;
+    unsigned char *const saved = image, *const room = VirtualAlloc(NULL, 0x1000000u, MEM_RESERVE, PAGE_NOACCESS);
+    unsigned moved = 0;
+    assert(room);
+    for (unsigned i = 0; i < sizeof(was); i++) {
+        was[i] = (unsigned char)(i * 7u + (i >> 8));
+    }
+    image = pnat_base = room;
+    for (x4_build = 0; x4_build < X4_BUILDS; x4_build++) {
+        const size_t start = x4_rva(0x9f0dd0u), at = x4_rva(0x9f1a2bu) - start;
+        x4_patch_site site;
+        memset(&site, 0, sizeof(site));
+        site.owner = "xp_moved";
+        site.at = 0x9f1a2bu;
+        site.length = sizeof(ours);
+        site.aimed = 1;
+        assert(at + sizeof(ours) <= sizeof(was));
+        assert(VirtualAlloc(room + (start & ~(size_t)0xfffu), 0x3000, MEM_COMMIT, PAGE_READWRITE));
+        memcpy(room + start, was, sizeof(was));
+        memcpy(site.original, was + at, sizeof(ours));
+        memcpy(site.ours, ours, sizeof(ours));
+        memcpy(room + start + at, ours, sizeof(ours));
+        x4_patch_assume_installed(&site);
+        assert(x4_patch_read_original(room, 0x9f0dd0u, sizeof(view), view) && !memcmp(view, was, sizeof(was)));
+        room[start + at + 1] ^= 0x55u;
+        assert(!x4_patch_read_original(room, 0x9f0dd0u, sizeof(view), view));
+        x4_patch_forget(&site);
+        moved += at != 0xc5bu;
+    }
+    assert(moved == 1); /* GOG's alone */
+    x4_build = build;
+    image = pnat_base = saved;
+    assert(VirtualFree(room, 0, MEM_RELEASE));
+    printf("x4 patch: X4's bytes of a function read back where our call lies in each build PASS\n");
+}
 
 int main(void) {
     test_b5();
@@ -538,6 +579,7 @@ int main(void) {
     test_xp_sets();
     test_xp_thunks();
     test_xp_jump_over();
+    test_xp_moved_inside();
     printf("x4 patch (B4) tests PASS\n");
     return 0;
 }

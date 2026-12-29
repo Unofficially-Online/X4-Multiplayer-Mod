@@ -161,8 +161,14 @@ const AFTER_LOCK: &[Step] = &[
     Step::Call(c_api::join_bootev_restore_c),
     Step::Call(c_api::join_pcf_restore_c),
     Step::Call(c_api::join_crowd_restore_c),
+    // the asteroid's question about the pilot
+    Step::Answer(c_api::mnode_restore_c),
+    // the calls of the two library adds
+    Step::Answer(c_api::libq_restore_c),
     // the shield's getter and the generators' four places
     Step::Answer(c_api::shs_restore_c),
+    // the walk behind the physics step
+    Step::Answer(c_api::wback_restore_c),
     Step::Call(c_api::join_fmt_restore_c),
     Step::Call(c_api::join_parse_restore_c),
     Step::Call(c_api::join_sref_restore_c),

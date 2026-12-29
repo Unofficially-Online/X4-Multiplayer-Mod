@@ -246,8 +246,7 @@ fn method_of(value: f64) -> Option<u32> {
 
 /// gate.pilot_death_in_suit(slot): 1 while slot 1..N is alive in a spacesuit, else 0.
 pub fn pilot_death_in_suit(lua: &mut Lua) -> i32 {
-    let ok = c_api::accept_ui() != 0
-        && slot_of(lua.number(1), 1.0).is_some_and(super::dying::in_active_suit);
+    let ok = c_api::accept_ui() != 0 && slot_of(lua.number(1), 1.0).is_some_and(super::dying::in_active_suit);
     lua.push_flag(ok);
     1
 }

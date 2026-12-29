@@ -298,6 +298,33 @@ class SectionTests(unittest.TestCase):
         self.run_ticks(7, 12)
         self.assertEqual(lua.eval('C[2].name_of(2)'), 'P' * 20 + ' (2)')   # cut to fit the chat's 24 characters
 
+    def test_a_name_x4_has_no_letters_for_is_drawn_with_the_players_number(self):
+        """X4's font in an English game has Latin, Greek and Cyrillic letters and draws '?' for the rest: two players
+        whose names are all such letters looked alike. Only the drawn text changes, and it is the same on every PC."""
+        lua = self.lua
+        names = {1: '\u73a9\u5bb6', 2: '\U0001f680\U0001f680', 3: 'Zo\u00eb \u0416\u0142'}
+        for k, name in names.items():
+            lua.globals().given = name
+            lua.execute(f"C[{k}].say('name',nil,given)")
+        self.run_ticks(1, 6)
+        for k in (1, 2, 3):
+            self.assertEqual(lua.eval(f'C[{k}].shown(1)'), names[1] + ' (player 1)')
+            self.assertEqual(lua.eval(f'C[{k}].shown(2)'), names[2] + ' (player 2)')
+            self.assertEqual(lua.eval(f'C[{k}].shown(3)'), names[3])            # every letter of it is in the font
+            self.assertEqual(lua.eval(f'C[{k}].name_of(1)'), names[1])          # the name itself stays as told
+        self.assertFalse(any('(player' in line or '%28player' in line for line in self.logs(1)))
+        # half of it can be read: no number while nobody else's looks the same, a number for both when one does
+        for k, name in {1: 'Max\u73a9', 2: 'Max\u5bb6'}.items():
+            lua.globals().given = name
+            lua.execute(f"clock=20;C[{k}].say('name',nil,given)")
+            self.run_ticks(k * 10, k * 10 + 6)
+            if k == 1:
+                self.assertEqual(lua.eval('C[3].shown(1)'), 'Max\u73a9')
+        self.assertEqual(lua.eval('C[3].shown(1)'), 'Max\u73a9 (player 1)')
+        self.assertEqual(lua.eval('C[1].shown(2)'), 'Max\u5bb6 (player 2)')
+        bare = lua.eval("X4LAN_CHAT_CORE.section{slot=2,clients=3,log=function() end}")
+        self.assertEqual(bare.shown(3), 'Player 3')
+
     def test_the_join_package_history_is_the_same_on_every_saver_and_comes_back_on_a_joiner(self):
         lua = self.lua
         lua.execute("C[1].say('say','before the join','Vex');C[2].say('me','nods','Lior')")
@@ -1294,6 +1321,18 @@ class HudTests(unittest.TestCase):
         quiet = FakeX4(self, slot=3)
         self.assertEqual(quiet.lua.eval('#section.pending'), 0)
 
+    def test_chat_lines_notices_and_companies_with_a_name_x4_cannot_draw(self):
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}, 'native_gate_chat_name': 'Ana'})
+        far = '\u73a9\u5bb6'
+        x.lines_from(2, 'name', far, '')
+        x.lines_from(2, 'say', far, 'hello', tick=20, message_id=2)
+        x.update()
+        plain = x.plain()
+        self.assertIn(far + ' is player 2.', plain)
+        self.assertIn(far + ' (player 2): hello', plain)
+        self.assertEqual(x.M.drawn(2), far + ' (player 2)')
+        self.assertEqual(x.g.section.name_of(2), far)
+
     def test_commands_and_notices(self):
         x = FakeX4(self, slot=2)
         x.run("X4LAN_CHAT.submit('/me waves')")
@@ -1394,6 +1433,14 @@ class HudTests(unittest.TestCase):
         self.assertEqual(list(x.g.calls.values()), ['resync:restart'])
         self.assertIn('RESTART_SAID text=restarts the game for everyone from a save taken now (step 1998): X4 closes and '
                       'comes back by itself, about 3 minutes.', said(x))
+        # (28 Dec, a player took /restart for the way back: the save of now is -1 behind it, so the 19:42 one is -2)
+        self.assertIn('The world stays as it is now. To go back to the save of 19:42 (step 1998) instead: type /restart -2 '
+                      'once the game runs again.', said(x))
+        y = FakeX4(self, slot=1)   # no save of this game yet: nothing to go back to
+        y.run(stub + "; rstate = {host = true, kind = 'chat', saves = {}, count = 0}")
+        y.run("X4LAN_CHAT.submit('/restart')")
+        self.assertIn('The world stays as it is now.', said(y))
+        self.assertNotIn('To go back', said(y))
         x.run("rsync.flagged = true; rstate.running = true; X4LAN_CHAT.submit('/restart')")   # under way: ignored
         self.assertEqual(list(x.g.calls.values()), ['resync:restart'])
         self.assertIn('A restart is under way already.', said(x))
@@ -1654,6 +1701,46 @@ class HudTests(unittest.TestCase):
             x.run('X4LAN_CHAT.poll_lobby()')
         self.assertEqual(sum('CHAT_URGENT kind=save shown=1' in line for line in x.logs()), 2)   # three looks, over, again
 
+    def test_the_waiting_rooms_line_and_press_once_a_number(self):
+        x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        x.run('''presses = 0; taken = true
+          X4LAN_RESYNC_UI = {state = function() return {} end, start = function() presses = presses + 1
+            if taken then return true end return false, 'no_save' end}''')
+        state = './extensions/x4_lan_lab/lobby/state.lua'
+        line = 'lets Tom in: in 30 s the game is saved and loaded again for everybody, about 2 minutes.'
+        for stamp, room in enumerate(('friends={}', f'say=7, text="{line}"', f'say=7, text="{line}"', 'press=8', 'press=8', 'left=3', 'press=9'), 1):
+            x.g.clock = 100 * stamp
+            x.g.taken = stamp < 7
+            x.g.files[state] = f"return {{stamp={stamp}, players={{{{slot=1}}}}, room={{{room}}}}}"
+            x.run('X4LAN_CHAT.poll_lobby()')
+        self.assertEqual(x.lua.eval('presses'), 2)
+        rows = [row for row in x.logs() if 'ROOM_' in row]
+        self.assertEqual([row[row.index('ROOM_'):].strip() for row in rows],
+                         ['ROOM_SAID all=true', 'ROOM_PRESS ok=true', 'ROOM_PRESS ok=false why=no_save'])
+        self.assertEqual(x.lua.eval('#X4LAN_CHAT.section.pending'), 1)      # one line to every player, on the chat's own path
+
+    def test_the_waiting_rooms_press_waits_for_player_1_in_the_suit(self):
+        x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        x.run('''presses = 0; suit = true; running = false
+          X4LAN_RESYNC_UI = {state = function() return {} end, suit = function() return suit end, start = function()
+            if running then return false, 'running' end presses = presses + 1 return true end}''')
+        state = './extensions/x4_lan_lab/lobby/state.lua'
+
+        def look(clock, room):
+            x.g.clock = clock
+            x.g.files[state] = f"return {{players={{{{slot=1}}}}, room={{{room}}}}}"
+            x.run('X4LAN_CHAT.poll_lobby()')
+            return x.lua.eval('presses')
+        self.assertEqual([look(1000, 'press=8'), look(1100, 'press=8'), look(1170, 'press=8')], [0, 0, 0])
+        self.assertEqual(x.lua.eval('#X4LAN_CHAT.section.pending'), 1)      # said once
+        self.assertEqual(look(1181, 'press=8'), 1)                          # three minutes: as a Resync does it
+        self.assertEqual([look(2000, 'press=9'), look(2010, 'friends={}'), look(2020, 'friends={}')], [1, 1, 1])   # he gave up
+        self.assertEqual(look(3000, 'press=10'), 1)
+        x.run('suit = false; running = true')
+        self.assertEqual(look(3010, 'press=10'), 1)
+        x.run('running = false')
+        self.assertEqual([look(3020, 'press=10'), look(3030, 'press=10')], [2, 2])
+
     def test_system_lines_joined_left_dropped_and_the_end(self):
         x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
         state = './extensions/x4_lan_lab/lobby/state.lua'
@@ -1693,6 +1780,19 @@ class HudTests(unittest.TestCase):
           local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
         mine = [t for t in items(texts) if 'out of sync' in t]
         self.assertEqual(mine, ['Player 3 was out of sync at the join and did not join. The host can press Resync to bring them in.'])
+
+    def test_everybody_reads_whom_a_friend_waits_for(self):
+        # somebody is on foot or dead at the save tick (session/join/join/saver.h on_foot, player_dead)
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        for _ in range(3):
+            x.run("X4LAN_CHAT.join_cannot_save(3,false,2)")
+        x.run("X4LAN_CHAT.urgent_at={}; X4LAN_CHAT.join_cannot_save(4,false,1)")
+        x.update()
+        texts = x.lua.eval('''(function() local o={} for _,l in ipairs(X4LAN_CHAT.lines) do
+          local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
+        self.assertEqual([t for t in items(texts) if 'wants to join' in t],
+                         ['Player 3 wants to join. They come in as soon as you sit in a ship again.',
+                          'Player 4 wants to join. They come in as soon as Player 1 sits in a ship again.'])
 
     def test_a_player_who_talks_is_told_once_that_a_friend_waits(self):
         # X4 saves no game then (native_gate_join_core.lua cannot_save), and the relay asks every few seconds

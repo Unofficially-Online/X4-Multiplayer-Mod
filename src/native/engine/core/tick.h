@@ -92,7 +92,28 @@ static uint64_t gate_pace_us, gate_pace_sum_us;
 /* When the next step's inputs were first held, 0 unknown: set by presentation/render/render_frames.h. */
 static int64_t gate_pace_inputs_at;
 /* Inputs held after the deadline move the origin once by the difference plus a cushion: the clock takes their
- * phase. */
+ * phase. They come late when the connection's delay grew, and whenever another PC had a slow step: what the clock
+ * lost is owed (debt_on) and paid back by the next steps (24 Dec: without it the PC that waited stayed behind for
+ * good and held the slow one back too: 2 to 8 % of the clock in four measured games). */
+/* The plan moves, and with it how long before their time the last inputs were there. */
+static void gate_pace_shift(gate_pace_state *p, int64_t by) {
+    p->origin += by;
+    p->lead_low += by;
+    p->lead_before += by;
+}
+/* The clock lost this much against real time and shall make it up. */
+static void gate_pace_owe(gate_pace_state *p, int64_t behind, int64_t freq) {
+    if (!p->debt_on) {
+        return;
+    }
+    const int64_t most = freq * GATE_PACE_OWED_MS / 1000;
+    p->debt += behind;
+    ++p->debt_made;
+    if (p->debt > most) {
+        p->debt = most;
+        ++p->debt_dropped;
+    }
+}
 static int gate_pace_slip(gate_pace_state *p, int64_t inputs_at, int64_t freq, unsigned hz) {
     if (!p->origin || !inputs_at || !hz) {
         return 0;
@@ -102,19 +123,42 @@ static int gate_pace_slip(gate_pace_state *p, int64_t inputs_at, int64_t freq, u
         return 0;
     }
     const int64_t slip = inputs_at - deadline + freq * GATE_PACE_SLIP_CUSHION_US / 1000000;
-    p->origin += slip;
+    gate_pace_shift(p, slip);
     ++p->slips;
     p->slipped += slip;
-    if (p->debt_on) {
-        if (p->debt) {
-            p->debt = 0;
-            ++p->debt_dropped;
-        } else {
-            p->debt = inputs_at - deadline;
-            ++p->debt_made;
-        }
-    }
+    gate_pace_owe(p, slip, freq);
     return 1;
+}
+/* The next step pays back a part of what the clock owes, before gate_pace_deadline: a twentieth of its length at
+ * most, and only what its inputs and those of the last steps left over (inputs_at: held at a look after one that
+ * missed them; 0: there at the first look, in time however late the look). So a connection that brings them no
+ * sooner, or not evenly, leaves the debt open and the steps even. The part paid. */
+static int64_t gate_pace_pay(gate_pace_state *p, int64_t inputs_at, int64_t now, int64_t freq, unsigned hz) {
+    if (!p->origin || !hz) {
+        return 0;
+    }
+    const int64_t deadline = p->origin + (int64_t)(p->count + 1) * freq / (int64_t)hz;
+    if (++p->lead_steps % GATE_PACE_LEAD_STEPS == 0) {
+        p->lead_before = p->lead_low;
+        p->lead_low = INT64_MAX / 4;
+    }
+    if (inputs_at) {
+        const int64_t lead = deadline - inputs_at - freq * GATE_PACE_SLIP_CUSHION_US / 1000000;
+        p->lead_low = lead < p->lead_low ? lead : p->lead_low;
+    }
+    const int64_t least = p->lead_low < p->lead_before ? p->lead_low : p->lead_before;
+    int64_t pay = freq / (int64_t)hz / GATE_PACE_PAY_PART;
+    pay = pay < p->debt ? pay : p->debt;
+    pay = pay < least ? pay : least;
+    pay = pay < deadline - now ? pay : deadline - now;
+    if (pay <= 0) {
+        return 0;
+    }
+    gate_pace_shift(p, -pay);
+    p->debt -= pay;
+    p->debt_paid += pay;
+    ++p->debt_steps;
+    return pay;
 }
 /* The time to hold until, or 0: the first frame sets the origin; a frame past the catch-up limit sets it
  * again. */
@@ -126,27 +170,21 @@ static int64_t gate_pace_deadline(gate_pace_state *p, int64_t now, int64_t freq,
         return 0;
     }
     ++p->count;
-    int64_t deadline = p->origin + (int64_t)p->count * freq / (int64_t)hz;
+    const int64_t deadline = p->origin + (int64_t)p->count * freq / (int64_t)hz;
     if (now - deadline > freq * GATE_PACE_CATCHUP_MS / 1000) {
+        if (now - deadline > freq * GATE_PACE_OWED_MS / 1000) {
+            p->debt = 0; /* a stop of the session: nothing to make up */
+        } else {
+            gate_pace_owe(p, now - deadline, freq);
+        }
+        gate_pace_shift(p, now - deadline);
         p->origin = now;
         p->count = 0;
         ++p->rebases;
-        p->debt = 0;
         return 0;
     }
     if (now >= deadline) {
         return 0;
-    }
-    if (p->debt > 0) {
-        const int64_t pay = p->debt < deadline - now ? p->debt : deadline - now;
-        p->origin -= pay;
-        p->debt -= pay;
-        p->debt_paid += pay;
-        ++p->debt_steps;
-        deadline -= pay;
-        if (now >= deadline) {
-            return 0;
-        }
     }
     ++p->holds;
     return deadline;
@@ -163,7 +201,9 @@ static __attribute__((unused)) int64_t gate_pace_peek(const gate_pace_state *p, 
         return 0;
     }
     if (p->debt > 0 && deadline > now) {
-        deadline = p->debt < deadline - now ? deadline - p->debt : now;
+        const int64_t most = freq / (int64_t)hz / GATE_PACE_PAY_PART;
+        const int64_t pay = p->debt < most ? p->debt : most;
+        deadline = pay < deadline - now ? deadline - pay : now;
     }
     return deadline;
 }
@@ -258,8 +298,9 @@ static void gate_pace_wait(void) {
     start = now;
     if (gate_pace_inputs_at) {
         gate_pace_slip(&gate_pace, gate_pace_inputs_at, f.QuadPart, gate_tick_hz);
-        gate_pace_inputs_at = 0;
     }
+    gate_pace_pay(&gate_pace, gate_pace_inputs_at, now.QuadPart, f.QuadPart, gate_tick_hz);
+    gate_pace_inputs_at = 0;
     int64_t deadline = gate_pace_deadline(&gate_pace, now.QuadPart, f.QuadPart, gate_tick_hz);
     if (!deadline) {
         return;

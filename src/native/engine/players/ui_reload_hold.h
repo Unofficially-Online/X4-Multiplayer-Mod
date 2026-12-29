@@ -1,14 +1,16 @@
 /* UI reload hold: X4's whole-UI reload waits until the session ends.
- * A reload ends the probe's Lua state and the client leaves. In the live pilot window X4's branch to the
- * reload is a jump past it; at the stop X4's bytes go back and X4 reloads in its next frame.
+ * A reload ends the probe's Lua state and the client leaves; in the common wait it leaves the player's ship
+ * without its steering. From the scripts' start in the load on X4's branch to the reload is a jump past it;
+ * at the stop X4's bytes go back and X4 reloads in its next frame.
  * Turn on: native_gate_ui_reload_hold = true (default; needs native_gate_ui_guard and stock piloting).
  * Limits: a window resize or UI scale change shows only after the session.
  * History: docs/native/history/ui_reload_hold.md */
 
 #ifndef X4MP_RUST_UI_RELOAD_HOLD /* the C module; Rust: src/native/rust/engine */
 /* Entry points.
- *   uirh_arm()                ui_guard_lua gate.ui_reload_hold: after gate.pilot_stock, before the first tick
- *   uirh_pass(tick)           pilot_native: every live pass of the pilot window; 0 fails it with uirh_why
+ *   uirh_arm()                ui_guard_lua gate.ui_reload_hold: after gate.pilot_stock, before the first
+ *                             tick; again in the load: the hold goes in
+ *   uirh_pass(tick)           pilot_native: every pass from step 1 to the stop; 0 fails it with uirh_why
  *   uirh_uninstall()          pilot_native: at the stop and on any abort, before X4 runs on
  *   uirh_status(out, size)    ui_replay: the reload_hold= field of UI_REPLAY_STATUS */
 
@@ -43,7 +45,7 @@ static int uirh_swap(uint64_t expected, uint64_t value) {
     FlushInstructionCache(GetCurrentProcess(), uirh_site, 8);
     return actual == expected;
 }
-/* Every live pass of the pilot window: the hold is in place and intact; a reload asked for is counted. */
+/* Every pass from step 1 to the stop: the hold is in place and intact; a reload asked for is counted. */
 static int uirh_pass(uint64_t tick) {
     if (!uirh_armed) {
         return 1;
@@ -91,10 +93,24 @@ static int uirh_uninstall(void) {
     }
     return !uirh_patched;
 }
+/* The scripts start again while the save loads: X4 has made its menus for this game, so the hold goes in
+ * now. X4 carries out a reload in the common wait otherwise, before the first pass. */
+static int uirh_wait(void) {
+    if (uirh_patched || !stats.active || !boot_mode || boot_phase < 1) {
+        return 1;
+    }
+    if (!uirh_swap(UIRH_ORIGINAL, UIRH_PATCHED)) {
+        uirh_why = "reload_hold_install";
+        return 0;
+    }
+    uirh_patched = 1;
+    uirh_test_pass(0, uirh_flag);
+    return 1;
+}
 /* gate.ui_reload_hold(): after gate.pilot_stock, before the first tick. */
 static int uirh_arm(void) {
     if (uirh_armed) {
-        return 1;
+        return uirh_wait();
     }
     if (stats.issued) {
         uirh_why = "reload_hold_after_first_tick";

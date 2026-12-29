@@ -71,6 +71,7 @@ static unsigned test_unwind_call_handler(unsigned char *p, unsigned n) {
     n += 8;
     p[n++] = 0xff;
     p[n++] = 0xd0;
+    p[n++] = 0x90; /* as every jumped-to stub that goes on with add rsp, pop or jmp (x4/unwind.h, Wine) */
     return n;
 }
 /* Unwinding from ret (a call's return address in a registered stub) with the stub's rsp there (r0 - own) equals unwinding from
@@ -658,6 +659,40 @@ static void test_unwind(void) {
     {
         DWORD64 b = 0;
         assert(!RtlLookupFunctionEntry((DWORD64)(uintptr_t)page, &b, NULL));
+    }
+    /* Records used again for stubs far above their old room take a room above them: from the old one their range would
+     * hide the stub registered between the two (Wine's lookup ends at the first range that holds the address). */
+    {
+        enum { AGAIN = 8, APART = 0x40 };
+        void (*const hook)(const unwind_entry_t *, const unwind_op_t *, unsigned, int) = unwind_added_hook;
+        unwind_added_hook = NULL; /* these pages hold no stub's code to compare with */
+        uintptr_t top = 0;
+        for (unsigned i = 0; i < AGAIN; i++) {
+            const unwind_entry_t *low = unwind_stub_add("test low", page + APART * i, APART, 0, NULL, 0);
+            assert(low && low->info);
+            top = (uintptr_t)low->info > top ? (uintptr_t)low->info : top;
+        }
+        unwind_page_free(page, 0x1000);
+        unsigned char *between = NULL, *high = NULL;
+        for (uintptr_t at = (top & ~(uintptr_t)0xffff) + 0x100000; !high && at < top + 0x10000000; at += 0x10000) {
+            unsigned char *got = VirtualAlloc((void *)at, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            if (got && !between) {
+                between = got;
+            } else {
+                high = got;
+            }
+        }
+        assert(between && high && between > (unsigned char *)top && high > between);
+        for (unsigned i = 0; i < AGAIN; i++) {
+            const unwind_entry_t *again = unwind_stub_add("test high", high + APART * i, APART, 0, NULL, 0);
+            assert(again && again->info >= again->begin && again->base == (uintptr_t)again->begin);
+        }
+        assert(unwind_stub_add("test between", between, APART, 0, NULL, 0));
+        unwind_page_free(high, 0x1000);
+        unwind_page_free(between, 0x1000);
+        VirtualFree(high, 0, MEM_RELEASE);
+        VirtualFree(between, 0, MEM_RELEASE);
+        unwind_added_hook = hook;
     }
     assert(RtlDeleteFunctionTable(table));
     VirtualFree(span, 0, MEM_RELEASE); /* the image and the page */

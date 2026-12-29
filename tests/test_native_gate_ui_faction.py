@@ -69,7 +69,8 @@ WORLD = r'''
   function faction_session(slot,extra)
     extra=extra or {}
     return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=extra.C,env=env,log=log,mask=extra.mask or (1+32768),slot_ships=function() return SLOT_SHIPS end,
-      own_slot=slot,slots=2,script=extra.script,notify=function(text) notes[#notes+1]=text end})
+      own_slot=slot,slots=2,script=extra.script,company_of=extra.company_of,
+      notify=function(text) notes[#notes+1]=text end,say=function(kind,text) SAID=(SAID or '')..kind..'|'..text..';' end})
   end
 '''
 
@@ -207,9 +208,9 @@ class MirrorTests(unittest.TestCase):
 
 
 class ApplyTests(unittest.TestCase):
-    def apply(self, coop, slot, subject, extra=''):
+    def apply(self, coop, slot, subject, extra='', name='SetControllableBlacklist'):
         lua, g = client(coop)
-        lua.execute(f"S=faction_session(1);PARTS['aa']={{1,'SetControllableBlacklist','{subject}'}};{extra}DUE={{[50]='{slot}:90:aa'}};S.apply(50)")
+        lua.execute(f"S=faction_session(1);PARTS['aa']={{1,'{name}','{subject}'}};{extra}DUE={{[50]='{slot}:90:aa'}};S.apply(50)")
         return values(g.runs), values(g.results), [line for line in values(g.logs) if 'UI_REPLAY_APPLIED' in line]
 
     def test_a_whole_record_runs_with_the_slot_faction_s_id(self):
@@ -231,11 +232,37 @@ class ApplyTests(unittest.TestCase):
                  (False, 2, 'gone', 'nil'))        # the native run skips it as gone, the same everywhere
         for coop, slot, subject, why in cases:
             with self.subTest(coop=coop, subject=subject):
-                runs, results, logs = self.apply(coop, slot, subject)
+                runs, results, logs = self.apply(coop, slot, subject, name='SetDefaultResponseToSignalForControllable')
                 self.assertEqual(runs, [f'{slot}:' + ('player' if coop or slot == 1 else 'x4lan_player2') + ':' + why])
                 self.assertEqual(results, ['50:' + ('1' if why == 'nil' else '0')])
         runs, results, logs = self.apply(False, 2, '300', "SLOT_SHIPS={['100']=1};")
         self.assertEqual(runs, ['2::no_ship'])   # no ship: no faction either; the native run skips it
+
+    def test_without_a_ship_the_shared_company_s_settings_are_theirs(self):
+        """29 Dec: a player on foot who lost their ship, in one shared company; the first step settles whose they are."""
+        lua, g = client(coop=True)
+        lua.execute("""SLOT_SHIPS={['100']=1};PARTS['aa']={1,'SetControllableBlacklist','300'};PARTS['bb']={1,'SetControllableBlacklist','500'};OWNERS['500']='argon'
+          S=faction_session(1,{company_of=X4LAN_UI_REPLAY_CORE.company_of({mode='coop',slots={{},{}}})})
+          S.companies.keep();DUE={[50]='2:90:aa 2:90:bb'};S.apply(50)""")
+        self.assertEqual(values(g.runs), ['2:player:nil', '2:player:not_owner'])
+        self.assertEqual(values(g.results), ['50:1', '50:0'])
+        self.assertIsNone(g.SAID)   # player 1's own screen: they were player 2's orders
+
+    def test_a_mod_s_list_is_given_to_every_player_s_ships(self):
+        # md-0296m11-gt-fleet-own: player 1 switches the mod's protection on, and it gives its list to player 2's ship too.
+        extra = "OWNERS['400']='x4lan_player2';OWNERS['500']='argon';"
+        for name in ('SetControllableBlacklist', 'SetControllableFightRule'):
+            for slot, subject, why in ((1, '400', 'nil'), (1, '500', 'not_owner'), (1, '200', 'slot_ship'), (2, '100', 'slot_ship')):
+                with self.subTest(name=name, slot=slot, subject=subject):
+                    runs, results, _ = self.apply(False, slot, subject, extra, name)
+                    self.assertEqual(runs, [f'{slot}:' + ('player' if slot == 1 else 'x4lan_player2') + ':' + why])
+                    self.assertEqual(results, ['50:' + ('1' if why == 'nil' else '0')])
+        for name in ('PauseProductionModule', 'SetFleetName', 'SetSubordinateGroupAssignment'):   # its settings stay its company's
+            self.assertEqual(self.apply(False, 1, '400', extra, name)[0], ['1:player:not_owner'], name)
+        lua, g = client(False)
+        lua.execute("S=faction_session(1);OWNERS['400']='x4lan_player2';PARTS['aa']={1,'SetControllableBlacklist','400'};"
+                    "PARTS['ab']={1,'SetControllableBlacklist','200'};DUE={[50]='1:90:aa'};S.apply(50);r=S.frame(120)")
+        self.assertTrue(any(' lua=1/0/0/0/0 given=1 view=' in line for line in values(g.logs)), values(g.logs))
 
     def test_parts_and_a_dropped_record(self):
         lua, g = client()
@@ -534,6 +561,14 @@ class ScriptTests(unittest.TestCase):
         lua.execute("X4LAN_UI_FACTION.last={};f=X4LAN_UI_FACTION.script_call({1,'fac_blacklist_ship'},tools);ok,why=pcall(f)")
         self.assertFalse(g.ok)
         self.assertIn('no blacklist created yet', g.why)
+        # a blacklist of named sectors, and the behaviour panel's choices for a fleet ship named by its saved ID (company_ai)
+        lua.execute('''calls={}
+          tools.saved_id=function(x) return 'saved'..x end
+          FC.CreateBlacklist2=function(i) calls[#calls+1]='macros:'..i.nummacros..'/'..ffi.string(i.macros[0])..'/'..ffi.string(i.macros[1]);return 0x7f020001 end
+          for _,e in ipairs({{1,'fac_blacklist','Out','sectortravel',false,{'a_macro','b_macro'}},{2,'fac_blacklist_ship','sectortravel','0a'},
+            {3,'fac_ship_response','attacked','flee','0a'},{4,'fac_setting','resupply',1,'0a'}}) do X4LAN_UI_FACTION.script_call(e,tools)() end''')
+        self.assertEqual(values(g.calls), ['macros:2/a_macro/b_macro', f'SetControllableBlacklist:saved0a/{token}/sectortravel/true',
+                                           'Controllable:flee/attacked/saved0a', 'Resupply:saved0a/1'])
 
 
 PROBE_FACTION = uirep.PROBE_MOCK + r'''
@@ -581,7 +616,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(c.errors(), [], c.values('logs')[-3:])
             calls = c.values('ui_calls')
             self.assertLess(calls.index('faction_pins'), calls.index(f'arm:{BIT+1}'))
-            self.assertLess(calls.index('guard:16383'), calls.index('faction'))
+            self.assertLess(calls.index('guard:65535'), calls.index('faction'))
             logs = c.values('logs')
             self.assertTrue(any('UI_FACTION_PINS ok=1' in line for line in logs))
             self.assertTrue(any(f'UI_FACTION_ARMED slot={c.slot} families={BIT+1} claims=43' in line for line in logs), logs[-5:])

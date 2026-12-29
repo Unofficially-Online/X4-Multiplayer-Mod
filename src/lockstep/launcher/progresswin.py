@@ -33,6 +33,8 @@ import zlib
 
 POLL_MS = 100           # the animation's step; the file is read every READ_EVERY steps
 READ_EVERY = 4
+AWAY = -32000           # off every screen: where the window is made and where its first picture is painted
+AHEAD_S = 0.04          # Windows takes a painted picture over with its next one of the screen (60 Hz: 17 ms)
 STALE_GONE_S = 10       # the file missing this long: the launcher removed it, nothing to show
 
 # colours (0xRRGGBB)
@@ -108,6 +110,8 @@ if sys.platform == 'win32':
     user32.BeginPaint.restype = W.HDC
     user32.EndPaint.argtypes = [W.HWND, ctypes.POINTER(PAINTSTRUCT)]
     user32.InvalidateRect.argtypes = [W.HWND, W.LPVOID, W.BOOL]
+    user32.UpdateWindow.argtypes = [W.HWND]
+    user32.MoveWindow.argtypes = [W.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.BOOL]
     user32.GetDC.argtypes = [W.HWND]
     user32.GetDC.restype = W.HDC
     user32.ReleaseDC.argtypes = [W.HWND, W.HDC]
@@ -179,7 +183,7 @@ if sys.platform == 'win32':
     kernel32.GetModuleHandleW.argtypes = [W.LPCWSTR]
     kernel32.GetModuleHandleW.restype = W.HMODULE
 
-WM_DESTROY, WM_PAINT, WM_ERASEBKGND, WM_TIMER = 0x0002, 0x000F, 0x0014, 0x0113
+WM_DESTROY, WM_PAINT, WM_TIMER = 0x0002, 0x000F, 0x0113
 WM_MOUSEACTIVATE, WM_LBUTTONUP, WM_PRINTCLIENT, WM_NCHITTEST = 0x0021, 0x0202, 0x0318, 0x0084
 WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_CAPTURECHANGED, WM_SYSCOMMAND, WM_SIZE = 0x0201, 0x0200, 0x0215, 0x0112, 0x0005
 MA_NOACTIVATE = 3
@@ -257,7 +261,7 @@ def short_title(snap):
     if snap.get('failure'):
         return snap['failure'].get('title') or 'This did not work.'
     if snap.get('restart'):
-        return 'Out of sync: the game is restarting for everyone'
+        return snap.get('short') or 'Out of sync: the game is restarting for everyone'
     return snap.get('title') or 'X4 Online'
 
 
@@ -265,7 +269,7 @@ def status_line(snap):
     """'<time left> · <time so far>' (or the failure's word)."""
     if snap.get('state') == 'failed':
         return f"Stopped after {snap.get('elapsed', '')}" if snap.get('elapsed') else 'Stopped'
-    parts = [snap.get('left') or '']
+    parts = [snap.get('loads') and snap.get('rest') or snap.get('left') or '']   # the rows below say whom everyone waits for
     if snap.get('elapsed'):
         parts.append(f"{snap['elapsed']} so far")
     return '  ·  '.join(part for part in parts if part)
@@ -426,12 +430,12 @@ def draw_controls(c, snap, width, compact):
     return len(controls(snap, width, compact))
 
 
-def draw_bar(c, x, y, w, h, fraction, anim, failed=False):
+def draw_bar(c, x, y, w, h, fraction, anim, failed=False, colour=None):
     radius = h / 2.0 if h <= 22 else 8
     c.round_rect(x, y, w, h, radius, BAR_BG, BAR_BORDER)
     filled = max(0.0, min(1.0, fraction)) * w
     if filled >= 2:
-        colour = BAD if failed else ACCENT
+        colour = colour or (BAD if failed else ACCENT)
         fill_w = max(filled, h * 0.85)
         c.round_rect(x, y, fill_w, h, radius, colour)
         inset = max(radius, 5.0)
@@ -711,36 +715,31 @@ def load_who(row):
     return f"{row.get('name') or 'Player'} ({extra})"
 
 
-def paint_loads(c, loads, x, y, w, size=15):
-    """Every player's load (loadview.view): the line naming whom everyone waits for, then one row per player: a tick per
-    finished phase of the load, who, the phase, the time. Returns the y below it."""
+ROW_BAR_W, ROW_PERCENT_W = 118, 50   # a player's bar (at most) and its per cent
+ROW_COLOURS = {'ready': GOOD, 'silent': FAINT}
+
+
+def paint_loads(c, loads, x, y, w, size=15, head_w=None):
+    """Every player's load (loadview.view): the line naming whom everyone waits for, then one row per player: the bar and
+    the per cent of that player's load (a silent player's bar stands), who, the phase, the time. Returns the y below it."""
     head = loads.get('head') or ''
     if head:
-        warn = any(row.get('state') == 'silent' for row in loads.get('rows') or ())
-        y += c.text(x, y, w, head, size + 1, WARN if warn else TEXT, bold=True)
+        warn = loads.get('warn') or any(row.get('state') == 'silent' for row in loads.get('rows') or ())
+        y += c.text(x, y, head_w or w, head, size + 1, WARN if warn else TEXT, bold=True)
         y += 8
-    name_w, time_w = w * 0.27, w * 0.25
-    dot_step = 18
-    ticks_w = dot_step * 5 + 8
+    bar_w = int(min(ROW_BAR_W, w * 0.12))
+    bars_w = bar_w + ROW_PERCENT_W + 14
+    name_w, time_w = w * 0.20, w * 0.20
     for row in loads.get('rows') or ():
         state = row.get('state') or 'unknown'
         colour = LOAD_STATES.get(state, DIM)
-        total, done = int(row.get('ticks') or 5), int(row.get('done') or 0)
-        for i in range(total - 1):
-            x1, x2 = x + 7 + i * dot_step + 5, x + 7 + (i + 1) * dot_step - 5
-            rail_col = (GOOD if state != 'silent' else DIM) if i + 1 < done else BORDER
-            c.lines([(x1, y + 11), (x2, y + 11)], rail_col, 2)
-        for i in range(total):
-            cx = x + 7 + i * dot_step
-            if i < done:
-                c.circle(cx, y + 11, 5, GOOD if state != 'silent' else DIM)
-            elif i == done and state == 'loading':
-                c.circle(cx, y + 11, 5, CARD_BG, colour, 2)
-            else:
-                c.circle(cx, y + 11, 5, CARD_BG, FAINT, 1.4)
-        tx = x + ticks_w
+        share = row.get('share')
+        draw_bar(c, x, y + 6, bar_w, 10, float(share or 0.0), 0, colour=ROW_COLOURS.get(state, ACCENT))
+        c.text(x + bar_w + 4, y, ROW_PERCENT_W, percent(share) if share is not None else '?', size - 1,
+               FAINT if share is None or state == 'silent' else TEXT, bold=bool(row.get('you')), wrap=False, align=DT_RIGHT, h=22)
+        tx = x + bars_w
         c.text(tx, y, name_w, load_who(row), size, TEXT, bold=bool(row.get('you')), wrap=False, h=22)
-        c.text(tx + name_w + 10, y, w - ticks_w - name_w - time_w - 20, row.get('label') or '', size, colour, wrap=False, h=22)
+        c.text(tx + name_w + 10, y, w - bars_w - name_w - time_w - 20, row.get('label') or '', size, colour, wrap=False, h=22)
         c.text(x + w - time_w, y, time_w, row.get('time') or '', size - 1, WARN if state == 'silent' else DIM, wrap=False,
                align=DT_RIGHT, h=22)
         y += 28
@@ -765,20 +764,22 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
         y += draw_resync_strip(c, 24, y, inner, snap['resync'], compact=True)
     y += 10
     loads = snap.get('loads') if not snap.get('failure') else None
-    if loads:   # every player's load: connected phase-dot rails in a tidy inner panel
-        c.fill(24, y - 4, inner, 1, BORDER)
-        y += 4
-        y = paint_loads(c, loads, 24, y, inner, 15)
+    bar_w = inner - 64
+    draw_bar(c, 24, y, bar_w, 14, shown_fraction, anim, failed)
+    c.text(24 + bar_w + 8, y - 5, 56, percent(shown_fraction), 16, TEXT, bold=True, wrap=False, align=DT_RIGHT, h=24)
+    y += 14 + 10
+    if loads:   # every player's load under the common bar, which is the slowest player's
+        rest = snap.get('rest') or ''
+        head_w = inner - (measure_line(c, rest, 14) + 24 if rest else 0)
+        if rest:
+            c.text(24 + head_w, y + 1, inner - head_w, rest, 14, DIM, wrap=False, align=DT_RIGHT, h=22)
+        y = paint_loads(c, loads, 24, y, inner, 15, head_w=head_w)
         if snap.get('note'):
             y += 4
             y += c.text(24, y, inner, snap['note'], 14, WARN, bold=True)
         total_h = y + 12
         c.fill(0, 0, 4, total_h, BAD if failed else ACCENT)
         return total_h
-    bar_w = inner - 64
-    draw_bar(c, 24, y, bar_w, 12, shown_fraction, anim, failed)
-    c.text(24 + bar_w + 8, y - 6, 56, percent(shown_fraction), 15, TEXT, bold=True, wrap=False, align=DT_RIGHT, h=24)
-    y += 12 + 10
     failure = snap.get('failure')
     if failure:
         text = ' '.join([*(failure.get('lines') or ()), *(failure.get('help') or ())])
@@ -814,6 +815,11 @@ def measure_line(c, text, size, bold=False):
     user32.DrawTextW(c.hdc, text, -1, ctypes.byref(rect), DT_NOPREFIX | DT_SINGLELINE | DT_CALCRECT)
     gdi32.SelectObject(c.hdc, old)
     return (rect.right - rect.left) / c.scale
+
+
+def ease(shown, target):
+    """One animation step of a bar towards its place, never back."""
+    return min(target, shown + max(0.004, (target - shown) * 0.25)) if target > shown else shown
 
 
 class Surface:
@@ -1316,6 +1322,8 @@ class App:
         self.missing_since = None
         self.anim = 0
         self.shown = 0.0           # the bar as drawn: it eases towards the file's fraction, never back
+        self.rows_shown = {}       # ... and every player's (slot -> share)
+        self.wait = None           # the wait they belong to
         self.compact = False
         self.visible = False
         self.size = (0, 0)
@@ -1469,13 +1477,23 @@ class App:
             return   # the player is moving it: the pointer places it
         x, y, w, h = self.place(compact)
         first = not self.visible
+        self.compact, self.size = compact, (w, h)
         if first and user32.IsIconic(self.hwnd):   # out of minimized (hidden meanwhile): normal size first
             user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
-        self.stack(first, x, y, w, h)
         if first:
-            user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
-        self.visible, self.compact, self.size = True, compact, (w, h)
+            self.first_picture(w, h)
+        self.stack(first, x, y, w, h)
+        self.visible = True
         user32.InvalidateRect(self.hwnd, None, False)
+
+    def first_picture(self, w, h):
+        """A window that appears is black until its first picture stands (28 Dec): it is shown and painted off every screen,
+        then it goes to its place with that picture."""
+        user32.MoveWindow(self.hwnd, AWAY, AWAY, w, h, False)
+        user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+        user32.InvalidateRect(self.hwnd, None, False)
+        user32.UpdateWindow(self.hwnd)
+        time.sleep(AHEAD_S)
 
     def front(self):
         """(the window in front, its kind: front_kind)."""
@@ -1564,9 +1582,24 @@ class App:
             user32.SetWindowTextW(self.hwnd, 'X4 Online')
 
     def animate(self):
-        target = float((self.snap or {}).get('fraction') or 0.0)
-        if target > self.shown:
-            self.shown = min(target, self.shown + max(0.004, (target - self.shown) * 0.25))
+        snap = self.snap or {}
+        if snap.get('wait') != self.wait:   # another wait in the same window: its bar begins anew
+            self.wait, self.shown, self.rows_shown = snap.get('wait'), 0.0, {}
+        self.shown = ease(self.shown, float(snap.get('fraction') or 0.0))
+        for row in (snap.get('loads') or {}).get('rows') or ():
+            if row.get('share') is not None:
+                share, shown = float(row['share']), self.rows_shown.get(row.get('slot'))
+                self.rows_shown[row.get('slot')] = share if shown is None or share < shown - 0.02 else ease(shown, share)
+
+    def drawn(self):
+        """The state as it is drawn: the players' bars eased, too; the bar of a player who is ready stands full at once
+        ('98 %' stood beside 'Ready', 28 Dec)."""
+        loads = self.snap.get('loads')
+        if not loads:
+            return self.snap
+        rows = [row if row.get('share') is None or row.get('state') == 'ready'
+                else dict(row, share=self.rows_shown.get(row.get('slot'), row['share'])) for row in loads.get('rows') or ()]
+        return dict(self.snap, loads=dict(loads, rows=rows))
 
     def paint(self, hdc):
         w, h = self.size
@@ -1577,7 +1610,7 @@ class App:
             lw, lh = w / self.scale, h / self.scale
             c = Canvas(surface.dc, self.scale)
             c.fill(0, 0, lw + 1, lh + 1, BG)
-            (paint_compact if self.compact else paint_large)(c, self.snap, self.anim, self.shown)
+            (paint_compact if self.compact else paint_large)(c, self.drawn(), self.anim, self.shown)
             c.fill(0, lh - 1, lw + 1, 1, BORDER)
             c.fill(lw - 1, 0, 1, lh + 1, BORDER)
             if not self.compact:
@@ -1628,8 +1661,6 @@ class App:
         if msg == WM_PRINTCLIENT:
             self.paint(W.HDC(wparam))
             return 0
-        if msg == WM_ERASEBKGND:
-            return 1
         if msg == WM_MOUSEACTIVATE:
             return MA_NOACTIVATE
         if msg == WM_LBUTTONDOWN:
@@ -1779,10 +1810,11 @@ class App:
         cls.lpfnWndProc = self.proc
         cls.hInstance = instance
         cls.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(32512))
+        cls.hbrBackground = gdi32.CreateSolidBrush(rgb(BG))   # a new or larger window is this colour, never black
         cls.lpszClassName = 'X4OnlineProgress'
         user32.RegisterClassExW(ctypes.byref(cls))
         self.hwnd = user32.CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, 'X4OnlineProgress',
-                                           'X4 Online', WS_POPUP | WS_MINIMIZEBOX, -32000, -32000, 10, 10, None, None,
+                                           'X4 Online', WS_POPUP | WS_MINIMIZEBOX, AWAY, AWAY, 10, 10, None, None,
                                            instance, None)
         if not self.hwnd:
             raise OSError(f'CreateWindowExW failed ({ctypes.get_last_error()})')

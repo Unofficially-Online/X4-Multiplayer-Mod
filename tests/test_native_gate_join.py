@@ -8,6 +8,7 @@ import hashlib
 import re
 import importlib.util
 import json
+import math
 from pathlib import Path
 import struct
 import sys
@@ -647,6 +648,14 @@ class Package(unittest.TestCase):
         for records in ([smov[1], smov[0]], [smov[0], smov[0]], [(0, bytes(64))]):
             with self.subTest(smov=records), self.assertRaisesRegex(join.JoinError, 'smov_shape'):
                 join.read_package(join.write_package(gate, {**base, join.SEC_SMOV: records}))
+        # SHGR (27 Dec): above the flag's byte the pad holds the number of the group's name on the session's PC. The game's
+        # readers took it, this check did not: the saver's files were never served and no guest came in.
+        shgr = [(0x2001, 0x2002, 7, 0x2f41 << 8, 888.0, 7.25), (0x2001, 0x2002, 9, 0xffffff01, 0.0, 7.25), (0x2001, 0x2003, 7, 1, 5.0, 0.0)]
+        self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_SHGR: shgr}))['sections']['shgr'], shgr)
+        for records in ([shgr[1], shgr[0]], [shgr[0], shgr[0]], [shgr[0][:3]+(2, 1.0, 0.0)], [shgr[0][:3]+(0x2f4102, 1.0, 0.0)],
+                        [(0, 0x2002, 7, 0, 1.0, 0.0)], [(0x2001, 0, 7, 0, 1.0, 0.0)]):
+            with self.subTest(shgr=records), self.assertRaisesRegex(join.JoinError, 'shgr_shape'):
+                join.read_package(join.write_package(gate, {**base, join.SEC_SHGR: records}))
         # ATTK's fifth kind (24 Dec): who shot at a player lately, a row for each player that has the shooter in its list.
         rows = [(0x2001, 0x2002, bits(66.6), 0, 0, 0, 4), (0x2001, 0x2003, bits(65.9), 0, 0, 0, 4)]
         self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_ATTK: rows}))['sections']['attk'], rows)
@@ -699,7 +708,8 @@ class Package(unittest.TestCase):
         reads, records = ((parts/name).read_text(encoding='utf-8') for name in ('package_read.h', 'records.h'))
         self.assertEqual([str(join.NPCA_FLAGS_MAX)], re.findall(r'r->flags > (\d+)u \|\| \(i && t->npca', reads))
         self.assertEqual([str(join.LSTN_KIND_MAX)], re.findall(r'&t->lstn\[i\];\s+if \(!a->source \|\| a->kind > (\d+)u', reads))
-        self.assertEqual(join.ATTK_KIND_MAX, max(int(n) for n in re.findall(r'#define JOIN_ATTK_[A-Z]+ (\d+)u', records)))
+        # a gun's heat (8) goes in the text part: the lobby servers' reader refuses a package with a kind of row it does not know
+        self.assertEqual(join.ATTK_KIND_MAX, max(int(n) for name, n in re.findall(r'#define JOIN_ATTK_([A-Z]+) (\d+)u', records) if name != 'HEAT'))
         self.assertEqual([str(join.GUN_DOES_MAX)], re.findall(r'r->times\[1\] < JOIN_GUN_BARRELS && r->times\[2\] <= (\d+)u', reads))
         self.assertEqual([str(join.GUN_BARRELS)], re.findall(r'#define JOIN_GUN_BARRELS (\d+)u', records))
 
@@ -801,6 +811,9 @@ class Package(unittest.TestCase):
                  ([linear[:6]+(1,), good_f[1]], good_s, 'flight_shape'),                         # the reserved word
                  ([(0x2001, 0x2c4e9c8, 0)+linear[3:], good_f[1]], good_s, 'flight_shape'),       # a linear record of another kind
                  ([linear[:3]+(65,)+linear[4:], good_f[1]], good_s, 'flight_shape'),             # past JOIN_FLIGHT_SEGMENTS
+                 ([linear, (0x2004, join.FLIGHT_HIGHWAY, 0, 0, 0, bytes(119)+b'\1'+bytes(84), 0)], good_s, None),   # a highway model's words
+                 ([linear, (0x2004, join.FLIGHT_HIGHWAY, 0, 0, 0, bytes(120)+b'\1'+bytes(83), 0)], good_s, 'flight_shape'),   # past them
+                 ([linear, (0x2004, join.FLIGHT_HIGHWAY, join.FLIGHT_WORD, 0, 0, bytes(204), 0)], good_s, 'flight_shape'),
                  ([linear[:2]+(join.FLIGHT_UNCARRIED | join.FLIGHT_WORD, 0, 0)+linear[5:], good_f[1]], [], None))
         for flights, splines, reason in cases:
             data = join.write_package(gate, {**base, join.SEC_FLIGHT: flights, join.SEC_SPLINE: splines}, version=5)
@@ -1122,6 +1135,13 @@ class Package(unittest.TestCase):
                     ([active[:2]+(0,)+active[3:], passive], c, z), (g, c, z[:3]+[z[3][:1]+(40,)+z[3][2:]]), (g, c, z+[z[3]]),
                     (g, c, [z[3]]+z[:3])):
             self.assertFalse(join.grav_shape(*bad))
+        # Behind the cursor the sectors of its round, by key; only an empty entry's key may stand twice.
+        def listed(*keys, first=0):
+            return [(key, 0, join.GRAVS_LISTED, at, 0, 0) for at, key in enumerate(keys, first)]
+        self.assertTrue(join.grav_shape(g, c, z+listed(0x2006, 1 << 63, (1 << 64)-1, (1 << 64)-1)))
+        for bad in (z[:3]+listed(0x2006), z+listed(0x2006, first=1), z+listed(0x2007, 0x2006), z+listed(0), z+listed(0x2006)+[z[3]], z+listed(0x2006)+[z[2][:3]+(8,)+z[2][4:]],
+                    z+[(0x2006, 0, join.GRAVS_LISTED, 0, join.GRAVS_UNMAPPED, 0)]):
+            self.assertFalse(join.grav_shape(g, c, bad))
         # A version 10 header may not carry them.
         with self.assertRaisesRegex(join.JoinError, 'package_version'):
             join.write_package({name: 0 for name in join.GATE_FIELDS}, {join.SEC_GRAV: []}, version=10)
@@ -1846,15 +1866,15 @@ class Relay(unittest.TestCase):
         self.assertEqual(j.state, 'joined', (j.failure, net.notices[-3:]))
         self.assertIn('joined tick=', ' '.join(net.notices))
 
-    def _loaded_late(self, net, load_rounds):
+    def _loaded_late(self, net, load_rounds, slot=3):
         for _ in range(40):
             net.round()
-        net.request()
+        net.request(slot)
         while net.relay.join.state == 'queued':
             net.round()
         for _ in range(load_rounds):
             net.round()                                     # the joiner loads while the session runs on
-        net.boot_joiner()
+        net.boot_joiner(slot)
         net.round(joiner_steps=1)                           # its first report: the loaded world at T
         assert net.relay.join.state == 'catching_up', net.relay.join.state
         return net.relay.join
@@ -1930,6 +1950,107 @@ class Relay(unittest.TestCase):
         self.assertEqual(j.decision, 'not_gaining')
         self.assertFalse(any(' pace steps_per_s=' in n for n in net.notices))
 
+    LOOKED = join.LOOK_FROM_S+join.RATE_WINDOW_S            # two looks missed: the shortest slowing that ends in a halt
+
+    def _settling(self, net, gap, slow_s, slow_hz, hz, seconds=400, dips=(), slot=3):
+        """A joiner loaded gap ticks late: slow_hz steps a second for its first slow_s seconds, hz from then on, slow_hz again in
+        dips ((from, to) seconds). Played until the catch-up ends. The session's lowest steps a second over any 10 s too."""
+        j = self._loaded_late(net, gap, slot)
+        start, due, released, lowest = net.now, 0.0, [], math.inf
+        while j.state == 'catching_up' and net.now-start < seconds:
+            at = net.now-start
+            due += (slow_hz if at < slow_s or any(a <= at < b for a, b in dips) else hz)/HZ
+            net.round(joiner_steps=int(due))
+            due -= int(due)
+            released.append(net.relay.released)
+            if len(released) > 10*HZ:
+                lowest = min(lowest, (released[-1]-released[-1-10*HZ])/10)
+        return j, lowest
+
+    def test_a_joiner_slow_in_its_first_steps_only_is_slowed_for_and_nobody_halts(self):
+        # 28 Dec, the halted joins read on the clock: 8 steps a second in the first 25 s, 24 behind them. Judged by the first
+        # 10 s everybody stood still for the whole gap. Any player's slot: 3 of 3, and 2 while 3 plays.
+        for absent in (3, 2):
+            with self.subTest(slot=absent):
+                net = Network(ticks=20000, absent=(absent,), catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+                j, lowest = self._settling(net, 900, 25, 8, 24, slot=absent)
+                self.assertEqual((j.state, j.decision), ('handover', 'gap'), (j.failure, net.notices[-3:]))
+                self.assertTrue(any(' second_look steps_per_s=15.0 ' in n for n in net.notices), net.notices[-3:])
+                self.assertIn('expected_pause_s=0.0', net.notices[-1])
+                self.assertGreaterEqual(lowest, 0.5*HZ-0.2)         # never slower for the others than a slowed session is
+                self.assertRegex(net.notices[-1], r' slowed_s=\d')
+                self.assertLessEqual(j.slowed_s, join.SLOWED_LIMIT_S)
+
+    def test_a_joiner_still_too_slow_at_the_second_look_gets_the_pause_as_before(self):
+        # 12 steps a second against a floor of 15: one look, not a second one, the session at its own pace again, the pause.
+        net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+        j, _ = self._settling(net, 900, 0, 12, 12)
+        self.assertEqual((j.state, j.decision), ('handover', 'not_gaining'), (j.failure, net.notices[-3:]))
+        self.assertEqual(sum(' second_look ' in n for n in net.notices), 1)
+        self.assertIsNone(j.pace)
+        self.assertLess(net.now-j.catchup_started, join.RATE_SETTLE_S+self.LOOKED+1.0)
+
+    def test_a_joiner_that_would_need_minutes_more_gets_the_pause(self):
+        # 19 a second against 15: it gains, and would hold everybody at half speed for six minutes.
+        net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+        j, _ = self._settling(net, 1200, 12, 8, 19)
+        self.assertEqual((j.state, j.decision), ('handover', 'not_gaining'), (j.failure, net.notices[-3:]))
+        self.assertLess(net.now-j.catchup_started, join.RATE_SETTLE_S+self.LOOKED+1.0)
+
+    def test_a_joiner_too_slow_for_any_pause_is_refused_as_before_after_one_look(self):
+        # 12 a second and 4,000 steps behind: no pause is long enough. The look costs the session its 30 s and is not repeated,
+        # nor is the session slowed again when the joiner makes 24 a second later on.
+        for slow_s, hz in ((0, 12), (60, 24)):
+            with self.subTest(hz=hz):
+                net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+                j, _ = self._settling(net, 4000, slow_s, 12, hz)
+                self.assertEqual(j.state, 'failed', net.notices[-3:])
+                self.assertTrue(j.failure.startswith('pause_too_long'), j.failure)
+                self.assertEqual(sum(' second_look ' in n or ' pace ' in n for n in net.notices), 1)
+                lost = (net.now-j.catchup_started)*HZ-(net.relay.released-j.save_tick-4000)
+                self.assertLess(lost, 0.5*HZ*self.LOOKED+2*HZ)
+
+    def test_one_slow_window_does_not_halt_a_slowed_session(self):
+        # 28 Dec: slowed for a joiner that made 18.7 a second for 97 s, then one window of 11.0 with 919 steps to go: all halted.
+        net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+        j, _ = self._settling(net, 1500, 0, 8, 26, dips=((60, 73),))
+        self.assertEqual((j.state, j.decision), ('handover', 'gap'), (j.failure, net.notices[-3:]))
+        self.assertIn('expected_pause_s=0.0', net.notices[-1])
+
+    def test_a_joiner_fast_at_first_and_then_slow_does_not_hold_the_session_slowed(self):
+        # Fast for a minute, then slow for good: far too slow, below the floor of 15, and just above it. Its first minute carries
+        # it for some looks, not for minutes.
+        for slow_hz in (8, 12, 15.3):
+            with self.subTest(slow_hz=slow_hz):
+                net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+                j, _ = self._settling(net, 1500, 0, slow_hz, 26, seconds=600, dips=((60, 10000),))
+                self.assertEqual((j.state, j.decision), ('handover', 'not_gaining'), (j.failure, net.notices[-3:]))
+                self.assertLess(net.now-j.catchup_started, 60+45.0)
+
+    def test_a_joiner_inside_a_long_step_is_not_looked_at(self):
+        # 28 Dec: a single first step took up to 40 s. Its X4 says busy, no report comes: no look calls it slow meanwhile.
+        net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+        j = self._loaded_late(net, 900)
+        while j.pace is None:
+            net.round(joiner_steps=1 if len(net.notices) % 2 else 0)
+        joiner, net.joiner = net.joiner, None
+        for _ in range(38*HZ):
+            net.round()
+            j.busy_seen = net.now
+        self.assertEqual((j.state, j.missed), ('catching_up', 0), net.notices[-3:])
+        net.joiner = joiner
+        while j.state == 'catching_up' and net.now-j.catchup_started < 400:
+            net.round(joiner_steps=1)
+        self.assertEqual((j.state, j.decision), ('handover', 'gap'), (j.failure, net.notices[-3:]))
+
+    def test_all_slowing_of_a_join_ends_at_the_limit(self):
+        # Expected in time at every look until its last 20 s: the halt then comes at the limit, short, for most of the gap is gone.
+        net = Network(ticks=20000, catchup_limit=20.0, max_pause=180.0, handover_gap=60)
+        j, _ = self._settling(net, 1500, 0, 15, 22.5, seconds=600, dips=((200, 10000),))
+        self.assertEqual((j.state, j.decision), ('handover', 'limit'), (j.failure, net.notices[-3:]))
+        self.assertAlmostEqual(j.slowed_s, join.SLOWED_LIMIT_S, delta=0.2)
+        self.assertLess(float(re.search(r'expected_pause_s=([\d.]+)', net.notices[-1])[1]), 15)
+
     def _slow_session(self, joiner_hz, live_hz, gap=300, **options):
         """A session of tick rate HZ whose PCs make live_hz steps a second, the joiner joiner_hz. Played until the catch-up
         ends or 20,000 rounds."""
@@ -1994,7 +2115,8 @@ class Relay(unittest.TestCase):
         first = net.request(slot=3, nonce='00000000000000aa')
         self.assertEqual(first[5], 'queued')
         self.assertEqual(net.request(slot=3, nonce='00000000000000aa'), first)  # a poll repeats the state
-        self.assertEqual(net.request(slot=3, nonce='00000000000000bb')[-1], 'busy')
+        another = f'NGJOIN|1|{TOKEN}|3|00000000000000bb'.encode()                # not now: no word, the launcher asks again
+        self.assertEqual(net.relay.receive(another, net.launcher, net.now), [])
         self.assertEqual(net.relay.receive(f'NGJOIN|1|{"cd"*16}|3|00000000000000aa'.encode(), net.launcher, 0), [])
 
     def test_saver_disagreement_refuses_the_join(self):
@@ -2199,7 +2321,7 @@ class Relay(unittest.TestCase):
         savers = (net.live[1], net.live[2])
         for saver in savers:
             saver.fail_save = join.REASON_CODES['busy']
-        with mock.patch.object(join, 'BUSY_RETRIES', 2):
+        with mock.patch.object(join, 'BUSY_RETRIES', 2), mock.patch.object(join, 'TALK_WAIT_S', 0):
             while net.relay.join.state == 'queued' and net.relay.released < 2000:
                 for saver in savers:
                     if saver.failed and saver.failed.get('announced'):
@@ -2208,6 +2330,30 @@ class Relay(unittest.TestCase):
         j = net.relay.join
         self.assertEqual((j.state, j.busy_retries), ('failed', 2))
         self.assertRegex(j.failure, r'^busy:slot_[12]$')
+
+    def test_savers_who_stay_busy_are_asked_slower_until_the_time_is_over(self):
+        # A player is dead or on foot: longer than the quick questions, and no friend loads a world he must refuse
+        net = Network(ticks=3000)
+        for _ in range(40):
+            net.round()
+        first = int(net.request()[6])
+        savers, asked = (net.live[1], net.live[2]), []
+        for saver in savers:
+            saver.fail_save = join.REASON_CODES['busy']
+        with mock.patch.object(join, 'BUSY_RETRIES', 2), mock.patch.object(join, 'TALK_WAIT_S', 20):
+            while net.relay.join.state == 'queued' and net.relay.released < first+60*HZ:
+                for saver in savers:
+                    if saver.failed and saver.failed.get('announced'):
+                        saver.failed = None                   # still on foot at the next save tick
+                if net.relay.join.save_tick not in asked:
+                    asked.append(net.relay.join.save_tick)
+                net.round()
+        j = net.relay.join
+        self.assertEqual(j.state, 'failed')
+        self.assertRegex(j.failure, r'^busy:slot_[12]$')
+        self.assertTrue(all(b-a >= join.TALK_EVERY_S*HZ for a, b in zip(asked[2:], asked[3:])), asked)
+        self.assertGreaterEqual(asked[-1], first+20*HZ)
+        self.assertGreater(len(asked), 5)
 
     def test_relay_cli_options(self):
         relay = (ROOT/'tools/dev/native_gate_relay.py').read_text(encoding='utf-8')
@@ -2393,6 +2539,36 @@ class Rejoin(unittest.TestCase):
         self.assertEqual(sorted(net.relay.absent), [2, 3])
         self.assertIsNone(net.relay.failed)
         self.assertGreater(net.relay.released, first+40)
+
+    def test_a_player_dropped_whose_file_nobody_loads_does_not_end_the_join(self):
+        net = Network(absent=(), k=1, ticks=900, barrier={'rejoin': (2, 3), 'stall_report_ms': 500, 'stall_drop_ms': 1000}, savers=[1])
+        self.stall(net, slot=3)
+        net.request(slot=3)
+        net.live.pop(2)                                     # slot 2 stalls before its save tick
+        for _ in range(300):
+            net.round()
+            if net.relay.join.state != 'queued':
+                break
+        self.assertEqual(sorted(net.relay.absent), [2, 3])
+        self.assertEqual((net.relay.join.state, net.relay.join.failure), ('saved', None))
+        net.boot_joiner(slot=3)
+        for _ in range(400):
+            net.round(joiner_steps=3)
+            if net.relay.join.state == 'joined':
+                break
+        self.assertEqual((net.relay.join.state, sorted(net.relay.absent)), ('joined', [2]))
+
+    def test_an_x4_that_reports_in_an_ended_join_is_told(self):
+        net = Network(absent=(3,), k=1, ticks=600)
+        net.request(slot=3)
+        while net.relay.join.state == 'queued':
+            net.round()
+        net.boot_joiner(slot=3)
+        net.relay.join.fail('joiner_lost:never_reported', net.now)
+        net.joiner.report()
+        first = net.joiner.reports[net.joiner.tick]
+        self.assertEqual(net.relay.receive(first, net.joiner.address, net.now),
+                         [(net.joiner.address, f'NGDROP|4|{TOKEN}|3|{net.joiner.tick}'.encode('ascii'))])
 
     def join_into(self, net, slot):
         r = net.relay

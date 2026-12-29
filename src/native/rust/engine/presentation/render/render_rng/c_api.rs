@@ -4,12 +4,13 @@
 //! frame, render_frames' slot time.
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{camera, game_client, game_render, universe_id};
 use x4::hook::Code;
 use x4::{Address, CText};
 
+use crate::perf::particles_beside;
 use crate::perf::pipe_line::line;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
@@ -27,11 +28,17 @@ pub fn move_wrapped_code() -> Address {
     Code::of::<MoveFn>(c_functions::render_rng_move).address()
 }
 
+/// X4's slot 10 begins with `picture`, so whatever a picture must find done can be waited for there.
+pub(crate) fn picture_is_ours() -> bool {
+    STATE.active.load(x4::Ordering::Acquire) != 0 && STATE.installed.get() != 0
+}
+
 /// The ordinary slot is the last possible rendezvous for this step's UI helper.
 fn picture(object: Opaque) {
     line::before_picture();
+    particles_beside::before_picture();
     if ui_thread::enabled() {
-        let ready = STATE.active.load(x4::Ordering::Acquire) != 0 && STATE.installed.get() != 0;
+        let ready = picture_is_ours();
         ui_thread::picture(object.value(), move_wrapped_code(), ready, || renders_set::move_wrapped(object));
     } else {
         renders_set::move_wrapped(object);

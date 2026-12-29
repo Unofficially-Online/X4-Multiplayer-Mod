@@ -13,8 +13,7 @@ const CUE_PLACE_SHIFT: u32 = 40;
 /// A caller's key (C's rid_caller_hash); `cue` is the name's bytes before its NUL, at most CUE.
 #[inline]
 pub fn caller_hash(frames: &[u32; FRAMES], phase: u32, thread: u32, route: u32, cue: Option<&[u8]>) -> u64 {
-    let mut hash =
-        lockstep::mix((u64::from(phase) << 16) | (u64::from(route) << 8) | u64::from(thread));
+    let mut hash = lockstep::mix((u64::from(phase) << 16) | (u64::from(route) << 8) | u64::from(thread));
     for &frame in frames {
         hash = lockstep::mix(hash ^ u64::from(frame));
     }
@@ -166,8 +165,18 @@ mod tests {
         use super::super::routes_resolve;
 
         let frames: [u32; 12] = [
-            0x0041_2340, 0x0052_8810, 0x0063_1004, 0x0074_0220, 0x0085_4410, 0x0096_7720,
-            0x00a1_1100, 0x00b2_2200, 0x00c3_3300, 0x00d4_4400, 0x00e5_5500, 0x00f6_6600,
+            0x0041_2340,
+            0x0052_8810,
+            0x0063_1004,
+            0x0074_0220,
+            0x0085_4410,
+            0x0096_7720,
+            0x00a1_1100,
+            0x00b2_2200,
+            0x00c3_3300,
+            0x00d4_4400,
+            0x00e5_5500,
+            0x00f6_6600,
         ];
         let freq = os::performance_frequency() as f64;
         let n = 10_000usize;

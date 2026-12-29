@@ -35,15 +35,22 @@ fn apply(native: Option<Deliver>, entry: Entry) {
     let source = Opaque::of_value(entry.source);
     let event = Opaque::of_value(entry.event);
     let due = f64::from_bits(entry.time);
-    if let Some(catch_up) = state::catch_up().as_c_fn::<extern "C" fn(Opaque)>() {
-        catch_up(source);
+    if let Some(catch_up) = state::catch_up().as_c_fn::<extern "C" fn(Opaque, Opaque)>() {
+        catch_up(source, event);
     }
     let scope =
         state::scope_enter().as_c_fn::<extern "C" fn(Opaque) -> i32>().map_or(0, |enter| enter(source));
     let outer = (state::now_source.get(), state::now_event.get());
     state::now_source.set(Address::new(entry.source));
     state::now_event.set(Address::new(entry.event));
+    // Player 1's own word to a mod's scripts: said so around X4's delivery of it alone.
+    let word = state::word_begin()
+        .as_c_fn::<extern "C" fn(Opaque, Opaque) -> i32>()
+        .is_some_and(|begin| begin(source, event) != 0);
     state::rng_deliver(native, source, event, due);
+    if word && let Some(end) = state::word_end().as_c_fn::<extern "C" fn()>() {
+        end();
+    }
     if scope != 0
         && let Some(forward) = state::scope_forward().as_c_fn::<extern "C" fn(i32, Opaque, f64)>()
     {

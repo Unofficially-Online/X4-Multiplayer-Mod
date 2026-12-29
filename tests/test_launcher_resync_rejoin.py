@@ -9,6 +9,7 @@ nothing of them in its new game, started alone after rejoin.START_AFTER_S.
 Real sockets on this PC (the host's lobbies on loopback), fakes of the master (tests/netplay_fakes.py); no X4 runs."""
 import hashlib
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -185,6 +186,35 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
         knocked = self.inbox.knocked({rejoin.slot_key(2), savedgames.name_key('Cy')}, rejoin.START_HOLD_MAX_S)
         self.assertEqual(knocked, {rejoin.slot_key(2), savedgames.name_key('Cy')})   # both on their way back
 
+    def test_a_join_that_failed_and_came_in_again_speaks_with_its_new_ticket_only(self):
+        """27 Dec, a real game: the friend's line was gone for 30 s in his download behind the Resync. He came in by himself,
+        and the join before went on beating and telling its steps with its old ticket, refused every 2 s all game long."""
+        master = fakes.FakeMaster()
+        host = self.flow('host', fakes.network(master, fakes.FakeNat(reachable=True)), host_files=self.session_files(2))
+        host.request('HOST|0|2|')
+        self.wait_phase(host, 'hosting')
+        joiner = self.flow('b', fakes.network(master))
+        joiner.config.rejoin = {'role': 'join', 'mode': 'direct', 'slot': 2, 'code': OLD_CODE, 'game_id': OLD_ID,
+                                'address': '127.0.0.1', 'tcp_port': self.port}
+        real, failed = netjoin.JoinJob.master_session, []
+
+        def session(job, *args):
+            if not failed:
+                failed.append(1)
+                raise netplay.JobFailed('The download of session-save.xml.gz from the master server failed: timed out')
+            return real(job, *args)
+        with mock.patch.object(netjoin.JoinJob, 'master_session', session), mock.patch.object(netjoin, 'JOIN_BEAT_S', 0.05):
+            joiner.request(rejoin.join_text(joiner.config.rejoin, {}))
+            start = joiner.take_start(timeout=20)
+        self.assertIsNotNone(start, (joiner.state.lines, joiner.logs[-6:]))
+        self.assertEqual(len(master.called('join')), 2, joiner.logs)
+        game = next(iter(master.games.values()))
+        said = len(master.calls)
+        time.sleep(1)
+        with master.lock:
+            later = [(name, args[1]) for name, args, _ in master.calls[said:] if name in ('heartbeat', 'step')]
+        self.assertEqual([name for name, ticket in later if ticket not in (*game['tickets'], game['secret'])], [])
+
     def test_the_rejoin_asks_the_ended_lobby_every_second(self):
         """resync-time-2 (17 Dec): the joiner of a resync in place asks for the continued game every RESYNC_EVERY_S (1 s)
         in the first RESYNC_FAST_S, as the master's look_up does, not every HOST_OPEN_EVERY_S (5 s): at 5 s it sat up to
@@ -320,6 +350,102 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
         self.assertEqual(job.codes, [])
 
 
+class TheServerIsGoneBehindAResync(flows.FlowCase):
+    """A private server game whose relay is the host's PC; at the Resync the lobby server does not answer any more. The
+    host's next round opens on the LAN, the friend comes by the host's address: they play on together."""
+
+    def setUp(self):
+        super().setUp()
+        self.gone = fakes.FakeMaster(reachable=False)
+        self.host = self.flow('host', fakes.network(self.gone), host_files=self.session_files(2))
+        self.host.config.rejoin = {'role': 'host', 'mode': 'direct', 'slot': 1, 'code': OLD_CODE, 'game_id': OLD_ID,
+                                   'secret': 'ab' * 16, 'players': 2, 'token': 'cd' * 16}
+
+    def friend(self, **changed):
+        flow = self.flow('friend', fakes.network(self.gone))
+        flow.config.rejoin = {'role': 'join', 'mode': 'direct', 'slot': 2, 'code': OLD_CODE, 'game_id': OLD_ID,
+                              'address': '127.0.0.1', 'tcp_port': self.port, 'token': 'cd' * 16, **changed}
+        flow.request(rejoin.join_text(flow.config.rejoin, {}))
+        return flow
+
+    def test_the_players_of_the_ended_round_come_in_and_play_on(self):
+        self.host.request('HOST|0|2|')
+        self.wait_phase(self.host, 'hosting')
+        friend = self.friend()
+        starts = [flow.take_start(timeout=20) for flow in (friend, self.host)]
+        self.assertTrue(all(starts), (friend.logs[-4:], self.host.logs[-4:]))
+        self.assertEqual([(s.slot, s.mode, s.token) for s in starts], [(2, 'lan', 'cd' * 16), (1, 'lan', 'cd' * 16)])
+
+    def test_a_friend_who_came_while_the_host_still_asked_for_the_server_gets_in(self):
+        """27 Dec, a real game: his unanswered tries stayed open, the first of them took his place when the host opened, and he
+        was refused: 'the game is full'."""
+        for what in (mock.patch.dict(os.environ, {'X4MP_LOBBY_FIRST': '0'}), mock.patch.object(netjoin, 'ANSWER_WAIT_S', 0.5),
+                     mock.patch.object(nethost, 'SERVER_SILENT_S', 0), mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 2)):
+            what.start()
+            self.addCleanup(what.stop)
+        self.host.request('HOST|0|2|')
+        self.assertTrue(fakes.wait_for(lambda: any('asking again (2 of 3)' in line for line in self.host.logs)), self.host.logs)
+        friend = self.friend()
+        starts = [flow.take_start(timeout=20) for flow in (friend, self.host)]
+        self.assertTrue(any('The host did not answer' in line for line in friend.logs), friend.logs)
+        self.assertTrue(all(starts), (friend.logs[-4:], self.host.logs[-6:]))
+        self.assertFalse([line for line in self.host.logs if 'the game is full' in line])
+        self.assertEqual(sum('joined from' in line for line in self.host.logs), 1, self.host.logs)
+
+    def test_both_keep_the_token_of_a_game_on_the_hosts_own_relay(self):
+        kept = []
+        for mode in ('direct', 'relay'):
+            start = types.SimpleNamespace(mode=mode, slot=2, clients=2, token='cd' * 16, port=47000, relay_host='10.0.0.1', relay=None)
+            for job in (nethost.HostJob(self.host, None), netjoin.JoinJob(self.host, None)):
+                kept.append(job.rejoin_info(start, {'game_id': OLD_ID})['token'])
+        self.assertEqual(kept, ['cd' * 16] * 2 + [''] * 2)
+
+    def test_the_game_made_ahead_came_to_nothing_and_the_server_is_gone(self):
+        """It was not asked while that game was on its way; the round ended with an error then."""
+        self.gone.reachable = True
+        ahead = mock.Mock(game={}, cancelled=threading.Event(), done=threading.Event(), ok=False, snapshot_key='another')
+
+        def take(*_a, **_k):
+            nethost._PRE_UPLOAD[0], self.gone.reachable = None, False
+        for what in (mock.patch.dict(os.environ, {'X4MP_LOBBY_FIRST': '0'}), mock.patch.object(nethost, '_PRE_UPLOAD', [ahead]),
+                     mock.patch.object(nethost, 'take_pre_upload', take), mock.patch.object(nethost, 'SERVER_SILENT_S', 0),
+                     mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 0)):
+            what.start()
+            self.addCleanup(what.stop)
+        self.host.request('HOST|0|2|')
+        self.wait_phase(self.host, 'hosting', 20)
+        self.assertEqual(self.fields(self.host)['network']['mode'], 'lan')
+        self.assertIsNotNone(self.friend().take_start(timeout=20), self.host.logs[-4:])
+
+    def test_nobody_else_comes_in(self):
+        self.host.request('HOST|0|2|')
+        self.wait_phase(self.host, 'hosting')
+        friend = self.friend(token='ef' * 16)
+        self.assertTrue(fakes.wait_for(lambda: any('the invite code is not this game' in line for line in self.host.logs)), self.host.logs)
+        self.assertIsNone(friend.take_start(timeout=1))
+
+    def test_a_refusal_that_stays_ends_the_join_with_its_reason(self):
+        """26 Dec: refused 80 times, once a second, and the page said nothing but 'waiting for the host'."""
+        self.host.request('HOST|0|2|')
+        self.wait_phase(self.host, 'hosting')
+        with mock.patch.object(netjoin, 'REFUSED_S', 3):
+            friend = self.friend(token='ef' * 16)
+            self.wait_phase(friend, 'error', 20)
+        self.assertEqual(friend.state.lines[:2], ('The host\'s game does not let this PC back in:', 'the invite code is not this game\'s'))
+        self.assertEqual(sum('not open yet' in line for line in friend.logs), 1, friend.logs)
+
+    def test_a_player_who_knows_only_the_code_waits_for_the_server_too(self):
+        """The server's relay: his join ended with an error while the host was still asking for the server."""
+        friend = self.flow('friend', fakes.network(self.gone))
+        friend.config.rejoin = {'role': 'join', 'mode': 'relay', 'slot': 2, 'code': OLD_CODE, 'game_id': OLD_ID}
+        with mock.patch.object(netjoin, 'HOST_OPEN_EVERY_S', 0.1), mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 0.1):
+            friend.request(rejoin.join_text(friend.config.rejoin, {}))
+            self.assertTrue(fakes.wait_for(lambda: len(self.gone.called('health')) >= 7 or friend.state.phase == 'error'), friend.logs)
+            self.assertEqual(friend.state.phase, 'joining', friend.state.lines)
+            self.gone.reachable = True
+            self.assertTrue(fakes.wait_for(lambda: self.gone.called('code')), friend.logs)
+
+
 class HostWaitsForPlayersOnTheirWay(unittest.TestCase):
     """The continued game's host (x4ls host --start-after rejoin.START_AFTER_S) waits for a player that knocked at the
     ended game's lobby (on its way back) at most rejoin.START_HOLD_MAX_S and names it; a player nobody heard from is
@@ -340,9 +466,35 @@ class HostWaitsForPlayersOnTheirWay(unittest.TestCase):
                                     slot_keys=lambda: keys)
         return job, logs
 
-    def due(self, job, game, at, present=(1,), away=()):
+    def due(self, job, game, at, present=(1,), away=(), **more):
         with mock.patch('time.time', return_value=1000.0 + at):
-            return nethost.HostJob.start_after_due(job, game, away, present)
+            return nethost.HostJob.start_after_due(job, game, away, present, **more)
+
+    def test_the_host_never_begins_alone_while_a_player_is_refused(self):
+        """A friend was refused 80 times in 90 s, then the host began without them."""
+        with tempfile.TemporaryDirectory() as folder:
+            lobby_ = Lobby(0, 'r', 'k' * 12, folder, None, '', lambda _line: None)
+            try:
+                lobby_.host.slot_keys = {2: 'theirs', 3: 'another'}
+                port = lobby_.host.server.getsockname()[1]
+                with socket.create_connection(('127.0.0.1', port), timeout=5) as sock:
+                    _lines, answer = netlan.ask(sock, {'join': 1, 'release': 'r', 'kit': 'k' * 12, 'token': None, 'name_key': 'theirs'}, 5)
+                knocking = lobby_.host.knocking()
+                self.assertEqual((answer['ok'], knocking), (False, {2: 'the invite code is not this game\'s'}))
+                with mock.patch.object(netlan, 'KNOCK_S', 0):
+                    self.assertEqual(lobby_.host.knocking(), {})
+            finally:
+                lobby_.close()
+        job, _logs = self.job([])
+        game = {'hosting_since': 1000.0}
+        self.assertFalse(self.due(job, game, 91, knocking=knocking))
+        self.assertFalse(self.due(job, game, rejoin.START_HOLD_MAX_S + 60, knocking=knocking))   # as long as they ask
+        self.assertTrue(self.due(job, game, rejoin.START_HOLD_MAX_S + 60))
+        shown = []
+        page = types.SimpleNamespace(config=job.config, saved=job.saved, own_slot=lambda: 1, parked_before=frozenset,
+                                     flow=types.SimpleNamespace(state=types.SimpleNamespace(stick=lambda **k: shown.append(k['resync']['text']))))
+        nethost.HostJob.rejoin_waiting(page, {1}, 3, {3: 'the game is full'})
+        self.assertIn('Cy asks to come in and is refused: the game is full.', shown[0])
 
     def test_both_knocked_are_waited_for_and_named(self):
         job, logs = self.job([rejoin.slot_key(2), savedgames.name_key('Cy')])
@@ -457,7 +609,8 @@ class RelayPathJoinerFindsTheContinuedGame(unittest.TestCase):
     def test_by_code_through_the_wait(self):
         info = {'role': 'join', 'mode': 'relay', 'slot': 2, 'code': OLD_CODE, 'game_id': OLD_ID}
         self.assertEqual(rejoin.join_text(info, {}), f'JOINCODE|{OLD_CODE}')
-        answers = [fakes.MasterError('not_found', 'no game has this code'), {'game_id': OLD_ID}, {'game_id': NEW_ID}]
+        answers = [fakes.MasterError('not_found', 'no game has this code'), {'game_id': OLD_ID},
+                   fakes.MasterError('not_found', 'no game has this code'), {'game_id': OLD_ID}, {'game_id': NEW_ID}]
 
         class Master:
             def code(self, code):
@@ -474,7 +627,7 @@ class RelayPathJoinerFindsTheContinuedGame(unittest.TestCase):
         with mock.patch.object(netplay, 'master_error_types', lambda net: (fakes.MasterError,)):
             found = job.look_up(Master(), OLD_CODE, None, None)
         self.assertEqual(found['game_id'], NEW_ID)
-        self.assertEqual(len(slept), 2)                     # not found, then the old game: asked again twice
+        self.assertEqual(len(slept), 4)                     # not found, then the old game, twice: asked again each time
         self.assertEqual([line.split('(')[1] for line in logs],   # each answer once in the log
                          ['no game has this code): asking again', 'the code still names the game before the resync): asking again'])
 

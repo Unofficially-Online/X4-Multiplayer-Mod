@@ -73,7 +73,7 @@ class SnapshotSlot:
                 raise ValueError('snapshot archive failed verification')
             self.archived[source] = sha
             files.append({'file': name, 'sha256': sha, 'bytes': source.stat().st_size})
-        (outdir/'manifest.json').write_text(json.dumps(files, indent=2)+'\n')
+        (outdir/'manifest.json').write_text(json.dumps(files, indent=2)+'\n', encoding='utf-8')
         return files
 
     def restore(self):

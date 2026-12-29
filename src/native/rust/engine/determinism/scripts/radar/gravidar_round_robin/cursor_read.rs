@@ -18,6 +18,11 @@ pub fn list(worker: Address, limit: usize) -> Option<([usize; 2], usize)> {
     Some((bounds, count))
 }
 
+/// The places of the round: a late joiner's list may hold sectors the session's radar does not go round.
+pub fn round(count: usize) -> u64 {
+    count.saturating_sub(c::left.get() as usize) as u64
+}
+
 /// Read the frame, cursor, list and enable word in that order before accepting a cursor.
 fn observe(worker: Address) -> Option<Sample> {
     if !frame_ok() {
@@ -26,7 +31,7 @@ fn observe(worker: Address) -> Option<Sample> {
     let cursor = c::slot().read::<u64>()?;
     let (_, count) = list(worker, ENTRIES)?;
     let enabled = worker.offset(gravidar::ENABLED).read::<u32>()?;
-    (cursor <= ENTRIES as u64).then_some(Sample { cursor, count: count as u64, enabled, prior: 0 })
+    (cursor <= ENTRIES as u64).then_some(Sample { cursor, count: round(count), enabled, prior: 0 })
 }
 
 /// A hold makes a disabled worker busy only after the cursor has been checked and cleared.

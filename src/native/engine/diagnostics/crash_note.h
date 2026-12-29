@@ -95,6 +95,14 @@ static void crash_note_where(uintptr_t at, char *out, size_t capacity) {
     }
     snprintf(out, capacity, "@%llx", (unsigned long long)at);
 }
+/* What Windows says of the page at `at`: memory that was given back is "reserved" or "free". */
+static const char *crash_note_memory(uintptr_t at) {
+    MEMORY_BASIC_INFORMATION page;
+    if (!VirtualQuery((LPCVOID)at, &page, sizeof(page))) {
+        return "none";
+    }
+    return page.State == MEM_COMMIT ? "used" : page.State == MEM_RESERVE ? "reserved" : "free";
+}
 /* The line, without writing it (tests call this directly). */
 static int crash_note_text_as(const char *label, const EXCEPTION_POINTERS *info, char *out, size_t capacity) {
     const EXCEPTION_RECORD *e = info->ExceptionRecord;
@@ -121,6 +129,15 @@ static int crash_note_text_as(const char *label, const EXCEPTION_POINTERS *info,
     status_hex_u64(&row, "r8", c->R8);
     status_hex_u64(&row, "r9", c->R9);
     status_hex_u64(&row, "rsp", c->Rsp);
+    status_hex_u64(&row, "rbp", c->Rbp);
+    status_hex_u64(&row, "r10", c->R10);
+    status_hex_u64(&row, "r11", c->R11);
+    status_hex_u64(&row, "r12", c->R12);
+    status_hex_u64(&row, "r13", c->R13);
+    status_hex_u64(&row, "r14", c->R14);
+    status_hex_u64(&row, "r15", c->R15);
+    status_text(&row, "mem",
+                e->NumberParameters > 1 ? crash_note_memory(e->ExceptionInformation[1]) : "-");
     status_text(&row, "pilot", pilot_stage);
     status_key(&row, "chain");
     CONTEXT walk = *c;

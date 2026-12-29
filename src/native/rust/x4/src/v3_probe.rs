@@ -8,8 +8,15 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 pub const HITS: u32 = 1;
 /// A slot's research and blueprint hash kept while its list holds the same wares (factions/research_owner).
 pub const RESEARCH: u32 = 2;
+/// The probe's looks for the log, every fourth step (Lua: native_gate_probe.lua, `ticklog.v3_rest`).
+pub const LOOKS: u32 = 4;
+/// A docking bay's key and platform read at its first ship (C: x4/diagnostics/motion_spaces.h).
+pub const BAYS: u32 = 8;
+/// The motion digest's spaces walked by two lanes and the frame thread at once (C: diagnostics/lua/motion_beside.h).
+/// It runs the new way alone: a client with it beside one without is what compares the two.
+pub const PIECES: u32 = 16;
 /// The parts there are.
-pub const PARTS: usize = 2;
+pub const PARTS: usize = 5;
 
 /// What is counted of a part.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

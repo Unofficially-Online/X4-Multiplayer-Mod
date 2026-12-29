@@ -9,6 +9,7 @@
  *   lua_md_presentation_help(on)    right after the arm: the help of a frame nobody owns; 1 set
  *   lua_md_presentation_status()    the probe and tools/dev/native_gate_ui_replay_core.lua: the
  *                                   OWNER_PRESENTATION row
+ *   lua_md_raise_marks(on)          with mods that have Lua: our marks around a script's Lua event; 1 set
  *   lua_md_menu_state(1)            every session: MD's player.isinfullscreenmenu answers false everywhere
  *   lua_md_menu_state_status()      the MD_MENU_STATE_ARMED row */
 
@@ -26,6 +27,12 @@ static int lua_md_presentation_status(lua_State *L) {
     char out[512];
     int n = mdp_status(out, sizeof(out));
     p_lua_pushlstring(L, out, (size_t)(n > 0 ? n : 0));
+    return 1;
+}
+
+/* X4's queue gets the marks from the Rust module alone: off here, and the Lua side is told so. */
+static int lua_md_raise_marks(lua_State *L) {
+    p_lua_pushnumber(L, mdp_marks(0));
     return 1;
 }
 

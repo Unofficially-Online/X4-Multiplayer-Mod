@@ -5,7 +5,8 @@ use x4::{AtomicU32, Cell, Ordering, net, os, thread};
 use super::types::{Context, DEADLINE, NOOP, REQUESTED, SHOWN_ROWS, SYNC, Shown};
 use super::{apart_track, c_api as c, records_apply, requests_read};
 
-/// The requested key the builder thread is building, zero once its object is invalidated (under the octree lock).
+/// The requested key the builder thread is building, or holds after X4 refused the build. Zero once its object is
+/// invalidated (under the octree lock).
 static BUILDING: Cell<u64> = Cell::new(0);
 
 /// Tests: how many milliseconds the builder thread sleeps before each request it takes, so that it takes them in another
@@ -53,7 +54,7 @@ pub fn old_way() -> bool {
     test_number(TEST_OLD, &OLD) != 0
 }
 
-/// The key of the build in progress whose result its record will take.
+/// The key of the build in progress, or refused and tried again, whose result its record will take.
 pub fn building() -> u64 {
     BUILDING.get()
 }
@@ -65,7 +66,7 @@ pub fn invalidate(id: u64) {
     }
 }
 
-/// No build is in progress (arming, or the end of a build).
+/// No build is in progress or held (arming, the end of a build, or the next request taken).
 pub fn building_clear() {
     BUILDING.set(0);
 }
@@ -78,6 +79,7 @@ pub fn pop(original: impl FnOnce() -> u64, popped_flag: impl FnOnce() -> u8) -> 
     test_delay();
     c::locked(|| {
         let id = original();
+        building_clear();
         if id == 0 {
             c::set_held(0);
         } else {
@@ -179,7 +181,8 @@ fn complete(key: u64, id: u64, flag: u32, joined: i32, micros: u64) {
     }
 }
 
-/// Time only the native build. A deferral keeps the popped request for the next attempt.
+/// Time only the native build. A deferral keeps the popped request for the next attempt, and its mark: X4 is not asked
+/// for that octree a second time meanwhile.
 pub fn build(id: u64, flag: u32, original: impl FnOnce() -> u8) -> u8 {
     if c::lock_ready() == 0 {
         return original();
@@ -192,8 +195,8 @@ pub fn build(id: u64, flag: u32, original: impl FnOnce() -> u8) -> u8 {
     let micros = requests_read::micros(from, to, os::performance_frequency());
     c::locked(|| {
         c::set_busy(0);
-        building_clear();
         if result != 0 {
+            building_clear();
             complete(key, id, flag, joined, micros);
         } else {
             c::set_deferred(1);

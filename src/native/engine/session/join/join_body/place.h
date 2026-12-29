@@ -10,7 +10,10 @@
  * gate's own (0x64fd10) and never moves it, so it goes with the gate: a disc that stood exactly where the gate stood stands
  * there afterwards. Any other body beside them stays.
  * Crash note JOIN_BODY_PLACE: by record number (0, 1, 2) the bodies found, those that stood elsewhere, and the farthest
- * in metres; discs: the triggers that went with their gates. */
+ * in metres; discs: the triggers that went with their gates.
+ * JOIN_BODY_FAR, up to JOIN_BODY_FAR_ROWS: who was a metre or more off, where it stood and where it was put,
+ * what it is in here (its parent, a ship's zone) and its attention here. */
+#define JOIN_BODY_FAR_ROWS 8u
 #define JOIN_BODY_TRIGGER 0x410u /* U::TriggerObject: its trigger's record */
 static unsigned join_body_discs; /* the last call's */
 /* The body of an object's trigger, in the scene of the record given; NULL when there is none. join_body_locate's checks. */
@@ -48,16 +51,51 @@ static float join_body_place_one(unsigned char *object, const join_body_rec *r) 
     const float x = to[0] - was[0], y = to[1] - was[1], z = to[2] - was[2];
     return sqrtf(x * x + y * y + z * z);
 }
+/* Where a body stands now; 0: it has none. */
+static int join_body_stands(unsigned char *object, uint32_t which, float *at) {
+    unsigned char *record, *body, *motion;
+    return object && join_body_locate(object, which, &record, &body, &motion) && join_read(body, at, 12);
+}
+static void join_body_far(uint64_t tick, const join_body_rec *r, unsigned char *object, const float *was,
+                          float d) {
+    unsigned char *parent = NULL;
+    uint64_t runtime = 0;
+    unsigned klass = 0;
+    uint32_t level = 0;
+    float to[3];
+    char row[260];
+    memcpy(to, r->pose, sizeof(to));
+    if (join_read(object + JOIN_PARENT, &parent, 8) && parent) {
+        (void)join_read(parent + 8, &runtime, 8);
+    }
+    (void)join_read(object + JOIN_ATTENTION, &level, 4);
+    const int n = snprintf(row, sizeof(row),
+                           "[X4LAN] NATIVE_GATE JOIN_BODY_FAR tick=%llu body=%llx.%u metres=%.3f "
+                           "was=%.3f,%.3f,%.3f put=%.3f,%.3f,%.3f in=%llx level=%u\r\n",
+                           (unsigned long long)tick, (unsigned long long)r->portable, r->which, (double)d,
+                           (double)was[0], (double)was[1], (double)was[2], (double)to[0], (double)to[1],
+                           (double)to[2], (unsigned long long)(runtime ? join_key(runtime, &klass) : 0),
+                           level);
+    if (n > 0) {
+        crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
+    }
+}
 static void join_body_place(const join_tables *s, const join_tables *mine) {
     unsigned found[JOIN_BODY_RECORDS] = {0}, moved[JOIN_BODY_RECORDS] = {0};
     float most[JOIN_BODY_RECORDS] = {0};
     char row[260];
+    unsigned told = 0;
     join_body_discs = 0;
     for (uint32_t i = 0; i < s->nbody; i++) {
         const join_body_rec *r = &s->body[i];
-        const float d = r->which < JOIN_BODY_RECORDS
-                                ? join_body_place_one(join_object(join_runtime_of(mine, r->portable)), r)
-                                : -1.0f;
+        unsigned char *object = join_object(join_runtime_of(mine, r->portable));
+        float was[3] = {0};
+        const int stood = r->which < JOIN_BODY_RECORDS && join_body_stands(object, r->which, was);
+        const float d = r->which < JOIN_BODY_RECORDS ? join_body_place_one(object, r) : -1.0f;
+        if (stood && d >= 1.0f && told < JOIN_BODY_FAR_ROWS) {
+            ++told;
+            join_body_far(s->gate.tick, r, object, was, d);
+        }
         if (d >= 0.0f) {
             ++found[r->which];
             moved[r->which] += d > 0.0f;

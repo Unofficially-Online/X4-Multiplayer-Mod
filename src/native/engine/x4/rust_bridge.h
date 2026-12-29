@@ -72,6 +72,11 @@ X4_API void x4c_cprot_enter(void);
 X4_API void x4c_cprot_enter(void) {
     cprot_enter();
 }
+/* The lock for a look at one thread, if it is free now (x4::thread::HaltLock). */
+X4_API int x4c_cprot_try_enter(void);
+X4_API int x4c_cprot_try_enter(void) {
+    return cprot_try_enter();
+}
 X4_API void x4c_cprot_leave(void);
 X4_API void x4c_cprot_leave(void) {
     cprot_leave();

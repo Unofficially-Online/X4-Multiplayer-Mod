@@ -75,7 +75,9 @@ pub fn name(id: u64) -> Option<Name> {
                 name_of(list, entries, entries.iter().position(|entry| entry.id == id)?)
             })
         })
-        .or_else(|| USED.load().iter().find(|(used, own)| *own == id && kept(*used, id)).map(|(used, _)| *used))
+        .or_else(|| {
+            USED.load().iter().find(|(used, own)| *own == id && kept(*used, id)).map(|(used, _)| *used)
+        })
 }
 
 /// This PC's mission or offer of that name, 0 when it has none. A name found is kept for later.

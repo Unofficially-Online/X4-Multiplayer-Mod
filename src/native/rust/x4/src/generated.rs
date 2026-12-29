@@ -248,6 +248,9 @@ crate::handle!(
     FirstPersonAction
 );
 crate::handle!(
+    BuildTask
+);
+crate::handle!(
     WareTreeNode
 );
 crate::handle!(
@@ -410,6 +413,9 @@ crate::handle!(
     Bullet
 );
 crate::handle!(
+    BoostEnergy
+);
+crate::handle!(
     DockingBay
 );
 crate::handle!(
@@ -435,6 +441,9 @@ crate::handle!(
 );
 crate::handle!(
     ResourceArea
+);
+crate::handle!(
+    Region
 );
 crate::handle!(
     CameraMovementController
@@ -522,9 +531,6 @@ crate::handle!(
     Order
 );
 crate::handle!(
-    BuildTask
-);
-crate::handle!(
     MacroDb
 );
 crate::handle!(
@@ -562,6 +568,9 @@ crate::handle!(
 );
 crate::handle!(
     ComponentChildrenBlock
+);
+crate::handle!(
+    WeaponHeat
 );
 crate::handle!(
     Agent
@@ -709,6 +718,21 @@ crate::handle!(
 );
 crate::handle!(
     UndockBehaviour
+);
+crate::handle!(
+    TrafficGroup
+);
+crate::handle!(
+    TrafficQuota
+);
+crate::handle!(
+    MassTrafficObject
+);
+crate::handle!(
+    ZoneTrafficContainer
+);
+crate::handle!(
+    PointerVector
 );
 crate::handle!(
     MassTrafficLane
@@ -950,6 +974,9 @@ crate::handle!(
     SteeringModel
 );
 crate::handle!(
+    StopAndAlignController
+);
+crate::handle!(
     TargetSpeedController
 );
 crate::handle!(
@@ -1166,6 +1193,9 @@ crate::handle!(
     ThreadState
 );
 crate::handle!(
+    Ticker
+);
+crate::handle!(
     Timer
 );
 crate::handle!(
@@ -1242,6 +1272,9 @@ crate::handle!(
 );
 crate::handle!(
     CrewTransferInfo2
+);
+crate::handle!(
+    LongRangeScanPingEvent
 );
 crate::handle!(
     NpcAnimationState
@@ -2489,6 +2522,9 @@ crate::handle!(
     CollisionFileCacheNode
 );
 crate::handle!(
+    CollisionGroupFilter
+);
+crate::handle!(
     CollisionShape
 );
 crate::handle!(
@@ -2544,9 +2580,6 @@ crate::handle!(
 );
 crate::handle!(
     MassTrafficNetwork
-);
-crate::handle!(
-    MassTrafficObject
 );
 crate::handle!(
     MassTrafficTask
@@ -3134,9 +3167,6 @@ crate::handle!(
     Planet
 );
 crate::handle!(
-    Region
-);
-crate::handle!(
     RegionBoundary
 );
 crate::handle!(
@@ -3204,9 +3234,6 @@ crate::handle!(
 );
 crate::handle!(
     ZoneReservation
-);
-crate::handle!(
-    ZoneTrafficContainer
 );
 
 pub mod cam_cull {
@@ -3402,6 +3429,8 @@ pub mod component {
         pub const COMPUTE_ATTENTION: Slot = Slot(703);
         /// bool (component, level, 0: the simulation's parents / 1: the picture's): whether it is active at that level, worked out from its parents up to the sector
         pub const ACTIVE_AT: Slot = Slot(688);
+        /// void (component, component the camera came into): OnCameraEntered. A zone, asked about itself, asks every zone linked to it for its attention level, then itself (0x83a3d0)
+        pub const CAMERA_ENTERED: Slot = Slot(366);
         /// bool (same arguments): the same question, answered by what the nearest ship or zone above stored when its own level was last set
         pub const STORED_ACTIVE: Slot = Slot(689);
         /// checked: component vtable byte offset 0x11d0 (slot 570): its class id
@@ -3492,6 +3521,12 @@ pub mod component {
         /// audited: X4's walk over a component's published children with accept and descend filters
         pub const COLLECT_DESCENDANTS: Function =
             Function::new(0x85dbe0, 0x0, c"", c"component.collect_descendants");
+    }
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// the first live child of a list: none when the list's count is 0
+        pub const CHILDREN_BEGIN: Function =
+            Function::new(0x314fa0, 0x40, c"8353439b876ae00901c5c5690df5b1e49465e6de05d357b8f5701f0dfa7cf82d", c"component.children_begin");
     }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -4114,6 +4149,9 @@ pub mod positional {
     }
     pub mod pin {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Positional::Move after its first 16 bytes (other modules hook those): what a region's Move begins with
+        pub const MOVE_BODY: Function =
+            Function::new(0x748130, 0x656, c"83a6de5eb8410394d77258c2bef1e14c0aa56e9abf08d75c9b97ab3d3df3feab", c"positional.move_body");
         /// audited: the nav octree invalidate block in Positional slot 586, the destroy step that takes a kill method (callers pass 0x15, 0xd)
         pub const DESTROY_NAV_OCTREE_INVALIDATE_BLOCK_BYTES: Function =
             Function::new(0x7450c3, 0x15, c"319e20feccdc1a56fe75ff1b431e674e595f60f608ba439b391237901515a7de", c"positional.destroy_nav_octree_invalidate_block_bytes");
@@ -5826,6 +5864,8 @@ pub mod script_action {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: vtable of Scripts::RaiseLuaEventAction, slot 3 its Execute (0xc20810); its place in 634655 stands in the table already (checked in both images)
+        pub const RAISE_LUA_EVENT_ACTION_VTABLE: u32 = 0x2c0aef0;
         /// unverified: Execute+0xbd: the sink call of the other three events
         pub const RAISE_LUA_EVENT_ACTION_NUMBER_RETURN: u32 = 0xc208cd;
         /// unverified: Execute+0x14a: the sink call that raises Boundary
@@ -6990,6 +7030,12 @@ pub mod physics_body_record {
     pub const VELOCITIES: usize = 0x40;
     /// audited: name audit (blind wave 1 W1-47): the change of the linear (+0x60) and angular (+0x70) velocity the write-back 0xbfb00 stores (new minus old; one 32-byte read)
     pub const VELOCITY_DELTAS: usize = 0x60;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// (record, time, seconds, all): tells the owner's controller a changed speed, then puts the body where its owner is
+        pub const WRITE_BACK: Function =
+            Function::new(0xbfb00, 0x4c, c"a9dfa4c11e72c282e1f71b53394e6d2b43a7b94dca1b4489419fdc72ed070df3", c"physics_body_record.write_back");
+    }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
@@ -7761,10 +7807,14 @@ pub mod player {
     pub const FLEET_REBUILD_DUE: usize = 0x8a538;
     /// checked: Player +0x8a540: the autopilot failure deadline (double; restored by the save import)
     pub const AUTOPILOT_FAILURE_DUE: usize = 0x8a540;
+    /// audited: what this player's long-range scans found (an object with its own vtable); the map asks it
+    pub const LRS_MEMORY: usize = 0x4d9d0;
     /// checked: player +0x8a550: trigger history bits
     pub const FIRE_HISTORY: usize = 0x8a550;
     /// checked: player +0x8a558: last trigger time (double)
     pub const FIRE_TIME: usize = 0x8a558;
+    /// audited: int32: the charge's sound while it plays, 0 for none
+    pub const LRS_CHARGE_VOICE: usize = 0x8a640;
     /// checked: SCL_RESOURCE: what a charge needs before it starts (non-null)
     pub const LRS_RESOURCE: usize = 0x8a648;
     /// checked: SCL_CHARGING: byte, a charge runs (the indicator draws only then)
@@ -7828,6 +7878,42 @@ pub mod player {
         /// checked: U::Player::UpdateSetaRamp: X4's SETA step
         pub const UPDATE_SETA_RAMP: Function =
             Function::new(0x72dac0, 0x0, c"", c"player.update_seta_ramp");
+        /// audited: a scanner macro's defaults (macro): the charge's sound at +0x140
+        pub const LRS_SCANNER_DEFAULTS: Function =
+            Function::new(0x7ae550, 0xc1, c"1eb9c3ac2e6f7f26d2659309f31b7c600d278876e88e70b51597f08b586e2fd3", c"player.lrs_scanner_defaults");
+        /// audited: starts the charge's sound (player, sound) when none plays, its voice in the player's +0x8a640
+        pub const LRS_CHARGE_SOUND: Function =
+            Function::new(0x731730, 0xa7, c"e75b7ceb9b95e96891344ed57ab49cc6fc33716d2b568673ab481f3f228da82c", c"player.lrs_charge_sound");
+        /// audited: ends that voice (player); the send does it itself
+        pub const LRS_CHARGE_SOUND_STOP: Function =
+            Function::new(0x7317e0, 0x49, c"8577fb8e127caad54613a9a8a773829a91757d9da2ebd2d80c6e6be46809b2e4", c"player.lrs_charge_sound_stop");
+        /// audited: a long-range memory takes an object's ID (memory, ID, seconds it lasts, -1 for good): 1 when it was new
+        pub const LRS_MEMORY_ADD: Function =
+            Function::new(0x727d80, 0x26a, c"611f3b1e98ca8c6a0ecee1795403c2a1ec79ab969d2aea0229120fddb30afd0a", c"player.lrs_memory_add");
+        /// audited: the scan's pings for the objects of one place (player, place, ...)
+        pub const LRS_PING_ZONE: Function =
+            Function::new(0x733a00, 0x6a4, c"4d8d5e36f71bc191ea664f91d3ef2ad778a3aea7943d769ec832852fd504be65", c"player.lrs_ping_zone");
+    }
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: the long-range scanner a ship carries (ship): only reads
+        pub const LRS_SHIP_SCANNER: Function =
+            Function::new(0x354020, 0x84, c"63bdb755bd567846730e89e3a0b5759e2f8d974a1aadec108cafde02517c6ec4", c"player.lrs_ship_scanner");
+        /// audited: an equipment's macro (equipment), looked up once and kept in it
+        pub const LRS_EQUIPMENT_MACRO: Function =
+            Function::new(0x8fa5c0, 0x63, c"953b23d91fc8bfe251a2fd9f4feb5bfcfc6bd6998a3245cfcc31c31d60dd708d", c"player.lrs_equipment_macro");
+        /// audited: what a ping meets (object, object, event's time): an object nobody sees now goes into the memory of X4's player
+        pub const LRS_PING_MET: Function =
+            Function::new(0x6d0f70, 0xa9, c"d3bc3490e8e6b7b248036e54370debb795354cee40bdde64547574ec677727c2", c"player.lrs_ping_met");
+        /// audited: a player remembers an object a ping met (player, object, seconds) and hears of it when it is new
+        pub const LRS_REMEMBER: Function =
+            Function::new(0x728e40, 0xd4, c"63fe5fa72137bdb8def8d4d9412845b1e150ff8fc91df716cdfb80e4a89d6028", c"player.lrs_remember");
+        /// audited: the scan makes a ping and posts it on what it will meet; the event has 0x20 bytes, X4 writes 0x19 of them
+        pub const LRS_PING_POST_1_BLOCK: Function =
+            Function::new(0x732a5f, 0x43, c"622ac314a785f27d288cf403354cbca859fdab91aaca580cb0458328c038ad92", c"player.lrs_ping_post_1_block");
+        /// audited: the same, at another place of the scan
+        pub const LRS_PING_POST_2_BLOCK: Function =
+            Function::new(0x732cbb, 0x42, c"78ea47052a8d0a4a4c69e8f20d72dd14f31d55c8c28fe419fd90f270eb718738", c"player.lrs_ping_post_2_block");
     }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -7921,6 +8007,42 @@ pub mod player {
             SiteKind::Call,
             0x00,
         );
+        /// audited: the ping's object goes into the player's memory (e8 rel32)
+        pub const LRS_PING_MET_CALL: Site = Site::new(
+            0x6d1009,
+            &[],
+            None,
+            0x728e40,
+            SiteKind::Call,
+            0x00,
+        );
+        /// audited: the scan's post of a ping (e8 rel32)
+        pub const LRS_PING_POST_1: Site = Site::new(
+            0x732a9d,
+            &[],
+            None,
+            0x99a3f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// audited: the scan's post of a ping (e8 rel32)
+        pub const LRS_PING_POST_2: Site = Site::new(
+            0x732cf8,
+            &[],
+            None,
+            0x99a3f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// audited: the scan's post of a ping (e8 rel32)
+        pub const LRS_PING_POST_3: Site = Site::new(
+            0x733d7f,
+            &[],
+            Some(&crate::generated::player::function::LRS_PING_ZONE),
+            0x99a3f0,
+            SiteKind::Call,
+            0x00,
+        );
         /// checked: the stock action handler 0xd86c80, STOP (0x7b): call of CancelSeta (reason 9), to our stub
         pub const ACTION_STOP_CANCEL_SETA_SITE: Site = Site::new(
             0xd86fb4,
@@ -7951,6 +8073,8 @@ pub mod player {
         pub const UNDOCK_CONTEXT_REQUESTED: Global = Global { rva: 0x38f0719 };
         /// checked: four trigger bytes (primary 0x38f0728, secondary 0x38f072a)
         pub const TRIGGERS: Global = Global { rva: 0x38f0728 };
+        /// audited: the object whose +0x18f0 is the scanner macro of a ship that carries none
+        pub const LRS_DEFAULTS: Global = Global { rva: 0x6cf17b8 };
         /// checked: SCL_CAN_ARG: the pointer handed to the can test as its second argument
         pub const LRS_CAN_ARGUMENT: Global = Global { rva: 0x38f0870 };
         /// checked: int32: the pilot control position value (runtime)
@@ -8113,6 +8237,8 @@ pub mod player {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: on get up event: slot 537 of U::Player, called only from GetUpEvent::Dispatch; what it does with the event is not read here
             pub const ON_GET_UP_EVENT: Slot = Slot(537);
+            /// unverified: (player, ware, how many, 0): into their inventory
+            pub const GIVE_WARE: Slot = Slot(910);
             /// unverified: U::Player slots 262 and 264 (comment only)
             pub const ON_TRAVEL_MODE_EVENT: Slot = Slot(920576);
             /// unverified: U::Player vtable slot 4 must be EventListener::OnEvent 0x998700
@@ -8342,12 +8468,18 @@ pub mod player {
             /// unverified: a player's scan and unlock progress (player, flag): six immediate posts; pinned 0x70 head, entry hooked
             pub const SCAN_PROGRESS: Function =
                 Function::new(0x71cf10, 0x0, c"", c"player.scan_progress");
-            /// unverified: comment only: adds a blueprint
+            /// unverified: (player, item, known, silent): adds a blueprint; without silent it posts "blueprint added"
             pub const ADD_BLUEPRINT: Function =
-                Function::new(0x720e30, 0x0, c"", c"player.add_blueprint");
-            /// unverified: comment only: research add calls the blueprint add
+                Function::new(0x720e30, 0xa11, c"ffd75c3a87e5c15adf54aab23f7d864e686781ee62fb76c6bdf6d65477ee9ba6", c"player.add_blueprint");
+            /// unverified: (player, item, silent): adds a research and its blueprints; silent goes on to the blueprint add
             pub const ADD_RESEARCH_BLUEPRINTS: Function =
-                Function::new(0x7220f0, 0x0, c"", c"player.add_research_blueprints");
+                Function::new(0x7220f0, 0x3ae, c"8092ecba2a4a4b945cca6300cf5c511e3c4fb5eca5988a915ed41c2d5b31b551", c"player.add_research_blueprints");
+            /// unverified: (player, ware, time x3): what LearnBlueprint calls; never silent
+            pub const LEARN_BLUEPRINT: Function =
+                Function::new(0x1547c0, 0x73, c"c28aa03f07ad4ff63699160d94d247e213bdce25e72016720783c40a3895dffc", c"player.learn_blueprint");
+            /// unverified: (player): 1 when the controllable it stands in is the one it steers
+            pub const PILOTS_ITS_SHIP: Function =
+                Function::new(0x735cf0, 0x0, c"", c"player.pilots_its_ship");
             /// unverified: the hack itself on X4's player (comment only)
             pub const HACK_CONTROL_PANEL: Function =
                 Function::new(0x72a150, 0x0, c"", c"player.hack_control_panel");
@@ -8372,9 +8504,6 @@ pub mod player {
             /// unverified: a docked player's step: for a spacesuit the entry 0x710390 (player); pinned 0x75 head
             pub const DOCK_STEP: Function =
                 Function::new(0x731560, 0x0, c"", c"player.dock_step");
-            /// unverified: the charge's sound, a handle in the player (comment only)
-            pub const LRS_CHARGE_SOUND: Function =
-                Function::new(0x731730, 0x0, c"", c"player.lrs_charge_sound");
             /// unverified: SCL_CAN: X4's can-scan-now test (player, arg); pinned, 0x90 bytes
             pub const CAN_LONG_RANGE_SCAN: Function =
                 Function::new(0x731830, 0x0, c"", c"player.can_long_range_scan");
@@ -8604,6 +8733,24 @@ pub mod player {
                 Some(&crate::generated::player::proposed::function::HANDLE_GET_UP_EVENT),
                 0x0,
                 SiteKind::Other,
+                0x00,
+            );
+            /// unverified: r9b = 0: not silent
+            pub const LEARN_BLUEPRINT_ADD_CALL: Site = Site::new(
+                0x154828,
+                &[],
+                Some(&crate::generated::player::proposed::function::LEARN_BLUEPRINT),
+                0x720e30,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: r8b = 0: not silent
+            pub const ADD_RESEARCH_ADD_CALL: Site = Site::new(
+                0x15489e,
+                &[],
+                Some(&crate::generated::player::proposed::function::ADD_RESEARCH),
+                0x7220f0,
+                SiteKind::Call,
                 0x00,
             );
             /// unverified: the player constructor's write of the level (comment only)
@@ -10424,6 +10571,8 @@ pub mod ship {
         pub const TRADE_VALUES: usize = 0xa10;
         /// unverified: flags a load leaves at defaults
         pub const FLAGS: usize = 0xa78;
+        /// unverified: 1: a ship that wakes is moved to a free place near by (script: set ship safe pos allowed); read by the save and Ship::vfunc701 alone
+        pub const FREE_PLACE_ALLOWED: usize = 0xb58;
         /// unverified: the undock's end 0x5423c0: player's ship test, lea 'playerUndocked' ... call raise (pinned 0x52)
         pub const UNDOCK_END_RAISE_UNDOCKED_CHUNK: u32 = 0x5426a1;
         /// unverified: (comment)
@@ -12059,6 +12208,9 @@ pub mod container {
         pub const STATION_FOR_DISPLAY_UPDATE_CALL: u32 = 0x424424;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (container, cents, faction, kind, other, detail): that much of the faction's account into the container's; transfer_money the other way round
+            pub const TAKE_MONEY: Function =
+                Function::new(0x3f8430, 0x21, c"6b0c31f344d96ab0d724c6fca03f21d7eee979171076629e0d44727204da8ec6", c"container.take_money");
             /// unverified: (container, list of wares with amounts, 1: empty it first): adds what all its holds hold
             pub const CARGO_AMOUNTS: Function =
                 Function::new(0x3fa290, 0x97, c"0a75fa3ccf8bfd1b95e8237c1197b77360f78399d7d9c05bd40eab682789d92e", c"container.cargo_amounts");
@@ -12463,6 +12615,12 @@ pub mod weapon {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: the gun's heat (weapon_heat), NULL for a gun that knows none; a late join carries it
+        pub const HEAT: Field<*mut u8> = Field::at(0x300);
+        /// unverified: the gun fires: set at the first shot of a burst, cleared at its end (0x8132d0, 0x815f50)
+        pub const FIRES: Field<u8> = Field::at(0x30d);
+        /// unverified: a second byte beside fires, cleared with it
+        pub const FIRES_MARK: Field<u8> = Field::at(0x30e);
         /// unverified: class id 7: bomb launcher
         pub const CLASS_BOMB_LAUNCHER: u32 = 0x7;
         /// unverified: next weapon-mode update
@@ -12716,6 +12874,8 @@ pub mod zone {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: byte: X4 makes the zone's groups anew in its next move (0x834950 calls 0x82d680)
+        pub const TRAFFIC_RENEWS: usize = 0x520;
         /// unverified: stub reads [rsp+0x60]: who called the pass (seven pushes and 0x20 above the body's stack pointer at both sites)
         pub const PENDING_PASS_CALLER_SLOT: u32 = 0x60;
         /// unverified: pinned length (105 bytes)
@@ -14316,6 +14476,59 @@ pub mod first_person_action {
         use super::*;
         /// unverified: the action the first-person action wraps (a CommAction in the C's use)
         pub const INNER_ACTION: Field<*mut u8> = Field::at(0x8);
+    }
+}
+
+pub mod build_task {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: the task's ID
+    pub const ID: usize = 0x8;
+    /// audited: its construction sequence, a vector of pointers to entries
+    pub const SEQUENCE: usize = 0x48;
+    /// checked: BuildTask field read for the validity test (uint32) (line 474)
+    pub const VALID_COUNT: usize = 0x10;
+    /// checked: BuildTask field read for the validity test
+    pub const VALID_FIRST: usize = 0x18;
+    /// checked: BuildTask field read for the validity test
+    pub const VALID_SECOND: usize = 0x20;
+    /// checked: BuildTask byte read for the validity test
+    pub const VALID_FLAG: usize = 0x28;
+    pub mod slot {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable slot 0 (deleting destructor) called with 1 when X4 kept no task
+        pub const DELETE: Slot = Slot(0);
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: U::BuildTask vtable
+        pub const VTABLE: Global = Global { rva: 0x2aa88b8 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: whose order it is
+        pub const FACTION: usize = 0x38;
+        /// unverified: the paint that was taken for it (a ware), 0: none
+        pub const PAINT: usize = 0x370;
+        /// unverified: the money given for it (8 bytes), paid back when it is cancelled
+        pub const TRANSFERRED: usize = 0x2d8;
+        /// unverified: 1: a paint was taken from the inventory for it, given back when it is cancelled
+        pub const PAINT_TAKEN: usize = 0x378;
+        /// unverified: the flag X4's construction commit passes to a BuildTask's slot 0 deleter for a task it does not keep: the memory goes too
+        pub const DELETE_FREE: u32 = 1;
+        /// unverified: bytes allocated for a U::BuildTask (UICONS_BUILD_TASK_SIZE)
+        pub const SIZE: u32 = 0x390;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: makes the build task of one ship (add_build_to_construct_ship; atlas unnamed)
+            pub const CONSTRUCT: Function =
+                Function::new(0x3a92c0, 0x0, c"", c"build_task.construct");
+            /// unverified: U::BuildTask's constructor per the source (the atlas names it ConstructionPlan::SetCurrentBookmark) (UICONS_BUILD_TASK); pinned, 0x200 bytes
+            pub const CONSTRUCT_3AA1D0: Function =
+                Function::new(0x3aa1d0, 0x0, c"", c"build_task.construct_3aa1d0");
+        }
     }
 }
 
@@ -16707,8 +16920,23 @@ pub mod physics_scene {
         pub const STEP: Function =
             Function::new(0xba600, 0x0, c"", c"physics_scene.step");
     }
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// the walk behind the physics step: it asks for the list of all bodies (+0x680 count, +0x690 IDs) and writes each back
+        pub const STEP_WRITE_BACK_WALK: Function =
+            Function::new(0xbafa5, 0xa6, c"6f641746971a06aaf0e7811ab7efe140a3496330848a58c15739982f93f297a5", c"physics_scene.step_write_back_walk");
+    }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// the walk's call for the list, in the order of the slots
+        pub const STEP_WRITE_BACK_BODIES_CALL: Site = Site::new(
+            0xbafb0,
+            &[],
+            Some(&crate::generated::physics_scene::function::STEP),
+            0xb4540,
+            SiteKind::Call,
+            0x00,
+        );
         /// checked: Scene::Step's e8 call of PhysicsSystem::Update; its rel32 is retargeted to our stub
         pub const STEP_UPDATE_CALL_SITE: Site = Site::new(
             0xba8f0,
@@ -18155,6 +18383,30 @@ pub mod bullet {
     }
 }
 
+pub mod boost_energy {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// the float copy of the shield's getter (U::Recharger<float>, slot 5 through 0x86c9f8): a ship's boost energy
+        pub const CURRENT_VALUE: Function =
+            Function::new(0x855aa0, 0x183, c"d9b004f625fea8575dced45b2e0717a4ab8c677f5474026d9106f0c1bc8f5ebe", c"boost_energy.current_value");
+    }
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// ja past the write: a full energy's getter goes on to write value = maximum, time = 0
+        pub const CURRENT_VALUE_WRITE_BRANCH: Site = Site::new(
+            0x855bb1,
+            &[0x77, 0x1d],
+            None,
+            0x0,
+            SiteKind::Branch,
+            0x00,
+        );
+    }
+}
+
 pub mod docking_bay {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -18552,6 +18804,182 @@ pub mod resource_area {
             /// unverified: 16-byte RIP-free entry prologue of U::ResourceArea::ResourceArea (identical on 9.00 and 634655)
             pub const CONSTRUCT_HEAD: Function =
                 Function::new(0x77eac0, 0x10, c"2a8677b164152fe84aebe72e7019a500913d0529fde8565117642cb8fd8559a0", c"resource_area.construct_head");
+        }
+    }
+}
+
+pub mod region {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// audited: the region definition (its falloff boundaries are at the definition +0x28/+0x40)
+    pub const DEFINITION: usize = 0x280;
+    /// audited: the region's field list: begin (a vector of field pointers)
+    pub const FIELDS: usize = 0x288;
+    /// audited: the region's field list: end
+    pub const FIELDS_END: usize = 0x290;
+    /// checked: object list (runtime IDs)
+    pub const OBJECTS: usize = 0x2a0;
+    pub mod slot {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable byte offset 0x1498 (slot 659): the region's bounds, extent then centre (0x7694b0)
+        pub const GET_BOUNDS: Slot = Slot(659);
+    }
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// slot 688: the attention is 3 or more
+        pub const ATTENTION_REACHES: Function =
+            Function::new(0x369950, 0x7, c"5d3f2d6ffa9e5394814985b4113832cfda972fcef8df8bd49650d83857c6f368", c"region.attention_reaches");
+        /// slot 897: a region is nothing one walks on
+        pub const NO_PEOPLE: Function =
+            Function::new(0xb38c0, 0x3, c"01cb47d078b4841b8408ec4fe278efa83115c6f6e101972987507d2b2b57dcf0", c"region.no_people");
+        /// the turn (slot 8) of a field that has none
+        pub const FIELD_NO_TURN: Function =
+            Function::new(0x963b0, 0x3, c"b6cbececf1b07e74f37d57710c68c31f0b92cb08d51093252b321b07542e177b", c"region.field_no_turn");
+        /// the turn (slot 8) of an influence field, up to its look at the clock
+        pub const INFLUENCE_TURN: Function =
+            Function::new(0xee4bf0, 0x6d, c"4e132415b75cd8678b4ea6b3494aea4c29fb970e0b0d409965288f743cb764e3", c"region.influence_turn");
+        /// audited: SHA-256 pin of its first 0x1dd bytes on 9.00
+        pub const MOVE: Function =
+            Function::new(0x767410, 0x1dd, c"2881619c10d25c81e817fb6a142740b71fe32c99d4ec22ebd43c0a838a9a4ef7", c"region.move");
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::Region
+        pub const VTABLE: Global = Global { rva: 0x2b2ad60 };
+        /// checked: the lock of the regions' field lists (+0x288) (RCF_QUIET_LIST_LOCK)
+        pub const FIELD_LISTS_LOCK: Global = Global { rva: 0x3946a30 };
+        /// checked: {begin, end} of the region radius rows (5 floats: value, -, -, radius, chunk) (RCF_RADII)
+        pub const RADIUS_ROWS: Global = Global { rva: 0x6cf2980 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: a radius row's radius (float index)
+        pub const RADIUS_ROW_RADIUS: usize = 0x3;
+        /// unverified: a radius row's level, int32 (float index; byte +0x10)
+        pub const RADIUS_ROW_LEVEL: usize = 0x4;
+        /// unverified: a radius row: 5 floats (value, -, -, radius, level)
+        pub const RADIUS_ROW_FLOATS: u32 = 0x5;
+        /// unverified: pinned bytes of region_move
+        pub const MOVE_SIZE: u32 = 0x1dd;
+        /// unverified: 0xee7290: its cached parents walk to the class-0x58 ancestor (RCF_ZONE_SECTOR_WALK)
+        pub const GENERATE_ENTRY_ZONE_SECTOR_WALK: u32 = 0xee79b0;
+        /// unverified: 0xee7290: the walk found none (RCF_ZONE_SECTOR_NONE)
+        pub const GENERATE_ENTRY_ZONE_SECTOR_NONE: u32 = 0xee7a13;
+        /// unverified: 0xee7290: the walk found a sector (rbx) (RCF_ZONE_SECTOR_FOUND)
+        pub const GENERATE_ENTRY_ZONE_SECTOR_FOUND: u32 = 0xee7a6f;
+        /// unverified: 0xee7290: no zone, or its cache not published: the entry kept untested (RCF_ZONE_SECTOR_UNTESTED)
+        pub const GENERATE_ENTRY_ZONE_SECTOR_UNTESTED: u32 = 0xee7aaf;
+        /// unverified: 0xee7290: the entry's generation goes on (RCF_ZONE_REMOVED_KEEP)
+        pub const GENERATE_ENTRY_ZONE_REMOVED_KEEP: u32 = 0xee7e05;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: pin 0x89 bytes from 0x768f40 (group field_scan)
+            pub const GET_DENSITY: Function =
+                Function::new(0x768f40, 0x89, c"f7cc570e4561e8964c52da6cdc9e2247659f7b5b9b2ee2e93d586f5f741f9687", c"region.get_density");
+            /// unverified: pin 0x369 bytes from 0x78a690 (group field_fill)
+            pub const GET_RESOURCE_AREA: Function =
+                Function::new(0x78a690, 0x369, c"37786baac77fe4e75ebfc0e1668a59264e11f8c6207a895be701927a6a25f457", c"region.get_resource_area");
+            /// unverified: pin 0x2d bytes from 0xee7290 (group field_scan)
+            pub const GENERATE_ENTRY: Function =
+                Function::new(0xee7290, 0x2d, c"6acae7f2b3ed9af5f1069726a23669313f5690a3b815b80d487f98757fb7842e", c"region.generate_entry");
+            /// unverified: U::Region::Move
+            pub const MOVE_767410: Function =
+                Function::new(0x767410, 0x0, c"", c"region.move_767410");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: pin 0x1b bytes from 0x7694b0 (group quiet_cells)
+            pub const GET_BOUNDS: Function =
+                Function::new(0x7694b0, 0x1b, c"dbe61a15eeac04d8a15ad65e9ab72e27ddf4340a5df1384cd9f526fada43627d", c"region.get_bounds");
+            /// unverified: pin 0x547 bytes from 0xee7368 (group quiet_cells)
+            pub const GENERATE_ENTRY_QUIET_WALK_BLOCK: Function =
+                Function::new(0xee7368, 0x547, c"ab9d4193bf744e4b984aec20fcff6b434e8e78761147c350f5d8c7a121322fb1", c"region.generate_entry_quiet_walk_block");
+            /// unverified: pin 0x220 bytes from 0xee78d0 (group region_sim)
+            pub const GENERATE_ENTRY_ZONE_SECTOR_BLOCK: Function =
+                Function::new(0xee78d0, 0x220, c"13d64b1492e2ceb4b27fb63ef186bd1218fadd3d9691086d4ca43c6e26629f0d", c"region.generate_entry_zone_sector_block");
+            /// unverified: pin 0x2d0 bytes from 0xee7b40 (group region_sim)
+            pub const GENERATE_ENTRY_ZONE_REMOVED_BLOCK: Function =
+                Function::new(0xee7b40, 0x2d0, c"e73d09ba292895c0a9a381d57d54cb3b5b4e6d09acb67b48a6c2dd05a2811da7", c"region.generate_entry_zone_removed_block");
+            /// unverified: pin 0x60 bytes from 0xee7d46 (group field_stores)
+            pub const GENERATE_ENTRY_ACTIVE_PUSH_BLOCK: Function =
+                Function::new(0xee7d46, 0x60, c"bd5047783629ffb5e38377d3bbe995e5dfc2c8f8b78728e8230af4d573b70e48", c"region.generate_entry_active_push_block");
+            /// unverified: pin 0xd bytes from 0xee8a0d (group field_scan)
+            pub const GENERATE_ENTRY_SCAN_FIELD_LOAD_BLOCK: Function =
+                Function::new(0xee8a0d, 0xd, c"c09bfc36f325efd5d83a14a932dfcfd16bdfc828c690a104f700037df93b6f0a", c"region.generate_entry_scan_field_load_block");
+            /// unverified: pin 0x80 bytes from 0xee8fc0 (group field_stores)
+            pub const GENERATE_ENTRY_EXCLUDE_BLOCK: Function =
+                Function::new(0xee8fc0, 0x80, c"b9db3a37509f4ff6da6f7fd4dcd928ce573475295688967aaeb46a61a55d2875", c"region.generate_entry_exclude_block");
+            /// unverified: pin 0xa1 bytes from 0xee908f (group field_scan)
+            pub const GENERATE_ENTRY_SCAN_SETUP_BLOCK: Function =
+                Function::new(0xee908f, 0xa1, c"be9f29d5c7dd8daff328814fe68cfe604480bacfc7faedfa5791ad6cfefc88a6", c"region.generate_entry_scan_setup_block");
+            /// unverified: pin 0x1be bytes from 0xee917a (group field_scan)
+            pub const GENERATE_ENTRY_SCAN_LOOP_BLOCK: Function =
+                Function::new(0xee917a, 0x1be, c"f3182e46cff6b86bc9dea6bd3d7301aa5aa31b74d2b231d2edb1ad2ecb054d36", c"region.generate_entry_scan_loop_block");
+            /// unverified: pin 0x36 bytes from 0xee9ddf (group field_scan)
+            pub const GENERATE_ENTRY_SCAN_TAIL_BLOCK: Function =
+                Function::new(0xee9ddf, 0x36, c"edbbae0f4df6dc6dfd134670a2db0f71f0cc393c53a5c1cc6e9771a302912b6a", c"region.generate_entry_scan_tail_block");
+            /// unverified: pin 0x30 bytes from 0xee9f3b (group region_sim)
+            pub const GENERATE_ENTRY_ZONE_REMOVED_SKIP: Function =
+                Function::new(0xee9f3b, 0x30, c"c916e4818df47cf14259c8bd4811bf7d02c9746d92ff67b7395c101328ec96d4", c"region.generate_entry_zone_removed_skip");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: 0xee7290: test [rax+rsi+0x11c], 0x10000 (the cell zone's published cache) (RCF_ZONE_SECTOR_SITE)
+            pub const GENERATE_ENTRY_ZONE_SECTOR_SITE: Site = Site::new(
+                0xee799f,
+                &[],
+                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: 0xee7290: test [rcx+rax+0x11c], 0x40000 (a tested zone removed in its published cache) (RCF_ZONE_REMOVED_SITE)
+            pub const GENERATE_ENTRY_ZONE_REMOVED_SITE: Site = Site::new(
+                0xee7df4,
+                &[],
+                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: 0xee7290: call 0xeed4c0(store, a, b, c, size, &position, d), a big object's exclusion (original: call rel32 to 0xeed4c0) (RCF_FS_EXCLUDE_SITE)
+            pub const GENERATE_ENTRY_EXCLUDE_SITE: Site = Site::new(
+                0xee9029,
+                &[],
+                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
+                0xeed4c0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: 0xee7290: call 0x768f40(region, &position), the stub takes the frame and the field (mov r8, rsp; mov r9, r13) (original: call rel32 to 0x768f40) (RCF_SCAN_SITE)
+            pub const GENERATE_ENTRY_DENSITY_SITE: Site = Site::new(
+                0xee92ff,
+                &[],
+                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
+                0x768f40,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: U::Region vtable 0x2b2ad60, slot 674 entry
+            pub const VTABLE_MOVE_SLOT: Site = Site::new(
+                0x2b2c270,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the import's call of import_objects
+            pub const IMPORT_OBJECTS_CALL: u32 = 0x8dcbff;
+            /// unverified: saved objects into the fields' lists
+            pub const IMPORT_OBJECTS: u32 = 0x7685b0;
+            /// unverified: a region's slot 0x1498: its bounds (half sizes, centre at +0x10) or the shared empty ones (pinned, 0x1b) (RCF_QUIET_BOUNDS)
+            pub const GET_BOUNDS_7694B0: u32 = 0x7694b0;
         }
     }
 }
@@ -19300,6 +19728,86 @@ pub mod frame {
     }
 }
 
+/// the text of a save, from the world to the signed and packed file
+pub mod save_writer {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the universe element with all below it: (universe, text writer), 1 written
+            pub const WRITE_UNIVERSE: Function =
+                Function::new(0x8de190, 0x1bd8, c"2a4de74873e0b3dd1acff7bde3a420d82372b5acfae6b6c6a8d21a35988b56b7", c"save_writer.write_universe");
+            /// unverified: one object with all below it: (universe, object, text writer), 1 written
+            pub const WRITE_OBJECT: Function =
+                Function::new(0x8e6570, 0x2c6, c"58c418eff29147c28c9cb199d5b7c3e6f10c04e3200b2fa7947a20f4dae8db97", c"save_writer.write_object");
+            /// unverified: an object's own words, then its two containers of children by write_object
+            pub const WRITE_CHILDREN: Function =
+                Function::new(0x8e6b00, 0x8ac, c"6e62324b8d3de415a1c0075a698e34f1ed7a2177020416f0f423f07c2176a9a6", c"save_writer.write_children");
+            /// unverified: a zone's traffic: every network's waiting ships are let go, then its rows
+            pub const WRITE_WAITING_SHIPS: Function =
+                Function::new(0x830bb0, 0x235, c"0fc989a48ac7e6b790fef7ab26f426462058686fcde6159ccf4349f4f04f53c1", c"save_writer.write_waiting_ships");
+            /// unverified: a traffic network: the ships that wait in it go on
+            pub const RELEASE_WAITING_SHIPS: Function =
+                Function::new(0x8bd190, 0x34e, c"45929005ea3a107a8fd0eb09b7960f612196618fa38b5fa518fa62195f585834", c"save_writer.release_waiting_ships");
+            /// unverified: an element's begin, words or end into the queue of the text's job
+            pub const WRITE_ELEMENT: Function =
+                Function::new(0x12419c0, 0x1f6, c"1ac07ad3c9e58e9a5f9661057290f70df5a65bdcee5dd1e84774192042f88ee9", c"save_writer.write_element");
+            /// unverified: an element writer over a text writer, with or without a job of its own
+            pub const CREATE_ELEMENT_WRITER: Function =
+                Function::new(0x1240f60, 0x21e, c"6787cbe05d703d9ab68318a27e63d221bbd411ce5d3d0346f7945f06f955dada", c"save_writer.create_element_writer");
+            /// unverified: its end
+            pub const DESTROY_ELEMENT_WRITER: Function =
+                Function::new(0x1241d40, 0x125, c"94052de6a74593d17f49f1233a001b80617d7c3cc210f53c29a250b074cb4fba", c"save_writer.destroy_element_writer");
+            /// unverified: names the element writer's class: the address of its vtable stands in it
+            pub const OPEN_ELEMENT_WRITER: Function =
+                Function::new(0xa51170, 0x251, c"e22d116d6c7e6bee2b0b7e6eee633526c42ec57fa1d1a7cab65832b12cb19af3", c"save_writer.open_element_writer");
+            /// unverified: libxml2's output buffer
+            pub const CREATE_OUTPUT_BUFFER: Function =
+                Function::new(0x1303da0, 0x2e, c"5e72e57cef7e9bc6e172efea39be34bc4644ad2fbcacc45cbb61753f8174970e", c"save_writer.create_output_buffer");
+            /// unverified: libxml2's text writer over an output buffer
+            pub const CREATE_TEXT_WRITER: Function =
+                Function::new(0x12e1fd0, 0x17f, c"a544f31f4efd4de4178935fa36760eb92f5e13c1d37dad342373259a3cabba63", c"save_writer.create_text_writer");
+            /// unverified: libxml2's flush of an output buffer
+            pub const FLUSH_OUTPUT_BUFFER: Function =
+                Function::new(0x13054d0, 0x15d, c"ce81ff02e1e75c5872625a799a9f020374fb080bf6fff29e3f81f0b08c4572cb", c"save_writer.flush_output_buffer");
+            /// unverified: the record of a file being written; it starts the job that signs, packs and writes
+            pub const OPEN_OUTPUT: Function =
+                Function::new(0x123fad0, 0x34a, c"99dd64e015aebf36874c690769b9c6d011c0df0946c53dc4176a9e1b15776103", c"save_writer.open_output");
+            /// unverified: that job
+            pub const RUN_WRITER_JOB: Function =
+                Function::new(0x12408f0, 0x234, c"82518a961344461ac862a14fa222452b0bef8d7824565f4304e452fab27a0941", c"save_writer.run_writer_job");
+            /// unverified: the job's file is opened: 1 open
+            pub const OPEN_JOB_FILE: Function =
+                Function::new(0x12407c0, 0xc6, c"b25de607fb2021e90685a3a0c6c038a5f19d67a8995078ac8d58432759e759f0", c"save_writer.open_job_file");
+            /// unverified: the job's file is closed
+            pub const CLOSE_JOB_FILE: Function =
+                Function::new(0x1240e70, 0x16, c"1e34a4146d6e5c17fa5d67a6c6954b38f46f4bc0ddf9c6875f1f1f39b055b547", c"save_writer.close_job_file");
+            /// unverified: text signed, packed and written; its last piece is kept back as the tail
+            pub const WRITE_TEXT: Function =
+                Function::new(0x1240b30, 0xe4, c"d40a416ac7228f25d2025130ada01e0b64b7c1468da7356900733d51b017c71f", c"save_writer.write_text");
+            /// unverified: the signature into the tail, the tail signed, packed and written
+            pub const END_TEXT: Function =
+                Function::new(0x1240c20, 0x241, c"7f6af713e8653141f80d37036ae44f0a9c2b2476cdc797c86ebd98571018b7ba", c"save_writer.end_text");
+            /// unverified: zlib's gz_write
+            pub const WRITE_PACKED: Function =
+                Function::new(0x12d3490, 0x14d, c"09e22f83f202c22a65f5076a30c32b4746b1ae139f6efa96047b160be60fb201", c"save_writer.write_packed");
+            /// unverified: a piece of text into the signature
+            pub const SIGN_PIECE: Function =
+                Function::new(0x14d8b10, 0xb3, c"b55cebeddda68d6b5998c86190ea4f79ef5f33ea01d276397a4023a75c6fe9fd", c"save_writer.sign_piece");
+            /// unverified: the table of script values is emptied, on both ways out of the save
+            pub const CLEAR_SCRIPT_VALUES: Function =
+                Function::new(0xcbdc30, 0xec, c"bc3b338d864d1a5c068fac3ae6658024af98decc57f8596da99ff081264cc39c", c"save_writer.clear_script_values");
+            /// unverified: a file of the game's or the player's folder is removed: (files, name, 1 the player's, ms to try)
+            pub const REMOVE_FILE: Function =
+                Function::new(0x14cc360, 0x20b, c"9b330777db89e70c5fe8ed55995e1b61a07de324887ffc8aa57fffc2eca095ca", c"save_writer.remove_file");
+        }
+    }
+}
+
 pub mod find_space_in_range_action {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -19568,6 +20076,9 @@ pub mod cue {
     pub const WAITING_CUES: usize = 0x280;
     pub mod function {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: a waiting cue taken off everything it listens to and tied anew to the objects its event conditions name now; EnterWaiting and, for every waiting cue of a save, the load call it; pinned whole (196 bytes)
+        pub const LISTEN_ANEW: Function =
+            Function::new(0x111e140, 0xc4, c"f3537956f31adad7c2fec5e922aa83bc50bd38136d901d8b3f03d6c27fed0a0f", c"cue.listen_anew");
         /// audited: MD::Cue_CreateInstance(this, static cue, parent instance)
         pub const CREATE_INSTANCE: Function =
             Function::new(0x1111a40, 0x65, c"e8b5c180ed3f9f257feac249d4a982a0405f5ccdaca35a1fe66d986254d2bb6d", c"cue.create_instance");
@@ -20148,6 +20659,8 @@ pub mod job_engine {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: byte: its next move makes the groups of every zone and highway anew (0xf0b870)
+        pub const RENEWS_TRAFFIC: usize = 0x38;
         /// unverified: one spawn request (one per deque block)
         pub const REQUEST_SIZE: u32 = 0x30;
         /// unverified: pinned bytes of job_engine_init
@@ -20348,55 +20861,6 @@ pub mod order {
             /// unverified: evaluates an order definition <location> (component, place, radius); UI callers only
             pub const DEFINITION_LOCATION: Function =
                 Function::new(0x1083990, 0x0, c"", c"order.definition_location");
-        }
-    }
-}
-
-pub mod build_task {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// checked: the task's ID
-    pub const ID: usize = 0x8;
-    /// audited: its construction sequence, a vector of pointers to entries
-    pub const SEQUENCE: usize = 0x48;
-    /// checked: BuildTask field read for the validity test (uint32) (line 474)
-    pub const VALID_COUNT: usize = 0x10;
-    /// checked: BuildTask field read for the validity test
-    pub const VALID_FIRST: usize = 0x18;
-    /// checked: BuildTask field read for the validity test
-    pub const VALID_SECOND: usize = 0x20;
-    /// checked: BuildTask byte read for the validity test
-    pub const VALID_FLAG: usize = 0x28;
-    pub mod slot {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable slot 0 (deleting destructor) called with 1 when X4 kept no task
-        pub const DELETE: Slot = Slot(0);
-    }
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// audited: U::BuildTask vtable
-        pub const VTABLE: Global = Global { rva: 0x2aa88b8 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: the money given for it (8 bytes), paid back when it is cancelled
-        pub const TRANSFERRED: usize = 0x2d8;
-        /// unverified: 1: a paint was taken from the inventory for it, given back when it is cancelled
-        pub const PAINT_TAKEN: usize = 0x378;
-        /// unverified: the flag X4's construction commit passes to a BuildTask's slot 0 deleter for a task it does not keep: the memory goes too
-        pub const DELETE_FREE: u32 = 1;
-        /// unverified: bytes allocated for a U::BuildTask (UICONS_BUILD_TASK_SIZE)
-        pub const SIZE: u32 = 0x390;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: makes the build task of one ship (add_build_to_construct_ship; atlas unnamed)
-            pub const CONSTRUCT: Function =
-                Function::new(0x3a92c0, 0x0, c"", c"build_task.construct");
-            /// unverified: U::BuildTask's constructor per the source (the atlas names it ConstructionPlan::SetCurrentBookmark) (UICONS_BUILD_TASK); pinned, 0x200 bytes
-            pub const CONSTRUCT_3AA1D0: Function =
-                Function::new(0x3aa1d0, 0x0, c"", c"build_task.construct_3aa1d0");
         }
     }
 }
@@ -21128,6 +21592,22 @@ pub mod component_children_block {
     }
 }
 
+pub mod weapon_heat {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: how hot the gun is
+        pub const VALUE: Field<i32> = Field::at(0x20);
+        /// unverified: since when it is that hot (game time)
+        pub const SINCE: Field<f64> = Field::at(0x28);
+        /// unverified: the gun is too hot until then (game time); -1 when it is not
+        pub const UNTIL: Field<f64> = Field::at(0x48);
+    }
+}
+
 pub mod agent {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -21829,12 +22309,13 @@ pub mod crazy_ivan_behaviour {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
-        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
-        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 5] = [
             (0x10, 0x2, 0x0),
             (0x18, 0x4, 0x0),
             (0x20, 0x18, 0x0),
             (0x38, 0x1, 0x0),
+            (0x40, 0x10, 0x1),
         ];
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -22913,6 +23394,159 @@ pub mod undock_behaviour {
         pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
             (0x10, 0x2, 0x0),
         ];
+    }
+}
+
+pub mod traffic_group {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: U::MT::TrafficQuotaList: what flies, a vector of pointers to its quotas
+        pub const QUOTAS: usize = 0x10;
+        /// unverified: double: when it begins, a game time; below 0: it has always run (0x8a6a80)
+        pub const BEGINS: usize = 0x30;
+        /// unverified: double: when it ends; below 0: never (0x8a34b0)
+        pub const ENDS: usize = 0x38;
+        /// unverified: byte: it goes once its end has come (0x8a34b0)
+        pub const GOES: usize = 0x50;
+        /// unverified: byte: nobody holds it, so whoever takes it off a list deletes it (0x8a50f0)
+        pub const RELEASED: usize = 0x51;
+        /// unverified: u64: runtime ID of the place it flies from; 0: anywhere
+        pub const FROM: usize = 0x60;
+        /// unverified: u64: runtime ID of the place it flies to
+        pub const TO: usize = 0x68;
+        /// unverified: u64: runtime ID of the station or ship it belongs to
+        pub const WHOSE: usize = 0x78;
+        /// unverified: two bytes: which of the container's three single groups it is (0x82f410 sets both)
+        pub const KINDS: usize = 0xb0;
+        /// unverified: byte: its pictures are thrown (0x8a7040); a switch-off takes it back (0x8a62d0)
+        pub const LAUNCHED: usize = 0xc0;
+        pub mod slot {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: its deleting destructor (this, 1), as 0x8a50f0 calls it
+            pub const DELETE: Slot = Slot(0);
+        }
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (group, now) -> byte: it goes at its end, that has passed, and nothing of it flies
+            pub const IS_OVER: Function =
+                Function::new(0x8a34b0, 0x6f, c"861caa5b5417378e23b759002ee97361de59c4e7b40f041307bb16cee5d9ccd3", c"traffic_group.is_over");
+        }
+    }
+}
+
+pub mod traffic_quota {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: u64: how many pictures
+        pub const MANY: usize = 0x18;
+        /// unverified: u64: how many of them are through
+        pub const USED: usize = 0x20;
+        /// unverified: of what: the hash of a job's name, or a macro (0x89d3a0)
+        pub const THING: usize = 0x30;
+        /// unverified: the job's name behind that hash (std::string)
+        pub const NAME: usize = 0x38;
+    }
+}
+
+pub mod mass_traffic_object {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: vector of the groups not taken up yet; every new one comes here (0x8a5390)
+        pub const GROUPS_WAITING: usize = 0xa8;
+        /// unverified: vector of the groups in use; a switch-on puts them behind the waiting ones (0x8aacb0)
+        pub const GROUPS_USED: usize = 0xc0;
+        /// unverified: CRITICAL_SECTION of the waiting ones, taken first (0x8a50f0)
+        pub const GROUPS_WAITING_LOCK: usize = 0x80;
+        /// unverified: CRITICAL_SECTION of those in use, taken second
+        pub const GROUPS_USED_LOCK: usize = 0x58;
+        /// unverified: double: when the network begins; below 0: it has always run
+        pub const BEGINS: usize = 0xd8;
+        /// unverified: double: when it ends; below 0: never
+        pub const ENDS: usize = 0xe0;
+        /// unverified: byte: it is the zone's own, of its stations and jobs, not made for a trade or a build (the save's zonewide)
+        pub const ZONE_WIDE: usize = 0x229;
+        /// unverified: double: the render pass's last update time (stored at 0x8acc97)
+        pub const LAST_UPDATE_TIME: usize = 0xe8;
+        /// unverified: a word read for the dump row (pend = its low half)
+        pub const TREE: usize = 0x160;
+        /// unverified: byte: the traffic object is switched on
+        pub const ON: usize = 0x1d0;
+        /// unverified: the lanes: begin (pointers)
+        pub const LANES: usize = 0x230;
+        /// unverified: the lanes: end
+        pub const LANES_END: usize = 0x238;
+        /// unverified: double: the camera step's last time (0x8ab1e0 runs it 0.2 s later) (TP_CAMERA_STEP)
+        pub const CAMERA_STEP_TIME: usize = 0x248;
+        /// unverified: the member entries: begin
+        pub const MEMBERS: usize = 0x268;
+        /// unverified: the member entries: end
+        pub const MEMBERS_END: usize = 0x270;
+        /// unverified: byte: switch off and on at the next update (0x831319 sets it)
+        pub const RESTART: usize = 0x28c;
+        /// unverified: the pending tree; the object is the tree's header - 0x290
+        pub const PENDING: usize = 0x290;
+        /// unverified: u64: members queued to become real ships
+        pub const PENDING_COUNT: usize = 0x2b8;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (network, when, one group or none, at once, what has not begun too): X4 ends it
+            pub const END_TRAFFIC: Function =
+                Function::new(0x8bb3c0, 0x4de, c"538a99ad24d910a7bb82cba52604a4c9ed9837b81863667f241f8e846e939736", c"mass_traffic_object.end_traffic");
+        }
+    }
+}
+
+pub mod zone_traffic_container {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the network's first traffic object
+        pub const FIRST_OBJECT: usize = 0x40;
+        /// unverified: the further objects: inline array, or a pointer to them
+        pub const OBJECTS: usize = 0x48;
+        /// unverified: capacity 100 means the objects are inline at +0x48
+        pub const OBJECTS_INLINE_CAPACITY: u32 = 0x64;
+        /// unverified: u64: capacity of the further objects (100 = inline at +0x48)
+        pub const OBJECTS_CAPACITY: usize = 0x368;
+        /// unverified: u64: number of further objects
+        pub const OBJECTS_COUNT: usize = 0x370;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (container, its zone): the groups of jobs are made anew, the old ones marked as over; under the traffic's lock (0xf0b870)
+            pub const RENEW: Function =
+                Function::new(0x82d930, 0xab, c"2afbe1e468be63573d0edac8fbfb1e56c69d26432f7181222f0ce02ab1d7d682", c"zone_traffic_container.renew");
+        }
+    }
+}
+
+pub mod pointer_vector {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (vector, place, first, end): the pointers from first to end put in at place
+            pub const INSERT_RANGE: Function =
+                Function::new(0x33a500, 0x24c, c"538384334ea4869f1f8c75ae9f60c2c6d818589111e00af105ea5795bdd0a025", c"pointer_vector.insert_range");
+        }
     }
 }
 
@@ -25654,6 +26288,23 @@ pub mod steering_model {
     }
 }
 
+pub mod stop_and_align_controller {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: its place beside the ship in the end: position, then three rows of the turn
+    pub const BESIDE: usize = 0xb0;
+    /// checked: where its stop ended, the same way: the pose getter's last answer until +0x138 is set
+    pub const STOPPED: usize = 0xf0;
+    /// checked: 1 once the stop is over
+    pub const GLIDES: usize = 0x138;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::StopAndAlignController (a LinearVelocityController): a thing that a ship picks up
+        pub const VTABLE: Global = Global { rva: 0x2c3e398 };
+    }
+}
+
 pub mod target_speed_controller {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -28260,6 +28911,30 @@ pub mod thread_state {
     pub const PREVIOUS_TIME: usize = 0x328;
 }
 
+pub mod ticker {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// audited: the map of due times (game time) to the objects due then
+    pub const BY_GAME_TIME: usize = 0x10;
+    /// audited: the same by real time
+    pub const BY_REAL_TIME: usize = 0x50;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: (timers, object, seconds): the object is due at the thread's game time + the seconds
+        pub const INSERT: Function =
+            Function::new(0x14d23e0, 0x0, c"", c"ticker.insert");
+        /// audited: (anything, object, map): the object out of one of the two maps
+        pub const REMOVE: Function =
+            Function::new(0x14d2900, 0x0, c"", c"ticker.remove");
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: g_Ticker, a pointer
+        pub const INSTANCE: Global = Global { rva: 0x6cf15e8 };
+    }
+}
+
 pub mod timer {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -29656,6 +30331,20 @@ pub mod crew_transfer_info2 {
         use super::*;
         /// unverified: CrewTransferInfo2 entry (static assert); the info is 48 bytes
         pub const UI_CREW_TRANSFER_ENTRY_SIZE: u32 = 0x20;
+    }
+}
+
+pub mod long_range_scan_ping_event {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// audited: its bytes; X4 writes the first 0x19 of them
+    pub const SIZE: u32 = 0x20;
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: GetType, vtable slot 1: a function no other event has
+        pub const GET_TYPE: Function =
+            Function::new(0x974ca0, 0x6, c"34b3d1c630d7b1306f5596a168f2cbcf5b896a3790f115f158fb13e336643f4e", c"long_range_scan_ping_event.get_type");
     }
 }
 
@@ -39852,6 +40541,12 @@ pub mod ignore_collision_map {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: a tree by object number (no age): the lower one, then the others; every contact asks it (0xb71d0)
+        pub const PAIRS: usize = 0x10;
+        /// unverified: the second such tree, asked by 0x87c380
+        pub const PAIRS_2: usize = 0x50;
+        /// unverified: in a tree: its first node; the tree itself is behind the last
+        pub const FIRST: usize = 0x20;
         /// unverified: CRITICAL_SECTION.LockCount (section at +0x98): -1 = free, nobody waits
         pub const LOCK_COUNT: usize = 0xa0;
         pub mod site {
@@ -39865,6 +40560,11 @@ pub mod ignore_collision_map {
                 SiteKind::Other,
                 0x00,
             );
+        }
+        pub mod global {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: pointer to X4's physics settings, which hold the lists of pairs that do not touch
+            pub const INSTANCE: Global = Global { rva: 0x6cf1510 };
         }
     }
 }
@@ -46114,6 +46814,18 @@ pub mod collision_file_cache_node {
     }
 }
 
+pub mod collision_group_filter {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: XPhys::XCollisionGroupFilter: a bit for each group its bodies may touch (0xb71d0 asks)
+        pub const MAY_MEET: usize = 0x10;
+    }
+}
+
 pub mod collision_shape {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -46307,6 +47019,8 @@ pub mod jolt_body {
         pub const MOTION_PROPERTIES: usize = 0x48;
         /// unverified: Body::mUserData (X4's body record)
         pub const USER_DATA: usize = 0x50;
+        /// unverified: Body::mCollisionGroup: its filter, at +8 the group, at +0xc the number of the object it goes by
+        pub const COLLISION_GROUP: usize = 0x58;
         /// unverified: 32 bytes after the user data (BodyID at word 4)
         pub const META: usize = 0x60;
         /// unverified: Body::mID
@@ -47218,38 +47932,6 @@ pub mod mass_traffic_network {
     }
 }
 
-pub mod mass_traffic_object {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: double: the render pass's last update time (stored at 0x8acc97)
-        pub const LAST_UPDATE_TIME: usize = 0xe8;
-        /// unverified: a word read for the dump row (pend = its low half)
-        pub const TREE: usize = 0x160;
-        /// unverified: byte: the traffic object is switched on
-        pub const ON: usize = 0x1d0;
-        /// unverified: the lanes: begin (pointers)
-        pub const LANES: usize = 0x230;
-        /// unverified: the lanes: end
-        pub const LANES_END: usize = 0x238;
-        /// unverified: double: the camera step's last time (0x8ab1e0 runs it 0.2 s later) (TP_CAMERA_STEP)
-        pub const CAMERA_STEP_TIME: usize = 0x248;
-        /// unverified: the member entries: begin
-        pub const MEMBERS: usize = 0x268;
-        /// unverified: the member entries: end
-        pub const MEMBERS_END: usize = 0x270;
-        /// unverified: byte: switch off and on at the next update (0x831319 sets it)
-        pub const RESTART: usize = 0x28c;
-        /// unverified: the pending tree; the object is the tree's header - 0x290
-        pub const PENDING: usize = 0x290;
-        /// unverified: u64: members queued to become real ships
-        pub const PENDING_COUNT: usize = 0x2b8;
-    }
-}
-
 pub mod mass_traffic_task {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -47644,6 +48326,10 @@ pub mod turret_manager {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
+    /// checked: the ship or station it belongs to (its +0x6b0 points here)
+    pub const SHIP: usize = 0x0;
+    /// checked: its place in the row of turrets, 25 of them a step (0x4f0bc0); no save has it, a load starts it at 0
+    pub const PLACE: usize = 0xa8;
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
@@ -49114,6 +49800,10 @@ pub mod md_keyword {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: MD keyword of event_game_loaded (1438), read in the script event handler's OnGameLoaded
+        pub const EVENT_GAME_LOADED: u32 = 0x59e;
+        /// unverified: MD keyword of event_player_created (1174), written by the script event handler's OnPlayerCreated
+        pub const EVENT_PLAYER_CREATED: u32 = 0x496;
         /// unverified: MD keyword of event_npc_created (1455)
         pub const EVENT_NPC_CREATED: u32 = 0x5af;
     }
@@ -53251,6 +53941,40 @@ pub mod asteroid {
         /// checked: vtable of U::Asteroid
         pub const VTABLE: Global = Global { rva: 0x2ab3148 };
     }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: U::Asteroid slot 674: its step; makes and takes off its mining nodes
+            pub const MOVE: Function =
+                Function::new(0x36d5e0, 0x16d, c"ff3699cbbfb8074ea5244f6502eef99ac3c21e4b1922d15f382dfef338dfbc13", c"asteroid.move");
+            /// unverified: (asteroid): its mining nodes, until they hold all of its wares
+            pub const MAKE_NODES: Function =
+                Function::new(0x36e990, 0x0, c"", c"asteroid.make_nodes");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: nodes only while the player pilots, at attention 9 and above
+            pub const MOVE_PILOTS_CALL: Site = Site::new(
+                0x36d624,
+                &[],
+                Some(&crate::generated::asteroid::proposed::function::MOVE),
+                0x735cf0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: makes its mining nodes; what each holds and so how many there are comes from the thread's dice
+            pub const MOVE_MAKE_NODES_CALL: Site = Site::new(
+                0x36d6ae,
+                &[],
+                Some(&crate::generated::asteroid::proposed::function::MOVE),
+                0x36e990,
+                SiteKind::Call,
+                0x00,
+            );
+        }
+    }
 }
 
 pub mod asteroid_movement_controller {
@@ -53664,6 +54388,13 @@ pub mod highway {
                 0x00,
             );
         }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 701's call of make_signs
+            pub const ATTENTION_MAKE_SIGNS_CALL: u32 = 0x6005f4;
+            /// unverified: a highway without signs gets them
+            pub const MAKE_SIGNS: u32 = 0x5fcdd0;
+        }
     }
 }
 
@@ -53800,6 +54531,14 @@ pub mod highway_flight_control_model {
         pub const STEP_WOBBLE_SEED_RESUME: u32 = 0xeb0f22;
         /// unverified: where the thunk resumes in X4
         pub const STEP_BUMP_SEED_RESUME: u32 = 0xeb1099;
+        /// unverified: its own words begin: the target, the leader, the place in the tube, its times
+        pub const TARGET: usize = 0x20;
+        /// unverified: runtime ID of the ship it follows, 0: none
+        pub const LEADER: usize = 0x60;
+        /// unverified: a byte X4 never writes: what lay in the memory before
+        pub const UNWRITTEN: usize = 0x87;
+        /// unverified: bytes of its own words from target on; none is a pointer
+        pub const WORDS: u32 = 0x78;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: pin 0x369 bytes from 0xeb07a0 (group highway_speed)
@@ -54107,166 +54846,6 @@ pub mod planet {
     }
 }
 
-pub mod region {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// audited: the region definition (its falloff boundaries are at the definition +0x28/+0x40)
-    pub const DEFINITION: usize = 0x280;
-    /// audited: the region's field list: begin (a vector of field pointers)
-    pub const FIELDS: usize = 0x288;
-    /// audited: the region's field list: end
-    pub const FIELDS_END: usize = 0x290;
-    /// checked: object list (runtime IDs)
-    pub const OBJECTS: usize = 0x2a0;
-    pub mod slot {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable byte offset 0x1498 (slot 659): the region's bounds, extent then centre (0x7694b0)
-        pub const GET_BOUNDS: Slot = Slot(659);
-    }
-    pub mod pin {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// audited: SHA-256 pin of its first 0x1dd bytes on 9.00
-        pub const MOVE: Function =
-            Function::new(0x767410, 0x1dd, c"2881619c10d25c81e817fb6a142740b71fe32c99d4ec22ebd43c0a838a9a4ef7", c"region.move");
-    }
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::Region
-        pub const VTABLE: Global = Global { rva: 0x2b2ad60 };
-        /// checked: the lock of the regions' field lists (+0x288) (RCF_QUIET_LIST_LOCK)
-        pub const FIELD_LISTS_LOCK: Global = Global { rva: 0x3946a30 };
-        /// checked: {begin, end} of the region radius rows (5 floats: value, -, -, radius, chunk) (RCF_RADII)
-        pub const RADIUS_ROWS: Global = Global { rva: 0x6cf2980 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: a radius row's radius (float index)
-        pub const RADIUS_ROW_RADIUS: usize = 0x3;
-        /// unverified: a radius row's level, int32 (float index; byte +0x10)
-        pub const RADIUS_ROW_LEVEL: usize = 0x4;
-        /// unverified: a radius row: 5 floats (value, -, -, radius, level)
-        pub const RADIUS_ROW_FLOATS: u32 = 0x5;
-        /// unverified: pinned bytes of region_move
-        pub const MOVE_SIZE: u32 = 0x1dd;
-        /// unverified: 0xee7290: its cached parents walk to the class-0x58 ancestor (RCF_ZONE_SECTOR_WALK)
-        pub const GENERATE_ENTRY_ZONE_SECTOR_WALK: u32 = 0xee79b0;
-        /// unverified: 0xee7290: the walk found none (RCF_ZONE_SECTOR_NONE)
-        pub const GENERATE_ENTRY_ZONE_SECTOR_NONE: u32 = 0xee7a13;
-        /// unverified: 0xee7290: the walk found a sector (rbx) (RCF_ZONE_SECTOR_FOUND)
-        pub const GENERATE_ENTRY_ZONE_SECTOR_FOUND: u32 = 0xee7a6f;
-        /// unverified: 0xee7290: no zone, or its cache not published: the entry kept untested (RCF_ZONE_SECTOR_UNTESTED)
-        pub const GENERATE_ENTRY_ZONE_SECTOR_UNTESTED: u32 = 0xee7aaf;
-        /// unverified: 0xee7290: the entry's generation goes on (RCF_ZONE_REMOVED_KEEP)
-        pub const GENERATE_ENTRY_ZONE_REMOVED_KEEP: u32 = 0xee7e05;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: pin 0x89 bytes from 0x768f40 (group field_scan)
-            pub const GET_DENSITY: Function =
-                Function::new(0x768f40, 0x89, c"f7cc570e4561e8964c52da6cdc9e2247659f7b5b9b2ee2e93d586f5f741f9687", c"region.get_density");
-            /// unverified: pin 0x369 bytes from 0x78a690 (group field_fill)
-            pub const GET_RESOURCE_AREA: Function =
-                Function::new(0x78a690, 0x369, c"37786baac77fe4e75ebfc0e1668a59264e11f8c6207a895be701927a6a25f457", c"region.get_resource_area");
-            /// unverified: pin 0x2d bytes from 0xee7290 (group field_scan)
-            pub const GENERATE_ENTRY: Function =
-                Function::new(0xee7290, 0x2d, c"6acae7f2b3ed9af5f1069726a23669313f5690a3b815b80d487f98757fb7842e", c"region.generate_entry");
-            /// unverified: U::Region::Move
-            pub const MOVE_767410: Function =
-                Function::new(0x767410, 0x0, c"", c"region.move_767410");
-        }
-        pub mod pin {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: pin 0x1b bytes from 0x7694b0 (group quiet_cells)
-            pub const GET_BOUNDS: Function =
-                Function::new(0x7694b0, 0x1b, c"dbe61a15eeac04d8a15ad65e9ab72e27ddf4340a5df1384cd9f526fada43627d", c"region.get_bounds");
-            /// unverified: pin 0x547 bytes from 0xee7368 (group quiet_cells)
-            pub const GENERATE_ENTRY_QUIET_WALK_BLOCK: Function =
-                Function::new(0xee7368, 0x547, c"ab9d4193bf744e4b984aec20fcff6b434e8e78761147c350f5d8c7a121322fb1", c"region.generate_entry_quiet_walk_block");
-            /// unverified: pin 0x220 bytes from 0xee78d0 (group region_sim)
-            pub const GENERATE_ENTRY_ZONE_SECTOR_BLOCK: Function =
-                Function::new(0xee78d0, 0x220, c"13d64b1492e2ceb4b27fb63ef186bd1218fadd3d9691086d4ca43c6e26629f0d", c"region.generate_entry_zone_sector_block");
-            /// unverified: pin 0x2d0 bytes from 0xee7b40 (group region_sim)
-            pub const GENERATE_ENTRY_ZONE_REMOVED_BLOCK: Function =
-                Function::new(0xee7b40, 0x2d0, c"e73d09ba292895c0a9a381d57d54cb3b5b4e6d09acb67b48a6c2dd05a2811da7", c"region.generate_entry_zone_removed_block");
-            /// unverified: pin 0x60 bytes from 0xee7d46 (group field_stores)
-            pub const GENERATE_ENTRY_ACTIVE_PUSH_BLOCK: Function =
-                Function::new(0xee7d46, 0x60, c"bd5047783629ffb5e38377d3bbe995e5dfc2c8f8b78728e8230af4d573b70e48", c"region.generate_entry_active_push_block");
-            /// unverified: pin 0xd bytes from 0xee8a0d (group field_scan)
-            pub const GENERATE_ENTRY_SCAN_FIELD_LOAD_BLOCK: Function =
-                Function::new(0xee8a0d, 0xd, c"c09bfc36f325efd5d83a14a932dfcfd16bdfc828c690a104f700037df93b6f0a", c"region.generate_entry_scan_field_load_block");
-            /// unverified: pin 0x80 bytes from 0xee8fc0 (group field_stores)
-            pub const GENERATE_ENTRY_EXCLUDE_BLOCK: Function =
-                Function::new(0xee8fc0, 0x80, c"b9db3a37509f4ff6da6f7fd4dcd928ce573475295688967aaeb46a61a55d2875", c"region.generate_entry_exclude_block");
-            /// unverified: pin 0xa1 bytes from 0xee908f (group field_scan)
-            pub const GENERATE_ENTRY_SCAN_SETUP_BLOCK: Function =
-                Function::new(0xee908f, 0xa1, c"be9f29d5c7dd8daff328814fe68cfe604480bacfc7faedfa5791ad6cfefc88a6", c"region.generate_entry_scan_setup_block");
-            /// unverified: pin 0x1be bytes from 0xee917a (group field_scan)
-            pub const GENERATE_ENTRY_SCAN_LOOP_BLOCK: Function =
-                Function::new(0xee917a, 0x1be, c"f3182e46cff6b86bc9dea6bd3d7301aa5aa31b74d2b231d2edb1ad2ecb054d36", c"region.generate_entry_scan_loop_block");
-            /// unverified: pin 0x36 bytes from 0xee9ddf (group field_scan)
-            pub const GENERATE_ENTRY_SCAN_TAIL_BLOCK: Function =
-                Function::new(0xee9ddf, 0x36, c"edbbae0f4df6dc6dfd134670a2db0f71f0cc393c53a5c1cc6e9771a302912b6a", c"region.generate_entry_scan_tail_block");
-            /// unverified: pin 0x30 bytes from 0xee9f3b (group region_sim)
-            pub const GENERATE_ENTRY_ZONE_REMOVED_SKIP: Function =
-                Function::new(0xee9f3b, 0x30, c"c916e4818df47cf14259c8bd4811bf7d02c9746d92ff67b7395c101328ec96d4", c"region.generate_entry_zone_removed_skip");
-        }
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: 0xee7290: test [rax+rsi+0x11c], 0x10000 (the cell zone's published cache) (RCF_ZONE_SECTOR_SITE)
-            pub const GENERATE_ENTRY_ZONE_SECTOR_SITE: Site = Site::new(
-                0xee799f,
-                &[],
-                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: 0xee7290: test [rcx+rax+0x11c], 0x40000 (a tested zone removed in its published cache) (RCF_ZONE_REMOVED_SITE)
-            pub const GENERATE_ENTRY_ZONE_REMOVED_SITE: Site = Site::new(
-                0xee7df4,
-                &[],
-                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: 0xee7290: call 0xeed4c0(store, a, b, c, size, &position, d), a big object's exclusion (original: call rel32 to 0xeed4c0) (RCF_FS_EXCLUDE_SITE)
-            pub const GENERATE_ENTRY_EXCLUDE_SITE: Site = Site::new(
-                0xee9029,
-                &[],
-                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
-                0xeed4c0,
-                SiteKind::Call,
-                0x00,
-            );
-            /// unverified: 0xee7290: call 0x768f40(region, &position), the stub takes the frame and the field (mov r8, rsp; mov r9, r13) (original: call rel32 to 0x768f40) (RCF_SCAN_SITE)
-            pub const GENERATE_ENTRY_DENSITY_SITE: Site = Site::new(
-                0xee92ff,
-                &[],
-                Some(&crate::generated::region::proposed::function::GENERATE_ENTRY),
-                0x768f40,
-                SiteKind::Call,
-                0x00,
-            );
-            /// unverified: U::Region vtable 0x2b2ad60, slot 674 entry
-            pub const VTABLE_MOVE_SLOT: Site = Site::new(
-                0x2b2c270,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-        pub mod rva {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: a region's slot 0x1498: its bounds (half sizes, centre at +0x10) or the shared empty ones (pinned, 0x1b) (RCF_QUIET_BOUNDS)
-            pub const GET_BOUNDS_7694B0: u32 = 0x7694b0;
-        }
-    }
-}
-
 pub mod region_boundary {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -54317,8 +54896,14 @@ pub mod region_entry {
         pub const FIELDS_HEADER: usize = 0x10;
         /// unverified: the fields tree's leftmost node
         pub const FIELDS_LEFTMOST: usize = 0x30;
+        /// unverified: the tree of fields that wait for their resource areas (+0x8a0): its leftmost node
+        pub const WAITING_LEFTMOST: usize = 0x8c0;
+        /// unverified: how many wait, uint64
+        pub const WAITING_COUNT: usize = 0x8c8;
         /// unverified: the cell's zone
         pub const ZONE: usize = 0x8e0;
+        /// unverified: its level's key, int32, written with the zone
+        pub const LEVEL: usize = 0x8e8;
         /// unverified: an entry's critical section
         pub const LOCK: usize = 0x8f0;
         /// unverified: one entry of a level (x, y, z cell at +0)
@@ -54331,6 +54916,12 @@ pub mod region_entry {
             /// unverified: pin 0x40f bytes from 0xee6a80 (group field_fill)
             pub const REFRESH: Function =
                 Function::new(0xee6a80, 0x40f, c"e1bfd71f2e5f2d756ee21408f20bfaa093e4e5a03b566107afa3be4412e786e6", c"region_entry.refresh");
+            /// unverified: (entry, field, list): the field gets the list's records in this cell, the caller its old ones; waits for its resource areas where it makes some
+            pub const TAKE_RECORDS: Function =
+                Function::new(0xee6870, 0x20c, c"85203123e8f39c2affde931ad93809d2edfb378f926590e84e94fe231370b639", c"region_entry.take_records");
+            /// unverified: (tree): X4's tree of pointers emptied (a cell's fields that wait for their resource areas)
+            pub const WAITING_CLEAR: Function =
+                Function::new(0x11d720, 0x14, c"1c7344385c4f3015ce503d0f1816a6557939ecab385e2cc33f7f20990df0efc7", c"region_entry.waiting_clear");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -54700,6 +55291,10 @@ pub mod region_store {
         pub const ACTIVE_CAPACITY: usize = 0x50;
         /// unverified: the store's holder cluster ID
         pub const HOLDER: usize = 0x58;
+        /// unverified: byte: the entries have their places
+        pub const GRID_LAID: usize = 0x60;
+        /// unverified: byte: handed to every generation of the next pass, 0 behind it
+        pub const FIRST_PASS: usize = 0x61;
         /// unverified: the active list's critical section (manager +0xc8)
         pub const LOCK: usize = 0x68;
         pub mod function {
@@ -54961,25 +55556,5 @@ pub mod zone_reservation {
         pub const BOX: usize = 0x30;
         /// unverified: expiry
         pub const EXPIRY: usize = 0xa0;
-    }
-}
-
-pub mod zone_traffic_container {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: the network's first traffic object
-        pub const FIRST_OBJECT: usize = 0x40;
-        /// unverified: the further objects: inline array, or a pointer to them
-        pub const OBJECTS: usize = 0x48;
-        /// unverified: capacity 100 means the objects are inline at +0x48
-        pub const OBJECTS_INLINE_CAPACITY: u32 = 0x64;
-        /// unverified: u64: capacity of the further objects (100 = inline at +0x48)
-        pub const OBJECTS_CAPACITY: usize = 0x368;
-        /// unverified: u64: number of further objects
-        pub const OBJECTS_COUNT: usize = 0x370;
     }
 }

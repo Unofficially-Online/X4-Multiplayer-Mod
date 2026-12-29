@@ -85,6 +85,32 @@ class RateProbeTests(unittest.TestCase):
         self.to(900)
         self.assertEqual(self.saves(), [300, 525, 675, 825])
 
+    def saves_at(self, holds, rates, end, more=''):
+        """The autosaves up to step end at N = 300, with the interval that adapts; holds: X4's save call of each in ms (else 10)."""
+        self.setUp()
+        self.lua.execute(f"X4LAN_CONFIG.native_gate_save_every=300;X4LAN_CONFIG.native_gate_save_adapt=true;rates={rates};{more}")
+        self.begin()
+        done = 0
+        for tick in range(2, end):
+            self.to(tick)
+            if len(self.saves()) > done and self.saves()[-1] == tick:
+                self.lua.execute(f"save_text='done|{tick}|5|'..string.rep('ab',32)..'|{holds.get(tick, 10)}|-'")
+                done += 1
+        return self.saves()
+
+    def test_a_falling_rate_leaves_no_autosave_out(self):
+        """The least distance behind a save was N in steps at the rate of that moment: at a rate that fell a little the next
+        multiple came some steps sooner and was left out, 10 minutes for 5 (share-audit, 27 Dec: 14,306 against 14,323)."""
+        self.assertEqual(self.saves_at({}, '{{1,60},{400,57}}', 1200), [300, 590, 875, 1160])
+        self.assertFalse(self.rows('PERIODIC_SAVE deferred'))
+        self.assertEqual(self.saves_at({}, '{{1,60}}', 1300), [300, 600, 900, 1200])
+
+    def test_a_long_hold_still_leaves_autosaves_out(self):
+        # 200 ms at a share of 0.02 are 10 s, 600 steps: 600 is left out, 900 comes; at 57 steps a second as at 60
+        self.assertEqual(self.saves_at({300: 200}, '{{1,60}}', 1300), [300, 900, 1200])
+        self.assertEqual(len(self.rows('PERIODIC_SAVE deferred tick=600 next=900')), 1)
+        self.assertEqual(self.saves_at({300: 150}, '{{1,60},{400,57}}', 1200), [300, 875, 1160])
+
     def test_a_rate_change_after_the_arming_makes_no_second_save(self):
         # armed at 30 steps a second for tick 150 (the clock's 300); faster again at 140: at 150 the clock is not yet there
         self.lua.execute('X4LAN_CONFIG.native_gate_save_every=300;rates={{1,60},{2,30},{140,60}}')

@@ -3,7 +3,7 @@
 use x4::Ordering;
 
 use super::c_api;
-use super::events_push::queue_index;
+use super::events_push::{is_early, queue_index};
 use super::refusals_note;
 use super::state::STATE;
 use super::types::{EVENT_FIT, EVENT_MAX, EVENTS_MAX, Event, HEAD, VERSION, op};
@@ -80,8 +80,8 @@ pub fn take_room(tick: u64, budget: usize) -> u32 {
 fn take_as(tick: u64, budget: usize, mut out: Option<&mut [u8]>, mode: Mode) -> u32 {
     // a hold nobody closed goes out as it is (presentation/ui/menus/ui_bulk)
     c_api::bulk_take_check(tick);
-    if STATE.queue_count.get() == 0 {
-        return 0;
+    if STATE.queue_count.get() == 0 || is_early() {
+        return 0; // early: a mod's calls wait for the window
     }
     if !c_api::own_slot_present(tick) {
         // absent (hot join): queued until the handover

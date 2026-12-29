@@ -778,7 +778,7 @@ static int lua_ai_schedule(lua_State *L) {
     return 1;
 }
 static int lua_ai_schedule_status(lua_State *L) {
-    char out[1024];
+    char out[1280];
     int n = accept_ui() ? ai_sched_status(out, sizeof(out)) : 0;
     if (n) {
         p_lua_pushlstring(L, out, (size_t)n);

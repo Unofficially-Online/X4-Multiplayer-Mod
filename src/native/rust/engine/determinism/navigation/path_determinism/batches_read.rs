@@ -155,8 +155,8 @@ fn member_record(
     let e = &seq[idx];
     // The link checks above still run for every controller. Take the exact hit branches of saved()
     // (same generation, or immutable sealed KEY_SAVED entry) when the full previous record still matches.
-    let key_current = e.generation == r.generation
-        || (r.sealed && u32::from(e.klass) == c_api::KEY_SAVED && e.saved != 0);
+    let key_current =
+        e.generation == r.generation || (r.sealed && u32::from(e.klass) == c_api::KEY_SAVED && e.saved != 0);
     let retain = r.collect != 0
         && admitted != 0
         && r.k < previous
@@ -247,7 +247,10 @@ fn batches_walk(scope: &Scope, r: &mut Running, manager: Address, nav_vtable: Ad
             let begin = scope.read::<Address>(manager.offset(begin_at));
             let end = scope.read::<Address>(manager.offset(end_at));
             if end < begin
-                || !end.value().wrapping_sub(begin.value()).is_multiple_of(pathing_batch::proposed::SIZE as usize)
+                || !end
+                    .value()
+                    .wrapping_sub(begin.value())
+                    .is_multiple_of(pathing_batch::proposed::SIZE as usize)
             {
                 r.ok = false;
                 break;
@@ -268,7 +271,8 @@ fn batches_walk(scope: &Scope, r: &mut Running, manager: Address, nav_vtable: Ad
                     r.ok = false;
                     break;
                 }
-                let mut node = scope.read::<Address>(sentinel.offset(pathing_batch_node::proposed::NEXT.offset));
+                let mut node =
+                    scope.read::<Address>(sentinel.offset(pathing_batch_node::proposed::NEXT.offset));
                 r.walk = walk_step(r.walk, members);
                 let mut i = 0u64;
                 while i < members {
@@ -277,7 +281,8 @@ fn batches_walk(scope: &Scope, r: &mut Running, manager: Address, nav_vtable: Ad
                         break;
                     }
                     prefetch_ahead(seq, r.k, previous);
-                    let next_node = scope.read::<Address>(node.offset(pathing_batch_node::proposed::NEXT.offset));
+                    let next_node =
+                        scope.read::<Address>(node.offset(pathing_batch_node::proposed::NEXT.offset));
                     member_record(scope, seq, r, node, cursor, nav_vtable, previous);
                     i += 1;
                     node = next_node;
@@ -300,7 +305,8 @@ pub fn walk(manager: Address, nav_vtable: Address, out: &mut Walked) -> bool {
     let _timer = (STATE.walk.collect.get() != 0).then(|| crate::determinism::cut_rows::OWN3.time());
     id_epoch(&STATE.keys.id_table, &STATE.keys.id_count, &STATE.keys.id_created, &STATE.keys.generation);
     let generation = STATE.keys.generation.get();
-    let walked = lists::answer(manager, nav_vtable, generation, || members_walk(manager, nav_vtable, previous));
+    let walked =
+        lists::answer(manager, nav_vtable, generation, || members_walk(manager, nav_vtable, previous));
     match walked {
         Some(walked) => {
             *out = walked;

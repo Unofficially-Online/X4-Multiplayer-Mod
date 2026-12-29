@@ -611,6 +611,9 @@ static void test_ptele_seat_walked(unsigned char *P2, unsigned char *claim, unsi
     memcpy(&hull_was, x->ship + PDEATH_HULL, 8);
     memcpy(x->ship + PDEATH_HULL, &hull, 8); /* a ship without hull is dying: no walk */
     assert(!pslot_ship_dying(x));
+    x->ship[PDEATH_LIFECYCLE] = 1; /* X4 takes it away, its hull is whole: a script's destroy order */
+    assert(pslot_ship_dying(x));
+    x->ship[PDEATH_LIFECYCLE] = 0;
     pvehk_events_on = 0;
     ui_thread = GetCurrentThreadId();
     pfslot_armed = uics_armed = uirep_armed = pstk_capturing = 1;

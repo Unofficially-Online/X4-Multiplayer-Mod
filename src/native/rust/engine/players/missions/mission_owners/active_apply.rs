@@ -225,10 +225,12 @@ pub(crate) fn active_guidance_record() -> u64 {
 pub fn display(m: Address, s: u32) -> u64 {
     let s = s as usize;
     let course = STATE.course.at(s);
-    if course != 0 && STATE.course_base.at(s) == STATE.active.at(s) && mission_present(m, course) {
-        return course;
+    if course != 0 {
+        if STATE.course_base.at(s) == STATE.active.at(s) && mission_present(m, course) {
+            return course;
+        }
+        STATE.course.set_at(s, 0); // the simulation moved slot s on, or the course is gone
     }
-    STATE.course.set_at(s, 0); // the simulation moved slot s on, or the course is gone
     STATE.active.at(s)
 }
 
@@ -341,7 +343,12 @@ pub fn active_leave(k: u32, keep: bool) {
 }
 
 /// Pure ownership decision for `U::Mission::NotifyRemoved` (Bug 1: suppress another slot's banner).
-pub(crate) fn should_show_remove_notify(armed: bool, own_slot: u32, mission_owner: u32, show_slot: u32) -> bool {
+pub(crate) fn should_show_remove_notify(
+    armed: bool,
+    own_slot: u32,
+    mission_owner: u32,
+    show_slot: u32,
+) -> bool {
     if !armed || own_slot == 0 || own_slot > SLOTS_U32 {
         return true;
     }

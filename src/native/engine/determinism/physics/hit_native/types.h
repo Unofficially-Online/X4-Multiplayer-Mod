@@ -13,6 +13,7 @@
 #define HITN_CANCEL 0x99aa90u
 #define HITN_DEFAULTS 0xe645b0u
 #define HITN_KILL X4_RVA_COMPONENT_KILL
+#define HITN_FLUSH X4_RVA_EVENT_SYSTEM_FLUSH_COMMAND_QUEUE /* pinned by session/join/join/pins.h */
 #define HITN_FIND X4_RVA_UNIVERSE_ID_MAP_FIND
 #define HITN_MAP X4_RVA_UNIVERSE_ID_MAP
 #define HITN_BULLET_VTABLE X4_RVA_BULLET_VTABLE
@@ -63,6 +64,7 @@ typedef uintptr_t (*hitn_cast_fn)(void *, void *, const float *, const float *, 
 typedef void (*hitn_onhit_fn)(void *, void *, const float *, const float *, double);
 typedef void (*hitn_cancel_fn)(void *, unsigned);
 typedef void (*hitn_kill_fn)(void *, unsigned, void *, double);
+typedef void (*hitn_flush_fn)(void);
 typedef unsigned char *(*hitn_defaults_fn)(uintptr_t);
 typedef void *(*hitn_find_fn)(void *, uint64_t, unsigned);
 typedef struct {

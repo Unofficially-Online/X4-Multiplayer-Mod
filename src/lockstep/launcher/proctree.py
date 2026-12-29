@@ -89,7 +89,7 @@ def snapshot():
 def linux_snapshot():
     """{pid: Proc} from /proc (the start time from its stat and the boot time); {} without /proc."""
     try:
-        boot = next(float(line.split()[1]) for line in Path('/proc/stat').read_text().splitlines() if line.startswith('btime '))
+        boot = next(float(line.split()[1]) for line in Path('/proc/stat').read_text(encoding='utf-8').splitlines() if line.startswith('btime '))
         tick = os.sysconf('SC_CLK_TCK')
     except (OSError, StopIteration, ValueError, AttributeError):
         return {}
@@ -98,7 +98,7 @@ def linux_snapshot():
         if not entry.name.isdigit():
             continue
         try:
-            text = (entry / 'stat').read_text()
+            text = (entry / 'stat').read_text(encoding='utf-8')
         except OSError:
             continue
         name, _, rest = text.rpartition(')')

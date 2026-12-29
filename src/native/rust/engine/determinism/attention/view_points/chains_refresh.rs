@@ -45,7 +45,7 @@ fn attention_set(component: Option<Component>, level: c_int) {
 }
 
 /// The gate's own recompute of one level: never a client-local scope for the UI filter.
-fn level_recompute(component: Component) {
+pub fn level_recompute(component: Component) {
     STATE.counts.refreshing.bump();
     attention_set(Some(component), LEVEL_COMPUTE);
     STATE.counts.refreshing.drop_one();

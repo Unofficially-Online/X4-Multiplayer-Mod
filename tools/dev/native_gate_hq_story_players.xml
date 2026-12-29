@@ -23,19 +23,38 @@
      An older save that stands at this step heals by being played on: X4 makes the cues its save does not know, and they wait
      when the cue above them has run. Once the step has fired the story is whose it was.
      The checks read simulation state alone (places, the scripts' own states), so every client decides at the same step.
-     Behind the story's last line Boso Ta talks to its player and sends the ship that picks them up: the last two changes here
-     and native_gate_hq_usual_way.xml. Open: the stock story only exists when the game's own start is a Terran one.
+     THE GAME'S START IS ANOTHER ONE: the stock story begins only in a game of a Terran start. In a session of one company
+     whose host has another start and a friend a Terran one, md/x4lan_story.xml makes the station X4 has only in a Terran
+     game, writes the friend's start into md.$X4LAN_TerranWay and signals the story's first cue (native_gate_session_start.py
+     way_actions); from there on it is the story of a Terran game. Player 1 then counts as given it never: X4's Terran story
+     ends without it for any other start. Without that signal the first cue is as X4 has it, at the same conditions.
+     With a company each, players 2..N have their own copies of this script, their own station and their own headquarters
+     plot (native_gate_plot_copies.py 'terran_way'); this script is then player 1's.
      Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
 <diff>
+ <replace sel="/mdscript/cues/cue[@name='Start']/conditions">
+  <conditions>
+   <check_any>
+    <check_all comment="as X4 has it">
+     <event_cue_signalled cue="md.Setup.Start"/>
+     <check_value value="player.galaxy.macro.ismacro.{macro.xu_ep2_universe_macro}"/>
+     <check_value value="player.module == 'x4ep1_gamestart_terran1' or player.module == 'x4ep1_gamestart_terran2' or gamestart.storystate.story_hq_secret_service"/>
+    </check_all>
+    <event_cue_signalled comment="a friend's Terran start in a game of another one: our own signal"/>
+   </check_any>
+  </conditions>
+ </replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/actions/set_value[@name='$PioneerVariant']/@exact">not $HasCustomGamestartSkip and (if @md.$X4LAN_TerranWay then md.$X4LAN_TerranWay else player.module) == 'x4ep1_gamestart_terran2'</replace>
  <add sel="/mdscript/cues/cue[@name='Start']/cues">
   <cue name="X4LAN_StoryAsk" checkinterval="1s">
    <conditions>
     <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.count gt 1"/>
     <check_value value="player.entity == global.$X4LAN_Players.{1}" comment="still nobody's: asked as player 1"/>
     <check_value value="Ch1_Intro_At_Scientist.state == cuestate.waiting and @$ScientistShip.exists and $ScientistShip.sector.exists"/>
+    <check_value value="not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0 and @md.$X4LAN_WayStation.keys.count gt 0)" comment="a company each with a story each: this one is player 1's"/>
     <check_any>
      <check_all comment="player 1 was not given the mission: whoever was">
-      <check_value value="not (@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' then (@md.GS_Terran2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2.Ch3_Complete.state == cuestate.cancelled) else (@md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled)))"/>
+      <check_value value="not (@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' then (@md.GS_Terran2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2.Ch3_Complete.state == cuestate.cancelled) else (player.module == 'x4ep1_gamestart_terran1' and (@md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled))))"/>
       <check_any>
        <check_value value="global.$X4LAN_Players.count ge 2 and (@md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.cancelled)"/>
        <check_value value="global.$X4LAN_Players.count ge 3 and (@md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.cancelled)"/>
@@ -61,7 +80,7 @@
     </check_any>
    </conditions>
    <actions>
-    <set_value name="$X4LAN_Both" exact="@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' then (@md.GS_Terran2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2.Ch3_Complete.state == cuestate.cancelled) else (@md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled))"/>
+    <set_value name="$X4LAN_Both" exact="@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' then (@md.GS_Terran2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2.Ch3_Complete.state == cuestate.cancelled) else (player.module == 'x4ep1_gamestart_terran1' and (@md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled)))"/>
     <set_value name="$X4LAN_Slot" exact="0"/>
     <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 2 and (@md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{2}.exists and @global.$X4LAN_Players.{2}.sector.exists and global.$X4LAN_Players.{2}.sector == $ScientistShip.sector and global.$X4LAN_Players.{2}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="2"/></do_if>
     <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 3 and (@md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{3}.exists and @global.$X4LAN_Players.{3}.sector.exists and global.$X4LAN_Players.{3}.sector == $ScientistShip.sector and global.$X4LAN_Players.{3}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="3"/></do_if>
@@ -101,13 +120,16 @@
   </cue>
   <cue name="X4LAN_StoryTake">
    <conditions><event_cue_signalled/></conditions>
+   <actions><set_value name="$X4LAN_Taker" exact="@$X4LAN_Slot" comment="for the others' copies of the usual way (native_gate_plot_copies.py share_way)"/></actions>
   </cue>
  </add>
  <!-- The story's last line hands the station to X4's usual headquarters script, which nobody owns: Boso Ta's talk came to player
       1, who alone may answer a talk nobody owns, and the ship that picks the player up was made beside player 1. The player who
       flew the chapter stood in the spacesuit in a far sector. So the last cue notes at its beginning who flies it (its mission
       ends ten seconds before its last line, and with it what gives the story back to them behind a load), and its last line leaves
-      the station with that note in the usual script, which goes to that player first (X4LAN_PassKeep there).
+      the station with that player's own copy of the usual script (native_gate_plot_copies.py: every player gets a headquarters
+      of their own, also in one shared company), or, in a game from before the copies, with that note in the usual script,
+      which goes to that player first (X4LAN_PassKeep there).
       Player 1, a player alone, numbers that are not the places in the list just now (one of several players left), or a usual
       script without our cues: X4's own line. -->
  <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch3_HQ_EVA']/cues/cue[@name='Ch3_HQ_EVA_Objective']/cues/cue[@name='Ch3_HQ_Warping']/actions[1]">
@@ -121,14 +143,35 @@
  </add>
  <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch3_HQ_EVA']/cues/cue[@name='Ch3_HQ_EVA_Objective']/cues/cue[@name='Ch3_HQ_Warping']/actions[10]/signal_cue_instantly">
   <debug_text text="'[X4LAN] HQ_HANDOVER slot=%s keeper=%s station=%s time=%s'.[@$X4LAN_Flyer, @md.X4Ep1_Mentor_Subscriptions.X4LAN_HandOverLate.state, $HQ, player.age]"/>
-  <do_if value="$X4LAN_Flyer? and $X4LAN_Flyer ge 2 and not global.$X4LAN_PlayerSlots? and @md.X4Ep1_Mentor_Subscriptions.X4LAN_HandOverLate.state == cuestate.waiting">
+  <set_value name="$X4LAN_K" exact="@$X4LAN_Flyer" comment="the place in the list; the copies go by the player's number"/>
+  <do_if value="$X4LAN_K and global.$X4LAN_PlayerSlots?"><set_value name="$X4LAN_K" exact="(global.$X4LAN_PlayerSlots.{$X4LAN_K})i"/></do_if>
+  <set_value name="$X4LAN_Next" exact="null"/>
+  <do_if value="$X4LAN_K == 1" comment="player 1 has a copy only where another player holds the script itself (a shared save)"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P1.Phase_Terranborn"/></do_if>
+  <do_elseif value="$X4LAN_K == 2"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P2.Phase_Terranborn"/></do_elseif>
+  <do_elseif value="$X4LAN_K == 3"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P3.Phase_Terranborn"/></do_elseif>
+  <do_elseif value="$X4LAN_K == 4"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P4.Phase_Terranborn"/></do_elseif>
+  <do_elseif value="$X4LAN_K == 5"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P5.Phase_Terranborn"/></do_elseif>
+  <do_elseif value="$X4LAN_K == 6"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P6.Phase_Terranborn"/></do_elseif>
+  <do_elseif value="$X4LAN_K == 7"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P7.Phase_Terranborn"/></do_elseif>
+  <do_elseif value="$X4LAN_K == 8"><set_value name="$X4LAN_Next" exact="@md.X4Ep1_Mentor_Subscriptions_P8.Phase_Terranborn"/></do_elseif>
+  <do_if value="@md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies and md.X4Ep1_Mentor_Subscriptions.Phase_Terranborn.state == cuestate.waiting and md.X4Ep1_Mentor_Subscriptions.X4LAN_Arrival.state == cuestate.waiting
+                 and not md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_HolderSlot? and not @md.X4Ep1_Mentor_Subscriptions.Start.$HQ.exists and not @md.X4Ep1_Mentor_Subscriptions.Start.$BoronMet
+                 and @md.X4Ep1_Mentor_Subscriptions.Phase_Boron_Player_Enters_Heretics_End.state != cuestate.complete" comment="one company, the first station: X4's own script, which sleeps for it">
+   <set_value name="$X4LAN_Next" exact="null"/>
+  </do_if>
+  <do_if value="$X4LAN_Next and $X4LAN_Next.state == cuestate.waiting">
+   <signal_cue_instantly cue="$X4LAN_Next" param="$HandoverTable"/>
+  </do_if>
+  <do_elseif value="$X4LAN_Flyer? and $X4LAN_Flyer ge 2 and not global.$X4LAN_PlayerSlots? and @md.X4Ep1_Mentor_Subscriptions.X4LAN_HandOverLate.state == cuestate.waiting">
    <set_value name="md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_HandoverTime" exact="player.age"/>
    <set_value name="md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_HolderSlot" exact="$X4LAN_Flyer"/>
    <set_value name="md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Handover" exact="$HandoverTable"/>
-  </do_if>
+  </do_elseif>
   <do_else>
    <signal_cue_instantly cue="md.X4Ep1_Mentor_Subscriptions.Phase_Terranborn" param="$HandoverTable"/>
   </do_else>
+  <remove_value name="$X4LAN_K"/>
+  <remove_value name="$X4LAN_Next"/>
   <remove_value name="$X4LAN_Flyer"/>
  </replace>
 </diff>

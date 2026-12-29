@@ -106,6 +106,8 @@ static volatile LONG64 pres_targets;
 /* A walking slot shows no controlled ship in the scope: no cockpit HUD and no radar (walk_hud). */
 static int pres_walk_hud;
 static volatile LONG64 pres_walk_scopes;
+/* Scopes in which slot k's cover was not slot 1's. */
+static volatile LONG64 pres_covers;
 static void (*pres_plan_fn[2])(void *); /* [0] sits, [1] on foot (tests replace them) */
 static int pres_plan_state; /* 0 not set up, 1 usable, -1 left to X4 (pins or a fault) */
 static int pres_plan_first = -1; /* the byte before this module's first change (put back at the stop) */

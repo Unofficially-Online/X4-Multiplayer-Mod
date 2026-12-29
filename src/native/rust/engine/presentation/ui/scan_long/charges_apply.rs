@@ -7,6 +7,8 @@ use x4::{Address, CText};
 
 use super::c_api;
 use super::charge_compute::{delay, duration, duration_global, power_at, start_global};
+use super::charge_sound;
+use super::finds;
 use super::mode_read::{in_scan_mode, may_start};
 use super::state::STATE;
 use super::types::{FULL_SECONDS, NO_START, NO_START_ABOVE, PLAYER_SLOTS, Slot};
@@ -75,6 +77,7 @@ fn charge_start(k: u32, mut slot: Slot, player_object: Address, now: f64) {
     }
     STATE.starts.set(STATE.starts.get() + 1);
     STATE.last_tick.set(c_api::issued());
+    charge_sound::begin(k, player_object);
 }
 
 /// The mode left while charging: the charge is gone, nothing is sent.
@@ -87,6 +90,7 @@ fn charge_cancel(k: u32, mut slot: Slot, player_object: Address) {
         start_global().store_plain::<f64>(NO_START);
     }
     STATE.cancelled.set(STATE.cancelled.get() + 1);
+    charge_sound::end(k, player_object);
 }
 
 /// A running charge stepped: the power a release now decides (at its capture time), shown for slots 2..N,
@@ -127,6 +131,6 @@ fn charge_step(k: u32, mut slot: Slot, player_object: Address, now: f64, release
         STATE.slots.set_at(i, slot);
         STATE.sends.set(STATE.sends.get() + 1);
         STATE.last_tick.set(c_api::issued());
-        c_api::send(player_object); // clears the charging byte itself
+        finds::send_of(k, || c_api::send(player_object)); // clears the charging byte itself
     }
 }

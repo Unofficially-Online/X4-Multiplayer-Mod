@@ -19,8 +19,8 @@ use super::c_api::{self, JoinEngine, SrcsScratch, Tables};
 use super::listener_key::listener_key;
 use super::records::{SrcsRecord, SrcsSet};
 use super::x4_needs::{
-    LSTN_ENTRY, LSTN_TABLE, SRCS_BASE, SRCS_BOOK, SRCS_COMPONENT, SRCS_ENTRY, SRCS_HANDLERS, SRCS_SCRIPT, SRCS_STACK,
-    SRCS_TOP, SRCS_TYPES, SRCS_VALUE, SRCS_VALUES,
+    LSTN_ENTRY, LSTN_TABLE, SRCS_BASE, SRCS_BOOK, SRCS_COMPONENT, SRCS_ENTRY, SRCS_HANDLERS, SRCS_SCRIPT,
+    SRCS_STACK, SRCS_TOP, SRCS_TYPES, SRCS_VALUE, SRCS_VALUES,
 };
 
 /// The most keyed sources of one listener read (C's JOIN_SRCS_MAX; the join's bound).
@@ -291,14 +291,17 @@ pub fn revalue(kind: u32, l: Address, from: Address, to: Address) -> u32 {
         let handlers = number(at(top.offset(SRCS_SCRIPT))?.offset(SRCS_HANDLERS))?;
         let base = number(top.offset(SRCS_BASE))?;
         let v = bounds(stack.offset(SRCS_VALUES), SRCS_VALUE, VALUES)?;
-        let (old, now) = (number(from.offset(8)).filter(|x| *x != 0)?, number(to.offset(8)).filter(|x| *x != 0)?);
+        let (old, now) =
+            (number(from.offset(8)).filter(|x| *x != 0)?, number(to.offset(8)).filter(|x| *x != 0)?);
         let n = ((v[1] - v[0]) / SRCS_VALUE) as u64;
         let own = base.checked_add(handlers).filter(|x| *x <= n)?;
         let (first, end) = if kind == 1 { (own, n) } else { (0, own) };
         let mut changed = 0u32;
         for i in first..end {
             let value = Address::new(v[0] + i as usize * SRCS_VALUE);
-            if c_api::reader().read::<u32>(value) == Some(SRCS_COMPONENT) && number(value.offset(8)) == Some(old) {
+            if c_api::reader().read::<u32>(value) == Some(SRCS_COMPONENT)
+                && number(value.offset(8)) == Some(old)
+            {
                 changed += u32::from(c_api::poke(value.offset(8), &now.to_le_bytes()) != 0);
             }
         }

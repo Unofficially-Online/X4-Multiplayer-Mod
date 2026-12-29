@@ -5,8 +5,8 @@
 //! census record prefix.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{LargeInteger, Volatile, flag, row, slice_mut};
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::{LargeInteger, Volatile, flag, row, slice_mut};
 use x4::patch::OwnPage;
 use x4::{Address, CText};
 
@@ -198,6 +198,9 @@ x4::c_api! {
         fn ppar_pipe_rest(manager: *mut u8) -> c_int =
             crate::perf::pipe_path::rest(Address::new(manager as usize));
         fn ppar_pipe_joined() = crate::perf::pipe_path::joined();
+        // X4MP_V4_RADAR (perf/v3_scripts/radar): whether the radar is joined behind the scripts; its join is made.
+        fn ppar_pipe_radar() -> c_int = flag(crate::perf::pipe_path::radar_late());
+        fn ppar_radar_joined() = crate::perf::v3_scripts::radar_joined();
         fn ppar_pipe_stop() = crate::perf::pipe_path::stop();
         // UI helper & own_ui bridge from C ui_replay (modules.txt builds ui_replay from C by default).
         fn ppar_ui_thread_install() = crate::presentation::ui::replay::ui_replay::ui_thread::install();
@@ -239,6 +242,8 @@ x4::c_api! {
         fn pipe_token(manager: Address) -> c_int = "path_pipe_token(manager)";
         fn pipe_join(manager: Address, stopping: c_int) -> c_int = "path_pipe_join(manager, stopping)";
         fn pipe_post(manager: Address) = "path_pipe_post(manager)";
+        fn pipe_radar() = "path_pipe_radar()";
+        fn radar_joins() -> c_int = "PATH_PIPE_RADAR";
         fn travel_installed() -> c_int = "travel_installed";
         fn tsnap_installed() -> c_int = "tsnap_installed";
         fn pbud_installed() -> c_int = "pbud_installed";

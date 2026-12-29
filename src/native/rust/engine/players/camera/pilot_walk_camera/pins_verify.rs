@@ -11,9 +11,7 @@ use super::c_api;
 use super::state::{STATE, TRANSLATION_VTABLE};
 
 /// 9.00 RVA of `U::TranslationCameraMovementController` vtable (mapped to `0x2bae990` on 634655).
-const TRANSLATION_VTABLE_RVA: u32 = 0x2bae460;
-/// 9.00 RVA of `U::TranslationCameraMovementController` slot 49 (`Pose`, mapped to `0x989b30` on 634655).
-const TRANSLATION_POSE_RVA: u32 = 0x989a10;
+pub(super) const TRANSLATION_VTABLE_RVA: u32 = 0x2bae460;
 /// 9.00 RVA of `U::TranslationCameraMovementController` slot 54 (`Finished`, mapped to `0x977e00` on 634655).
 const TRANSLATION_FINISHED_RVA: u32 = 0x977ce0;
 
@@ -85,25 +83,24 @@ pub fn pins() -> bool {
         image::address(head_vtable.rva),
         image::address(shake_vtable.rva),
     ]);
-    // Also recognize U::TranslationCameraMovementController (combat hit camera jolt from 0xd7a63e)
-    // when its vtable and Pose/Finished slots match the running image.
-    let trans_vt = if image::mapped(TRANSLATION_VTABLE_RVA)
-        && image::mapped(TRANSLATION_POSE_RVA)
-        && image::mapped(TRANSLATION_FINISHED_RVA)
-    {
-        let vt = image::address(TRANSLATION_VTABLE_RVA);
-        let pose_entry = vt.offset(pose.offset()).read::<usize>();
-        let fin_entry = vt.offset(finished.offset()).read::<usize>();
-        if pose_entry == Some(image::address(TRANSLATION_POSE_RVA).value())
-            && fin_entry == Some(image::address(TRANSLATION_FINISHED_RVA).value())
-        {
-            vt
-        } else {
-            Address::NULL
-        }
+    TRANSLATION_VTABLE.set(translation_vtable(pose, finished));
+    true
+}
+
+/// The vtable of X4's combat hit jolt (made at 0xd7a63e), NULL when the image's is not the one studied: then its
+/// links stay unknown (`cam_jolt=0` in the row). Slot 6 is the chain's pose, the one function every link class
+/// shares; the jolt's own pose is slot 49 (0x989a10), which fpc_base patches, so it is not asked here.
+fn translation_vtable(pose: Slot, finished: Slot) -> Address {
+    if !image::mapped(TRANSLATION_VTABLE_RVA) || !image::mapped(TRANSLATION_FINISHED_RVA) {
+        return Address::NULL;
+    }
+    let vtable = image::address(TRANSLATION_VTABLE_RVA);
+    let holds = |slot: Slot, rva: u32| {
+        vtable.offset(slot.offset()).read::<usize>() == Some(image::address(rva).value())
+    };
+    if holds(pose, link::proposed::function::POSE.rva) && holds(finished, TRANSLATION_FINISHED_RVA) {
+        vtable
     } else {
         Address::NULL
-    };
-    TRANSLATION_VTABLE.set(trans_vt);
-    true
+    }
 }

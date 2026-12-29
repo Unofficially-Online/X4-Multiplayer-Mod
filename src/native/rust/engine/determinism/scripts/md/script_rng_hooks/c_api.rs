@@ -2,8 +2,8 @@
 //! for session/join/join.h; the scope run for md/script_rng_md.h and the tests; the two hooks X4 calls through the
 //! swapped vtable entries; the entry swap other modules use; arming, the tick check, restore, status. Every
 //! script_rng_* variable the hooks read or write is the script RNG's (imports).
-use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, flag};
 use x4::{Address, CText, image};
 
 use super::events_hook::{cue_event, stack_event};
@@ -123,6 +123,12 @@ x4::c_api! {
         fn restores() -> i64 = "script_rng_restores";
         fn failures() -> i64 = "script_rng_failures";
         fn draws() -> u64 = "script_rng_draws";
+        fn load_asked() -> c_int = "script_rng_load.deaf != NULL";
+        fn load_deaf(cue: Opaque) -> c_int = "script_rng_load.deaf ? script_rng_load.deaf(cue) : 0";
+        fn load_heard() = "(void)(script_rng_load.deaf = NULL, script_rng_load.made = 0)";
+        fn load_unheard() = "(void)InterlockedIncrement64(&script_rng_load.unheard)";
+        fn made_now() -> c_int = "script_rng_made_now()";
+        fn made_unheard() = "(void)InterlockedIncrement64(&script_rng_load.made_unheard)";
         fn draws_unknown() -> i64 = "script_rng_draws_unknown";
         fn self_ticks() -> u64 = "script_rng_self";
         fn microseconds(ticks: u64) -> u64 = "script_rng_us(ticks)";
@@ -182,5 +188,8 @@ x4::c_api! {
         SCRIPT_RNG_OPT_TRACE = OPTION_TRACE;
         SCRIPT_RNG_OPTIONS = OPTIONS;
         SCRIPT_RNG_RING = RING_ROWS;
+    }
+    c_includes {
+        "determinism/scripts/md/script_rng_hooks/c_shared_load.h";
     }
 }

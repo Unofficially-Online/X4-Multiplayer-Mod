@@ -434,6 +434,10 @@ pub const FOBJ_ALLOC: u32 = x4::data::memory::function::ALLOCATE.rva;
 pub const FOBJ_MAX: u32 = 4096;
 /// Entry without a portable object key.
 pub const FOBJ_UNMAPPED: u32 = 1;
+/// The field number of a region's own list of objects that left their field.
+pub const FOBJ_WAITING: u32 = u32::MAX;
+/// Vector of the runtime IDs in that list.
+pub const FOBJ_WAITING_IDS: usize = x4::data::region::OBJECTS;
 /// Previous link of a list node.
 pub const FOBJ_PREV: usize = 8;
 /// Object reference inside a list node.

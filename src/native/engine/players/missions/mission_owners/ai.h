@@ -18,6 +18,107 @@ static unsigned mpp_ai_seat_of(uintptr_t ship) {
     }
     return 0;
 }
+/* ---- A company's own ships and stations (native_gate_company_ai_frames) ---- */
+
+/* Own companies: an AI frame whose entity and the ship or station it serves (its first ancestor of X4's
+ * controllables within MPP_AI_ABOARD_DEPTH parent steps, mpp_cmd_is_ship) are both owned by slot k's own
+ * company runs in slot k's scope, as a frame aboard slot k's seated ship does: X4's player-owned branches
+ * (blacklists, fight rules, restock, the player trader) answer for that company. Slot k's company is the
+ * faction its scope puts in (mpp_faction_of) while that is a pool faction x4lan_player<k>: a shared
+ * company is X4's player faction, never a pool one, so nothing changes there, nor for player 1's own ships
+ * or an NPC's. Read from the simulation only (the owners and the slot table, once a step). The frame
+ * thread alone: the table is plain memory, so a frame on another thread is an NPC's as before, counted
+ * (mpp_ai_company_thread, wanted 0). */
+static struct {
+    int on, any;
+    volatile LONG64 found, thread;
+    uint64_t step; /* stats.issued + 1 when read; 0 not read */
+    void *of[PILOT_SLOTS + 1];
+} mpp_companies;
+#define mpp_ai_company_on mpp_companies.on
+#define mpp_ai_company mpp_companies.found
+#define mpp_ai_company_thread mpp_companies.thread
+static int fpres_pool_faction(const unsigned char *faction);
+static int mpp_cmd_is_ship(const unsigned char *component);
+/* 1 when some slot 2..N has a company of its own this step. */
+static int mpp_ai_companies_read(void) {
+    if (mpp_companies.step != stats.issued + 1u) {
+        mpp_companies.step = stats.issued + 1u;
+        mpp_companies.any = 0;
+        for (unsigned k = 0; k <= PILOT_SLOTS; k++) {
+            void *own = k >= 2 && pslots[k].player ? mpp_faction_of(k) : NULL;
+            mpp_companies.of[k] = own && fpres_pool_faction((const unsigned char *)own) ? own : NULL;
+            mpp_companies.any |= mpp_companies.of[k] != NULL;
+        }
+        void *volatile *const cell = mpp_faction_cell(); /* player 1's, also inside another slot's scope */
+        mpp_companies.of[1] = mpp_faction_open ? mpp_faction_saved : cell ? *cell : NULL;
+    }
+    return mpp_companies.any;
+}
+/* The true owner's faction; 0 none. A ship or station and a person keep it at different places
+ * (X4_OFF_OBJECT_TRUE_OWNER, X4_OFF_ENTITY_OWNER): the object's own getter says at which, any other getter gives
+ * none. Read, not called. */
+static uintptr_t mpp_true_owner(uintptr_t object) {
+    uintptr_t vtable = 0, getter = 0, owner = 0;
+    uint64_t code = 0;
+    if (!script_rng_read((const void *)object, &vtable, 8) || !vtable ||
+        !script_rng_read((const void *)(vtable + 8u * X4_SLOT_COMPONENT_OWNER), &getter, 8) ||
+        !script_rng_read((const void *)getter, &code, 8)) {
+        return 0;
+    }
+    const unsigned at = code == MPP_OWNER_GETTER(X4_OFF_OBJECT_TRUE_OWNER) ? X4_OFF_OBJECT_TRUE_OWNER
+                        : code == MPP_OWNER_GETTER(X4_OFF_ENTITY_OWNER)    ? X4_OFF_ENTITY_OWNER
+                                                                           : 0;
+    return at && script_rng_read((const void *)(object + at), &owner, 8) ? owner : 0;
+}
+/* The ship or station this object is or is aboard: its first ancestor of that class; 0 none. */
+static uintptr_t mpp_controllable_of(uintptr_t object) {
+    for (unsigned depth = 0; object && depth <= MPP_AI_ABOARD_DEPTH; depth++) {
+        if (mpp_cmd_is_ship((const unsigned char *)object)) {
+            return object;
+        }
+        uintptr_t up = 0;
+        if (!script_rng_read((const void *)(object + MPP_AI_PARENT), &up, 8) || up == object) {
+            break;
+        }
+        object = up;
+    }
+    return 0;
+}
+/* The slot (2..N) whose own company owns this object and the ship or station it is or serves; 1 for player 1's
+ * company while another slot has one of its own; 0 none. The frame thread. */
+static unsigned mpp_company_whose(uintptr_t entity) {
+    const uintptr_t owner = entity && mpp_ai_companies_read() ? mpp_true_owner(entity) : 0;
+    if (!owner) {
+        return 0;
+    }
+    unsigned k = 2;
+    while (k <= PILOT_SLOTS && (uintptr_t)mpp_companies.of[k] != owner) {
+        k++;
+    }
+    if (k > PILOT_SLOTS) {
+        return (uintptr_t)mpp_companies.of[1] == owner; /* else an NPC's, or a shared company's */
+    }
+    /* not company k's crew aboard somebody else's ship or station */
+    const uintptr_t object = mpp_controllable_of(entity);
+    return object && mpp_true_owner(object) == owner ? k : 0;
+}
+/* The slot (2..N) whose own company owns this AI entity and the controllable it serves; 0 none. */
+static unsigned mpp_ai_company_of(uintptr_t entity) {
+    if (!mpp_ai_company_on || !entity) {
+        return 0;
+    }
+    if (!pslot_frame_thread()) {
+        InterlockedIncrement64(&mpp_ai_company_thread);
+        return 0;
+    }
+    const unsigned k = mpp_company_whose(entity);
+    if (k < 2) {
+        return 0; /* an NPC's, player 1's, or a shared company's: as before */
+    }
+    InterlockedIncrement64(&mpp_ai_company);
+    return k;
+}
 /* All three presentation paths check the same context before walking an AI entity's parents. */
 static uintptr_t mpp_ai_entity(uintptr_t context) {
     uintptr_t vtable = 0, entity = 0;
@@ -53,8 +154,9 @@ static unsigned mpp_ai_scrap_of(uintptr_t context, uintptr_t entity) {
     }
     return 0;
 }
-/* The slot (2..N) whose player is this AI script context's entity or that entity's parent, or whose seated ship the
- * entity is aboard, or who walks in the ship this order has taken apart; 0 none. */
+/* The slot (2..N) whose player is this AI script context's entity or that entity's parent, or whose seated
+ * ship the entity is aboard, or who walks in the ship this order has taken apart, or (own companies) whose
+ * company owns the entity and the controllable it serves; 0 none. */
 static unsigned mpp_ai_slot_of(uintptr_t context) {
     uintptr_t parent = 0;
     unsigned k = 2;
@@ -74,7 +176,7 @@ static unsigned mpp_ai_slot_of(uintptr_t context) {
         }
     }
     if (!script_rng_read((const void *)(entity + MPP_AI_PARENT), &parent, 8) || !parent) {
-        return 0;
+        return mpp_ai_company_of(entity);
     }
     for (unsigned i = k; i <= PILOT_SLOTS; i++) {
         if (pslots[i].player && (uintptr_t)pslots[i].player == parent) {
@@ -93,7 +195,8 @@ static unsigned mpp_ai_slot_of(uintptr_t context) {
         }
         parent = up;
     }
-    return mpp_ai_scrap_of(context, entity);
+    const unsigned walks = mpp_ai_scrap_of(context, entity);
+    return walks ? walks : mpp_ai_company_of(entity);
 }
 /* What a player's own AI scripts show is that player's: slot k's while its scope is open, slot 1's for X4's
  * own player and its children outside every scope. Presentation only; the frame thread. */
@@ -129,7 +232,8 @@ static int mpp_ai_slot1_of(uintptr_t context) {
     if (parent == (uintptr_t)pslot_p1) {
         return 1;
     }
-    const uintptr_t ship1 = pilot_slots[0].resolved ? (uintptr_t)mpp_cmd_component(pilot_slots[0].runtime) : 0;
+    const uintptr_t ship1 =
+            pilot_slots[0].resolved ? (uintptr_t)mpp_cmd_component(pilot_slots[0].runtime) : 0;
     for (unsigned depth = 1; ship1 && parent && depth <= MPP_AI_ABOARD_DEPTH; depth++) {
         if (parent == ship1) {
             return 1;

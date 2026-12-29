@@ -8,7 +8,8 @@
 /* ---- Arming ---- */
 
 static int lua_mpp_discovery(lua_State *L) {
-    const int ok = accept_ui() && mpp_armed && !stats.issued && p_lua_tonumber(L, 1) == 1.0 && ofd_install();
+    const int ok = accept_ui() && mpp_armed && (!stats.issued || ofd_installed) &&
+                   p_lua_tonumber(L, 1) == 1.0 && ofd_install();
     p_lua_pushnumber(L, ok);
     return 1;
 }

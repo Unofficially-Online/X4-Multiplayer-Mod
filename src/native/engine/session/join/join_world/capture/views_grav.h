@@ -379,6 +379,20 @@ sorted:
         if (!JOIN_PUSH(t->gravs, t->ngravs, scap, r)) {
             ++join_cap.grav_fault;
         }
+        /* and the sectors of its round: the joiner's load may list one more */
+        for (uint32_t i = 0; ai_sched_orders && i + ai_sched_left < ai_sched_order_count; i++) {
+            memset(&r, 0, sizeof(r));
+            r.kind = JOIN_GRAVS_LISTED;
+            r.index = i;
+            r.portable = ai_sched_keys[ai_sched_perm[i]];
+#ifdef JW_PLANT_GRAVLISTED
+            r.portable += !i;
+#endif
+            if (!JOIN_PUSH(t->gravs, t->ngravs, scap, r)) {
+                ++join_cap.grav_fault;
+                break;
+            }
+        }
     }
     if (t->ngrav) {
         qsort(t->grav, t->ngrav, sizeof(*t->grav), join_grav_cmp);
@@ -464,11 +478,22 @@ static int join_grav_shape(const join_grav_rec *g, uint32_t ng, const join_gravc
     }
     for (uint32_t i = 0; i < ns; i++) {
         const join_gravs_rec *r = &s[i];
-        if (r->kind == JOIN_GRAVS_CURSOR) { /* once, last, portable 0, no flags, a cursor inside the list */
-            if (r->portable || r->flags || r->reserved || !r->index || r->value >= r->index || i + 1 != ns) {
+        if (r->kind == JOIN_GRAVS_LISTED) { /* behind the cursor, counted from 0, in the order of their keys */
+            const join_gravs_rec *b = i ? r - 1 : NULL;
+            if (!b || b->kind < JOIN_GRAVS_CURSOR || !r->portable || r->value || r->flags || r->reserved ||
+                r->index != (b->kind == JOIN_GRAVS_LISTED ? b->index + 1u : 0u) ||
+                (r->index && r->portable < b->portable)) {
                 return 0;
             }
-            if (i && s[i - 1].kind == JOIN_GRAVS_CURSOR) {
+            continue;
+        }
+        if (r->kind == JOIN_GRAVS_CURSOR) { /* once, last but for its round's sectors, portable 0, no flags, a
+                                             * cursor inside the list */
+            if (r->portable || r->flags || r->reserved || !r->index || r->value >= r->index ||
+                (i + 1 != ns && r[1].kind != JOIN_GRAVS_LISTED)) {
+                return 0;
+            }
+            if (i && s[i - 1].kind >= JOIN_GRAVS_CURSOR) {
                 return 0;
             }
             continue;

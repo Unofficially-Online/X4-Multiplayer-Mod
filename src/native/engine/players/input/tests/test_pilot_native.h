@@ -327,6 +327,30 @@ static void test_pilot_native_controls(void) {
     *contexts = 1;
     *flight = 0;
     test_pnat_refreshes = 0;
+    { /* a UI reload asked for in the first step, long before the take: held from that pass on */
+        static unsigned char branch[16];
+        static volatile unsigned char asked = 1;
+        const uint64_t word = UIRH_ORIGINAL, first = uirh_first_tick, passes = uirh_passes;
+        unsigned char *const site_was = uirh_site;
+        const volatile unsigned char *const flag_was = uirh_flag;
+        const int armed_was = uirh_armed, patched_was = uirh_patched, held_was = uirh_held;
+        memcpy(branch + 1, &word, 8);
+        uirh_site = branch + 1;
+        uirh_flag = &asked;
+        uirh_armed = 1;
+        uirh_patched = uirh_held = 0;
+        assert(pnat_pass(1, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock) &&
+               uirh_patched && uirh_held && uirh_first_tick == 1 && asked == 1 &&
+               memcmp(branch + 1, &word, 8) != 0);
+        assert(uirh_uninstall() && !memcmp(branch + 1, &word, 8) && asked == 1);
+        uirh_site = site_was;
+        uirh_flag = flag_was;
+        uirh_armed = armed_was;
+        uirh_patched = patched_was;
+        uirh_held = held_was;
+        uirh_first_tick = first;
+        uirh_passes = passes;
+    }
     assert(pnat_pass(7, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock) &&
            pilot_controls_owned && *counter == 1 && !*contexts && !strcmp(pnat_stage, "parked"));
     assert(pnat_pass(8, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock) &&

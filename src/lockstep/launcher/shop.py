@@ -14,6 +14,7 @@ from pathlib import Path
 STEAM, GOG = 'steam', 'gog'
 NAMES = {STEAM: 'Steam', GOG: 'GOG'}
 HERE = STEAM   # until an X4 was found: the sentences as they always were
+GALAXY = 'GOG Galaxy'
 
 # GOG's own list of installed games: one key per game or DLC, by GOG Galaxy and by gog.com's installers alike.
 GOG_KEYS = (r'SOFTWARE\WOW6432Node\GOG.com\Games', r'SOFTWARE\GOG.com\Games')
@@ -103,10 +104,48 @@ WORDS = (
     ('(Play in Steam, Multiplayer)', '(its icon on the desktop)'),
     ('the X4 that Steam started holds', 'your own X4 holds'),
     ("press Get this game's mods (Steam subscribes you; X4 fetches Workshop mods itself when it starts)",
-     "X4 from GOG has no Workshop, so ask the host for the mod's folder and put it into X4's extensions folder"),
+     "X4 from GOG cannot download Workshop mods. Look whether the mod's author offers it somewhere else too, for example "
+     "on Nexus Mods, take the same version as the host and put it into X4's extensions folder"),
     ("X4 updates Workshop mods itself when it starts: Get this game's mods",
-     "X4 from GOG has no Workshop: ask the host for this version of the mod's folder"),
+     "X4 from GOG cannot download Workshop mods: look whether the mod's author offers the host's version somewhere else "
+     "too, for example on Nexus Mods"),
 )
+
+
+# GOG Galaxy is Windows' only: on Linux the program that runs X4 (Heroic, Lutris) does these things, each with words of its own.
+GALAXY_STEPS = (
+    ("Let GOG Galaxy check X4's files (Manage installation, Verify / Repair)", "Let {program} check X4's files"),
+    ('In GOG Galaxy: X4: Foundations, the settings button beside Play, Manage installation. Check for updates, then Verify / Repair; '
+     'beta channels off.', 'In {program}: X4: Foundations: check for updates, then let it verify or repair the files.'),
+    (' (Manage installation, Verify / Repair)', ''), (' (Manage installation, Configure)', ''),
+    ('(its icon on the desktop)', '(x4-online in the application menu)'), ('(desktop or Start menu)', '(x4-online in the application menu)'))
+LINUX_PROGRAM = 'Heroic or Lutris'
+
+
+def program():
+    """The program that installs and updates GOG's X4 on this PC (linuxplat puts Linux' answer here; '': the player's own folder)."""
+    return GALAXY
+
+
+def manager():
+    """That program's name for a sentence."""
+    return program() or LINUX_PROGRAM
+
+
+def said(text):
+    """A sentence of ours about GOG Galaxy as this PC's players need it."""
+    return text if program() == GALAXY else on_linux(text, manager())
+
+
+def linux_words():
+    """WORDS as a player on Linux needs them: no GOG Galaxy there."""
+    return tuple((steam, on_linux(gog)) for steam, gog in WORDS)
+
+
+def on_linux(text, name=LINUX_PROGRAM):
+    for galaxy, linux in GALAXY_STEPS:
+        text = text.replace(galaxy, linux.format(program=name))
+    return text.replace(GALAXY, name)
 
 
 def words(value, shop=None):

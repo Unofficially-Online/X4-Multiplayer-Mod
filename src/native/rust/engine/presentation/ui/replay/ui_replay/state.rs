@@ -32,6 +32,14 @@ pub struct State {
     pub replaying: AtomicI32,
     /// Past the window: every wrapper is stock again.
     pub stopped: Cell<i32>,
+    /// Above 0 while this client's calls are another PC's to make, -1 while it answers for all (`events_push::mute`).
+    pub muted: Cell<i32>,
+    /// The other PC's answer has run: the number of the rule it made that is told next, else 0 (`events_push::mute`).
+    pub made: Cell<u32>,
+    /// Calls taken while muted, or made while this client answers for all.
+    pub muted_calls: Cell<u32>,
+    /// Rules made in calls taken while muted.
+    pub muted_creates: Cell<u32>,
     /// This client's captured events (a ring).
     pub queue: Cell<[Event; QUEUE]>,
     /// The queue's first event.
@@ -271,6 +279,10 @@ pub static STATE: State = State {
     pins_checked: Cell::new(0),
     replaying: AtomicI32::new(0),
     stopped: Cell::new(0),
+    muted: Cell::new(0),
+    made: Cell::new(0),
+    muted_calls: Cell::new(0),
+    muted_creates: Cell::new(0),
     queue: Cell::new([Event::EMPTY; QUEUE]),
     queue_head: Cell::new(0),
     queue_count: Cell::new(0),

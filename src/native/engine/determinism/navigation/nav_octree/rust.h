@@ -423,6 +423,8 @@ uint64_t *x4noct_state_noct_max_pending(void);
 #define noct_max_pending (*x4noct_state_noct_max_pending())
 uint64_t *x4noct_state_noct_held_deferred(void);
 #define noct_held_deferred (*x4noct_state_noct_held_deferred())
+uint64_t *x4noct_state_noct_asks_held(void);
+#define noct_asks_held (*x4noct_state_noct_asks_held())
 noct_row (*x4noct_state_noct_ring(void))[NOCT_RING];
 #define noct_ring (*x4noct_state_noct_ring())
 volatile int64_t *x4noct_state_noct_rows(void);

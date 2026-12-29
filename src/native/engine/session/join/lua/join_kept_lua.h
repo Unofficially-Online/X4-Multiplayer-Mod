@@ -14,7 +14,7 @@
  *   join_lua(T, text), join_lua_state()    the probe's state providers' text, saver in, joiner out
  *   join_status(), join_unpaired(i)        the JOIN status line; the admission's sample rows
  *   join_t1_row(i)                         the T+1 probe rows
- *   traffic_active_state(), traffic_active_restore(text), traffic_quiet_at(T), traffic_pass_status()
+ *   traffic_active_state(), traffic_active_restore(text), traffic_quiet_at(T, slot), traffic_pass_status()
  *                                          traffic around a join (determinism/attention/traffic_rows.h,
  *                                          determinism/physics/mass_traffic.h)
  *   join_<switch>(on), argument setters    one per switch below, before gate.join_load */
@@ -124,18 +124,20 @@ static int lua_traffic_active_state(lua_State *L) {
     }
     return 1;
 }
-/* gate.traffic_quiet_at(T): a present client's quiet traffic window for the join saving after T
+/* gate.traffic_quiet_at(T, slot): a present client's quiet traffic window for slot's join, saved after T
  * (determinism/physics/mass_traffic.h). */
 static int lua_traffic_quiet_at(lua_State *L) {
-    const double t = p_lua_tonumber(L, 1);
-    if (accept_ui() && isfinite(t) && floor(t) == t && t > 0) {
-        rrc_join_signal(1, (uint64_t)t);
+    const double t = p_lua_tonumber(L, 1), slot = p_lua_tonumber(L, 2);
+    const int asked = accept_ui() && isfinite(t) && floor(t) == t && t > 0 && isfinite(slot) &&
+                      floor(slot) == slot && slot >= 1 && slot <= PILOT_SLOTS;
+    if (asked) {
+        rrc_join_signal(1, (unsigned)slot, (uint64_t)t);
     }
-    const int ok =
-            accept_ui() && isfinite(t) && floor(t) == t && t > 0 && mt_quiet_at((uint64_t)t, stats.issued);
+    const int ok = asked && mt_quiet_at((uint64_t)t, stats.issued);
     if (ok) {
         /* The hot join's save holds no area job in flight (determinism/threads/area_jobs.h). */
         areaj_window_at((uint64_t)t, stats.issued);
+        (void)mnode_hold((uint64_t)t); /* nor a mining node (x4/physics/mining_nodes.h) */
     }
     p_lua_pushnumber(L, ok);
     return 1;
@@ -540,6 +542,20 @@ static int lua_join_viewm(lua_State *L) {
     p_lua_pushnumber(L, 1);
     return 1;
 }
+/* gate.join_spoken(on): the lines that are spoken at T ride the package (SPOKEN) and the joiner's go on by them
+ * (default on). */
+static int lua_join_spoken(lua_State *L) {
+    join_spoken_on = p_lua_tonumber(L, 1) != 0.0;
+    p_lua_pushnumber(L, 1);
+    return 1;
+}
+/* gate.join_speakers(on): which player each noted speaker's lines belong to rides the package (SPEAKERS) and the joiner
+ * takes it (default on). */
+static int lua_join_speakers(lua_State *L) {
+    join_speakers_on = p_lua_tonumber(L, 1) != 0.0;
+    p_lua_pushnumber(L, 1);
+    return 1;
+}
 /* gate.join_plans(on): the places of the stations' planned modules ride the package (PLANS) and the joiner takes them
  * (default on). */
 static int lua_join_plans(lua_State *L) {
@@ -665,6 +681,13 @@ static int lua_join_grav_dead(lua_State *L) {
  * admission. */
 static int lua_join_mute_load_npcs(lua_State *L) {
     join_mute_load_npcs_on = p_lua_tonumber(L, 1) != 0.0;
+    p_lua_pushnumber(L, 1);
+    return 1;
+}
+/* gate.join_mute_mod_load(on): the scripts of the session's mods do not hear that a game was loaded while a
+ * joiner loads. */
+static int lua_join_mute_mod_load(lua_State *L) {
+    script_rng_load.on = p_lua_tonumber(L, 1) != 0.0;
     p_lua_pushnumber(L, 1);
     return 1;
 }

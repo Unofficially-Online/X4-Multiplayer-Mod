@@ -65,6 +65,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_result_hash), uint6
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_post), void (void *sector, void *event, double time)), "c_api.rs function areaj_post: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_sector_release), void (void *sector)), "c_api.rs function areaj_sector_release: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_release), int (uint64_t tick, unsigned timeout_ms)), "c_api.rs function areaj_release: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_settle), void (uint64_t tick)), "c_api.rs function areaj_settle: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_in_flight), unsigned (void)), "c_api.rs function areaj_in_flight: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_window_at), void (uint64_t save_tick, uint64_t now)), "c_api.rs function areaj_window_at: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_restore), void (void)), "c_api.rs function areaj_restore: not the C prototype");

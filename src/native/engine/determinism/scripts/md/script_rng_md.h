@@ -51,6 +51,9 @@ static void md_timed_run(uintptr_t back, script_rng_event_fn original, uint64_t 
         return;
     }
     InterlockedIncrement64(&md_timed_calls[i]);
+    if (md_timed_source[i] == SR_TIMED && md_timed_held(cue)) {
+        return; /* behind a load, its player does not sit yet: the next step */
+    }
     if (md_timed_source[i] == SR_RAISE && md_timed_silent(cue)) {
         return; /* one client's own course: the missions' scripts do not hear of it */
     }

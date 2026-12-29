@@ -7,12 +7,13 @@ use x4::lua::Lua;
 use super::c_api::{self, decimal_of};
 use super::state::STATE;
 use super::types::{
-    ACTIVE_DIGITS_MAX, ACTIVE_TEXT_BYTES, DEPTH, FIRST_TEXT_BYTES, NOTICE_TEXT_BYTES, OWNER_DIGITS_MAX,
-    REPAIR_TEXT_BYTES, SLOTS, STATUS_TEXT_BYTES, SWITCH_TEXT_BYTES,
+    ACTIVE_DIGITS_MAX, ACTIVE_TEXT_BYTES, DEPTH, FIRST_TEXT_BYTES, HOLD_MAX, NOTICE_TEXT_BYTES,
+    OWNER_DIGITS_MAX, REPAIR_TEXT_BYTES, SCHED_SITES, SLOT_ONCE, SLOTS, STATUS_TEXT_BYTES, SWITCH_TEXT_BYTES,
 };
 use super::{
-    active_set, calls_apply, claims_set, hooks_install, notice_rows_write, offers_set, owners_arm,
-    owners_find, scripts_find, status_write, story_latch, switch_rows_write, table_decode, table_encode,
+    active_set, calls_apply, claims_set, hold_apply, hooks_install, mod_events_resolve, notice_rows_write,
+    offers_set, owners_arm, owners_find, scripts_find, status_write, story_latch, switch_rows_write,
+    table_decode, table_encode, ties_apply,
 };
 
 /// A slot argument: finite, from..=N and whole (C's isfinite, range and floor checks, in that order).
@@ -52,9 +53,12 @@ pub fn mpp_claim_up(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.mpp_claim(slot, decimal cue ID): slot k's replayed accept.
+/// gate.mpp_claim(slot, decimal cue ID): slot k's replayed accept; slot + 16 = a first player's claim of a static cue,
+/// until it waits again (SLOT_ONCE: the save's, given back).
 pub fn mpp_claim(lua: &mut Lua) -> i32 {
-    let slot = lua.number(1);
+    let asked = lua.number(1);
+    let once = if asked > f64::from(SLOT_ONCE) { SLOT_ONCE } else { 0 };
+    let slot = asked - f64::from(once);
     let text = lua.text_c(2);
     let (whole, id) = if text.is_null() { (false, 0) } else { decimal_of(text) };
     let ok = c_api::accept_ui() != 0
@@ -62,7 +66,7 @@ pub fn mpp_claim(lua: &mut Lua) -> i32 {
         && !text.is_null()
         && whole
         && id != 0
-        && claims_set::claim(slot_of(slot), id);
+        && claims_set::claim(slot_of(slot) | once, id);
     lua.push_flag(ok);
     1
 }
@@ -120,15 +124,36 @@ pub fn mpp_unscope(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.mpp_sched(): the scheduler's own calls, after the MD modules armed; how many are in.
+/// gate.mpp_sched(): the scheduler's own calls, after the MD modules armed; how many are in. With a step (a continued
+/// world): the hold up to it (hold_apply), once all are in.
 pub fn mpp_sched(lua: &mut Lua) -> i32 {
+    let until = lua.number(1);
     let n = if c_api::accept_ui() != 0 { hooks_install::sched_arm() } else { 0 };
+    if n == SCHED_SITES as i32 && (1.0..=HOLD_MAX).contains(&until) {
+        hold_apply::set(to_u32_c(until));
+    }
     lua.push_number(f64::from(n));
     1
 }
 
-/// gate.mpp_status(): the MPP row ("" when it does not fit).
+/// gate.mpp_ties(): every waiting step of players 2..N tied anew to what it waits for, in its player's frame
+/// (ties_apply). How many; -1 refused.
+pub fn mpp_ties(lua: &mut Lua) -> i32 {
+    let n = if c_api::accept_ui() != 0 { ties_apply::run() } else { -1 };
+    lua.push_number(f64::from(n));
+    1
+}
+
+/// gate.mpp_status(): the MPP row ("" when it does not fit). gate.mpp_status('counts'): two of its numbers instead, the
+/// first of active_refused= and the third of coursemsg= (the probe looks at them in every step).
 pub fn mpp_status(lua: &mut Lua) -> i32 {
+    if lua.text(1).is_some_and(|what| what == b"counts") {
+        let counts = &STATE.counts;
+        for number in [&counts.active_refused, &counts.course_kept] {
+            lua.push_number(number.load(x4::Ordering::SeqCst) as f64);
+        }
+        return 2;
+    }
     let mut out = [0u8; STATUS_TEXT_BYTES];
     let n = {
         let mut row = Row::begin(&mut out);
@@ -209,6 +234,24 @@ pub fn mpp_first(lua: &mut Lua) -> i32 {
     1
 }
 
+/// gate.mpp_mod_script("<Script>"): a script of the session's mods; before the first tick, after
+/// gate.missions_per_player; 1 on the list.
+pub fn mpp_mod_script(lua: &mut Lua) -> i32 {
+    let ok = c_api::accept_ui() != 0
+        && c_api::armed() != 0
+        && c_api::issued() == 0
+        && mod_events_resolve::add(lua.text_c(1).bytes());
+    lua.push_flag(ok);
+    1
+}
+
+/// gate.mpp_mod_word(): 1 when the replay may mark a word as player 1's own.
+pub fn mpp_mod_word(lua: &mut Lua) -> i32 {
+    let ok = c_api::accept_ui() != 0 && mod_events_resolve::word_heard();
+    lua.push_flag(ok);
+    1
+}
+
 /// A switch set before the first tick (gate.mpp_ai_frames, gate.mpp_notices): 1 = set.
 fn switch_set(lua: &mut Lua, set: impl FnOnce(i32)) -> i32 {
     let ok = c_api::accept_ui() != 0 && c_api::armed() != 0 && c_api::issued() == 0;
@@ -222,6 +265,12 @@ fn switch_set(lua: &mut Lua, set: impl FnOnce(i32)) -> i32 {
 /// gate.mpp_ai_frames(1|0): AI frames of a slot's own player and its ship computer run in that slot's scope.
 pub fn mpp_ai_frames(lua: &mut Lua) -> i32 {
     switch_set(lua, |on| STATE.ai_on.set(on))
+}
+
+/// gate.mpp_company_ai(1|0): own companies: AI frames of a player 2+ company's ships and stations run in that
+/// player's scope.
+pub fn mpp_company_ai(lua: &mut Lua) -> i32 {
+    switch_set(lua, |on| STATE.company_on.set(on))
 }
 
 /// gate.mpp_notices(1|0): X4's notices about a player's ship are that player's.

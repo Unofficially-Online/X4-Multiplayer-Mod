@@ -176,8 +176,10 @@ pub fn build(tables: TablesOut, buf: PackageBuf) -> bool {
     let recycle = gate.section(Part::Rrcs);
     let motion = gate.section(Part::Viewm);
     let adapt = gate.section(Part::Adapt);
-    let count =
-        sections_count() + u32::from(recycle.count != 0) + u32::from(motion.count != 0) + u32::from(adapt.count != 0);
+    let count = sections_count()
+        + u32::from(recycle.count != 0)
+        + u32::from(motion.count != 0)
+        + u32::from(adapt.count != 0);
     header[12..16].copy_from_slice(&count.to_le_bytes());
     header[16..24].copy_from_slice(&gate.tick().to_le_bytes());
     header[24..32].copy_from_slice(&gate.game_bits().to_le_bytes());

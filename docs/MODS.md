@@ -52,6 +52,36 @@ top of a mod's patches of the same files), the start list reads their game start
 A mod is listed when its folder name is one X4 Online can link safely (letters, digits, `_`, `.`, `-`, space); its id
 and name may hold any character (written escaped, as UTF-8).
 
+A mod that needs another one (`<dependency id="...">` without `optional="true"` in its `content.xml`) brings it along: a
+click on it turns on what it needs too, at any depth, and turning a mod off turns off those that need it. The form says so
+in a line under the mods. X4 does not load a mod whose dependency is missing, off or older than the version it names, so
+such a mod stays off and the line says what this PC lacks, a DLC included. A dependency that is only optional is named.
+Two picked mods that replace the same file of X4 (their `subst_NN` catalogs, a whole menu file for example) are named as
+well: X4 takes the file of the mod it loads last, so only one of them works.
+
+### A mod's own options
+
+What a mod keeps on the PC (a `savedvariable` of storage `userdata` in its `ui.xml`, which X4 writes into the profile's
+`uidata.xml`) is different on every PC. In a session the tables a mod hands to its scripts are the game's, one set for
+everybody: the save's, or in a new game the host's (`native_gate_mod_options`; the launcher gives the gate their names,
+read from the active mods' `ui.xml`, as `native_gate_mod_saved`). Tables only a menu reads stay each player's own.
+
+No player loses their own options by that (`modoptions.py`). The launcher keeps them in the multiplayer profile
+(`x4online_mod_options.json`), takes new values only from a game that began new on this PC, and puts them back before X4
+starts again. The first time a mod is used in multiplayer, its options come from the player's single-player profile, which
+is only read.
+
+### Whose event a mod hears
+
+A mod is written for one player: its background scripts (`md/*.xml`) listen to every ship and then ask whether it is the
+player's. With a company each, an event about a ship or station of player 2's company reaches such a script as player 2:
+"the player's" is that company, a payment is taken from its money, a message appears on that player's screen
+(`native_gate_mod_events`; the launcher gives the gate the scripts' names, read from the active mods' files, as
+`native_gate_mod_scripts`). With one company for everybody nothing is different, except that what a player clicks in a
+mod's menu stays that player's to its end: the page a script opens behind a click opens on that player's screen alone, also
+two seconds later. Player 1's PC says with each word whether it is the player's own or the game's (an answer everybody
+needs, a clock); the word carries that until X4 hands it to the scripts.
+
 ## Joiner
 After the session files arrive and before X4 starts, the launcher compares the game's list with this PC's mods:
 
@@ -126,7 +156,8 @@ parts a copy cannot take (a zone whose name does not name its sector) is greyed 
 behaves as before.
 
 What does not work: the copies for a new player of a continued game (it gets the start's ship and kit; its stations and
-further ships are made only with the session's capture); a mod start that begins docked or on foot (the hosted capture takes those for no start yet); a copy
+further ships are made only with the session's capture); a mod start that begins docked or on foot as the host's own (the
+hosted capture takes those for no start yet); a copy
 for a player of a start in a galaxy of its own (there the other players take that galaxy's starts as before).
 
 The starts are found, not listed by hand: the launcher reads the game's data as the game's mods make it, the way X4

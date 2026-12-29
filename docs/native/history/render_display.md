@@ -250,3 +250,9 @@ while the pathing pass or a synced traffic / region pass ran). All 0 when sound.
 With the ring on and extra frames on, the stage's picture does not run in the path wait (perf/picture/wait:
 park_ring_defer): the path wait is no presentation window (its overlays would sit in the published bank the pathing
 jobs read); the picture stays slot 10's until the presentation window (slice 1c).
+
+## 27 Dec: a shake is no motion
+What hits the player shakes his camera 8 or 10 times a second. Stage 2 took that for motion and drew it on along the last
+step, up to 2.6 times as far as X4's own. `rdisp_shaken`: the sample leaves the shake out of the walking camera
+(`rdisp_walk_rest`), and each frame gets the shake of its own moment from pilot_walk_camera (own_shake::between, see
+its history). Without a shake nothing differs.

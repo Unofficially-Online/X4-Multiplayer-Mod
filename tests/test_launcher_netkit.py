@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import lobby, netkit  # noqa: E402
+from lockstep.launcher import lobby, netkit, session  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 from test_launcher_lobby import fake_overlay  # noqa: E402
 
@@ -362,6 +362,26 @@ class HostSessions(unittest.TestCase):
         with self.assertRaisesRegex(netkit.KitError, 'could not be made'):
             netkit.make_session(self.kit, 2, log=lambda text: None, popen=self.popen([], code=1))
         self.assertEqual(list(self.kit.sessions.iterdir()), [])
+
+    def test_a_failed_capture_says_why_and_not_what_was_left_behind(self):
+        # 28 Dec, a player's log: 'Access denied' at the old game copy stood where the reason belonged
+        base = self.popen([], code=1)
+        why = session.capture_why('[General] 1.00 loading\n', 3, '', 61.4)
+
+        def popen(command, **kwargs):
+            proc = base(command, **kwargs)
+            proc.stdout = io.StringIO('capture client pid 4: starting x, waiting for the fixture save\n' + why + '\n'
+                                      'C:\\lanes\\capture: capture view kept for later cleanup ([WinError 5] Access denied)\n'
+                                      'failed: C:\\k\\.local\\runs\\snapshot-1\nthe capture of x ended failed; nothing registered\n')
+            return proc
+        logs = []
+        with self.assertRaises(netkit.KitError) as caught:
+            netkit.make_session(self.kit, 2, log=logs.append, popen=popen)
+        self.assertIn('exit code 3', str(caught.exception))
+        self.assertIn('its log ends with: [General] 1.00 loading', str(caught.exception))
+        self.assertNotIn('Access denied', str(caught.exception))
+        self.assertTrue(any(why in line for line in logs), logs)
+        self.assertTrue(any('Access denied' in line for line in logs), logs)   # still in the launcher's own log
 
     def test_beside_an_open_x4_the_capture_is_told_so_and_takes_no_focus(self):
         calls, logs, options = [], [], []

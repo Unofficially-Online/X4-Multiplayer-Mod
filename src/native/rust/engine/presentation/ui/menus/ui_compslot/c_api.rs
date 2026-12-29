@@ -2,8 +2,8 @@
 //! to X4, and the module's calls through C function pointers (X4's code, the guard's trampolines, tests' stand-ins).
 use core::ffi::{CStr, c_char, c_void};
 
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::{Address, CText};
 
 use super::chair_check;

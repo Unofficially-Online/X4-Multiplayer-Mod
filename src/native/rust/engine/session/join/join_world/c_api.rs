@@ -4,10 +4,10 @@
 //! world takes from its C parts: the steering tables, the capture's timings, the admission's counts.
 use core::ffi::CStr;
 
+use crate::win_ffi::{c_long, c_ulong};
 use x4::Address;
 use x4::Row;
 use x4::c::*;
-use crate::win_ffi::{c_long, c_ulong};
 
 // admit/ (cx-scripts)
 use super::admit::world;
@@ -3925,6 +3925,22 @@ pub fn pending_group(i: u32) -> ShgrWait {
     get(shgr_wait_c(i))
 }
 
+/// What stands for the name X4 gave this number here on every PC (C's slotw_number_key).
+pub fn shgr_key(number: u32) -> Option<u32> {
+    let mut key = 0;
+    is(shgr_key_c(number, &mut key)).then_some(key)
+}
+
+/// A shield group's name has another number here than on the session's PC.
+pub fn shgr_unlike() {
+    shgr_unlike_c();
+}
+
+/// A shield group without a readable name: it is in no package.
+pub fn shgr_unread() {
+    shgr_unread_c();
+}
+
 /// Append or compact a shield group in the same C queue.
 pub fn set_pending_group(i: u32, record: ShgrWait) {
     put(shgr_wait_c(i), record);
@@ -3983,6 +3999,11 @@ pub fn next_cursor() -> Option<(u32, u64)> {
     let index = sched_count_c() as u32;
     let value = if is(sched_pending_c()) { sched_advance_c() } else { sched_cursor_c() };
     Some((index, value))
+}
+
+/// The keys of the sectors the radar goes round, in the order of the last pass; none before the first one.
+pub fn round_keys() -> impl Iterator<Item = u64> {
+    (0..round_count_c()).map(|i| round_key_c(i))
 }
 
 /// Read the two shared buffers used by the spline capture and admission.
@@ -5487,7 +5508,7 @@ x4::c_api! {
         fn world_pcsv_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_pcsv(s, mine)";
         fn world_splm_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_splm(s, mine)";
         fn world_evqt_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_evqt(s, mine)";
-        fn world_undk_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_undk(s, mine)";
+        fn world_undk_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_undk_in_line(s, mine)";
         fn world_grav_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_grav(s, mine)";
         fn world_has_anit_c() -> c_int = "JOIN_WORLD_HAS_ANIT";
         fn world_watch_n_c() -> c_uint = "join_watch.n";
@@ -5696,6 +5717,7 @@ x4::c_api! {
         fn radar_frame_ok_c() -> c_int = "ai_sched_frame_ok()";
         fn radar_read_slot_c(now: &mut u64) -> c_int = "read_local((const void *)ai_sched_slot, now, 8)";
         fn radar_list_c(w: Address, n: &mut u64) -> c_int = "ai_sched_list(w, n)";
+        fn radar_leave_out_c(n: u32) -> c_int = "ai_sched_leave_out(join_grav_out, n)";
         fn radar_set_slot_c(cursor: u64) = "*ai_sched_slot = cursor";
         fn radar_cursor_c(cursor: u64) = "ai_sched_cursor = cursor";
         fn radar_count_set_c(n: u64) = "ai_sched_count = n";
@@ -6489,6 +6511,9 @@ x4::c_api! {
         fn sort_shpw_c(t: *mut JoinTables) = "qsort(t->shpw, t->nshpw, sizeof(*t->shpw), join_shpw_cmp)";
         fn set_shpw_count_c(t: *mut JoinTables, n: u32) = "t->nshpw = n";
         fn shgr_wait_c(i: u32) -> *mut ShgrWait = "&join_shgr_wait[i]";
+        fn shgr_key_c(number: u32, key: &mut u32) -> c_int = "slotw_number_key(number, key)";
+        fn shgr_unlike_c() = "InterlockedIncrement64(&slotw.keys_unlike)";
+        fn shgr_unread_c() = "InterlockedIncrement64(&slotw.keys_unread)";
         fn rcnt_c(t: *mut JoinTables) -> *const RcntRecord = "t->rcnt";
         fn kept_refs_c(o: Address, now: f64) -> u32 = "join_rcnt_kept_refs(o, now)";
         fn push_viewp_c(t: *mut JoinTables, cap: &mut u32, r: &ViewpRecord) -> c_int =
@@ -6516,6 +6541,8 @@ x4::c_api! {
         fn sched_pending_c() -> c_int = "ai_sched_pending";
         fn sched_advance_c() -> u64 = "ai_sched_advance(ai_sched_cursor, ai_sched_count)";
         fn sched_cursor_c() -> u64 = "ai_sched_cursor";
+        fn round_count_c() -> u32 = "ai_sched_orders && ai_sched_order_count > ai_sched_left ? ai_sched_order_count - ai_sched_left : 0";
+        fn round_key_c(i: u32) -> u64 = "ai_sched_keys[ai_sched_perm[i]]";
         fn push_gravs_c(t: *mut JoinTables, cap: &mut u32, r: &GravsRecord) -> c_int =
             "JOIN_PUSH(t->gravs, t->ngravs, *cap, *r)";
         fn grav_count_c(t: *mut JoinTables) -> u32 = "t->ngrav";
@@ -7312,6 +7339,7 @@ x4::c_api! {
         JOIN_GRAVC_UNMAPPED = GRAVC_UNMAPPED;
         JOIN_GRAVS_SECTOR = GRAVS_SECTOR;
         JOIN_GRAVS_CURSOR = GRAVS_CURSOR;
+        JOIN_GRAVS_LISTED = GRAVS_LISTED;
         JOIN_GRAVS_UNMAPPED = GRAVS_UNMAPPED;
         JOIN_GRAVS_SEEN = GRAVS_SEEN;
         #[c_define = "0x2c67610u"] JOIN_GRAV_ACTIVE_VT = shapes_census::GRAV_ACTIVE_VT;

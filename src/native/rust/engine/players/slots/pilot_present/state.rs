@@ -126,6 +126,8 @@ pub struct Counts {
     pub targets: AtomicI64,
     /// Scopes of a walking slot.
     pub walk_scopes: AtomicI64,
+    /// Scopes in which slot k's cover was not slot 1's.
+    pub covers: AtomicI64,
     /// Game plan changes.
     pub plan_changes: AtomicI64,
     /// Faults in the plan handlers.
@@ -266,6 +268,7 @@ pub static STATE: State = State {
     counts: Counts {
         targets: zero(),
         walk_scopes: zero(),
+        covers: zero(),
         plan_changes: zero(),
         plan_faults: zero(),
         plan_unreadable: zero(),

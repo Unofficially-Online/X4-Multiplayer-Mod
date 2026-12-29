@@ -69,6 +69,7 @@ class QuietLobbyGame(netlobby.LobbyGame):
 
     def launch(self, form):
         self.launched.append(form)
+        self.mods_key = netlobby.mods.key()   # as LobbyGame.launch: X4 reads its extensions only now
         target = Path(self.view) / f'start{len(self.launched)}' / 'x4_lan_lab'
         target.mkdir(parents=True)
         if form.overlay:
@@ -465,6 +466,51 @@ class MultiplayerProfile(Case):
         self.assertIn("files = {'ui/native_gate_probe.lua'}", (game.target / 'ui/config.lua').read_text())
         self.assertTrue(any('in place' in line for line in logs))
         self.assertEqual(self.restarts(logs), 0)
+
+    def test_the_sessions_save_lies_in_x4s_folder_only_while_a_game_is_under_way(self):
+        """28 Dec, on a real X4: X4 Online starts X4 with the session played last, and that session's save stood in X4's own
+        list beside the player's, as the newest: X4's own Continue finds the newest."""
+        kit = netkit.Kit(fakes.release_kit(self.root / 'kit'))
+        fakes.host_session(kit.root, 2)
+        files = netkit.cached_session(kit, 2)
+        game, backend, logs = self.page(kit)
+        self.assertTrue(game.launched[0].waits)                              # nothing is put into X4's folder for the page
+        self.assertEqual(game.staged, [])
+        backend.install_session(files, lambda done: None)                    # the game begins in the X4 that waits with it
+        self.assertEqual((len(game.launched), game.staged), (1, [files.snapshot]))
+        backend.install_session(files, lambda done: None)                    # (and lies there already for the next round)
+        self.assertEqual((len(game.launched), game.staged), (1, [files.snapshot]))
+        with mock.patch.object(netlobby.profile, 'unstage') as gone:         # back on the page, X4 stays open
+            game.no_game()
+        gone.assert_called_once_with(game.profile_id)
+        backend.install_session(files, lambda done: None)
+        self.assertEqual((len(game.launched), game.staged), (1, [files.snapshot] * 2))
+        game.stage = mock.Mock(side_effect=OSError('no space'))              # it cannot be put there: X4 starts again with it
+        with mock.patch.object(netlobby.profile, 'unstage'):
+            game.no_game()
+        backend.install_session(files, lambda done: None)
+        self.assertEqual((len(game.launched), game.launched[-1].waits), (2, False))
+
+    def test_a_modded_game_joined_again_starts_x4_again_with_its_mods(self):
+        """28 Dec, a player's report: X4 Online started anew waits with the game played last, but without that game's mods.
+        Joining that game again found the same session in the running X4, which was not started again with the mods: the
+        save did not load, and the friend stood on the start menu."""
+        kit = netkit.Kit(fakes.release_kit(self.root / 'kit'))
+        fakes.host_session(kit.root, 2)
+        files = netkit.cached_session(kit, 2)
+        game, backend, logs = self.page(kit)
+        self.assertEqual(Path(game.form.overlay), Path(files.overlay))       # it waits with this very session
+        self.assertIsNone(backend.restart_why(files))
+        with mock.patch.object(netlobby.mods, 'key', lambda environ=None: 'abcd1234'):   # the join switched the host's mods on
+            self.assertIn('mods are not the ones this X4 started with', backend.restart_why(files) or '')   # the page says it first
+            backend.install_session(files, lambda done: None)
+            self.assertEqual((len(game.launched), game.mods_key), (2, 'abcd1234'))
+            self.assertTrue(any('mods are not the ones this X4 started with' in line for line in logs), logs)
+            self.assertIsNone(backend.restart_why(files))
+            backend.install_session(files, lambda done: None)                # now it runs the session with its mods
+            self.assertEqual(len(game.launched), 2)
+        backend.install_session(files, lambda done: None)                    # and the same one without mods: once more
+        self.assertEqual((len(game.launched), game.mods_key), (3, ''))
 
     def test_a_save_made_without_a_dlc_this_x4_runs_starts_it_again(self):
         """X4 fixes the DLCs it runs at its start: a session whose save was made without one of them (live 4 Dec 2026: a

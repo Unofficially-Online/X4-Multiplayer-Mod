@@ -14,10 +14,8 @@
 #define JOIN_BULLET_SHOOTER 0x2a0u
 /* its linear movement controller (0xb0 bytes; of a static or beam one the first 0x60 are read) */
 #define JOIN_BULLET_LINEAR 0x2c3f7c0u
-#define JOIN_BULLET_STATIC 0x2a34b38u /* of a shot that stands still */
 #define JOIN_BULLET_SCALE 0x2c3f258u /* of a beam: the length that grows, around the beam's own controller */
 #define JOIN_BULLET_SWEEP 0x2ab0ea0u /* the beam's own: it turns the beam over its life */
-#define JOIN_BULLET_INNER 0x80u      /* the controller another stands around */
 /* the C twin's only */
 #define JOIN_CHILDREN 0xf0u /* a component's children vector {begin, end} of view 0 */
 #define JOIN_VIEW_STRIDE 0x80u
@@ -386,16 +384,20 @@ static int join_bullet_macro(const unsigned char *bullet, char *out) {
     }
     return 1;
 }
-/* A beam's motion behind its first 0x60 bytes: the beam's own controller at its own offsets (+0x60 the sweep's
- * start, +0x80 the wobble, the sweep's angle and its life), then the length's start, value, growth and end. The
- * flag when there is such a controller. */
+/* A growing shot's motion behind its first 0x60 bytes: at last the length's start, value, growth and end,
+ * before them the controller inside. A beam's own one at its own offsets (+0x60 the sweep's start, +0x80 the
+ * wobble, the sweep's angle and its life), and the flag; of a shot that stands still (a railgun's) the place
+ * and turn (x4/join/shot_growth.h). */
 static uint32_t join_bullet_beam(const unsigned char *motion, unsigned char *out) {
     unsigned char *inner = NULL;
     uintptr_t vtable = 0;
     if (!join_read(motion + 0x60, out + 0x90, 8) || !join_read(motion + 0x98, out + 0x98, 8) ||
         !join_read(motion + 0xa8, out + 0xa0, 8) || !join_read(motion + 0xb8, out + 0xa8, 8) ||
-        !join_read(motion + JOIN_BULLET_INNER, &inner, 8) || !inner || !join_read(inner, &vtable, 8) ||
-        vtable != (uintptr_t)X4P(JOIN_BULLET_SWEEP) || !join_read(inner + 0x60, out + 0x60, 8) ||
+        !join_read(motion + JOIN_BULLET_INNER, &inner, 8) || !inner || !join_read(inner, &vtable, 8)) {
+        return 0;
+    }
+    shot_place_read(inner, vtable, out);
+    if (vtable != (uintptr_t)X4P(JOIN_BULLET_SWEEP) || !join_read(inner + 0x60, out + 0x60, 8) ||
         !join_read(inner + 0x80, out + 0x80, 12)) {
         return 0;
     }

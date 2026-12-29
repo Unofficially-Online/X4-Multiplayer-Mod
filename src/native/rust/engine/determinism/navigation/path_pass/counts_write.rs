@@ -10,7 +10,7 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{COUNT_AT, ENTRY, PATH_FIRST, PATH_FIRST_END, PATH_SECOND, PATH_SECOND_END, STRIDE, Task};
 use crate::perf::pipe_far::{self, third};
-use crate::perf::v3_register;
+use crate::perf::v3_register::{self, carry};
 
 /// How far ahead the counts' loop prefetches, in tasks (C's literal 8).
 const LOOK: u32 = 8;
@@ -66,7 +66,7 @@ pub fn tail_range(lo: u32, hi: u32) -> bool {
         let third = third::jobs();
         let written = bank();
         let mut both = 0;
-        let order = v3_register::order();
+        let order = carry::tail_order();
         for s in lo..hi {
             if s + LOOK < hi {
                 let ahead = agent_at(tasks_base, v3_register::task_of(order, s + LOOK));

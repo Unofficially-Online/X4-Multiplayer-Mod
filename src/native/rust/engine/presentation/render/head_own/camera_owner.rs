@@ -136,6 +136,9 @@ pub fn frame() {
     if STATE.installed.is_set() {
         refresh();
         super::heads_filter::sweep();
+        if own() == 1 {
+            super::heads_filter::look(first_player(c_api::universe_now()));
+        }
         super::teleport_view::arm();
         super::teleport_view::own_view();
     }

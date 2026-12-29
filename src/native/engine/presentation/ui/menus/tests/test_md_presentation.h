@@ -27,6 +27,14 @@ TEST_MDP_STOCK(12)
 TEST_MDP_STOCK(13)
 TEST_MDP_STOCK(14)
 TEST_MDP_STOCK(15)
+TEST_MDP_STOCK(16)
+#ifdef X4MP_RUST_MD_PRESENTATION
+static char tmdp_marks[96];
+static void test_mdp_mark(const char *name) {
+    snprintf(tmdp_marks + strlen(tmdp_marks), sizeof(tmdp_marks) - strlen(tmdp_marks), "%s:%u ", name + 6,
+             tmdp.ran[16]);
+}
+#endif
 static unsigned char test_mdp_cancel(void *manager, unsigned char force) {
     assert(!force);
     tmdp.cancelled = manager;
@@ -35,10 +43,10 @@ static unsigned char test_mdp_cancel(void *manager, unsigned char force) {
 }
 static void test_md_presentation(void) {
     static const mdp_fn stock[MDP_ACTIONS] = {
-            test_mdp_stock_0,  test_mdp_stock_1,  test_mdp_stock_2, test_mdp_stock_3, test_mdp_stock_4,
-            test_mdp_stock_5,  test_mdp_stock_6,  test_mdp_stock_7, test_mdp_stock_8, test_mdp_stock_9,
+            test_mdp_stock_0,  test_mdp_stock_1,  test_mdp_stock_2,  test_mdp_stock_3,  test_mdp_stock_4,
+            test_mdp_stock_5,  test_mdp_stock_6,  test_mdp_stock_7,  test_mdp_stock_8,  test_mdp_stock_9,
             test_mdp_stock_10, test_mdp_stock_11, test_mdp_stock_12, test_mdp_stock_13, test_mdp_stock_14,
-            test_mdp_stock_15};
+            test_mdp_stock_15, test_mdp_stock_16};
     const uint64_t issued_was = stats.issued;
     const DWORD ui_was = ui_thread;
     const uint32_t active_was = stats.active, slot_was = stats.slot;
@@ -159,12 +167,45 @@ static void test_md_presentation(void) {
     stats.slot = 1;
     {
         char status[512];
-        assert(mdp_status(status, sizeof(status)) > 0 && strstr(status, "armed=1 installed=16/16 ") &&
+        assert(mdp_status(status, sizeof(status)) > 0 && strstr(status, "armed=1 installed=17/17 ") &&
                strstr(status, "skipped=5 menu=0:0:0 ") && strstr(status, " notify=1"));
     }
+    /* A script's Lua event runs on every client, also in slot 2's owned frame. With the marks on, ours stand
+     * around it in the same queue and name the player asked: the frame's owner, else the open scope, else 0;
+     * then the player whose notebook the script writes to: the open scope's, else player 1. */
+    assert(!strcmp(mdp_actions[MDP_RAISE].name, "raise_lua_event"));
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    assert(tmdp.ran[16] == 2 && !mdp_skips[16]);
+#ifdef X4MP_RUST_MD_PRESENTATION
+    tmdp_marks[0] = 0;
+    mdp_mark_test = test_mdp_mark;
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    assert(!tmdp_marks[0] && mdp_marks(1) && !mdp_marked);
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    mpp_depth = 0;
+    pstk_scope_slot = 3;
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    pstk_scope_slot = 0;
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    mpp_shown_slot = 2; /* a frame of nobody's that shows for slot 2 while no scope is open */
+    mpp_shown_depth = 1;
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    mpp_shown_slot = mpp_shown_depth = 0;
+    assert(!strcmp(tmdp_marks, "For22:3 Done:4 For33:4 Done:5 For01:5 Done:6 For21:6 Done:7 ") &&
+           mdp_marked == 4);
+    ui_thread = GetCurrentThreadId() + 1;
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    ui_thread = GetCurrentThreadId();
+    assert(mdp_marked == 4 && tmdp.ran[16] == 8 && !mdp_marks(0));
+    mdp_wrappers[MDP_RAISE](NULL, NULL, NULL);
+    assert(mdp_marked == 4 && tmdp.ran[16] == 9);
+    mdp_mark_test = NULL;
+    pstk_scope_slot = 2;
+    mpp_depth = 1;
+#endif
     /* A live stream of slot 2 (md/cinematiccamera.xml in its owned frame): its banner, the banner's end
      * and the scene change's muffled sound run on client 2 alone; client 1 keeps its own screen and sound. */
-    for (unsigned i = 13; i < MDP_ACTIONS; i++) {
+    for (unsigned i = 13; i < 16; i++) {
         static const char *const names[] = {"show_overlay_text", "remove_overlay_text", "muffle_sound"};
         assert(!strcmp(mdp_actions[i].name, names[i - 13]));
         stats.slot = 1;
@@ -417,6 +458,24 @@ static void test_md_presentation(void) {
             stats.slot = 2;
             mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
             assert(tmdp.ran[MDP_SHOW_NOTIFICATION] == 1 && mdp_notify_held == 1);
+            /* As X4 runs it: the action has a frame of its own inside the cue's, without a name. One company:
+             * shown to both, as ever. */
+            {
+                script_rng_frame action;
+                memset(&action, 0, sizeof(action));
+                action.id.kind = SCRIPT_RNG_MD;
+                action.state = SR_SAME;
+                action.owner = &nf;
+                script_rng_current = &action;
+                stats.slot = 1;
+                mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+                stats.slot = 2;
+                mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+                assert(tmdp.ran[MDP_SHOW_NOTIFICATION] == 3 && mdp_notify_held == 1);
+                script_rng_current = &nf;
+                tmdp.ran[MDP_SHOW_NOTIFICATION] = 1;
+                mdp_notify_held = 1;
+            }
             /* Global galaxy news: shown on both clients. */
             strcpy(nf.id.name, "GenericMissions.GenericNewsLogbookEntry");
             stats.slot = 1;

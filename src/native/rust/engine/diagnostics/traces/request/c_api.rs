@@ -1,9 +1,9 @@
 //! What the C unit sees of the request entry (the pilot inputs' pass and install, the thunk page's test), and
 //! what it asks of C: the travel snapshot's hash of the agent update as before its one-byte patch.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+use crate::win_ffi::c_ulong;
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::c_ulong;
 use x4::facts::Function;
 
 use super::thunks_emit::{DISPATCH_BYTES, TRAMPOLINE_BYTES};

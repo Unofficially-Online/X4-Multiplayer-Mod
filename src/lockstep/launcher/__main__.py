@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import console, extension, game, netcli, profile, session, shop, steam
+from . import console, extension, game, netcli, profile, session, shop, steam, steamwhy
 
 
 def doctor(args):
@@ -23,6 +23,8 @@ def doctor(args):
         extension.verify_overlay(args.overlay)
         print('overlay: manifest matches')
     print('relay:', session.RELAY, 'present' if session.RELAY.is_file() else 'MISSING')
+    if not ok:   # no X4 starts, so no launcher.log says it: the window's last line, and helper.log (steamplay.second)
+        print('no X4 started:', steamwhy.row(steamwhy.facts()))
     return 0 if ok else 1
 
 
@@ -376,13 +378,16 @@ def main(argv=None):
     ns.add_argument('--omit', action='append', default=[], metavar='K=PART[,PART]',
                     help="parts slot K's start leaves out (inventory, reputation, blueprints, research, known; world: only "
                          "that start's ship, place and kit, for a start x4ls starts lists as player-start=ship-only or ship+story; "
-                         "story: its story; yaki: the Terran story after the Terran cadet's; hq: in own companies, the headquarters plot "
-                         "a start that comes with the headquarters gives its player as its own copy: office, lab, mentor)")
+                         "story: its story; yaki: the Terran story after the Terran cadet's; hq: in own companies, that player's own "
+                         "copy of the headquarters plot; terran_way: the Terran way to a headquarters, which a Terran start brings)")
     ns.add_argument('--story', default='', metavar='K[,K...]',
                     help="slots whose start's own story (its missions) runs for that slot's player; for a start x4ls starts lists "
                          'as player-start=ship+story, taken with --omit K=world. Several players may take one start (also '
                          "the session's): each plays the story as its own copy. The Terran cadet's story brings the Terran "
                          'story after it (Story_Yaki) as its own copy too (--omit K=yaki leaves it out)')
+    ns.add_argument('--story-if', default='', metavar='K[,K...]',
+                    help="as --story for a start that has a story of the game's own, always as the slot's own copy; a start without "
+                         'one gives none and is not refused (the starts players pick on the Host page)')
     ns.add_argument('--piloted', default='', metavar='K[,K...]',
                     help="slots whose start ship keeps an NPC pilot. The default is none, as a stock start's own ship: with one, "
                          'that pilot appears in the seat when the player gets up')
@@ -457,6 +462,9 @@ def main(argv=None):
                     help="with --players: these new players' slots start absent and are joined while the game runs (x4ls join)")
     co.add_argument('--card', action='append', default=[], metavar='K=FILE',
                     help="slot K starts fresh with this custom start card (editor XML or card JSON) on continue")
+    co.add_argument('--add-dlc', default='', metavar='ID[,ID...]',
+                    help='take DLC the save lacks into its world (ego_dlc_mini_01,ego_dlc_mini_02): player 1 plays this session '
+                         'alone, saves, and everybody continues from that save; the older save stays as it is')
     co.add_argument('--gamedata', type=Path, help="this PC's unpacked game data (default: the launcher's tree of the X4 found, "
                                                   'unpacked once)')
     co.add_argument('--game', type=Path, help="this PC's X4 folder (default: Steam's libraries, then the folder chosen in "
@@ -512,7 +520,8 @@ def main(argv=None):
             players=getattr(args, 'players', None), new_start=new_start_arg(getattr(args, 'new_start', None)),
             open=open_slots_arg(getattr(args, 'open', '') if args.command == 'continue' else ''),
             gamedata=getattr(args, 'gamedata', None), game=getattr(args, 'game', None),
-            slot_cards=slot_map(getattr(args, 'card', []), '--card', Path) if args.command == 'continue' else {}))
+            slot_cards=slot_map(getattr(args, 'card', []), '--card', Path) if args.command == 'continue' else {},
+            add_dlcs=tuple(name.strip() for name in getattr(args, 'add_dlc', '').split(',') if name.strip())))
         print(json.dumps(result, indent=2))
         return 0 if result['outcome'] == 'ready' else 1
     if args.command == 'resume':
@@ -539,6 +548,7 @@ def main(argv=None):
             base_start=args.base_start, players=args.players, mode=args.mode, out=args.out, gate_dll=args.gate_dll,
             starts=slots(args.start, '--start'), omit=slots(args.omit, '--omit'), minutes=args.minutes, open=args.open,
             story=tuple(int(k) for k in args.story.split(',') if k.strip()),
+            story_if=tuple(int(k) for k in args.story_if.split(',') if k.strip()),
             plots={k: [p for p in v.split(',') if p] for k, v in slots(args.plot, '--plot').items()},
             unpiloted=tuple(int(k) for k in args.unpiloted.split(',') if k.strip()),
             piloted=tuple(int(k) for k in args.piloted.split(',') if k.strip()),
@@ -560,7 +570,7 @@ def main(argv=None):
     if args.command == 'triage':
         from . import triage
         if args.report_only:
-            first = json.loads((args.run / 'summary.json').read_text())['first_digest_mismatch']
+            first = json.loads((args.run / 'summary.json').read_text(encoding='utf-8'))['first_digest_mismatch']
             print(triage.report(args.report_only, first))
         else:
             triage.triage(args.run, steam_fix=args.steam_fix)

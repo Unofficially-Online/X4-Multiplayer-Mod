@@ -6,10 +6,12 @@ use x4::{Address, CText};
 
 use super::c_api::{self, FAMILY_FACTION, GUARD_ENTRIES_MAX, PLAYER_SLOTS};
 use super::parts_write;
+use super::reads_resolve;
 use super::state::STATE;
+use super::tokens_resolve;
 use super::types::{
     ARRAY_MAX, Blacklist, Claim, FactionSetting, FightRule, Logo, PRED_TOKEN, PRED_TRUE, RECORD_MAX,
-    REF_BYTES, RING, Refusal, STR_NULL, STRING_MAX, Supply, TOKEN, TradeRule, XMM_SAVE_BELOW_FRAME,
+    REF_BYTES, RING, Refusal, STR_NULL, STRING_MAX, Supply, TradeRule, XMM_SAVE_BELOW_FRAME,
 };
 use super::view_set::{Relation, slot_relation};
 
@@ -268,13 +270,28 @@ pub fn note(what: CText, why: CText) {
     STATE.ring_head.set(head.wrapping_add(1));
 }
 
+/// Whether this PC makes the call though `answerer`'s gives the answer: a script's word that is nobody's, about a
+/// thing of this player's company (uifac_owners_call).
+fn owners_call(c: &Claim, frame: Address, slot: u32, answerer: u32) -> bool {
+    // sent from the answerer's PC it is another company's thing and refused
+    if answerer == 0 || c_api::owners_word() == 0 || c.subject < 0 || c.pred == PRED_TOKEN {
+        return false;
+    }
+    let mine = slot_relation(slot).faction();
+    if mine.is_null() || mine == slot_relation(answerer).faction() {
+        return false;
+    }
+    let thing = c_api::component_of(c_api::guard_arg(frame, c.subject as u32));
+    !thing.is_null() && c_api::owner_of(thing) == mine
+}
+
 /// The claimed call in a local phase: 1 handled (`ret` the menu's answer), 0 not this family's (`ret` kept).
 pub fn claim_decide(index: u32, frame: Address, ret: Option<Word<u64>>) -> i32 {
     let claim = if index < GUARD_ENTRIES_MAX { STATE.claim_at.at(index as usize) } else { None };
-    let Some(claim) = claim else { return 0 };
     if !STATE.armed.is_set() || c_api::families() & FAMILY_FACTION == 0 {
         return 0;
     }
+    let Some(claim) = claim else { return reads_resolve::resolve(index, frame, ret) };
     let c = STATE.claims.at(usize::from(claim));
     let slot = c_api::capture_slot();
     let ret = ret.expect("uifac_claim_decide ret");
@@ -298,20 +315,35 @@ pub fn claim_decide(index: u32, frame: Address, ret: Option<Word<u64>>) -> i32 {
     }
     let mut w = Writer { n: 0, cap: RECORD_MAX as u32, why: CText::NULL };
     let mut token = 0u32;
+    // C's functions: the replay may be the C half while this module is Rust's
+    let answerer = c_api::answerer();
     w.put8(u32::from(claim));
     if c.pred == PRED_TOKEN {
-        token = TOKEN | (slot << 16) | ((STATE.token_seq.get() % 0xffff) + 1);
+        // another PC makes this one for all, or has made it: its token, for the mod's Lua here to know the thing by
+        token = if answerer == 0 {
+            tokens_resolve::next_own(slot)
+        } else {
+            tokens_resolve::theirs(answerer, c_api::take_made())
+        };
         w.put32(token);
     }
     if !encode(&c, frame, &mut w) {
         note(c.name, w.why);
         return 1;
     }
-    if let Err(why) = parts_write::send(w.n) {
+    let owners = owners_call(&c, frame, slot, answerer);
+    // as this PC's own answer: counted, and waiting before its window opens
+    let was = owners.then(|| c_api::mute_slot(-1));
+    let sent = parts_write::send(w.n);
+    if let Some(answerers) = was {
+        c_api::mute_slot(answerers);
+        STATE.owners_calls.fetch_add(1, SeqCst);
+    }
+    if let Err(why) = sent {
         note(c.name, why);
         return 1;
     }
-    if token != 0 {
+    if token != 0 && answerer == 0 {
         STATE.token_seq.bump();
     }
     STATE.captured.fetch_add(1, SeqCst);

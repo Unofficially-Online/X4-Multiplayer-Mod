@@ -9,7 +9,8 @@
 /* How it works.
  * Every read of an object's influence list first calls X4's sweep (TSW_ENTRY), whose entry is hooked here.
  * Not due (most calls): X4's own path at once. Due in a client's own scope (render, camera, UI, presentation,
- * view, a cache build, X4's main thread): no sweep; the simulation's next read makes it.
+ * view, a cache build, X4's main thread or a helper of its save): no sweep; the simulation's next read
+ * makes it.
  * Every other caller is the simulation's, so every sweep happens at a simulation read on every client. */
 
 /* Entry points (callers in core/gate.c unless named).
@@ -41,7 +42,7 @@ static int tsw_scope(void) {
     if (tsw_scope_test) {
         return tsw_scope_test();
     }
-    if (main_thread && GetCurrentThreadId() == main_thread) {
+    if (tsw_saver || (main_thread && GetCurrentThreadId() == main_thread)) {
         return TSW_BY_MAIN;
     }
     switch (view_ui_scope()) {

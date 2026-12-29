@@ -36,8 +36,8 @@ typedef struct {
     uint32_t n;
     join_steer_range r[6];
 } join_steer_class;
-/* The behaviour classes and the fields each one's constructor writes: every kind X4's factory (0xec54b0) makes,
- * but the two of a docking path (UNDK carries them). */
+/* The behaviour classes and the fields their constructors write and their steps read: every kind X4's factory
+ * (0xec54b0) makes, but the two of a docking path (UNDK carries them). */
 static const join_steer_class join_steer_classes[JOIN_STEER_NCLASSES] = {
         /* GenericSteeringBehaviour (0x20 bytes) */
         {0x2c4edc0u, 2, {{0x10, 2, 0}, {0x18, 1, 0}}},
@@ -54,8 +54,9 @@ static const join_steer_class join_steer_classes[JOIN_STEER_NCLASSES] = {
         {0x2c4e3c0u, 4, {{0x10, 2, 0}, {0x18, 4, 0}, {0x20, 8, 0}, {0x28, 1, 0}}},
         /* The factory's other constructors that draw. DogfightBehaviour2 (0x90 bytes): a sign, its time */
         {0x2c4db70u, 5, {{0x10, 2, 0}, {0x20, 0x40, 1}, {0x60, 0x18, 0}, {0x80, 4, 0}, {0x88, 8, 0}}},
-        /* CrazyIvanBehaviour (0x50 bytes): its time, two drawn times, a drawn direction */
-        {0x2c4dcf0u, 4, {{0x10, 2, 0}, {0x18, 4, 0}, {0x20, 0x18, 0}, {0x38, 1, 0}}},
+        /* CrazyIvanBehaviour (0x50 bytes): its phase, its time, two drawn times, a drawn direction, and the
+         * point its step chooses at the second time and flies at until the third */
+        {0x2c4dcf0u, 5, {{0x10, 2, 0}, {0x18, 4, 0}, {0x20, 0x18, 0}, {0x38, 1, 0}, {0x40, 0x10, 1}}},
         /* EvasiveRandomSteeringBehaviour (0x70 bytes: EvasiveSimple's fields) */
         {0x2c4d1c8u, 3, {{0x10, 2, 0}, {0x20, 0x40, 1}, {0x60, 10, 0}}},
         /* EvasiveSpiralSteeringBehaviour (0x48 bytes): its start time, three doubles, three floats, two bytes
@@ -77,8 +78,8 @@ static const join_steer_class join_steer_classes[JOIN_STEER_NCLASSES] = {
         {0x2c4eaa8u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
         /* BigFightBehaviour (0x90 bytes: DogfightBehaviour1's fields, a distance and a flag) */
         {0x2c4ee80u, 4, {{0x10, 2, 0}, {0x20, 0x40, 1}, {0x60, 0x18, 0}, {0x80, 5, 0}}},
-        /* The rest of the factory's kinds. A fresh load made them anew: a ship in the middle of an evasive loop
-         * began it again on the joiner's PC alone. */
+        /* The rest of the factory's kinds. A fresh load made them anew: a ship in the middle of an evasive
+         * loop began it again on the joiner's PC alone. */
         /* EvasiveLoopBehaviour: its start time, its length and its speed */
         {0x2c4d348u, 2, {{0x10, 2, 0}, {0x18, 0x10, 0}}},
         /* EvasiveRollSteeringBehaviour: EvasiveSpiral's fields */
@@ -195,15 +196,16 @@ static int join_steer_place(const join_steer_range *r, unsigned n, unsigned at) 
     }
     return -1;
 }
-#define JOIN_STEER_HALF_LOOP 0x2c4e300u
-#define JOIN_STEER_FULL_LOOP 0x2c4e180u
-#define JOIN_STEER_OBSERVE 0x2c4e780u
+#define JOIN_STEER_HALF_LOOP X4_RVA_HALF_LOOP_BEHAVIOUR_VTABLE
+#define JOIN_STEER_FULL_LOOP X4_RVA_FULL_LOOP_BEHAVIOUR_VTABLE
+#define JOIN_STEER_CRAZY_IVAN X4_RVA_CRAZY_IVAN_BEHAVIOUR_VTABLE /* its fields: phase, times, side, point */
+#define JOIN_STEER_OBSERVE X4_RVA_OBSERVE_BEHAVIOUR_VTABLE
 #define JOIN_STEER_OBSERVE_FRESH 0x501502f9u /* what its constructor writes at +0x30 */
-#define JOIN_STEER_AUTOPILOT 0x2c4d6d0u
+#define JOIN_STEER_AUTOPILOT X4_RVA_PLAYER_AUTO_PILOT_BEHAVIOUR2_VTABLE
 #define JOIN_STEER_AUTOPILOT_TARGET 0x90u /* the runtime ID its box and place belong to */
-/* A behaviour's carried bytes, the same on every PC. A loop's two angles and an observer's first vector hold the
- * memory's old bytes until the first step sets them: zeros till then. The autopilot's runtime ID is this process's:
- * 1 when it is its model's target, else 0 (X4 then looks the target up again in the next step). */
+/* A behaviour's carried bytes, the same on every PC. A loop's two angles, an observer's first vector and a
+ * CrazyIvan's point hold the memory's old bytes until a step sets them: zeros till then. The autopilot's runtime
+ * ID is this process's: 1 when it is its model's target, else 0 (X4 then looks it up again in the next step). */
 static int join_steer_state(const unsigned char *at, const join_steer_class *k, unsigned char *out) {
     if (!join_steer_read(at, k->r, k->n, out)) {
         return 0;
@@ -213,6 +215,11 @@ static int join_steer_state(const unsigned char *at, const join_steer_class *k, 
         memcpy(&word, out + join_steer_place(k->r, k->n, 0x18), 4);
         if (!word) {
             memset(out + join_steer_place(k->r, k->n, 0x1c), 0, 8);
+        }
+    } else if (k->vtable == JOIN_STEER_CRAZY_IVAN) {
+        memcpy(&word, out + join_steer_place(k->r, k->n, k->r[1].at), 4);
+        if (!word) {
+            memset(out + join_steer_place(k->r, k->n, k->r[4].at), 0, 12);
         }
     } else if (k->vtable == JOIN_STEER_OBSERVE) {
         memcpy(&word, out + join_steer_place(k->r, k->n, 0x30), 4);

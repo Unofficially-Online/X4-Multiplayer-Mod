@@ -597,6 +597,13 @@ field view_selector  0x314  status=audited  -- the thread's view selector word
 field rng_state  0x318  status=audited  -- the thread's random number state word
 field previous_time  0x328  status=audited  -- the thread's previous game time (0 on a JobThread)
 
+class ticker
+function insert  0x14d23e0  pin=0  status=audited  -- (timers, object, seconds): the object is due at the thread's game time + the seconds
+function remove  0x14d2900  pin=0  status=audited  -- (anything, object, map): the object out of one of the two maps
+field by_game_time  0x10  status=audited  -- the map of due times (game time) to the objects due then
+field by_real_time  0x50  status=audited  -- the same by real time
+global instance  0x6cf15e8  status=audited  -- g_Ticker, a pointer
+
 class timer
 function get_real_time  0xe9f90  status=proposed  -- the real time (the double 0x6b60e40, read under its lock)
 function set_game_time  0x14b8dc0  status=proposed  -- pin of TimerBase::SetGameTime

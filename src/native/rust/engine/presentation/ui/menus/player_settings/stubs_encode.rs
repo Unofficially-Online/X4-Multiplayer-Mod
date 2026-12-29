@@ -159,7 +159,10 @@ pub fn stub(hook: u32) -> [u8; STUB as usize] {
         stub.put(&THEME_MOD_ORIG);
         stub.put_indirect(JUMP_RIP, 0x78);
         stub.write_word(0x70, Code::of::<ThemeFactionFn>(theme_faction).address().value());
-        stub.write_word(0x78, x4_code(data::theme::proposed::function::GET_PAINT_MOD.rva) + THEME_MOD_ORIG.len());
+        stub.write_word(
+            0x78,
+            x4_code(data::theme::proposed::function::GET_PAINT_MOD.rva) + THEME_MOD_ORIG.len(),
+        );
     } else {
         // The faction ID argument rewritten in its saved register, then the entry's first instructions.
         let getter = c_api::getter(hook - HOOK_ARG0);
@@ -186,7 +189,8 @@ pub fn avail_tramp() -> [u8; AVAIL_TRAMP_LEN] {
     bytes[10] = 0xff;
     bytes[11] = JUMP_RIP;
     bytes[12..16].copy_from_slice(&0i32.to_le_bytes());
-    let target = x4_code(data::lua::proposed::function::GET_AVAILABLE_PAINT_THEMES.rva) + AVAIL_THEMES_ORIG.len();
+    let target =
+        x4_code(data::lua::proposed::function::GET_AVAILABLE_PAINT_THEMES.rva) + AVAIL_THEMES_ORIG.len();
     bytes[16..24].copy_from_slice(&(target as u64).to_le_bytes());
     bytes
 }

@@ -748,10 +748,22 @@ static void test_ui_replay(void) {
     stats.issued = 1001;
     uirep_activity_start(NULL, 1, 0);
     assert(uirep_queue_count == 3 && uirep_refused == 3);
+    /* Before it, a mod's answer to the scripts: it waits, and goes out when the window opens. */
+    unsigned char section[UIREP_SECTION_MAX];
+    stats.issued = 20;
+    const unsigned made = uirep_mute(-1, 0);
+    uirep_activity_start(NULL, 1, 0);
+    assert(uirep_queue_count == 4 && uirep_refused == 3 && uirep_mute(-1, 0) == made + 1u);
+    assert(!uirep_take(20, UIREP_SECTION_MAX, section) && uirep_queue_count == 4 && !uirep_waits);
+    stats.issued = 1001; /* behind the window there is nobody to wait for */
+    uirep_activity_start(NULL, 1, 0);
+    assert(uirep_queue_count == 4 && uirep_refused == 4 && uirep_mute(0, 0) == made + 1u);
+    --uirep_queue_count;
+    uirep_captured = 3;
+    uirep_refused = 3;
     uirep_ui_depth = 0;
     stats.issued = 100;
     /* The queue: budget, order, the rest kept. */
-    unsigned char section[UIREP_SECTION_MAX];
     assert(!uirep_take(100, UIREP_HEAD + 3, section) && uirep_waits == 1 && uirep_queue_count == 3);
     unsigned length = uirep_take(100, UIREP_HEAD + 4 + 4, section);
     assert(length == UIREP_HEAD + 8 && section[3] == 2 && section[1] == 100 && uirep_queue_count == 1 &&

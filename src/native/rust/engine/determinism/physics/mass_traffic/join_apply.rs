@@ -303,11 +303,7 @@ fn need_park() -> bool {
 /// so `MassTrafficUpdateTask` cannot race nav-octree lookups across the join boundary); `"1"` or `"2"`
 /// opt into test nowait modes, and any other non-empty text fails closed to `0`.
 pub fn parse_nowait(length: u32, first: u8) -> u32 {
-    if length == 1 && matches!(first, b'1' | b'2') {
-        u32::from(first - b'0')
-    } else {
-        0
-    }
+    if length == 1 && matches!(first, b'1' | b'2') { u32::from(first - b'0') } else { 0 }
 }
 
 /// X4MP_TRAFFIC_NOWAIT and X4MP_SOLO_ASYNC_PASSES, read once with the shared patches.
@@ -573,8 +569,7 @@ pub fn join(tick: u64, timeout: u32) -> bool {
             if !try_finish_region_solo(region, region_task, tick) {
                 return false;
             }
-        } else if !region_joined
-            && !passes_wait::join(region, tick, region.fields().timeout_ms.get(), parked)
+        } else if !region_joined && !passes_wait::join(region, tick, region.fields().timeout_ms.get(), parked)
         {
             return false;
         }
@@ -599,8 +594,7 @@ pub fn join(tick: u64, timeout: u32) -> bool {
             if !try_finish_region_solo(region, region_task, tick) {
                 return false;
             }
-        } else if !region_joined
-            && !passes_wait::join(region, tick, region.fields().timeout_ms.get(), parked)
+        } else if !region_joined && !passes_wait::join(region, tick, region.fields().timeout_ms.get(), parked)
         {
             return false;
         }

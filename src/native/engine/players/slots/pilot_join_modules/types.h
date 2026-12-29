@@ -1,5 +1,7 @@
 /* ---- The m5 record ---- */
-#define PJOIN_M5_VERSION 3u /* 3 (6 Dec 2026): what a continued session's slots still start at (pstart) */
+/* 3 (6 Dec 2026): what a continued session's slots still start at (pstart); 4 (27 Dec 2026): vehicle_until;
+ * 5 (27 Dec 2026): vehicle_suit; 6 (28 Dec 2026): dropped, drop_from */
+#define PJOIN_M5_VERSION 6u
 typedef struct {
     uint32_t leased, count, empty;
     int32_t group;
@@ -11,6 +13,14 @@ typedef struct {
     uint32_t version, armed;
     uint32_t death_delay, death_suit, death_dead, death_released, death_retired;
     uint32_t missiles, foot_state, walking;
+    uint32_t vehicle_suit; /* player 1 flies a spacesuit (pveh_in_suit); players 2 to 8: death[].out */
+    /* player 1: until which step another vehicle is expected (asked for a spacesuit, not in it yet), and
+     * until which one they may walk into a ship behind a spacesuit (pilot_death/c_kept_vehicle1.h) */
+    uint64_t vehicle_until[2];
+    /* who fell out of the game by T, and the first proposal tick without their row: the first permit of a
+     * joiner names them all as if it had happened then, and their keys were released once more in T+1 */
+    uint64_t drop_from[PILOT_SLOTS];
+    uint32_t dropped;
     uint64_t runtime[PILOT_SLOTS];
     pdeath_slot death[PILOT_SLOTS];
     pjoin_fire_tx fire[PILOT_SLOTS];

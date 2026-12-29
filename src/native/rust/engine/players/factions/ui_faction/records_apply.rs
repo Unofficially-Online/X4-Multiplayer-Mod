@@ -38,9 +38,22 @@ fn entry_of(claim: u32) -> Address {
     x4::image::address_in(c_api::image_base(), c_api::guard_rva(guard))
 }
 
-/// A rule ID of a record: a token becomes X4's ID; a positive ID must name a rule of `faction`.
-/// 1, 0 and why (skip), -1 and why (stop) (uifac_rule_ok).
-fn rule_ok(kind: u32, id: &mut i32, faction: Address, why: &mut CText) -> i32 {
+/// The player slot whose company `owner` is; None: no player's (uifac_company_of).
+fn company_of(owner: Address) -> Option<u32> {
+    let slots = c_api::slot_count().min(PLAYER_SLOTS);
+    (1..=slots).find(|&slot| !owner.is_null() && slot_relation(slot).faction() == owner)
+}
+
+/// A rule ID of a record: a token becomes X4's ID; a positive ID must name a rule of `faction`, or, `shared`, of
+/// a company whose slot `holder` becomes. 1, 0 and why (skip), -1 and why (stop) (uifac_rule_ok).
+fn rule_ok(
+    kind: u32,
+    id: &mut i32,
+    faction: Address,
+    shared: bool,
+    holder: &mut u32,
+    why: &mut CText,
+) -> i32 {
     let mut v = *id;
     if is_token(v) {
         let Some(real) = tokens_resolve::find(kind, v as u32) else {
@@ -67,10 +80,18 @@ fn rule_ok(kind: u32, id: &mut i32, faction: Address, why: &mut CText) -> i32 {
             *why = CText::of(c"gone");
             0
         }
-        Owner::Found(owner) if owner != faction => {
-            *why = CText::of(c"not_owner");
-            0
-        }
+        Owner::Found(owner) if owner != faction => match company_of(owner) {
+            // X4's pages offer a company its own rules alone; a mod that knows one player keeps one list for all
+            Some(slot) if shared => {
+                STATE.friends_rules.fetch_add(1, SeqCst);
+                *holder = slot;
+                1
+            }
+            _ => {
+                *why = CText::of(c"not_owner");
+                0
+            }
+        },
         Owner::Found(_) => 1,
     }
 }
@@ -177,7 +198,10 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
         }
         i += 1;
     }
-    // rule IDs: a token becomes X4's ID, a named rule must be the slot faction's; a create's is X4's
+    // rule IDs: a token becomes X4's ID, a named rule must be the slot faction's; a create's is X4's. Another
+    // player's company's may be given to a ship of one's own and be brought up to date, in its owner's scope:
+    // X4 builds what the list lets through by whose it is. It is not removed and is nobody else's default.
+    let mut scope_of = slot;
     let mut i = 0usize;
     while skip.is_null() && i < spec.len() && i < ARGS {
         let letter = spec[i];
@@ -196,9 +220,12 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
         }
         let mut id = if letter == b'r' { a[i] as i32 } else { record.load_plain::<i32>() };
         let mut why = CText::NULL;
-        let ok = rule_ok(u32::from(c.kind), &mut id, faction, &mut why);
+        let mut holder = slot;
+        let shared = letter != b'r' || c.subject >= 0;
+        let ok = rule_ok(u32::from(c.kind), &mut id, faction, shared, &mut holder, &mut why);
         if letter != b'r' {
             record.store_plain::<i32>(id); // C's rule_ok writes through the pointer
+            scope_of = holder;
         }
         if ok < 0 {
             Row::begin(what).word("ui_faction_").append_ctext(why);
@@ -221,7 +248,7 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
         answer_skip(what, c.name, skip);
         return 0;
     }
-    let scope = c_api::trade_scope_enter(slot);
+    let scope = c_api::trade_scope_enter(scope_of);
     if scope < 0 {
         if c.pred == PRED_TOKEN && x.token.get() != 0 {
             tokens_resolve::put(u32::from(c.kind), x.token.get(), 0);

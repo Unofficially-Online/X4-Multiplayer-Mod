@@ -733,6 +733,12 @@ static void join_capture_attk(join_tables *t) {
                 return;
             }
         }
+        if (join_gun_heat_wanted(object, &r)) {
+            r.portable = t->ids[i].portable;
+            if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+                return;
+            }
+        }
         if (!join_barrel_read(object, &r) || !(r.times[0] | r.times[1] | r.times[2])) {
             continue; /* as a load leaves it */
         }

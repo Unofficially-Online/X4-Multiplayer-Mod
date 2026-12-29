@@ -31,6 +31,8 @@ pub fn status(row: &mut Row<'_>) {
     row.u64("order_restores", c::order_restores.get());
     row.int("permuted", c::permuted.get());
     row.uint("order_count", c::order_count.get());
+    row.uint("left_out", c::left.get());
+    row.u64("left_passes", c::left_passes.get());
     row.u64("order_moved", c::order_moved.get());
     row.u64("order_fallback", c::order_fallback.get());
     row.u64("order_unmapped", c::order_unmapped.get());

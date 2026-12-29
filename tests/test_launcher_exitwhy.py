@@ -100,6 +100,32 @@ class ReasonTest(unittest.TestCase):
         self.assertIn('a fail-fast', exitwhy.reason(0xC0000409, FILTER))
         self.assertIn('an access violation', exitwhy.reason(0xC0000005 - (1 << 32), FILTER))
 
+    def test_a_fault_in_windows_own_code(self):
+        """28 Dec: a fault in USER32 while X4 took its window messages. Windows ends such a program with a code of its own."""
+        fault = ('[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE_OUTSIDE tick=2096 code=c0000005 at=USER32.dll+fc0b access=0 '
+                 'data=1d6112ea0 thread=main\r\n')
+        held = ('[X4LAN] NATIVE_GATE STEP_HANG tick=2096 ms=2084 sample=1 at=2026-12-28T15:57:44.315Z where=loop loading=0 '
+                'main=ntdll.dll+166f44>crashrpt.dll+1be3>USER32.dll+fc0b>12ae8d6 frame=ntdll.dll+166474\r\n')
+        why = exitwhy.reason(0xC000041D, FILTER + fault + held)
+        self.assertEqual(why, 'X4 crashed: an access violation at USER32.dll+fc0b in step 2096; its own crash reporter was at '
+                              'work for at least 2 s, then X4 ended (exit code 0xc000041d)')
+        why = exitwhy.reason(0xC000041D, FILTER + fault)   # gone before a sample
+        self.assertIn('X4 crashed with a fault inside a call Windows made into it (exit code 0xc000041d)', why)
+        self.assertIn('its last fault row: at USER32.dll+fc0b in step 2096', why)
+        self.assertIn('ended from outside', exitwhy.reason(1, FILTER + fault))   # such a row alone is none: programs handle them
+
+    def test_the_crash_reporter_s_own_faults_are_not_named(self):
+        """A crash reporter reads memory for its dump and handles the faults that gives: X4's own place is named."""
+        x4 = '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=77 code=c0000005 at=3dbb36 access=0\r\n'
+        windows = '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE_OUTSIDE tick=77 code=c0000005 at=USER32.dll+fc0b access=0\r\n'
+        its_own = '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE_OUTSIDE tick=77 code=c0000005 at=dbghelp.dll+1234 access=0\r\n'
+        held = '[X4LAN] NATIVE_GATE STEP_HANG tick=77 ms=2084 sample=1 where=loop main=ntdll.dll+1>crashrpt.dll+1be3 frame=-\r\n'
+        for fault, place in ((x4, '3dbb36'), (windows, 'USER32.dll+fc0b')):
+            for note in (FILTER + fault + its_own + held, FILTER + fault + its_own):
+                why = exitwhy.reason(0xC000041D, note)
+                self.assertIn(f'at {place} in step 77', why)
+                self.assertNotIn('dbghelp', why)
+
     def test_our_own_end_and_other_codes(self):
         self.assertIn('this launcher ends a process so', exitwhy.reason(9, FILTER))
         self.assertIn('TerminateProcess with code 15', exitwhy.reason(15, FILTER))

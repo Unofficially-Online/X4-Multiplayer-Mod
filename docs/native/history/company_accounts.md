@@ -174,3 +174,28 @@ Not for a game with sector sharing as it is (READING, a second reader's): there 
 and what makes player 1's payments the same on every PC (budgets.rs) stands at X4's event. A question by the clock has none.
 
 No unit test and no game of it has run yet.
+
+## What an order at a yard cost comes back (29 Dec 2026, issue 61)
+
+A player 2 with a company of their own: the ships ordered at a yard that lacked hull parts were gone after an hour, and so was
+the money. Found by von-Benette, who also offered a cure of the scripts (pull request 62).
+
+READING (X4 9.00, build 634655). Three things come together:
+
+- The yard's script gives a ship's order up after 40 minutes (warships) or 60, unless its faction is `faction.player`; so does
+  the ship's own order Equip, 10 to 12 minutes behind the start of its wait. Both ask for player 1 alone. The scripts' half
+  (`native_gate_player_refit.xml`, `native_gate_player_equip_wait.xml`) takes a player's own company, too.
+- They do it with `remove_build` (0x439ca0), which gives nothing back to anybody.
+- X4's cancel (0x43a080) does give back, but only when the order's faction is `g_PlayerFaction` at that moment. That is so for
+  a cancel in a menu, which runs in the name of the player who pressed it. It is not when the ship is lost or its order ends
+  (0x1079e40), when the yard is lost (0x4a0360, 0x11d8500), or when a script aborts a build.
+
+`refund.rs` stands at the cancel and gives the order's own company what X4 gives player 1 there: the money, the other way
+round when the yard had paid for what came off a ship (a cancel that gave only one way would let a company keep both), nothing
+at a yard of its own, and the paint. X4's player faction is not exchanged for it, unlike in a menu's click: a fast session runs
+scripts beside other work. Nothing is kept: X4's order holds what was paid, and X4 saves it.
+
+`refunds=orders/cents to companies/cents from them/paints` in COMPANY_ACCOUNTS.
+
+Not changed: where X4 gives player 1 nothing back, a company gets nothing either (`remove_build` at a refit whose missing
+payment cannot be paid). A game with one shared company never comes here: its orders are the player faction's.

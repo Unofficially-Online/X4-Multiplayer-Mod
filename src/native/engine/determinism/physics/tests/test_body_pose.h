@@ -353,6 +353,9 @@ static USHORT test_bpose_view_asks(void **frames, unsigned capacity) {
     return 3;
 }
 
+/* body_pose/dodge_check.rs: 0 both tests are X4's, 1 ours, 2 somebody else's change is seen */
+extern int32_t x4dodge_dead_check(int32_t how);
+
 static void test_body_pose_native_image(const char *path) {
     unsigned char *prior = image;
     DWORD saved_ui = ui_thread;
@@ -850,6 +853,7 @@ static void test_body_pose_native_image(const char *path) {
         assert(X4P(BPOSE_REFS_SET + 10)[0] == 0x75 && X4P(BPOSE_REFS_CHECK + 10)[0] == 0x0f &&
                X4P(BPOSE_REFS_CHECK + 11)[0] == 0x84);
         assert(!bpose_refs && bpose_refs_state() == 0 && !bpose_refs_done);
+        assert(x4dodge_dead_check(0));
         bpose_refs = 1;
         bpose_restored = 0;
         assert(bpose_arm(BPOSE_OBSERVE) && bpose_refs_state() == 0 && !bpose_refs_done);
@@ -867,7 +871,9 @@ static void test_body_pose_native_image(const char *path) {
                    read_local(X4P(refs_at[i]), view, sizeof(view)) &&
                    !memcmp(view, bpose_refs_original, sizeof(view)));
         }
-        assert(bpose_status(out, sizeof(out)) > 0 && strstr(out, " refs=1"));
+        assert(bpose_status(out, sizeof(out)) > 0 && strstr(out, " refs=1") && strstr(out, " dodge_dead=1"));
+        /* X4's two copies of a ship's contacts ask the live byte too (body_pose/dodge.rs) */
+        assert(x4dodge_dead_check(1) && x4dodge_dead_check(2) && bpose_owned());
         X4P(BPOSE_REFS_SET)[1] ^= 1;
         assert(!bpose_owned() && !bpose_check());
         bpose_restore();
@@ -879,6 +885,16 @@ static void test_body_pose_native_image(const char *path) {
         bpose_restore();
         assert(!bpose_installed && bpose_refs_state() == 0 && !bpose_refs_done && bpose_site_state() == 0 &&
                bpose_active_state() == 0);
+        assert(x4dodge_dead_check(0));
+        assert(bpose_status(out, sizeof(out)) > 0 && strstr(out, " dodge_dead=0"));
+        /* the red half of a comparison: X4's two tests stay, pathing's are ours all the same */
+        SetEnvironmentVariableA("X4MP_DODGE_DEAD", "0");
+        bpose_restored = 0;
+        assert(bpose_arm(BPOSE_SIM) && bpose_refs_done && bpose_owned());
+        assert(x4dodge_dead_check(0));
+        bpose_restore();
+        assert(!bpose_installed && !bpose_refs_done);
+        SetEnvironmentVariableA("X4MP_DODGE_DEAD", NULL);
         bpose_refs = 0;
     }
     test_bpose_counts_reset();

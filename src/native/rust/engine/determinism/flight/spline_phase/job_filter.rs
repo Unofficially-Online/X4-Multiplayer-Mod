@@ -3,8 +3,11 @@ use x4::os::performance_counter;
 use x4::thread::sleep;
 use x4::{Address, CText, Ordering};
 
+use crate::determinism::flight::dock_pause;
+
 use super::c_api;
 use super::job_count::count_job;
+use super::long_waits;
 use super::obstacle_order::sort_obstacles;
 use super::state::STATE;
 use super::types::{DELAY_MAX_MS, PHASE_HOLDS, WAIT_OBJECT_0};
@@ -61,6 +64,7 @@ pub fn run_route(request: Address, run: impl FnOnce() -> u64) -> u64 {
     wait_delay();
     hold_job();
     sort_obstacles(request);
+    let asks = long_waits::begins(request);
     let w = &STATE.watch;
     w.calls.fetch_add(1, Ordering::SeqCst);
     let open_in = frame_open();
@@ -72,23 +76,28 @@ pub fn run_route(request: Address, run: impl FnOnce() -> u64) -> u64 {
     let end = performance_counter();
     let us = job_us(start, end);
     count_job(0, us);
+    long_waits::ends_way(asks, request, us);
     result
 }
 
 /// The steering path job's entry (one worker; the job's own code runs unchanged): delay, hold, X4's job (`run`),
-/// its time and row.
-pub fn run_steer(run: impl FnOnce()) {
+/// its time and row; whether the ship is to look for a way at all, `dock_pause` says.
+pub fn run_steer(job: Address, run: impl FnOnce()) {
     wait_delay();
     if phase_closed() {
         STATE.phase.steer_held.fetch_add(1, Ordering::SeqCst);
     }
     hold_job();
     STATE.phase.steer_calls.fetch_add(1, Ordering::SeqCst);
+    dock_pause::job_begins(job);
+    let asks = long_waits::begins_dock();
     let start = performance_counter();
     run();
     let end = performance_counter();
     let us = job_us(start, end);
+    dock_pause::job_ends(job);
     count_job(1, us);
+    long_waits::ends_dock(asks, us);
 }
 
 /// Arm a repeatable test delay before each job. An invalid delay never installs a hook.

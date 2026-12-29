@@ -249,17 +249,18 @@ static void pres_stop(void) {
 /* ---- The pass ---- */
 
 /* The tick presenting starts: the window's start, or for an absent slot (this client is the joiner) its
- * seat's take+3 as for the others, never before its handover. A rejoinable slot presents from the window's
- * start until it is dropped, then not before its new handover H, and from H+3. */
+ * seat's take+3 as for the others, never before its handover. A slot that was dropped, rejoinable or come
+ * late itself, presents not before its new handover H, and from H+3: its enrollment stays the first one, and
+ * a second join that began there would be past its beginning in its first step (stop 162, ui_entry_lost). */
 static uint64_t pres_begin(void) {
     if (!pilot_slot_absent(pres_slot)) {
         return pilot_start;
     }
     const unsigned i = pres_slot - 1;
-    if ((pilot_rejoin >> i & 1u) && pilot_until[i] != UINT64_MAX) {
+    if (pilot_until[i] != UINT64_MAX) {
         return UINT64_MAX;
     }
-    const uint64_t e = (pilot_rejoin >> i & 1u) ? pilot_from[i] : pilot_enroll[i];
+    const uint64_t e = pilot_from[i];
     if (e == UINT64_MAX) {
         return UINT64_MAX;
     }

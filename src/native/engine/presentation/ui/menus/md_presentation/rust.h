@@ -14,9 +14,9 @@
 
 /* ---- State: the Rust fields under the C names ---- */
 
-void (*(*x4mdp_state_mdp_original(void))[16])(void *, void *, void *);
+void (*(*x4mdp_state_mdp_original(void))[17])(void *, void *, void *);
 #define mdp_original (*x4mdp_state_mdp_original())
-int (*x4mdp_state_mdp_installed(void))[16];
+int (*x4mdp_state_mdp_installed(void))[17];
 #define mdp_installed (*x4mdp_state_mdp_installed())
 int *x4mdp_state_mdp_armed(void);
 #define mdp_armed (*x4mdp_state_mdp_armed())
@@ -28,7 +28,7 @@ int *x4mdp_state_mdp_help_on(void);
 #define mdp_help_on (*x4mdp_state_mdp_help_on())
 volatile int64_t *x4mdp_state_mdp_runs(void);
 #define mdp_runs (*x4mdp_state_mdp_runs())
-volatile int64_t (*x4mdp_state_mdp_skips(void))[16];
+volatile int64_t (*x4mdp_state_mdp_skips(void))[17];
 #define mdp_skips (*x4mdp_state_mdp_skips())
 volatile int64_t *x4mdp_state_mdp_menu_kept(void);
 #define mdp_menu_kept (*x4mdp_state_mdp_menu_kept())
@@ -42,6 +42,10 @@ volatile int64_t *x4mdp_state_mdp_notify_held(void);
 #define mdp_notify_held (*x4mdp_state_mdp_notify_held())
 unsigned *x4mdp_state_mdp_signal_count(void);
 #define mdp_signal_count (*x4mdp_state_mdp_signal_count())
+volatile int64_t *x4mdp_state_mdp_marked(void);
+#define mdp_marked (*x4mdp_state_mdp_marked())
+void (*(*x4mdp_state_mdp_mark_test(void)))(const char *);
+#define mdp_mark_test (*x4mdp_state_mdp_mark_test())
 int *x4mdp_state_mdm_armed(void);
 #define mdm_armed (*x4mdp_state_mdm_armed())
 const char **x4mdp_state_mdm_why(void);
@@ -68,6 +72,10 @@ static inline int mdp_arm(void) {
 int x4mdp_mdp_help(int on);
 static inline int mdp_help(int on) {
     return x4mdp_mdp_help(on);
+}
+int x4mdp_mdp_marks(int on);
+static inline int mdp_marks(int on) {
+    return x4mdp_mdp_marks(on);
 }
 void x4mdp_mdp_restore(void);
 static inline void mdp_restore(void) {
@@ -121,6 +129,8 @@ void x4mdp_mdp_wrap_14(void *node, void *execution, void *frame);
 #define mdp_wrap_14 x4mdp_mdp_wrap_14
 void x4mdp_mdp_wrap_15(void *node, void *execution, void *frame);
 #define mdp_wrap_15 x4mdp_mdp_wrap_15
+void x4mdp_mdp_wrap_16(void *node, void *execution, void *frame);
+#define mdp_wrap_16 x4mdp_mdp_wrap_16
 
 /* ---- C headers the Rust module still needs, in this order ---- */
 

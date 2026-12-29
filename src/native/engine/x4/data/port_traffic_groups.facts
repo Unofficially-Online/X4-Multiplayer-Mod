@@ -1,0 +1,43 @@
+# The groups a zone's small traffic is made of, put into one order behind a late join (determinism/attention/network_groups).
+
+class traffic_group
+field quotas  0x10  status=proposed  -- U::MT::TrafficQuotaList: what flies, a vector of pointers to its quotas
+field begins  0x30  status=proposed  -- double: when it begins, a game time; below 0: it has always run (0x8a6a80)
+field ends  0x38  status=proposed  -- double: when it ends; below 0: never (0x8a34b0)
+field goes  0x50  status=proposed  -- byte: it goes once its end has come (0x8a34b0)
+field released  0x51  status=proposed  -- byte: nobody holds it, so whoever takes it off a list deletes it (0x8a50f0)
+field from  0x60  status=proposed  -- u64: runtime ID of the place it flies from; 0: anywhere
+field to  0x68  status=proposed  -- u64: runtime ID of the place it flies to
+field whose  0x78  status=proposed  -- u64: runtime ID of the station or ship it belongs to
+field kinds  0xb0  status=proposed  -- two bytes: which of the container's three single groups it is (0x82f410 sets both)
+field launched  0xc0  status=proposed  -- byte: its pictures are thrown (0x8a7040); a switch-off takes it back (0x8a62d0)
+slot delete  0  status=proposed  -- its deleting destructor (this, 1), as 0x8a50f0 calls it
+function is_over  0x8a34b0  status=proposed  -- (group, now) -> byte: it goes at its end, that has passed, and nothing of it flies
+
+class traffic_quota
+field many  0x18  status=proposed  -- u64: how many pictures
+field used  0x20  status=proposed  -- u64: how many of them are through
+field thing  0x30  status=proposed  -- of what: the hash of a job's name, or a macro (0x89d3a0)
+field name  0x38  status=proposed  -- the job's name behind that hash (std::string)
+
+class mass_traffic_object
+field groups_waiting  0xa8  status=proposed  -- vector of the groups not taken up yet; every new one comes here (0x8a5390)
+field groups_used  0xc0  status=proposed  -- vector of the groups in use; a switch-on puts them behind the waiting ones (0x8aacb0)
+field groups_waiting_lock  0x80  status=proposed  -- CRITICAL_SECTION of the waiting ones, taken first (0x8a50f0)
+field groups_used_lock  0x58  status=proposed  -- CRITICAL_SECTION of those in use, taken second
+field begins  0xd8  status=proposed  -- double: when the network begins; below 0: it has always run
+field ends  0xe0  status=proposed  -- double: when it ends; below 0: never
+field zone_wide  0x229  status=proposed  -- byte: it is the zone's own, of its stations and jobs, not made for a trade or a build (the save's zonewide)
+function end_traffic  0x8bb3c0  status=proposed  -- (network, when, one group or none, at once, what has not begun too): X4 ends it
+
+class zone
+field traffic_renews  0x520  status=proposed  -- byte: X4 makes the zone's groups anew in its next move (0x834950 calls 0x82d680)
+
+class job_engine
+field renews_traffic  0x38  status=proposed  -- byte: its next move makes the groups of every zone and highway anew (0xf0b870)
+
+class zone_traffic_container
+function renew  0x82d930  status=proposed  -- (container, its zone): the groups of jobs are made anew, the old ones marked as over; under the traffic's lock (0xf0b870)
+
+class pointer_vector
+function insert_range  0x33a500  status=proposed  -- (vector, place, first, end): the pointers from first to end put in at place

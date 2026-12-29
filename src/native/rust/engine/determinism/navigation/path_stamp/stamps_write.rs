@@ -397,7 +397,13 @@ pub fn plain(sync: Sync, tls: Address, read_bank: Address, check: bool) -> bool 
             STATE.step.late_count.set(0);
             let pass = controllers_stamp(now, bank, check);
             if !check {
-                lists::compare(now.to_bits(), pass.order, pass.stamp, pass.plain, STATE.step.late_count.get());
+                lists::compare(
+                    now.to_bits(),
+                    pass.order,
+                    pass.stamp,
+                    pass.plain,
+                    STATE.step.late_count.get(),
+                );
                 pass_publish(&pass, now, bank);
             }
             true

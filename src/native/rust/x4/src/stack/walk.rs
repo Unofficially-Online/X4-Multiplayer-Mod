@@ -8,8 +8,8 @@ use crate::{Address, Ptr, Register, os, tls};
 
 use super::learn::{self, ExtraSnapshot, Observed, REGISTERS, Sources};
 use super::runtime::{
-    Entry, Recipe, Runtime, increment, x4uw_unwind_entry_of, x4uw_unwind_fast_find,
-    x4uw_unwind_fast_slot, x4uw_unwind_lookup, x4uw_unwind_return_plausible,
+    Entry, Recipe, Runtime, increment, x4uw_unwind_entry_of, x4uw_unwind_fast_find, x4uw_unwind_fast_slot,
+    x4uw_unwind_lookup, x4uw_unwind_return_plausible,
 };
 
 pub(super) const DEPTH: u32 = 128;
@@ -196,9 +196,9 @@ fn cached(scope: &Scope, context: &mut FrameWalk, walk: &Walk<'_>) -> Option<(*m
     let rip = context.rip();
     if let Some((recipe, slot)) = find_primary(rip, walk.epoch) {
         let guard_ok = recipe.guard == 0xff
-            || REGISTERS
-                .get(recipe.guard as usize)
-                .is_some_and(|&reg| context.register(reg).wrapping_sub(sp) as i64 == i64::from(recipe.guard_delta));
+            || REGISTERS.get(recipe.guard as usize).is_some_and(|&reg| {
+                context.register(reg).wrapping_sub(sp) as i64 == i64::from(recipe.guard_delta)
+            });
         if guard_ok {
             if apply_sp_relative(
                 scope,
@@ -223,17 +223,7 @@ fn cached(scope: &Scope, context: &mut FrameWalk, walk: &Walk<'_>) -> Option<(*m
     let applied = if extra.fp_rel {
         apply_fp_relative(scope, context, walk, sp, rip, &extra)
     } else {
-        apply_sp_relative(
-            scope,
-            context,
-            walk,
-            sp,
-            rip,
-            extra.delta,
-            extra.mask,
-            &extra.offsets,
-            &extra.code,
-        )
+        apply_sp_relative(scope, context, walk, sp, rip, extra.delta, extra.mask, &extra.offsets, &extra.code)
     };
     applied.then_some((extra.entry, memo))
 }

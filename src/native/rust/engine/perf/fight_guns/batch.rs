@@ -110,6 +110,8 @@ pub(super) struct Side {
     pub(super) joined: fn(),
     /// Part 1 left nothing of an object with this state for part 2.
     pub(super) over: fn(u32) -> bool,
+    /// What of a state counts in the digest: the part that is the same on every client.
+    pub(super) told: fn(u32) -> u32,
     /// Part 2 (true: it was quiet).
     pub(super) finish: fn(usize) -> bool,
 }
@@ -335,13 +337,15 @@ impl Batch {
         let mut digest = self.digest.load(Relaxed);
         for i in 0..count {
             let (Item { key, runtime, object, nth }, state) = (self.items.at(i), self.state.at(i));
-            digest = digest.wrapping_add(mix(seed(self.domain, key, nth, gate::tick()) ^ u64::from(state)));
+            let told = u64::from((side.told)(state));
+            digest = digest.wrapping_add(mix(seed(self.domain, key, nth, gate::tick()) ^ told));
             self.alike.fetch_add(u64::from(nth != 0), Relaxed);
             if (side.over)(state) {
                 self.counts[2].fetch_add(1, Relaxed);
                 continue;
             }
-            let here = registry::map().and_then(|map| registry::find_in(map, runtime, FIND_MODE)).map(Address::of);
+            let here =
+                registry::map().and_then(|map| registry::find_in(map, runtime, FIND_MODE)).map(Address::of);
             if here != Some(Address::new(object)) {
                 self.counts[3].fetch_add(1, Relaxed);
                 continue;

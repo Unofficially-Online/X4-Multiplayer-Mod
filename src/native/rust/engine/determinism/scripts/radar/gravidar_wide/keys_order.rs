@@ -165,7 +165,13 @@ pub fn order(plan: Option<usize>, first: usize, count: usize) -> Option<u32> {
         table(&c::classes).with_mut(|classes| {
             table(&c::keys).with_mut(|keys| {
                 table(&c::rank).with_mut(|scratch| {
-                    sort_perm_slices(classes, keys, &mut slots[first..first + count], &mut scratch[..count], &mut hash)
+                    sort_perm_slices(
+                        classes,
+                        keys,
+                        &mut slots[first..first + count],
+                        &mut scratch[..count],
+                        &mut hash,
+                    )
                 })
             })
         })
@@ -184,7 +190,12 @@ pub fn order(plan: Option<usize>, first: usize, count: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     /// Reference O(N^2) insertion sort matching the original `keys_order::sort` semantics.
-    fn reference_insertion_sort(classes: &[u8], keys: &[u64], perm: &mut [u32], order_hash: &mut u64) -> Option<u32> {
+    fn reference_insertion_sort(
+        classes: &[u8],
+        keys: &[u64],
+        perm: &mut [u32],
+        order_hash: &mut u64,
+    ) -> Option<u32> {
         let before = |a: u32, b: u32| -> bool {
             let (a, b) = (a as usize, b as usize);
             match classes[a].cmp(&classes[b]) {
@@ -244,7 +255,8 @@ mod tests {
             let mut hash_ref = 0xcbf2_9ce4_8422_2325u64;
             let mut hash_new = hash_ref;
             let moved_ref = reference_insertion_sort(&classes, &keys, &mut perm_ref, &mut hash_ref);
-            let moved_new = super::sort_perm_slices(&classes, &keys, &mut perm_new, &mut scratch, &mut hash_new);
+            let moved_new =
+                super::sort_perm_slices(&classes, &keys, &mut perm_new, &mut scratch, &mut hash_new);
             assert_eq!(moved_new, moved_ref, "moved mismatch at n={n}");
             assert_eq!(hash_new, hash_ref, "hash mismatch at n={n}");
             assert_eq!(perm_new, perm_ref, "perm mismatch at n={n}");
@@ -258,7 +270,10 @@ mod tests {
         let mut hash_ref = 0xcbf2_9ce4_8422_2325u64;
         let mut hash_new = hash_ref;
         assert_eq!(reference_insertion_sort(&classes, &keys, &mut perm_ref, &mut hash_ref), None);
-        assert_eq!(super::sort_perm_slices(&classes, &keys, &mut perm_new, &mut scratch, &mut hash_new), None);
+        assert_eq!(
+            super::sort_perm_slices(&classes, &keys, &mut perm_new, &mut scratch, &mut hash_new),
+            None
+        );
         assert_eq!(hash_new, hash_ref);
     }
 
@@ -270,7 +285,11 @@ mod tests {
         use std::vec::Vec;
         use x4::os;
 
-        let expected_hashes = [(128usize, 0xe31a_452e_7b58_b0afu64), (512, 0xc7b1_78cc_6f9b_f2a1), (2048, 0x3115_d2a3_f699_4449)];
+        let expected_hashes = [
+            (128usize, 0xe31a_452e_7b58_b0afu64),
+            (512, 0xc7b1_78cc_6f9b_f2a1),
+            (2048, 0x3115_d2a3_f699_4449),
+        ];
         let freq = os::performance_frequency() as f64;
         for &(n, expected_hash) in &expected_hashes {
             let mut rng = 0x1234_5678_9abc_def0u64 ^ (n as u64);
@@ -291,14 +310,20 @@ mod tests {
                     *slot = i as u32;
                 }
                 let mut hash = 0xcbf2_9ce4_8422_2325u64;
-                let moved = super::sort_perm_slices(&classes, &keys, &mut perm, &mut scratch, &mut hash).expect("strict order");
+                let moved = super::sort_perm_slices(&classes, &keys, &mut perm, &mut scratch, &mut hash)
+                    .expect("strict order");
                 assert!(moved > 0);
                 last_hash = hash;
             }
             let t1 = os::performance_counter();
             assert_eq!(last_hash, expected_hash, "hash diverged from baseline at n={n}");
             let ns = ((t1 - t0) as f64 * 1e9 / freq) / iters as f64;
-            std::println!("WS_B_BENCH gravidar_wide_sort n={}: {:.0}ns/sort (hash={:#018x})", n, ns, last_hash);
+            std::println!(
+                "WS_B_BENCH gravidar_wide_sort n={}: {:.0}ns/sort (hash={:#018x})",
+                n,
+                ns,
+                last_hash
+            );
         }
     }
 }

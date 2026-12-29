@@ -58,13 +58,13 @@ def main(argv=None):
     p.add_argument('--clients', type=int, default=2)
     p.add_argument('--frames', type=int, default=6)
     args = p.parse_args(argv)
-    config = (args.overlay / 'ui/config.lua.append').read_text()
+    config = (args.overlay / 'ui/config.lua.append').read_text(encoding='utf-8')
     for placeholder, value in (('@X4LANE_PORT@', '50000'), ('@X4LANE_TOKEN@', 'a' * 32),
                                ('@X4LANE_SLOT@', f'p{args.slot}'), ('@X4LANE_CLIENTS@', str(args.clients))):
         config = config.replace(placeholder, value)
-    files = [line.strip() for line in (args.overlay / 'ui.xml.files').read_text().splitlines() if line.strip()]
+    files = [line.strip() for line in (args.overlay / 'ui.xml.files').read_text(encoding='utf-8').splitlines() if line.strip()]
     lua = LuaRuntime(unpack_returned_tuples=True)
-    lua.execute((ROOT / 'src/lockstep/base/ui/sha256.lua').read_text())
+    lua.execute((ROOT / 'src/lockstep/base/ui/sha256.lua').read_text(encoding='utf-8'))
     lua.execute('X4LAN_CONFIG = {enabled = false}\n' + config)
     lua.execute(FAKES)
     try:

@@ -116,7 +116,11 @@ pub fn status(out: &mut [u8]) -> c_int {
         .append_text(" held=")
         .append_i64(STATE.held_back.load(Ordering::Relaxed))
         .append_text(" quiet_kept=")
-        .append_i64(STATE.quiet_kept.load(Ordering::Relaxed));
+        .append_i64(STATE.quiet_kept.load(Ordering::Relaxed))
+        .append_text(" direct=")
+        .append_i64(c_api::direct_kept())
+        .append_text("/")
+        .append_i64(c_api::direct_read());
     let own = own_values();
     row.append_text(" own=")
         .append_i64(i64::from(STATE.own_options.get()))

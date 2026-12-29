@@ -111,9 +111,23 @@ class MpMenu(unittest.TestCase):
         rows = self.rows(g)
         self.assertEqual(rows[5].name, "Connection: through the server's relay, ping 82 ms")
         self.assertEqual([r.id for r in rows].count('x4lan_mp_player3'), 1)
+        g.files[STATE_FILE] = "return {stamp = 8.5, phase = 'session', code = '', network = {mode = 'lan', alone = true}, players = {{slot = 1, host = true}}}"
+        self.ticks(150)
+        alone = self.rows(g)   # a host who started a continued game alone: no code to give away, and why
+        self.assertEqual((g.refreshes, alone[5].name), (2, 'You play alone: nobody can join this round'))
+        self.assertNotIn('x4lan_mp_copy', [r.id for r in alone])
+        g.files[STATE_FILE] = "return {stamp = 8.6, phase = 'session', code = 'K7QX-3FNA', network = {mode = 'lan', alone = true, room = true}, " \
+                              "players = {{slot = 1, host = true}}}"
+        self.ticks(150)
+        waits = self.rows(g)   # alone, and a friend may come by the waiting room: the code is there to give away
+        self.assertEqual((g.refreshes, waits[5].name), (3, 'You play alone until a friend joins'))
+        self.assertIn('x4lan_mp_copy', [r.id for r in waits])
+        g.files[STATE_FILE] = "return {stamp = 8.75, phase = 'session', code = 'K7QX-3FNA', network = {mode = 'relay', ping_ms = 81.6}, " \
+                              "players = {{slot = 1, host = true}, {slot = 2}, {slot = 3}}}"
+        self.ticks(150)
         g.files[STATE_FILE] = 'return {stamp = 9, pha'             # being replaced: the last state stays
         self.ticks(150)
-        self.assertEqual((g.refreshes, self.rows(g)[5].name), (1, "Connection: through the server's relay, ping 82 ms"))
+        self.assertEqual((g.refreshes, self.rows(g)[5].name), (4, "Connection: through the server's relay, ping 82 ms"))
         # a closed page reads nothing
         g.menu.submenuHandler('main')
         reads = self.opened(g).count(STATE_FILE)
@@ -337,6 +351,24 @@ class SessionEnd(unittest.TestCase):
             self.assertEqual((g4.saved or 0, state4.ended.cause), (saved, 'stop'))
             self.assertEqual([g4.requests[i] for i in range(1, len(g4.requests) + 1)], ['[X4LAN] LOBBY REQUEST LEAVE'])
             self.assertTrue(g4.ticklog.ended_before)   # nothing of the session is started again (code 10)
+        # 28 Dec (lost2-0296m24): the wait for the first step ended while this PC still loaded, with nothing to save
+        for slot in ('p2', 'p1'):
+            lua5, install5, state5, end_tick5 = self.run_block(
+                "; cfg.lobby = {files = {}, session = true}; cfg.slot = '" + slot + "'; active = 0"
+                "; gate.poll = function() return {active=active, issued=0, completed=0, reason=7} end" + note + '''
+; ticklog.local_save = function(tick, label) saved = (saved or 0) + 1; return function() return label..'-t'..tick end end''')
+            g5 = lua5.globals()
+            install5()
+            state5.session_watch()
+            state5.session_watch()
+            rows = [t for t in self.logs(g5) if t.startswith(('STOP ', 'SESSION_ENDED'))]
+            self.assertEqual(len(rows), 2, rows)
+            self.assertTrue(rows[1].startswith(f'SESSION_ENDED slot={slot} cause=stop reason=7 tick=0 text=The host left the game, '
+                                               'or the connection to it was lost, before the game began.'), rows)
+            self.assertIsNone(g5.saved)
+            self.assertTrue(g5.ticklog.ended_before)
+            end_tick5()
+            self.assertEqual(g5.pauses, 1)
         # no note (a new copy's game) or a live gate: nothing resumed
         for extra in ("; active = 0", "; active = 1; noted = {'resync', 0}" + note):
             lua3, install3, state3, _ = self.run_block("; cfg.lobby = {files = {}, session = true}" + extra)
@@ -654,6 +686,155 @@ class SessionEnd(unittest.TestCase):
         end_tick()
         self.assertEqual(g.pauses, 1)
         self.assertEqual(g.drawn[1].name, 'You left the multiplayer session.')
+
+
+LOBBY_PAGE = (ROOT / 'tools/dev/native_gate_lobby.lua').read_text(encoding='utf-8').replace('\r\n', '\n')
+REPORT_UI = LOBBY_PAGE[LOBBY_PAGE.index('UI.REPORT_ANSWER_S = 90') if 'UI.REPORT_ANSWER_S = 90' in LOBBY_PAGE else
+                       LOBBY_PAGE.index("-- The report's state in words"):LOBBY_PAGE.index('UI.AUTO_TIP = ')]
+
+
+# X4's own save page as far as our rows need it: the frame, the list table with its column titles, ten free places, then
+# the title's table; rows with row data can be selected, others cannot.
+SAVE_PAGE = r"""
+local cell = {__index = {setColSpan = function(self, n) self.span = n return self end,
+                         createText = function(self, text, p) self.text, self.look = text, p return self end}}
+local list = {__index = {addRow = function(self, data)
+  local row = {data = data}
+  for c = 1, self.columns do row[c] = setmetatable({}, cell) end
+  self.rows[#self.rows+1] = row
+  return row
+end}}
+local page_frame = {__index = {addTable = function(self, columns)
+  local t = setmetatable({columns = columns, rows = {}}, list)
+  self.tables[#self.tables+1] = t
+  return t
+end}}
+function menu.createOptionsFrame() save_frame = setmetatable({tables = {}}, page_frame) return save_frame end
+local other_pages = menu.submenuHandler
+function menu.submenuHandler(p)
+  if p ~= 'save' and p ~= 'load' then return other_pages(p) end
+  menu.currentOption = p
+  local frame = menu.createOptionsFrame(true)
+  local t = frame:addTable(5)
+  t:addRow({titlerow = 'reload'}, {fixed = true})
+  for i = 1, 10 do t:addRow({empty = string.format('%03d', i)}, {}) end
+  frame:addTable(4):addRow({titlerow = 'title'}, {fixed = true})
+end
+"""
+
+
+class SaveRows(unittest.TestCase):
+    """28 Dec, a player of 0.29.5.4: "while saving, you can not see your saves". X4's save page lists its profile's saves,
+    and a multiplayer game's never stay there."""
+    def run_block(self, saves=(), extra=''):
+        lua = LuaRuntime()
+        lua.execute(SETUP + ENDED + SAVE_PAGE + '; utcnow = 100000; '
+                    'function ticklog.write(text) logs[#logs+1] = text end; ' + extra)
+        kept = PROBE.find(' ticklog.session_saves=')
+        lua.execute("local ffi = require('ffi')\n" + PROBE[kept:PROBE.index('\n end\n', kept) + 5] if kept >= 0
+                    else 'function ticklog.save_kept() end')   # before 28 Dec
+        g = lua.globals()
+        for label, who, ago in saves:
+            g.utcnow = 100000 - ago
+            g.ticklog.save_kept(label, who)
+        g.utcnow = 100000
+        install = lua.execute(BLOCK + '\nreturn mp_menu.install')
+        install()
+        return g
+
+    def page(self, g, name='save'):
+        g.menu.submenuHandler(name)
+        rows = g.save_frame.tables[1].rows
+        rows = [rows[i] for i in range(1, len(rows) + 1)]
+        ours = [r for r in rows if r.data is None]
+        return rows, [[c.text for c in (r[2], r[4]) if c.text is not None] for r in ours]
+
+    def test_the_games_saves_stand_on_x4s_save_page_and_no_click_reaches_them(self):
+        # log() keeps a step's lines on a status step alone, so the page's row never goes there (28 Dec, bug3-0296m24-d)
+        g = self.run_block([('before the raid', 'you', 7500), ('Autosave', None, 600), ('#001', 'Ana', 20)],
+                           extra='function log() end')
+        rows, ours = self.page(g)
+        self.assertEqual(ours, [['Saves since this world was loaded'], ['#001 (Ana)', 'just now'], ['Autosave', '10 min ago'],
+                                ['before the raid (you)', '2 h 5 min ago'],
+                                ['Save below as always: it is kept for every player. '
+                                 'All saves, older ones too: main menu, Multiplayer, Continue a game.']])
+        # under X4's column titles, before its ten places, which are all there and still the only rows to select
+        self.assertEqual(rows[0].data.titlerow, 'reload')
+        self.assertEqual([r.data is None for r in rows], [False] + [True] * 5 + [False] * 10)
+        self.assertEqual([r.data.empty for r in rows[6:]], [f'{i:03d}' for i in range(1, 11)])
+        self.assertEqual(len(g.save_frame.tables[2].rows), 1)
+        self.assertIn('MP_MENU_SAVES page=save rows=3', [g.logs[i] for i in range(1, len(g.logs) + 1)])
+        self.assertEqual(self.page(g)[1], ours)   # drawn again: once, not twice
+
+    def test_a_game_without_a_save_and_the_load_page_say_where_saves_are(self):
+        g = self.run_block()
+        # behind a Resync, Continue or late join the list is empty although there are saves: it never says there are none
+        self.assertEqual(self.page(g)[1], [['No save since this world was loaded'],
+                                           ['Save below as always: it is kept for every player. '
+                                            'All saves, older ones too: main menu, Multiplayer, Continue a game.']])
+        self.assertEqual(self.page(g, 'load')[1][-1], ['A save cannot be loaded during a multiplayer game. '
+                                                       'All saves, older ones too: main menu, Multiplayer, Continue a game.'])
+        g = self.run_block([(f's{i}', 'you', 60 * (20 - i)) for i in range(20)])
+        self.assertEqual([r[0] for r in self.page(g)[1][1:-1]], [f's{i} (you)' for i in range(19, 11, -1)])   # the newest eight
+
+    def test_x4s_start_menu_and_its_other_pages_stay_as_they_are(self):
+        g = self.run_block([('one', 'you', 5)], extra='menu.isStartmenu = true')
+        rows, ours = self.page(g)
+        self.assertEqual((len(rows), ours), (11, []))
+
+
+class SendReport(unittest.TestCase):
+    """28 Dec, a player of 0.29.5.4: "the send report button takes like 5s to respond". The page in the game waited for the
+    launcher's state, which it reads every 150 pictures."""
+    def run_block(self, extra=''):
+        lua = LuaRuntime()
+        lua.execute(SETUP + ENDED + "; now = 100; function getElapsedTime() return now, 0 end; cfg.lobby = {files = {}, session = true}"
+                    + extra)
+        lua.execute('local UI = {}\nfunction UI.now() return (getElapsedTime()) end\n' + REPORT_UI + '\nX4LAN_MP_UI = UI')
+        install, state, tick = lua.execute(BLOCK + '\nreturn mp_menu.install, mp_menu, mp_menu.tick')
+        g = lua.globals()
+        g.files[STATE_FILE] = STATE.replace('stamp = 7,', "stamp = 7, report = {state = 'sent', code = 'R-OLD1'},")
+        install()
+        g.menu.submenuHandler('x4lan_mp')
+        return g, state, tick
+
+    def button(self, g):
+        rows = {g.drawn[i].id: g.drawn[i] for i in range(1, len(g.drawn) + 1)}
+        return rows['x4lan_mp_report']
+
+    def logs(self, g):
+        return [g.logs[i] for i in range(1, len(g.logs) + 1) if g.logs[i].startswith('MP_MENU_REPORT page=')]
+
+    def test_the_button_says_sending_in_the_picture_of_the_click(self):
+        g, state, tick = self.run_block()
+        self.assertEqual(self.button(g).value, 'Send')
+        self.button(g).callback()
+        self.assertEqual(self.button(g).value, 'Sending...')   # drawn again in the click itself
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending'])
+        sent = [g.requests[i] for i in range(1, len(g.requests) + 1) if 'REPORT|' in g.requests[i]]
+        self.button(g).callback()                               # pressed again: nothing more is asked
+        self.assertEqual([g.requests[i] for i in range(1, len(g.requests) + 1) if 'REPORT|' in g.requests[i]], sent)
+        # the launcher's word is looked for every 30 pictures while the page waits
+        g.files[STATE_FILE] = STATE.replace('stamp = 7,', "stamp = 8, report = {state = 'sending'},")
+        for _ in range(30):
+            tick()
+        self.assertEqual(self.button(g).value, 'Sending...')
+        g.files[STATE_FILE] = STATE.replace('stamp = 7,', "stamp = 9, report = {state = 'sent', code = 'R-9XWZ'},")
+        for _ in range(30):
+            tick()
+        self.assertEqual(self.button(g).value, 'Send')
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending', 'MP_MENU_REPORT page=sent'])
+
+    def test_without_an_answer_the_button_is_free_again_after_90_seconds(self):
+        g, state, tick = self.run_block()
+        self.button(g).callback()
+        g.now = 189
+        tick()
+        self.assertEqual(self.button(g).value, 'Sending...')
+        g.now = 190
+        tick()
+        self.assertEqual(self.button(g).value, 'Send')
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending', 'MP_MENU_REPORT page=silent'])
 
 
 HOST_LEFT = r"""

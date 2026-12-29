@@ -25,9 +25,10 @@
  *   moved=   the parts were as in the copy, but not all of them where they were then (this PC's own)
  *   look_us= what collecting the parts once more has cost the main thread : the longest one (this PC's own)
  * While no far sector is another PC's, now=, renewed= and all of shapes= but the last three are the same on every PC in
- * the same step; the last three are 0 while the PCs agree on their octrees. BEHIND A LATE JOIN COMPARE now= ONLY: the
- * counts of the PC that joined begin at 0, the others' go on; and a station with a part that turns may have another content
- * there. Everything here is under the octree lock but where it says otherwise. C only: the Rust module has no such part. */
+ * the same step. The last three are this PC's own: an octree its builder thread made twice takes the place of its twin;
+ * the middle one is 0 while the PCs agree on their octrees. BEHIND A LATE JOIN COMPARE now= ONLY: the counts of the PC
+ * that joined begin at 0, the others' go on; and a station with a part that turns may have another content there.
+ * Everything here is under the octree lock but where it says otherwise. C only: the Rust module has no such part. */
 
 #define NOCT_SHAPES 1024u
 /* X4's question to an object whether its octree is its own (0x1093000 asks it before it looks for the model's). */

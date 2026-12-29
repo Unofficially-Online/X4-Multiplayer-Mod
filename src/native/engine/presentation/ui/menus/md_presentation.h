@@ -46,6 +46,16 @@ static int mdp_installed[MDP_ACTIONS], mdp_armed;
 static const char *mdp_why = "-";
 static int mdp_menu_on;
 static int mdp_help_on;
+/* Our marks around a script's Lua event: X4's queue gets them from the Rust module alone, here a test
+ * hears them. */
+static struct {
+    int on;
+    volatile LONG64 done;
+    void (*test)(const char *);
+} mdp_marking;
+#define mdp_marks_on mdp_marking.on
+#define mdp_marked mdp_marking.done
+#define mdp_mark_test mdp_marking.test
 /* Counters of the status row: the frame thread, interlocked. */
 static volatile LONG64 mdp_runs, mdp_skips[MDP_ACTIONS];
 static struct {
@@ -68,7 +78,7 @@ static const char *mdm_why = "-";
 
 /* ---- Owner rule ---- */
 
-static unsigned mpp_show_slot(void);    /* players/missions/mission_owners.h */
+static unsigned mpp_show_slot(void); /* players/missions/mission_owners.h */
 static unsigned mpp_present_slot(void); /* players/missions/mission_owners.h */
 static void *uitrade_slot_faction(unsigned slot); /* presentation/ui/menus/ui_trade.h */
 /* This call is inside an MD frame of a cue another player owns. */
@@ -99,11 +109,10 @@ static int mdp_notify_audience(unsigned kind, const char *name) {
         if (!len || (len == 5 && !memcmp(cue, "Debug", 5))) {
             return 3;
         }
-        static const char *const company[] = {"PlayerMoneyTransfer",  "BaseRelationChanged",
-                                              "TempRelationDropped",  "PlayerDiscountCommission",
-                                              "BlueprintUnlocked",    "PlayerOwnedKilled",
-                                              "PlayerOwnedAttacked",  "PlayerAlert",
-                                              "VentureMissionCompleted"};
+        static const char *const company[] = {
+                "PlayerMoneyTransfer",      "BaseRelationChanged", "TempRelationDropped",
+                "PlayerDiscountCommission", "BlueprintUnlocked",   "PlayerOwnedKilled",
+                "PlayerOwnedAttacked",      "PlayerAlert",         "VentureMissionCompleted"};
         for (unsigned j = 0; j < sizeof(company) / sizeof(company[0]); j++) {
             if (len == strlen(company[j]) && !memcmp(cue, company[j], len)) {
                 return 2;
@@ -147,6 +156,11 @@ static int mdp_notify_keep(void) {
     const char *const name = script_rng_current ? script_rng_current->id.name : "";
     const int audience = mdp_notify_audience(kind, name);
     const unsigned scope = pstk_scope_slot;
+    /* What the cue is about, player 1 or that company, is not shown to another company. */
+    const int about = mdp_notify_audience(kind, script_rng_frame_name(script_rng_current));
+    if (!scope && (about == 1 || about == 2) && !mdp_same_company(1, own)) {
+        return 0;
+    }
     if (scope >= 1 && scope <= PILOT_SLOTS) {
         if (audience == 3) {
             return 1;
@@ -176,8 +190,36 @@ static int mdp_named_menu(const void *node) {
 
 /* ---- The wrapper ---- */
 
+/* A script's Lua event between its two marks: the player whose cue or whose event the script runs in, 0
+ * nobody's, and the player whose notebook it writes to. */
+static void mdp_raise(void *node, void *exec, void *frame) {
+    const int on =
+            mdp_marks_on && mdp_armed && mdp_mark_test && stats.active && GetCurrentThreadId() == ui_thread;
+    if (on) {
+        char name[16];
+        const unsigned scope = pstk_scope_slot <= PILOT_SLOTS ? pstk_scope_slot : 0u;
+        const unsigned owner = mpp_show_slot() <= PILOT_SLOTS ? mpp_show_slot() : 0u;
+        snprintf(name, sizeof(name), "X4LAN.For%u%u", owner ? owner : scope, scope ? scope : 1u);
+        mdp_mark_test(name);
+    }
+    mdp_original[MDP_RAISE](node, exec, frame);
+    if (on) {
+        mdp_mark_test("X4LAN.Done");
+        InterlockedIncrement64(&mdp_marked);
+    }
+}
+/* gate.md_raise_marks(1|0), after the arm. */
+static int mdp_marks(int on) {
+    mdp_marks_on = on && mdp_armed;
+    return mdp_marks_on;
+}
 /* One action's call: the open_menu rule, the owner rule and the help rule, else X4's own function. */
 static void mdp_run(unsigned i, void *node, void *exec, void *frame) {
+    if (i == MDP_RAISE) { /* a script's event: every client */
+        InterlockedIncrement64(&mdp_runs);
+        mdp_raise(node, exec, frame);
+        return;
+    }
     /* open_menu would cancel a running conversation: decided alike on every client. */
     if (i == MDP_OPEN_MENU && mdp_menu_on && mdp_armed && stats.active && GetCurrentThreadId() == ui_thread) {
         const unsigned cue = mpp_show_slot();
@@ -252,6 +294,7 @@ MDP_WRAP(12)
 MDP_WRAP(13)
 MDP_WRAP(14)
 MDP_WRAP(15)
+MDP_WRAP(16)
 #include "presentation/ui/menus/md_presentation/signals.h"
 #include "presentation/ui/menus/md_presentation/c_kept_slot.h" /* the wrappers' table, the slot swap */
 /* Every slot back that still holds our wrapper; 1 when none of ours is left. */
@@ -307,6 +350,8 @@ static int mdp_arm(void) {
     mdp_menu_talk_held = 0;
     mdp_help_held = 0;
     mdp_notify_held = 0;
+    mdp_marks_on = 0;
+    mdp_marked = 0;
     mdp_signal_install();
     mdp_menu_on = hash_ok(X4P(MDP_MENU_PIN), MDP_MENU_PIN_SIZE, MDP_MENU_PIN_SHA) &&
                   hash_ok(X4P(CONV_CANCEL), CONV_CANCEL_SIZE, CONV_CANCEL_SHA);

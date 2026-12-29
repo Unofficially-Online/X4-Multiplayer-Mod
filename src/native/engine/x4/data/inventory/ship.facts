@@ -260,6 +260,7 @@ field secondary_weapon_groups  0x650  status=proposed  -- ship +0x650: vector of
 field secondary_active_group  0x66c  status=proposed  -- ship +0x66c: active secondary group index (i32)
 field trade_values  0xa10  status=proposed  -- an int and a float a load leaves at defaults
 field flags  0xa78  status=proposed  -- flags a load leaves at defaults
+field free_place_allowed  0xb58  status=proposed  -- 1: a ship that wakes is moved to a free place near by (script: set ship safe pos allowed); read by the save and Ship::vfunc701 alone
 field own_sounds  0xb68  status=verified  -- the ship's set of sounds the start plays (comment only)
 field stance  0xbe8  status=verified  -- Ship +0xbe8: the current stance
 field sub_object_first_field  0xc38  status=verified  -- first field of the sub-object at +0xc30

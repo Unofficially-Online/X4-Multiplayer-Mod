@@ -1721,6 +1721,10 @@ function icom_message_start  0xada7a0  status=proposed  -- pin of a routed body 
 const icom_message_assign_return  0xaddb73  status=proposed  -- a UI::ICom message (route view)
 
 class ignore_collision_map
+global instance  0x6cf1510  status=proposed  -- pointer to X4's physics settings, which hold the lists of pairs that do not touch
+field pairs  0x10  status=proposed  -- a tree by object number (no age): the lower one, then the others; every contact asks it (0xb71d0)
+field pairs_2  0x50  status=proposed  -- the second such tree, asked by 0x87c380
+field first  0x20  status=proposed  -- in a tree: its first node; the tree itself is behind the last
 field readers  0x90  status=verified  -- reader count
 field lock_count  0xa0  status=proposed  -- CRITICAL_SECTION.LockCount (section at +0x98): -1 = free, nobody waits
 field event  0xc0  status=verified  -- the event the last reader signals

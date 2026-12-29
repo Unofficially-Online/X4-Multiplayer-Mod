@@ -253,7 +253,7 @@ def native_files(paths):
             found += sorted(p for p in path.rglob('*') if p.suffix in SUFFIXES) if path.is_dir() else [path]
     else:
         listed = subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '--', 'src/native'],
-                                cwd=ROOT, capture_output=True, text=True)
+                                cwd=ROOT, capture_output=True, text=True, errors='replace')
         if listed.returncode:
             found = sorted(p for p in NATIVE.rglob('*') if p.suffix in SUFFIXES)
         else:
@@ -285,7 +285,7 @@ def clang_format():
     if not binary.exists():
         print(f'no clang-format at {binary}: run python tools/dev/native_format.py --install', file=sys.stderr)
         raise SystemExit(2)
-    result = subprocess.run([str(binary), '--version'], capture_output=True, text=True)
+    result = subprocess.run([str(binary), '--version'], capture_output=True, text=True, errors='replace')
     if result.returncode or f'version {VERSION}' not in result.stdout:
         print(f'{binary}: {result.stdout.strip() or result.stderr.strip()}; the pinned version is {VERSION}',
               file=sys.stderr)
@@ -372,7 +372,7 @@ def run_verify(revision, files):
     old_revision, _, new_revision = revision.partition('..')
     if new_revision:
         listed = subprocess.run(['git', 'ls-tree', '-r', '--name-only', new_revision, '--', 'src/native'], cwd=ROOT,
-                                capture_output=True, text=True, check=True)
+                                capture_output=True, text=True, errors='replace', check=True)
         patterns = ignore_patterns()
         files = [ROOT / name for name in listed.stdout.splitlines()
                  if name.endswith(SUFFIXES) and not ignored(ROOT / name, patterns)]

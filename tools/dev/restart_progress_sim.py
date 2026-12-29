@@ -67,7 +67,7 @@ JOIN_RESTART = [
     (8, 'rejoin', ('join', {'phase': 'restarting'}), None),
     (10, 'event', ('x4_closed',), None),
     (11, 'event', ('round',), None),
-    (12, 'phase', ('joining', ['Restarting after the desync: waiting for the host to open the continued game...',
+    (12, 'phase', ('joining', ['The game restarts: waiting for the host to open the continued game...',
                                'Asking again every 5 s, for at most 300 s more.'], {}), None),
     (45, 'shot', (), 'large'),
     (85, 'phase', ('joining', ['Joining the game...'], {}), None),

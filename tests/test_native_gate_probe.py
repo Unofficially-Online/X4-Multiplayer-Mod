@@ -7052,7 +7052,7 @@ class StatusStrideTests(unittest.TestCase):
                          'digest','log','actor','health','orders','fleet','bodies',
                          'world_scan','world_output','record','callers','m_view','m_region','m_ids','m_trace','m_watch','m_map','m_contact','m_body',
                          'm_players','m_render','m_speech','m_period','m_grav','m_stat','m_saves','m_rng','p_rows','p_mpp','p_plots','p_death','p_tele','p_apply','p_kits','p_capture','p_native','p_predict','p_solver',
-                         'p_sinp','p_sconv','p_status','p_inputs','p_stock','u_apply','u_talk','u_script','u_watch','u_guard','u_gate','u_x1','u_x2','u_x3','u_x4','u_miss','p_ui','p_ships','p_fire','c_rid','c_satt','c_motion','c_nav',
+                         'p_sinp','p_ship_pose','p_ship_data','p_sconv','p_status','p_inputs','p_stock','u_apply','u_talk','u_script','u_watch','u_guard','u_gate','u_x1','u_x2','u_x3','u_x4','u_miss','p_ui','p_ships','p_fire','c_rid','c_satt','c_motion','c_nav',
                          'c_world','c_rest','d_hash','d_parts','d_propose','d_report','total')]+['max_total_us','alloc_bytes']+
                          ['alloc_'+name for name in ('drains','inputs','pilot','modules','sample','capture','digest','log')])
         self.assertEqual(fields['ticks'],'60')

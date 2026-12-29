@@ -8,7 +8,10 @@ use super::c_api::{self, FRAME_SOURCE_CUE, NAME_BYTES, sample_u32, sample_u64};
 use super::owners_find::{self, script_of};
 use super::place_resolve;
 use super::state::{STATE, count};
-use super::types::{CAMERA_START, NOTICE_CAMERA, NOTICE_NAMES, NOTICE_SCRIPTS, NOTICE_SEEN, SLOTS_U32};
+use super::types::{
+    CAMERA_START, LIST_VALUES, NOTICE_CAMERA, NOTICE_NAMES, NOTICE_SCRIPTS, NOTICE_SEEN, SLOTS_U32,
+    VALUE_GROUP, VALUE_LIST,
+};
 
 /// Which notice script this cue is of, counted from 1 in NOTICE_NAMES' order, 0 none (the script object is
 /// remembered either way) (mpp_notice_script).
@@ -84,19 +87,20 @@ fn group_slot(cue_at: Address, id: u64) -> u32 {
 
 /// The event's typed value at (kind, value): its component ID when the kind is a component (C's sample_read
 /// chain: kind, then the value only when the kind matched).
-fn component_value(cue_at: Address, kind_at: usize, value_at: usize) -> Option<u64> {
+pub(crate) fn component_value(cue_at: Address, kind_at: usize, value_at: usize) -> Option<u64> {
     if sample_u32(cue_at.offset(kind_at))? != script_value::proposed::KIND_COMPONENT {
         return None;
     }
     sample_u64(cue_at.offset(value_at)).filter(|&id| id != 0)
 }
 
-/// The types of a value that holds a list.
-const LISTS: [u32; 2] = [0x56, 0x57];
-/// Where a list keeps its values: the first, then the end.
-const LIST_VALUES: usize = 0x18;
 /// Where a value keeps what it holds, after its type.
-const VALUE_HELD: usize = 8;
+pub(super) const VALUE_HELD: usize = 8;
+
+/// The component ID of a group's member: a group keeps bare pointers to its objects, no typed values.
+pub(super) fn member_id(at: Address) -> Option<u64> {
+    Some(id_at(Address::new(sample_u64(at)? as usize))).filter(|&id| id != 0)
+}
 
 /// The object the event of this cue is about, by its ID: the event's object, else its parameter, else the first value of
 /// a parameter that is a list; None when that is no object.
@@ -109,14 +113,16 @@ pub(crate) fn event_place(cue_at: Address) -> Option<u64> {
     if own.is_some() {
         return own;
     }
-    sample_u32(cue_at.offset(cue::EVENT_PARAM_KIND)).filter(|kind| LISTS.contains(kind))?;
+    let kind = sample_u32(cue_at.offset(cue::EVENT_PARAM_KIND))
+        .filter(|&kind| kind == VALUE_LIST || kind == VALUE_GROUP)?;
     let list = Address::new(sample_u64(cue_at.offset(cue::proposed::EVENT_PARAM))? as usize);
     let values = list.offset(LIST_VALUES);
     let (first, end) = (sample_u64(values)?, sample_u64(values.offset(VALUE_HELD))?);
     if first == 0 || first >= end {
         return None;
     }
-    component_value(Address::new(first as usize), 0, VALUE_HELD)
+    let first = Address::new(first as usize);
+    if kind == VALUE_GROUP { member_id(first) } else { component_value(first, 0, VALUE_HELD) }
 }
 
 /// The slot whose live stream this event frame starts or steers, 0 none (mpp_camera_slot).

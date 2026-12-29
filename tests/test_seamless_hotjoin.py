@@ -22,6 +22,7 @@ from lockstep.launcher import masterclient, netcli, nethost, netjoin, netplay  #
 from lockstep.master import server as master_server  # noqa: E402
 import master_support  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
+import test_launcher_netplay as flows  # noqa: E402
 from test_launcher_netplay import FlowCase  # noqa: E402
 
 
@@ -169,6 +170,217 @@ class Step1LobbyFirstAutoOpenFlow(FlowCase):
                 for fl in self.flows:
                     fl.cancel()
                 master.close()
+
+
+class PoolNat(fakes.FakeNat):
+    """A line whose provider gives every new connection another address of its pool (27 Dec, a player's game)."""
+    def __init__(self, seen):
+        super().__init__(reachable=False)
+        self.seen = seen
+
+    def line_addresses(self, host, echo_port=47101):
+        return list(self.seen)
+
+
+class ChangingLineFlow(FlowCase):
+    """The host's line is asked before anything loads (netplay.line_check): the lobby server's relay hears only the addresses
+    his web calls came from, his X4 stood at its first step for a minute and stopped."""
+    POOL = ('203.0.113.4', '203.0.113.9', '203.0.113.21', '203.0.113.7')
+
+    def hosted(self, seen, tokens='0', friend=None):
+        """(the host's start, the master's game, the host's flow) of a game of 4: 'tokens' '0' is a server without the relay's
+        question to unknown addresses."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {nethost.LOBBY_FIRST_ENV: '1', 'X4MP_ADMIT_BY_TOKEN': tokens}):
+            broker = mock.Mock(enabled=True)
+            broker.mint.return_value = {'urls': ['turn:127.0.0.1:3478?transport=udp'], 'username': 'u', 'credential': 'c', 'ttl': 3600}
+            master = master_server.Master(master_server.MasterOptions(
+                bind='127.0.0.1', http_port=0, echo_port=0, public_host='127.0.0.1', turn_broker=broker,
+                relay_ports=master_support.free_relay_ports(), data=Path(tmp) / 'data',
+                limits=master_support.MasterLimits()), log=lambda line: None).start()
+            bridges = []
+
+            class Bridge:
+                relayed_ip, relayed_port = '198.51.100.9', 5000
+
+                def __init__(self, *a, **kw): bridges.append(self)
+                def allow_peer(self, ip): pass
+                def close(self): pass
+            try:
+                def net(nat):
+                    out = fakes.network(nat=nat)
+                    out.modules['masterclient'] = masterclient
+                    return out
+                sessions = lambda players, progress, cancelled, open_slots=(), **kw: fakes.make_session(   # noqa: E731
+                    self.root / f'pool-{players}-{len(open_slots)}', players, open_slots=open_slots)
+                url = f'http://127.0.0.1:{master.http_port}'
+                with mock.patch('lockstep.launcher.turn.TurnHostBridge', Bridge):
+                    host = self.flow(f'host{len(self.flows)}', net(PoolNat(seen)), master_url=url, auto_start=False)
+                    host.backend.host_session = sessions
+                    host.request('HOST|0|4|x')
+                    self.wait_phase(host, 'hosting')
+                    stored = next(iter(master.games.values()))
+                    if friend is not None:
+                        other = self.flow('ana', net(PoolNat(friend)), master_url=url)
+                        other.request(f'JOINCODE|{stored.code}')
+                        self.assertTrue(fakes.wait_for(lambda: len(stored.players) == 2 and stored.players[2].ready, 20), other.logs[-10:])
+                        self.friend_notice = lambda: (self.fields(other).get('notice') or {}).get('text')
+                        self.assertEqual(fakes.wait_for(lambda: self.friend_notice() == getattr(netjoin, 'LINE_CHANGES', ''), 5 if len(set(friend)) > 1 else 1),
+                                         len(set(friend)) > 1)
+                    self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start'), 10), host.state.lines)
+                    notice = (self.fields(host).get('notice') or {}).get('text')
+                    host.request('START')
+                    start = host.take_start(timeout=30)
+                    self.assertIsNotNone(start, (host.state.lines, host.logs[-10:]))
+                    return start, stored, host, notice, len(bridges)
+            finally:
+                for fl in self.flows:
+                    fl.cancel()
+                master.close()
+
+    def test_the_host_of_a_continued_game_with_places_is_told_what_to_do(self):
+        """The server's relay would not hear him, and with places open there is no Cloudflare (27 Dec, found by reading)."""
+        text = lambda **game: (nethost.host_notice({'line_changes': True, **game}).get('notice') or {}).get('text') or ''   # noqa: E731
+        words = "'At the start, with everyone'"
+        self.assertIn(words, text(continued=True, open=(2, 3)))
+        self.assertLess(len(text(continued=True, open=(2, 3))), netplay.LINE_MAX_CHARS)
+        self.assertEqual(text(continued=True, open=()), '')          # Cloudflare takes it: nothing to say
+        self.assertEqual(text(open=(2, 3)), nethost.LINE_CHOSEN_OPEN)
+        self.assertEqual(text(open=(2, 3), auto_open_promoted=(2, 3)), nethost.LINE_CHANGES)
+        self.assertEqual(text(continued=True, open=(2, 3), line_changes=False), '')
+        page = (Path(__file__).parents[1] / 'tools/dev/native_gate_lobby.lua').read_text(encoding='utf-8')
+        self.assertIn(f"id = 'start', text = {words}", page)         # the form's own words
+
+    def test_the_page_of_a_continued_game_says_it_before_the_start(self):
+        """The whole way to the page (28 Dec): the launcher's own flow at a real server, a save continued with a place for later."""
+        for seen, words in ((self.POOL, getattr(nethost, 'LINE_CONTINUED_OPEN', 'told what to do')), (self.POOL[:1] * 4, None)):
+            with self.subTest(addresses=len(set(seen))), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, {'X4MP_ADMIT_BY_TOKEN': '0'}):
+                master = master_server.Master(master_server.MasterOptions(
+                    bind='127.0.0.1', http_port=0, echo_port=0, public_host='127.0.0.1', relay_ports=master_support.free_relay_ports(),
+                    data=Path(tmp) / 'data', limits=master_support.MasterLimits()), log=lambda line: None).start()
+                try:
+                    net = fakes.network(nat=PoolNat(seen))
+                    net.modules['masterclient'] = masterclient
+                    host, save_id = flows.ContinuedByAnyPlayer.continuing(self, f'ana{len(self.flows)}', net, 'Ana', 1)
+                    host.config.master_url = f'http://127.0.0.1:{master.http_port}'
+                    host.backend.continue_session = lambda saved, progress, cancelled, folder=self.root / f'three{len(self.flows)}', **kw: (
+                        fakes.make_session(folder, 3, open_slots=(3,)))
+                    host.request(f'CONTINUE|0|{save_id}|x|players=3|open=3')
+                    self.wait_phase(host, 'hosting', 20)
+                    self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start'), 10), host.state.lines)
+                    notice = lambda: (self.fields(host).get('notice') or {}).get('text')   # noqa: E731
+                    fakes.wait_for(lambda: notice() is not None, 5 if words else 1)
+                    self.assertEqual(notice(), words, host.logs[-10:])
+                finally:
+                    for fl in self.flows:
+                        fl.cancel()
+                    master.close()
+
+    def test_the_host_alone_plays_on_his_own_pc_at_once(self):
+        start, stored, host, notice, _ = self.hosted(self.POOL)
+        self.assertEqual((start.mode, start.relay_host, start.open_slots, start.stand_in), ('lan', '127.0.0.1', (2, 3, 4), ()))
+        self.assertIsNotNone(start.relay)
+        self.assertEqual(notice, nethost.LINE_CHANGES)       # told before he starts
+        self.assertIsNone(stored.start)                      # the server's relay was never started for it
+        self.assertFalse([line for line in host.logs if any(ip in line for ip in self.POOL)])
+
+    def test_with_a_friend_in_the_lobby_the_game_takes_cloudflare_and_keeps_no_place_open(self):
+        start, stored, host, notice, bridges = self.hosted(self.POOL, friend=self.POOL[:1] * 4)
+        self.assertEqual((start.path, start.open_slots, start.stand_in, bridges), ('turn', (), (3, 4), 1), host.logs[-12:])
+
+    def test_a_friend_on_such_a_line_is_told_while_he_waits(self):
+        start, _, _, notice, _ = self.hosted(self.POOL[:1] * 4, friend=self.POOL)
+        self.assertEqual((start.open_slots, notice), ((3, 4), None))     # the host's own line is fine: as before
+
+    def test_a_line_of_one_address_and_one_nobody_could_ask_start_as_before(self):
+        for seen in (('203.0.113.4',) * 4, (), ('203.0.113.4',)):
+            with self.subTest(seen=seen):
+                start, stored, _, notice, _ = self.hosted(seen)
+                self.assertEqual((start.mode, start.open_slots, stored.open_slots, notice), ('relay', (2, 3, 4), (2, 3, 4), None))
+
+    def test_a_server_whose_relay_asks_unknown_addresses_needs_none_of_it(self):
+        start, _, _, notice, _ = self.hosted(self.POOL, tokens='')
+        self.assertEqual((start.mode, start.open_slots, notice), ('relay', (2, 3, 4), None))
+
+
+class SilentNat(fakes.FakeNat):
+    """A net that lets no game packets through, or lets them back late: what each question of the echo gets."""
+    def __init__(self, *answers):
+        super().__init__(reachable=False)
+        self.answers, self.asked = list(answers), []
+
+    def line_addresses(self, host, echo_port=47101, timeout=2.0):
+        self.asked.append(timeout)
+        return list(self.answers.pop(0)) if self.answers else []
+
+
+class NoGamePackets(FlowCase):
+    """28 Dec, main: a player whose game packets never arrive reads it before the start, not 'the host left the game' after his
+    X4 has loaded. A warning only: the join and the start go on. Both launchers' own flows at a real server."""
+    def pages(self, host_nat, friend_nat):
+        """(the host's notice, the friend's) in the lobby, and that both still get to play."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {nethost.LOBBY_FIRST_ENV: '1'}):
+            master = master_server.Master(master_server.MasterOptions(
+                bind='127.0.0.1', http_port=0, echo_port=0, public_host='127.0.0.1', relay_ports=master_support.free_relay_ports(),
+                data=Path(tmp) / 'data', limits=master_support.MasterLimits()), log=lambda line: None).start()
+            try:
+                flows = []
+                for name, nat in (('host', host_nat), ('ana', friend_nat)):
+                    net = fakes.network(nat=nat)
+                    net.modules['masterclient'] = masterclient
+                    flows.append(self.flow(f'{name}{len(self.flows)}', net, master_url=f'http://127.0.0.1:{master.http_port}',
+                                           auto_start=False))
+                host, ana = flows
+                host.backend.host_session = lambda players, progress, cancelled, open_slots=(), **kw: fakes.make_session(
+                    self.root / f'quiet-{len(self.flows)}', players, open_slots=open_slots)
+                host.request('HOST|0|2|x')
+                self.wait_phase(host, 'hosting')
+                ana.request('JOINCODE|' + next(iter(master.games.values())).code)
+                self.wait_phase(ana, 'waiting', 20)
+                said = lambda flow: (self.fields(flow).get('notice') or {}).get('text')   # noqa: E731
+                fakes.wait_for(lambda: said(host) and said(ana), 3)
+                notices = said(host), said(ana)
+                self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start'), 10), host.state.lines)
+                host.request('START')
+                for flow in flows:
+                    self.assertIsNotNone(flow.take_start(timeout=30), (flow.state.lines, flow.logs[-6:]))
+                return notices
+            finally:
+                for flow in self.flows:
+                    flow.cancel()
+                master.close()
+
+    def test_who_hears_nothing_reads_it_before_the_start_and_plays_on(self):
+        self.assertLessEqual(len(netplay.NO_PACKETS), netplay.LINE_MAX_CHARS)
+        fine = ['203.0.113.4'] * 4
+        friend = SilentNat()
+        self.assertEqual(self.pages(SilentNat(fine), friend), (None, netplay.NO_PACKETS))
+        self.assertEqual(friend.asked, [2.0, netplay.LINE_LATE_S])
+        self.assertEqual(self.pages(SilentNat(), SilentNat(fine)), (netplay.NO_PACKETS, None))
+
+    def test_a_net_that_answers_late_or_once_is_told_nothing(self):
+        self.assertEqual(self.pages(SilentNat((), ['203.0.113.4']), SilentNat(['203.0.113.4'], ['203.0.113.4'])), (None, None))
+
+
+class LineCheckTests(unittest.TestCase):
+    def test_every_socket_asks_for_itself(self):
+        from lockstep.launcher import nat
+        from lockstep.master import udp
+        from lockstep.master.limits import MasterLimits
+        echo = udp.EchoServer('127.0.0.1', 0, MasterLimits(), log=lambda line: None)
+        echo.thread.start()
+        try:
+            self.assertEqual(nat.line_addresses('127.0.0.1', echo.port, sockets=3), ['127.0.0.1'] * 3)
+        finally:
+            echo.close()
+        self.assertEqual(nat.line_addresses('127.0.0.1', echo.port, timeout=.3), [])
+
+    def test_a_check_that_breaks_holds_no_start_up(self):
+        with mock.patch.object(netplay, 'line_check', side_effect=RuntimeError('broken')), mock.patch('threading.excepthook'):
+            line, began = netplay.line_beside(None, {}), time.monotonic()
+            self.assertIsNone(line(20.0))
+        self.assertLess(time.monotonic() - began, 10.0)
+        self.assertFalse(line.silent())
 
 
 class Step2AdaptiveHotJoinTests(unittest.TestCase):
@@ -693,7 +905,7 @@ class Step4AutoSingleSlotResyncTests(unittest.TestCase):
             self.assertEqual([k for k, _w in told_slots], [2])   # slot 3 untouched!
             self.assertIn('0', told_slots[0][1])                 # kept word
             self.assertEqual(w.join_target_slots, (2,))
-            self.assertTrue(any('Bob desynced — rejoining automatically...' in str(s.get('news', '')) for s in shown))
+            self.assertTrue(any('Bob desynced, rejoining automatically...' in str(s.get('news', '')) for s in shown))
 
             # Slot 2 catches up and joins cleanly -> joincheck -> back in sync
             w.relay_line('NATIVE_GATE JOIN slot=2 joined tick=280 catch_up_s=15.0 digest_mismatches=0')
@@ -802,7 +1014,7 @@ class Step4MasterSingleSlotResyncTests(master_support.MasterCase):
 class Step4KeptReturnAuditFixTests(unittest.TestCase):
     """Audit Fix #2 (#10): kept-return verifies kept_game_id, rejects substituted slot, and CANCEL clears kept state."""
 
-    def test_kept_return_rejects_different_successor_game_id_and_substituted_slot(self):
+    def test_kept_return_joins_the_successor_as_a_new_round_and_rejects_a_substituted_slot(self):
         from lockstep.launcher import netjoin, netplay, rejoin
         orig = {'role': 'join', 'game_id': 'aaaa1111', 'slot': 2, 'save_sha256': 'a' * 64}
         kept = rejoin.next_info({'rejoin': {'role': 'join', 'where': {'kept': True}}}, orig, lambda t: None)
@@ -821,12 +1033,12 @@ class Step4KeptReturnAuditFixTests(unittest.TestCase):
             job.sleep = lambda s: None
             return job
 
-        # Successor round with different game_id after host code transfer -> refused cleanly!
-        job = make_job(kept)
+        # The code went to the host's next round: joined as after a whole Resync, nothing of the kept return goes with it
+        # (28 Dec: refused, and the host's next round waited for this player)
+        job = make_job(dict(kept))
         code_master = types.SimpleNamespace(code=lambda c: {'game_id': 'bbbb2222', 'name': 'Successor'})
-        with self.assertRaises(netplay.JobFailed) as err:
-            job.look_up(code_master, 'ABCD-EFGH', None, None)
-        self.assertIn('different round', ' '.join(err.exception.lines))
+        self.assertEqual(job.look_up(code_master, 'ABCD-EFGH', None, None)['game_id'], 'bbbb2222')
+        self.assertEqual((job.kept_slot(), job.kept_game_id(), job.rejoin_game_id()), (0, '', 'aaaa1111'))
 
         # Master substitutes slot 3 when returning to kept slot 2 -> leaves slot 3 and refuses!
         left = []

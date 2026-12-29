@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::data::component;
 use x4::{Address, Cell, Row, gate};
 
+use super::marks;
 use super::ring::{self, Said};
 use crate::determinism::creation::world_identity;
 
@@ -88,18 +89,26 @@ fn state_of(object: Address, reason: u32) -> u64 {
     )
 }
 
+/// One more row, and what of it must be the same on every PC into the sum: of the state a wreck, and dead or not. The
+/// attention can be one PC's own, a number that is nobody's always is.
+fn keep(said: Said) {
+    let state = if said.kind == KIND_NOBODY { 0 } else { said.state & 0xffff };
+    marks::add(marks::TOLD, gate::tick(), &[said.kind.into(), said.owner, said.target, state]);
+    ring::keep(said);
+}
+
 /// Nobody has the number `runtime` that `cansee` was asked of.
 pub(super) fn nobody(runtime: u64) {
     count(NOBODY);
     let target = world_identity::portable_key(runtime);
-    ring::keep(Said { kind: KIND_NOBODY, target, state: runtime, ..Said::NONE });
+    keep(Said { kind: KIND_NOBODY, target, state: runtime, ..Said::NONE });
 }
 
 /// `asker` is in no sector: it sees nobody.
 pub(super) fn no_sector(asker: Address) {
     count(NO_SECTOR);
     let (owner, owner_in) = (key_of(asker), parent_key(asker));
-    ring::keep(Said { kind: KIND_NO_SECTOR, owner, owner_in, ..Said::NONE });
+    keep(Said { kind: KIND_NO_SECTOR, owner, owner_in, ..Said::NONE });
 }
 
 /// `target` is not in the sector of `asker`.
@@ -116,7 +125,7 @@ pub(super) fn seen(asker: Address, target: Address, is_seen: bool) {
 
 /// The row of an answer about a target that is there.
 fn answered(kind: u8, asker: Address, target: Address) {
-    ring::keep(Said {
+    keep(Said {
         kind,
         owner: key_of(asker),
         target: key_of(target),
@@ -137,7 +146,7 @@ pub(super) fn died(ship: Address, reason: u32) {
     let mut named = LARGE.get();
     named[newest] = (gate::tick(), target, state);
     LARGE.set(named);
-    ring::keep(Said { kind: KIND_DIED, target, state, target_in: parent_key(ship), ..Said::NONE });
+    keep(Said { kind: KIND_DIED, target, state, target_in: parent_key(ship), ..Said::NONE });
 }
 
 /// The line's fields: `NAMES`, how many answers `ring` was given, then `LARGE`: `ta_large=step/key/state,..`.

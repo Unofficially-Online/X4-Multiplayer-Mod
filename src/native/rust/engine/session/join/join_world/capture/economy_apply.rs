@@ -67,6 +67,36 @@ fn object_key(o: Address) -> u64 {
     }
 }
 
+/// Append one place of a list; an object without a portable key keeps it.
+fn push_object(t: Tables, cap: &mut u32, region: u64, field: u32, index: u32, object: u64) -> bool {
+    let flags = if object == 0 { FOBJ_UNMAPPED } else { 0 };
+    t.push_fobj(cap, &FobjRecord { region, object, field, index, flags, reserved: 0 })
+}
+
+/// The region's waiting list in order, without the IDs whose object is gone. False when memory ran out.
+fn capture_waiting(t: Tables, cap: &mut u32, portable: u64, region: Address) -> bool {
+    let reader = c_api::reader();
+    let Some([begin, end]) = reader.read::<[usize; 2]>(region.offset(FOBJ_WAITING_IDS)) else {
+        return true;
+    };
+    let bytes = end.wrapping_sub(begin);
+    if end < begin || bytes % 8 != 0 || bytes / 8 > FOBJ_MAX as usize {
+        return true;
+    }
+    let mut index = 0;
+    for q in (begin..end).step_by(8) {
+        let object = reader.read::<u64>(Address::new(q)).map_or(Address::NULL, c_api::object);
+        if object.is_null() {
+            continue;
+        }
+        if !push_object(t, cap, portable, FOBJ_WAITING, index, object_key(object)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Capture each readable field in list order and sort only after all appends succeed.
 pub fn capture_fobj(t: Tables) {
     let mut cap = 0;
@@ -83,14 +113,14 @@ pub fn capture_fobj(t: Tables) {
                 continue;
             };
             for index in 0..n {
-                let region = t.id(i).1;
                 let object = object_key(c_api::field_object(index));
-                let flags = if object == 0 { FOBJ_UNMAPPED } else { 0 };
-                let r = FobjRecord { region, object, field: field as u32, index, flags, reserved: 0 };
-                if !t.push_fobj(&mut cap, &r) {
+                if !push_object(t, &mut cap, t.id(i).1, field as u32, index, object) {
                     return;
                 }
             }
+        }
+        if !capture_waiting(t, &mut cap, t.id(i).1, o) {
+            return;
         }
     }
     t.finish_fobj();
@@ -152,10 +182,43 @@ fn insert_objects(field: Address, sentinel: Address, n: u32) {
     }
 }
 
+/// A region's waiting list takes the wanted objects by the runtime IDs they have here.
+fn restore_waiting(region: Address, n: u32) -> Option<()> {
+    let reader = c_api::reader();
+    let at = region.offset(FOBJ_WAITING_IDS);
+    let [mut begin, _, mut room] = reader.read::<[usize; 3]>(at)?;
+    let bytes = 8 * n as usize;
+    if bytes > room.checked_sub(begin)? {
+        if begin != 0 {
+            add(&c_api::fobj_conflict);
+            return Some(());
+        }
+        begin = c_api::flight_alloc(bytes).value();
+        if begin == 0 {
+            return None;
+        }
+        room = begin + bytes;
+    }
+    let mut changed = 0;
+    for k in 0..n {
+        let id: u64 = reader.read(c_api::wanted_object(k).offset(component::RUNTIME_ID.offset))?;
+        changed |= c_api::poke(Address::new(begin + 8 * k as usize), &id.to_le_bytes());
+    }
+    for (k, word) in [begin, begin + bytes, room].into_iter().enumerate() {
+        changed |= c_api::poke(at.offset(8 * k), &word.to_le_bytes());
+    }
+    add(if changed != 0 { &c_api::fobj_written } else { &c_api::fobj_equal });
+    Some(())
+}
+
 /// Compare a populated list or restore an empty one. Even a partial insertion counts as one write.
 fn restore_field(s: Tables, mine: Tables, group: &[FobjRecord]) -> Option<()> {
     let first = group[0];
-    let [begin, end] = fields(region(s, mine, first.region))?;
+    let region = region(s, mine, first.region);
+    let [begin, end] = fields(region)?;
+    if first.field == FOBJ_WAITING {
+        return restore_waiting(region, wanted(mine, group)?);
+    }
     let slot = begin.wrapping_add(8 * first.field as usize);
     if slot >= end {
         return None;

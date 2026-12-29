@@ -13,6 +13,7 @@ use super::active_apply;
 use super::c_api::{self, image_base};
 use super::faction_apply;
 use super::frames_resolve;
+use super::hold_apply;
 use super::hooks_restore;
 use super::pay_apply;
 use super::roots_latch::{CreateFn, create_hook};
@@ -72,7 +73,19 @@ fn faction_expr_stub_bytes() -> [u8; FACTION_EXPR_STUB_BYTES] {
     let mut stub = [0u8; FACTION_EXPR_STUB_BYTES];
     // mov eax, [rdi]; mov [r14], eax; mov rcx, [rdi+8]; cmp eax, 0x49; je +0x12
     stub[..14].copy_from_slice(&[
-        0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b, 0x4f, 0x08, 0x83, 0xf8, FACTION_VALUE_TAG as u8, 0x74,
+        0x8b,
+        0x07,
+        0x41,
+        0x89,
+        0x06,
+        0x48,
+        0x8b,
+        0x4f,
+        0x08,
+        0x83,
+        0xf8,
+        FACTION_VALUE_TAG as u8,
+        0x74,
         0x12,
     ]);
     // fast path: mov [r14+8], rcx; jmp back
@@ -94,7 +107,8 @@ fn faction_literal_install() {
     let Some(page) = c_api::page() else {
         return;
     };
-    if STATE.faction_expr_installed.get() == 0 && image::bytes_are(FACTION_EXPR_SITE, &FACTION_EXPR_ORIGINAL) {
+    if STATE.faction_expr_installed.get() == 0 && image::bytes_are(FACTION_EXPR_SITE, &FACTION_EXPR_ORIGINAL)
+    {
         let stub = faction_expr_stub_bytes();
         let ok = page.write(|code| {
             code.fill_int3(FACTION_EXPR_STUB, FACTION_EXPR_STUB_ROOM) && code.copy(FACTION_EXPR_STUB, &stub)
@@ -216,6 +230,9 @@ fn absolute_jump(to: u64) -> [u8; 14] {
 /// X4's call of kind i as a frame of the cue; the cue may be gone after the call: the code alone says what to
 /// leave (mpp_sched_run).
 fn sched_run(i: usize, cue_at: Address) {
+    if i == 0 && hold_apply::back(2, cue_at) {
+        return; // behind a load, its player does not sit yet: the next step
+    }
     STATE.counts.sched_calls[i].fetch_add(1, x4::Ordering::SeqCst);
     let code = frames_resolve::frame_enter(cue_at);
     SCHED_ROUTINES[i].as_c_fn::<CueFn>()(cue_at);
@@ -345,15 +362,16 @@ pub fn hook_install() -> bool {
 pub fn branch_stub_bytes() -> [u8; SCHED_BRANCH_STUB_BYTES] {
     let hook = Code::of::<CueFn>(sched_actions).address().value() as u64;
     let mut stub = [0u8; SCHED_BRANCH_STUB_BYTES];
-    // jne +0x1d; mov rcx, rsi; mov rax, <hook>; call rax
-    stub[..7].copy_from_slice(&[0x75, 0x1d, 0x48, 0x8b, 0xce, 0x48, 0xb8]);
+    // jne +0x1e; mov rcx, rsi; mov rax, <hook>; call rax; nop (a jmp right behind the call reads as a function's end
+    // in Wine's unwinder: x4/unwind.h)
+    stub[..7].copy_from_slice(&[0x75, 0x1e, 0x48, 0x8b, 0xce, 0x48, 0xb8]);
     stub[7..15].copy_from_slice(&hook.to_le_bytes());
-    stub[15..17].copy_from_slice(&[0xff, 0xd0]);
-    stub[17..31]
+    stub[15..18].copy_from_slice(&[0xff, 0xd0, 0x90]);
+    stub[18..32]
         .copy_from_slice(&absolute_jump(image::address(md_scheduler::proposed::UPDATE_LOOP).value() as u64));
     // sub ecx, 1 (X4's next test), then back
-    stub[31..34].copy_from_slice(&[0x83, 0xe9, 0x01]);
-    stub[34..48].copy_from_slice(&absolute_jump(
+    stub[32..35].copy_from_slice(&[0x83, 0xe9, 0x01]);
+    stub[35..49].copy_from_slice(&absolute_jump(
         image::address(md_scheduler::proposed::UPDATE_KIND2_BRANCH_BACK).value() as u64,
     ));
     stub

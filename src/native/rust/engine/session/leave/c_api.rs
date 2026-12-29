@@ -2,9 +2,9 @@
 //! mass traffic teardown, the tests), and what the module asks of C: the session's state, the relay's socket and
 //! wire, the crash note's file and flag, the mass traffic's teardown flag.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+use crate::win_ffi::c_long;
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::data::{game_client, game_module, quit_module_action, universe};
 
 use super::state::STATE;

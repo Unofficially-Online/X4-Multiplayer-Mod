@@ -1,8 +1,8 @@
 //! Two f64 lanes in one SSE2 register. Each operation is the packed instruction's: an IEEE double operation a lane with
 //! the caller's rounding, so every lane has the bits the scalar operation gives.
 use core::arch::x86_64::{
-    __m128d, _mm_add_pd, _mm_castpd_si128, _mm_cvtsd_f64, _mm_cvtsi128_si64, _mm_mul_pd, _mm_set_pd, _mm_set1_pd,
-    _mm_sub_pd, _mm_unpackhi_pd,
+    __m128d, _mm_add_pd, _mm_castpd_si128, _mm_cvtsd_f64, _mm_cvtsi128_si64, _mm_mul_pd, _mm_set_pd,
+    _mm_set1_pd, _mm_sub_pd, _mm_unpackhi_pd,
 };
 use core::ops::{Add, Mul, Sub};
 

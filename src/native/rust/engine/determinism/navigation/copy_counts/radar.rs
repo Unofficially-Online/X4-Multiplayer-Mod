@@ -4,6 +4,11 @@
 //! Whom a pilot can see is decided there, by the distances of these places. X4's answer stands. `cc_radar`
 //! has all of them, `cc_wreck` those of dead ships: nothing steers a dead ship any more, so its copy is as old
 //! as the last request for it. `cc_wreck_off` is the one that was furthest from the simulation's place.
+//!
+//! `cc_radar_sums` and `cc_radar_keyed` name the thing: sixteen sums each, by the last hex digit of the
+//! thing's key, of the answers' words and of the words times the key. One thing with another place on one PC
+//! is one unlike cell, and there the difference of the second sum is that of the first times the key.
+//! `cc_radar_mm` has the sums of the places' three coordinates in mm: how far, or only another turn.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::{component, linear_deceleration_controller, positional, thread_state};
@@ -38,6 +43,10 @@ const HERE: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 
 
 /// All answers.
 static ALL: Told = Told::new();
+/// The cells: the answers' words, and the words times their keys, each by the last hex digit of the key.
+static CELLS: [[AtomicU64; 16]; 2] = [const { [const { AtomicU64::new(0) }; 16] }; 2];
+/// The places' coordinates in mm.
+static MM: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Those for dead ships.
 static WRECKS: Told = Told::new();
 /// The dead ship whose copy was furthest from the simulation: how far in cm, the step, its key.
@@ -47,6 +56,7 @@ static OFF: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 pub(super) fn begin() {
     ALL.clear();
     WRECKS.clear();
+    CELLS.iter().flatten().chain(&MM).for_each(|sum| sum.store(0, Relaxed));
     OFF.iter().for_each(|word| word.store(0, Relaxed));
     if !SITE.installed() {
         // the row says when it stays X4's
@@ -68,6 +78,12 @@ extern "C" fn place_in(object: usize, place: usize, parent: usize, flag: usize) 
         let (tick, key) = (gate::tick(), key_of(thing));
         let word = word_of(key, &answer);
         ALL.add(tick, key, word);
+        let cell = (key & 15) as usize;
+        CELLS[0][cell].fetch_add(word, Relaxed);
+        CELLS[1][cell].fetch_add(word.wrapping_mul(key), Relaxed);
+        MM.iter().zip(&answer).for_each(|(sum, &at)| {
+            sum.fetch_add(mm(at), Relaxed);
+        });
         if thing.offset(component::CREATION_MODE).load_plain::<u32>() != 0 {
             WRECKS.add(tick, key, word);
             if let Some(off) = off_by(thing, parent, &answer) {
@@ -83,6 +99,11 @@ extern "C" fn place_in(object: usize, place: usize, parent: usize, flag: usize) 
 fn word_of(key: u64, answer: &[f32; 16]) -> u64 {
     let parts = answer.chunks_exact(4).flat_map(|vector| &vector[..3]);
     parts.fold(mix(key), |word, part| mix(word ^ u64::from(part.to_bits())))
+}
+
+/// A coordinate in whole mm, as a word whose sums and differences are right for negative ones too.
+fn mm(at: f32) -> u64 {
+    float::to_i64_c(f64::from(at) * 1000.0).cast_unsigned()
 }
 
 /// How far (cm) the published place of a drifting wreck is from the simulation's at this thread's time. Only
@@ -124,6 +145,13 @@ fn keep_furthest(off: u64, tick: u64, key: u64) {
 pub(super) fn fields(row: &mut Row<'_>) {
     row.uint("cc_radar_armed", u32::from(SITE.installed()));
     ALL.field(row, "cc_radar", 0);
+    let named = [("cc_radar_sums", &CELLS[0][..]), ("cc_radar_keyed", &CELLS[1]), ("cc_radar_mm", &MM)];
+    for (name, sums) in named {
+        row.key(name);
+        for (i, sum) in sums.iter().enumerate() {
+            row.append_text(if i == 0 { "" } else { "/" }).append_hex_u64(sum.load(Relaxed));
+        }
+    }
     WRECKS.field(row, "cc_wreck", super::KEPT);
     let [off, tick, key] = OFF.each_ref().map(|word| word.load(Relaxed));
     row.key("cc_wreck_off").append_u64(off);
@@ -146,6 +174,33 @@ mod tests {
             other[i] += 0.5;
             assert_eq!(word == word_of(7, &other), i % 4 == 3, "float {i}");
         }
+    }
+
+    /// The two sums of a cell name the one thing that got another place, however often it was asked for: the
+    /// second difference is the first one times the key.
+    #[test]
+    fn the_sums_name_the_thing() {
+        let sums = |moved: f32| {
+            [0x17_u64, 0x27, 0x001e_67c7].iter().fold([0_u64; 2], |sums, &key| {
+                let mut there = HERE;
+                there[0] = if key == 0x27 { moved } else { 5.0 };
+                let word = word_of(key, &there);
+                (0..3).fold(sums, |[words, keyed], _| {
+                    [words.wrapping_add(word), keyed.wrapping_add(word.wrapping_mul(key))]
+                })
+            })
+        };
+        let (one, other) = (sums(1.0), sums(1.5));
+        let [words, keyed] = [0, 1].map(|i| one[i].wrapping_sub(other[i]));
+        assert_ne!(words, 0);
+        assert_eq!(keyed, words.wrapping_mul(0x27));
+    }
+
+    /// Sums of mm are right over zero.
+    #[test]
+    fn coordinates_are_summed_in_mm() {
+        assert_eq!(mm(1.5), 1500);
+        assert_eq!(mm(-1.5).wrapping_add(mm(1.25)).cast_signed(), -250);
     }
 
     /// The distance is that of the places, not of the axes, in cm.

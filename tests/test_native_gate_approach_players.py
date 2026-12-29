@@ -141,7 +141,7 @@ class FormTests(unittest.TestCase):
         at = probe.index("gate.mpp_first('X4LAN_ApproachP'..k,k,1)")
         block = probe[probe.rindex('if cfg.native_gate_missions_per_player==true and gate.mpp_first then', 0, at):at]
         self.assertIn('for k=1,8 do', block)
-        self.assertLess(at, probe.index("if gate.mpp_sched then log('MPP_SCHED"))
+        self.assertLess(at, probe.index("log('MPP_SCHED sites="))
 
     def test_the_gate_holds_every_name_and_the_tree_flag(self):
         text = module(ENGINE / 'players/missions/mission_owners.h')

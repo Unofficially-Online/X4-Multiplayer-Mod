@@ -117,6 +117,7 @@ static void mpp_created_root(const unsigned char *made) {
         }
         return;
     }
+    mpp_leak_opened(made);
     /* Slot 1's own work: a frame of a cue slot 1 owns, outside every scope. */
     const unsigned k = scope ? scope : (mpp_notices_on || mpp_gen1_depth) && mpp_depth1 ? 1u : 0u;
     if (k < 1 || k > PILOT_SLOTS || (k >= 2 && !(mpp_generating == k || mpp_depth))) {
@@ -126,7 +127,8 @@ static void mpp_created_root(const unsigned char *made) {
     if (mpp_slot_of(made) == k) {
         return; /* already slot k's through its parents (an instantiating sub-cue of an owned tree) */
     }
-    if (x4_cue_read_id_at(made, &id, 8) && id && !mpp_owner_of(id) && mpp_claim_id(k, id)) {
+    if (x4_cue_read_id_at(made, &id, 8) && id && !mpp_owner_of(id) && mpp_room_for_made() &&
+        mpp_claim_id(k, id)) {
         InterlockedIncrement64(&mpp_generated);
         if (mpp_notice_depth && mpp_notice_open == k) {
             InterlockedIncrement64(&mpp_notice_claims);
@@ -161,6 +163,9 @@ static int mpp_sched_installed[MPP_SCHED_SITES];
 static volatile LONG64 mpp_sched_calls[MPP_SCHED_SITES];
 /* X4's call of kind i as a frame of the cue. */
 static void mpp_sched_run(unsigned i, void *cue) {
+    if (!i && mpp_hold_back(2u, cue)) {
+        return; /* behind a load, its player does not sit yet: the next step */
+    }
     InterlockedIncrement64(&mpp_sched_calls[i]);
     const unsigned code = mpp_frame_enter(cue);
     ((void (*)(void *))(X4P((i ? mpp_sched_site[i].target : MPP_SCHED_ACTIONS))))(cue);
@@ -222,7 +227,7 @@ static void mpp_sched_uninstall(void) {
 static void mpp_sched_branch_stub(unsigned char *at) {
     const void *hook = (void *)mpp_sched_actions;
     at[0] = 0x75;
-    at[1] = 0x1d;
+    at[1] = 0x1e;
     at[2] = 0x48;
     at[3] = 0x8b;
     at[4] = 0xce;
@@ -231,11 +236,12 @@ static void mpp_sched_branch_stub(unsigned char *at) {
     memcpy(at + 7, &hook, 8);
     at[15] = 0xff;
     at[16] = 0xd0;
-    pview_abs_jump(at + 17, X4P(MPP_SCHED_LOOP));
-    at[31] = 0x83;
-    at[32] = 0xe9;
-    at[33] = 0x01;
-    pview_abs_jump(at + 34, X4P(MPP_SCHED_BRANCH_BACK));
+    at[17] = 0x90; /* nop: x4/unwind.h, Wine */
+    pview_abs_jump(at + 18, X4P(MPP_SCHED_LOOP));
+    at[32] = 0x83;
+    at[33] = 0xe9;
+    at[34] = 0x01;
+    pview_abs_jump(at + 35, X4P(MPP_SCHED_BRANCH_BACK));
 }
 /* Kind 2's stub calls in the scheduler's frame, so it needs an unwind entry; the other two only jump. */
 static int mpp_sched_unwind(void) {
@@ -352,8 +358,7 @@ static void mpp_remove_notify_install(void) {
     }
 }
 static void mpp_remove_notify_uninstall(void) {
-    if (mpp_remove_notify_installed &&
-        !memcmp(X4P(MPP_REMOVE_NOTIFY_SITE), mpp_remove_notify_patched, 5) &&
+    if (mpp_remove_notify_installed && !memcmp(X4P(MPP_REMOVE_NOTIFY_SITE), mpp_remove_notify_patched, 5) &&
         mpp_write5(X4P(MPP_REMOVE_NOTIFY_SITE), mpp_remove_notify_original)) {
         mpp_remove_notify_installed = 0;
     }
@@ -378,8 +383,8 @@ static void mpp_faction_expr_stub_write(unsigned char *at) {
     pview_abs_jump(at + 53, X4P(MPP_FACTION_EXPR_BACK));
 }
 static void mpp_faction_literal_install(void) {
-    static const unsigned char expr_orig[MPP_FACTION_EXPR_BYTES] = {
-            0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b, 0x4f, 0x08, 0x49, 0x89, 0x4e, 0x08};
+    static const unsigned char expr_orig[MPP_FACTION_EXPR_BYTES] = {0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b,
+                                                                    0x4f, 0x08, 0x49, 0x89, 0x4e, 0x08};
     static const unsigned char const_arg[3] = {0x49, 0x8b, 0xc8}; /* mov rcx, r8 */
     DWORD old, ignored;
     if (!mpp_page) {
@@ -441,8 +446,7 @@ static void mpp_faction_literal_uninstall(void) {
         mpp_write_bytes(X4P(MPP_FACTION_EXPR_SITE), mpp_faction_expr_original, MPP_FACTION_EXPR_BYTES)) {
         mpp_faction_expr_installed = 0;
     }
-    if (mpp_faction_const_installed &&
-        !memcmp(X4P(MPP_FACTION_CONST_SITE), mpp_faction_const_patched, 5) &&
+    if (mpp_faction_const_installed && !memcmp(X4P(MPP_FACTION_CONST_SITE), mpp_faction_const_patched, 5) &&
         mpp_write5(X4P(MPP_FACTION_CONST_SITE), mpp_faction_const_original)) {
         mpp_faction_const_installed = 0;
     }

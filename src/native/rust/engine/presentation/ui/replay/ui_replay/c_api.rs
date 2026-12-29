@@ -781,6 +781,11 @@ x4::c_api! {
         fn uirep_op_name(op: c_uint) -> *const c_char = refusals_note::op_name(op).as_ptr();
         fn uirep_push(op: c_uint, data: *const u8, length: c_uint) -> c_int =
             flag(events_push::push(op, slice(data, length.min(EVENT_FIT as c_uint + 1) as usize)));
+        fn uirep_mute(slot: c_int, first: c_uint) -> c_uint = events_push::mute(slot, first);
+        fn uirep_mute_slot(slot: c_int) -> c_int = events_push::mute_slot(slot);
+        fn uirep_answerer() -> c_uint = events_push::answerer();
+        fn uirep_take_made() -> c_uint = events_push::take_made();
+        fn uirep_mute_creates() -> c_uint = events_push::mute_creates();
         fn uirep_check_of(runtime: u64) -> u32 = refs_encode::check_of(runtime);
         fn uirep_put_ref(out: *mut u8, runtime: u64) = refs_encode::put_ref(reference_mut(out), runtime);
         fn uirep_get_ref(bytes: *const u8, check: *mut u32) -> u64 = get_ref_c(bytes, check);

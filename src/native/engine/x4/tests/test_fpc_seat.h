@@ -408,6 +408,7 @@ static void test_fpc_external_native_image(const char *path) {
         assert(fpcx_pins(m));
         pnat_base = saved_base;
     }
+    test_walker_floor_native_image(m);
     VirtualFree(m, 0, MEM_RELEASE);
     puts("fpc external native image: IsExternalViewActive's pin, mov rsi,rcx, its two "
          "calls in the walking update (the look "

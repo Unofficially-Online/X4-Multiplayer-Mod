@@ -56,10 +56,12 @@ static int lua_pilot_join_slotk_quats(lua_State *L) {
     return 1;
 }
 /* gate.pilot_join_slotk_words(mask): the slot-1-only word groups a joiner's slot k takes as well
- * (pjoin_pctl_group; 1..63; experiment, before the first tick). Returns the mask, 0 refused. */
+ * (pjoin_pctl_group; 1..63; experiment, before the first tick; later the mask it has only). Returns the
+ * mask, 0 refused. */
 static int lua_pilot_join_slotk_words(lua_State *L) {
     const double m = p_lua_tonumber(L, 1);
-    if (!accept_ui() || stats.issued || !(m >= 1.0 && m <= 63.0) || (double)(unsigned)m != m) {
+    if (!accept_ui() || !(m >= 1.0 && m <= 63.0) || (double)(unsigned)m != m ||
+        (stats.issued && pjoin_slotk_mask != (unsigned)m)) {
         p_lua_pushnumber(L, 0);
         return 1;
     }

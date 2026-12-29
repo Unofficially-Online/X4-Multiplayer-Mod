@@ -7,6 +7,7 @@ pub mod attention;
 pub mod cutscene_ready;
 pub mod field_scan;
 pub mod mining_near;
+pub mod network_groups;
 pub mod network_mend;
 pub mod none_saved;
 pub(crate) mod plot_traffic;

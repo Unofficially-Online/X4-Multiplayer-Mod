@@ -18,7 +18,7 @@ Periodic saves default to 15 minutes. Use --save-every MINUTES to change the int
 Every client saves the world at the same tick boundaries and plays on (native_gate_save_every,
 session/periodic_save.h). x4ls play collects the files in RUN/saves so a desync can be reproduced from a recent save.
 Mixed-platform sessions disable these saves because the save itself changes the world and only Windows clients would
-save. A session with --open uses periodic saves only when explicitly requested.
+save. A session with --open has them like any other (27 Dec): a late joiner makes the saves the session makes.
 
 Story milestones (a session with --session): each completed mission chapter of a story the session runs
 (tools/dev/native_gate_milestones.py) makes every client save the world at one tick, collected by x4ls play as
@@ -113,7 +113,7 @@ def step(name, cmd):
             sys.stderr.write(buf_err.getvalue()[-4000:])
             raise SystemExit(f'{name} failed ({code})')
         return buf_out.getvalue()
-    result = subprocess.run([sys.executable, *map(str, cmd)], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run([sys.executable, *map(str, cmd)], cwd=ROOT, capture_output=True, text=True, errors='replace')
     if result.returncode:
         sys.stdout.write(result.stdout[-4000:])
         sys.stderr.write(result.stderr[-4000:])
@@ -228,6 +228,8 @@ MIXED_PLATFORM_WINDOWS_SETS = (
     'native_gate_shared_listeners=false',
     'native_gate_shared_chains=false',
     'native_gate_shared_groups=false',
+    'native_gate_mod_events=false',
+    'native_gate_company_ai_frames=false',
     'native_gate_shared_kinds=false',
     'native_gate_conversation_ends=false',
     'native_gate_faction_discover=false',
@@ -388,6 +390,8 @@ LINUX_NATIVE_SETS = (
     'native_gate_mission_waypoint=false',
     'native_gate_shared_chains=false',
     'native_gate_shared_groups=false',
+    'native_gate_mod_events=false',
+    'native_gate_company_ai_frames=false',
     'native_gate_shared_kinds=false',
     'native_gate_conversation_ends=false',
     'native_gate_nav_octree=false',
@@ -507,10 +511,14 @@ def read_recipe(overlay):
     return data
 
 
-def save_every_ticks(minutes, mixed_platform, opened):
-    """--save-every as native_gate_save_every ticks (0: no periodic saves). minutes None: the default for this session."""
+def save_every_ticks(minutes, mixed_platform):
+    """--save-every as native_gate_save_every ticks (0: no periodic saves). minutes None: the default for this session,
+    with open slots too. They had none from 16 Nov (never run with a join) to 27 Dec: a joiner that did not know of the
+    session's saves parted at the first one behind its join; since 24 Dec its package carries the interval, a retry and
+    the saves made, and a save due at the join's own save is made 32 steps behind it on every PC (native_gate_probe.lua
+    ticklog.periodic_save, join_due)."""
     if minutes is None:
-        minutes = 0 if mixed_platform or opened else SAVE_EVERY_MINUTES
+        minutes = 0 if mixed_platform else SAVE_EVERY_MINUTES
     if minutes < 0:
         raise SystemExit('--save-every: minutes, 0 for none')
     if minutes and mixed_platform:
@@ -589,7 +597,7 @@ def milestone_saves(mixed_platform, opened):
     """'on' when a session's clients save at its story milestones (tools/dev/native_gate_milestones.py), a person's Save
     game and the resync's save: every session but one with a Linux client (it would not save, and a save has effects on
     the world that made it). A session with open slots saves too (10 Dec: off there, its host's Resync had no save to
-    restart from and was refused; its periodic saves always ran): a joiner loads a world saved after the saves before
+    restart from and was refused; periodic saves there since 27 Dec): a joiner loads a world saved after the saves before
     its join and makes every save after its handover, its slot an ordinary one of that save."""
     return 'off' if mixed_platform else 'on'
 
@@ -771,7 +779,7 @@ def main(argv=None):
     p.add_argument('--full-logs', action='store_true', help='keep the per-object world pages (no play mode; ~120 MB per capture)')
     p.add_argument('--save-every', type=float, metavar='MINUTES',
                    help=f'every client saves the world every MINUTES and plays on; x4ls play collects the saves in RUN/saves '
-                        f'(default {SAVE_EVERY_MINUTES}; 0: none; default none with --mixed-platform or --open)')
+                        f'(default {SAVE_EVERY_MINUTES}; 0: none; default none with --mixed-platform)')
     p.add_argument('--save-keep', type=int, default=3, metavar='N',
                    help='periodic saves a client keeps in its own profile (x4ls play moves its clients\' saves to RUN/saves)')
     p.add_argument('--lua-block', default=','.join(PLAY_LUA_BLOCK), metavar='NAMES',
@@ -842,7 +850,7 @@ def main(argv=None):
     end = window_end(args.minutes)
     native_linux_mode = is_native_so or os.environ.get('X4ONLINE_PLATFORM', '').strip().lower() == 'linux-native'
     mixed_platform = args.mixed_platform or native_linux_mode
-    save_ticks = save_every_ticks(args.save_every, mixed_platform, opened)
+    save_ticks = save_every_ticks(args.save_every, mixed_platform)
     if args.save_keep < 1:
         raise SystemExit('--save-keep: at least 1')
     coverage = ['--coverage', str(args.coverage), '--coverage-list', args.coverage_list.resolve()] if args.coverage else []

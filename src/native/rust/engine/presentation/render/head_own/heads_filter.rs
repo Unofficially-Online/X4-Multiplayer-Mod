@@ -12,6 +12,7 @@ use super::heads_find::{Heads, heads};
 use super::owners_resolve::{lives, maker, own, slot_of};
 use super::state::STATE;
 use super::types::{LINKS, MODE_OFF, MODE_ON};
+use crate::players::camera::pilot_walk_camera;
 
 /// X4's head maker, at its entry: no head when it would be made for another client's player; observe counts
 /// only (hown_make).
@@ -127,6 +128,15 @@ pub fn drop() {
         c_api::unlink(camera_at, first);
     }
     STATE.plain.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How player 1's camera moves on his own PC, every frame (`own_shake=` in the row).
+pub fn look(player: Address) {
+    if !player.is_null()
+        && let Some(camera) = camera_of(c_api::universe_now())
+    {
+        pilot_walk_camera::look(camera, player);
+    }
 }
 
 /// Every frame on the frame thread outside every scope (camera_owner::frame): a head made for another slot's

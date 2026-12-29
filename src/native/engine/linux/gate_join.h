@@ -21,6 +21,7 @@
 #define LX_JOIN_PKG_VERSION 13u
 #define LX_JOIN_SECTIONS_V13 102u
 #define LX_JOIN_LUA_MAX (1u << 20)
+#define LX_JOIN_TEXT_MAX (1u << 25) /* a Windows saver's text part: the rows of a young world's parts */
 #define LX_JOIN_PATH_MAX 512u
 #define LX_JOIN_MAX_RECORDS 4000000u
 
@@ -1488,7 +1489,7 @@ static int lx_join_load_package(const char *path, const char *want_sha, int mode
             memcpy(&gate, buf + pos, sizeof(gate));
             have_gate = 1;
         } else if (kind == LX_JOIN_SEC_LUA && bytes > 0) {
-            if (bytes > LX_JOIN_LUA_MAX) {
+            if (bytes > LX_JOIN_TEXT_MAX) {
                 free(lua_copy);
                 free(buf);
                 snprintf(lx_join_rx.last_why, sizeof(lx_join_rx.last_why), "lua_size");

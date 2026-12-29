@@ -69,6 +69,7 @@ NOT_SAVED_IDS = frozenset({'native_gate_join_watch', 'native_gate_join_refwatch'
 # gate's created table (diagnostics/watches/motion_watch.h; j1-342's docked minelayers were built in the session)
 CREATED_OK = frozenset({'native_gate_motion_watch'})
 CREATED_BIT = 1 << 63
+LATE_HULL_BASE = 0x7f4c415445000000   # 'LATE' + slot, as in native_gate_session_start.py and the launcher's milestone.py
 
 
 def saved_id_keys(config_text):
@@ -86,11 +87,23 @@ def saved_id_keys(config_text):
     return found
 
 
+def late_ships(package):
+    """The stand-in numbers of the players new to a continued game (native_gate_late_slots) whose ship the package knows. Their ships
+    were built in the session, so no save holds them: the package's Lua line 'hulls_late' (native_gate_probe.lua) says which runtime
+    ID each has, and the joiner's probe takes the ship from it before anything asks for the number."""
+    held = {runtime for runtime, portable, _, _ in package['sections']['ids'] if portable}
+    lines = dict(line.split('=', 1) for line in package['sections'].get('lua', []) if '=' in line)
+    form, _, rows = lines.get('hulls_late', '').partition('|')
+    if form != 'v1':
+        return set()
+    return {LATE_HULL_BASE + int(slot) for slot, runtime in re.findall(r'(\d+):(\d+)', rows) if int(runtime) in held}
+
+
 def check_saved_ids(config_text, package):
-    """Every saved ID the joiner's config names must be a saved identity (class 0) of the package, or for a CREATED_OK key a created
-    one (class 1); returns {key: count}.
+    """Every saved ID the joiner's config names must be a saved identity (class 0) of the package, or the stand-in of a new player's
+    ship that the package holds (late_ships), or for a CREATED_OK key a created one (class 1); returns {key: count}.
     ValueError names every key and ID that is not."""
-    saved = {portable for _, portable, klass, _ in package['sections']['ids'] if klass == 0}
+    saved = {portable for _, portable, klass, _ in package['sections']['ids'] if klass == 0} | late_ships(package)
     created = {portable for _, portable, klass, _ in package['sections']['ids'] if klass == 1 and portable & CREATED_BIT}
     keys = saved_id_keys(config_text)
     missing = {key: [i for i in ids if int(i, 16) not in saved and not (key in CREATED_OK and int(i, 16) in created)]
@@ -282,6 +295,9 @@ def ids_sets(sets):
 #   native_gate_join_mute_load_npcs  the joiner's MD does not hear the NPC created events of its load before the admission
 #                                  (ca10..ca15, 9 Nov, T=733: the load started the state machine of the NPC the session
 #                                  made in step T, a tick early; ca15 with it: 7,251 checks muted, digest 0, to 5442)
+#   native_gate_join_mute_mod_load  the scripts of the session's mods hear nothing the joiner's load raises
+#                                  (27 Dec, a late guest in a game with a large mod: its set-up ran on the guest's PC alone
+#                                  and left four waiting steps there)
 #   native_gate_join_anis_state    the joiner's animation units take the session's state, next state and queue of stages
 #                                  and the listeners waiting in them (ANIS, ANIL section 85; hjs4b: a ship docking at T)
 #   native_gate_join_anis          the joiner's part animation sequences take the session's start times where the queue
@@ -359,7 +375,7 @@ JOIN_DEFAULT_ON = ('native_gate_join_rcnt', 'native_gate_join_trdn', 'native_gat
                    'native_gate_join_gravn_extra', 'native_gate_join_conn', 'native_gate_join_porders', 'native_gate_join_attn_set',
                    'native_gate_join_ares', 'native_gate_join_warp', 'native_gate_join_undk', 'native_gate_join_srcs',
                    'native_gate_join_fobj', 'native_gate_join_lstn', 'native_gate_join_gravp_settled', 'native_gate_join_sref', 'native_gate_join_pmod', 'native_gate_join_need', 'native_gate_join_acct', 'native_gate_join_kids', 'native_gate_join_door', 'native_gate_join_dron', 'native_gate_join_shgr', 'native_gate_join_refp', 'native_gate_join_spwn', 'native_gate_join_defr', 'native_gate_join_bclk', 'native_gate_join_hwcf', 'native_gate_join_zref',
-                   'native_gate_join_mute_load_npcs', 'native_gate_join_hold_fire', 'native_gate_join_cue_ids',
+                   'native_gate_join_mute_load_npcs', 'native_gate_join_mute_mod_load', 'native_gate_join_hold_fire', 'native_gate_join_cue_ids',
                    'native_gate_join_grav_dead', 'native_gate_join_body_make', 'native_gate_join_viewl',
                    'native_gate_join_anis', 'native_gate_join_anis_state', 'native_gate_join_hold_bullets',
                    'native_gate_join_keep_stamps', 'native_gate_join_attn_leave', 'native_gate_join_shape_hold',
@@ -392,7 +408,7 @@ def check_absent(clients, absent, rejoin=()):
 
 
 def run_tool(argv, what):
-    proc = subprocess.run([sys.executable, *map(str, argv)], capture_output=True, text=True)
+    proc = subprocess.run([sys.executable, *map(str, argv)], capture_output=True, text=True, errors='replace')
     if proc.returncode:
         raise ValueError(f'{what} refused (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()[-1500:]}')
     return proc.stdout
@@ -410,7 +426,7 @@ def pin_clients(out, clients):
     config.write_text(text, encoding='utf-8')
     manifest = {str(f.relative_to(out)).replace('\\', '/'): sha256(f)
                 for f in sorted(out.rglob('*')) if f.is_file() and f.name != 'x4lane-manifest.json'}
-    (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+    (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     return text
 
 
@@ -429,7 +445,7 @@ def build(args, role, snapshot, base_extra, record):
     text = pin_clients(out, record['clients'])
     record.update(role=role, snapshot=str(Path(snapshot).resolve()), snapshot_sha=sha256(snapshot), base=str(base.resolve()),
                   sets=sets, plan=next((line.split('plan ', 1)[1] for line in notes.splitlines() if 'plan ' in line and line.startswith('identity:')), None))
-    (out/'x4lane-join.json').write_text(json.dumps(record, indent=1, sort_keys=True)+'\n')
+    (out/'x4lane-join.json').write_text(json.dumps(record, indent=1, sort_keys=True)+'\n', encoding='utf-8')
     if f'native_gate_snapshot_sha = "{record["snapshot_sha"]}"' not in text:
         raise ValueError('the overlay does not boot the given snapshot')
     return out, record
@@ -518,7 +534,7 @@ def joiner(args):
         out.rename(out.with_name(out.name+'.refused'))
         raise
     record['saved_ids'], record['fixture_views'], record['lua_state'] = checked, views, providers
-    (out/'x4lane-join.json').write_text(json.dumps(record, indent=1, sort_keys=True)+'\n')
+    (out/'x4lane-join.json').write_text(json.dumps(record, indent=1, sort_keys=True)+'\n', encoding='utf-8')
     print(f'JOIN_OVERLAY saved_ids={sum(checked.values())} keys={",".join(sorted(checked)) or "-"} (every one a saved identity of the package)'
           f' fixture_views={views or "-"} lua_state={providers or "-"}')
     print(f'JOIN_OVERLAY role=joiner out={out} clients={clients} slot={slot or "-"} T={gate["tick"]} saver={loaded["header"]["slot"]} '

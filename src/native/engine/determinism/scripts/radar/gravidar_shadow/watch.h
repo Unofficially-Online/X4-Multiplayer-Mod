@@ -1,5 +1,17 @@
 /* Gravidar shadow, part: the watch (diagnostic, counted only): the lookup's other callers and the verify. */
 
+/* X4MP_V4_RADAR has no C form: every lookup is answered as ever. */
+static int gshadow_beside(uintptr_t caller) {
+    (void)caller;
+    return 0;
+}
+static void gshadow_beside_join(void) {
+}
+static float gshadow_beside_factor(const void *unit) {
+    (void)unit;
+    return 1.0f;
+}
+
 /* The census (an open window): a lookup by another caller than the refresh, on another thread than the
  * Gravidar thread. */
 static int gshadow_on_gthread(void) {

@@ -4,11 +4,13 @@
 //! poses; what reaches beyond a weapon (shots, events) follows on the main thread, in an order equal on every client (guns.rs).
 //! Switch X4MP_FIGHT_GUNS (bits): 1 guns verify (X4's serial result stands, a worker's decision is compared with it),
 //! 2 guns on, 4 bullets on (bullets.rs), 8 (with 2) the end of a gun's Move on the workers too, 16 (with 6) one
-//! parallel part for both, 32 the helpers are woken a little before the walk ends. Unset or 0: off, X4's own. X4MP_FIGHT_GUNS_WORKERS = threads at work, the main one included
-//! (unset: by the processor); it changes no result. `1s`: the even slots have that many, the odd ones the processor's
-//! own number, so that a session's desync check compares worker counts.
+//! parallel part for both, 32 the helpers are woken a little before the walk ends, 64 (with 2) guns with nothing to do are
+//! left out, 128 (with 2) they run and it is proven that they do nothing (rest.rs). Unset or 0: off, X4's own.
+//! X4MP_FIGHT_GUNS_WORKERS = threads at work, the main one included (unset: by the processor); it changes no result.
+//! `1s`: the even slots have that many, the odd ones the processor's own number, so that a session's desync check
+//! compares worker counts.
 //! X4MP_FIGHT_GUNS_LOG=1: what each gun aims with, a line a step in the note file (aim_trace.rs; a measurement).
-//! Every client of a session needs the same X4MP_FIGHT_GUNS. Fields fg_* in the PERF_ENGINE row.
+//! Every client of a session needs the same X4MP_FIGHT_GUNS (bits 64 and 128 aside). Fields fg_* in the PERF_ENGINE row.
 mod aim_trace;
 mod batch;
 pub(crate) mod bullets;
@@ -18,12 +20,10 @@ pub(crate) mod guns;
 mod hooks;
 mod listeners;
 mod pool;
+mod rest;
 mod x4_needs;
 
-use core::sync::atomic::{
-    AtomicU32,
-    Ordering::Relaxed,
-};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use x4::hook::Code;
 use x4::{Cell, Row};
@@ -111,6 +111,7 @@ fn before() {
     if !ab::on(ab::Change::FightGuns) {
         return;
     }
+    rest::before(if switch() & GUNS_ON != 0 { switch() } else { 0 });
     guns::before(now() & TAILS_ON != 0);
     bullets::before();
 }

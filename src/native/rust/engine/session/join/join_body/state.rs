@@ -19,6 +19,8 @@ pub struct State {
     pub missing: Cell<u64>,
     /// Bodies moving on one side and static on the other.
     pub shape: Cell<u64>,
+    /// Bodies whose sensor bit was written.
+    pub sensor: Cell<u64>,
     /// Records the saver captured (verify_records).
     pub cap: Cell<u32>,
     /// gate.join_body_make(on): name a missing body's object for the ID allocator (join_lua.h, tests).
@@ -36,6 +38,7 @@ pub static STATE: State = State {
     record: Cell::new(0),
     missing: Cell::new(0),
     shape: Cell::new(0),
+    sensor: Cell::new(0),
     cap: Cell::new(0),
     make_on: Flag::new(false),
     named: Cell::new(0),

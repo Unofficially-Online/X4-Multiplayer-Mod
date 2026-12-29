@@ -53,7 +53,8 @@ pub fn heads(camera_at: Address, controller: Option<Address>) -> Heads {
         let Some(vtable) = read_guarded::<Address>(link).filter(|vt| !vt.is_null()) else {
             return found;
         };
-        let Some(is_of_class) = vtable_entry::<IsOfClass>(vtable, camera_controller::proposed::slot::IS_OF_CLASS)
+        let Some(is_of_class) =
+            vtable_entry::<IsOfClass>(vtable, camera_controller::proposed::slot::IS_OF_CLASS)
         else {
             return found;
         };

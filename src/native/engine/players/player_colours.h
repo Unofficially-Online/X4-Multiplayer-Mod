@@ -466,6 +466,15 @@ static int lua_player_colours_status(lua_State *L) {
     p_lua_pushlstring(L, out, (size_t)(n > 0 ? n : 0));
     return 1;
 }
+/* gate.ui_function_env(function): the table a function of X4's Lua reads its globals from; else nil. */
+static int lua_ui_function_env(lua_State *L) {
+    if (accept_ui() && pcol_lua_api() && pcol_lua.type(L, 1) == PCOL_LUA_TFUNCTION) {
+        pcol_lua.getfenv(L, 1);
+    } else {
+        p_lua_pushnil(L);
+    }
+    return 1;
+}
 #ifdef X4MP_RUST_SHELL_CHECK
 #include "players/player_colours/rust_check.h"
 #endif

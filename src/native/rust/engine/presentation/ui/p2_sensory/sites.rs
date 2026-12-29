@@ -62,6 +62,8 @@ pub(super) type VoiceCanPlayFn = extern "C" fn(usize) -> u8;
 pub(super) type IdMapFindFn = extern "C" fn(usize, u64, u32) -> usize;
 /// x64 calling convention for `XIn::EnvelopeRumbleValueSource` ctor (`0xd478d0` / `0xd479f0`).
 pub(super) type EffectRumbleCtorFn = extern "C" fn(usize, usize, f32, f64) -> usize;
+/// x64 calling convention for X4's shake maker (`0xd7a340` / `0xd7a460`): the effect.
+pub(super) type EffectShakeFn = extern "C" fn(usize);
 /// x64 calling convention for `Positional::GetRelativeTransformAndVelocity` (`0x3dc690`).
 pub(super) type RelXformVelFn =
     extern "C" fn(*mut c_void, *mut [f32; 16], *mut [f32; 8], f64, *mut c_void, u8, u8);
@@ -76,7 +78,7 @@ const STRIDE: u32 = 64;
 /// Offset from an entry site's wrapper jump to its stolen-bytes trampoline.
 const BACK: u32 = 16;
 /// Total verified P2 sensory hook sites.
-pub(super) const SITES: usize = 8;
+pub(super) const SITES: usize = 9;
 /// Bitmask with every site bit set.
 const ALL_MASK: u32 = (1u32 << SITES) - 1;
 
@@ -96,6 +98,8 @@ pub(super) const IDX_CTRL_MODE_SOUND_2: usize = 5;
 pub(super) const IDX_RANDOM_NOISE_CALL: usize = 6;
 /// Site 7: `XIn::EnvelopeRumbleValueSource` ctor (`0xd478d0` / `0xd479f0`, called only by `EffectObject` impacts).
 pub(super) const IDX_EFFECT_RUMBLE_CTOR: usize = 7;
+/// Site 8: an effect's `call` of X4's shake maker (`0xd799f7` / `0xd79b17`, its only one).
+pub(super) const IDX_EFFECT_SHAKE_CALL: usize = 8;
 
 /// Dual-pinned 16-byte SHA-256 digest of `Positional::GetRelativeTransformAndVelocity` (`0x3dc690` / `0x3dc7b0`).
 const DIGEST_REL_XFORM_VEL: &CStr = c"ce6d697642cf3c8f1c53668108aac07b488f39535de75b13a2def632d8e683d8";
@@ -194,6 +198,14 @@ pub(super) const SPECS: [Spec; SITES] = [
         digest_634: c"f3bf9a2325339a1cb39d5f9572a5498431857de5b69363ee4f4eaf715caf777e",
         name: "effect_rumble_ctor",
     },
+    Spec {
+        rva: 0xd799f7,
+        len: 5,
+        kind: Kind::Call,
+        digest_900: c"957c4ae4572651dc94e9be3c1e5f6641f9571c86e2f15a8123a646c3fd8cf7b8",
+        digest_634: c"957c4ae4572651dc94e9be3c1e5f6641f9571c86e2f15a8123a646c3fd8cf7b8",
+        name: "effect_shake_call",
+    },
 ];
 
 /// Live address and saved/patched byte sequences for one prepared site.
@@ -282,6 +294,7 @@ fn wrapper(i: usize) -> Option<Code> {
         }
         IDX_RANDOM_NOISE_CALL => dispatch::random_noise_hook as StartSound2Fn as usize,
         IDX_EFFECT_RUMBLE_CTOR => dispatch::effect_rumble_ctor_hook as EffectRumbleCtorFn as usize,
+        IDX_EFFECT_SHAKE_CALL => dispatch::effect_shake_hook as EffectShakeFn as usize,
         _ => return None,
     };
     Code::from_c(ptr as *const c_void)

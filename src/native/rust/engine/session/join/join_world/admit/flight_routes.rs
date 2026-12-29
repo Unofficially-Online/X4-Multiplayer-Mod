@@ -1,5 +1,6 @@
 //! Restore linear models, Agent inputs, waypoint vectors, parameter slots and dock controllers.
 use x4::c::{c_int, slice};
+use x4::data::highway_flight_control_model::proposed as highway;
 use x4::data::{composite_spline, flight_point, linear_flight_control_model as linear};
 use x4::{Address, Row, image};
 
@@ -11,7 +12,9 @@ use super::super::flight_read::{
 use super::super::health_read::read_in_place;
 use super::super::records::*;
 use super::super::route_capture::*;
-use super::super::shapes_flight::{FLIGHT_LINEAR, STEER_VTABLE, UNDOCK_VTABLE, route_count};
+use super::super::shapes_flight::{
+    FLIGHT_LINEAR, HIGHWAY_LEADER, HIGHWAY_VTABLE, HIGHWAY_WORDS, STEER_VTABLE, UNDOCK_VTABLE, route_count,
+};
 use super::super::status_write::{AGENT_FIELDS, AGENT_MADE_FIELD, agent_field};
 use super::super::x4_needs::{
     MODEL_OWNER, MODEL_SPLINE, PARAM_TURN, POINT_REFERENCE, POINT_STATE, POINT_TAIL,
@@ -145,8 +148,36 @@ pub(super) fn flight_agent(object: Address) -> Option<(Address, Address)> {
     Some((agent, Address::new(model)))
 }
 
-/// Check the Agent, the local model kind and finally the linear owner and spline.
-fn linear_model(object: Address, r: &FlightRecord, version: u32, rows: &mut u32) -> Option<Address> {
+/// The session's words into a highway model, the ship it follows as this PC knows it; without that ship none is written.
+fn admit_highway(mine: Tables, model: Address, r: &FlightRecord, rows: &mut u32) {
+    let mut words = [0; HIGHWAY_WORDS];
+    words.copy_from_slice(&r.state[..HIGHWAY_WORDS]);
+    let mut key = [0; 8];
+    key.copy_from_slice(&words[HIGHWAY_LEADER..HIGHWAY_LEADER + 8]);
+    let leader = u64::from_le_bytes(key);
+    let runtime = if leader == 0 { 0 } else { runtime_of(mine, leader) };
+    if leader != 0 && runtime == 0 {
+        c_api::flight_missing_c();
+        sample(rows, "flight side=session id=", r.portable, |row| {
+            row.append_text(" why=leader");
+        });
+        return;
+    }
+    words[HIGHWAY_LEADER..HIGHWAY_LEADER + 8].copy_from_slice(&runtime.to_le_bytes());
+    c_api::flight_applied_c();
+    if poke(model.offset(highway::TARGET), &words) != 0 {
+        c_api::flight_fixed_c();
+    }
+}
+
+/// Check the Agent, the local model kind and finally the linear owner and spline. A highway model is done here.
+fn linear_model(
+    mine: Tables,
+    object: Address,
+    r: &FlightRecord,
+    version: u32,
+    rows: &mut u32,
+) -> Option<Address> {
     let Some((agent, model)) = flight_agent(object) else {
         c_api::flight_shape_c();
         sample(rows, "flight side=joiner id=", r.portable, |row| {
@@ -167,6 +198,10 @@ fn linear_model(object: Address, r: &FlightRecord, version: u32, rows: &mut u32)
                 .append_text("/")
                 .append_hex_u64(kind as u64);
         });
+        return None;
+    }
+    if r.kind == HIGHWAY_VTABLE && r.flags == 0 {
+        admit_highway(mine, model, r, rows);
         return None;
     }
     if r.flags == FLIGHT_OTHER
@@ -211,7 +246,7 @@ pub fn admit_flight(s: Tables, mine: Tables) -> c_int {
         else {
             continue;
         };
-        let Some(model) = linear_model(object, r, s.version(), &mut rows) else {
+        let Some(model) = linear_model(mine, object, r, s.version(), &mut rows) else {
             continue;
         };
         let update = match linear_state(model, r, blocks) {

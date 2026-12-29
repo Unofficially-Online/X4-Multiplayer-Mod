@@ -223,11 +223,14 @@ end
 -- drawn on its right (as X4's own dropdowns with a price or a state beside the name).
 -- key (a test, X4LS_TEST_PAGE_PICKS): lobby_config.picks {'KEY=CHOICE',..}: the first time this dropdown is drawn while
 -- active, its own confirm handler (the one X4 calls when a person chooses) takes that choice once (by id, or a custom
--- start by its name). UI.picks_done: the picks taken.
+-- start by its name). UI.picks_done: the picks taken. 'continue' (the selected saved game's button) waits for the others.
 function UI.take_pick(key, choices)
   local picks = type(lobby_config) == 'table' and type(lobby_config.picks) == 'table' and lobby_config.picks or nil
   if not picks or not key then return nil end
   UI.picks_done = UI.picks_done or {}
+  for i in ipairs(key == 'continue' and picks or {}) do
+    if not UI.picks_done[i] and not tostring(picks[i]):match('^continue=') then return nil end
+  end
   for i, pick in ipairs(picks) do
     local k, v = tostring(pick):match('^([%w_]+)=(.+)$')
     if k == key and not UI.picks_done[i] then
@@ -343,6 +346,11 @@ function UI.connection(network)
   elseif network.mode == 'relay' then
     text = 'Through the X4 Online server'
     tip = 'Other players cannot reach this PC directly, so the game runs through the server. It works everywhere and adds a little delay.'
+  elseif network.alone and network.room then   -- alone, and the waiting room takes his friends (letin.py)
+    text, tip = 'You play alone until a friend joins', 'The game is then saved and loaded again, with the friend in it.'
+  elseif network.alone then   -- the host started a continued game alone (nethost.alone_start)
+    text = 'You play alone: nobody can join this round'
+    tip = 'To play together, end it and host it again when your friends are ready to join.'
   elseif network.mode == 'lan' then
     text, tip = 'On your local network', 'The players reach each other on this network; no server is needed.'
   else
@@ -408,6 +416,48 @@ function UI.report_request(names, why, note)
   return 'REPORT|' .. (names and '1' or '0') .. '|' .. tostring(why or 'manual') .. '|' .. clean
 end
 
+-- The page's own word on a Send report, until the launcher's (28 Dec, a player: "the send report button takes like 5s to
+-- respond": the button waited for the launcher's state, and the session page reads that every few seconds). report_press:
+-- the button was pressed while the page showed `state`. report_now: the report as the page shows it: being sent from the
+-- press on, then the launcher's word on this report (never the one on an earlier report); without a word for
+-- REPORT_ANSWER_S the button is free again. report_due: true once when that time is over (the page is drawn again).
+UI.REPORT_ANSWER_S = 90
+function UI.report_key(state)
+  local report = type(state) == 'table' and type(state.report) == 'table' and state.report or {}
+  return tostring(report.state) .. '|' .. tostring(report.code) .. '|' .. tostring(report.name) .. '|' .. tostring(report.why)
+end
+
+function UI.report_press(state)
+  UI.report_asked = {at = UI.now(), was = UI.report_key(state)}
+end
+
+function UI.report_due()
+  local asked = UI.report_asked
+  if not asked or asked.seen or asked.silent or UI.now() - asked.at < UI.REPORT_ANSWER_S then
+    return false
+  end
+  asked.silent = true
+  return true
+end
+
+function UI.report_now(state)
+  local report = type(state) == 'table' and type(state.report) == 'table' and state.report or nil
+  local asked = UI.report_asked
+  if not asked then
+    return report
+  end
+  if report and report.state == 'sending' then
+    asked.seen = true
+    return report
+  end
+  if asked.seen or UI.report_key(state) ~= asked.was then
+    UI.report_asked = nil
+    return report
+  end
+  UI.report_due()
+  return {state = asked.silent and 'silent' or 'sending'}
+end
+
 -- The report's state in words: (title, text, colour name, code or nil).
 function UI.report_words(report)
   if type(report) ~= 'table' then
@@ -429,6 +479,9 @@ function UI.report_words(report)
     return 'The X4 Online server did not take the report.', 'It is on your Desktop as ' .. tostring(report.name or 'a zip')
       .. ' (Explorer shows it): send that file to the developers.', 'text_warning'
   end
+  if report.state == 'silent' then
+    return 'X4 Online has not answered.', 'Press the button once more to send the report.', 'text_warning'
+  end
   if report.state == 'failed' then
     return 'No report was made.', tostring(report.why or 'See the helper log.'), 'text_error'
   end
@@ -436,11 +489,13 @@ function UI.report_words(report)
 end
 
 UI.AUTO_TIP = 'On (the default; the mod is pre-alpha and these reports are how problems are found): after every game, '
-  .. 'and at a desync, X4 Online sends that game\'s logs and report to the developers by itself (personal paths/IPs '
+  .. 'at a desync, and after an autosave (only what is new in the log, at most every 10 minutes, never the save) '
+  .. 'X4 Online sends that game\'s logs and report to the developers by itself (personal paths/IPs '
   .. 'removed; username and save/input replay transfer are controlled separately below). Off: only when you press Send report.'
 
 UI.REPORT_NAME_TIP = 'On (the default): includes your multiplayer / Steam username in logs and problem reports so '
-  .. 'developers can identify reporters (never your Steam ID, Windows user name, PC name or IP). Off: usernames are '
+  .. 'developers can identify reporters (never your Steam ID, Windows user name, PC name or IP). If you are one of the '
+  .. 'fifteen who sent the most reports, our Discord server may show you by your Discord or Steam name. Off: usernames are '
   .. 'scrubbed from the logs (the inputs below hold them still).'
 
 UI.SAVE_TIP = 'On (the default): the starting save and input journal of a session are sent to the developers, '
@@ -537,7 +592,7 @@ function UI.report_section(ftable, cols, col, info)
   col = col or 1
   local span = cols - col + 1
   local state = type(info.state) == 'table' and info.state or {}
-  local report = type(state.report) == 'table' and state.report or nil
+  local report = UI.report_now(state)
   local busy = report and report.state == 'sending'
   UI.section(ftable, cols, 'Problem report', nil, col)
   for _, notice in ipairs(UI.report_notices(state)) do
@@ -781,7 +836,7 @@ function UI.save_rows(ftable, cols, info)
   UI.section(ftable, cols, 'Save', nil, 2)
   if not status.can then
     local row = ftable:addRow(false, {interactive = false})
-    UI.text(row, 2, cols - 1, 'Saving is off in this game (a Linux PC or drop-in slots).', 'info')
+    UI.text(row, 2, cols - 1, 'Saving is off in this game (a Linux PC).', 'info')
     return
   end
   local row = ftable:addRow({id = 'x4lan_mp_save'}, {})
@@ -1114,17 +1169,60 @@ end
 
 -- The host's Remove of a player (playtest 7 Dec item 17): the first press asks ("Sure?"), the second removes the player
 -- (KICK|<slot>: the relay drops it at once and its page says the host removed it). asked() is the slot asked about, ask(slot)
--- sets it.
+-- sets it. "Sure?" stands where "Remove" stood: the same press clicked twice (UI.SURE_PAUSE_S) is no answer, and after
+-- UI.SURE_HOLD_S the button is "Remove" again (26 Dec: a player was removed 15 s after they came, and nobody knew why).
 UI.KICK_TIP = 'Remove this player from the game: press again to confirm'
+UI.SURE_PAUSE_S = 0.5
+UI.SURE_HOLD_S = 5
 function UI.kick_button(row, col, slot, kick, asked, ask)
-  local sure = type(asked) == 'function' and asked() == slot
-  return UI.button(row, col, 1, sure and 'Sure?' or 'Remove', function()
-    if sure or type(ask) ~= 'function' then
+  local function since()   -- seconds since "Sure?" came up for this player, nil when it is not up
+    local at = type(asked) == 'function' and asked() == slot and UI.kick_at and UI.now() - UI.kick_at
+    return at and at < UI.SURE_HOLD_S and at or nil
+  end
+  return UI.button(row, col, 1, function() return since() and 'Sure?' or 'Remove' end, function()
+    local at = since()
+    if type(ask) ~= 'function' or (at and at >= UI.SURE_PAUSE_S) then
       kick(slot)
-    else
+    elseif not at then
+      UI.kick_at = UI.now()
       ask(slot)
     end
-  end, true, UI.KICK_TIP, nil, sure and 'text_warning' or nil)
+  end, true, UI.KICK_TIP, nil, since() and 'text_warning' or nil)
+end
+
+-- The friends who wait to come in (the safe way to join, letin.py: state.room, on the host's PC only). info.let_in(): the game
+-- is saved and reloaded now; info.let_in(slot): this friend of a public game may come in, at the next reload.
+UI.ROOM_TIP = 'The game is saved now and loaded again for everybody, with the friends who are ready'
+UI.ROOM_ASK_TIP = 'Let this player in: the game is then saved and loaded again for everybody'
+function UI.room_rows(ftable, cols, room, let_in)
+  UI.section(ftable, cols, 'Waiting to join', nil, 2)
+  local may = 0
+  for index, one in ipairs(room.friends) do
+    if type(one) == 'table' then
+      local row = ftable:addRow({id = 'x4lan_mp_friend' .. index}, {interactive = one.ask == true})
+      local name = type(one.name) == 'string' and one.name:gsub('[%c|]', ' '):gsub('^%s+', ''):gsub('%s+$', '') or ''
+      UI.text(row, 2, 2, name ~= '' and name or 'A friend', 'label')
+      if one.ask and type(let_in) == 'function' then
+        UI.text(row, 4, 1, one.ready and 'Ready' or 'Getting ready', 'label', {color = 'text_lowlight'})
+        UI.button(row, 5, 1, 'Let in', function() let_in(tonumber(one.slot)) end, true, UI.ROOM_ASK_TIP)
+      else
+        may = may + (one.ready and 1 or 0)
+        UI.text(row, 4, 2, one.ready and 'Ready' or 'Getting ready', 'label', {color = one.ready and 'text_positive' or 'text_lowlight'})
+      end
+    end
+  end
+  local left = tonumber(room.left)
+  if room.no == true and not room.under_way then   -- (letin.Door.refused)
+    UI.text(ftable:addRow(false, {}), 2, cols - 1, 'This game makes no saves while it runs, so nobody can be let in. They come in when you '
+      .. 'restart it from its last save.', 'info')
+  elseif room.under_way or left then
+    local row = ftable:addRow({id = 'x4lan_mp_letin'}, {interactive = not room.under_way})
+    UI.text(row, 2, 2, room.under_way and 'The game is being saved and loaded again.'
+      or 'The game is saved and loaded again in ' .. (left > 90 and math.ceil(left / 60) .. ' minutes.' or math.floor(left) .. ' s.'), 'info')
+    if not room.under_way and may > 0 and type(let_in) == 'function' then
+      UI.button(row, 4, 2, 'Let them in now', function() let_in() end, true, UI.ROOM_TIP)
+    end
+  end
 end
 
 function UI.session_page(ftable, info)
@@ -1187,6 +1285,10 @@ function UI.session_page(ftable, info)
         end
       end
     end
+  end
+  if type(state.room) == 'table' and type(state.room.friends) == 'table' and #state.room.friends > 0 then
+    UI.spacer(ftable, 8)
+    UI.room_rows(ftable, cols, state.room, info.let_in)
   end
   if type(info.chat) == 'table' and type(info.chat.open) == 'function' then
     UI.spacer(ftable, 8)
@@ -1349,7 +1451,7 @@ lobby.CARD_RULE_TIP = 'Players may bring their own start from X4\'s Custom Game 
   .. 'space, stories, stations) stays the host\'s'
 lobby.MY_CARD_TIP = 'A start you saved with Save (Export) inside X4\'s Custom Game Editor: pick that saved name to '
   .. 'bring its ship, money and place when the host allows own starts'
-lobby.NO_CARDS_HINT = 'No custom starts found — open New Game -> Custom Game Editor, click Save (Export) inside the editor (not an in-game save), then pick that saved name here.'
+lobby.NO_CARDS_HINT = 'No custom starts found: open New Game -> Custom Game Editor, click Save (Export) inside the editor (not an in-game save), then pick that saved name here.'
 lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, click Save (Export) inside the editor, enable Own starts below, and pick that saved name.'
 function lobby.my_cards()
   local view = lobby.state and lobby.state.my_cards
@@ -1438,6 +1540,7 @@ function lobby.my_card_choices(cards_only)
       end
     end
   end
+  local greyed = {}   -- behind them the starts this player cannot have here, each with its reason
   for i = 1, math.min(#starts, 64) do
     local entry = starts[i]
     local id = type(entry) == 'table' and type(entry.id) == 'string' and entry.id or ''
@@ -1447,14 +1550,24 @@ function lobby.my_card_choices(cards_only)
     else
       fits = (entry.galaxy ~= true or entry.players == true) and entry.universe == nil
     end
-    if #id <= 64 and id:match('^[a-z0-9_]+$') and fits and not lobby.is_custom_editor_start(id) then
+    if #id <= 64 and id:match('^[a-z0-9_]+$') and not lobby.is_custom_editor_start(id) then
       local label = (type(entry.label) == 'string' and entry.label ~= '' and entry.label or id):gsub('[%c|]', '')
-      choices[#choices + 1] = {id = 'start' .. i, text = label .. (entry.galaxy == true and ' (a copy for you)' or ' (game start)'),
-        icon = '', displayremoveoption = false, card = 'start:' .. id}
-      if view.start == id then
-        current = 'start' .. i
+      if fits then
+        choices[#choices + 1] = {id = 'start' .. i, text = label .. (entry.galaxy == true and ' (a copy for you)' or ' (game start)'),
+          icon = '', displayremoveoption = false, card = 'start:' .. id}
+        if view.start == id then
+          current = 'start' .. i
+        end
+      else
+        local why = type(entry.players_why) == 'string' and entry.players_why ~= '' and entry.players_why
+          or entry.universe ~= host_universe and 'Another galaxy than the host\'s' or 'Only the host of a new game can have this start'
+        greyed[#greyed + 1] = {id = 'start' .. i, text = label, icon = '', displayremoveoption = false, active = false,
+          mouseovertext = why:gsub('[%c|]', ' '):sub(1, 200)}
       end
     end
+  end
+  for _, choice in ipairs(greyed) do
+    choices[#choices + 1] = choice
   end
   return choices, current
 end
@@ -1510,10 +1623,10 @@ function lobby.card_mismatch_warning(start_override)
   end
   if chosen_item then
     if chosen_item.base == 'creative' and (rule == 'off' or rule == 'budget') then
-      return "Your selected custom start is Creative — set Own starts to 'budgeted and creative' to use it."
+      return "Your selected custom start is Creative: set Own starts to 'budgeted and creative' to use it."
     end
     if rule == 'off' then
-      return 'Own starts is Off — enable Own starts below to use your selected custom start.'
+      return 'Own starts is Off: enable Own starts below to use your selected custom start.'
     end
     local cost = tonumber(chosen_item.value) or tonumber(chosen_item.money) or 0
     if budget > 0 and cost > budget then
@@ -1569,6 +1682,46 @@ function lobby.loading_request(choice)   -- the request of a choice, nil for non
   if open and (choice == 'on' or choice == 'off') and (choice ~= on or lobby.loading_sent) then
     lobby.loading_sent = true   -- the state read last may be older than the last click: from the first on, every choice is sent
     return 'LOADING|' .. (choice == 'on' and '1' or '0')
+  end
+  return nil
+end
+-- The form's Joining: how a friend comes into the game while it runs. The launcher keeps the choice (JOINWAY|safe or fast,
+-- joinchoice.py) and says it in the state (join_way = {way, fixed}). No state: nothing to choose, no row; everybody reloads
+-- (joinchoice.FAST_OFFERED is off). The host's alone.
+lobby.JOINING_CHOICES = {
+  {id = 'safe', text = 'Everybody reloads (safe)', icon = '', displayremoveoption = false},
+  {id = 'fast', text = 'Only the friend loads (fast, experimental)', icon = '', displayremoveoption = false},
+}
+lobby.JOINING_LINES = {
+  safe = 'A friend who joins the running game waits until it is saved and loaded again for everybody, at most every five '
+    .. 'minutes. Everybody stands for a few minutes and keeps everything.',
+  fast = 'Experimental. You play on while a second player loads; their game can differ from yours, until a Resync. From the '
+    .. 'third player on everybody reloads, as with the safe way.',
+}
+lobby.JOINING_EVERY = 'Experimental. You play on while a friend loads; their game can differ from yours, until a Resync.'
+lobby.JOINING_TIP = 'For friends who come while the game runs. Safe: the game is saved and everybody loads it, with the friend '
+  .. 'in it, as at a Resync. Fast: only the friend loads. For the games you host or continue; it is remembered.'
+function lobby.joining_view()   -- nil, or the way ('safe' / 'fast'), its line, whether the page may change it
+  local view = type(lobby.state) == 'table' and type(lobby.state.join_way) == 'table' and lobby.state.join_way or nil
+  if not view or not lobby.JOINING_LINES[view.way] then
+    return nil
+  end
+  local fixed = type(view.fixed) == 'string' and view.fixed or ''
+  local line = view.way == 'fast' and view.every == true and lobby.JOINING_EVERY or lobby.JOINING_LINES[view.way]
+  return view.way, line .. (fixed ~= '' and (' Set on this PC by ' .. fixed .. '.') or ''), fixed == ''
+end
+function lobby.friend_alone()   -- whether a friend can come into the running game alone while the others play on
+  return (lobby.joining_view()) == 'fast'
+end
+function lobby.later_tip()   -- the drop-in slots' tip, while there are such
+  return lobby.friend_alone() and 'More players who join while the game runs (it plays on the X4 Online server)'
+    or 'Places for players who come while the game runs: it is then saved and loaded again for everybody, with them in it'
+end
+function lobby.joining_request(choice)   -- the request of a choice, nil for none (sent as loading_request's)
+  local way, _, open = lobby.joining_view()
+  if open and lobby.JOINING_LINES[choice] and (choice ~= way or lobby.joining_sent) then
+    lobby.joining_sent = true
+    return 'JOINWAY|' .. choice
   end
   return nil
 end
@@ -1760,6 +1913,10 @@ function request(text)
       lobby.redraw_next = true   -- greyed out and 'Preparing...' at once, before the launcher's state
     end
   end
+  if kind == 'REPORT' then
+    UI.report_press(lobby.state)
+    lobby.redraw_next = true   -- 'Sending...' at once, before the launcher's state
+  end
   if RETRIED[kind] then
     lobby.last_request = text
   elseif kind == 'COPY' then
@@ -1947,6 +2104,7 @@ local function now()
   return frames_run / 60
 end
 lobby.now = now
+UI.now = now
 
 -- The host's Start (startbtn-1, 11 Dec: the owner pressed it twice, 0.8 s apart; the first press had taken but the page
 -- showed nothing until the launcher's next state). A press shows at once that it took: "Starting..." on the button and a
@@ -1959,6 +2117,26 @@ function lobby.start_pending()
   return lobby.start_asked_at ~= nil and now() - lobby.start_asked_at < lobby.START_HOLD_S
     and lobby.state.phase == 'hosting'
 end
+-- The host is alone in the lobby of a game nobody can join once it runs (state.late_joins false: the launcher knows it; one
+-- that does not say it is not asked about): Start asks once, with the choice to wait (26 Dec: a host started alone, their
+-- friend typed the code while the game ran and was refused). A friend who comes answers the question by coming.
+lobby.START_QUESTION = 'Your friends cannot join once the game runs. Start anyway, or wait for them?'
+function lobby.alone_for_good()
+  local state = lobby.state
+  return state.phase == 'hosting' and state.can_start == true and state.late_joins == false
+    and not (type(state.players) == 'table' and #state.players > 1)
+end
+function lobby.start_question()   -- when it was asked, nil while it is not up
+  if lobby.start_question_at and not (lobby.alone_for_good() and lobby.start_question_code == lobby.state.code) then
+    lobby.start_question_at = nil
+  end
+  return lobby.start_question_at
+end
+function lobby.start_wait()
+  lobby.start_question_at = nil
+  note('START_WAITS the host waits for the others')
+  redraw()
+end
 function lobby.start_press()
   if lobby.state.can_start ~= true then
     lobby.start_refused_at = now()
@@ -1969,6 +2147,18 @@ function lobby.start_press()
   if lobby.start_pending() then
     note('START_AGAIN ignored: the first press is under way')
     return true
+  end
+  if lobby.alone_for_good() then
+    local asked = lobby.start_question()
+    if not asked then
+      lobby.start_question_at, lobby.start_question_code = now(), lobby.state.code
+      note('START_ASKS the host is alone and nobody can join once the game runs')
+      redraw()
+      return false
+    elseif now() - asked < UI.SURE_PAUSE_S then
+      return false   -- the same press clicked twice
+    end
+    lobby.start_question_at = nil
   end
   lobby.start_asked_at = now()
   request('START')
@@ -1999,6 +2189,8 @@ function network_line(network)
     how = mapping and ('direct (' .. mapping .. ')') or 'direct'
   elseif network.mode == 'relay' then
     how = "through the server's relay"
+  elseif network.alone then
+    return network.room and 'You play alone until a friend joins' or 'You play alone: nobody can join this round'
   elseif network.mode == 'lan' then
     how = 'local network'
   end
@@ -2038,8 +2230,8 @@ end
 
 -- The starts a game hosted here may have (state.host_starts, every phase: {id, page, line, label, story, default}).
 -- A row without a gamestart id is left out.
-local function host_starts()
-  local list = lobby.state.host_starts
+local function host_starts(list)   -- list: another one of that form (a saved game's: ADD.table)
+  list = list or lobby.state.host_starts
   local out = {}
   if type(list) ~= 'table' then
     return out
@@ -2119,6 +2311,9 @@ end
 local function game_start_name(id)
   if type(id) ~= 'string' or not id:match('^[a-z0-9_]+$') or #id > MAX_START_BYTES then
     return nil
+  end
+  if id == 'x4mp_waiting_room' then   -- waitroom.MARK: a running public game's room in the list
+    return 'Waiting room'
   end
   for _, entry in ipairs(host_starts()) do
     if entry.id == id then
@@ -2285,7 +2480,7 @@ local PLAYER_CHOICES_TOGETHER = {}   -- without drop-in joins (lobby.drop_in off
 for count = 1, MAX_PLAYERS do
   local text = tostring(count)
   if count == 1 then
-    text = '1 (you; the others drop in)'
+    text = '1 (you; the others come later)'
   end
   local choice = {id = tostring(count), text = text, icon = '', displayremoveoption = false}
   PLAYER_CHOICES[#PLAYER_CHOICES + 1] = choice
@@ -2357,12 +2552,12 @@ end
 -- The starts the other players of a galaxy start may begin in: for a start of the default galaxy every listed start that
 -- is no galaxy start and of no other galaxy; for a start of another galaxy (start.universe) the listed starts of that same
 -- galaxy marked others. other_galaxy: the listed starts of the base game or of another galaxy than the host's start's.
--- host: the game's start when it is not the Host form's (a saved game's).
-function lobby.others_starts(other_galaxy, host)
+-- host, list: the game's start and the starts it can have when they are not the Host form's (a saved game's).
+function lobby.others_starts(other_galaxy, host, list)
   host = host or chosen_start()
   local where = type(host) == 'table' and type(host.universe) == 'string' and host.universe or nil
   local out = {}
-  for _, entry in ipairs(host_starts()) do
+  for _, entry in ipairs(list or host_starts()) do
     local fits
     if where then
       fits = entry.universe == where and entry.others == true
@@ -2510,8 +2705,8 @@ end
 -- hoststarts.Starts.greyed): listed greyed after the others with the reason, never chosen.
 lobby.GREYED_MAX = 60
 lobby.GREYED_WHY_BYTES = 200
-function lobby.greyed_starts()
-  local list = lobby.state and lobby.state.host_starts_greyed
+function lobby.greyed_starts(list)
+  list = list or lobby.state and lobby.state.host_starts_greyed
   local out = {}
   if type(list) ~= 'table' then
     return out
@@ -2606,7 +2801,8 @@ function lobby.mods_list()
         local age = t - (pending.at or 0)
         if age < 0 or age >= lobby.MOD_PENDING_S then
           lobby.mod_pending[entry.folder] = nil
-        elseif on == pending.on and (stamp == nil or stamp ~= pending.stamp) then
+        elseif (on == pending.on or #lobby.mods_note() > 0) and (stamp == nil or stamp ~= pending.stamp) then
+          -- the launcher has answered; with a note it may have left the mod as it was
           lobby.mod_pending[entry.folder] = nil
         else
           on = pending.on == true
@@ -2658,16 +2854,16 @@ function lobby.update_rows(rows)
   local latest = type(uc.latest) == 'string' and uc.latest:gsub('^[vV]', '') or ''
   local url = type(uc.url) == 'string' and uc.url or ''
   if status == 'update_available' then
-    local label = latest ~= '' and (title .. ' — New version available: v' .. latest) or (title .. ' — New version available')
+    local label = latest ~= '' and (title .. ' - New version available: v' .. latest) or (title .. ' - New version available')
     local btn = latest ~= '' and ('Download v' .. latest) or 'Download update'
     local tip = url ~= '' and ('Open the GitHub release page in your browser: ' .. url) or 'Open the X4 Online GitHub Releases page in your browser'
     rows[#rows + 1] = button('x4lan_lobby_update', label, btn, function()
       request('OPENUPDATE')
     end, true, tip)
   elseif status == 'up_to_date' then
-    rows[#rows + 1] = info('x4lan_lobby_version', title .. ' — Up to date')
+    rows[#rows + 1] = info('x4lan_lobby_version', title .. ' - Up to date')
   elseif status == 'checking' then
-    rows[#rows + 1] = info('x4lan_lobby_version', title .. ' — Checking for updates...')
+    rows[#rows + 1] = info('x4lan_lobby_version', title .. ' - Checking for updates...')
   else
     rows[#rows + 1] = button('x4lan_lobby_checkupdate', title, 'Check for updates', function()
       request('CHECKUPDATE')
@@ -2737,6 +2933,17 @@ end
 function lobby.mods_more_text(more)
   return more > 0 and (more .. ' more: type a part of a name in Find a mod, then Enter') or nil
 end
+-- What the launcher turned on or off with the last click besides the mod itself, or why it did not turn it on
+-- (state.host_mods_note: up to 4 lines).
+function lobby.mods_note()
+  local out = {}
+  for _, line in ipairs(type(lobby.state.host_mods_note) == 'table' and lobby.state.host_mods_note or {}) do
+    if #out < 4 and type(line) == 'string' then
+      out[#out + 1] = field(line, 160)
+    end
+  end
+  return out
+end
 function lobby.mod_rows(rows)
   local list = lobby.mods_list()
   if #list == 0 then
@@ -2760,6 +2967,9 @@ function lobby.mod_rows(rows)
           lobby.mods_send(entry.folder, not on)
         end
       end, free, lobby.MOD_TIP)
+  end
+  for i, line in ipairs(lobby.mods_note()) do
+    rows[#rows + 1] = info('x4lan_lobby_modnote' .. i, line)
   end
   if form.mods_open then
     if lobby.mods_more_text(more) then
@@ -2993,7 +3203,20 @@ function SAVES.when(save)
 end
 function SAVES.players(save)
   local names = field(save.names, 160)
-  return names ~= '' and names or (tostring(tonumber(save.players) or '?') .. ' players')
+  if names == '' then
+    return tostring(tonumber(save.players) or '?') .. ' players'
+  end
+  local out = {}
+  for part in (names .. ','):gmatch('%s*([^,]*),') do
+    out[#out + 1] = SAVES.readable(part) and part or (part .. ' (player ' .. (#out + 1) .. ')')
+  end
+  return table.concat(out, ', ')
+end
+-- Is there a letter in a name that X4 draws in an English game (U+0021 to U+0491: Latin, Greek, Cyrillic; '?' for the
+-- rest)? The names in a row stand in slot order, so one without gets its player's number (native_gate_chat_core.lua K.look).
+function SAVES.readable(name)
+  return name:find('[\33-\126]') ~= nil or name:find('\194[\161-\191]') ~= nil
+    or name:find('[\195-\209][\128-\191]') ~= nil or name:find('\210[\128-\145]') ~= nil
 end
 -- 9 Dec (slot select): the host's "Play as" of a save: {slot, text} for each of its players ("Player 2 (Ben)"), from the
 -- save's names in slot order ("Ana, Ben"; "Player K" for a slot without one); the save's own player (save.slot) first
@@ -3138,11 +3361,19 @@ SAVES.ADD = {OWN_START = 'own',
   -- runs (on the X4 Online server's relay; such a game is not restarted after a desync)
   JOIN_CHOICES = {{id = 'start', text = 'At the start, with everyone'}, {id = 'running', text = 'While the game runs'}},
   OPEN_DEFAULT = 'start',
+  RELOAD_TIP = 'At the start: the new players load the game with everyone. While the game runs: they come later with the '
+    .. 'code; the game is then saved and loaded again for everybody, with them in it',
   JOIN_TIP = 'At the start: the new players load the game with everyone. While the game runs: they join later with the '
     .. 'code; the game plays on the X4 Online server, the host must be player 1 of this save and every returning player '
     .. 'must be there at the start',
   SAME = 'same',
-  SLOT_TIP = "This new player's own start; 'Same as above' takes the start chosen for every new player"}
+  SLOT_TIP = "This new player's own start; 'Same as above' takes the start chosen for every new player",
+  -- a mod's start (entry.galaxy): what the capture alone makes, its stations and further ships, a later player has not
+  MOD_TIP = 'The ship of the mod\'s start with its crew, place, money and inventory. A player who joins a saved game '
+    .. 'does not get the start\'s stations and further ships',
+  READING = 'Reading the starts of this saved game\'s mods...',
+  HOST_ONLY = 'Only the host of a new game can have this start',
+  OTHER_GALAXY = 'Another galaxy than this game\'s'}
 lobby.add = SAVES.ADD
 do
 local ADD = SAVES.ADD
@@ -3174,16 +3405,43 @@ function ADD.choose_players(game, choice)
   return false
 end
 -- The starts offered to a saved game's new players, the first one the choice until the host makes another: those the
--- continue takes, never one it would refuse (entry.new_why: the launcher asked milestone.py's own check, hoststarts.table).
+-- continue takes, never one it would refuse (entry.new_why: the launcher asked milestone.py's own check, hoststarts.table);
+-- the lists show the others greyed behind them (ADD.greyed).
 -- The game's own start leads while it is one of them; else a start near it (a mod's galaxy), else the list's default. A save
 -- whose start is not in the list (no list yet; its mod or DLC is off) keeps the game's own start in front.
-function ADD.starts(game)
-  local base
-  for _, entry in ipairs(host_starts()) do
+-- The starts of the mods and DLC packs the chosen save was made with (state.save_starts, the launcher's answer to
+-- SAVESTARTS|<save id>: they are not always those ticked on the Host form, whose list host_starts is): (starts, greyed),
+-- the Host form's when the two are the same or nothing better is known. ADD.starts_note: what is still to be said of it.
+function ADD.given(game)
+  local id, given = SAVES.chosen(game).id, lobby.state.save_starts
+  given = type(given) == 'table' and given.save == id and given or nil
+  local now = lobby.now and lobby.now() or 0   -- asked again while no launcher has heard it: another round of a kept X4
+  if type(id) == 'string' and not given and (lobby.asked_starts ~= id or now - (lobby.asked_starts_at or 0) >= 5) then
+    lobby.asked_starts, lobby.asked_starts_at = id, now
+    request('SAVESTARTS|' .. id)
+  end
+  return given
+end
+function ADD.table(game)
+  local given = ADD.given(game)
+  if given and type(given.starts) == 'table' then
+    return host_starts(given.starts), lobby.greyed_starts(type(given.greyed) == 'table' and given.greyed or {})
+  end
+  return host_starts(), lobby.greyed_starts()
+end
+function ADD.starts_note(game)
+  local given = ADD.given(game)
+  return (not given or given.reading) and ADD.READING or type(given.why) == 'string' and field(given.why, lobby.GREYED_WHY_BYTES) or nil
+end
+function ADD.base(game)
+  for _, entry in ipairs((ADD.table(game))) do
     if entry.id == game.start then
-      base = entry
+      return entry
     end
   end
+end
+function ADD.starts(game)
+  local base = ADD.base(game)
   local out, first = {}, nil
   local near = type(base) == 'table' and type(base.near) == 'table' and base.near or {}
   local function rank(entry)   -- 1..#near: a near start, then the default, then the others
@@ -3194,9 +3452,10 @@ function ADD.starts(game)
     end
     return #near + (entry.default == true and 1 or 2)
   end
-  for _, entry in ipairs(lobby.others_starts(false, base or {})) do
+  for _, entry in ipairs(lobby.others_starts(false, base or {}, (ADD.table(game)))) do
     if entry.new_why == nil then
-      out[#out + 1] = {id = entry.id, text = start_name(entry), icon = '', displayremoveoption = false}
+      out[#out + 1] = {id = entry.id, text = start_name(entry), icon = '', displayremoveoption = false,
+        mouseovertext = entry.galaxy == true and ADD.MOD_TIP or nil}
       if first == nil or rank(entry) < first.rank then
         first = {rank = rank(entry), index = #out}
       end
@@ -3206,6 +3465,31 @@ function ADD.starts(game)
     table.insert(out, 1, {id = ADD.OWN_START, text = "The game's own start", icon = '', displayremoveoption = false})
   elseif first.index > 1 then
     table.insert(out, 1, table.remove(out, first.index))
+  end
+  return out
+end
+-- Every other start of this PC's game, greyed with the reason a new player of this saved game cannot have it: none is
+-- left out without a word (the owner, 28 Dec: 'players can't select modded starts when adding ppl to a modded save').
+function ADD.greyed(game)
+  local taken, out = {}, {}
+  for _, choice in ipairs(ADD.starts(game)) do
+    taken[choice.id] = true
+  end
+  local function add(entry, why)
+    out[#out + 1] = {id = 'x4lan_greyed_' .. entry.id, text = start_name(entry), icon = '', displayremoveoption = false,
+      active = false, mouseovertext = why}
+  end
+  local base, starts, refused = ADD.base(game) or {}, ADD.table(game)
+  for _, entry in ipairs(starts) do
+    if not taken[entry.id] then
+      local why = type(entry.new_why) == 'string' and entry.new_why
+        or type(entry.players_why) == 'string' and entry.players_why
+        or entry.universe ~= base.universe and ADD.OTHER_GALAXY or ADD.HOST_ONLY
+      add(entry, field(why, lobby.GREYED_WHY_BYTES))
+    end
+  end
+  for _, entry in ipairs(refused) do
+    add(entry, 'Not offered for multiplayer yet: ' .. entry.why)
   end
   return out
 end
@@ -3221,7 +3505,11 @@ function ADD.start(game, offered)
 end
 function ADD.start_choices(game)
   local out = ADD.starts(game)
-  return out, ADD.start(game, out)
+  local chosen = ADD.start(game, out)
+  for _, choice in ipairs(ADD.greyed(game)) do
+    out[#out + 1] = choice
+  end
+  return out, chosen
 end
 function ADD.choose_start(game, choice)
   if type(choice) ~= 'string' then
@@ -3241,7 +3529,7 @@ function ADD.join(game)
   return (id == 'start' or id == 'running') and id or ADD.OPEN_DEFAULT
 end
 function ADD.join_tip()
-  return drop_in_on() and ADD.JOIN_TIP or DROP_IN_OFF
+  return drop_in_on() and (lobby.friend_alone() and ADD.JOIN_TIP or ADD.RELOAD_TIP) or DROP_IN_OFF
 end
 function ADD.join_free()
   return drop_in_on() and free()
@@ -3450,6 +3738,7 @@ local function continue_rows(rows)
           end,
           selectable = ADD.join_free, mouseOverText = ADD.join_tip()}
         rows[#rows + 1] = info('x4lan_lobby_continue_new', ADD.NOTE)
+        rows[#rows + 1] = ADD.starts_note(sel_game) and info('x4lan_lobby_continue_starts', ADD.starts_note(sel_game)) or nil
       end
     end
     if ADD.saved(sel_game) > 0 then
@@ -3535,8 +3824,7 @@ local function host_rows(rows)
   end
   rows[#rows + 1] = {id = 'x4lan_lobby_dropin', name = 'Drop-in slots', valuetype = 'dropdown', value = drop_in_value,
     callback = choose_drop_in, selectable = function() return drop_in_on() and free() end,   -- greyed at 0 while off
-    mouseOverText = drop_in_on() and 'More players who join while the game runs (it plays on the master server\'s relay)'
-      or DROP_IN_OFF}
+    mouseOverText = drop_in_on() and lobby.later_tip() or DROP_IN_OFF}
   start_row(rows)
   lobby.mod_rows(rows)
   lobby.dlc_rows(rows)
@@ -3608,6 +3896,17 @@ local function host_rows(rows)
       selectable = function() return free() and select(3, lobby.loading_view()) == true end,
       mouseOverText = lobby.LOADING_TIP}
     rows[#rows + 1] = info('x4lan_lobby_loading_line', (select(2, lobby.loading_view())))
+  end
+  if lobby.joining_view() then
+    rows[#rows + 1] = {id = 'x4lan_lobby_joining', name = 'Joining', valuetype = 'dropdown',
+      value = function() return lobby.JOINING_CHOICES, (lobby.joining_view()) end,
+      callback = function(_, choice)
+        local text = lobby.joining_request(choice)
+        if text then request(text) end
+      end,
+      selectable = function() return free() and select(3, lobby.joining_view()) == true end,
+      mouseOverText = lobby.JOINING_TIP}
+    rows[#rows + 1] = info('x4lan_lobby_joining_line', (select(2, lobby.joining_view())))
   end
   rows[#rows + 1] = {
     id = 'x4lan_lobby_name',
@@ -3784,8 +4083,16 @@ local function game_rows(rows)
     local function start()
       lobby.start_press()
     end
-    rows[#rows + 1] = button('x4lan_lobby_startgame', 'Start the game', 'Start', start, can_start,
+    local asked = lobby.start_question()
+    if asked then
+      rows[#rows + 1] = info('x4lan_lobby_question', lobby.START_QUESTION)
+    end
+    rows[#rows + 1] = button('x4lan_lobby_startgame', 'Start the game', asked and 'Start anyway' or 'Start', start, can_start,
       'Load the game now with the players who are ready')
+    if asked then
+      rows[#rows + 1] = button('x4lan_lobby_wait', 'Wait for the other players', 'Wait', lobby.start_wait, nil,
+        'The game starts only when you press Start')
+    end
   end
 end
 
@@ -4030,7 +4337,7 @@ local function report_rows(rows, why)
   rows[#rows + 1] = header('Problem report')
   local auto = type(lobby.state.report_auto) == 'table' and lobby.state.report_auto or nil
   if auto and auto.notice then
-    rows[#rows + 1] = button('x4lan_report_notice', tostring(auto.text or 'X4 Online sends its game logs after each game.'),
+    rows[#rows + 1] = button('x4lan_report_notice', tostring(auto.text or 'X4 Online sends its game logs after each game and after autosaves.'),
       'OK', function()
         request('REPORTNOTICE')
       end, true, UI.AUTO_TIP)
@@ -4073,7 +4380,7 @@ local function report_rows(rows, why)
     max = UI.REPORT_NOTE_BYTES, get = function() return form.report_note end,
     set = function(text) form.report_note = tostring(text or '') end},
     fallback = info('x4lan_report_note', 'Send report without a note here (typing is not available)')}
-  local report = type(lobby.state.report) == 'table' and lobby.state.report or nil
+  local report = UI.report_now(lobby.state)
   local busy = report and report.state == 'sending'
   rows[#rows + 1] = button('x4lan_report_names', 'Chat names in the report', form.report_names and 'Included' or 'Left out',
     function()
@@ -4081,7 +4388,8 @@ local function report_rows(rows, why)
       lobby.redraw_next = true
     end, true, 'Whether the players\' chat (their names and lines) goes into the report')
   rows[#rows + 1] = button('x4lan_report_send', 'Send a problem report', busy and 'Sending...' or 'Send', function()
-    if not (type(lobby.state.report) == 'table' and lobby.state.report.state == 'sending') then
+    local now_shown = UI.report_now(lobby.state)
+    if not (now_shown and now_shown.state == 'sending') then
       request(UI.report_request(form.report_names, why, form.report_note))
     end
   end, not busy, UI.REPORT_TIP)
@@ -4383,6 +4691,38 @@ local function lines_tip()
   return table.concat(out, '\n')
 end
 
+-- The answer beside Allow, in the place of the line that offers it (a host's report, 28 Dec 2026: the button gave none; the
+-- launcher's lines are drawn by no page of today): asked at the press, then what the launcher's line says.
+lobby.FIREWALL_SAYS = {asked = 'Windows asks for your permission now.', done = 'Allowed, from the next game you host on.',
+  refused = 'Refused by Windows: nothing was changed.'}
+
+function lobby.firewall_ask()
+  lobby.firewall_said, lobby.firewall_stamp = 'asked', lobby.state.stamp
+  request('FIREWALL')
+end
+
+function lobby.firewall_text(offer)
+  return function()
+    return lobby.FIREWALL_SAYS[lobby.firewall_said] or offer
+  end
+end
+
+function lobby.firewall_hears(state)
+  if state.phase == 'idle' then
+    lobby.firewall_said = nil
+  end
+  if not lobby.firewall_said or state.stamp == lobby.firewall_stamp or type(state.lines) ~= 'table' then
+    return
+  end
+  for _, line in ipairs(state.lines) do
+    if tostring(line):find('^Windows Firewall was not changed') then
+      lobby.firewall_said = 'refused'
+    elseif tostring(line):find('^Windows Firewall: once allowed') then
+      lobby.firewall_said = 'done'
+    end
+  end
+end
+
 -- Text that ends in dots that move (something is under way).
 local function moving(text)
   return function()
@@ -4538,7 +4878,8 @@ local function game_facts(game, kind, index)
   elseif running and not drop_in_on() then   -- lobby joins only (0.27.0): the launcher's STARTED_LINE
     facts.why, facts.tip = 'Started', lobby.STARTED_LINE
   elseif running and free_slots ~= nil and free_slots < 1 then
-    facts.why, facts.tip = 'No free slot', 'The game runs and every drop-in slot is taken.'
+    facts.why, facts.tip = 'No free slot', 'This game runs. A friend who comes now waits in its waiting room, which has the game\'s code; '
+      .. 'a public game\'s room stands in this list, too.'
   elseif not running and players and max and players >= max then
     facts.why, facts.tip = 'Full', 'Every player of this game is here.'
   elseif not facts.request then
@@ -4636,10 +4977,8 @@ local function games_table(list_table)
   if state.firewall == 'blocked' then
     row = list_table:addRow({id = 'x4lan_lobby_lan_firewall'}, {})
     UI.icon(row, 1, 'workshop_error', 'icon_warning')
-    UI.text(row, 2, 4, 'Windows Firewall may hide games on your network.', 'warning')
-    UI.button(row, 6, 1, 'Allow', function()
-      request('FIREWALL')
-    end, free(), 'Ask Windows to let X4 Online hear games on your network and take direct connections (Windows asks first)',
+    UI.text(row, 2, 4, lobby.firewall_text('Windows Firewall may hide games on your network.'), 'warning')
+    UI.button(row, 6, 1, 'Allow', lobby.firewall_ask, free(), 'Ask Windows to let X4 Online hear games on your network and take direct connections (Windows asks first)',
       action_error('x4lan_lobby_lan_firewall'))
   end
 end
@@ -4663,11 +5002,14 @@ local function counts_text()
   if not drop_in_on() then
     return count(form.players, 'player', 'players') .. ' load the game together. ' .. DROP_IN_OFF .. '.'
   end
+  local alone = lobby.friend_alone()
   if open == 0 then
-    return 'Up to ' .. form.players .. ' players: start anytime — unfilled slots stay open for hot-joining.'
+    return 'Up to ' .. form.players .. ' players: start anytime' .. (alone and ', unfilled slots stay open for hot-joining.'
+      or '. For a friend who comes later the game is saved and loaded again for everybody.')
   end
   return 'Up to ' .. total .. ' players: ' .. (form.players == 1 and 'you start alone' or (form.players .. ' load together'))
-    .. ', ' .. count(open, 'more joins', 'more join') .. ' while the game runs.'
+    .. ', ' .. (alone and count(open, 'more joins', 'more join') .. ' while the game runs.'
+      or open .. ' more can come later. The game is then saved and loaded again for everybody.')
 end
 native.counts_text = counts_text
 
@@ -4719,6 +5061,10 @@ function lobby.native_mod_rows(form_table)
         lobby.mods_send(entry.folder, not on)
       end
     end, free(), lobby.MOD_TIP, action_error(id), on and 'text_positive' or nil)
+  end
+  for _, line in ipairs(lobby.mods_note()) do
+    row = form_table:addRow(false, {})
+    UI.text(row, 1, 4, line, 'info')
   end
   if form.mods_open and (lobby.mods_more_text(more) or #shown == 0) then
     row = form_table:addRow(false, {})
@@ -4838,7 +5184,7 @@ local function forms_table(form_table, width)
     UI.dropdown(row, 2, 3, jstarts, form.join_start or '', function(id)
       form.join_start = tostring(id or '')
       lobby.redraw_next = true
-    end, free(), "Optional gamestart when hot-joining or starting fresh (Default uses the host's start)", 'join_start')
+    end, free(), "Where you start as a new player of a running game, or when you start fresh (Default uses the host's start)", 'join_start')
   end
   row = form_table:addRow({id = 'x4lan_lobby_join_fresh'}, {})
   UI.text(row, 1, 1, 'Rejoin mode', free() and 'label' or 'inactive')
@@ -4992,13 +5338,25 @@ local function forms_table(form_table, width)
     row = form_table:addRow({id = 'x4lan_lobby_loading_line'}, {interactive = false})
     UI.text(row, 1, cols, loading_line, 'info')
   end
+  local joining, joining_line, joining_open = lobby.joining_view()
+  if joining then
+    row = form_table:addRow({id = 'x4lan_lobby_joining'}, {})
+    UI.text(row, 1, 1, 'Joining', (free() and joining_open) and 'label' or 'inactive', nil, lobby.JOINING_TIP)
+    UI.dropdown(row, 2, 3, lobby.JOINING_CHOICES, joining, function(id)
+      local text = lobby.joining_request(id)
+      if text then request(text) end
+    end, free() and joining_open, lobby.JOINING_TIP, 'joining')
+    row = form_table:addRow({id = 'x4lan_lobby_joining_line'}, {interactive = false})
+    UI.text(row, 1, cols, joining_line, 'info')
+  end
   row = form_table:addRow({id = 'x4lan_lobby_public'}, {})
   UI.text(row, 1, 1, 'Visibility', free() and 'label' or 'inactive', nil, VISIBILITY_TIP)
   UI.dropdown(row, 2, 3, VISIBILITY_CHOICES, form.public and 'public' or 'private', function(id)
     form.public = id == 'public'
   end, free(), VISIBILITY_TIP)
   row = form_table:addRow({id = 'x4lan_lobby_players'}, {})
-  local players_tip = drop_in_on() and 'Maximum players (up to 8). Start anytime — unfilled slots stay open for mid-game hot-joining.'
+  local players_tip = drop_in_on() and 'Maximum players (up to 8). Start anytime' .. (lobby.friend_alone()
+      and ', unfilled slots stay open for mid-game hot-joining.' or '; a friend can come later, too.')
     or 'How many players load the game together, you included'
   UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, players_tip)
   UI.dropdown(row, 2, 1, player_choices(), tostring(form.players), function(id)
@@ -5009,7 +5367,7 @@ local function forms_table(form_table, width)
       lobby.redraw_next = true   -- the drop-in slots may have changed with it
     end
   end, free())
-  local drop_in_tip = drop_in_on() and 'More players who join while the game runs (it plays on the X4 Online server)' or DROP_IN_OFF
+  local drop_in_tip = drop_in_on() and lobby.later_tip() or DROP_IN_OFF
   UI.text(row, 3, 1, 'Drop-in slots', (free() and drop_in_on()) and 'label' or 'inactive', nil, drop_in_tip)
   UI.dropdown(row, 4, 1, DROP_IN_CHOICES, tostring(drop_in_on() and form.open or 0), function(id)
     local value = tonumber(id)
@@ -5055,10 +5413,10 @@ local function forms_table(form_table, width)
       UI.line(form_table, cols, 1)
       row = form_table:addRow({id = 'x4lan_lobby_continue'}, {bgColor = UI.color('optionsmenu_cell_background')})
       UI.text(row, 1, 2, title ~= '' and title or DEFAULT_GAME_NAME, free() and 'strong' or 'inactive')
-      UI.button(row, 3, 2, lobby.taken_label('Continue', function(taken) return taken.game == sel_game end),
+      UI.press_pick(UI.button(row, 3, 2, lobby.taken_label('Continue', function(taken) return taken.game == sel_game end),
         function() lobby.continue_game(sel_game) end, free(),
         'Host the selected game from the chosen checkpoint (Visibility and Game name above): every player comes back to '
-          .. 'their own ship and company', action_error('x4lan_lobby_continue'))
+          .. 'their own ship and company', action_error('x4lan_lobby_continue')), 'continue', 'press')
       if #saves > 1 then
         row = form_table:addRow({id = 'x4lan_lobby_continue_save'}, {})
         UI.text(row, 1, 1, 'Checkpoint', free() and 'label' or 'inactive', nil, SAVES.TIP)
@@ -5077,19 +5435,23 @@ local function forms_table(form_table, width)
           if ADD.choose_players(sel_game, id) then
             lobby.redraw_next = true
           end
-        end, free(), ADD.TIP)
+        end, free(), ADD.TIP, 'addplayers')
         if ADD.players(sel_game) > ADD.saved(sel_game) then
           row = form_table:addRow({id = 'x4lan_lobby_continue_start'}, {})
           UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
           local starts, start = ADD.start_choices(sel_game)
-          UI.dropdown(row, 2, cols - 1, starts, start, function(id) ADD.choose_start(sel_game, id) end, free(), ADD.START_TIP)
+          UI.dropdown(row, 2, cols - 1, starts, start, function(id)
+            lobby.redraw_next = ADD.choose_start(sel_game, id)
+          end, free(), ADD.START_TIP, 'addstart')
           local slots = ADD.new_slots(sel_game)
           if #slots > 1 then
             for _, k in ipairs(slots) do
               row = form_table:addRow({id = 'x4lan_lobby_continue_start_' .. k}, {})
               UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
               local mine, chosen = ADD.slot_start_choices(sel_game, k)
-              UI.dropdown(row, 2, cols - 1, mine, chosen, function(id) ADD.choose_slot_start(sel_game, k, id) end, free(), ADD.SLOT_TIP)
+              UI.dropdown(row, 2, cols - 1, mine, chosen, function(id)
+                lobby.redraw_next = ADD.choose_slot_start(sel_game, k, id)
+              end, free(), ADD.SLOT_TIP, 'addstart' .. k)
             end
           end
           row = form_table:addRow({id = 'x4lan_lobby_continue_join'}, {})
@@ -5102,6 +5464,11 @@ local function forms_table(form_table, width)
           end, ADD.join_free(), ADD.join_tip())
           row = form_table:addRow(false, {})
           UI.text(row, 1, cols, ADD.NOTE, 'info')
+          local starts_note = ADD.starts_note(sel_game)
+          if starts_note then
+            row = form_table:addRow(false, {})
+            UI.text(row, 1, cols, starts_note, 'info')
+          end
         end
       end
       row = form_table:addRow(false, {})
@@ -5265,7 +5632,7 @@ local function auto_notice(head)
   end
   local row = head_row(head, {id = 'x4lan_report_notice'}, {})
   UI.text(row, 2, 2, tostring(auto.text or 'X4 Online sends its game logs to the '
-    .. 'developers after each game, to fix bugs.'), 'info', nil, UI.AUTO_TIP)
+    .. 'developers after each game and after autosaves, to fix bugs.'), 'info', nil, UI.AUTO_TIP)
   UI.button(row, 4, 1, 'OK', function()
     request('REPORTNOTICE')
   end, true, 'Keep it on (Send logs automatically, at the bottom right, turns it off)')
@@ -5912,10 +6279,8 @@ function native.game_view(options, frame, head)
     if type(state.network) == 'table' and state.network.firewall == 'blocked' then
       row = head_row(head, {id = 'x4lan_lobby_firewall'}, {})
       UI.icon(row, 1, 'workshop_error', 'icon_warning')
-      UI.text(row, 2, 2, 'Windows Firewall blocks direct connections.', 'warning')
-      UI.button(row, 4, 2, 'Allow', function()
-        request('FIREWALL')
-      end, true, 'Let other players connect to this PC directly instead of through the server (Windows asks first)',
+      UI.text(row, 2, 2, lobby.firewall_text('Windows Firewall blocks direct connections.'), 'warning')
+      UI.button(row, 4, 2, 'Allow', lobby.firewall_ask, true, 'Let other players connect to this PC directly instead of through the server (Windows asks first)',
         action_error('x4lan_lobby_firewall'))
     end
   end
@@ -6024,6 +6389,11 @@ function native.game_view(options, frame, head)
       action_error('x4lan_lobby_startgame'), not can and 'text_inactive' or nil)
     row = head:addRow(false, {interactive = false})
     UI.text(row, 2, 4, native.start_line, 'info')
+    if lobby.start_question() then
+      row = head_row(head, {id = 'x4lan_lobby_wait'}, {})
+      UI.button(row, 4, 2, 'Wait', lobby.start_wait, true, 'The game starts only when you press Start',
+        action_error('x4lan_lobby_wait'))
+    end
   end
 end
 
@@ -6031,6 +6401,9 @@ end
 function native.start_label()
   if lobby.start_pending() then
     return 'Starting...'
+  end
+  if lobby.start_question() then
+    return 'Start anyway'
   end
   local _, ready, _, _, wanted, _, partial = native.start_counts()
   if partial then
@@ -6041,6 +6414,9 @@ end
 function native.start_line()
   if lobby.start_pending() then
     return 'Starting the game: every player loads it in a few seconds.'
+  end
+  if lobby.start_question() then
+    return lobby.START_QUESTION
   end
   local joined, _, _, _, _, empty, partial = native.start_counts()
   if partial then
@@ -6598,6 +6974,7 @@ end
 local function apply_state(state)
   local changed = state.phase ~= lobby.state.phase
   lobby.state = state
+  lobby.firewall_hears(state)
   local load_in = tonumber(state.load_in)   -- the countdown's start (load_countdown); kept through 'session'
   if (state.phase == 'loading' or state.phase == 'session') and load_in then
     -- 'session' may be the first state with it (a start a few seconds ahead: the 'loading' ones fell between two reads)
@@ -6660,6 +7037,9 @@ local function update()
     lobby.stale = false
     lobby.editing = false
     redraw()
+  end
+  if UI.report_due() then   -- a Send report the launcher did not answer: the button is free again
+    lobby.redraw_next = true
   end
   if lobby.redraw_next then   -- the form changed what the page shows (the player counts), or a view failed: drawn again
     lobby.redraw_next = false

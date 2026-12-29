@@ -9,6 +9,36 @@ static void tr_arm(unsigned hz, unsigned lo, unsigned hi) {
     memset(&gate_pace, 0, sizeof(gate_pace));
     assert(trate_configure(lo, hi, 0) && trate_armed && trate_min == lo && trate_max == hi);
 }
+/* A friend joins at step T while a change of the rate is announced and its step lies ahead: the package names
+ * step T's rate, the permits behind T bring the change, and both switch in its step. */
+static void test_tick_rate_join(void) {
+    const int64_t f = 10000000;
+    uint64_t epoch = 0, start = 0;
+    unsigned hz = 0;
+    int armed = 0, pending = 0;
+    const trate_entry past = {1, 100, 25}, coming = {2, 144, 35}, next = {3, 200, 28};
+    const trate_entry unlike = {2, 144, 25};
+    tr_arm(30, 20, 35);
+    assert(!trate_note(&past, 60) && !trate_step(100, f) && !trate_note(&coming, 110) && trate_pending);
+    trate_join_snapshot(&epoch, &start, &hz, &armed, &pending); /* T = 142 */
+    assert(armed && pending && epoch == 2 && start == 144 && hz == 25);
+    tr_arm(25, 20, 35);
+    assert(trate_join_adopt(epoch, start, hz, pending) && !trate_pending);
+    assert(gate_tick_dt_at(143) == 1.0 / 25.0);
+    assert(!trate_note(&past, 142)); /* a permit from before the change was announced */
+    assert(!trate_note(&coming, 142) && trate_pending && gate_tick_dt_at(144) == 1.0 / 35.0);
+    assert(!trate_note(&coming, 143) && trate_copies == 1 && !trate_step(143, f) && gate_tick_hz == 25);
+    assert(trate_note(&unlike, 143) == TRATE_STOP_REASON && !strcmp(trate_why, "entry_copy"));
+    assert(!trate_step(144, f) && gate_tick_hz == 35 && !trate_note(&next, 150) && trate_epoch == 3);
+    /* No change ahead: the entry in force is held, and a permit that carries it is a copy. */
+    tr_arm(25, 20, 35);
+    assert(trate_join_adopt(1, 100, 25, 0) && !trate_pending);
+    assert(!trate_note(&past, 142) && trate_copies == 1);
+    /* The session's first change of all. */
+    tr_arm(30, 20, 35);
+    assert(trate_join_adopt(1, 100, 30, 1) && !trate_epoch && !trate_note(&past, 90) && trate_pending &&
+           !trate_step(100, f) && gate_tick_hz == 25);
+}
 static void test_tick_rate_core(void) {
     const unsigned saved_hz = gate_tick_hz, saved_base = gate_tick_base;
     const int saved_pace = gate_tick_pace;
@@ -107,6 +137,7 @@ static void test_tick_rate_core(void) {
     const trate_entry ahead = {9, 260, 25};
     assert(!trate_note(&ahead, 250) && trate_pending && trate_epoch == 9 && !trate_step(260, f) &&
            gate_tick_hz == 25);
+    test_tick_rate_join();
     /* The UI reloaded after a switch: gate.tick_rate and gate.tick_dynamic with the configured values still pass. */
     tr_arm(30, 20, 35);
     {

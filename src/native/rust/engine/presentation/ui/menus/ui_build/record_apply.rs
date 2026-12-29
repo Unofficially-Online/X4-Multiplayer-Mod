@@ -305,8 +305,13 @@ fn call_run(
     let task6_paint = own && claim.slots == SLOTS_TASK6_PAINT;
     let p1 = if task6_paint { c_api::player_object() } else { Address::NULL };
     let paint_theme = if task6_paint {
-        c_api::slot_paint_theme(slot)
-            .unwrap_or_else(|| if !p1.is_null() { p1.offset(PLAYER_PAINT).read::<Address>().unwrap_or(Address::NULL) } else { Address::NULL })
+        c_api::slot_paint_theme(slot).unwrap_or_else(|| {
+            if !p1.is_null() {
+                p1.offset(PLAYER_PAINT).read::<Address>().unwrap_or(Address::NULL)
+            } else {
+                Address::NULL
+            }
+        })
     } else {
         Address::NULL
     };

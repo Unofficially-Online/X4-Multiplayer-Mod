@@ -26,10 +26,44 @@ pub struct GoneRec {
 /// Unused element of the removal history.
 pub const EMPTY_GONE: GoneRec = GoneRec { tick: 0, id: 0, frame: [0; 48] };
 
+// ---- The hold behind a load ----
+
+/// The steps in which every cue waits (MPP_HOLD_FIRST).
+pub const HOLD_FIRST: u64 = 1;
+/// X4's own millisecond at a load, for the next step (MPP_HOLD_NEXT).
+pub const HOLD_NEXT: f64 = 0.001;
+/// The longest hold the probe may ask, in steps (MPP_HOLD_MAX).
+pub const HOLD_MAX: f64 = 600.0;
+
+// ---- A waiting step tied anew ----
+
+/// X4's sorted maps: a node's {above, before, behind}; the node before (MPP_MAP_BEFORE).
+pub const MAP_BEFORE: usize = 0x8;
+/// ...the node behind (MPP_MAP_BEHIND).
+pub const MAP_BEHIND: usize = 0x10;
+/// A map's head {last, top, -, -, first} (MPP_MAP_FIRST).
+pub const MAP_FIRST: usize = 0x20;
+/// What a node holds, behind its name (MPP_MAP_HOLDS).
+pub const MAP_HOLDS: usize = 0x40;
+/// A script's cues by name; the scripts by name hang on the MD scheduler itself (MPP_SCRIPT_CUES).
+pub const SCRIPT_CUES: usize = 0x60;
+/// Its last byte: the cue has an event of its own; X4's tie does nothing without (MPP_CUE_HEARS).
+pub const CUE_HEARS: usize = 0xfc;
+/// The state of a cue that waits (MPP_CUE_WAITS).
+pub const CUE_WAITS: u32 = 1;
+/// Levels of a map, and of instances under instances: a bound of ours (MPP_TIE_LEVELS).
+pub const TIE_LEVELS: usize = 64;
+/// Cues of one pass: a bound of ours against a ring, far above any game (a new one has 700,000, 27 Dec) (MPP_TIE_CUES).
+pub const TIE_CUES: u32 = 100_000_000;
+
 // ---- The ownership table ----
 
 /// Claims the table holds at most (MPP_OWNERS).
-pub const OWNERS: usize = 512;
+pub const OWNERS: usize = 2048;
+/// From this many claims on, those of gone cues leave at every 64th place (MPP_OWNERS_SWEEP).
+pub const OWNERS_SWEEP: usize = 512;
+/// The table's last places: for missions taken, never for a script's made parts (MPP_OWNERS_KEPT).
+pub const OWNERS_KEPT: usize = 64;
 /// Parents from a frame's cue up to its owner (MPP_DEPTH).
 pub const DEPTH: u32 = 24;
 /// A claim's slot is its low bits (MPP_SLOT_MASK).
@@ -59,7 +93,7 @@ impl OwnerRec {
 // ---- Scripts owned by name ----
 
 /// Named scripts at most (MPP_FIRST).
-pub const FIRST: usize = 64;
+pub const FIRST: usize = 128;
 /// The negative cache of scripts found not named (MPP_FIRST_SEEN).
 pub const FIRST_SEEN: usize = 1024;
 
@@ -118,6 +152,37 @@ pub const PLACE_DENIED_CUE: &[u8] = b"RemoveDueToDistance";
 /// The step our patches add to a stock story nobody owns (MPP_STORY_STEP): fired in a slot's approach tree, the
 /// whole story is that slot's.
 pub const STORY_STEP: &[u8] = b"X4LAN_StoryTake";
+/// ...and the step that also takes a story somebody holds: the whole script passes to that slot (MPP_STORY_PASS).
+pub const STORY_PASS: &[u8] = b"X4LAN_StoryPass";
+/// The scripts of the session's mods, gate.mpp_mod_script (MPP_MODS).
+pub const MODS: usize = 2048;
+/// ...and those asked for, by their address (MPP_MOD_SEEN).
+pub const MOD_SEEN: usize = 4096;
+/// The typed values an event's record holds behind its object: param, param2, param3 (MPP_EVENT_PARAMS).
+pub const EVENT_PARAMS: usize = 3;
+/// A typed value: its kind, then at +8 what it holds (MPP_VALUE_SIZE).
+pub const VALUE_SIZE: usize = 0x10;
+/// The kind of a list of typed values (MPP_VALUE_LIST).
+pub const VALUE_LIST: u32 = 0x56;
+/// ...of a group, bare pointers to objects (MPP_VALUE_GROUP).
+pub const VALUE_GROUP: u32 = 0x57;
+/// ...and of a table (MPP_VALUE_TABLE).
+pub const VALUE_TABLE: u32 = 0x58;
+/// A list's first value, then its end (MPP_LIST_VALUES).
+pub const LIST_VALUES: usize = 0x18;
+/// A table is a tree: its root (MPP_TABLE_ROOT).
+pub const TABLE_ROOT: usize = 0x28;
+/// In a node: the two below it (MPP_TABLE_BELOW).
+pub const TABLE_BELOW: usize = 0x8;
+/// ...and its value (MPP_TABLE_VALUE).
+pub const TABLE_VALUE: usize = 0x30;
+/// So many values of an event are looked at: a message names a few things, more is somebody's book (MPP_HELD_MAX).
+pub const HELD_MAX: usize = 32;
+/// The first so many frames of the mods' scripts have an MPP_NOTICE row (MPP_MOD_ROWS).
+pub const MOD_ROWS: u32 = 256;
+/// X4's one step that tells an offer that its leak was opened (MPP_LEAK_STEP): GenericMissions.Signal_Leak_Offer's,
+/// copied into every generic mission's script.
+pub const LEAK_STEP: &[u8] = b"Signal_Leak_Unlocked_Finished";
 /// The cache of scripts found allowed (mpp_place_scripts_allowed's 64).
 pub const PLACE_SEEN: usize = 64;
 /// Watched static cues of the open tree at most (MPP_TREE_WATCH).
@@ -178,7 +243,7 @@ pub const SCHED_BRANCH_STUB_ROOM: u32 = 64;
 /// Each call's stub (an absolute jump in 32 bytes).
 pub const SCHED_CALL_STUB_ROOM: u32 = 32;
 /// The bytes kind 2's stub writes (two absolute jumps and its own instructions).
-pub const SCHED_BRANCH_STUB_BYTES: usize = 48;
+pub const SCHED_BRANCH_STUB_BYTES: usize = 49;
 /// The constructor's stub at the page's start (an absolute jump in 64 bytes of int3).
 pub const CREATE_STUB_ROOM: u32 = 64;
 /// The page's size (pilot_stock_view's PVIEW_PAGE).
@@ -330,6 +395,8 @@ pub const AI_ABOARD_DEPTH: u32 = 4;
 
 /// A missions vector longer than this is read as empty (MPP_MISSIONS_MAX).
 pub const MISSIONS_MAX: usize = 4096;
+/// A list of offers longer than this is read as none (MPP_OFFERS_MAX).
+pub const OFFERS_MAX: usize = 4096;
 /// More missions than this: their numbers are left alone (MPP_ORDER_MAX).
 pub const ORDER_MAX: usize = 512;
 /// A vector's end pointer follows its begin.

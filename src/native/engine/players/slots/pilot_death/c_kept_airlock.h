@@ -99,6 +99,32 @@ static int pvehk_ask(unsigned k, uint64_t tick) {
     pdeath_event("out", k);
     return 1;
 }
+/* X4 kills `killed` (inside the step, on any thread X4 kills on). Is it the ship slot k stands or sits in,
+ * and not its own, the slot goes into a suit where that ship was, as X4 throws its own player out: noted here
+ * with the ship's ID, asked for by the next pass. Its own ship's end is the death pass's. The ship is asked
+ * for before its rooms, and a ship that was shot has no mark of its end yet at that time; one that lives on
+ * while X4 takes a room of it away is never asked for, and nobody is thrown out. */
+static void pvehk_thrown_out(unsigned k, unsigned char *killed) {
+    pdeath_slot *d = k >= 2 && k <= pilot_slot_count ? &pdeath_slots[k - 1] : NULL;
+    uint64_t id = 0;
+    if (!d || !pdeath_armed || !pdeath_suit || !pslots[k].seated || pilot_slots[k - 1].dead || d->lost ||
+        d->out || !pslots[k].ship) {
+        return;
+    }
+    unsigned char *const ship = pveh_ship_from(pslot_at(&pslots[k]));
+    if (!ship || ship != killed || ship == pslots[k].ship ||
+        !x4_component_read_runtime_id_at(ship, &id, 8) || !id) {
+        return;
+    }
+    d->out = d->ask = 1;
+    d->suit = 0;
+    d->suit_tick = UINT64_MAX; /* none due until the pass has asked */
+    d->home = id;
+}
+/* Slot k is on its way out of a ship that was shot down around it. */
+static int pvehk_thrown(unsigned k) {
+    return pdeath_slots[k - 1].out == 1 && pdeath_slots[k - 1].ask;
+}
 /* Slot k, alive and off any seat, into the ship `runtime` (its suit, its home), as the respawn's seat. */
 /* standing: the seat is the board's (players/slots/pilot_teleport.h), stood up at once: no flight control
  * edge. */
@@ -230,7 +256,7 @@ static int pvehk_pass(unsigned k, uint64_t tick) {
     pilot_slot *s = &pilot_slots[k - 1];
     pdeath_slot *d = &pdeath_slots[k - 1];
     if (s->dead || d->lost) { /* its ship went first: the loss's or the death's way, no suit of this kind */
-        if (d->lost && d->out == 1) {
+        if ((d->lost && d->out == 1) || (pvehk_thrown(k) && d->suit_tick == UINT64_MAX)) {
             d->suit_tick = 0;
             d->suit = 0;
         }
@@ -243,14 +269,25 @@ static int pvehk_pass(unsigned k, uint64_t tick) {
         return 1;
     }
     if (d->out == 1) {
+        if (d->ask == 1) { /* the ship around it was shot down in the step before: MD's suit where it was */
+            d->ask = 2;
+            d->suit_tick = tick + PDEATH_SUIT_LAG;
+            pdeath_event("thrown", k);
+            return 1;
+        }
         if (!d->suit_tick || tick < d->suit_tick) {
             return 1;
         }
+        const int thrown = pvehk_thrown(k);
         unsigned char *suit = d->suit ? pdeath_find(pdeath_map, d->suit, 4) : NULL;
         d->suit_tick = 0;
-        if (!suit || !x->seated || !x->walking) {
+        if (!suit || !x->seated || !(x->walking || thrown)) {
             d->out = 0;
             d->suit = 0;
+            if (thrown) {
+                d->home = 0;
+                d->ask = 0;
+            }
             pdeath_event("noout", k);
             return 1;
         }
@@ -268,11 +305,15 @@ static int pvehk_pass(unsigned k, uint64_t tick) {
             return 0;
         } /* the seat's pointers back */
         pvehk_equip(k, suit); /* its weapon groups, as X4's eject restores them */
-        (void)pvehk_launch(k, suit, left_ship); /* its start: X4's exit pose and push from the ship left */
+        if (!thrown) { /* thrown out: no ship to start from, it stays where MD put it */
+            (void)pvehk_launch(k, suit, left_ship); /* X4's exit pose and push from the ship left */
+        }
         if (!pvehk_seat(k, d->suit, "suited")) {
             return 0;
         }
-        hwp_player_left(left_ship); /* on a highway: its traffic's now, as X4 has it; the suit started where it was */
+        if (!thrown) {
+            hwp_player_left(left_ship); /* on a highway: its traffic's now; the suit started there */
+        }
         pvehk_watch_start(k, suit, tick);
         pvehk_changed(k, left_object, left_room); /* MD: its player changed object and room */
         pvehk_control(k, 1); /* ...and took the suit's controls */

@@ -11,6 +11,7 @@ static void mpp_status_armed(status_row *row) {
     status_i64(row, "claims", mpp_claims);
     status_i64(row, "gone", mpp_claim_gone);
     status_i64(row, "full", mpp_full);
+    status_i64(row, "most", mpp_most);
     status_i64(row, "frames", mpp_frames);
     status_i64(row, "entered", mpp_entered);
     status_i64(row, "inside", mpp_inside);
@@ -57,6 +58,8 @@ static void mpp_status_faction(status_row *row) {
     status_append_i64(row, mpp_story_asked);
     status_append_text(row, "/");
     status_append_i64(row, mpp_story_claimed);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_story_passed);
     status_key(row, "ai");
     status_append_int(row, mpp_ai_on);
     status_append_text(row, "/");
@@ -72,6 +75,12 @@ static void mpp_status_faction(status_row *row) {
     status_append_text(row, "/");
     status_append_i64(row, mpp_ai_aboard);
     status_i64(row, "ai_scrap", mpp_ai_scrapped);
+    status_key(row, "company");
+    status_append_int(row, mpp_ai_company_on);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_ai_company);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_ai_company_thread);
     status_key(row, "sched");
     status_append_int(row, mpp_sched_installed[0] + mpp_sched_installed[1] + mpp_sched_installed[2]);
     status_append_text(row, "/");
@@ -214,6 +223,21 @@ static void mpp_status_changes(status_row *row) {
         status_append_text(row, r->frame);
     }
 }
+/* What waits for its player behind a load, what was tied anew, the leaks' owners, the mods' scripts. */
+static void mpp_status_behind_load(status_row *row) {
+    if (status_fits(row)) {
+        mpp_status_hold(row);
+    }
+    if (status_fits(row)) {
+        mpp_status_ties(row);
+    }
+    if (status_fits(row)) {
+        mpp_status_leaks(row);
+    }
+    if (status_fits(row)) {
+        mpp_status_mods(row);
+    }
+}
 
 /* The MPP status row, then the parts of mission_waypoint, offer_discovery, pilot_death's chains and kinds,
  * the faction notices and the groups. Tools parse its keys. */
@@ -268,5 +292,6 @@ static int mpp_status(char *out, size_t cap) {
     if (status_fits(&row)) {
         mpp_status_pay(&row);
     }
+    mpp_status_behind_load(&row);
     return status_length(&row);
 }

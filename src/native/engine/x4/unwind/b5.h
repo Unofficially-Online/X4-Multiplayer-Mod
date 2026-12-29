@@ -39,7 +39,7 @@ _Static_assert(sizeof(unwind_b5_state) == 29 * sizeof(void *), "runtime ABI");
 _Static_assert(sizeof(unwind_entry_t) == 104 && offsetof(unwind_entry_t, crossed) == 80, "entry ABI");
 _Static_assert(sizeof(unwind_fast_t) == 112 && offsetof(unwind_fast_t, memo) == 72, "recipe ABI");
 _Static_assert(sizeof(unwind_arena_t) == 16 && sizeof(unwind_audit_region_t) == 24, "arena and audit ABI");
-_Static_assert(UNWIND_ARENAS == 32 && UNWIND_ARENA == 65536 && UNWIND_ENTRIES == 1024, "arena bounds");
+_Static_assert(UNWIND_ARENAS == 64 && UNWIND_ARENA == 65536 && UNWIND_ENTRIES == 1024, "arena bounds");
 _Static_assert(UNWIND_DEPTH == 128 && UNWIND_FAST_PROBES == 4 && UNWIND_FAST_CODE == 32, "walk bounds");
 _Static_assert(sizeof(IMAGE_DOS_HEADER) == 64 && sizeof(IMAGE_NT_HEADERS64) == 264, "image probes");
 _Static_assert(sizeof(KNONVOLATILE_CONTEXT_POINTERS) == 256 && sizeof(CONTEXT) == 1232, "walk ABI");

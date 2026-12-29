@@ -106,11 +106,16 @@ static int join_ldc_cmp(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 static void join_capture_ldc(join_tables *t) {
-    uint32_t cap = 0;
+    uint32_t cap = 0, pickups = 0, turns = 0, fuses = 0, clips = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
         join_ldc_rec r;
         memset(&r, 0, sizeof(r));
-        unsigned char *c = t->ids[i].portable ? join_ldc_controller(join_object(t->ids[i].runtime), &r.kind) : NULL;
+        unsigned char *const object = t->ids[i].portable ? join_object(t->ids[i].runtime) : NULL;
+        unsigned char *c = join_ldc_controller(object, &r.kind);
+        join_pickup_capture(t, &pickups, t->ids[i].portable, object);
+        join_turn_capture(t, &turns, t->ids[i].portable, object);
+        join_fuse_capture(t, &fuses, t->ids[i].portable, object);
+        join_clip_capture(t, &clips, t->ids[i].portable, object);
         if (!c || !join_ldc_read(c, r.kind, r.state)) {
             continue;
         }
@@ -127,6 +132,7 @@ static void join_capture_ldc(join_tables *t) {
     if (t->nldc > 1) {
         qsort(t->ldc, t->nldc, sizeof(*t->ldc), join_ldc_cmp);
     }
+    join_rows_capture(t);
 }
 
 /* ---- The admissions of PBNK, AGCB, ARES, AGTT and LDC ---- */

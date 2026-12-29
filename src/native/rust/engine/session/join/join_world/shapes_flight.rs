@@ -15,6 +15,20 @@ pub const PATH_LIST_MAX: u32 = 1_000_000;
 pub const FLIGHT_LINEAR: u32 = x4::data::linear_flight_control_model::global::VTABLE.rva;
 /// The steering flight model's vtable (C's JOIN_STEER_VTABLE).
 pub const STEER_VTABLE: u32 = x4::data::steering_flight_control_model::global::VTABLE.rva;
+/// The flight model of a ship in a highway's tube.
+pub const HIGHWAY_VTABLE: u32 = x4::data::highway_flight_control_model::global::VTABLE.rva;
+/// Its own words, the head of the record's state.
+pub const HIGHWAY_WORDS: usize = x4::data::highway_flight_control_model::proposed::WORDS as usize;
+/// The place of the ship it follows among them: a runtime ID in the model, a portable one in the record.
+pub const HIGHWAY_LEADER: usize = {
+    use x4::data::highway_flight_control_model::proposed::{LEADER, TARGET};
+    LEADER - TARGET
+};
+/// The byte among them X4 never writes.
+pub const HIGHWAY_UNWRITTEN: usize = {
+    use x4::data::highway_flight_control_model::proposed::{TARGET, UNWRITTEN};
+    UNWRITTEN - TARGET
+};
 /// The dock movement controller's vtable (C's DOCK_CONTROLLER_VTABLE).
 pub const DOCK_VTABLE: u32 = x4::data::dock_movement_controller::global::VTABLE.rva;
 /// The undock movement controller's vtable (C's UNDOCK_CONTROLLER_VTABLE).
@@ -120,6 +134,10 @@ pub fn flight(f: &[FlightRecord], sp: &[SplineRecord]) -> bool {
         }
         if (r.flags & FLIGHT_OTHER) != 0 {
             if r.flags != FLIGHT_OTHER || r.kind == FLIGHT_LINEAR || !zero(&r.state) {
+                return false;
+            }
+        } else if r.kind == HIGHWAY_VTABLE {
+            if r.flags != 0 || r.segments != 0 || r.pairs != 0 || !zero(&r.state[HIGHWAY_WORDS..]) {
                 return false;
             }
         } else if r.kind != FLIGHT_LINEAR {

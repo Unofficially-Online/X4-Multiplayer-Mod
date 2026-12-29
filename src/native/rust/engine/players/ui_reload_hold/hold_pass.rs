@@ -1,4 +1,5 @@
-//! Every live pass of the pilot window (C's uirh_pass): the hold in place and intact; a reload asked for counted.
+//! Every pass from step 1 to the stop (C's uirh_pass): the hold in place and intact; a reload asked for is
+//! counted.
 use x4::CText;
 
 use super::branch_swap::{original, patched, swap};

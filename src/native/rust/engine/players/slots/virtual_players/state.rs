@@ -3,8 +3,8 @@
 //! the kept C 'construct' part and the tests read and write the fields under their C names (c_api.rs).
 use core::ffi::{c_int, c_uint};
 
-use x4::c::Opaque;
 use crate::win_ffi::c_ulong;
+use x4::c::Opaque;
 use x4::{Address, CText, Cell};
 
 use super::c_api::{ThreadFn, thread_now};

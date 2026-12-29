@@ -2,6 +2,16 @@
 # Entered by the tail-join lane (RESHAPE\FACTS-SELF-SERVICE.md); proposed until a blind reading finds them right.
 # The tables were read from X4 9.00 by the join lanes that wrote session/join/join_world in C.
 
+class weapon
+field heat  0x300  type=address  status=proposed  -- the gun's heat (weapon_heat), NULL for a gun that knows none; a late join carries it
+field fires  0x30d  type=u8  status=proposed  -- the gun fires: set at the first shot of a burst, cleared at its end (0x8132d0, 0x815f50)
+field fires_mark  0x30e  type=u8  status=proposed  -- a second byte beside fires, cleared with it
+
+class weapon_heat
+field value  0x20  type=i32  status=proposed  -- how hot the gun is
+field since  0x28  type=f64  status=proposed  -- since when it is that hot (game time)
+field until  0x48  type=f64  status=proposed  -- the gun is too hot until then (game time); -1 when it is not
+
 class agent
 table flight_inputs  type=uint32_t  fields=offset:u32  status=proposed  -- the Agent's inputs to the linear step and its update (speeds, turn rates, clamps, throttle rates); the save writes none; the last (+0xf34) a factor the update hands its model once and then clears
     0x340
@@ -172,11 +182,12 @@ table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors
     0x88  0x8  0x0
 
 class crazy_ivan_behaviour
-table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
     0x10  0x2  0x0
     0x18  0x4  0x0
     0x20  0x18  0x0
     0x38  0x1  0x0
+    0x40  0x10  0x1
 
 class evasive_random_steering_behaviour
 table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)

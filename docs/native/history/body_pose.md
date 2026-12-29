@@ -107,3 +107,30 @@ over the lists in their order (equal sums with an unlike order: the same neighbo
 notes without room. BODY_POSE_ROW kind=left_out|kept names the ship (a) and the neighbour (b). 'left out' or 'kept' above 0
 is the fault. In a session whose sectors have owners each PC fills the lists of its own ships only, so the sums are each
 PC's own there.
+
+## A dead neighbour is in nobody's list (27 Dec)
+
+The counter found the other half of it in a game (0295z-2-01, busy save, two Windows PCs, five worlds): 'left out' 0 everywhere,
+but X4 takes 140 to 730 neighbours a world that are out of the world already, since the drawing copy still calls them
+connected. In three of the five worlds six such pairs were taken on the host alone: there something (picture, HUD, sound) still
+held the thing, on the other PC it was freed and X4 did not find it. 'gone' + 'kept' was one number on both PCs in every row, so
+the living byte is alike and only who still holds the thing differs. Behind the copy X4 asks size, class and the published
+parent, then the thing stands in the ship's list with its place: one PC's ship can give way to it. No world parted by it here.
+
+In 'sim' with native_gate_body_pose_refs both tests (`0x10aca66`, `0x10acc18`) jump to ours: X4's own test, then the live byte,
+and both must say yes (body_pose/dodge.rs, dead_set). It takes out and never adds: a thing not yet published has no published
+parent either, and X4's next test asks for that one. BODY_POSE says dodge_dead=1, and dodge_lists= has two more
+numbers: 'taken out' (dead, still held here, and X4's word would have taken it: the cure at work) and 'apart' (dead, still held
+here, left out by X4's word itself). Which of 'gone', 'taken out' and 'apart' a dead neighbour counts to is each PC's own, their
+sum is not; 'kept' must stay 0 and dodge_sums and dodge_order must be alike. A session refuses to arm when a test is not X4's
+(stage site or dodge_cas). `X4MP_DODGE_DEAD=0` leaves X4's two tests and counts all the same (the red half of a
+comparison); the host's value goes to every player.
+
+The forced pair: X4MP_DODGE_TEST_HOLD=1 on one PC (body_pose/dodge_hold.rs, off in every game) keeps a reference to everything
+that stood in a ship's list once, so there every dead neighbour is still found and on the other PC none is. With
+X4MP_DODGE_DEAD=0 the lists part by that, with our tests they must not. dodge_held= says how many things are held.
+
+Behind the copy X4 asks whether the neighbour is in the ship's cluster (class 0xf), and climbs the drawing copy's parents for it
+(`+0xe0` of the bank), not the live ones. dodge_drawn= counts the neighbours and ships whose two ways up end at unlike clusters,
+and sums the pairs (body_pose/dodge_drawn.rs, the refresh's call alone): unlike on two PCs, one of them has a neighbour that the
+other has not. It only reads; there is no cure for it, since no game has shown it.

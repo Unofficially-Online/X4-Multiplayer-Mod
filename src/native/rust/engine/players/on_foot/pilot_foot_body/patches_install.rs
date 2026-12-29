@@ -4,9 +4,9 @@ use x4::CText;
 use x4::data::{entity, first_person_controller, player};
 
 use super::bodies_apply::disconnect_slot;
-use super::{c_api, kill_restore, parent_guard};
 use super::state::STATE;
 use super::types::LAST_SLOT;
+use super::{c_api, kill_restore, parent_guard};
 
 /// The RVA of the Player vtable's word of transport_to_room_at_offset (its entity slot), the word the wrapper takes.
 fn room_entry_rva() -> u32 {

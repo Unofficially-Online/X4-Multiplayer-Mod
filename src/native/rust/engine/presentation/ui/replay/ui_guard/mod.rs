@@ -5,6 +5,7 @@
 //! History: docs/native/history/ui_guard.md
 mod args_read;
 mod c_api;
+mod caller_find;
 mod calls_resolve;
 mod claims_set;
 mod entries_filter;

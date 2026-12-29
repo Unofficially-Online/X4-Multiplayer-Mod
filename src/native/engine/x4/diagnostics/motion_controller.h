@@ -279,12 +279,12 @@ static uint64_t mdg_platform(const unsigned char *bay) {
 }
 static uint64_t mdg_row_hash(const mdg_row *r);
 /* A watch row's second line (MDG_FLAG_OTHER, see MDG_FLAG_WATCH): the other pathing bank and the Agent's words. */
-static void mdg_watch_other(unsigned char *ship, const mdg_row *r) {
-    if (mdg.nrows >= MDG_STEP_ROWS) {
-        ++mdg.watch_dropped;
+static void mdg_watch_other(mdg_walk *w, unsigned char *ship, const mdg_row *r) {
+    if (w->nrows >= MDG_STEP_ROWS) {
+        ++w->watch_dropped;
         return;
     }
-    mdg_row *o = &mdg.rows[mdg.nrows++];
+    mdg_row *o = &w->rows[w->nrows++];
     *o = *r;
     o->flags |= MDG_FLAG_OTHER;
     o->ctl = 0;

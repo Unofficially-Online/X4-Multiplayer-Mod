@@ -33,3 +33,15 @@ Only named fields are packed, never struct padding, as little-endian bytes in a 
 
 When one gate served both X4 builds, the Linux gate (`linux/gate_world.h`) kept its own reads but took the
 snapshot type, the reference resolution and the packing from here, so both gates hash the same bytes.
+
+## The stamp of a ship nobody has anything to tell (27 Dec 2026)
+
+A late guest was sent away at the join's first step for one ship of 730,000 (test game shield4-0296lj2-late2, step
+3,159). Every part of that ship was alike but its timing sum, and the sum could be calculated back: the host's controller
+was never asked (time -1, no bank), the guest's was asked in that very step. The question comes from a look at the ship
+from one PC's own view, and its only trace is the stamp: the refresh reads it to do its work once per time and bank.
+
+What that work is stands in `path_stamp.md`: a pending entry, a waypoint time over -0.9999, an arrival not yet told. The
+timing preimage leaves the stamp out (12 zero bytes) when neither bank has any of the three; whatever could still be told
+once or twice keeps it. The raw preimage keeps it always. A desync by a double or a lost event shows as before, in the
+pending entries, the waypoint times and the arrival bytes themselves.

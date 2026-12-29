@@ -27,6 +27,11 @@ Every report has machine.json (src/lockstep/launcher/machine.py: the PC, its OS,
 settings, the game's network and session). game (and machine, for fetched folders) prints every slot's side by side
 on one screen, '*' at what differs (CPU vendor, threads, X4's workers, effect distance, ...).
 
+A report at every autosave (0.29.6; src/lockstep/launcher/savereport.py) is one report of a game round on one PC, kind
+session, whose X4 log comes in pieces while the game runs; the game's end report and a desync's second part name its code
+and go on from its last piece. list counts its pieces; get, game and show lay them together by their bytes (ONE REPORT:
+from, to, and every hole): game with the end's and the desync's logs, in .local/reports/game-<id>/slot<k>/<run>/.
+
 Every report of 0.27.0 on has summary.json (src/lockstep/launcher/reportsummary.py): game prints the GAME SUMMARY
 first, one line per slot (release, X4 build and size and SHA-256, DLCs, language, first desync, base save) and what
 differs: BUILDS DIFFER, DLCS DIFFER, GAME EXTENSIONS DIFFER (what the game's X4 loaded), INSTALLED EXTENSIONS DIFFER
@@ -94,7 +99,7 @@ def matching(rows, date='', release='', desyncs=False, auto=None, game='', playe
             continue
         if release and row.get('release') != release:
             continue
-        if game and row.get('game') != game:
+        if game and row.get('game') != game and (pieces_of(row) or ('',))[0] != game:
             continue
         if needle and needle not in str(row.get('player') or '').casefold() and needle not in str(row.get('steam_user') or '').casefold():
             continue
@@ -119,7 +124,8 @@ def split_logs(rows):
 def row_line(row, logs=()):
     note = f'  "{row["note"][:50]}"' if row.get('note') else ''
     if logs:
-        note = f'  + whole log{"s" if len(logs) > 1 else ""} {sum(int(log.get("size") or 0) for log in logs) >> 20} MiB' + note
+        what = f'{len(logs)} piece{"s" if len(logs) > 1 else ""} of the log' if pieces_of(row) else f'whole log{"s" if len(logs) > 1 else ""}'
+        note = f'  + {what} {sum(int(log.get("size") or 0) for log in logs) >> 20} MiB' + note
     extra = ''
     if row.get('kind') == 'relay':
         extra = f'  step {row.get("step")}, desync {row.get("desync")}, first {row.get("first_mismatch")}'
@@ -155,6 +161,7 @@ def download(target, row, out_root, data=DATA, run=subprocess.run):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(tar.extractfile(member).read())
     folder = out / code
+    shutil.rmtree(folder / 'whole', ignore_errors=True)   # made from an earlier fetch's files
     unpack(folder)
     unpack_relay(folder)
     return folder
@@ -223,52 +230,154 @@ def log_client(name):
     return parts[-2] if len(parts) >= 2 else ''
 
 
-def join_logs(folder, fetch, out=print, depth=0):
-    """A whole log that goes on from an earlier report of the game (start > 0: a desync report's part 2 had the X4 log
-    up to there) is joined with that report's log, so whole/<name> holds the log from its first byte. fetch(code): the
-    folder of an earlier report (report.json's follows), fetched when needed, or None. Returns {name: info} as
-    unpack_logs, each joined one with 'joined' (the codes its earlier bytes came from)."""
+def log_ranges(folder, client):
+    """The stretches of one PC's X4 log in a fetched report: [(start, end, path, code)] by the log's own bytes."""
+    return [(int(info.get('start') or 0), int(info.get('end') or 0), info['path'], Path(folder).name)
+            for name, info in unpack_logs(folder).items() if log_client(name) == client]
+
+
+def follows(folder):
+    """The codes of the reports this one goes on from, the newest first."""
+    inside = read_json(Path(folder) / 'files' / 'report.json') or {}
+    return [str(code) for code in reversed(inside.get('follows') or ()) if CODE.fullmatch(str(code))]
+
+
+def copy_log(source, sink, beside=None):
+    """An X4 log's stretch into `sink`. An autosave's piece (src/lockstep/launcher/savereport.py) holds the new rows of small
+    files behind the log's, '[@launcher.log] ...': they go to beside(name), a binary sink, not into the log."""
+    with Path(source).open('rb') as handle:
+        for line in handle:
+            if line.startswith(PIECE_FILE_MARK):
+                continue
+            match = PIECE_FILE_ROW.match(line)
+            if match is None:
+                sink.write(line)
+            elif beside is not None:
+                beside(match.group(1).decode('ascii')).write(line[match.end():])
+
+
+def join_logs(folder, fetch, out=print):
+    """A whole log that goes on from earlier reports of the game (start > 0: the autosaves' pieces or a desync report's
+    part 2 had the X4 log up to there) is joined with their stretches, so whole/<name> holds the log from its first
+    byte. fetch(code): the folder of an earlier report (report.json's follows), fetched when needed, or None. Returns
+    {name: info} as unpack_logs, each joined one with 'joined' (the codes its earlier bytes came from)."""
     folder = Path(folder)
     logs = unpack_logs(folder)
-    inside = read_json(folder / 'files' / 'report.json') or {}
     for name, info in logs.items():
         start = int(info.get('start') or 0)
-        if not start or info.get('joined') or depth > 4:
+        if not start or info.get('joined') or PIECE_NAME.fullmatch(name):
             continue
-        before = None
-        for code in reversed([str(code) for code in inside.get('follows') or () if CODE.fullmatch(str(code))]):
-            other = fetch(code)
-            if other is None:
+        ranges, chain, at, base = [], [], start, 0
+        asked, wanted = {folder.name}, follows(folder)
+        while at:   # backwards: the longest stretch that ends where the next one starts (a double one falls out)
+            before = min((row for row in ranges if row[1] == at and row[0] < at), default=None, key=lambda row: row[0])
+            if before is not None:
+                chain.insert(0, before)
+                at = before[0]
                 continue
-            for other_name, other_info in join_logs(other, fetch, out, depth + 1).items():
-                if log_client(other_name) == log_client(name) and int(other_info.get('end') or -1) == start \
-                        and not int(other_info.get('start') or 0):
-                    before = (code, other_info)
-                    break
-            if before:
+            code = next((code for code in wanted if code not in asked), None)
+            if code is None or at == base:
                 break
-        if before is None:
-            out(f'whole log {name}: starts at byte {start}; the earlier part (a report it follows) is not here')
+            asked.add(code)
+            other = fetch(code)
+            if other is not None:
+                ranges += log_ranges(other, log_client(name))
+                wanted += follows(other)
+                first = (read_json(Path(other) / 'files' / 'report.json') or {}).get('from')
+                base = first if isinstance(first, int) else base
+        if at:
+            out(f'whole log {name}: starts at byte {at}' + (': this round\'s first (X4 was kept from the round before)' if at == base
+                                                           else '; the earlier part (a report it follows) is not here'))
+        if not chain:
             continue
-        code, other_info = before
         joined = info['path'].with_name(info['path'].name + '.joined')
         with joined.open('wb') as sink:
-            for path in (other_info['path'], info['path']):
-                with path.open('rb') as source:
-                    shutil.copyfileobj(source, sink, 1 << 20)
+            for _start, _end, path, _code in chain:
+                copy_log(path, sink)
+            with info['path'].open('rb') as source:
+                shutil.copyfileobj(source, sink, 1 << 20)
         os.replace(joined, info['path'])
-        info.update(joined=[code], start=0, raw=int(other_info.get('raw') or 0) + int(info.get('raw') or 0),
-                    lines=int(other_info.get('lines') or 0) + int(info.get('lines') or 0))
+        with info['path'].open('rb') as source:
+            lines = sum(block.count(b'\n') for block in iter(lambda: source.read(1 << 20), b''))
+        info.update(joined=list(dict.fromkeys(row[3] for row in chain)), start=at, raw=int(info.get('end') or 0) - at, lines=lines)
         meta = read_json(folder / 'meta.json') or {}
-        meta.setdefault('logs', {}).setdefault(name, {}).update(joined=[code], start=0, raw=info['raw'],
-                                                                 lines=info['lines'])
+        meta.setdefault('logs', {}).setdefault(name, {}).update({key: info[key] for key in ('joined', 'start', 'raw', 'lines')})
         (folder / 'meta.json').write_text(json.dumps(meta, indent=2) + '\n', encoding='utf-8')
     return logs
+
+
+# ---- the report at every autosave (src/lockstep/launcher/savereport.py): one report of a game round on one PC ----
+PIECES_NOTE = re.compile(r'pieces of game (\S+) run (\S+) slot (\d+)')
+PIECE_NAME = re.compile(r'runs/.+\.([0-9a-f]{6})\.(\d+)-(\d+)/client\d+/engine-output\.log\.xz')
+PIECE_FILE_MARK = b'[X4 Online report piece] '
+PIECE_FILE_ROW = re.compile(rb'\[@([A-Za-z0-9_.-]{1,40})\] ')
+
+
+def pieces_of(row):
+    """(game id, run, slot) of a report made of the autosaves' pieces, by its note (index row or meta.json), or None."""
+    match = PIECES_NOTE.fullmatch(str(row.get('note') or '')) if row.get('kind') == 'session' and row.get('auto') else None
+    return match.groups() if match else None
+
+
+def one_report(folder, others=(), out=print, target=None):
+    """The one report of a game round on one PC: the pieces of `folder` and the logs of the reports that name it (`others`
+    whose report.json follows its code: a desync's second part, the game's end) laid together by their bytes into
+    `target` (default <folder>/whole/one): engine-output.log and the small files. Doubles fall out; a hole is named.
+    Returns {client: {'from', 'to', 'holes', 'reports', 'path'}}."""
+    folder = Path(folder)
+    meta = read_json(folder / 'meta.json') or {}
+    game, run, slot = pieces_of(meta) or ('-', '-', '?')
+    family = [folder] + [Path(other) for other in others if folder.name in
+                         ((read_json(Path(other) / 'files' / 'report.json') or {}).get('follows') or ())]
+    rows = [(log_client(name), PIECE_NAME.fullmatch(name), int(info.get('start') or 0), int(info.get('end') or 0), info['path'],
+             member.name) for member in family for name, info in unpack_logs(member).items() if not info.get('joined')]
+    found = {}
+    for client in sorted({row[0] for row in rows}):
+        mine = [row for row in rows if row[0] == client]
+        logs = list(dict.fromkeys(row[1].group(1) for row in mine if row[1]))   # an X4 that started again wrote a new log
+        for number, log in enumerate(logs or ['']):
+            ranges = [row[2:] for row in mine if (row[1].group(1) == log if row[1] else log == (logs or [''])[-1])]
+            at = first = min(row[0] for row in ranges)
+            chain, holes = [], []
+            while True:
+                here = max((row for row in ranges if row[0] == at and row[1] > at), default=None, key=lambda row: row[1])
+                if here is None:
+                    later = min((row[0] for row in ranges if row[0] > at), default=None)
+                    if later is None:
+                        break
+                    holes.append((at, later))
+                    at = later
+                    continue
+                chain.append(here)
+                at = here[1]
+            place = Path(target or folder / 'whole' / 'one') / client / (f'log{number + 1}' if len(logs) > 1 else '')
+            place.mkdir(parents=True, exist_ok=True)
+            sinks = {}
+
+            def beside(name, sinks=sinks, place=place):
+                if name not in sinks:
+                    sinks[name] = (place / name).open('wb')
+                return sinks[name]
+            try:
+                for _start, _end, path, _code in chain:
+                    copy_log(path, beside('engine-output.log'), beside)
+            finally:
+                for sink in sinks.values():
+                    sink.close()
+            codes = list(dict.fromkeys(row[3] for row in chain))
+            found[client + (f' log {number + 1}' if len(logs) > 1 else '')] = {
+                'from': first, 'to': at, 'holes': holes, 'reports': codes, 'path': place / 'engine-output.log'}
+            out(f'ONE REPORT of game {game}, slot {slot}, run {run}, {client}: X4 log bytes {first} to {at} of '
+                f'{len(chain)} piece(s) in {", ".join(codes)}, ' + (', '.join(f'HOLE {a} to {b}' for a, b in holes) or 'no hole')
+                + f'  -> {place}')
+    return found
 
 
 def logs_summary(folder, out=print):
     """The report's whole X4 logs, one line each."""
     for name, info in unpack_logs(folder).items():
+        if PIECE_NAME.fullmatch(name):   # one_report tells of them
+            continue
         joined = f', joined with {", ".join(info["joined"])} (from byte 0)' if info.get('joined') else \
             f', from byte {info.get("start")}' if info.get('start') else ''
         mode = {'rows': ' -- too large: the gate\'s rows only', 'status': ' -- too large: the gate\'s status rows only',
@@ -699,6 +808,8 @@ def main(argv=None, run=subprocess.run, out=print):
     args = parser.parse_args(argv)
     if args.command == 'show':
         summary(args.folder, out)
+        if pieces_of(read_json(Path(args.folder) / 'meta.json') or {}):
+            one_report(args.folder, (), out)
         return 0
     if args.command == 'summary':
         game_summary([Path(folder) for folder in args.folders], out)
@@ -753,6 +864,10 @@ def main(argv=None, run=subprocess.run, out=print):
         folders.append(folder)
         out('')
         summary(folder, out)
+        if pieces_of(row):
+            one_report(folder, [fetched[other['code']] for other in found if other is not row], out,
+                       Path(args.out) / f'game-{args.game_id}' / f'slot{row.get("slot")}' / pieces_of(row)[1]
+                       if args.command == 'game' else None)
     if args.command == 'game' and folders:   # the players' PCs and both sides of the game's census, side by side
         out('')
         machine_table([f for f in folders if not f.name.startswith('G-')], out)

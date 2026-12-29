@@ -76,13 +76,17 @@ static int pnat_check(unsigned char *controller, const uint32_t *counter, const 
              * after docked NPC conversation close): TakeControl -> ResetBank zeroes *PNAT_U8(PNAT_FLIGHT)
              * on every client identically without firing a SPACE callback when SPACE is already registered.
              * Reconcile flight control to 0 identically across all peers (as pveh_adopt does across ships)
-             * and re-edge SPACE on Client 1 when local controls remain active. */
-            if (foot == 0 && controller && controller != prev_controller && pnat_controller == controller) {
+             * and re-edge SPACE on Client 1 when local controls remain active.
+             * The same in another ship's chair while the replayed flight control is still on: the map's Teleport
+             * takes slot 1 out of a chair without an edge, and X4 clears its own byte in the next chair only. */
+            if ((foot == 0 && controller && controller != prev_controller && pnat_controller == controller) ||
+                (foot == 2 && pstk_flight && !pnat_flight_seen)) {
                 *PNAT_U8(PNAT_FLIGHT) = 0;
                 pnat_flight_seen = 0;
                 pstk_flight = 0;
                 pstk_flight_known = 1;
-                if (pstk_capturing && pstk_capture_slot == 1 && pstk_local_active == 1) {
+                /* an off edge K1 left out (pfoot_k1_held) is not this slot's, nor is the on edge behind it */
+                if (pstk_capturing && pstk_capture_slot == 1 && (pstk_local_active == 1 || pfoot_k1_held > 0)) {
                     (void)pstk_record_event(PSTK_SPACE, 8, 1u);
                 }
             }
@@ -207,6 +211,11 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
     if (pnat_mode == PNAT_MODE_STOCK && pnat_failed && pnat_fail_stage) {
         return pnat_fail(pnat_fail_stage);
     }
+    /* UI reloads wait from the session's first step to the stop (players/ui_reload_hold.h): this pass comes
+     * before X4's test of the flag in the same frame. */
+    if (tick <= pilot_stop && !uirh_pass(tick)) {
+        return pnat_fail(uirh_why);
+    }
     /* A slot's ship died: before the pieces below rely on it. */
     if (pnat_mode == PNAT_MODE_STOCK && pdeath_armed && !pdeath_pass(tick, controller)) {
         return pnat_fail(pdeath_why);
@@ -289,9 +298,6 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
         if (pnat_mode == PNAT_MODE_STOCK && pfoot_armed && !pfoot_pass()) {
             return pnat_fail(pfoot_why); /* the FIRST_PERSON swap */
         }
-        if (!uirh_pass(tick)) {
-            return pnat_fail(uirh_why); /* live from here: UI reloads wait for the stop */
-        }
         /* Parked: flight control 0 on every client; records from this tick on. */
         if (pnat_mode == PNAT_MODE_STOCK) {
             pstk_flight = 0;
@@ -306,9 +312,6 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
     if (tick > take + 1 && tick <= pilot_stop) {
         if (pnat_mode == PNAT_MODE_STOCK && pfoot_armed && !pfoot_pass()) {
             return pnat_fail(pfoot_why);
-        }
-        if (!uirh_pass(tick)) {
-            return pnat_fail(uirh_why);
         }
         if (!pnat_check(controller, counter, contexts)) {
             return 0;

@@ -7,6 +7,7 @@ mod frame_sample;
 mod keys_resolve;
 mod lua_export;
 mod order_apply;
+mod order_leave;
 mod order_restore;
 mod schedule_arm;
 mod state;

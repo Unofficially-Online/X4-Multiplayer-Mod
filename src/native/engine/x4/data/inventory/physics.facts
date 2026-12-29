@@ -105,6 +105,9 @@ field right  0x10  status=proposed  -- tree child taken when the node's key is b
 field index  0x20  status=proposed  -- the key's 24-bit index (+0x24 the type byte)
 field file  0x28  status=proposed  -- the node's file object
 
+class collision_group_filter
+field may_meet  0x10  status=proposed  -- XPhys::XCollisionGroupFilter: a bit for each group its bodies may touch (0xb71d0 asks)
+
 class collision_shape
 slot test  1  status=proposed  -- shape vtable slot 1: its containment test (capsule 0x971440, sphere 0x970bd0, box 0x970170)
 field point_a  0x8  status=proposed  -- capsule/sphere: first point (3 floats)
@@ -153,6 +156,7 @@ field rotation  0x10  status=proposed  -- rotation quaternion
 field shape  0x40  status=proposed  -- Body::mShape
 field motion_properties  0x48  status=proposed  -- Body::mMotionProperties
 field user_data  0x50  status=proposed  -- Body::mUserData (X4's body record)
+field collision_group  0x58  status=proposed  -- Body::mCollisionGroup: its filter, at +8 the group, at +0xc the number of the object it goes by
 field meta  0x60  status=proposed  -- 32 bytes after the user data (BodyID at word 4)
 field id  0x70  status=proposed  -- Body::mID
 field object_layer  0x74  status=proposed  -- Body::mObjectLayer
@@ -563,6 +567,8 @@ global vtable  0x2b6e910  status=verified  -- U::Turret primary vtable
 site vtable_make_shot_slot  0x2b70840  status=proposed  -- U::Turret vtable slot 998 entry
 
 class turret_manager
+field ship  0x0  status=verified  -- the ship or station it belongs to (its +0x6b0 points here)
+field place  0xa8  status=verified  -- its place in the row of turrets, 25 of them a step (0x4f0bc0); no save has it, a load starts it at 0
 pin update_target_block  0x4ef3af  len=0xa2  status=proposed  -- 0xa2 bytes of the update from mov rdi, rdx (the turret) to after the call, pinned
 function update_weapon_mode  0x4ef380  pin=0  status=proposed  -- the weapon-mode update (manager, turret): returns while turret +0x360 lies ahead, else sets it to now + 1 + FloatState(0.5)
 site update_player_target_call  0x4ef43f  in=update_weapon_mode  kind=call  target=0x9fccd0  status=proposed  -- in the weapon-mode update 0x4ef380: the call of X4's player's soft target for mode 13 ("attack my current target")

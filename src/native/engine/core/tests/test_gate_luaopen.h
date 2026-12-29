@@ -191,6 +191,11 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PLACE_BOXES", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_PLACE_BOXES", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_SECTOR_SPEEDS", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_SECTOR_SPEEDS", NULL);
     }
@@ -213,6 +218,8 @@ static void test_gate_dll_main(void) {
         char value[8];
         assert(GetEnvironmentVariableA("X4MP_PLOT_TRAFFIC", value, sizeof(value)) && !strcmp(value, "3"));
         SetEnvironmentVariableA("X4MP_PLOT_TRAFFIC", NULL);
+        assert(GetEnvironmentVariableA("X4MP_DOCK_PAUSE", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_DOCK_PAUSE", NULL);
     }
     {
         char value[8];

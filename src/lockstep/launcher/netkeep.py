@@ -32,10 +32,12 @@ class Kept:
         self.release = release
         self.reach = dict(reach or {})
         self.echo = echo
+        self.line = None        # whether the line changes its address (Flow.line_changes)
         self.pings = pings
         self.firewall = firewall
         self.at = clock()
         self.probed = self.at   # when the server's probe answered: park() moves `at`, never this
+        self.forgotten = False  # the server has forgotten the game (it was started again), so its passed probe too
         self.clock = clock
         self.timer = None
         self.dropped = False
@@ -52,8 +54,9 @@ class Kept:
 
     def probe_old(self):
         """The server reached this PC, but so long ago that it would not believe it any more at the next start (it would
-        send a direct game over its own relay). A PC it did not reach stays as it is: nothing to lose."""
-        return bool(self.reach.get('tcp') and self.reach.get('udp')) and self.clock() - self.probed > PROBE_FRESH_S
+        send a direct game over its own relay), or it was started again since. A PC it did not reach stays as it is:
+        nothing to lose."""
+        return bool(self.reach.get('tcp') and self.reach.get('udp')) and (self.forgotten or self.clock() - self.probed > PROBE_FRESH_S)
 
     def drop(self):
         """The renewal stopped and the mapping released (as at a game's end before resync-net)."""

@@ -172,3 +172,20 @@ spoken. At ten minutes between two autosaves an abandoned talk holds them for te
 
 Rows: CONVERSATION_ENDED tick= slot= save= taken=. Tests: test_native_gate_ui_replay EndTalkTests,
 test_native_gate_milestones_probe, test_native_gate_join_lua. No game yet.
+
+## The talk of a player who left (27 Dec)
+
+Seen in a police test with two players: player 2 clicked the police's call and left the game with the choice open.
+On player 1's PC the conversation stayed player 2's, waiting for a choice, for the other 3,900 steps, to the end of
+the game. X4 has one conversation for the world, so nobody could have started another, and no caller reaches a player
+while one runs. `conversation_gone.h`: when the manager waits for its player (state 5, a choice; state 6, the menu the
+conversation opened) and that player's rows have ended (dropped or absent: the input stream says so at the same step on
+every PC), X4's own cancel ends it in that player's scope. Speech is left to end by itself. When X4 goes on to another
+choice it is cancelled again 30 steps later. A conversation without an owner is player 1's. Row `CONVERSATION_GONE`.
+
+Read in X4's code (`0x1179b10`, `0x1179610`), found by the second reader before it was played: many conversations of
+the stories forbid the Escape (`allow_conversation_escape`, the manager's byte `+0x1a7`). X4 then adds no cancel
+section, and a forced cancel sends the section chosen last once more: the story's step would run again, every 30 steps.
+So the byte is set first, as that script action does it, and X4 leaves by its own cancel section (`forbade=` counts
+them). The story waits for its player at that place.
+Off: `native_gate_conversation_gone=false`.

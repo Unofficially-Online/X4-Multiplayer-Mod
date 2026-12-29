@@ -41,6 +41,7 @@ static int hitn_status(char *out, size_t capacity) {
     status_i64(&row, "failures", hitn_failures);
     status_u64(&row, "apply_stock", hitn_apply_stock);
     status_uint(&row, "queued_max", hitn_queue_max);
+    status_u64(&row, "settled", hitn_settled.steps); /* resolve.h */
     if (hitn_kept_on) { /* kept.h: shots that touched a player's ship; their hits on something else, left out */
         status_u64(&row, "kept", hitn_kept);
         status_u64(&row, "kept_left_out", hitn_kept_left_out);

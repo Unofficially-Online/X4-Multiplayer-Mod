@@ -42,13 +42,14 @@ pub fn ui_guard_pins(lua: &mut Lua) -> i32 {
     2
 }
 
-/// gate.ui_guard(groups): a bit mask of the groups in ui_guard.h's order, all = 16383. 1 and the number of
+/// gate.ui_guard(groups): a bit mask of the groups in ui_guard.h's order, all = 65535. 1 and the number of
 /// entries, or 0 and the reason.
 pub fn ui_guard(lua: &mut Lua) -> i32 {
     let groups = lua.number(1);
     refuse(CText::of(c"arguments"));
     // the rows' arguments (types.rs ARGS_*)
     STATE.lua_string.set(c_api::lua_tolstring());
+    STATE.lua.set(Some(lua.state()));
     let ok = math::isfinite(groups)
         && math::floor(groups) == groups
         && groups >= 1.0

@@ -180,7 +180,7 @@ def unpack(game, cache, log=print):
     build = cache / f'{BUILD_PREFIX}{tree.name}-{os.getpid()}-{secrets.token_hex(4)}'
     try:
         count = write_tree(found, build, files)
-        (build / STAMP).write_text(json.dumps(stamp))
+        (build / STAMP).write_text(json.dumps(stamp), encoding='utf-8')
         placed = place(build, tree, stamp)
     finally:
         if build.exists():
@@ -198,7 +198,7 @@ def tree_key(stamp):
 def complete(tree, stamp):
     """Whether this tree is in place, whole, for these catalogs (its stamp is written last, before the rename)."""
     try:
-        return json.loads((Path(tree) / STAMP).read_text()) == stamp
+        return json.loads((Path(tree) / STAMP).read_text(encoding='utf-8')) == stamp
     except (OSError, ValueError):
         return False
 
@@ -295,7 +295,7 @@ def prune(cache, keep, now=None):
         if unused > UNUSED_S:
             set_aside(tree)
     try:
-        legacy = json.loads((cache / STAMP).read_text())
+        legacy = json.loads((cache / STAMP).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return
     for name in sorted({str(row[0]) for row in legacy if isinstance(row, list) and row}):
@@ -310,7 +310,7 @@ def prune(cache, keep, now=None):
 def _extensions(tree):
     """How many of the game's parts (base and each DLC) a tree's catalogs hold; 0 for an unreadable stamp."""
     try:
-        return len({row[0] for row in json.loads((Path(tree) / STAMP).read_text())})
+        return len({row[0] for row in json.loads((Path(tree) / STAMP).read_text(encoding='utf-8'))})
     except (OSError, ValueError, TypeError, IndexError, KeyError):
         return 0
 

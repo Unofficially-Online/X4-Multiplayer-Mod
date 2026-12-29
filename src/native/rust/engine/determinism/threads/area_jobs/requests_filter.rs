@@ -6,8 +6,9 @@ use x4::{Address, Ordering};
 
 use super::c_api::{self, QueueFn};
 use super::state::STATE;
-use super::types::{AREA_SITE, SITES};
+use super::types::{AREA_SITE, PROBE_SITE, SITES};
 use super::{defer_resolve, jobs_apply, keys_compute};
+use crate::perf::probe_helpers;
 
 /// The site whose job this is: its callback is the site's thunk and the payload {object, body, ...} carries an
 /// object and the site's body (C's areaj_site_of; the payload read guarded).
@@ -40,12 +41,24 @@ pub fn request_filter(
         STATE.forwarded.fetch_add(1, Ordering::SeqCst);
         return c_api::queue_call(queue, mgr, callback, payload, cat, prio);
     };
-    // The area job off the simulation thread (request_defer); else, or in a save's window, at once.
+    // The area job off the simulation thread, in a save's window on it (request_defer); else at once.
     let mut key = 0;
     if site == AREA_SITE {
-        let (deferred, request_key) = defer_resolve::request_defer(queue, mgr, callback, payload, cat, prio);
+        let (deferred, request_key) =
+            defer_resolve::request_defer(queue, tls, mgr, callback, payload, cat, prio);
         key = request_key;
         if deferred {
+            return 0;
+        }
+    }
+    // The probe's scan: its event now, its number from a job thread (not with a test's job in its place).
+    if site == PROBE_SITE && STATE.job_test.get().is_none() {
+        key = keys_compute::key_compute().0;
+        let to_x4 = |job, own| {
+            let _ = c_api::queue_call(queue, mgr, job, own, cat, prio);
+        };
+        if probe_helpers::ask(payload, tls, key, to_x4) {
+            c_api::site_inlined_count(site);
             return 0;
         }
     }

@@ -121,6 +121,10 @@ int x4pcol_lua_player_colours_status(lua_State *L);
 static int lua_player_colours_status(lua_State *L) {
     return x4pcol_lua_player_colours_status(L);
 }
+int x4pcol_lua_ui_function_env(lua_State *L);
+static int lua_ui_function_env(lua_State *L) {
+    return x4pcol_lua_ui_function_env(L);
+}
 
 /* ---- C headers the Rust module still needs, in this order ---- */
 

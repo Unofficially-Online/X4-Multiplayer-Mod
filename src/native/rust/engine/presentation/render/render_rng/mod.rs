@@ -13,6 +13,7 @@ mod pins_verify;
 mod renders_set;
 mod session_arm;
 mod state;
+pub(crate) use c_api::picture_is_ours;
 pub(crate) use picture_watch::{picture_watch, picture_watched};
 pub(crate) use state::on_slot_thread;
 mod status_write;

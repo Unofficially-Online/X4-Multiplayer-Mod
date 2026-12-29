@@ -129,11 +129,17 @@ impl Request<'_> {
         Ok(Selection::New(entry))
     }
 
-    /// Preserve an existing allocation when it is large enough and still reachable from the new start.
+    /// Preserve an existing allocation when it is large enough, still reachable, and at or above the new start (or the
+    /// same start's): from below, the record's range would cover every stub in between under Wine.
     fn metadata(&self, state: &Runtime, entry: *mut Entry) -> Option<*mut u8> {
         // SAFETY: only the locked writer replaces this permanent record's info fields.
-        let (at, size) = unsafe { ((*entry).info, (*entry).info_size) };
-        if !at.is_null() && size as usize >= self.info.len() && x4uw_unwind_reach(at, self.begin) != 0 {
+        let (at, size, begin) = unsafe { ((*entry).info, (*entry).info_size, (*entry).begin) };
+        let above = at.cast_const() >= self.begin || begin == self.begin;
+        if !at.is_null()
+            && size as usize >= self.info.len()
+            && above
+            && x4uw_unwind_reach(at, self.begin) != 0
+        {
             return Some(at);
         }
         arena::room(state, self.begin, self.info.len() as u32)

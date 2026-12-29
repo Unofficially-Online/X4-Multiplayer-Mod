@@ -134,6 +134,21 @@ static void fsc_full(fsc_ctx_t *c, volatile LONG64 *why) {
     InterlockedIncrement64(&fsc_no_full);
     InterlockedIncrement64(why);
 }
+/* A candidate's (x - a) . d as a sum over its u32 draws. */
+static void fsc_along(fsc_shape_t *h, const fsc_group_t *g) {
+    for (unsigned k = 0; k < 4; k++) {
+        h->along[k] = 0;
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        h->along[0] += (g->base[i] - h->a[i]) * h->d[i];
+        for (unsigned k = 0; k < 3; k++) {
+            h->along[k + 1u] += g->col[k][i] * h->d[i];
+        }
+    }
+    for (unsigned k = 0; k < 3; k++) {
+        h->along[k + 1u] *= 1.0 / 2147483648.0;
+    }
+}
 static void fsc_anchor(fsc_ctx_t *c, const float *point, uint64_t state) {
     const unsigned shift = 32u - FSC_GRID_BITS;
     uint64_t l = state;
@@ -187,6 +202,7 @@ static void fsc_anchor(fsc_ctx_t *c, const float *point, uint64_t state) {
         if (!grid) {
             c->lo0[s] = h->lo[0];
             c->hi0[s] = h->hi[0];
+            fsc_along(h, g);
             continue;
         }
         if (!numbers) {
@@ -245,6 +261,9 @@ static void fsc_anchor(fsc_ctx_t *c, const float *point, uint64_t state) {
         }
     }
     if (!grid) {
+        if (c->shapes == 1u && c->shape[0].dd > 0 && c->shape[0].ends[1] < 1e300) {
+            InterlockedIncrement64(&fsc_flats);
+        }
         return;
     }
     if (fine) {

@@ -117,6 +117,13 @@ WORLD = r'''
   end end
   export('AddPlayerMoney',function(cents) MONEY[WALLET]=MONEY[WALLET]+tonumber(cents)/100 end)
   export('LearnBlueprint',function(ware) learned[#learned+1]=ware end)
+  -- the company's headquarters {station={room,...}} in their order, and what it knows
+  HQS={500};ROOMS={['500']={500}};RESEARCHED={}
+  C.HasResearched=function(ware) return RESEARCHED[ware]==true end
+  C.GetNumHQs=function(faction) HQ_ASKED=faction;return #HQS end
+  C.GetHQs=function(buf,n) for i,id in ipairs(HQS) do buf[i-1]=id end return #HQS end
+  C.GetNumResearchModules=function(station) return #(ROOMS[dec(station)] or {}) end
+  C.GetResearchModules=function(buf,n,station) local r=ROOMS[dec(station)] or {};for i,id in ipairs(r) do buf[i-1]=id end return #r end
   export('StartResearch');export('ClearProductionItems');export('StartTerraformingProject');export('AbortActiveTerraformingProject')
   -- a station's ware reservations: {reserver, ware, amount, buy, deal, supply}; the deal IDs are this client's own (DEAL_BASE)
   pcall(ffi.cdef,[[typedef uint64_t UniverseID;typedef uint64_t TradeID;typedef uint64_t MissionID;
@@ -746,9 +753,50 @@ class JoinTests(unittest.TestCase):
         self.assertEqual(values(g.pushed), [])
         self.assertTrue(lua.eval('X4LAN_UI_REPLAY_CORE.CANONICAL.inv_join_give and X4LAN_UI_REPLAY_CORE.CANONICAL.inv_join_state'))
 
+    LIBRARY = """LIB={[2]={'module_b,module_a','research_x'},[3]={'',''}};given={};SCOPES=9
+      gate.research_list=function(slot,what)
+        local l=LIB[slot] or {'',''}
+        local _,n=l[1]:gsub('[^,]+','')
+        if what==1 then return l[1],n,'blueprints' end
+        return l[2],n end
+      function library_session(slot,extra)
+        extra=extra or {};extra.factions=extra.factions~=false;extra.research_own=true
+        inv_session(slot,extra)
+        S.slot_library=function(tick,k,why,kit)
+          if SCOPES<1 then SCOPES=SCOPES+1;return 'no_scope' end
+          given[#given+1]=tick..':'..k..':'..why..':'..table.concat(kit.blueprints,'+')..':'..table.concat(kit.research,'+');return GIVEN or 'given' end
+        S.slot_known=function(tick,k,why,research) given[#given+1]='known:'..k..':'..why..':'..table.concat(research,'+');return 'given' end
+      end;"""
+
+    def test_a_companys_library_rides_the_join_in_its_own_order(self):
+        lua, g = client()
+        lua.execute(self.LIBRARY + "library_session(1);T=I.library_state(3);LIB={};E=I.library_state(3);LIB={[2]={'','research_x'}};R=I.library_state(2)")
+        self.assertEqual((g.T, g.E, g.R), ('2:module_b,module_a|research_x', '', '2:|research_x'))
+        lua.execute("LIB={[2]={'module_a',''}};library_session(1,{factions=false});C1=I.library_state(3)")
+        self.assertEqual(g.C1, '')                                     # coop: the one library is in the save
+
+    def test_the_joiner_gives_the_library_once_to_who_was_there(self):
+        lua, g = client()
+        lua.execute(self.LIBRARY + "library_session(3);I.library_restore('2:module_b,module_a|research_x');S.frame(41);S.frame(42)")
+        self.assertEqual(values(g.given), ['0:2:join:module_b+module_a:research_x', 'known:2:join:research_x'])
+        lua.execute("given={};I.library_restore('');S.frame(43)")
+        self.assertEqual(values(g.given), [])
+
+    def test_a_library_waits_for_the_entity_and_for_the_scope(self):
+        lua, g = client()
+        lua.execute(self.LIBRARY + "library_session(3);NO_PLAYER=true;I.library_restore('2:module_a|')")
+        self.assertEqual(values(g.given), [])
+        lua.execute("NO_PLAYER=nil;SCOPES=0;S.frame(41)")               # the scope refuses this once
+        self.assertEqual(values(g.given), [])
+        lua.execute("S.frame(42);S.frame(43)")
+        self.assertEqual(values(g.given), ['42:2:join:module_a:', 'known:2:join:'])
+        lua.execute("given={};GIVEN='error:x';I.library_restore('2:module_a|');S.frame(44)")
+        self.assertEqual(values(g.given), ['43:2:join:module_a:'])      # an error is not tried again
+
     def test_the_probe_registers_the_join_state(self):
         probe = (DEV/'native_gate_probe.lua').read_text(encoding='utf-8')
         self.assertIn("X4LAN_JOIN_CORE.provide('inventory',function() return S.inventory.join_state(#cfg.native_gate_pilot_slots) end,", probe)
+        self.assertIn("X4LAN_JOIN_CORE.provide('library',function() return S.inventory.library_state(#cfg.native_gate_pilot_slots) end,", probe)
 
 
 class ExportTests(unittest.TestCase):
@@ -1016,6 +1064,27 @@ class ExportTests(unittest.TestCase):
         lua.execute(setup + "inv_session(1,{factions=true,trade=true,research_own=true});S.frame(41);LOCAL=1;env.Helper.ffiVLA({},'UniverseID',C.GetNumHQs,C.GetHQs,'player')")
         self.assertEqual(values(g.ASKED), ['player/0'])
 
+    def test_the_own_station_is_first_on_the_page_of_one_company(self):
+        """Three headquarters of one company: each client's menu gets the company's list with its own player's station first (the
+        menu starts a research in the first free room); one station, or none known as the player's: X4's order."""
+        setup = '''
+          C.GetNumHQs=function(f) return 3 end;C.GetHQs=function() return 3 end;C.GetNumOther=function() return 3 end
+          STATIONS={['1']=400ULL,['2']=500ULL,['3']=600ULL}
+          gate.ui_inventory_player=function(slot) return tostring(slot) end
+          env.ConvertStringToLuaID=function(text) return 'lua:'..text end
+          env.GetNPCBlackboard=function(player,name) return name=='$X4LAN_HQ' and STATIONS[player:sub(5)] or nil end
+          env.ConvertIDTo64Bit=function(id) return id end
+          env.Helper.ffiVLA=function(result,t,sizefn,listfn,...) for i,v in ipairs(LIST) do result[i]=v end return #LIST end
+          function page(sizefn) local r={};env.Helper.ffiVLA(r,'UniverseID',sizefn or C.GetNumHQs,C.GetHQs,'player')
+            local out={};for i,v in ipairs(r) do out[i]=(tostring(v):gsub('ULL$','')) end return table.concat(out,',') end
+        '''
+        for slot, order in ((1, '400,500,600'), (2, '500,400,600'), (3, '600,400,500'), (4, '400,500,600')):
+            lua, g = client()
+            lua.execute(setup + f'LIST={{400ULL,500ULL,600ULL}};inv_session({slot},{{}});S.frame(41);LOCAL=1;FIRST=page();OTHER=page(C.GetNumOther)')
+            self.assertEqual((g.FIRST, g.OTHER), (order, '400,500,600'))
+            lua.execute('LIST={400ULL};FIRST=page()')
+            self.assertEqual(g.FIRST, '400')
+
     RESEARCH_MENU = r'''
       NOW=100;env.getElapsedTime=function() return NOW end
       MODULE_STATE={}
@@ -1117,6 +1186,34 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(values(g.exports), ['StartResearch:research_x'])
         lua.execute("MODULE_STATE['500']='waitingforresources';exports={}")
         self.assertIn('research:skipped:busy_waitingforresources', apply(lua, g, 3, second, tick=60))
+        self.assertEqual(values(g.exports), [])
+
+    def test_two_headquarters_do_not_research_the_same_thing_twice(self):
+        """Two stations of one company, each with a free room: both players press Start on the same thing in the same second.
+        The first one runs, the second is skipped on every client; two different things run at the same time."""
+        two = """HQS={400,500};ROOMS={['400']={401},['500']={500}};MODULE_WARE={};KNOWN['401']='0d0c0b0a'
+          env.ConvertStringTo64Bit=function(text) return tonumber((tostring(text):gsub('U?LL$','')))+0ULL end   -- as X4's own does
+          env.GetProductionModuleData=function(id) local k=(tostring(id):gsub('U?LL$',''))
+            return {state=MODULE_STATE[k] or 'empty',blueprintware=MODULE_WARE[k]} end
+          C.StartResearch=function(ware,module) local k=(tostring(module):gsub('U?LL$',''))
+            exports[#exports+1]=ware..'@'..k;MODULE_STATE[k]='waitingforresources';MODULE_WARE[k]=ware end"""
+        for wares, receipt, ran in ((('research_x', 'research_x'), '2:research:skipped:runs_elsewhere', ['research_x@401']),
+                                    (('research_x', 'research_y'), '2:research:ran:research_y', ['research_x@401', 'research_y@500'])):
+            lua, g = client()
+            lua.execute('OWN_STATION=true')
+            lua.execute(self.RESEARCH_MENU + two)
+            lua.execute('''K=X4LAN_UI_REPLAY_CORE
+              ctx={ref=function(u) return gate.ui_replay_ref((tostring(u):gsub('ULL$',''))) end}
+              function start(ware,room) return '05'..assert(K.encode_call({ware,room},2,ctx)) end''')
+            starts = [lua.eval(f"start('{ware}',{room}ULL)") for ware, room in zip(wares, (401, 500))]
+            due = f'1:{0x90}:{starts[0]};2:{0x90}:{starts[1]}'
+            lua.execute(f"inv_session(1,{{}});DUE={{[50]='{due}'}};RECEIPT=S.frame(50)")
+            self.assertIn('1:research:ran:research_x', g.RECEIPT)
+            self.assertIn(receipt, g.RECEIPT)
+            self.assertEqual(values(g.exports), ran)
+        lua, g = client()                                     # known since the page was drawn: skipped as well
+        lua.execute(self.RESEARCH_MENU + "RESEARCHED={research_x=true}")
+        self.assertIn('1:research:skipped:known', apply(lua, g, 1, click(lua, g, 1, "menu('ResearchMenu').buttonStartResearch('research_x')")))
         self.assertEqual(values(g.exports), [])
 
     def test_a_record_the_native_half_lost_refuses_the_click(self):

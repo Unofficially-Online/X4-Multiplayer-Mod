@@ -15,7 +15,12 @@ use super::types::MAX;
 /// Resolve the active radar turn divisor (`10`, `20`, or `40`), verifying that `gravidar_turn`'s live shift
 /// divisor, `ai_sched_divisor`, and `ai_sched_step(count)` all agree. Returns `None` on any mismatch so the
 /// caller fails closed to sorting every sector.
-pub(super) fn verified_divisor(count: u64, turn_divisor: u32, sched_divisor: u64, sched_step: u64) -> Option<u32> {
+pub(super) fn verified_divisor(
+    count: u64,
+    turn_divisor: u32,
+    sched_divisor: u64,
+    sched_step: u64,
+) -> Option<u32> {
     if turn_divisor == 0 || u64::from(turn_divisor) != sched_divisor {
         return None;
     }
@@ -130,7 +135,9 @@ mod tests {
             for &count in &[1usize, 9, 10, 19, 20, 25, 39, 40, 41, 152, 153, 300] {
                 let step = gravidar_turn::step_for(count as u64, divisor);
                 assert_eq!(verified_divisor(count as u64, divisor, u64::from(divisor), step), Some(divisor));
-                for &cursor in &[0u64, 1, (count / 2) as u64, count.saturating_sub(1) as u64, count as u64 + 5] {
+                for &cursor in
+                    &[0u64, 1, (count / 2) as u64, count.saturating_sub(1) as u64, count as u64 + 5]
+                {
                     let own = (count / 3) as u64;
                     let others = [(count * 2 / 3) as u64, u64::MAX];
                     let marks = &mut marks_buf[..count];
@@ -138,7 +145,10 @@ mod tests {
                     let expected = &mut expected_buf[..count];
                     let sorted = mark_turn(marks, cursor, divisor, own, &others);
                     run_expected_marks(expected, cursor, shift, own, &others);
-                    assert_eq!(marks, expected, "marks mismatch for divisor={divisor} count={count} cursor={cursor}");
+                    assert_eq!(
+                        marks, expected,
+                        "marks mismatch for divisor={divisor} count={count} cursor={cursor}"
+                    );
                     let expected_sum: u64 = expected.iter().map(|&b| u64::from(b)).sum();
                     assert_eq!(sorted, expected_sum);
                 }

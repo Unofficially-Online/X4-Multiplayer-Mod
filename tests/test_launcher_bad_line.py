@@ -1,10 +1,11 @@
-"""The session's files over a player's bad line: slow, late, losing packets. A real server on 127.0.0.1
+"""The session's files over a player's bad line: slow, late, losing packets, cut in the middle. A real server on 127.0.0.1
 behind bad_line.Line, the launcher's own client and jobs. The time each case took goes to stderr; TEST_BAD_LINES=all plays
 every case of the tables, else the ones that ended a Resync before."""
 import hashlib
 import os
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -17,17 +18,34 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import netplay_fakes as fakes  # noqa: E402
 import test_launcher_netplay as flows  # noqa: E402
+import test_launcher_upload_ahead as ahead  # noqa: E402
 from bad_line import Line  # noqa: E402
-from lockstep.launcher import masterclient, nethost, netjoin, netkit  # noqa: E402
+from lockstep.launcher import masterclient, nethost, netjoin, netkit, netplay  # noqa: E402
 from lockstep.master import server  # noqa: E402
 from master_support import MasterCase, MasterLimits, RELEASE, free_relay_ports  # noqa: E402
 
 MBIT = 1_000_000 / 8
+SAVE = 8 << 20
 ALL = os.environ.get('TEST_BAD_LINES') == 'all'
+# (seconds without the line, the connections of before never speak again)
+CUTS = [(1, False), (5, False), (15, False), (30, False), (1, True), (5, True), (30, True)] if ALL else [(5, True), (30, True)]
 
 
 def said(*words):
     print('\n  ' + ' '.join(str(word) for word in words), file=sys.stderr, end='')
+
+
+def scissors(way, direction, bytes_through, seconds, dead):
+    def cut():
+        while way.carried[direction] < bytes_through and not way.ended.is_set():
+            time.sleep(0.01)
+        way.cut(seconds, dead)
+    threading.Thread(target=cut, daemon=True).start()
+
+
+def without_its_tests(case):
+    """A copy of a test case with its helpers and none of its tests."""
+    return type(case.__name__, (case,), {name: None for name in dir(case) if name.startswith('test')})
 
 
 class SlowUpload(MasterCase):
@@ -71,8 +89,7 @@ class SlowUpload(MasterCase):
                 said(f'upload {size >> 20} MB, taken at once, there after {seconds} s:', f'{took:.1f} s, {way.carried["up"] / size:.2f} times the save')
                 self.assertLess(way.carried['up'], 1.05 * size)
                 self.assertLess(took, seconds + 15)
-                # (this stand-in lets every connection wait behind the save, the small question too: 'still receiving' is not heard)
-                self.assertTrue([row for row in log if 'taken as sent' in row], log)
+                self.assertTrue([row for row in log if 'still receiving' in row] and [row for row in log if 'taken as sent' in row], log)
 
     def test_an_older_save_that_stands_there_is_not_taken_for_this_one(self):
         folder = tempfile.TemporaryDirectory()
@@ -101,6 +118,134 @@ class SlowUpload(MasterCase):
         self.assertEqual(masterclient.drain_s(21 << 20, 9999), 120)                         # a line that crawled and died: not for nine minutes
         self.assertGreater(masterclient.drain_s(3 << 20, 0.01), 26)                         # all in the buffer at once: not known
         self.assertLess(masterclient.drain_s(4 << 20, 0.01), 70)                            # nor for minutes, should the line be dead
+
+
+class HostsLine(without_its_tests(ahead.HostSide)):
+    def test_the_line_is_cut_in_the_middle_of_the_upload(self):
+        self.files = fakes.make_session(self.root / 'large', save=os.urandom(SAVE))
+        port = self.port
+        for seconds, dead in CUTS:
+            with self.subTest(seconds=seconds, dead=dead), Line(port, up=16 * MBIT, down=50 * MBIT, delay=0.03) as way:
+                self.port, self.logs_here = way.port, []
+                scissors(way, 'up', SAVE // 2, seconds, dead)
+                began = time.monotonic()
+                _, pre = self.ahead()
+                self.assertTrue(pre.done.wait(150), self.logs_here)
+                took = time.monotonic() - began
+                said(f'upload cut for {seconds} s', 'for good' if dead else 'then goes on', f': {"ahead" if pre.ok else "NOT AHEAD"} after {took:.1f} s,',
+                     f'{way.carried["up"] / SAVE:.2f} times the save')
+                self.assertTrue(pre.ok, self.logs_here)
+                with self.server_lock():
+                    self.assertEqual(self.master.games[pre.game['game_id']].files[netkit.SESSION_SAVE].sha256, self.files.sha256)
+                nethost.cancel_pre_upload(self.logs_here.append)
+                pre.cancel()
+
+    def server_lock(self):
+        return self.master.lock
+
+
+class FriendsLine(without_its_tests(ahead.JoinerSide)):
+    def test_the_line_is_cut_in_the_middle_of_the_download(self):
+        self.files = fakes.make_session(self.root / 'large', save=os.urandom(SAVE))
+        for seconds, dead in CUTS:
+            with self.subTest(seconds=seconds, dead=dead), Line(self.server.port, up=16 * MBIT, down=16 * MBIT, delay=0.03) as way:
+                game = self.make(self.old)
+                self.send(game)
+                scissors(way, 'down', SAVE // 2, seconds, dead)
+                net = ahead.netplay.Network(masterclient=masterclient, nat=fakes.FakeNat(), netifs=fakes.FakeNetifs([]), landisco=fakes.FakeLandisco())
+                flow = self.flow(f'friend-{seconds}-{dead}', net, master_url=f'http://127.0.0.1:{way.port}')
+                flow.config.rejoin = {'role': 'join', 'game_id': self.old['game_id'], 'slot': 2, 'save_sha256': 'e' * 64}
+                began = time.monotonic()
+                flow.request('JOINCODE|' + self.old['code'])
+                fakes.wait_for(lambda: self.ready_in(game) or flow.state.phase == 'error', 150)
+                took, there = time.monotonic() - began, self.ready_in(game)
+                said(f'download cut for {seconds} s', 'for good' if dead else 'then goes on', f': {"ready" if there else "OUT"} after {took:.1f} s,',
+                     f'{way.carried["down"] / SAVE:.2f} times the save')
+                flow.cancel()
+                self.client.delete(game['game_id'], game['secret'])
+                self.assertTrue(there, (flow.state.phase, flow.state.lines, flow.logs[-8:]))
+
+
+class APlaceLost(unittest.TestCase):
+    """A joiner whose ticket the server refuses is asked in again only when his line was gone long enough for that."""
+    def refused(self, beats, status=403, interval=6):
+        """place_lost after `beats`: what the server answers to each beat, and how long that took."""
+        now = [1000.0]
+        with mock.patch.object(netplay.time, 'monotonic', lambda: now[0]):
+            beat = netplay.Heartbeat.__new__(netplay.Heartbeat)
+            beat.client, beat.game_id, beat.auth, beat.log = types.SimpleNamespace(heartbeat=lambda *_, **__: answer()), 'g', 't', lambda _: None
+            beat.errors, beat.state, beat.beats, beat.late, beat.answered = (masterclient.MasterError,), lambda: ('lobby', 0), 0, 0.0, now[0]
+            beat.interval, left = interval, list(beats)
+
+            def answer():
+                status, seconds = left.pop(0)
+                now[0] += seconds
+                if status != 200:
+                    raise masterclient.MasterError('unreachable' if not status else 'forbidden', 'no', status)
+
+            def turn():
+                now[0] += interval
+                return bool(left)
+            beat.turn = turn
+            beat.run()
+            job = netjoin.JoinJob.__new__(netjoin.JoinJob)
+            job.joining = {'heartbeat': beat}
+            return job.place_lost(masterclient.MasterError('forbidden', 'no', status))
+
+    def test_only_after_a_silence(self):
+        self.assertTrue(self.refused([(200, 0.1), (0, 10), (0, 10), (403, 0.1)]))
+        self.assertTrue(self.refused([(200, 0.1), (0, 10), (0, 10)]))
+        self.assertFalse(self.refused([(200, 0.1)] * 5 + [(403, 0.1)] * 5))     # the host removed him: always answered
+        self.assertFalse(self.refused([(200, 0.1), (0, 10), (0, 10), (200, 0.1), (403, 0.1)]))   # he was back before that
+        self.assertFalse(self.refused([(200, 0.1), (0, 10), (0, 10)], status=404))   # the game is gone
+
+    def test_no_game_no_beat(self):
+        job = netjoin.JoinJob.__new__(netjoin.JoinJob)
+        self.assertFalse(job.place_lost(masterclient.MasterError('forbidden', 'no', 403)))
+
+
+class RemovedAfterASilence(flows.FlowCase):
+    """The host's Remove while the friend's save still comes down, some time after that friend's line was gone and came back: he
+    stays out (28 Dec: the launchers' own flows at a real server). The one whose place the server freed asks again by himself."""
+    def test_he_stays_out(self):
+        # (a cut of 9 s is enough here; the save is at the server before the lobby is up, as behind a Resync)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(netjoin, 'PLACE_LOST_S', 3), \
+                mock.patch.dict(os.environ, {nethost.LOBBY_FIRST_ENV: '0'}):
+            master = server.Master(server.MasterOptions(bind='127.0.0.1', http_port=0, echo_port=0, relay_ports=free_relay_ports(),
+                                                        data=Path(tmp) / 'data', limits=MasterLimits()), log=lambda line: None).start()
+            try:
+                def real():
+                    net = fakes.network(nat=fakes.FakeNat(reachable=False))
+                    net.modules['masterclient'] = masterclient
+                    return net
+                host = self.flow('host', real(), master_url=f'http://127.0.0.1:{master.http_port}', auto_start=False,
+                                 host_files=fakes.make_session(self.root / 'large', save=os.urandom(SAVE)))
+                host.request('HOST|0|2|x')
+                self.wait_phase(host, 'hosting', 30)
+                game = next(iter(master.games.values()))
+                with Line(master.http_port, up=2 * MBIT, down=MBIT, delay=0.03) as way:   # 8 MB in 67 s
+                    friend = self.flow('friend', real(), master_url=f'http://127.0.0.1:{way.port}')
+                    friend.request('JOINCODE|' + game.code)
+                    self.assertTrue(fakes.wait_for(lambda: way.carried['down'] > SAVE // 16, 30), friend.logs[-6:])
+                    beat = friend.job.joining['heartbeat']
+                    way.cut(9)
+                    self.assertTrue(fakes.wait_for(lambda: beat.overdue() > 3, 20))
+                    beats = beat.beats
+                    self.assertTrue(fakes.wait_for(lambda: beat.beats >= beats + 2, 40), friend.logs[-6:])   # he is back, his place is his
+                    self.assertIn(2, game.players)
+                    host.request('KICK|2')
+                    self.assertTrue(fakes.wait_for(lambda: 2 not in game.players, 10), host.logs[-6:])
+                    way.rate['down'] = None     # the rest of the save in no time
+                    out = fakes.wait_for(lambda: friend.state.phase == 'error' or 2 in game.players, 60)
+                    said('removed after a silence:', friend.state.phase, *friend.state.lines)
+                    self.assertTrue(out, friend.logs[-6:])
+                    time.sleep(1)
+                    self.assertFalse([line for line in friend.logs if 'joined again' in line])
+                    self.assertEqual((friend.state.phase, 2 in game.players), ('error', False), friend.logs[-6:])
+            finally:
+                for flow in self.flows:
+                    flow.cancel()
+                master.close()
 
 
 class WaitingForTheHostsPack(flows.FlowCase):

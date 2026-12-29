@@ -75,7 +75,8 @@ def prototypes_of(prototypes):
 
 
 SCALARS = {'void', 'bool', 'int', 'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'size_t', 'UniverseID', 'BuildTaskID',
-           'TradeRuleID', 'BlacklistID', 'FightRuleID', 'float', 'double'}
+           'TradeRuleID', 'BlacklistID', 'FightRuleID', 'float', 'double',
+           'BlacklistCounts', 'FightRuleCounts', 'TradeRuleCounts'}   # two numbers or one: 8 and 4 bytes
 # Structs returned through the hidden pointer (Win64: anything but 1, 2, 4 or 8 bytes): size, offsets of const char* fields.
 STRUCTS = {'UIFormationInfo': (40, (0, 8)), 'UICrewExchangeResult': (24, (0,))}
 
@@ -170,11 +171,11 @@ def build(args):
             if rva is None:
                 problems.append(f'{name}: no export')
                 continue
-            if name not in protos:
+            if name not in protos and group != 'mods':
                 problems.append(f'{name}: no prototype')
                 continue
-            ret, size, strings = ret_kind(protos[name][0])
-            params = protos[name][1]
+            ret, size, strings = ret_kind(protos[name][0]) if name in protos else ('UIGUARD_RET_ZERO', 0, 0)
+            params = protos[name][1] if name in protos else []
             # The physical argument the check-only flag is in (a hidden struct pointer is the first); -1: none.
             checkonly = params.index('checkonly')+(1 if size else 0) if 'checkonly' in params else -1
         else:

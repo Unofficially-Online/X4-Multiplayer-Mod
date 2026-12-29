@@ -109,7 +109,7 @@ def give_up(host, port, token, slot, state, state_file, log=print):
     cancel(host, port, token, slot, state['nonce'])
     log(f"join: the join of nonce {state['nonce']} is cancelled at the relay (it ends the join's holds in the session)")
     try:
-        Path(state_file).write_text(json.dumps({**state, 'cancelled': True}, indent=1) + '\n')
+        Path(state_file).write_text(json.dumps({**state, 'cancelled': True}, indent=1) + '\n', encoding='utf-8')
     except OSError:
         pass
 
@@ -349,6 +349,7 @@ def files_address(o, host, port):
 
 
 RELAY_QUIET_S = 10   # no answer of the relay for so long: is the game still there? (request, `over`)
+BUSY_AGAIN_S = 2     # the relay takes no join now ('busy': another player joins, or the game has not begun): asked again so soon
 
 
 def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None, start=None, fresh=False,
@@ -356,6 +357,9 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
     """NGJOIN until the relay answers saved (or failed): the state's fields as a dict. Raises SystemExit. nonce: resume the
     join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy); one that is over
     there (it failed, or its player was in and is out again) is not resumed: a new join is asked for, with a new save.
+    'busy' (it takes no join now) is asked again with the same nonce: two asks may be on the way, and a join begun for one
+    this PC no longer names would hold the relay for its joiner timeout. wait_s begins anew once it is free. Left without
+    a saved join: the relay is told (cancel), which ends a queued one there.
     start / fresh: optional per-joiner gamestart pick and start-fresh flag (Step 5). over: says whether the game has ended at
     the master server; asked while the relay is silent, whose silence alone may be a bad line."""
     join = join_tools()
@@ -365,7 +369,7 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
     own = sock is None
     sock = sock or socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(interval)
-    seen, req_t0 = None, time.monotonic()
+    seen, quiet, req_t0 = None, False, time.monotonic()
     deadline, heard = req_t0 + wait_s, req_t0
     msg_args = [slot, nonce]
     if start or fresh:
@@ -375,6 +379,10 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
             if over is not None and time.monotonic() - heard > RELAY_QUIET_S and over():
                 # 25 Dec: 'Join' into a game that was just ending waited here for ten minutes, and said nothing
                 raise SystemExit('the game ended while this PC was joining it')
+            if not quiet and seen is None and time.monotonic() - heard > RELAY_QUIET_S:   # a newer relay is silent where it said 'busy'
+                quiet = True
+                log(f'join: no word of the relay for {RELAY_QUIET_S} s (another player joins, the game has not begun, or it does not '
+                    'hear this PC): asked again')
             sock.sendto(join.message('NGJOIN', token, *msg_args), (host, port))
             try:
                 data, _ = sock.recvfrom(2048)
@@ -383,6 +391,11 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
             except ConnectionResetError:   # Windows says at once that nobody listens there: not asked without a pause
                 time.sleep(interval)
                 continue
+            ping = data.split(b'|')
+            if ping[:4] == [b'NGPING', b'5', token.encode('ascii'), str(slot).encode()] and len(ping) == 5 and ping[4].isdigit():
+                # the relay does not know the address this PC's packets come from: it asks whether this PC is there (relay Strangers)
+                sock.sendto(b'|'.join([b'NGPONG', *ping[1:], b'0']), (host, port))
+                continue
             f = join.parse(data, token, 'NGJOINSTATE', 8)
             if not f or f[0] != str(slot) or f[1] != nonce:
                 continue
@@ -390,6 +403,16 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
             state = {'slot': slot, 'nonce': nonce, 'state': f[2], 'tick': int(f[3]) if f[3].isdigit() else 0,
                      'saver': int(f[4]) if f[4].isdigit() else 0, 'bytes': int(f[5]) if f[5].isdigit() else 0,
                      'package_sha': f[6], 'detail': f[7]}
+            if state['state'] == 'failed' and state['detail'] == 'busy':
+                # 27 Dec, a game begun again after a crash: this PC was back before the host's X4 had loaded, and the join
+                # was given up for good. Two players who come at once: the same for the second.
+                if seen != 'busy':
+                    log('join: the relay takes no join now (another player joins, or the game has not begun): asked again')
+                seen = 'busy'
+                time.sleep(min(BUSY_AGAIN_S, interval * BUSY_AGAIN_S))
+                continue
+            if quiet or seen == 'busy':   # free again: the whole wait for this join
+                quiet, deadline = False, time.monotonic() + wait_s
             if resumed and state['state'] in ('failed', 'joined'):
                 # 24 Dec: 'Join' once more after a late join that parted at its first step got that join's old refusal, for
                 # 15 minutes (previous_nonce); after one that had worked it waited for 'saved' until wait_s was over
@@ -414,6 +437,10 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
             if state['state'] not in STATES:
                 raise SystemExit(f"unknown join state {state['state']!r}")
         raise SystemExit(f'no saved join after {wait_s} s (state {seen or "none: is the relay reachable, the token right?"})')
+    except BaseException:
+        if heard != req_t0 and seen != 'failed':   # nobody answered, or refused: nothing of this PC runs there
+            cancel(host, port, token, slot, nonce, sock)
+        raise
     finally:
         if own:
             sock.close()
@@ -423,7 +450,7 @@ def previous_nonce(runs, slot, relay, max_age_s=900):
     """The nonce of this PC's last join of slot at relay (its state.json), if it is younger than the relay's joiner timeout."""
     for path in sorted(Path(runs).glob(f'*-hotjoin{slot}/join/state.json'), reverse=True):
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
         if data.get('cancelled'):   # give_up: the relay failed that join; ask for a new one
@@ -507,7 +534,7 @@ def build_joiner_overlay(host_overlay, save, package, package_sha, out, log=prin
             stdout_text, stderr_text = buf_out.getvalue(), buf_err.getvalue()
         else:
             cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py'), *overlay_args]
-            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
             code, stdout_text, stderr_text = result.returncode, result.stdout, result.stderr
     if code:
         sys.stdout.write(stdout_text[-3000:])
@@ -592,7 +619,7 @@ class EarlyJoin:
     @staticmethod
     def write_ready(native, save_sha, package_sha, used=False):
         ready = native / (READY + '.part')
-        ready.write_text(f"return {{save = '{save_sha}', package = '{package_sha}'{', used = true' if used else ''}}}\n")
+        ready.write_text(f"return {{save = '{save_sha}', package = '{package_sha}'{', used = true' if used else ''}}}\n", encoding='utf-8')
         ready.replace(native / READY)
 
     def forget(self, view):
@@ -659,7 +686,7 @@ class EarlyJoin:
         state = request(host, port, o.token, slot, o.wait, log, **req_kw)
         state['relay'] = o.relay
         state_file = self.folder / 'join/state.json'
-        state_file.write_text(json.dumps(state, indent=1) + '\n')
+        state_file.write_text(json.dumps(state, indent=1) + '\n', encoding='utf-8')
         t2 = time.monotonic()
         try:
             save, package, loaded = fetch_files(*files_address(o, host, port), o.token, slot, state, self.folder / 'join',
@@ -686,7 +713,7 @@ class EarlyJoin:
         log(f"join: T={state['tick']} saver={state['saver']} save {save.stat().st_size >> 20} MB, package "
             f"{package.stat().st_size >> 20} MB, verified and staged; X4 loads now "
             f"(asked {t2 - t1:.0f} s, fetched {t3 - t2:.0f} s, checked and staged {t4 - t3:.0f} s)")
-        (self.folder / 'join/early.json').write_text(json.dumps(self.times, indent=1) + '\n')
+        (self.folder / 'join/early.json').write_text(json.dumps(self.times, indent=1) + '\n', encoding='utf-8')
 
 
 def early_join(o, slot, recipe, log=print):
@@ -830,7 +857,7 @@ def hot_join(o, log=print):
     (folder / 'join').mkdir(parents=True)
     state['relay'] = o.relay
     state_file = folder / 'join/state.json'
-    state_file.write_text(json.dumps(state, indent=1) + '\n')
+    state_file.write_text(json.dumps(state, indent=1) + '\n', encoding='utf-8')
     try:
         save, package, loaded = fetch_files(*files_address(o, host, port), o.token, o.slot, state, folder / 'join', log,
                                             o.offer_wait)

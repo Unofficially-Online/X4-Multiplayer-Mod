@@ -5,6 +5,7 @@ use core::ffi::c_void;
 
 use super::Handle;
 use super::context::Context;
+use super::halt::HaltLock;
 use crate::Address;
 
 /// CreateToolhelp32Snapshot's kind: every thread of the system (TH32CS_SNAPTHREAD).
@@ -174,9 +175,11 @@ fn named_slot(id: u32, name: &[u16], query: QueryFn, describe: DescribeFn) -> Op
 
 /// C's mt_sample frame: OpenThread(suspend, context, information) on thread `id`, SuspendThread, a zeroed
 /// CONTEXT with `parts` read by GetThreadContext (None to `body` when that failed), `body`, ResumeThread,
-/// CloseHandle. None (body not run) when the thread did not open or did not suspend. `body` runs while the thread
+/// CloseHandle. None (body not run) when the thread did not open or did not suspend, or while another thread halts
+/// them all (`HaltLock`). `body` runs while the thread
 /// is suspended: guarded reads only (no heap, no locks, no Windows call that may wait on that thread).
 pub fn sample<R>(id: u32, parts: u32, body: impl FnOnce(Option<&Context>) -> R) -> Option<R> {
+    let _halting = HaltLock::try_take()?;
     // SAFETY: a plain Windows call.
     let thread = Handle::from_raw(unsafe { OpenThread(SAMPLE_RIGHTS, 0, id) })?;
     if thread.suspend() == u32::MAX {

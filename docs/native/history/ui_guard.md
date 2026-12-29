@@ -42,8 +42,10 @@ call's stack the way the stock function reads them (lua_tolstring of arguments 1
 
 ## UI-only events
 
-AddUITriggeredEvent of a (screen, control) pair in uiguard_ui_only runs where it was made: no MD cue of the base game
-or a DLC listens for it (tools/dev/ui_guard_inventory.py UI_ONLY_EVENTS). It is counted (allowed=) and logged.
+AddUITriggeredEvent of a (screen, control) pair in uiguard_ui_only belongs to one client: no MD cue of the base game
+or a DLC listens for it (tools/dev/ui_guard_inventory.py UI_ONLY_EVENTS). In a session the Lua wrapper logs it and hands
+it to nobody (X4 gives a UI event to scripts alone, 0xcb83f0): a cue that names no screen would run on that PC only. A
+call that comes past the wrapper runs, is counted (allowed=) and logged.
 TopLevelMenu '' is Helper's show of the HUD's top level menu: every client at the first game plan change after a load
 (menu_toplevel.lua), after an undock, and whenever a menu closes in flight (helper.lua closeMenu).
 
@@ -61,3 +63,24 @@ entry holds at most one family's handler. A claimed entry is installed whatever 
 handler answers first (1: handled, its value returned), otherwise the guard's own rule applies. A family claims at its
 arming, before the install, and never an entry another family holds (claim_taken) or one an armed family covers with
 its own hook (claim_covered: two patches at one entry).
+
+## What only a mod's page could call (26 Dec)
+
+Counted over X4's export table and its Lua globals: 24 functions write to the world, were in no list of ours, and no page
+of X4's calls one (its 81 pages, the compiled ones too): old forms of a function whose newest form is an order, and a few
+nobody uses. A mod's page that calls one did it on its player's PC alone. They are the group `mods`: refused as the rest,
+but quietly (a row, no line on the screen), one row a function and run of X4 (none again behind a Resync), and the row names who called: the mod's folder and
+the file, from the nearest file on Lua's stack (`caller.h`, `caller_find.rs`). Whoever calls is refused, X4's own pages too,
+since none of them does and the seven DLCs bring none (their catalogues, counted): a pass for "X4's page" would have been a
+mod's, when X4's page calls a function of a mod back that has no file name. The name serves the row alone. X4's pages come
+compiled and carry the name they were built under, `P:\SVN\temp\menu_map.lua` (in the row `x4/menu_map.lua`); a mod's
+carry the path they were loaded by, also a page that stands in for one of X4's. The answer is 0, which for all 24 reads as
+"did not happen" (READING of each).
+While LuaJIT runs a page as machine code, Lua's stack stands where that code was entered: the row may then name the page
+that called the caller. Its own mark of the stack may be old then, so the walk is guarded: a fault leaves the row without a name.
+
+## Readers (27 Dec)
+
+The group `reads` holds functions that change nothing and are here only so that a family can claim them: the six readers of a
+rule by its number (docs/native/history/ui_faction.md). Its bit counts in the mask as the others' do, but it selects nothing: an
+entry of it is installed by a claim alone, and what the claim leaves runs as X4's.

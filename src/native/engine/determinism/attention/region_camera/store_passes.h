@@ -232,14 +232,24 @@ static int rc_fs_seen(void **set, void *p, int add) {
     }
     return 0;
 }
+/* An entry at the end of X4's active list, whose lock is held. */
+static void rc_fs_list(unsigned char *g, void *entry) {
+    rc_fs_insert_fn insert =
+            rc_fs_insert_test ? rc_fs_insert_test : (rc_fs_insert_fn)(void *)(X4P(RCF_VECTOR_INSERT));
+    void **const at = *(void ***)(g + 0x48), **const cap = *(void ***)(g + 0x50);
+    if (at && at != cap) {
+        *at = entry;
+        *(void ***)(g + 0x48) = at + 1;
+    } else {
+        insert(g + 0x40, at, &entry);
+    }
+}
 static void rc_fs_relist(void) {
     unsigned char *const g = rc_fs_global_store();
     if (!g) {
         return;
     }
     static void *set[RC_FS_LISTED];
-    rc_fs_insert_fn insert =
-            rc_fs_insert_test ? rc_fs_insert_test : (rc_fs_insert_fn)(void *)(X4P(RCF_VECTOR_INSERT));
     EnterCriticalSection((LPCRITICAL_SECTION)(g + 0x68));
     void **const begin = *(void ***)(g + 0x40), **const end = *(void ***)(g + 0x48);
     size_t count = begin && end > begin ? (size_t)(end - begin) : 0;
@@ -269,14 +279,7 @@ static void rc_fs_relist(void) {
                     LeaveCriticalSection((LPCRITICAL_SECTION)(g + 0x68));
                     return;
                 }
-                void **const at = *(void ***)(g + 0x48), **const cap = *(void ***)(g + 0x50);
-                if (at && at != cap) {
-                    *at = x;
-                    *(void ***)(g + 0x48) = at + 1;
-                } else {
-                    void *value = x;
-                    insert(g + 0x40, at, &value);
-                }
+                rc_fs_list(g, x);
                 rc_fs_seen(set, x, 1);
                 ++count;
                 InterlockedIncrement64(&rc_fs_relisted);

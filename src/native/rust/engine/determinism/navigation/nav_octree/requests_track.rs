@@ -12,7 +12,7 @@ fn enabled() -> bool {
 }
 
 /// Open both records before passing the request to X4. X4 is not asked for the octree its builder thread is
-/// working on: it would build it once more from nothing.
+/// working on, or keeps because X4 refused the build: it would build it once more from nothing.
 pub fn request(id: u64, flag: u32, original: impl FnOnce()) {
     let building = enabled()
         && c::locked(|| {
@@ -20,6 +20,9 @@ pub fn request(id: u64, flag: u32, original: impl FnOnce()) {
                 records_apply::request(id, flag);
                 id != 0 && builds_track::building() == id.wrapping_mul(2) | u64::from(flag & 1)
             };
+            if building && c::deferred() != 0 {
+                c::add_ask_held();
+            }
             snapshots_track::note(id, flag);
             building
         });

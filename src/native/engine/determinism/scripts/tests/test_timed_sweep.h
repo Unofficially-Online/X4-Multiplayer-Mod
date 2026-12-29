@@ -79,12 +79,27 @@ static void test_timed_sweep(void) {
     assert(tsw_row_text(0, row, sizeof(row)) && strstr(row, "scope=ui swept=1") &&
            strstr(row, "after=25.000000"));
     assert(tsw_status(row, sizeof(row)) && strstr(row, "mode=observe") && strstr(row, "by=1/0/1/0/0/0/0"));
+    /* a helper of the save (x4/save_lanes): its read leaves a due sweep to the simulation */
+    const DWORD saved_ui = ui_thread, saved_main = main_thread;
+    ui_thread = main_thread = 0;
+    tsw_scope_test = NULL;
+    tsw_mode = TSW_ON;
+    test_tsw_set(b, 20.0);
+    const uint64_t before = (uint64_t)tsw_hash;
+    tsw_saver = 1;
+    tsw_dispatch(b);
+    memcpy(&next, b + TSW_NEXT, 8);
+    assert(test_tsw_calls == 6 && tsw_by[TSW_BY_MAIN] == 1 && (uint64_t)tsw_hash == before && next == 20.0);
+    tsw_saver = 0;
+    tsw_dispatch(b);
+    assert(test_tsw_calls == 7 && tsw_by[TSW_BY_MAIN] == 1 && (uint64_t)tsw_hash != before);
+    ui_thread = saved_ui;
+    main_thread = saved_main;
     animc_now = saved_now;
     tsw_original_test = NULL;
-    tsw_scope_test = NULL;
     tsw_mode = TSW_OFF;
     stats.issued = saved_issued;
-    printf("timed sweep: a due sweep in a client's own scope skipped (on) or made and rowed (observe), the simulation's hashed order-free, one not due passed PASS\n");
+    printf("timed sweep: a due sweep in a client's own scope skipped (on) or made and rowed (observe), a save's helper's skipped too, the simulation's hashed order-free, one not due passed PASS\n");
 }
 static void test_timed_sweep_native_image(const char *path) {
     unsigned char *prior = image;

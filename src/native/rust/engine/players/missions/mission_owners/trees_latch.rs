@@ -5,7 +5,7 @@ use x4::data::cue;
 
 use super::claims_set;
 use super::owners_find::{self, owner_of};
-use super::place_resolve::{cue_script, cue_state, static_id, story_step};
+use super::place_resolve::{cue_script, cue_state, static_id, story_pass, story_step};
 use super::state::{STATE, count};
 use super::types::{SHOWN, SLOT_ONCE, SLOTS_U32, ShownRec, TREE_WATCH};
 
@@ -56,14 +56,21 @@ pub fn shown_of(cue_at: Address) -> u32 {
     0
 }
 
-/// A frame of the open tree begins: a static cue nobody owns that waits is watched; true when watched
-/// (mpp_tree_enter_watch).
-pub fn enter_watch(cue_at: Address) -> bool {
-    if STATE.tree_slot.get() == 0 || cue_state(cue_at) != cue::proposed::STATE_WAITING {
+/// A frame of the open tree begins: a static cue nobody owns that waits is watched, and in a slot's approach tree the
+/// step that passes a held story on; true when watched. With no tree open only a story's step (STORY_STEP) inside slot
+/// `scope`'s own scope is, for that slot: a talk runs in the talker's scope and opens no tree. Never the step that
+/// passes a story on there (mpp_tree_enter_watch).
+pub fn enter_watch(cue_at: Address, scope: u32) -> bool {
+    let tree = STATE.tree_slot.get();
+    if (tree == 0 && scope == 0) || cue_state(cue_at) != cue::proposed::STATE_WAITING {
+        return false;
+    }
+    if tree == 0 && (!story_step(cue_at) || story_pass(cue_at)) {
         return false;
     }
     let id = static_id(cue_at);
-    if id == 0 || owners_find::slot_of(cue_at) != 0 {
+    if id == 0 || (owners_find::slot_of(cue_at) != 0 && !(STATE.tree_first.get() != 0 && story_pass(cue_at)))
+    {
         return false;
     }
     let top = STATE.tree_top.get() as usize;
@@ -74,7 +81,7 @@ pub fn enter_watch(cue_at: Address) -> bool {
     let mut watch = STATE.tree_watch.at(top);
     watch.cue = cue_at.value();
     watch.id = id;
-    watch.slot = STATE.tree_slot.get();
+    watch.slot = if tree != 0 { tree } else { scope };
     watch.shown = STATE.tree_first.get();
     STATE.tree_watch.set_at(top, watch);
     STATE.tree_top.bump();
@@ -94,13 +101,16 @@ pub fn leave_watch() {
     let after = cue_state(cue_at);
     if (after != cue::proposed::STATE_ACTIVE && after != cue::proposed::STATE_COMPLETE)
         || static_id(cue_at) != watch.id
-        || owners_find::slot_of(cue_at) != 0
     {
+        return;
+    }
+    let held = owners_find::slot_of(cue_at) != 0;
+    if held && !(watch.shown != 0 && story_pass(cue_at)) {
         return;
     }
     if story_step(cue_at) {
         if claims_set::claim_story(watch.slot, cue_at) {
-            count(&STATE.counts.story_claimed);
+            count(if held { &STATE.counts.story_passed } else { &STATE.counts.story_claimed });
         }
         return;
     }

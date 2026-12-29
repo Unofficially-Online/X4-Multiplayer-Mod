@@ -3,14 +3,24 @@ use crate::{Ptr, os};
 
 use super::runtime::{Arena, Runtime, x4uw_unwind_reach};
 
-const ARENAS: usize = 32;
+const ARENAS: usize = 64;
 const BYTES: usize = 65536;
 
-/// Visit the lower address first at each allocation granularity, including zero when distance equals at.
+/// The first try lies this far above the stub, clear of its neighbours' pages.
+const PREFERRED: usize = 0x0400_0000;
+
+/// Above the stub first (64 to 128 MiB, then from 64 KiB up), below it only when nothing above is free. The record's range
+/// starts at the lower of stub and metadata, and Wine's lookup stops at the first range that holds the address: metadata
+/// below its stub would hide every stub registered later between the two.
 fn allocate(close: *const u8) -> Option<*mut u8> {
     let at = close as usize & !(BYTES - 1);
-    for distance in (BYTES..0x6000_0000).step_by(BYTES) {
-        for address in [at.checked_sub(distance), Some(at.wrapping_add(distance))].into_iter().flatten() {
+    for (span, up) in
+        [(PREFERRED..2 * PREFERRED, true), (BYTES..0x6000_0000, true), (BYTES..0x6000_0000, false)]
+    {
+        for distance in span.step_by(BYTES) {
+            let Some(address) = (if up { at.checked_add(distance) } else { at.checked_sub(distance) }) else {
+                break;
+            };
             // SAFETY: allocate fresh writable metadata through the unit's accounting wrapper.
             let memory = unsafe {
                 os::VirtualAlloc(address as Ptr, BYTES, os::MEM_RESERVE | os::MEM_COMMIT, os::PAGE_READWRITE)
@@ -28,7 +38,7 @@ fn allocate(close: *const u8) -> Option<*mut u8> {
     None
 }
 
-/// Search all live arenas for space before trying the first unused record exactly once.
+/// Search all live arenas above the stub for space before trying the first unused record exactly once.
 pub(super) fn room(state: &Runtime, close: *const u8, length: u32) -> Option<*mut u8> {
     let bytes = length.wrapping_add(7) & !7;
     for i in 0..ARENAS {
@@ -36,7 +46,7 @@ pub(super) fn room(state: &Runtime, close: *const u8, length: u32) -> Option<*mu
         unsafe {
             let arena = state.arenas.add(i);
             let at = (*arena).at;
-            if !at.is_null() && x4uw_unwind_reach(at, close) != 0 {
+            if !at.is_null() && at.cast_const() >= close && x4uw_unwind_reach(at, close) != 0 {
                 let used = (*arena).used;
                 let end = used.wrapping_add(bytes);
                 if end <= BYTES as u32 {

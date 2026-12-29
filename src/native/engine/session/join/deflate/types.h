@@ -16,6 +16,8 @@ typedef struct {
     uint64_t bits;
     unsigned nbits;
     int failed;
+    unsigned depth; /* chain positions tried at most, set before the first chunk; 0: GZD_CHAIN */
+    unsigned pad;
 } gzd_out;
 /* The code-length code's order (the tests' reader uses it too). */
 static const uint8_t gzd_cl_order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};

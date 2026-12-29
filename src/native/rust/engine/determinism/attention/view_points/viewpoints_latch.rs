@@ -9,6 +9,7 @@ use x4::{Address, CText, Cell, Component, Ordering};
 
 use super::c_api;
 use super::chains_refresh::{chain_refresh, class_find, sector_find, zone_find};
+use super::neighbours::neighbours_refresh;
 use super::phantoms_arm;
 use super::state::STATE;
 use super::types::*;
@@ -90,7 +91,10 @@ pub(crate) fn player_slot_by_rid(rid: u64) -> u32 {
     if rid == 0 {
         return 0;
     }
-    PLAYER_SHIP_RIDS.iter().position(|ship| ship.load(Ordering::Relaxed) == rid).map_or(0, |idx| (idx + 1) as u32)
+    PLAYER_SHIP_RIDS
+        .iter()
+        .position(|ship| ship.load(Ordering::Relaxed) == rid)
+        .map_or(0, |idx| (idx + 1) as u32)
 }
 
 /// Per-index direct-parent zone & sector fast-path cache entry (100% bit-exact equivalent to `zone_find`).
@@ -576,7 +580,7 @@ fn player_latch(set: &mut LatchSet) {
 }
 
 /// Each point's zone, and the zone it left when it is the same point in another sector than at the last latch
-/// (and that zone still lives). True when a point or its zone differs from the last latch.
+/// (and that zone still lives), and the zone it came into. True when a point or its zone differs from the last latch.
 fn zones_latch(set: &mut LatchSet) -> bool {
     let mut changed = false;
     for index in 0..set.count as usize {
@@ -600,6 +604,7 @@ fn zones_latch(set: &mut LatchSet) -> bool {
             }
         }
         if set.points[index] != STATE.points.at(index) || set.zones[index] != STATE.before.zones.at(index) {
+            set.entered[index] = set.zones[index];
             changed = true;
         }
     }
@@ -633,7 +638,8 @@ fn points_store(set: &LatchSet, changed: bool) {
 }
 
 /// Recomputes the chains a changed set touches: zones points left for another sector, the live player at the first
-/// latch when slots are masked, the former points that still live, the new points (in that order).
+/// latch when slots are masked, the former points that still live, the new points (in that order); then the
+/// neighbours of the zones points came into (of every point's zone when the refresh was owed).
 fn chains_refresh(tick: u64, set: &LatchSet, first: bool, owed: u32) {
     if let Some(before_refresh) = STATE.before_refresh.get() {
         before_refresh(tick);
@@ -657,6 +663,7 @@ fn chains_refresh(tick: u64, set: &LatchSet, first: bool, owed: u32) {
     for &point in &set.points[..set.count as usize] {
         chain_refresh(point);
     }
+    neighbours_refresh(if owed != 0 { &set.zones } else { &set.entered });
 }
 
 /// Latches this tick's view points. Without `refresh` (a joiner's latch at its admission) no level is recomputed:

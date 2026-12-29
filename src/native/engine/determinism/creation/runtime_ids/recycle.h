@@ -59,7 +59,7 @@ typedef struct {
             wait;
     uint64_t frozen_tick, sent_tick, last_tick, decided_tick, link_at, hold_until;
     uint64_t join_t, join_end;
-    uint32_t join_open; /* a hot join under way: no freeze after its save step join_t (rrc_join_open) */
+    uint32_t join_open; /* hot joins under way, a bit a slot: no freeze after join_t (rrc_join_open) */
     rrc_cell own[RRC_TOTAL], recv[RRC_CLIENTS][RRC_TOTAL];
     unsigned char have[RRC_CLIENTS][RRC_TOTAL];
     uint32_t got[RRC_CLIENTS];
@@ -1024,7 +1024,7 @@ __attribute__((unused)) static int rrc_join_import(rrc_t *r, unsigned char *map,
     uint32_t high, blocks;
     rrc_read_round(&in, t, &high, &blocks);
     const char *why = NULL;
-    if (in.bad || t->phase > RRC_DECIDED || t->join_open > 1u || t->apart > 1u ||
+    if (in.bad || t->phase > RRC_DECIDED || (t->join_open >> RRC_CLIENTS) || t->apart > 1u ||
         t->generation > RRC_GENERATIONS || t->uni_n > RRC_UNION_MAX ||
         blocks > RID_BLOCK_LIMIT || rrc_blocks(map) < blocks || t->level > RRC_LEVEL_MAX) {
         why = "join_format";
@@ -1073,10 +1073,14 @@ __attribute__((unused)) static void rrc_hold(rrc_t *r, uint64_t until) {
 }
 /* A hot join's SAVE_AT (save step T) applied on every session client at the same tick: no round
  * freezes after T until the join's HANDOVER or ABORT (or RRC_JOIN_HOLD steps after T). A second
- * SAVE_AT while one is open widens the window. */
+ * SAVE_AT while one is open widens the window. Each joining slot holds for itself: when another one
+ * leaves the session (its own ABORT), the joiner is still silent and the rounds stay held. */
 #define RRC_JOIN_HOLD 18000u /* steps: 10 minutes at 30 a second; a join takes about one */
-__attribute__((unused)) static void rrc_join_open(rrc_t *r, uint64_t t) {
-    if (!r->on || !t) {
+static uint32_t rrc_join_bit(unsigned slot) {
+    return slot >= 1u && slot <= RRC_CLIENTS ? 1u << (slot - 1u) : 0u;
+}
+__attribute__((unused)) static void rrc_join_open(rrc_t *r, unsigned slot, uint64_t t) {
+    if (!r->on || !t || !rrc_join_bit(slot)) {
         return;
     }
     if (!r->join_open || t < r->join_t) {
@@ -1085,22 +1089,22 @@ __attribute__((unused)) static void rrc_join_open(rrc_t *r, uint64_t t) {
     if (!r->join_open || t + RRC_JOIN_HOLD > r->join_end) {
         r->join_end = t + RRC_JOIN_HOLD;
     }
-    r->join_open = 1;
+    r->join_open |= rrc_join_bit(slot);
 }
 /* The join's HANDOVER at H (until = H+1: the first freeze may be after H, when the joiner's slot
  * plays) or its ABORT (until 0). */
-__attribute__((unused)) static void rrc_join_close(rrc_t *r, uint64_t until) {
+__attribute__((unused)) static void rrc_join_close(rrc_t *r, unsigned slot, uint64_t until) {
     if (!r->on) {
         return;
     }
     if (r->join_open && until) {
         rrc_hold(r, until);
     }
-    r->join_open = 0;
+    r->join_open &= ~rrc_join_bit(slot);
 }
 /* The gate's join records (SAVE_AT: open at T; HANDOVER: close until H+1; ABORT: close, until 0), on
  * the UI thread under the map's critical section: the boundary's rrc_frame reads the hold there. */
-__attribute__((unused)) static void rrc_join_signal(int open, uint64_t tick) {
+__attribute__((unused)) static void rrc_join_signal(int open, unsigned slot, uint64_t tick) {
     unsigned char *map = rid_map();
     if (!rrc->on || !map) {
         return;
@@ -1108,9 +1112,9 @@ __attribute__((unused)) static void rrc_join_signal(int open, uint64_t tick) {
     CRITICAL_SECTION *lock = rid_map_lock(map);
     EnterCriticalSection(lock);
     if (open) {
-        rrc_join_open(rrc, tick);
+        rrc_join_open(rrc, slot, tick);
     } else {
-        rrc_join_close(rrc, tick);
+        rrc_join_close(rrc, slot, tick);
     }
     LeaveCriticalSection(lock);
 }

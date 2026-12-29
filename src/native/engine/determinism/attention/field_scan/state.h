@@ -7,9 +7,9 @@ static volatile LONG fsc_fault;
 static fsc_ctx_t fsc_ctxs[FSC_CTXS];
 static fsc_native_fn fsc_native_test;
 static volatile LONG64 fsc_full_whole, fsc_full_numbers, fsc_fines, fsc_fine_boxed, fsc_fine_marked;
-static volatile LONG64 fsc_built, fsc_grids, fsc_no_class, fsc_no_negative, fsc_no_geometry, fsc_no_field,
-        fsc_no_many, fsc_no_full, fsc_bad_verdict, fsc_bad_chain, fsc_bad_counter, fsc_bad_frame,
-        fsc_bad_position, fsc_contended, fsc_fault_index, fsc_fault_count;
+static volatile LONG64 fsc_built, fsc_grids, fsc_flats, fsc_no_class, fsc_no_negative, fsc_no_geometry,
+        fsc_no_field, fsc_no_many, fsc_no_full, fsc_bad_verdict, fsc_bad_chain, fsc_bad_counter,
+        fsc_bad_frame, fsc_bad_position, fsc_contended, fsc_fault_index, fsc_fault_count;
 
 /* ---- Helpers and the fault ---- */
 
@@ -30,7 +30,11 @@ static void fsc_odd_note(unsigned kind, const void *function) {
     InterlockedCompareExchange(&fsc_odd[kind], function ? (LONG)X4R(function) : 1, 0);
 }
 #include "determinism/attention/field_scan/c_kept.h"
+/* X4MP_FIELD_ENDS=0: every shape is a capsule around its axis, as before (geometry.h). */
+static int fsc_ends_off;
 static void fsc_reset(void) {
+    char ends[4];
+    fsc_ends_off = GetEnvironmentVariableA("X4MP_FIELD_ENDS", ends, sizeof(ends)) == 1 && ends[0] == '0';
     fsc_mode = FSC_OFF;
     fsc_fault = 0;
     for (unsigned i = 0; i < FSC_ODDS; i++) {
@@ -39,8 +43,8 @@ static void fsc_reset(void) {
     fsc_shapes_free();
     memset(fsc_ctxs, 0, sizeof(fsc_ctxs));
     fsc_full_whole = fsc_full_numbers = fsc_fines = fsc_fine_boxed = fsc_fine_marked = 0;
-    fsc_built = fsc_grids = fsc_no_class = fsc_no_negative = fsc_no_geometry = fsc_no_field = fsc_no_many =
-            fsc_no_full = 0;
+    fsc_built = fsc_grids = fsc_flats = fsc_no_class = fsc_no_negative = fsc_no_geometry = fsc_no_field =
+            fsc_no_many = fsc_no_full = 0;
     fsc_bad_verdict = fsc_bad_chain = fsc_bad_counter = fsc_bad_frame = fsc_bad_position = 0;
     fsc_contended = fsc_fault_index = fsc_fault_count = 0;
 }

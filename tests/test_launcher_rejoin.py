@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from lockstep.launcher import lobby, netjoin, netlobby, netplay, rejoin, savedgames  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import netplay_fakes as fakes  # noqa: E402
 from master_support import RELEASE, MasterCase  # noqa: E402
 
 
@@ -366,6 +368,21 @@ class ManualWatchTests(HostWatchTests):
         w.poll()
         return [k for k, _ in self.slot_words]
 
+    def test_a_press_with_a_friend_in_the_waiting_room_reloads_everybody(self):
+        # 28 Dec: the host had chosen the fast way, the second player had come into the running game; the press for the third one
+        # sent the second through the running game once more, and the third stayed in the room
+        from lockstep.launcher import letin
+        room = types.SimpleNamespace(friends=lambda: [])
+        for ready, alone, sent in ((True, False, []), (False, False, [2]), (True, True, [2])):
+            with self.subTest(ready=ready, alone=alone):
+                w = self.join_watch(slots=(2, 3, 4))
+                w.room = letin.Door(room, clock=self.clock, log=self.lines.append)
+                w.room.friends, w.room.alone = [{'slot': 3, 'name': 'Tom', 'ready': ready}], alone
+                self.assertEqual(self.pressed(w, 'NATIVE_GATE DROP slot=3 step=1 why=empty', 'NATIVE_GATE DROP slot=4 step=1 why=empty'),
+                                 sent)
+                self.assertEqual(w.phase, 'joining' if sent else 'saving')
+                self.assertEqual(self.words, [] if sent else ['1'])
+
     def test_a_press_with_nobody_in_the_free_slots_saves_at_once(self):
         # 24 Dec: a player's late join parted at its first step, their slot was free again; the host's Resync asked that
         # slot to come back and nobody was there: 300 s, then the full resync. A slot nobody ever had was asked as well.
@@ -394,6 +411,22 @@ class ManualWatchTests(HostWatchTests):
         gone = [f'NATIVE_GATE DROP slot={k} tick=5100 waited_ms=0 at=x' for k in (2, 3)]
         self.assertEqual(self.pressed(w, *gone), [])
         self.assertEqual(w.phase, 'saving')
+
+    def test_on_the_servers_relay_the_hosts_own_x4_says_that_the_game_plays(self):
+        # 28 Dec, a test game over the server's relay: the waiting room took it for one that does not play yet and never reloaded it
+        from lockstep.launcher import nethost
+        step = '[=ERROR=] 4802.43 [X4LAN] NATIVE_GATE WORLD_HASH tick={} hash=x'
+        for own_relay, plays in ((False, True), (True, False)):                # (its own relay says its step itself)
+            w = self.join_watch(slots=(2,))
+            w.own_relay = own_relay
+            job = types.SimpleNamespace(flow=types.SimpleNamespace(session_info={'rejoin_watch': w}), session_tick=lambda: 0)
+            for line, now in (('NATIVE_GATE CHAT_ARMED slot=1', False), (step.format(1), False), (step.format(2), plays),
+                              (step.format(1), plays)):
+                w.client_line(1, line)
+                self.assertEqual((w.plays, nethost.HostJob.steps_run(job)), (now, now), (own_relay, line))
+        job.session_tick = lambda: 5
+        self.assertTrue(nethost.HostJob.steps_run(job))
+        self.assertFalse(nethost.HostJob.steps_run(types.SimpleNamespace(flow=types.SimpleNamespace(session_info={}), session_tick=lambda: 0)))
 
     def test_on_the_servers_relay_the_hosts_own_x4_says_who_is_back(self):
         # 24 Dec: no relay rows reach the host there; a quick resync that had worked was followed by the full one after 300 s
@@ -484,6 +517,90 @@ class ManualWatchTests(HostWatchTests):
             w.poll()                                                        # the full resync's first step
             self.assertEqual(self.words, ['1'], failure)
             self.assertEqual(w.phase, 'saving')
+
+    def test_an_automatic_way_back_that_fails_reloads_nobody(self):
+        # 28 Dec: a player who had parted was sent back by himself and closed X4; 300 s later everybody was reloaded,
+        # and nobody had pressed Resync
+        ways = {'closed': ('NATIVE_GATE DROP slot=2 tick=4510 waited_ms=0 at=x',),
+                'failed': ('NATIVE_GATE DROP slot=2 tick=4510 waited_ms=0 at=x', 'NATIVE_GATE JOIN slot=2 queued save_tick=4800',
+                           'NATIVE_GATE JOIN slot=2 failed reason=mismatch:digest_tick_4802 state=catching_up'),
+                'split': ('NATIVE_GATE JOIN slot=2 joined tick=5100', 'NATIVE_GATE DESYNC tick=5400 first=5400 mismatches=2 slots=2 active=3'),
+                'untold': ()}
+        for failure, rows in ways.items():
+            with self.subTest(failure=failure):
+                self.words.clear()
+                self.shown.clear()
+                w = self.join_watch(slots=(2, 3))
+                w.hotjoin_auto_on, w.player_names = True, {2: 'Bob', 3: 'Cara'}
+                if failure == 'untold':
+                    w.tell_slot = lambda k, word: self.slot_words.append((k, word))
+                w.relay_line('NATIVE_GATE DESYNC tick=4300 first=4300 mismatches=1 slots=2 active=3')
+                self.clock.now += rejoin.CHECK_MAX_S + 1
+                w.poll()
+                self.assertEqual([k for k, _ in self.slot_words], [2])
+                for line in rows:
+                    w.relay_line(line)
+                    w.poll()
+                for _ in range(40):                                         # twenty minutes on
+                    self.clock.now += 30
+                    w.poll()
+                self.assertEqual(self.words, [])                            # nobody saves, nobody ends
+                self.assertFalse(w.busy() or w.over() or w.phase in ('saving', 'joining', 'joincheck'), w.phase)
+                said = [s['news'] for s in self.shown if 'could not come back' in s.get('news', '')]
+                self.assertEqual(set(said), {'Bob could not come back into the game. Press Resync if everybody shall reload.'})
+                self.assertEqual(self.shown[-1]['phase'], 'flagged')        # the page offers the Resync
+                self.assertEqual(2 in w.away, failure in ('closed', 'failed'))
+                self.slot_words.clear()
+                w.request(True)                                             # the host presses: everybody, with a save of now
+                w.poll()
+                self.assertEqual((self.slot_words, self.words, w.phase), ([], ['1'], 'saving'))
+                self.assertIsNone(w.saved)
+
+    def test_who_came_back_after_all_is_an_ordinary_player_again(self):
+        w = self.join_watch(slots=(2, 3))
+        w.hotjoin_auto_on = True
+        w.relay_line('NATIVE_GATE DESYNC tick=4300 first=4300 mismatches=1 slots=2 active=3')
+        self.clock.now += rejoin.CHECK_MAX_S + 1
+        w.poll()
+        w.relay_line('NATIVE_GATE DROP slot=2 tick=4510 waited_ms=0 at=x')
+        self.clock.now += rejoin.JOIN_WAIT_S + 1
+        w.poll()
+        self.assertEqual((w.phase, w.dropped_slots, w.came_now()), ('play', {2}, [2]))
+        w.relay_line('NATIVE_GATE JOIN slot=2 joined tick=9100')
+        self.assertEqual((w.dropped_slots, w.away), (set(), set()))
+        self.assertEqual((self.shown[-1]['phase'], self.shown[-1]['text']), ('back', rejoin.TEXT['join_back']))
+        self.assertEqual(self.pressed(w), [2, 3])                           # the quick way for both, as ever
+
+    def test_who_came_back_on_the_servers_relay_counts_once_his_steps_match(self):
+        for ending in ('JOIN_ABORT tick=9000 k=2 reason=mismatch', 'WORLD_HASH tick=9101 hash=x'):
+            w = self.join_watch(slots=(2, 3))
+            w.own_relay, w.hotjoin_auto_on = False, True
+            w.client_line(1, 'SYNCVIEW_OUT first=4300 compared=4300 mismatches=1 diverged=true digests=1:aa,2:cc,3:aa')
+            w.client_line(1, 'SYNCVIEW_SPLIT kind=apart start=4300 last=4360 steps=60 why=stays digests=1:aa,2:cc,3:aa')
+            w.poll()
+            w.client_line(1, 'NATIVE_GATE JOIN_ABORT tick=4400 k=2 reason=dropped')
+            self.clock.now += rejoin.JOIN_WAIT_S + 1
+            w.poll()
+            self.assertEqual((w.phase, w.not_back, self.shown[-1]['phase']), ('play', (2,), 'flagged'))
+            w.client_line(1, 'NATIVE_GATE JOIN_HANDOVER tick=8990 k=2 at=9100')
+            w.client_line(1, 'NATIVE_GATE ' + ending)
+            back = 'WORLD_HASH' in ending
+            self.assertEqual((w.not_back, self.shown[-1]['phase']), (() if back else (2,), 'back' if back else 'flagged'))
+
+    def test_two_were_sent_back_and_one_came(self):
+        w = self.join_watch(slots=(2, 3, 4, 5))
+        w.hotjoin_auto_on, w.player_names = True, {2: 'Bob', 3: 'Cara'}
+        w.relay_line('NATIVE_GATE DESYNC tick=4300 first=4300 mismatches=1 slots=2,3 active=5')
+        self.clock.now += rejoin.CHECK_MAX_S + 1
+        w.poll()
+        self.assertEqual([k for k, _ in self.slot_words], [2, 3])
+        for line in ('DROP slot=2 tick=4510 waited_ms=0 at=x', 'DROP slot=3 tick=4510 waited_ms=0 at=x', 'JOIN slot=3 joined tick=5100'):
+            w.relay_line('NATIVE_GATE ' + line)
+        self.clock.now += rejoin.JOIN_WAIT_S + 1
+        w.poll()
+        w.poll()
+        self.assertEqual((w.phase, w.desync, w.dropped_slots), ('play', None, {2}))
+        self.assertEqual(self.shown[-1]['text'], rejoin.TEXT['not_back'].format(who='Bob'))
 
     def test_a_join_that_goes_on_step_by_step_is_waited_for(self):
         # sync-4, J2 13 Dec: X4 restarted, a 203 MB join save, a 2 min load, catch-up at 7.7 steps/s: handed over at 270 s
@@ -1007,6 +1124,50 @@ class JoinWatchTests(unittest.TestCase):
                     self.assertTrue(w.over(), lines)
                 self.assertEqual(len(asked), 3)
 
+    def test_the_server_says_that_the_game_has_ended_while_x4_still_catches_up(self):
+        # 27 Dec, a test game: the server's power line was cut while its player caught up; X4 made its steps and stood 6 minutes
+        for after in ('continued', 'plays'):
+            with self.subTest(after=after), tempfile.TemporaryDirectory() as tmp:
+                clock, lines, page, over = Clock(), [], [], [False]
+                answers = [False, True] if after == 'continued' else []
+                w = rejoin.Watch('join', tmp, clock() - 600, lines.append, clock=clock, share=page.append,
+                                 look=lambda: bool(answers and answers.pop(0)))
+                w.gone, w.late = (lambda: over[0]), True
+
+                def pass_s(seconds, step=None):
+                    for n in range(seconds):
+                        clock.now += 1
+                        if step:
+                            w.client_line(2, f'[X4LAN] NATIVE_GATE BREAKUP_RNG tick={step + n} installed=0 keyed=0')
+                        w.poll()
+                        if w.looking is not None:
+                            w.looking.join(5)
+                pass_s(60, step=2123)                                       # its steps end no question
+                self.assertFalse(w.lost_at or page or w.over(), lines)
+                over[0] = True
+                pass_s(3, step=2183)                                        # and take nothing back
+                self.assertEqual(page, [{'phase': 'restarting', 'text': rejoin.TEXT['look'].format(minutes=4)}])
+                if after == 'continued':
+                    pass_s(2 * rejoin.LOOK_EVERY_S, step=2186)
+                    self.assertTrue(w.over(), lines)
+                else:                                                       # a server that was wrong: it is handed over
+                    w.client_line(2, '[X4LAN] NATIVE_GATE JOIN_HANDOVER tick=7302 k=2 at=7310')
+                    pass_s(rejoin.LOOK_S)
+                    self.assertFalse(w.over() or w.lost_at, lines)
+                    self.assertEqual(page[-1], {'phase': 'play'})
+
+    def test_a_player_handed_over_asks_the_server_no_more(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock, asked = Clock(), []
+            w = rejoin.Watch('join', tmp, clock() - 600, lambda line: None, clock=clock, look=lambda: False)
+            w.gone, w.late = (lambda: asked.append(1)), True
+            w.client_line(2, '[X4LAN] NATIVE_GATE JOIN_HANDOVER tick=7302 k=2 at=7310')
+            for _ in range(20):
+                clock.now += 1
+                w.poll()
+        self.assertEqual(asked, [])
+        self.assertIsNone(w.lost_at)
+
     def test_a_player_who_leaves_the_ended_page_is_joined_to_nothing(self):
         for way in ('page', 'quit'):
             with tempfile.TemporaryDirectory() as tmp:
@@ -1043,7 +1204,8 @@ class JoinWatchTests(unittest.TestCase):
     def test_the_host_waits_at_its_resync_for_a_player_whose_line_went(self):
         drop = 'NATIVE_GATE DROP slot={} tick=18870 waited_ms=30004 total=1 why={} at=2026-12-25T12:00:00.000Z'
         for line, own, waited in ((drop.format(2, 'silent'), True, True), (drop.format(2, 'busy'), True, True),
-                                  (drop.format(2, 'left'), True, False),
+                                  (drop.format(2, 'left'), True, True),
+                                  (drop.format(2, 'x').replace(' why=x', ''), True, True),   # their X4 crashed, or Leave
                                   ('[X4LAN] NATIVE_GATE PLAYER_LOST slot=2 why=dropped', False, True),
                                   ('[X4LAN] NATIVE_GATE JOIN_DROPPED tick=18870 k=2 mask=02', False, False)):
             with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
@@ -1053,6 +1215,25 @@ class JoinWatchTests(unittest.TestCase):
                 self.assertEqual(w.came_now(), [2] if waited else [], lines)
                 clock.now += rejoin.LOOK_GONE_S + 1   # its launcher has stopped looking
                 self.assertEqual(w.came_now(), [])
+
+    def test_the_resyncs_lobby_waits_for_who_left_but_not_for_who_was_removed(self):
+        # A game of two on the host's own relay: player 2's X4 crashes, the host presses Resync. The lobby of the continued game
+        # took player 2 for gone for good and started at once ('everyone of the ended round is back').
+        drop = 'NATIVE_GATE DROP slot={} tick=900 waited_ms=0 total=1 at=2026-12-25T12:00:00.000Z'
+        kick = 'NATIVE_GATE KICK slot={} tick=900 at=2026-12-25T12:00:00.000Z'
+        for name, rows, came, parked in (('their X4 crashed', [drop.format(2)], [2], []),
+                                         ('removed by the host', [kick.format(2), drop.format(2)], [], [2]),
+                                         ('three: one crashed, one removed', [drop.format(3), kick.format(2), drop.format(2)], [3], [2]),
+                                         ('removed, let in again, crashed', [kick.format(2), drop.format(2), 'NATIVE_GATE JOIN slot=2 joined',
+                                                                             drop.format(2)], [2], [])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                clock, lines = Clock(), []
+                w = rejoin.Watch('host', tmp, clock() - 600, lines.append, clock=clock, own_relay=True)
+                for row in rows:
+                    w.relay_line(row)
+                clock.now += 60
+                info = rejoin.next_info({'rejoin': w.result()}, {'slot': 1}, lines.append)
+                self.assertEqual((info.get('came') or [], info.get('parked') or []), (came, parked), lines)
 
     def test_a_late_joiner_who_catches_up_goes_along_with_the_resync(self):
         # 25 Dec, a test game: the host's save at step 7670, the joiner at 5844: its X4 lost the relay without a word of the
@@ -1095,9 +1276,10 @@ class JoinWatchTests(unittest.TestCase):
         # 25 Dec, a test game: the host's Resync sent player 2 back into the kept game, their X4 refused the join before its
         # first step (reason 91), and their launcher left; the full resync that followed found nobody
         ended = '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p2 cause={} reason={} tick=13490 text=This game stopped taking part.'
-        for cause, reason in (('stop', 91), ('error', 0)):
+        # 28 Dec: the relay ended the join while their X4 loaded, and says so to its first report (193, as to who is dropped)
+        for cause, reason in (('stop', 91), ('error', 0), ('stop', 193)):
             for pressed in (True, False):
-                with self.subTest(cause=cause, pressed=pressed), tempfile.TemporaryDirectory() as tmp:
+                with self.subTest(cause=cause, reason=reason, pressed=pressed), tempfile.TemporaryDirectory() as tmp:
                     answers = [False] * (rejoin.LOOK_S // rejoin.LOOK_EVERY_S + 10) + [True] * pressed   # later than LOOK_S
                     w, pass_s, lines, asked = self.lost_watch(tmp, answers, ticks=(), late=True, end=ended.format(cause, reason))
                     pass_s(rejoin.LOOK_APART_S + 20)
@@ -1135,6 +1317,59 @@ class JoinWatchTests(unittest.TestCase):
         self.assertFalse(netlobby.continued_look(mock.Mock(net=net, master=lambda: (None, 'silent')), info)())
         for other in ({'role': 'host'}, {'code': ''}, {'game_id': ''}):   # a LAN game has no code
             self.assertIsNone(netlobby.continued_look(flow, dict(info, **other)))
+
+    def test_the_look_asks_the_host_when_the_server_was_started_again(self):
+        """26 Dec: the lobby server restarted; a player who had fallen out before looked for the continued game by the old code
+        alone, and it had a new one. The real lobby of a host answers here; the server's half is a stand-in."""
+        from lockstep.launcher import nat, netlan
+
+        class Refused(Exception):
+            status = 404
+        found = {}
+
+        class Server:
+            def code(self, code):
+                if code not in found:
+                    raise Refused(code)
+                return found[code]
+        net = {'masterclient': mock.Mock(MasterError=Refused), 'nat': nat}
+        flow = mock.Mock(net=net, master=lambda: (Server(), ''))
+        with tempfile.TemporaryDirectory() as tmp:
+            port = fakes.free_port_pair()
+            host = netlan.GameHost(port, 3, 'rel-1', 'kit-1', netlan.AllowList(Path(tmp) / 'allow.txt'), log=lambda text: None,
+                                   bind='127.0.0.1')
+            old, new = (nat.normalize_code(code) for code in ('K7QX-3FNA', 'M8RT-5HJK'))
+            info = {'role': 'join', 'mode': 'direct', 'code': old, 'game_id': '1' * 16, 'game_name': 'Our game', 'slot': 2,
+                    'address': '127.0.0.1', 'tcp_port': host.port}
+            stop = threading.Event()
+
+            def serve():
+                while not stop.is_set():
+                    host.poll()
+                    time.sleep(0.01)
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                look = netlobby.continued_look(flow, info)
+                host.game_id, host.code = '1' * 16, old        # the old game still runs at the host
+                self.assertFalse(look())
+                host.reports_only = True                        # it is over, the next one is not open
+                self.assertFalse(look())
+                host.reports_only = False
+                host.game_id, host.code = '2' * 16, new        # the continued game's lobby
+                self.assertFalse(look())                        # the server does not know that code (yet)
+                found[new] = {'game_id': '2' * 16, 'name': 'Another game'}
+                self.assertFalse(look())                        # the same PC hosts something else
+                found[new] = {'game_id': '2' * 16, 'name': 'Our game'}
+                self.assertTrue(look())
+                self.assertFalse(host.players)                  # nobody was given a place for asking
+                for other in ({'mode': 'relay', 'address': ''}, {'address': ''}, {'tcp_port': 0}):
+                    self.assertFalse(netlobby.continued_look(flow, dict(info, **other))())
+            finally:
+                stop.set()
+                thread.join(2)
+                host.close()
+            self.assertFalse(look())                            # nobody listens there: the server's word stands
 
     def test_a_joiner_ends_with_the_session_and_joins_again(self):
         clock = Clock()
@@ -1295,6 +1530,37 @@ class PlayResyncTests(unittest.TestCase):
         self.assertTrue(session.PLAY_RESYNC_LINE.startswith('X4LAN_CONFIG.native_gate_play_resync = true'))
 
 
+class NotBackTests(unittest.TestCase):
+    """The host's page behind a Resync names who did not come back and what brings them back."""
+    def lines(self, stand_in, rejoined):
+        import types
+        from lockstep.launcher import nethost
+        job, self.said = nethost.HostJob.__new__(nethost.HostJob), []
+        job.flow = types.SimpleNamespace(log=self.said.append, config=netplay.FlowConfig(kit=None, release='r', rejoin=rejoined))
+        start, game = types.SimpleNamespace(stand_in=stand_in), {'names': {2: 'Ana', 3: 'Kim'}}
+        job.note_not_back(start, game)
+        lines = nethost.parked_lines(start, game)
+        self.assertLessEqual(max(map(len, lines), default=0), netplay.LINE_MAX_CHARS)
+        return lines
+
+    def test_who_was_in_the_round_before_and_is_not_back(self):
+        lines = self.lines((2,), {'role': 'host', 'game_id': 'aaaa1111'})
+        self.assertEqual(lines, ['player 2 (Ana) did not come back after the Resync: the game went on without them.',
+                                 'To play together again, save and continue the game: they can join the lobby before it starts.'])
+        self.assertEqual(self.said, ['netplay: player(s) 2 did not come back after the Resync: the game goes on without them'])
+
+    def test_beside_one_who_was_away_before(self):
+        lines = self.lines((2, 3), {'role': 'host', 'game_id': 'aaaa1111', 'parked': [3]})
+        self.assertEqual((len(lines), lines[0][:14]), (3, 'player 2 (Ana)'))
+        self.assertTrue(lines[2].startswith('Parked for this session: player 3 (Kim)'), lines)
+
+    def test_a_continued_game_and_a_whole_round_say_nothing_of_it(self):
+        self.assertEqual([line[:23] for line in self.lines((2,), None)], ['Parked for this session'])
+        self.assertEqual(self.said, [])
+        self.assertEqual(self.lines((), {'role': 'host', 'game_id': 'aaaa1111'}), [])
+        self.assertEqual(self.said, [])
+
+
 class SlotKeyTests(unittest.TestCase):
     def test_a_nameless_player_gets_its_old_slot_back(self):
         from lockstep.launcher import nethost
@@ -1352,11 +1618,174 @@ class RejoinThroughTheRealMaster(MasterCase):
         info = job.look_up(client, old['code'], None, None)
         self.assertEqual(made[0]['code'], old['code'])               # the continued game has the old code
         self.assertEqual(info['game_id'], made[0]['game_id'])
-        self.assertTrue(any('Restarting after the desync' in line for lines in shown for line in lines))
-        # a first round (no rejoin): an unknown code fails at once, as before
+        self.assertTrue(any('The game restarts' in line for lines in shown for line in lines))
+        # a first round (no rejoin): an unknown code fails once it was asked for CODE_AGAIN_S
         Flow.config = netplay.FlowConfig(kit=None, release=RELEASE)
-        with self.assertRaises(netplay.JobFailed):
+        with mock.patch.object(netjoin, 'CODE_AGAIN_S', 0), self.assertRaises(netplay.JobFailed):
             job.look_up(client, 'ABCD-EFGH', None, None)
+
+
+    def test_the_joiner_is_told_when_the_host_could_not_open_it_and_joins_when_the_host_tries_again(self):
+        from lockstep.launcher import masterclient, nethost
+        client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}', timeout=10)
+        old = client.create_game('Friday', False, RELEASE, 2, 'c' * 64, open_slots=(), want='auto')
+        gave_up, code, delete = [], client.code, client.delete
+
+        def told(game_id, secret, over=False):   # the server's half, which this line's server does not have yet
+            gave_up.extend([game_id] if over else [])
+            return delete(game_id, secret, over=over)
+
+        def asked(wanted):
+            try:
+                return code(wanted)
+            except masterclient.MasterError as error:
+                raise masterclient.MasterError('not_continued', str(error), 404) if gave_up else error
+        client.code, client.delete = asked, told
+        client.resync(old['game_id'], old['secret'], '2:-:-:-')
+        client.delete(old['game_id'], old['secret'])
+        back = {'game_id': old['game_id'], 'secret': old['secret']}
+
+        def host_round(begun, rejoin):   # the host's round after the resync, ended as a job ends
+            job = nethost.HostJob.__new__(nethost.HostJob)
+            job.flow = mock.Mock(net=netplay.Network(), master=lambda: (client, ''),
+                                 config=netplay.FlowConfig(kit=None, release=RELEASE, rejoin=rejoin))
+            job.begun = begun
+            job.tell_not_continued()
+        shown = []
+
+        def sleep(seconds):
+            if len(shown) == 2:
+                host_round(True, back)           # its session began: nothing is said
+                host_round(False, None)          # no round after a resync: nothing either
+            elif len(shown) == 3:
+                host_round(False, back)
+            elif len(shown) == 5:
+                client.create_game('Friday', False, RELEASE, 2, 'c' * 64, open_slots=(), want='auto', continues=back)
+        job = joiner_job(netplay.FlowConfig(kit=None, release=RELEASE, rejoin={'role': 'join', 'game_id': old['game_id'], 'slot': 2}),
+                         sleep)
+        job.show = lambda *lines, **fields: shown.append(' '.join(lines))
+        self.assertNotEqual(job.look_up(client, old['code'], None, None)['game_id'], old['game_id'])
+        self.assertEqual(['could not open the next game' in words for words in shown[1:]], [False, False, True, True])
+        self.assertEqual(gave_up, [old['game_id']])   # once: not where its session began, nor where no resync was
+
+    def test_a_server_that_does_not_know_the_word_keeps_the_code_for_the_hosts_next_try(self):
+        from lockstep.launcher import masterclient, nethost
+        client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}', timeout=10)
+        old = client.create_game('Friday', False, RELEASE, 2, 'c' * 64, open_slots=(), want='auto')
+        client.resync(old['game_id'], old['secret'], '2:-:-:-')
+        back, logs = {'game_id': old['game_id'], 'secret': old['secret']}, []
+        for ended in (True, False):   # the ended game's own delete came first, or it is this one that ends it
+            if ended:
+                client.delete(old['game_id'], old['secret'])
+            job = nethost.HostJob.__new__(nethost.HostJob)
+            job.flow = mock.Mock(net=netplay.Network(), master=lambda: (client, ''), log=logs.append,
+                                 config=netplay.FlowConfig(kit=None, release=RELEASE, rejoin=back))
+            job.tell_not_continued()
+            new = client.create_game('Friday', False, RELEASE, 2, 'c' * 64, open_slots=(), want='auto', continues=back)
+            self.assertEqual(new['code'], old['code'])
+            back = {'game_id': new['game_id'], 'secret': new['secret']}
+            client.resync(new['game_id'], new['secret'], '2:-:-:-')
+            old = {**new, 'code': old['code']}
+        self.assertEqual(len(logs), 2)
+
+
+class CloudflareGameOfAServerStartedAgain(MasterCase):
+    """26 Dec: the lobby server restarted under a game over Cloudflare's relay. Its players find the round after a Resync by the
+    code alone, the word carried the old code, and the server had given the next round a new one: they looked until the end.
+    The real server and client here; no X4, no relay."""
+    hook = False
+
+    def setUp(self):
+        super().setUp()
+        import types
+        from lockstep.launcher import masterclient, nethost
+        self.client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}', timeout=10)
+        self.game = nethost.checked_created(self.client.create_game('Friday', True, RELEASE, 2, 'c' * 64, want='relay'))
+        self.game.update(master=self.client, public=True, names={}, open=[], rejoin=1)
+        self.old, self.said = dict(self.game), []
+        job = self.job = nethost.HostJob.__new__(nethost.HostJob)
+        job.host_slot = 1
+        job.flow = types.SimpleNamespace(log=self.said.append, session_info={'game_name': 'Friday'}, net=netplay.Network(),
+                                         config=types.SimpleNamespace(port=47000, release=RELEASE, rejoin=None))
+        job.own_slot, job.lan_candidates = (lambda: 1), (lambda: ['192.0.2.10'])
+        self.start = types.SimpleNamespace(mode='relay', path='turn', clients=2, token='', relay=object())
+        self.game['heartbeat'] = self.beat = netplay.Heartbeat(self.client, self.game['game_id'], self.game['secret'],
+                                                               (masterclient.MasterError,), log=self.said.append, interval=0.05,
+                                                               state=lambda: ('session', 9), on_forgotten=job.server_forgot)
+        self.addCleanup(self.beat.stop)
+        self.info = job.rejoin_info(self.start, self.game)
+        self.assertTrue(fakes.wait_for(lambda: self.beat.beats, 5))
+
+    def started_again(self):
+        with self.master.lock:
+            self.master.games.clear()
+            self.master.codes.clear()
+
+    def word(self):
+        return rejoin.parse_where(self.info['where']()[2:])
+
+    def test_the_word_carries_a_living_code_and_the_next_round_takes_it(self):
+        self.started_again()
+        self.assertTrue(fakes.wait_for(lambda: self.game.get('new_code') == 'open', 5), self.said)
+        beats = self.beat.beats
+        self.assertTrue(fakes.wait_for(lambda: self.beat.beats > beats + 1, 5))     # the new entry is kept alive
+        self.assertNotEqual(self.game['code'], self.old['code'])
+        self.assertEqual((self.word()['code'], self.info['game_id']), (self.game['code'], self.game['game_id']))
+        self.assertFalse(self.client.games(RELEASE))                                # nobody is shown it, a public game's neither
+        self.assertTrue(self.info['master_tell']('1'))
+        self.assertEqual(self.client.code(self.game['code'])['game_id'], self.game['game_id'])
+        code = self.word()['code']
+        self.assertTrue(self.info['master_tell'](self.info['where']()))
+        # a guest of the old game looks now: nothing there yet, then the continued game, by the word's code
+        made, guest = [], joiner_job(netplay.FlowConfig(kit=None, release=RELEASE, rejoin={'role': 'join', 'game_id': self.old['game_id'], 'slot': 2}))
+
+        def sleep(seconds):
+            if not made:
+                made.append(self.client.create_game('Friday', True, RELEASE, 2, 'c' * 64, want='relay',
+                                                    continues={'game_id': self.info['game_id'], 'secret': self.info['secret']}))
+        guest.sleep = sleep
+        self.assertEqual(rejoin.join_text({'mode': 'relay', 'code': self.old['code']}, self.word()), 'JOINCODE|' + code)
+        found = guest.look_up(self.client, code, None, None)
+        self.assertEqual((made[0]['code'], found['game_id']), (code, made[0]['game_id']))
+        self.job.server_forgot()                                                     # its own end is no reason for another
+        self.assertEqual(self.game['code'], code)
+
+    def test_a_next_round_opened_before_the_word_was_sent_has_it_too(self):
+        """The server's copy of the word goes on a thread of its own (netlobby.also_tell): it may come second."""
+        self.started_again()
+        self.assertTrue(fakes.wait_for(lambda: self.game.get('new_code') == 'open', 5), self.said)
+        made = self.client.create_game('Friday', True, RELEASE, 2, 'c' * 64, want='relay',
+                                       continues={'game_id': self.info['game_id'], 'secret': self.info['secret']})
+        self.assertEqual(made['code'], self.word()['code'])
+        self.assertTrue(self.info['master_tell'](self.info['where']()))
+        self.assertEqual(self.client.code(made['code'])['game_id'], made['game_id'])
+
+    def test_a_restart_just_before_the_press_is_seen_by_its_first_word(self):
+        self.beat.every(60)
+        time.sleep(0.2)
+        self.started_again()
+        self.assertFalse(self.info['master_tell']('1'))
+        self.assertEqual(self.game.get('new_code'), 'open')
+        self.assertEqual(self.client.code(self.word()['code'])['game_id'], self.game['game_id'])
+
+    def test_a_direct_game_and_a_server_without_room_open_nothing(self):
+        import types
+        self.started_again()
+        self.assertTrue(fakes.wait_for(lambda: self.game.get('new_code') == 'open', 5), self.said)
+        other = type(self.job).__new__(type(self.job))
+        other.__dict__.update({k: v for k, v in self.job.__dict__.items() if k != 'new_code_for'})
+        direct = types.SimpleNamespace(mode='direct', path='', clients=2, token='', relay=object())
+        self.assertFalse(other.rejoin_info(direct, self.game)['again'])
+        with mock.patch.object(other.flow.config, 'rejoin', {'game_id': 'x'}):   # a restart's round says so (/restart -N)
+            self.assertTrue(other.rejoin_info(direct, self.game)['again'])
+        self.assertFalse(hasattr(other, 'new_code_for'))
+        before, self.master.limits.games_max = dict(self.game), 0
+        self.beat.every(60)
+        time.sleep(0.2)
+        self.started_again()
+        self.job.server_forgot()
+        self.assertEqual(self.game['code'], before['code'])
+        self.assertTrue(any('no new code for this game' in line for line in self.said), self.said)
 
 
 def joiner_job(config, sleep=None):
@@ -1547,13 +1976,26 @@ class UploadWaitTests(unittest.TestCase):
                                                                    'save_sha256': 'a' * 64})
         master = self.Master([self.files('a' * 64), self.files('a' * 64), self.files('b' * 64)])
         job = joiner_job(config)
-        joined = job.master_join(master, 'new', 'ABCD-EFGH')
+        joined = job.master_join(master, 'old', 'ABCD-EFGH')
         self.assertEqual(master.joins, 3)
         from lockstep.launcher import netkit
         self.assertEqual(joined['files'][netkit.SESSION_SAVE]['sha256'], 'b' * 64)
         # a first join (no restart) takes whatever the host offers
         master = self.Master([self.files('a' * 64)])
         self.assertEqual(joiner_job(netplay.FlowConfig(kit=None, release='r')).master_join(master, 'g', 'ABCD-EFGH')['slot'], 2)
+
+    def test_the_hosts_next_round_from_the_same_save_is_joined_at_once(self):
+        # 28 Dec, a test game: the host's X4 fell 1,600 steps behind a reload, and its launcher went on from the same save. The
+        # new game had all three files; the friends waited for others until they were out
+        from lockstep.launcher import netkit
+        kept = {'role': 'join', 'game_id': 'old', 'slot': 2, 'save_sha256': 'c' * 64, 'save_listed_sha256': 'a' * 64}
+        master = self.Master([{}, self.files('a' * 64)])
+        joined = joiner_job(netplay.FlowConfig(kit=None, release='r', rejoin=kept)).master_join(master, 'new', 'ABCD-EFGH')
+        self.assertEqual((master.joins, joined['files'][netkit.SESSION_SAVE]['sha256']), (2, 'a' * 64))   # (not before it is whole)
+        # a round that does not know its game's id cannot tell the two apart: it waits, as before
+        master = self.Master([self.files('a' * 64), self.files('b' * 64)])
+        joiner_job(netplay.FlowConfig(kit=None, release='r', rejoin={**kept, 'game_id': ''})).master_join(master, 'new', 'ABCD-EFGH')
+        self.assertEqual(master.joins, 2)
 
     def test_after_a_join_resync_the_same_game_is_joined_again_in_its_own_slot(self):
         # sync-4, J1 13 Dec: the round after a join resync takes the host's same game and session save, asks its slot
@@ -1812,6 +2254,43 @@ class PlayRestartTests(PlayResyncTests):
         self.assertEqual(Path(w.saved['save']), before)
         self.assertIsNone(rejoin.origin_entry(Path(self.tmp.name) / 'nothing.xml.gz'))
 
+    STOP = '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p1 cause=stop reason=7 tick=0'
+
+    def stopped_with_its_save_under_way(self):
+        w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock)
+        w.client_line(1, self.STOP)
+        return w, types.SimpleNamespace(milestone_pending=[{'local': True, 'name': 'stop-t0'}], zipping=lambda: False)
+
+    def test_a_press_before_the_save_of_the_stop_is_home_waits_for_it(self):
+        """27 Dec: a game stopped at step 0, its host pressed Restart 4 s later, the stop's save came home after 9 s: the
+        press was answered 'no save' and lost, and the page took no other one for 30 s."""
+        w, keeper = self.stopped_with_its_save_under_way()
+        self.assertTrue(w.restart())
+        self.assertFalse(w.restart())   # one press is enough
+        for _ in range(3):
+            self.clock.now += 2
+            w.poll(keeper)
+        self.assertTrue(w.busy())       # the round is held for it
+        self.assertFalse((self.run / 'restart-state.lua').exists())   # no 'no save' for the page: it shows the press
+        any_save(self.run, 'player', 'stop-t0', 0, kind='player')
+        keeper.milestone_pending = []
+        self.clock.now += 2
+        w.poll(keeper)
+        self.assertEqual((w.phase, w.saved['tick'], w.result()['restart']), ('ending', 0, True))
+        self.assertIn('phase="restarting"', self.state())
+
+    def test_a_press_whose_save_never_comes_is_answered_and_may_be_made_again(self):
+        w, keeper = self.stopped_with_its_save_under_way()
+        self.assertTrue(w.restart())
+        self.clock.now += rejoin.STOP_SAVE_WAIT_S
+        w.poll(keeper)
+        self.assertEqual((w.phase, w.busy(), w.restarting), ('play', False, False))
+        self.assertIn('phase="none",text="There is no save of this game to restart from yet."', self.state())
+        keeper.milestone_pending = []
+        self.assertTrue(w.restart())    # nothing under way: answered at the next look
+        w.poll(keeper)
+        self.assertEqual(w.phase, 'play')
+
     def test_a_resync_under_way_is_not_restarted_and_a_joiner_never(self):
         any_save(self.run, '', 'c1-t1800', 1800)
         w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock)
@@ -1966,6 +2445,51 @@ class RealLayoutRestartTests(PlayResyncTests):
         (self.continued / 'continued-from.json').unlink()
         (self.continued / 'resumed-from.json').write_text(json.dumps({'save': str(later)}), encoding='utf-8')
         self.assertEqual(rejoin.origin_entry(self.snapshot)['tick'], 2000)       # x4ls resume's marker
+
+
+class HostedRestartListTests(unittest.TestCase):
+    """28 Dec, a played game: behind the host's /restart, '/restart -2' was refused, 'Only 1 save of this game'. A game
+    hosted from the page has a run folder for each round, and its continued sessions lie in sessions/continue-*; each was
+    made in a folder ...new-<time>, which the sidecars of its saves still name."""
+
+    def setUp(self):
+        import hashlib
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+        def session(key, save, data):
+            folder = self.tmp / 'sessions' / key
+            (folder / 'overlay').mkdir(parents=True)
+            (folder / 'session-save.xml.gz').write_bytes(b'x')
+            (folder / 'continued-from.json').write_text(json.dumps({
+                'milestone': str(save), 'sidecar': str(save.with_name(save.name.split('.')[0] + '.json')),
+                'sha256': hashlib.sha256(data).hexdigest()}), encoding='utf-8')
+            return folder / 'session-save.xml.gz'
+
+        def save(run, name, tick, key, minute, **more):   # as the sidecar says: the session's folder before its rename
+            data = f'{run}-{tick}'.encode()
+            made = real_save(self.tmp / run / 'saves' / ('player' if 'desync' in name else ''), name, tick, data=data,
+                             collected=f'2026-12-28 18:{minute}:00', snapshot=self.tmp / 'sessions' / f'{key}.new-17' / 'session-save.xml.gz', **more)
+            side = made.with_name(f'{name}.json')
+            told = json.loads(side.read_text(encoding='utf-8'))
+            side.write_text(json.dumps(dict(told, overlay=str(self.tmp / 'sessions' / key / 'overlay'))), encoding='utf-8')
+            return made, data
+        old = save('old', 'c1-t5000', 5000, 'gone', 10)
+        self.first = session('continue-r-1', *old)                       # the saved game the host continued
+        save('round1', 'c1-t2653', 2653, 'continue-r-1', 30, client=1)   # its autosave
+        self.second = session('continue-r-2', *save('round1', 'g-desync-t4054', 4054, 'continue-r-1', 40, kind='player'))
+
+    def saves(self, run, snapshot, **info):
+        flow = types.SimpleNamespace(state=mock.Mock(), backend=None)
+        start = types.SimpleNamespace(slot=1, host_slot=1, snapshot=snapshot, arm_at=0, overlay=None, open_slots=())
+        watch = netlobby.rejoin_watch(flow, start, None, self.tmp / run, lambda text: None, {'players': 2, **info})
+        return [e['tick'] for e in watch.saves()]
+
+    def test_behind_a_restart_the_older_saves_stay_in_the_list(self):
+        self.assertEqual(self.saves('round1', self.first), [4054, 2653, 5000])
+        self.assertEqual(self.saves('round2', self.second, again=True), [4054, 2653, 5000])
+        self.assertEqual(self.saves('round2', self.second), [4054])   # continued as a saved game: that save alone, as before
 
 
 class RestartNowAndBackTests(unittest.TestCase):

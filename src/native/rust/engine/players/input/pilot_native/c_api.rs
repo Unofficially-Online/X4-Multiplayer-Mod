@@ -3,8 +3,8 @@
 //! refused ids' table and the entry patches' table with the routers (kept C: c_shared.h, c_kept.h), the 16-byte
 //! entry swap (c_kept_sites.h), the first failing pin, stock's pin state and the arming's refusal (c_kept_pins.h),
 //! pilot_stock's state, the slot modules the pass schedule and the restore chain call, and pilot_inputs' record.
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::{Address, CText};
 
 use super::state::STATE;
@@ -589,7 +589,7 @@ x4::c_api! {
             "(void)(pstk_flight = 0, pstk_flight_known = 1, pstk_capture_start = tick, pstk_first_apply = tick + pilot_delay_for(tick))";
         fn stock_flight_clear() = "(void)(pstk_flight = 0, pstk_flight_known = 1)";
         fn stock_reedge_space() =
-            "(void)((pstk_capturing && pstk_capture_slot == 1 && pstk_local_active == 1) ? pstk_record_event(PSTK_SPACE, 8, 1u) : 0)";
+            "(void)((pstk_capturing && pstk_capture_slot == 1 && (pstk_local_active == 1 || pfoot_k1_held > 0)) ? pstk_record_event(PSTK_SPACE, 8, 1u) : 0)";
         fn set_replay_phase(v: c_int) = "(void)InterlockedExchange(&pstk_replay_phase, v)";
         fn stock_status(out: *mut c_char, capacity: usize) -> c_int = "pkey_stock_status(out, capacity)";
         fn stock_local_drain() = "pstk_local_drain()";

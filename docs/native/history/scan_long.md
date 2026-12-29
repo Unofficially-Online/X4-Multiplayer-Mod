@@ -75,3 +75,40 @@ back since the frame before, and the same for the step clock alone after a '|' (
 The display time uses the drawing thread's game time (the step whose picture the frame draws; a render-only frame's or
 the midstep's thread time is still that step's). The last simulated step's time ran ahead of it in the midstep frame,
 and the ring went back at the next frame: in one live run 146 of 362 frames.
+
+## 28 Dec: the charge's sound
+
+A player of 0.29.5.4: no build-up sound while the long-range scan charges, so nobody can tell by ear when to let go.
+X4 starts it inside its own charge start (0x731a50: the ship's scanner 0x354020, its macro 0x8fa5c0 or the default one,
+the scanner's defaults 0x7ae550, the sound at +0x140, the start 0x731730; the voice stands in the player's +0x8a640), and
+ours stands in for that function. Now our charge start does the same (charge_sound.rs): the look-up on every client
+alike, the sound for the player who charges, on that player's PC alone. X4's send ends the voice itself, its leaving of
+the mode too; a charge cancelled in any other way ends it here (0x7317e0). As in X4, a charge held too long keeps its
+sound until the button is let go. The sound starts with the step that applies the press, the input delay after it; a
+release at the sound's end still counts as full (the window is 0.2 s and the delay). Its two random draws are on the
+sound words (native_gate_sound_rng). When X4's five functions are not the ones read, the scan stays silent as before
+(SCAN_LONG sound=-); else the row counts started / with a voice / ended / no sound known.
+
+## 2026-12-29: what a scan finds is its player's
+
+A player of 0.29.4 reported it with three logs: player 2 sent twelve scans, all at full power, and saw nothing of them on
+the map; player 1 had not scanned and saw land he had not been to. READING of X4 9.00: the scan (0x731bc0) posts a
+LongRangeScanPing event on every object in reach, due when the ping is there. What it meets (0x6d0f70, the same for all
+objects) goes into the long-range memory of the universe's player (+0x4d9d0), who hears of it by PlayerDetectedObject. The
+event is delivered in nobody's scope, so that player is player 1 on every PC. The map asks the memory of the player of
+its PC. No two worlds parted by it.
+
+`scan_long/finds.rs` takes the scan's three posts and the one call that stores a find. A ping carries its sender in the
+seven bytes of the event that X4 allocates and does not write (+0x19 to +0x1f). The find goes to that player, with X4's
+own function and in his slot's scope, so his scripts hear of it as player 1's do: they take PlayerDetectedObject from the
+universe's player alone (0xcb6630). Without the scope the find was in his memory and no script of his heard a word
+(MEASURED, 29 Dec: 6 finds of player 2, none told, both PCs alike). The players of one company get it into their memory
+as well, without that word: until now player 1 alone saw everybody's finds, and one company looks at one map. Scripts
+that nobody owns are told of player 1's finds alone.
+
+A save keeps none of these bytes. A ping that is under way in a save is player 1's on every PC: after a load nobody has a
+mark of this world, and behind the save of a player who comes in later the others change theirs in the same step.
+
+Left open (READING): X4 stores no find of a thing that its one player faction sees at that moment (0x6d0f70 asks the
+object, slot 799, before it comes to our place). So where the players have companies of their own, player 2's scan does
+not remember what player 1's company sees just then.

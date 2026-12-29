@@ -533,7 +533,10 @@ pub fn on_sector_move(tick: u64, sector_key: u64, attention: i32, player_in_sect
 
     let last_tick = STATE.last_seen_tick.get();
     if last_tick != u64::MAX && tick != last_tick {
-        if STATE.replan_pending.get() && STATE.sector_count.get() != 0 && STATE.last_plan_tick.get() != last_tick {
+        if STATE.replan_pending.get()
+            && STATE.sector_count.get() != 0
+            && STATE.last_plan_tick.get() != last_tick
+        {
             run_replan(last_tick);
         }
         STATE.replan_pending.set(false);

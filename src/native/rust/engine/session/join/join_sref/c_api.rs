@@ -1,9 +1,9 @@
 //! What the C unit sees of join sref while C code still reads it (tools/dev/rust_shell.py), and what join sref takes
 //! from the kept C part (join_sref/c_kept.h: X4's four calls taken and given back; c_shared.h: the two buffers'
 //! pointers) and from the join (the package tables, C's join_tables).
+use crate::win_ffi::{c_long, c_ulong};
 use x4::Address;
 use x4::c::*;
-use crate::win_ffi::{c_long, c_ulong};
 
 use super::state::STATE;
 use super::types::{AHEAD, KIND_POSITION, KIND_ROTATION, NOTES_CAPACITY, SrefRecord, value_bytes};

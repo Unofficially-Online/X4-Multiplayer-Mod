@@ -46,7 +46,8 @@ def clean(names):
 
 def off(environ=None):
     """The packs a new game made now leaves out ((): none)."""
-    return clean((os.environ if environ is None else environ).get(ENV, '').split(','))
+    from . import mods
+    return clean(mods.environment(environ).get(ENV, '').split(','))
 
 
 def activate(names, environ=None):
@@ -60,12 +61,17 @@ def activate(names, environ=None):
     return names
 
 
+def left_of_save(used, installed):
+    """The installed packs a save was made without (used, installed: {DLC id: version}; one of them not known: none)."""
+    known = isinstance(used, dict) and isinstance(installed, dict)
+    return clean(set(installed) - set(used) if known else ())
+
+
 def for_save(used, installed, environ=None):
     """CONTINUE and Resync: left out is exactly what the save was made without (used, installed: {DLC id: version}; one of
     them not known: nothing), whatever the Host form says now. So the game data read for this game, and the starts a late
     joiner may choose from, are the ones its X4 runs. Returns them."""
-    known = isinstance(used, dict) and isinstance(installed, dict)
-    return activate(set(installed) - set(used) if known else (), environ)
+    return activate(left_of_save(used, installed), environ)
 
 
 def of_new_game(installed, environ=None):

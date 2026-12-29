@@ -3,8 +3,8 @@
 //! install, the gate's thread and step.
 use core::ffi::{c_int, c_uint};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::hook::Code;
 use x4::{Address, Component, Row, data};
 

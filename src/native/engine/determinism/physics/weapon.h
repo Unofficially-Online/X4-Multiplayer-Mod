@@ -23,6 +23,7 @@
 /* ---- Sites and records ---- */
 
 /* Fixture guns are identified by actor and upgrade slot, never by the process-local ID order. */
+#include "core/script_cuts.h"
 #include "determinism/physics/weapon/types.h"
 #include "determinism/physics/weapon/c_shared.h"
 /* ---- Registration ---- */
@@ -115,7 +116,9 @@ static void weapon_move(void *self) {
     weapon_fn original = (weapon_fn)(X4P(WEAPON_MOVE));
     weapon_sample *s = NULL;
     unsigned actor = 0, slot = 0;
-    if (stats.active && boot_phase == 3 && GetCurrentThreadId() == ui_thread) {
+    /* Only a test fixture registers guns. Without one the 960 records (54 KB) were searched for every gun X4 moves
+     * on the simulation thread: 2.2 ms a step on the busy save with sectors shared (26 Dec). */
+    if ((weapon_registered || !x4_script_cut(SCRIPT_CUT_GUNS)) && stats.active && boot_phase == 3 && GetCurrentThreadId() == ui_thread) {
         for (unsigned i = 0; i < ACTOR_CAPACITY && !s; i++) {
             for (unsigned j = 0; j < WEAPON_SLOTS; j++) {
                 weapon_sample *candidate = &weapon_samples[i][j];

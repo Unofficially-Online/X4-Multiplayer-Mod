@@ -3,8 +3,8 @@
 //! c_shared.h), the walk camera and present scopes, the status registry.
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{
     camera, camera_controller, camera_movement_controller as link_class,
     cockpit_head_camera_movement_controller as head, navigation_controller, player_controller, positional,
@@ -27,8 +27,8 @@ use super::{
     status_write,
 };
 
-/// The Lua status method's buffer (`char out[1024]`).
-pub const STATUS_BYTES: usize = 1024;
+/// The Lua status method's buffer (`char out[2048]`).
+pub const STATUS_BYTES: usize = 2048;
 
 /// X4's head maker as the hook replaces it (hown_make_fn): (controller).
 pub type MakeHead = extern "C" fn(*mut c_void);

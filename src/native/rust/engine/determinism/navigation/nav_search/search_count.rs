@@ -4,6 +4,8 @@
 use x4::float::to_u64_c;
 use x4::{Address, Ordering, os};
 
+use crate::determinism::flight::dock_pause;
+
 use super::c_api;
 use super::state::{STATE, mode};
 use super::types::{BUDGET_MAX, Mode, PAST, STOP_BUDGET, STOP_CLOCK, ThreadSearch, UNLIMITED};
@@ -49,8 +51,14 @@ pub fn close() {
     });
 }
 
+/// What the searches have come to, this thread's last one with them: how many, their nodes, those the budget stopped.
+pub(crate) fn counts() -> [i64; 3] {
+    close();
+    [&STATE.searches, &STATE.steps, &STATE.stops].map(|count| count.load(Ordering::SeqCst))
+}
+
 /// The loop's start: the thread's count reset with its budget, then X4's counter read into `out`. `frame`: the
-/// loop's rbp, whose limit it reads (none: below every limit).
+/// loop's rbp, whose limit it reads (none: below every limit). In a ship's pause it gives up at once (`dock_pause`).
 pub fn start(frame: Address) -> i64 {
     close();
     let limit = if frame.is_null() {
@@ -58,7 +66,7 @@ pub fn start(frame: Address) -> i64 {
     } else {
         frame.offset(nav_graph::SEARCH_LOOP_FRAME_LIMIT).load_plain::<f64>()
     };
-    let budget = budget(limit);
+    let budget = if dock_pause::search_begins() { 0 } else { budget(limit) };
     c_api::search.modify(|t| {
         t.steps = 0;
         t.stop = 0;
@@ -86,7 +94,7 @@ pub fn step(start: i64) -> i64 {
                 if t.stop == 0 {
                     t.stop = STOP_BUDGET;
                     t.stop_steps = s - 1;
-                    stopped_now = true;
+                    stopped_now = t.budget != 0; // none: a ship's pause (dock_pause), it did not run into the limit
                 }
                 return start.wrapping_add(PAST);
             }

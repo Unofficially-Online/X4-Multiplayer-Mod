@@ -12,6 +12,7 @@ use x4::{CText, Needs, Ordering};
 use super::attention_compute::{address_of_universe, universe_word};
 use super::c_api;
 use super::kept_end;
+use super::neighbours;
 use super::state::STATE;
 use super::types::*;
 
@@ -137,6 +138,7 @@ fn counts_reset() {
     STATE.refresh.owed.set(0);
     STATE.refresh_holds.set(0);
     kept_end::counts_reset();
+    neighbours::counts_reset();
 }
 
 /// Every site holds our bytes and the page still holds our hooks.

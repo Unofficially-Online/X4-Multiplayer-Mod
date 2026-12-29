@@ -1,8 +1,8 @@
 //! The display API exposed to C callers, including partially written table results.
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::mem::Plain;
 use x4::{Address, CText};
 
@@ -516,10 +516,15 @@ impl MotionOut {
 
     /// Publish the anchor motion before deciding whether to use a predicted walk.
     pub fn record(&self, steps: f64) {
+        self.record_moved(steps.abs() * pose::norm(cam_dp.get()), steps.abs() * pose::norm(cam_w.get()));
+    }
+
+    /// The same for a shake, which is not moved on along the last step.
+    pub fn record_moved(&self, distance: f64, angle: f64) {
         assert!(!self.radians.is_null(), "rdisp_cam_apply angle");
-        put(self.radians, steps.abs() * pose::norm(cam_w.get()));
+        put(self.radians, angle);
         assert!(!self.metres.is_null(), "rdisp_cam_apply distance");
-        put(self.metres, steps.abs() * pose::norm(cam_dp.get()));
+        put(self.metres, distance);
         state::largest(&cam_rad_max, get(self.radians));
         state::largest(&cam_m_max, get(self.metres));
     }
@@ -1062,6 +1067,11 @@ x4::c_api! {
         fn owns(object: Address) -> c_int = "rdisp_owns && rdisp_owns(object)";
         fn claimed(id: u64) -> c_int = "rdisp_claimed && rdisp_claimed(id)";
         fn foot_c(out: &mut Pose) -> c_int = "fpred_pose(out)";
+        fn shake_sampled() -> c_int = "pwcam_shake_sampled()";
+        fn shake_off(eye: &mut Pose) = "pwcam_shake_off((unsigned char *)eye)";
+        fn shake_on(eye: &mut Pose, s: f64) = "pwcam_shake_on((unsigned char *)eye, s)";
+        fn shake_row(row: &mut Pose, s: f64) = "pwcam_shake_row((unsigned char *)row, s)";
+        fn shake_drawn(row: &mut Pose) = "pwcam_shake_drawn((unsigned char *)row)";
         fn foot_frame(camera: f64, time: f64) = "fpred_frame(camera, time)";
         fn walk_armed() -> c_int = "wsm_armed";
         fn walk_clock(n: u64, s: f64, at: i64, unit: i64) = "wsm_clock(n, s, at, unit)";
@@ -1264,6 +1274,9 @@ x4::c_api! {
         cam_data: Camera = "rdisp_cam";
         walk_on: c_int = "rdisp_walk_on";
         walk_motion: c_int = "rdisp_walk_motion";
+        shaken: c_int = "rdisp_shaken";
+        walk_shaken: c_int = "rdisp_walk_shaken";
+        walk_rest: Pose = "rdisp_walk_rest";
         walk_last_valid: c_int = "rdisp_walk_last_valid";
         cam_last_valid: c_int = "rdisp_cam_last_valid";
         cam_motion: c_int = "rdisp_cam_motion";

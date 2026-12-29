@@ -365,6 +365,7 @@ static unsigned char test_pres_bank_slot, test_pres_bank_canonical;
 static void (*test_pres_ui_hook)(
         void); /* runs in the scope, after the pause and resume (players/camera/tests/test_pilot_eye.h) */
 static void test_mission_in_presentation(void);
+static void test_mission_owner_ties(void);
 static void test_pilot_eye_flow(pslot_slot *s2, void (*ui_entry)(void *), uint64_t canonical);
 /* In the scope the canonical player stays the singleton and finds slot 2's room, ship and bank. */
 static void *test_pres_room_now(void) {
@@ -866,6 +867,16 @@ static void test_crash_note(void) {
     assert(crash_note_text(&info, text, sizeof(text)) &&
            strstr(text, "[X4LAN] NATIVE_GATE CRASH tick=1599 code=c0000005 at=") &&
            strstr(text, " access=1 data=10 thread=") && strstr(text, " chain=") && strstr(text, "\r\n"));
+    /* All registers, and what Windows says of the address: nothing lies at 0x10, this stack is in use. */
+    assert(strstr(text, " rbp=") && strstr(text, " r10=") && strstr(text, " r15=") && strstr(text, " mem=free pilot="));
+    {
+        EXCEPTION_RECORD here = test_crash_record;
+        EXCEPTION_POINTERS there = {&here, &test_crash_context};
+        here.ExceptionInformation[1] = (ULONG_PTR)&here;
+        assert(crash_note_text(&there, text, sizeof(text)) && strstr(text, " mem=used pilot="));
+        here.NumberParameters = 0;
+        assert(crash_note_text(&there, text, sizeof(text)) && strstr(text, " mem=- pilot="));
+    }
     /* Armed: the filter writes the line once and hands on to the filter that was there. */
     LPTOP_LEVEL_EXCEPTION_FILTER kept = SetUnhandledExceptionFilter(test_crash_previous);
     crash_note_armed = 0;
@@ -1843,6 +1854,20 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
            pilot_enroll[2] == 40 && pilot_slot_present(3, 40));
     assert(pilot_abort_apply(3, 38, 1) && pilot_enroll[2] == 40 && pilot_until[2] == 36 &&
            !pilot_slot_present(3, 40)); /* 38+2: being built */
+    /* One who came late, went (the drop, or a Resync by a second join) and comes again: its own client
+     * presents from the new handover, and not before, though its enrollment stays the first one. */
+    {
+        const unsigned sp = pres_slot;
+        pres_slot = 3;
+        pilot_from[2] = pilot_enroll[2] = 40;
+        pilot_until[2] = UINT64_MAX;
+        assert(pres_begin() == 40 + PILOT_SUPPRESS_LEAD);
+        assert(pilot_abort_apply(3, 60, 1) && pilot_until[2] == 58 && pilot_enroll[2] == 40 &&
+               pres_begin() == UINT64_MAX);
+        assert(pilot_handover_apply(3, 90, 80) && pilot_enroll[2] == 40 &&
+               pres_begin() == 90 + PILOT_SUPPRESS_LEAD);
+        pres_slot = sp;
+    }
     pilot_from[2] = 12;
     pilot_until[2] = 16;
     pilot_enroll[2] = 12;
@@ -2910,6 +2935,11 @@ static void test_pilot_slots(void) {
     assert(pnat_arm_stock_using(1, 3) && !pnat_arm_stock_using(1, 1));
     /* Presentation on client 2: needs the slots, the render split and X4's functions; every refusal named. */
     pres_fns saved_pres = pres_fn;
+    /* The eye copies X4's table of a person's controller at the window start: one of our own here. What stood in
+     * the pointer was left by a test before this one, whose made-up image is gone. */
+    static void *test_pres_fpc_table[1 + PEYE_FPC_SLOTS];
+    void **const saved_fpc_stock = peye_fpc_stock;
+    peye_fpc_stock = &test_pres_fpc_table[1];
     pres_armed = 0;
     pres_active = 0;
     pres_ui_installed = 0;
@@ -3376,6 +3406,7 @@ static void test_pilot_slots(void) {
     assert(pres_enter() && !pslot_enter(2));
     test_mission_in_presentation();
     pres_leave();
+    test_mission_owner_ties();
     /* A walking slot controls nothing on its own client's screen: inside the scope the player's controlled-object vector
      * is empty (the cockpit HUD and the radar go, as after X4's own stand-up); seated, or switched off, it is slot 2's.
      * Outside the scope the canonical player's vector is as it was. */
@@ -3440,9 +3471,33 @@ static void test_pilot_slots(void) {
             pslots[2].runtime = saved_rt;
             memset(p1 + PRES_LAST_SHIP, 0, 8);
         }
+        /* A cover: X4's menus (0x3e88d0, 0x9f7ef0) read it from the player, p1+0x2c8. Inside the scope it is slot 2's
+         * own, whether slot 1 wears one (a), slot 2 (b) or both; outside it is slot 1's again, slot 2's untouched. */
+        {
+            unsigned char *const p2 = pslots[2].player;
+            const uint64_t worn[4][2] = {{0, 0}, {0xa0, 0}, {0, 0xb0}, {0xa0, 0xb0}}; /* slot 1's, slot 2's */
+            uint64_t was[2], seen_cover = 0, after_cover = 0, own_cover = 0;
+            const LONG64 covers = pres_covers;
+            memcpy(&was[0], p1 + PRES_COVER, 8);
+            memcpy(&was[1], p2 + PRES_COVER, 8);
+            for (unsigned i = 0; i < 4u; i++) {
+                memcpy(p1 + PRES_COVER, &worn[i][0], 8);
+                memcpy(p2 + PRES_COVER, &worn[i][1], 8);
+                assert(pres_enter());
+                memcpy(&seen_cover, p1 + PRES_COVER, 8);
+                pres_leave();
+                memcpy(&after_cover, p1 + PRES_COVER, 8);
+                memcpy(&own_cover, p2 + PRES_COVER, 8);
+                assert(seen_cover == worn[i][1] && after_cover == worn[i][0] && own_cover == worn[i][1]);
+                assert(pres_covers == covers + i); /* the first has nothing to change */
+            }
+            memcpy(p1 + PRES_COVER, &was[0], 8);
+            memcpy(p2 + PRES_COVER, &was[1], 8);
+            pres_covers = covers;
+        }
         {
             char row[4096];
-            assert(pres_status(row, sizeof(row)) && strstr(row, " walk_hud=0/"));
+            assert(pres_status(row, sizeof(row)) && strstr(row, " walk_hud=0/") && strstr(row, " covers="));
         }
         pres_walk_hud = hud;
         pslots[2].walking = walking;
@@ -4061,6 +4116,7 @@ static void test_pilot_slots(void) {
     pres_slot = 0;
     render_rng_installed = 0;
     pres_fn = saved_pres;
+    peye_fpc_stock = saved_fpc_stock;
     assert(!*(void **)(p2 + 0x70) && !*(void **)(p2 + 0x308));
     assert(test_pslot_calls[0].what == 'X' && test_pslot_calls[0].singleton == p2 && !s2->seated &&
            s2->released && !s2->controller && *(void **)test_pslot_c2 == (void *)(pnat_base + PSLOT_VTABLE) &&
@@ -4823,6 +4879,14 @@ static void test_pilot_slots(void) {
             hull = PDEATH_HULL_EPSILON;
             memcpy(image + PDEATH_HULL, &hull, sizeof(hull));
             assert(!pdeath_dying(&probe));
+            /* A script's destroy order: the hull is whole, X4 is taking the ship away. */
+            hull = 1000.0;
+            memcpy(image + PDEATH_HULL, &hull, sizeof(hull));
+            assert(!pdeath_dying(&probe));
+            image[PDEATH_LIFECYCLE] = 1;
+            assert(pdeath_dying(&probe));
+            image[PDEATH_LIFECYCLE] = 2;
+            assert(pdeath_dying(&probe));
         }
         /* Held state and range have independent rows. Preserve the raw range sign bit. */
         {

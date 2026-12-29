@@ -2,8 +2,8 @@
 //! calls through the stubs, and the calls into X4 with raw pointers.
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_char, c_int, c_uint, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, c_char, c_int, c_uint, flag};
 use x4::data::{
     class_id, component, navigation_agent, navigation_controller, pathing_manager, positional, thread_state,
 };
@@ -124,7 +124,13 @@ pub fn part_pose_call(func: PartPoseFn, comp: Address, part: Address) -> Address
 }
 
 /// X4's WalkToNextObject_ViewCache (`0xf231e0`).
-pub fn walk_obj_call(func: WalkObjFn, comp: Address, out: Address, inc_self: u8, stop_at: Address) -> Address {
+pub fn walk_obj_call(
+    func: WalkObjFn,
+    comp: Address,
+    out: Address,
+    inc_self: u8,
+    stop_at: Address,
+) -> Address {
     Address::new(func(comp.as_c().cast(), out.as_c().cast(), inc_self, stop_at.as_c().cast()) as usize)
 }
 
@@ -138,9 +144,14 @@ pub fn common_ancestor_call(
     inc_b: u8,
     stop_at: Address,
 ) -> Address {
-    Address::new(
-        func(a.as_c().cast(), out.as_c().cast(), b.as_c().cast(), inc_a, inc_b, stop_at.as_c().cast()) as usize,
-    )
+    Address::new(func(
+        a.as_c().cast(),
+        out.as_c().cast(),
+        b.as_c().cast(),
+        inc_a,
+        inc_b,
+        stop_at.as_c().cast(),
+    ) as usize)
 }
 
 /// X4's pathing walk (or the test's) from `a` up to `b`, composing into `m`.
@@ -507,9 +518,7 @@ extern "C" fn ptf_hook22(space: *mut c_void, pos: *const f32) -> i8 {
 
 /// Hook of site 23 (part_pose: Component::GetPartLocalTransform `0x74ccb0`).
 extern "C" fn ptf_hook23(comp: *mut c_void, part: *const c_void) -> *const c_void {
-    call_from_x4_part_pose(23, Address::new(comp as usize), Address::new(part as usize))
-        .as_c()
-        .cast()
+    call_from_x4_part_pose(23, Address::new(comp as usize), Address::new(part as usize)).as_c().cast()
 }
 
 /// Hook of site 24 (walk_next_obj: PTF_WALK `0xf231e0`).

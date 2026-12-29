@@ -42,8 +42,7 @@ pub fn create_filter(from: Address, sector: Address, zone: Option<Word<i64>>) ->
     {
         let caller = if first == Caller::FINDMAKE && objective { Caller::OBJECTIVE } else { first };
         create_count(caller);
-        if caller == Caller::OTHER || caller == Caller::FINDMAKE || sector.is_null()
-        {
+        if caller == Caller::OTHER || caller == Caller::FINDMAKE || sector.is_null() {
             return Answer::X4;
         }
         if caller == Caller::ZONE_AT || caller == Caller::OBJECTIVE {

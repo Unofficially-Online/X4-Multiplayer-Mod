@@ -105,7 +105,89 @@ done: every shaking link whose own slot 54 calls it finished goes, through X4's 
 render's, on the scope's thread in the same frame (the head and the anchor answer never, so only shakes are asked). A
 fault in it ends the ageing (counted). Counted `aged=`.
 
-Not yet (parity): the shake of client k's own shots and hits, which X4 makes for view point 1's camera only.
+Not then (parity): the shake of client k's own shots and hits, which X4 makes for view point 1's camera only; see the
+last part.
+
+## 27 Dec: the hit jolt was never recognised
+
+Reported on 0.29.5 (two players): player 2, seated, saw the map move in and out and the picture shake while player 1
+stood on foot in a ship that fired. Besides its shakes an effect may push the camera away from itself: 0xd7a340 puts a
+U::TranslationCameraMovementController (vtable 0x2bae460) in front of the chain. 0.28.9 meant to know that class too,
+but asked slot 6 of its table (0x986a10, the chain's pose that every link class shares) for the class's own pose
+0x989a10, which is slot 49: never equal, so the class stayed unknown, the chain "other", and slot 1's whole chain stood
+on client k's camera for as long as a jolt was on it (`walk_cam` third number, vtable 2bae460: 2,286 scopes in one
+session of the reporting players, 464 and up in every test game with a hit near player 1).
+
+Fix: slot 6 is compared with the shared pose, slot 54 with the class's own 0x977ce0; slot 49 is not asked (fpc_base
+swaps it). The image test reads the three slots, so a wrong one fails there. And a link of another class (slot 1's zoom, a
+cutscene) still stays as it is, but slot 1's effects in front of it come off: X4 puts every effect's link in front.
+Status: ` cam_jolt=known/scopes/off` (known 0 on an armed client: the class was not recognised).
+
+## 27 Dec: every player's own shake
+
+An effect starts at 0xd79810; its call at 0xd799f7 is the only one of 0xd7a340, which turns it into shakes. That one
+measures how far the effect is from what the camera hangs on (universe +0x3d0, its +0x770: player 1 on every client) and,
+when it is within the shake's reach, hangs a jolt (0x5c04c0, a curve of 0x125a620) and up to four links a shake
+(0x97d050) in front of the camera's chain, gives the controller two rumbles (0xd478d0, 0x658eb0) and pushes loose things
+in the zone. The shakes' angles, places and phases are thrown from the thread's simulation word.
+
+So players 2..N felt nothing of their own. `own_shake` does the camera's and the controller's part once more behind X4's
+call, for this client's own player and by his distance. X4's makers want of a camera only the word of its chain (+0x20:
+0x97d050 read whole), so they get a few words of ours, and the links are a list of ours. The simulation's word is put
+back; the makers throw from a word of our own. The push in the zone is not repeated: it is the world's.
+
+On foot the scope puts that list on the camera in place of slot 1's chain, the camera's own offset held at rest
+(GetOffset adds it as soon as there is a chain), and the HUD's anchor scene gets the same movement as X4's own
+UIAnchorController gives it for a player on foot. Finished links go before the scope opens, by X4's own test and detach,
+so X4's camera finds none to free while they stand on it. A link X4 hangs in front of them in the scope (a hit near slot
+1) gets slot 1's chain behind it at the exit.
+
+Status (HEAD_OWN row, every client): `own_shake=on/near/links/shown/most/aged/rumbles/why`. X4MP_OWN_SHAKE=0: off.
+
+### In the seat
+
+X4 brings the shake to a seated eye through the first-person controller's base: it copies the camera there, and the
+player's place in the world shakes. Since 1 Dec that base is the seat (fpc_base), because the camera is each PC's own;
+so nobody's picture shook in the seat, player 1's neither.
+
+`own_shake::seat` puts the shake into the picture alone. X4 fills a table once a step (0x979ce0, called at 0x9fe573):
+the camera seen from its player, from the room and so on up to the galaxy. The picture, the picks and the menus' camera
+read it, the step does not. Behind X4's refill the movement of the effects' links goes under every row. With `P` the
+links' turn, `T` the sum of their ways (0x986a10: the deepest link first, each one's way added, its turn on the right of
+the rows) and `A` the seat's turn in the room (the table's own row 2), the eye moves by `A P A'` and `T A'`, seen from
+the seat; that is where X4 alone has it. Player 1's PC takes the links X4 hung on his camera, without the head; the
+others the own list, which stands on the camera in the seat as well now (X4 asks no chain for a seated player, so the
+camera's own offset needs no hold). Only in the inside view: outside X4 has no shake.
+
+The menus' camera takes the pose of every link off the eye's place. In the seat every link answers with nothing (7 Dec),
+but the first one answers with exactly the movement that stands in the table the menus' camera reads (row 1: the camera
+seen from its player, else at rest). So the map stands still whatever shakes.
+
+What still differs from X4 alone: a shot goes where the seat looks, not where the shaken picture does (the aim is the
+world's), and the head's own sway stays out.
+
+Status (HEAD_OWN row, every client): `seat_shake=on/shown/most/left/odd/why`; `most` is the farthest a point a metre
+ahead moved, `left` the most of it the menus' camera kept (X4's own word, read a step later), both in micrometres; `odd`
+counts tables that were not as studied. X4MP_SEAT_SHAKE=0: off. =2, for a test with
+native_gate_fpc_base='observe' and one player: X4's own way stays, and the same numbers say how far it moved the eye.
+
+## 27 Dec: the shake between two steps (own_shake::between)
+render_display draws the camera moved on along its last step, by up to a whole step. That is right for a flight and
+wrong for a shake: X4's swing 8 or 10 times a second, and at 30 steps a second a line along the last step's change goes up
+to 2.6 times as far as the swing itself (at 20 steps: three times). So it was for player 1 on foot since the camera is
+drawn between the steps; the seat's shake would have had it too. On foot the walk's prediction took the shake for
+walking besides.
+
+Now the links are asked three times a step (they are sums of time alone): at the step's moment, half a step later, at the
+next step. A picture between them gets the shake on the way from one to the next (the turn about its one axis), so none
+goes beyond X4's own. render_display takes the shake off its sample of the walking camera, moves the rest on as ever
+(or along the walk's prediction) and lays the shake of the picture's moment on it; the seat's camera has no other
+movement of its own. On foot X4 lays the whole chain on the player's own place (0x97a300), so row 1 of the table is the
+chain itself: checked each time, else the step is left as before (`odd`). One step after the last shake nothing is
+thrown on either. Without a shake every number is what it was.
+
+Status (HEAD_OWN row, every client): `shake_between=on/drawn/most/odd`; `most` in micrometres a metre ahead, to be read
+beside the steps' own `most` in `seat_shake` and `own_shake`. X4MP_SHAKE_BETWEEN=0: thrown on, and `most` says how far.
 
 Status (PILOT_INPUTS present row): `walk_cam=on/scopes/other/lost[/other_vtable]` (lost: the chain was not ours at the
 exit; X4's value stays), `seat_cam=on/scopes/whole/shake/long`, `cam_aged=aged/faults`.

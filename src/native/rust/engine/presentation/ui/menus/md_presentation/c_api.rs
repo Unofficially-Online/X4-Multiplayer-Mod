@@ -1,26 +1,61 @@
 //! What the C unit sees of MD presentation while C code still reads it (tools/dev/rust_shell.py): the state under
-//! its C names, the 16 wrappers X4's vtables point at (aimed by the kept slot swap), the kept C parts (the
+//! its C names, the 17 wrappers X4's vtables point at (aimed by the kept slot swap), the kept C parts (the
 //! wrappers' table and the swap; the menu state's site, pin and write), and the neighbours: mission_owners (the
 //! cue's owner), conversation_owner, pilot_death's conversation helpers, pilot_stock_view (the scope).
-use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use core::sync::atomic::Ordering;
 
 use x4::c::{Volatile, flag, row};
-use x4::data::script_node;
-use x4::{Address, CText};
+use x4::data::{game_client, script_node, ui};
+use x4::{Address, CText, image};
 
 use super::state::STATE;
-use super::types::{ACTIONS, FADE, HELP_LAST, OPEN_MENU, PLAYER_SLOTS, SHOW_NOTIFICATION};
-use super::{help_set, hook_install, hook_restore, lua_export, owner_filter, signals, status_write};
+use super::types::{ACTIONS, FADE, HELP_LAST, OPEN_MENU, PLAYER_SLOTS, RAISE, SHOW_NOTIFICATION};
+use super::{
+    help_set, hook_install, hook_restore, lua_export, owner_filter, raise_marks, signals, status_write,
+};
 
 /// An MD action's execute (node, execution, frame) (C: mdp_fn).
 pub type ActionFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
 
 /// One wrapped action's call: the rules, then X4's own execute (C: mdp_run).
 fn run(i: usize, node: *mut c_void, execution: *mut c_void, frame: *mut c_void) {
+    if i == RAISE {
+        let original = STATE.original.at(i).expect("mdp_original");
+        STATE.runs.fetch_add(1, Ordering::SeqCst);
+        raise_marks::around(|| original(node, execution, frame));
+        return;
+    }
     if owner_filter::keep(i, Address::new(node as usize)) {
         let original = STATE.original.at(i).expect("mdp_original");
         original(node, execution, frame);
     }
+}
+
+/// The text X4's raise takes: where it starts and its length.
+#[repr(C)]
+struct NameView {
+    /// The first byte.
+    text: *const c_char,
+    /// The bytes without the end.
+    length: usize,
+}
+
+/// The Lua event `name` into X4's queue, the way raise_lua_event's own goes (UI::LuaEventSink_Raise on the game
+/// client's sink); nothing when the client has none. The call can fault: the caller catches it.
+pub fn raise(name: &'static CStr) {
+    let client = image::address(game_client::global::INSTANCE.rva).read::<usize>().unwrap_or(0);
+    if client == 0 {
+        return;
+    }
+    let sink = Address::new(client).offset(game_client::UI_CONTROLLER_CELL).read::<usize>().unwrap_or(0);
+    if sink == 0 {
+        return;
+    }
+    let view = NameView { text: name.as_ptr(), length: name.to_bytes().len() };
+    let raise = ui::proposed::function::LUA_EVENT_SINK_RAISE
+        .as_c_fn::<extern "C" fn(Address, *const NameView) -> usize>();
+    raise(Address::new(sink), &raw const view);
 }
 
 /// C's `accept_ui()`.
@@ -48,9 +83,16 @@ pub fn frame_kind() -> u32 {
     frame_kind_c()
 }
 
-/// Current script frame path (`<script>.<root>.<...>.<cue>`), empty when unavailable.
+/// Current script frame path (`<script>.<root>.<...>.<cue>`), empty when unavailable: an action's own frame inside its
+/// cue's has none in a game.
 pub fn frame_name() -> CText {
+    crate::determinism::scripts::md::script_rng::name_running();
     frame_name_c()
+}
+
+/// The path of the cue or script whose work runs now, in an action's own frame too; empty outside one.
+pub fn cue_name() -> CText {
+    cue_name_c()
 }
 
 /// Company faction pointer of slot `k`, null when unavailable (mission_owners' mpp_faction_of).
@@ -141,20 +183,22 @@ pub fn site_byte(i: u32) -> u32 {
 x4::c_api! {
     module "presentation/ui/menus/md_presentation" prefix x4mdp;
     state {
-        mdp_original: [Option<extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>; 16] = STATE.original;
-        mdp_installed: [c_int; 16] = STATE.installed;
+        mdp_original: [Option<extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>; 17] = STATE.original;
+        mdp_installed: [c_int; 17] = STATE.installed;
         mdp_armed: c_int = STATE.armed;
         mdp_why: CText = STATE.why;
         mdp_menu_on: c_int = STATE.menu_on;
         mdp_help_on: c_int = STATE.help_on;
         mdp_runs: Volatile<i64> = STATE.runs;
-        mdp_skips: [Volatile<i64>; 16] = STATE.skips;
+        mdp_skips: [Volatile<i64>; 17] = STATE.skips;
         mdp_menu_kept: Volatile<i64> = STATE.menu_kept;
         mdp_menu_cancelled: Volatile<i64> = STATE.menu_cancelled;
         mdp_menu_talk_held: Volatile<i64> = STATE.menu_talk_held;
         mdp_help_held: Volatile<i64> = STATE.help_held;
         mdp_notify_held: Volatile<i64> = STATE.notify_held;
         mdp_signal_count: c_uint = STATE.signals.count;
+        mdp_marked: Volatile<i64> = STATE.marked;
+        mdp_mark_test: Option<extern "C" fn(CText)> = STATE.mark_test;
         mdm_armed: c_int = STATE.menu_state_armed;
         mdm_why: CText = STATE.menu_state_why;
     }
@@ -164,6 +208,7 @@ x4::c_api! {
         fn mdp_signal_shift(id: u64, tick: u64) -> c_uint = STATE.signals.take(id, tick);
         fn mdp_arm() -> c_int = flag(hook_install::arm());
         fn mdp_help(on: c_int) -> c_int = flag(help_set::help(on));
+        fn mdp_marks(on: c_int) -> c_int = flag(raise_marks::set(on != 0));
         fn mdp_restore() = hook_restore::restore();
         fn mdp_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
         fn mdm_arm() -> c_int = flag(hook_install::menu_state_arm());
@@ -185,11 +230,13 @@ x4::c_api! {
         #[hook] fn mdp_wrap_13(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(13, node, execution, frame);
         #[hook] fn mdp_wrap_14(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(14, node, execution, frame);
         #[hook] fn mdp_wrap_15(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(15, node, execution, frame);
+        #[hook] fn mdp_wrap_16(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(16, node, execution, frame);
     }
     lua {
         lua_md_presentation = lua_export::md_presentation;
         lua_md_presentation_help = lua_export::md_presentation_help;
         lua_md_presentation_status = lua_export::md_presentation_status;
+        lua_md_raise_marks = lua_export::md_raise_marks;
         lua_md_menu_state = lua_export::md_menu_state;
         lua_md_menu_state_status = lua_export::md_menu_state_status;
     }
@@ -205,6 +252,7 @@ x4::c_api! {
         fn present_slot_c() -> c_uint = "mpp_present_slot()";
         fn frame_kind_c() -> c_uint = "script_rng_current ? script_rng_current->id.kind : 0u";
         fn frame_name_c() -> CText = "script_rng_current ? script_rng_current->id.name : \"\"";
+        fn cue_name_c() -> CText = "script_rng_frame_name(script_rng_current)";
         fn slot_faction_c(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
         fn conversation_owner_c() -> c_uint = "cvo_owner_now()";
         fn event_slot_c() -> c_uint = "cvo_event_slot_now()";
@@ -231,6 +279,7 @@ x4::c_api! {
         MDP_OPEN_MENU = OPEN_MENU;
         MDP_HELP_LAST = HELP_LAST;
         MDP_FADE = FADE;
+        MDP_RAISE = RAISE;
         MDP_CONV_MENU = script_node::proposed::TYPE_CONVERSATION_MENU;
         PILOT_SLOTS = PLAYER_SLOTS;
     }

@@ -91,6 +91,44 @@ static int tpsnd_kept(unsigned except) {
     }
     return (tpsnd_flags_out & TPS_FLAGS) == (tpsnd_flags_in & TPS_FLAGS) && tpsnd_land_rsp == tpsnd_at;
 }
+/* A block with stubs goes with their unwind entries: one that stays behind answers for the next block at its place, or,
+ * where its page lay above it (Wine), for all between. */
+static void tpsnd_block_free(unsigned char *block) {
+    MEMORY_BASIC_INFORMATION m;
+    size_t size = 0;
+    while (VirtualQuery(block + size, &m, sizeof(m)) && m.AllocationBase == block) {
+        size += m.RegionSize;
+    }
+    unwind_page_free(block, size);
+    VirtualFree(block, 0, MEM_RELEASE);
+}
+/* The blocks below are seen as parts of an image that begins 7 to 21 MB below them; its function table then lies some
+ * 90 MB above them. Is other memory there by chance (Wine lays all of it close together), the stubs' entries are read from
+ * that and refused, or wrong: a block with memory there is laid aside until another is found, then given back. */
+static int tpsnd_table_place_free(const unsigned char *block) {
+    const unsigned char *at = block + unwind_pdata_rva_now() - 0x1800000u;
+    const unsigned char *const end = block + unwind_pdata_rva_now() + unwind_pdata_size_now();
+    MEMORY_BASIC_INFORMATION m;
+    while (at < end && VirtualQuery(at, &m, sizeof(m))) {
+        if (m.State != MEM_FREE) {
+            return 0;
+        }
+        at = (const unsigned char *)m.BaseAddress + m.RegionSize;
+    }
+    return 1;
+}
+static unsigned char *tpsnd_block(size_t size) {
+    for (uintptr_t at = 0; at < 0x7f000000u; at += 0x4000000u) { /* wherever the system likes, then every 64 MB */
+        unsigned char *const block = VirtualAlloc((void *)at, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (block && tpsnd_table_place_free(block)) {
+            return block;
+        }
+        if (block) {
+            VirtualFree(block, 0, MEM_RELEASE);
+        }
+    }
+    return NULL;
+}
 static void test_player_sound_stubs(void) {
     unsigned char *page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     assert(page);
@@ -418,7 +456,7 @@ static void test_autopilot_bar(void) {
      * and a short jump past X4's call; X4's displacement read; the check names a lost site; both back by CAS. A site
      * not as X4 shipped it (another call): nothing of ours stays. Not armed: nothing. */
     {
-        unsigned char *const block = VirtualAlloc(NULL, 0x20000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        unsigned char *const block = tpsnd_block(0x20000);
         assert(block);
         unsigned char *const region = block - 0xd9c000u,
                              *const npage = block + 0x10000; /* the RVAs 0xd9c000.. in the first 64 KiB */
@@ -468,7 +506,7 @@ static void test_autopilot_bar(void) {
         pvehk_bar_pins_ok = 0;
         pnat_base = base_was;
         pslot_page = page_was;
-        VirtualFree(block, 0, MEM_RELEASE);
+        tpsnd_block_free(block);
     }
     pstk_capture_slot = capture_was;
     pstk_scope_slot = scope_was;
@@ -713,7 +751,7 @@ static void test_autopilot_hold(void) {
      * take's call a call of the other stub and a short jump past the take; the check names a lost site; both back by
      * CAS. A site that is not X4's (another call): nothing of ours stays. */
     {
-        unsigned char *const block = VirtualAlloc(NULL, 0x20000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        unsigned char *const block = tpsnd_block(0x20000);
         assert(block);
         unsigned char *const region = block - 0xd80000u,
                              *const npage = block + 0x1f000; /* the RVAs 0xd80000.. in the first 124 KiB */
@@ -774,7 +812,7 @@ static void test_autopilot_hold(void) {
         assert(pvehk_hold_restore()); /* nothing installed: nothing to give back */
         pnat_base = base_was;
         pslot_page = page_was;
-        VirtualFree(block, 0, MEM_RELEASE);
+        tpsnd_block_free(block);
     }
     pvehk_hold_release_fn = release_was;
     pvehk_hold_take_fn = take_was;
@@ -1055,7 +1093,8 @@ static void test_player_sound_rules(void) {
     /* The sites on a region of the image's shape: each one ours by CAS, the stub on the near page, the tick check names
      * a lost one (221), each back by CAS. */
     {
-        unsigned char *const block = VirtualAlloc(NULL, 0x20000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        /* One piece of memory for both images and the stub page: two pieces may lie further apart than a jump reaches. */
+        unsigned char *const block = tpsnd_block(0x50000);
         assert(block);
         unsigned char *const region = block - 0x72b000u; /* the RVAs 0x72b000.. in the block's first 64 KiB */
         unsigned char *const npage = block + 0x10000;
@@ -1107,8 +1146,7 @@ static void test_player_sound_rules(void) {
          * two movs a jump to a stub that calls the note with (rdi, rsi) and runs them again, the hazard check told the
          * patch; the tick check names either one lost; all back by CAS. Without their pins: the autopilot's only. */
         {
-            unsigned char *const big = VirtualAlloc(NULL, 0x30000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-            assert(big);
+            unsigned char *const big = block + 0x20000;
             unsigned char *const r2 = big - 0x710000u; /* the RVAs 0x710000..0x740000 */
             pnat_base = r2;
             memcpy(r2 + PVEHK_COMPUTER_ENGAGED, pvehk_computer_movs, 6);
@@ -1207,7 +1245,6 @@ static void test_player_sound_rules(void) {
             pvehk_computer_player_pins_ok = 0;
             pvehk_computer_on = 0;
             pnat_base = region;
-            VirtualFree(big, 0, MEM_RELEASE);
         }
         /* the sound start's entry */
         pnat_base = block - 0x14e8000u;
@@ -1217,6 +1254,9 @@ static void test_player_sound_rules(void) {
         assert(!pres_source_install() && !pres_source_installed && !pres_stop_installed &&
                !memcmp(pnat_base + PRES_SOURCE, pres_source_head, PRES_SOURCE_HEAD));
         memcpy(pnat_base + PRES_END, pres_stop_head, PRES_END_HEAD);
+        if (!pres_source_install()) {
+            printf("player sound: source refused, unwind %s, block %p\n", unwind_why, (void *)block);
+        }
         assert(pres_source_install() && pres_source_installed && pres_stop_installed && psnd_check());
         {
             int32_t rel;
@@ -1256,7 +1296,7 @@ static void test_player_sound_rules(void) {
         assert(!pres_source_install() && !pres_source_installed); /* not X4's bytes: refused */
         assert(!pres_stop_installed &&
                !memcmp(pnat_base + PRES_END, pres_stop_head, PRES_END_HEAD)); /* ...and the stop given back */
-        VirtualFree(block, 0, MEM_RELEASE);
+        tpsnd_block_free(block);
         if (pres_stop_page) {
             VirtualFree(pres_stop_page, 0, MEM_RELEASE);
             pres_stop_page = NULL;
@@ -1450,7 +1490,7 @@ static void test_player_sound_play(void) {
     /* The site on a region of the image's shape: ours by CAS (a jump, two nops), the stub on the near page with its two
      * jumps, the tick check names a lost one (223), X4's bytes back; other bytes refused. */
     {
-        unsigned char *const block = VirtualAlloc(NULL, 0x20000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        unsigned char *const block = tpsnd_block(0x20000);
         assert(block);
         unsigned char *const region = block - 0x14e9000u, *const npage = block + 0x10000;
         pnat_base = region;
@@ -1493,7 +1533,7 @@ static void test_player_sound_play(void) {
                psctx_check());
         region[PRES_PLAY_SITE] = 0xcc;
         assert(!pres_play_install() && !pres_play_installed);
-        VirtualFree(block, 0, MEM_RELEASE);
+        tpsnd_block_free(block);
     }
     /* The own ship's sound set for clients 2, 3 and 8: X4's start (slot 1143, its list, name and inside flag) on the
      * ship slot k's player is in (each of the seven ship classes, by its vtable), its stop (slot 1144) on the one it
@@ -1669,7 +1709,7 @@ static void test_player_sound_play(void) {
         psctx_check_why = "-";
         psctx_find = NULL;
         psctx_starts = psctx_stops = psctx_faults = 0;
-        VirtualFree(block, 0, MEM_RELEASE);
+        tpsnd_block_free(block);
     }
     pslots[2] = kept2;
     pslots[3] = kept3;

@@ -174,7 +174,7 @@ TEXT = {
     'offer_news_put_off': 'The resync goes on by itself {when} ({why}): no play is lost. A restart from the last save instead '
                           '({label}, step {tick}) loses the play since then: Escape, Multiplayer session, Restart from that '
                           'save.',
-    'restarting': 'Restarting after the desync: X4 comes back into the game by itself.',
+    'restarting': 'The game restarts: X4 comes back into it by itself.',
     # the host's resync of a game in sync (10 Dec, the owner: a way out of a stuck game): the same steps, no "out of sync"
     'ending_in_sync': 'The game is saved: it restarts for everyone now, X4 closes and comes back by itself.',
     'cancelled_in_sync': 'The restart was cancelled: the game goes on.',
@@ -188,6 +188,7 @@ TEXT = {
     'restart_stopped': 'The game cannot be saved any more: the host restarts it from the save of {when}: about 3 '
                        'minutes; X4 closes and comes back by itself.',
     'restart_none': 'There is no save of this game to restart from yet.',
+    'restart_waits': 'The save of this game is being finished: the restart begins in a few seconds.',
     'restart_beyond': 'Only {n} save{s} of this game: /restart {range} ({saves}). Nothing was restarted.',
     # the host's bare /restart in a running game: the resync's steps (saved now, continued), its own words
     'saving_restart': 'Restart: the game is saved now and restarted for everyone from that save, about 4 minutes. '
@@ -198,6 +199,7 @@ TEXT = {
     'join_fallback': 'The quick resync did not bring the game back in sync ({why}): the full resync runs now (about '
                      '4 minutes). Saving...',
     'join_back': "Back in sync (the host's game kept).",
+    'not_back': '{who} could not come back into the game. Press Resync if everybody shall reload.',
     # a joiner's ended page while the launcher looks for the game its host continued (LOST_LINE), and when it gives up
     'look': 'The game ended while this PC was still loading it. If the host continues it within {minutes} minutes, this PC '
             'joins it by itself: you can wait here.',
@@ -207,13 +209,13 @@ TEXT = {
                'wait here.',
     'look_on_over': 'The game ended, and the host has not continued it.',
     # and for one whose join the relay ended: its game was not the others' game
-    'look_apart': "This PC's game did not match the others' when it joined. If the host presses Resync within {minutes} "
-                  'minutes, this PC comes along by itself: you can wait here.',
+    'look_apart': "This PC's game did not match the others' when it joined. You can join again, or wait here: if the host "
+                  'presses Resync within {minutes} minutes, this PC comes along by itself.',
     'look_apart_over': "This PC's game did not match the others' when it joined, and the host has not pressed Resync: you "
                        'can join again.',
     # and for one whose own X4 ended the join before it was finished
-    'look_out': 'This PC could not come into the running game. If the host presses Resync within {minutes} minutes, this PC '
-                'comes along by itself: you can wait here.',
+    'look_out': 'This PC could not come into the running game. You can join again, or wait here: if the host presses Resync '
+                'within {minutes} minutes, this PC comes along by itself.',
     'look_out_over': 'This PC could not come into the running game, and the host has not pressed Resync: you can join again.',
     # beside the ended page's own words (what happened, where the save is): the way back into the game (GONE_LINE)
     'look_gone': 'The way back: ask the host to press Resync once your connection works. This PC then comes back into the game '
@@ -295,8 +297,9 @@ ECHO_S = 15   # a game with drop-in slots on the master's relay: the host's own 
 # protocol 4): the host's clients save the join save j<T>, the joiner loads it, catches up (the relay compares its digests
 # with the session's every step from T+1: a difference fails the join) and is handed over. The host plays on. The game is
 # back in sync when every such slot is 'joined' and no new split comes within JOIN_CHECK_S (a census, 1800 steps, falls in
-# it). A join that fails, or does not end within JOIN_WAIT_S, or a split after it: today's full resync runs at once (the
-# page says so). Off by default (JOIN_SWITCH=1 on the host's PC) until proven live on two and three players.
+# it). A join that fails, or does not end within JOIN_WAIT_S, or a split after it: behind the host's press today's full
+# resync runs at once (the page says so), else the others play on (join_ends). On by default (join_resync_on), and it knows
+# only places that can be joined while the game runs: a player who sat in the lobby at the start goes the full way.
 JOIN_SWITCH = 'X4MP_JOIN_RESYNC'
 JOIN_RIG_SWITCH = 'X4LS_JOIN_RESYNC'
 HOTJOIN_RESYNC_ENV = 'X4MP_HOTJOIN_RESYNC'   # '0': disable automatic single-player hot-join resync (default ON)
@@ -316,6 +319,7 @@ RELAY_JOIN = re.compile(r'NATIVE_GATE JOIN slot=(\d+) (\w+)')
 UNEQUAL_JOIN = re.compile(r'digest_mismatches=([1-9]\d*)(?: first_digest_mismatch=(\d+))?')   # an observed join's
 RELAY_DROP = re.compile(r'NATIVE_GATE DROP slot=(\d+) ')
 RELAY_LOST = re.compile(r'NATIVE_GATE DROP slot=\d+ .*\bwhy=(?:silent|busy)\b')   # its line or its PC went: it may come back
+RELAY_KICK = re.compile(r'NATIVE_GATE KICK slot=(\d+) ')   # the host's Remove: the one way out nobody is waited for after
 # The same on the host's own X4, for a game on the server's relay (native_gate_chat.lua: not a player who left by the page)
 CLIENT_LOST = re.compile(r'NATIVE_GATE PLAYER_LOST slot=(\d+) ')
 RELAY_REJOIN = re.compile(r'NATIVE_GATE RESYNC_REJOIN slot=(\d+) ')
@@ -324,6 +328,7 @@ RELAY_REJOIN = re.compile(r'NATIVE_GATE RESYNC_REJOIN slot=(\d+) ')
 # there was followed by the full one after JOIN_WAIT_S.
 CLIENT_JOIN = re.compile(r'NATIVE_GATE JOIN_(SAVE_AT|SAVED|HANDOVER|ABORT) tick=(\d+) .*?\bk=(\d+)(?:.*?\b(?:at=(\d+)|reason=(\w+)))?')
 CLIENT_JOIN_STEP = {'SAVE_AT': 'queued', 'SAVED': 'saved', 'HANDOVER': 'handover'}
+ROOM_NO = re.compile(r'NATIVE_GATE ROOM_PRESS ok=false why=(?:no_save|no_resync)\b')   # native_gate_chat.lua M.room_news: never in this game
 LET_IN = frozenset(('queued', 'saved', 'ready', 'catching_up', 'handover', 'joined'))   # Watch.came
 CLIENT_TICK = re.compile(r'NATIVE_GATE \w+ tick=(\d{1,18})\b')   # the step this PC's X4 is at, from its other rows
 
@@ -519,6 +524,12 @@ def resync_running(clock=None):
     return t0 is not None and (clock or time.monotonic)() - t0 < RESYNC_QUIET_MAX_S
 
 
+def resync_heard(clock=None):
+    """resync_running, and it is more than this PC's own stop. That mark ('stopped') comes at every end of a session here:
+    the timetable counts from it when the host continues the game, but no resync may ever come."""
+    return resync_running(clock) and RESYNC_SEEN != {'stopped'}
+
+
 def resync_close():
     """The resync this PC heard of will not happen (given up, cancelled): the game goes on, so its timetable closes and
     the report work that waits while a resync runs goes on now, not RESYNC_QUIET_MAX_S after the press."""
@@ -526,11 +537,11 @@ def resync_close():
 
 
 def wait_resync_quiet(stop=None, clock=None, sleep=None, poll=None):
-    """Waits while a resync runs on this PC (resync_running); stop (an Event): returns at once once it is set. Returns
+    """Waits while a resync runs on this PC (resync_heard); stop (an Event): returns at once once it is set. Returns
     the seconds waited."""
     clock = clock or time.monotonic
     began = clock()
-    while resync_running(clock) and not (stop is not None and stop.is_set()):
+    while resync_heard(clock) and not (stop is not None and stop.is_set()):
         if stop is not None:
             stop.wait(poll or RESYNC_QUIET_POLL_S)
         else:
@@ -600,6 +611,7 @@ def save_order(e):
 # (a stop reason: every gate stopped, the relay gone, nothing can be saved) and when the game is stuck. A double trigger is
 # ignored. RESTART_TELL_S: in a live session the relay's end word waits this long, so every client's notice is out first.
 RESTART_TELL_S = 3
+STOP_SAVE_WAIT_S = 25   # a Restart behind a stop waits at most this long for the save X4 made at the stop
 STOPPED = re.compile(r'NATIVE_GATE SESSION_ENDED slot=\S+ cause=(\S+)')
 
 
@@ -706,8 +718,12 @@ def session_snapshot(sidecar):
     if not isinstance(path, str) or not path:
         return None
     path = Path(path)
-    if not path.is_absolute() and isinstance(data.get('overlay'), str):   # a kept session names its save beside its overlay
-        path = Path(data['overlay']).parent / path
+    if isinstance(data.get('overlay'), str):
+        beside = Path(data['overlay']).parent   # a kept session names its save beside its overlay
+        if not path.is_absolute():
+            path = beside / path
+        elif not path.is_file() and (beside / path.name).is_file():   # a hosted continue's: made in <key>.new-<time>, renamed since
+            path = beside / path.name
     return path
 
 
@@ -837,6 +853,7 @@ class Watch:
         self.restarting = False  # host: the host's /restart (no save step: self.saved is the newest save)
         self.restart_failed = False
         self.stopped = None      # a client of this PC ended its session (a stop, an error, Leave): its cause
+        self.waiting = None      # host: the phase a Restart was pressed in that waits for the save made at the stop
         self.shared = None       # host: what share() was told last
         self.shared_at = None
         self.split_at = None     # host: the clock of the split's first row (heal_verdict)
@@ -867,6 +884,9 @@ class Watch:
         self.joins = {}          # slot -> the relay's newest JOIN state of its rejoin ('told' before the first)
         self.join_target_slots = ()   # slots targeted by the active hot-join resync (subset of join_slots)
         self.auto_joining = False     # True when the active hot-join resync was auto-triggered on single-slot desync
+        self.sent_back = ()           # join_ends: whoever was sent back and did not come (not_back: who is still out)
+        self.not_back = ()            # the slots whose automatic way back failed (join_ends): the next press takes everybody
+        self.not_back_news = ''       # the host's chat line of it, until the next press or way back
         self.slot_resync_history = {} # slot -> list of timestamps for per-slot auto hot-join loop guard
         self.diverged_slots = ()      # non-host slots differing from slot 1 in the newest DESYNC / SYNCVIEW_OUT
         self.active_slots = 0         # active slots compared in the newest DESYNC / SYNCVIEW_OUT
@@ -878,10 +898,13 @@ class Watch:
         self.join_splits = 0     # self.splits when the last slot joined: a newer DESYNC row is a split after the join
         self.join_count = 0      # join resyncs that brought the game back (the report)
         self.dropped_slots = set()   # slots dropped by the relay during this round (parked on next resync)
+        self.removed = set()         # slots whose player the host removed (KICK, the row before its DROP)
         # host: who came into the running game: slot -> None, or the clock until which the player of a join that did not
         # match is waited for. A player of the game from the moment they are let in, also while their X4 loads or catches up
         # (25 Dec: the next round took the slot for a free one and the host played on alone).
         self.came = {}
+        self.arrived = set()     # host: the slots of those who came into the running game and play (HostJob.third_waits)
+        self.plays = False       # host on the server's relay: its own X4 is past the first step (HostJob.steps_run)
         # the press's own save (PRESSED): the host's client's rows name it; the request's mark only without its row
         self.press_tick = None   # host: the step of the newest press (its RESYNC_PRESSED row)
         self.press_seen = None   # host: the clock when that row was seen here
@@ -896,6 +919,8 @@ class Watch:
         self.save_talk = ''      # host: whose conversation X4 refuses that save for: a slot, 'own', '' = none or not known
         self.save_word = None    # host: the gate's newest word of a desync save: ('asked'|'saved'|kind, tick, why, clock)
         self.save_said = None    # host: the refusal the page was told (said once a reason)
+        self.room = None         # host: the waiting room's letin.Door, once there is one (HostJob.in_session)
+        self.room_no = False     # host: its X4 cannot begin a Resync for the waiting room's friends (letin.Door.refused)
         self.refusal = None      # host: X4's refusal of the press's save in words (save_refusal), once its row came
         self.left_game = False   # host: its X4 left the game and stands at the start menu (LEFT_AT_MENU)
         self.put_off = None      # host: why the game puts its desync save off now (SAVE_PUT_OFF), None: it does not
@@ -959,6 +984,9 @@ class Watch:
             self.log('rejoin: X4 rebuilt its graphics device with NVIDIA Streamline active (a lost device): Streamline '
                      'is off in this X4 until it restarts')
         if self.role == 'host' and not self.own_relay and 'NATIVE_GATE ' in line:
+            if not self.plays:
+                at = CLIENT_TICK.search(line)
+                self.plays = bool(at) and int(at.group(1)) > 1   # (step 1 is still the load's)
             self.client_join(line)
             lost = CLIENT_LOST.search(line)
             if lost:
@@ -966,6 +994,9 @@ class Watch:
         if self.late and self.handed_at is None and 'NATIVE_GATE JOIN_HANDOVER ' in line:   # one join at a time: its own
             found = CLIENT_JOIN.search(line)
             self.handed_at = int(found.group(4) or found.group(2)) if found else None
+            if self.handed_at is not None and self.lost_at is not None and self.stopped is None:   # the server was wrong: it plays
+                self.lost_at = None
+                self.tell_ended(None)
         if 'SYNCVIEW_SPLIT' in line:
             found = SPLIT_ROW.search(line)
             if found:
@@ -984,6 +1015,8 @@ class Watch:
                 self.mark('desync')
         if self.role == 'host' and ('_SAVE' in line or 'RESYNC_PRESSED' in line):
             self.save_line(line)
+        if self.role == 'host' and 'ROOM_PRESS' in line and ROOM_NO.search(line):
+            self.room_no = True
         if self.agreed is not None:
             found = STEP_ROW.search(line)
             step = int(found.group(1) or found.group(2)) if found else 0
@@ -995,7 +1028,8 @@ class Watch:
             at = CLIENT_TICK.search(line)
             if at:
                 self.steps_seen.add(int(at.group(1)))
-                if len(self.steps_seen) > 1 and self.lost_at is not None and self.stopped is None:   # it plays after all
+                # it plays after all; a late joiner's steps are its catching up, which goes on without a game: JOIN_HANDOVER
+                if len(self.steps_seen) > 1 and self.lost_at is not None and self.stopped is None and not self.late:
                     self.lost_at = None
                     self.tell_ended(None)
         if self.lost_at is not None and CHOSE in line:
@@ -1010,14 +1044,14 @@ class Watch:
             gone = GONE_LINE.search(line) if self.look is not None else None
             if gone and (begun or ' reason=193 ' in line) and (not self.late or self.handed_at is not None and not LOST_LINE.search(line)):
                 self.lost('look_left' if gone.group(1) else 'look_gone')
-            elif gone and not gone.group(1) and (not begun or LOST_LINE.search(line)):
+            elif gone and not gone.group(1) and (not begun or LOST_LINE.search(line)) and not (self.late and ' reason=193 ' in line):
                 self.lost('look_on' if begun else 'look')
             elif self.look is not None and self.late:
                 refused = REFUSED_LINE.search(line)   # behind the finished join the relay's stop is everybody's
                 if refused and (self.handed_at is None or int(refused.group(1)) < self.handed_at):
                     self.lost('look_apart')
                 elif not refused and self.handed_at is None and stopped.group(1) in ('stop', 'error'):
-                    self.lost('look_out')   # the ended page asks LEAVE by itself: its player has not left
+                    self.lost('look_out')   # the ended page asks LEAVE by itself: its player has not left (193: the relay ended the join)
         found = WORD.search(line)
         if found:
             self.seen_word = None if found.group(2) == '-' else found.group(2)
@@ -1045,6 +1079,8 @@ class Watch:
                 at = CLIENT_TICK.search(line)
                 for slot in [k for k, tick in self.handover_at.items() if at and int(at.group(1)) > tick]:
                     del self.handover_at[slot]
+                    self.arrived.add(slot)
+                    self.is_back(slot)
                     self.join_state(slot, 'joined')
             return
         what, slot = found.group(1), int(found.group(3))
@@ -1060,6 +1096,7 @@ class Watch:
     def note_came(self, slot, state, unlike=False):
         """Host: a step of a player's way into the running game (self.came). unlike: the join ended because its game did not
         match: the server tells the host to press Resync, and that player's launcher looks for the continued game so long."""
+        (self.arrived.add if state == 'joined' else self.arrived.discard)(slot)
         if state in LET_IN:
             self.came[slot] = None
         elif state in ('failed', 'dropped') and self.phase == 'play' and not (self.manual or self.restarting or self.relay_over):
@@ -1069,8 +1106,10 @@ class Watch:
                 self.came.pop(slot, None)
 
     def may_come_back(self, slot):
-        """Host: slot's line went. Its launcher looks for the continued game (GONE_LINE), so a Resync waits for it as for the
-        others (rejoin.START_AFTER_S at most, when nothing is heard of it)."""
+        """Host: slot's player went. After a lost line their launcher looks for the continued game (GONE_LINE), after a crash or
+        Leave they join it again themselves, so a Resync waits for them as for the others (rejoin.START_AFTER_S at most, when
+        nothing is heard of them)."""
+        self.arrived.discard(slot)
         if self.phase == 'play' and not (self.manual or self.restarting or self.relay_over):
             self.came[slot] = self.clock() + LOOK_GONE_S
 
@@ -1136,19 +1175,30 @@ class Watch:
         if RELAY_END.match(line):
             self.relay_over = True
             self.mark('relay_end')
+        removed = RELAY_KICK.match(line)
+        if removed:
+            self.removed.add(int(removed.group(1)))
         dropped = RELAY_DROP.match(line)
         if dropped and self.phase == 'play' and not self.manual and not self.restarting and not self.relay_over:
             self.dropped_slots.add(int(dropped.group(1)))
         if dropped:
             self.note_came(int(dropped.group(1)), 'dropped')
-            if RELAY_LOST.match(line):
-                self.may_come_back(int(dropped.group(1)))
+            # However the player went (25 Dec: their line, their X4's crash, Leave): the host's Resync is how they come back
+            # into their own place, so its lobby waits for them, as the server's does. Only a lost line did before, and a
+            # game of two started again at once without the player whose X4 had crashed. Who left while still coming in
+            # (away) finds their place open in the next round, too, and comes in while it runs.
+            slot = int(dropped.group(1))
+            if slot not in self.removed and (slot not in self.away or RELAY_LOST.match(line)):
+                self.may_come_back(slot)
         joined_back = RELAY_JOIN.match(line)
         if joined_back:
             self.note_came(int(joined_back.group(1)), joined_back.group(2), 'reason=mismatch' in line)
         if joined_back and joined_back.group(2) == 'joined':
+            self.removed.discard(int(joined_back.group(1)))
             self.dropped_slots.discard(int(joined_back.group(1)))
             self.away.discard(int(joined_back.group(1)))
+            if not UNEQUAL_JOIN.search(line):
+                self.is_back(int(joined_back.group(1)))
         elif dropped:
             self.away.add(int(dropped.group(1)))
         if self.phase in ('joining', 'joincheck'):
@@ -1170,7 +1220,10 @@ class Watch:
             return
         if on:
             if self.phase in ('play', 'off', 'failed', 'cancelled'):
-                self.join_failed = None   # a new press: the join path again (join_possible)
+                # a new press: the join path again (join_possible), but not for a player who just did not come back by it
+                still = [k for k in self.not_back if k in self.away or k in self.diverged_slots]
+                self.join_failed = f'player {", ".join(map(str, still))} did not come back by it before' if still else None
+                self.not_back, self.not_back_news = (), ''
                 self.log('rejoin: the host ' + ('typed /restart: the game is saved now and restarted for everyone from that '
                                                 'save' if restart else 'pressed Resync: the game is saved and restarted for everyone'))
                 self.restart_now = bool(restart)
@@ -1344,17 +1397,25 @@ class Watch:
         """The saves of this game, newest first (game_saves): /restart -N takes the N-th."""
         return game_saves(self.run_dir, self.origin, self.origin_walk, self.log)
 
-    def restart(self, back=None):
+    def restart(self, back=None, waited=False):
         """The host's /restart -N (back N: the N-th save of game_saves, no save made now), or RESTART without a number
         (the page's Restart from the last save; the chat's /restart when the session cannot save any more): the newest
         save of the game. True when it starts; a second one while a restart or resync runs is ignored; an N beyond the
-        list changes nothing and tells the host the list."""
+        list changes nothing and tells the host the list. A session that ended before its first save is home: the press
+        waits for that save (waited: it did)."""
         if self.role != 'host':
             return False
         if self.restarting or self.phase not in ('play', 'off', 'failed', 'cancelled'):
             self.log('rejoin: the host asked a restart while one is under way: ignored')
             return False
         saves = self.saves()
+        if not saves and back is None and self.stopped is not None and not waited:
+            # The ended page is up before the save X4 made at the stop is home (9 to 12 s, 27 Dec): the first press was
+            # answered 'no save', and the page took no other one for 30 s. The press is kept (poll).
+            self.waiting, self.phase, self.since = self.phase, 'restart', self.clock()
+            self.log('rejoin: the host asked a restart: the save made at the stop is not here yet: waited for')
+            self.show('restarting', TEXT['restart_waits'], True)
+            return True
         if not saves:
             self.log('rejoin: the host asked a restart: this game has no save to restart from yet')
             self.show('failed', TEXT['restart_none'], news=TEXT['restart_none'])
@@ -1441,6 +1502,8 @@ class Watch:
             extra['save_again'] = self.again
         if 'news' in extra:
             extra['news'] = inplace_words(extra['news'], self.inplace)
+        if self.not_back and phase == 'flagged':
+            extra.setdefault('news', self.not_back_news)
         if self.show_cb is not None:
             try:
                 self.show_cb({'phase': phase, 'text': text, 'running': bool(running), **extra})
@@ -1541,7 +1604,7 @@ class Watch:
         if self.apart and self.apart.get('start'):
             step = f" since step {self.apart['start']}"
         if self.mod_mismatch:
-            return (f"Out of sync{step}: {self.mod_mismatch} — this is why the game desynced. "
+            return (f"Out of sync{step}: {self.mod_mismatch}: this is why the game desynced. "
                     f"Match every player's Workshop mods to the host and restart the session.")
         if why == 'manual':
             text = (f"Out of sync{step}: the players' games differ and will not come back together. Nothing restarts by "
@@ -1586,8 +1649,10 @@ class Watch:
     # ---- the join resync (host) ----
     def join_possible(self):
         """Hot-join resync is available: switch on, joinable non-host slots exist, tell_slot callable (own relay or
-        master relay), not a /restart, and not already fallen back for this split."""
+        master relay), not a /restart, and not already fallen back for this split. Nor with a friend ready in the waiting room:
+        he comes in by the reload of everybody, and by the players who are sent back into the running game he never would."""
         return bool(self.role == 'host' and self.join_on and self.join_slots and callable(self.tell_slot)
+                    and not (self.manual and self.room is not None and self.room.waits())
                     and not self.restart_now and not self.restarting and self.join_failed is None)
 
     def to_send_back(self):
@@ -1623,7 +1688,7 @@ class Watch:
             return ()
         differ = tuple(k for k in self.diverged_slots if k not in self.away)
         targets = tuple(k for k in differ if k in self.join_slots)
-        if not targets or len(targets) != len(differ):
+        if not targets or len(targets) != len(differ) or any(k in self.not_back for k in targets):
             return ()
         active = self.active_slots or (len(self.join_slots) + 1)
         if active >= 3 and len(targets) * 2 >= active:
@@ -1645,6 +1710,7 @@ class Watch:
         if self.before is None:
             self.before = self.press_mark   # the newest desync save at the request (own_floor: the press's row first)
         self.join_target_slots = targets
+        self.not_back, self.not_back_news = (), ''
         self.auto_joining = bool(auto)
         self.joins = {k: 'told' for k in targets}
         self.join_moved = None
@@ -1667,7 +1733,7 @@ class Watch:
                  f'and load the host\'s game ({word})')
         extra = {'join': {str(k): 'told' for k in targets}}
         if auto:
-            extra['news'] = f'{who} desynced — rejoining automatically...'
+            extra['news'] = f'{who} desynced, rejoining automatically...'
         self.show('joining', TEXT['join_resync'].format(players=names), True, **extra)
 
     def join_progress(self):
@@ -1676,17 +1742,55 @@ class Watch:
                   join={str(k): v for k, v in sorted(self.joins.items())})
 
     def join_fall_back(self, why):
-        """The join resync did not bring the game back: today's full resync runs now (the press stands)."""
+        """The join resync did not bring the game back: today's full resync runs now (the press stands). Nobody pressed: the
+        others play on (join_ends)."""
+        if self.auto_joining:
+            self.join_ends(why)
+            return
         self.join_failed = why
         now = self.clock()
-        if self.auto_joining or now - (self.press_clock or self.since or now) > SAVE_AGAIN_AFTER_S:
+        if now - (self.press_clock or self.since or now) > SAVE_AGAIN_AFTER_S:
             self.save_again(now)
-        self.auto_joining = False
         self.join_target_slots = ()
         self.mark('join_fallback')
         self.log(f'rejoin: join resync: {why}: the full resync runs now')
         self.show('saving', TEXT['join_fallback'].format(why=why), True)
         self.phase, self.manual, self.since = 'play', True, None
+
+    def join_ends(self, why):
+        """A parted player's way back that began by itself did not work: the others play on, for only the host's Resync reloads
+        everybody (owner, 9 Dec). The host reads one line; who is out counts as a player who left (relay_line's DROP)."""
+        targets, self.join_target_slots, self.auto_joining = self.join_target_slots, (), False
+        targets = (tuple(k for k in targets if self.joins.get(k) != 'joined') or tuple(k for k in targets if k in self.diverged_slots)
+                   or targets)
+        out = [k for k in targets if k in self.away]
+        self.phase, self.manual, self.since, self.joins, self.handover_at = 'play', False, None, {}, {}
+        self.before = None   # a later press waits for its own save
+        for k in out:
+            self.dropped_slots.add(k)
+            self.may_come_back(k)
+        if len(out) == len(targets):   # those who play are in step
+            self.in_step()
+        self.sent_back = self.not_back = targets
+        self.not_back_news = TEXT['not_back'].format(who=' and '.join(self.slot_label(k) for k in targets))
+        self.mark('join_ended')
+        self.log(f'rejoin: join resync (auto): {why}: the others play on, nobody is reloaded; the host can press Resync')
+        self.show('flagged', self.not_back_news)
+
+    def is_back(self, slot):
+        """A player whose way back had failed (join_ends) is in the game again after all: the host's page says so."""
+        if slot not in self.not_back:
+            return
+        self.not_back = tuple(k for k in self.not_back if k != slot)
+        if not self.not_back and self.phase in ('play', 'off') and not self.manual and set(self.diverged_slots) <= {*self.sent_back}:
+            self.phase = 'play'
+            self.in_step()
+            self.show('back', TEXT['join_back'], news=TEXT['join_back'])
+
+    def in_step(self):
+        """Everybody who plays is in step: a new split is judged as the first one was."""
+        self.desync = self.verdict = self.open = self.apart = self.split_at = None
+        self.diverged_slots, self.host_outlier = (), False
 
     def join_poll(self, now):
         if self.phase == 'joining':
@@ -1723,10 +1827,9 @@ class Watch:
                 self.show('back', TEXT['join_back'], news=TEXT['join_back'])
                 self.tell_clients('play')
                 # a new press, a new split: as from the start (the join path again)
-                self.phase, self.manual, self.desync, self.since = 'play', False, None, None
-                self.verdict, self.open, self.apart, self.split_at = None, None, None, None
+                self.phase, self.manual, self.since = 'play', False, None
                 self.join_failed, self.joins, self.join_target_slots, self.auto_joining = None, {}, (), False
-                self.diverged_slots, self.host_outlier = (), False
+                self.in_step()
 
     def give_up(self, why):
         self.phase = 'failed'
@@ -1757,11 +1860,12 @@ class Watch:
             self.tell_ended(text)
 
     def ask_gone(self, now):
-        """X4 still loads the running game: its gate would hear of the game's end minutes later (25 Dec: five)."""
+        """X4 still loads the running game, or catches up with it: its gate would hear of the game's end minutes later (25 Dec:
+        five; 27 Dec, a server cut off while its player caught up: six)."""
         if self.gone is None or self.look is None or now < self.gone_at:
             return
         self.gone_at = now + GONE_EVERY_S
-        if len(self.steps_seen) > 1 or self.stopped is not None:
+        if self.stopped is not None or (self.handed_at is not None if self.late else len(self.steps_seen) > 1):
             self.gone = None   # it plays, or its own rows have said it
         elif self.gone():
             self.gone = None
@@ -1837,12 +1941,18 @@ class Watch:
                 self.tell_clients('play')
             else:
                 self.shared_at = now
+        if self.phase == 'restart' and self.waiting is not None:   # pressed before the save made at the stop was here
+            if (not self.saves() and now - self.since < STOP_SAVE_WAIT_S
+                    and any(item.get('local') for item in getattr(keeper, 'milestone_pending', ()))):
+                return
+            self.phase, self.waiting = self.waiting, None
+            self.restart(waited=True)
         if self.phase == 'restart':
             if self.stopped is None and now - self.since < RESTART_TELL_S:
                 return   # every client's notice first
             if self.stopped is not None and getattr(self, 'restart_back', None) is None and keeper is not None:
                 local_pending = any(item.get('local') for item in getattr(keeper, 'milestone_pending', ()))
-                if local_pending and now - self.since < 25:
+                if local_pending and now - self.since < STOP_SAVE_WAIT_S:
                     return   # wait for the host's fresh stop/restart local save to finish settling
                 fresh_saves = self.saves()
                 if fresh_saves and (self.saved is None or fresh_saves[0]['tick'] > self.saved['tick']):
@@ -1876,7 +1986,9 @@ class Watch:
                 self.join_start(now, slots=targets, auto=False)
                 return
             coming = [k for k in self.came_now() if k in self.away]
-            self.join_failed = (f'player {", ".join(map(str, coming))} came in late, does not play yet and comes along'
+            gone = [k for k in coming if k in self.dropped_slots and self.came[k] is not None]   # not on its way in again
+            self.join_failed = (f'player {", ".join(map(str, gone))} is gone and is waited for, in case they come back' if gone else
+                                f'player {", ".join(map(str, coming))} came in late, does not play yet and comes along'
                                 if coming else 'nobody plays the slots that can be joined')
             self.log(f'rejoin: join resync: {self.join_failed} ({", ".join(map(str, self.join_slots))}): the full resync '
                      'runs at once')
@@ -2040,7 +2152,7 @@ class Watch:
                 fresh = savedgames.entry(saved['sidecar'])
                 if fresh is not None:
                     saved = fresh
-            out.update(save_id=saved['id'], save=str(saved['save']), tick=saved['tick'])
+            out.update(save_id=saved['id'], save=str(saved['save']), tick=saved['tick'], save_players=int(saved.get('players') or 0))
         if self.seen_where is not None:
             out['where'] = self.seen_where
         if self.join_count or self.join_failed:
@@ -2074,9 +2186,57 @@ def next_round(result, info):
         #   starts with the others. Only while no other slot is open: a game with an open one waits for its players for good
         shape = f"|players={int(info['players'])}" + (f"|open={','.join(map(str, sorted(opened)))}" if free else '') \
             if opened and int(info.get('players') or 0) > 1 else ''
+        new = {k: one for k, one in new_friends(r).items() if k > int(r['save_players'])}
+        if new:   # the safe way to join: the save's players and those from the waiting room (no place of such a game is open)
+            starts = ','.join(f"{k}:{one['start']}" for k, one in new.items() if one.get('start') and not one.get('card'))
+            shape = f'|players={max(new)}' + (f'|starts={starts}' if starts else '')
         return f"CONTINUE|{1 if info.get('public') else 0}|{r['save_id']}|{name}|slot={slot}{shape}"
     where = r.get('where') or {}
     return join_text(info, where)
+
+
+def played_since(r, info, waiting=()):
+    """The players of the ended round whom the save it goes on from does not know (the host's X4 fell, or could not save, before
+    there was a newer one), as the waiting room's friends are told (new_friends): they load with the next round once more, with
+    the start they brought (info's 'brought', nethost.brought_of). One who had left it is not among them, nor one who is back
+    in the waiting room. A game with open places keeps those by itself (next_round)."""
+    from . import savedgames
+    had, brought = int(r.get('save_players') or 0), info.get('brought') or {}
+    if not had or info.get('open'):
+        return []
+    out, gone = [], {int(k) for k in (*(r.get('dropped') or ()), *(info.get('parked') or ()))}
+    for k, name in sorted((int(k), str(name or '')) for k, name in (info.get('seated') or {}).items()):
+        one, key = brought.get(str(k)) or {}, savedgames.name_key(name) or slot_key(k)
+        inside = k <= had   # a place of the save's nobody had sat in when he took it: in the save he came with, nothing is on it
+        if k in gone or inside and one.get('save') != r.get('save_id', '') or any(key == other.get('key') for other in waiting):
+            continue
+        out.append({'slot': k, 'name': name, 'key': key, 'known': 0, 'ready': True, 'start': one.get('start') or '',
+                    'card': one.get('card'), **({'place': k} if inside else {})})
+    return out
+
+
+def new_friends(r):
+    """{place: friend} of the waiting room's friends (waitroom.WaitRoom.friends) who are new to the save, in the order they
+    came: first the save's places nobody ever sat in ('never'), then those behind its players, without a gap. A friend who
+    had a place in the save is not among them. 'place': where he stays (played_since)."""
+    had = int(r.get('save_players') or 0)
+    new = [one for one in r.get('friends') or () if isinstance(one, dict) and not (one.get('known') and int(one['known']) <= had)]
+    kept = {int(one['place']): one for one in new if one.get('place')}
+    never = sorted(int(k) for k in r.get('never') or () if int(k) <= had)
+    free = [k for k in [*never, *range(had + 1, 9)] if k not in kept]
+    return {**kept, **dict(zip(free, [one for one in new if not one.get('place')]))} if had else {}
+
+
+def friend_rows(new):
+    """new_friends for the next round's launcher job (nethost.friend_keys, friend_starts)."""
+    return {str(k): {'key': str(one.get('key') or ''), 'name': str(one.get('name') or ''), 'start': str(one.get('start') or ''),
+                     'card': one.get('card') if isinstance(one.get('card'), dict) else None} for k, one in new.items()}
+
+
+def friends_back(r):
+    """The places of the waiting room's friends who had one in the save."""
+    had = int(r.get('save_players') or 0)
+    return sorted(int(one['known']) for one in r.get('friends') or () if isinstance(one, dict) and one.get('known') and int(one['known']) <= had)
 
 
 def next_info(result, info, log=print):
@@ -2102,6 +2262,15 @@ def next_info(result, info, log=print):
         if came:
             info.update(came=came, parked=[k for k in info.get('parked') or () if int(k) not in came])
             log(f"rejoin: player(s) {', '.join(map(str, came))} came into the ended round while it ran, or lost their line: waited for as the others")
+        info.pop('friends', None)
+        if r.get('friends') and r.get('save_players'):   # the waiting room: those friends load with everybody
+            new, back = new_friends(r), friends_back(r)
+            load = {*back, *(k for k in new if k <= int(r['save_players']))}   # places the ended round played without
+            info.update(friends=friend_rows(new),
+                        came=sorted({*(info.get('came') or ()), *load}), parked=[k for k in info.get('parked') or () if int(k) not in {*load, *new}])
+            log('rejoin: out of the waiting room come ' + ' and '.join(
+                ([f"the new player(s) {', '.join(map(str, new))}"] if new else [])
+                + ([f"player(s) {', '.join(map(str, back))}, back in their own places"] if back else [])))
         return info
     where = (r or {}).get('where') if isinstance(r, dict) else None
     if not isinstance(where, dict) or not where.get('kept'):

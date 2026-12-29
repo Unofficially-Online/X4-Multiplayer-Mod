@@ -58,5 +58,8 @@ What can make that copy another one on one PC (READING, X4 9.00):
 
 So by reading the copy of a dead ship is old, but as old on every PC. `cc_radar` and `cc_wreck` measure it: `asked:sum` of
 all places the radar got and of those of dead ships, without the step (the scan runs beside other passes). Same count and
-another sum: the radar was told another place on one PC. `cc_wreck_off` is a PC's furthest wreck: cm between the copy
+another sum: the radar was told another place on one PC. `cc_radar_sums` and `cc_radar_keyed` name the thing: sixteen sums
+each, by the last hex digit of the thing's key, of the answers' words and of the words times the key. In the one unlike cell the
+difference of the second is that of the first times the key (all modulo 2^64). `cc_radar_mm` has the sums of the three
+coordinates in mm: how far the two places are apart, or 0/0/0 = only another turn. `cc_wreck_off` is a PC's furthest wreck: cm between the copy
 and the simulation's place, `:step/object`. Large and the same on both PCs: old, and no parting.

@@ -22,11 +22,8 @@ fn sum(before: u64, values: &[f32]) -> u64 {
 /// Uses the slot's deterministic ship transform rather than the player entity P_k, whose FirstPersonController base
 /// follows the local camera on L/XL bridges and docking/standing transitions.
 pub fn cone_cosine(slot: u32, q: &[f32; 3], target: Address, gun: Address, space: Address) -> Option<f32> {
-    let ship = if slot >= 1 && (slot as usize) <= SLOTS {
-        c_api::slot_object(slot - 1)
-    } else {
-        Address::NULL
-    };
+    let ship =
+        if slot >= 1 && (slot as usize) <= SLOTS { c_api::slot_object(slot - 1) } else { Address::NULL };
     let point = if ship.is_null() || !c_api::point_set() || !c_api::transform_set() {
         Address::NULL
     } else {

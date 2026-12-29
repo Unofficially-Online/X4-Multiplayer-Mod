@@ -874,8 +874,14 @@ other sessions' clients beside them; late joins at T about 6,000, 200 s into a s
   expected_catch_up_s=`) below the joiner's rate, never under `--join-catchup-pace` (0.5) of the tick rate, the fastest
   pace that brings the joiner within the handover gap by `--join-catchup-limit` and in any case within
   `--join-converge-limit`: the session plays on in slow motion while the joiner closes the gap, and the handover comes
-  at the gap with no pause (`why=gap ... paced_steps_per_s=`). A joiner slower than half the tick rate gets the pause as
-  before; `--join-catchup-pace 0` turns the pace off.
+  at the gap with no pause (`why=gap ... paced_steps_per_s=`). `--join-catchup-pace 0` turns the pace off.
+- **A second look before the pause (28 Dec).** The first steps after a load are a joiner's slowest, and 34 of 50 joins of our
+  test games halted everyone for 46 to 108 s on them. For a joiner too slow for a pace in its first 10 s the session now goes at
+  the floor of the pace all the same (`second_look steps_per_s=`: half of what it makes, 10 steps a second at the least). Every
+  slowed session looks at its joiner every 10 s from 20 s of slowing on: two looks in a row that expect it later than 210 s
+  after the first slowed step, or those 210 s themselves, end the slowing, and the pause comes as before. A join is slowed for
+  once. The look goes by the joiner's last 10 s or by all it made since the slowing began, whichever is more, so one slow window
+  halts nobody. The handover row says `slowed_s=`.
 - **Joins at some ticks parted** (relay digest from the handover on; the census motion domain from T+1), in the old order
   as in the new, each time by one medium ship in low attention. Joins from tick 6,183 of the test session: fixed
   (24 Nov: a ship drifting on a linear controller at T took the save's rounded start rotation; the package now carries it,
@@ -975,6 +981,8 @@ python tools/x4ls.py new-session --base-start x4ep1_gamestart_discover --players
     --start 2=x4ep1_gamestart_discover --omit 2=known --plot 2=hq ...
 ```
 
+- Since 27 Dec every player with an own faction has this copy by default, from X4's usual beginning (`--omit K=hq` leaves
+  it out; docs/NETPLAY.md "The way to a headquarters").
 - `--plot K=hq` gives player K an own copy of the stock headquarters plot. The copy is generated on each PC from its
   own game files (the overlay and a kit carry a recipe with hashes, never the game's script); it runs as player K and
   names player K's faction where the stock script names the player faction, so the station it makes is that
@@ -1618,7 +1626,7 @@ the next game can start from there with every player where they were.
   begins), M2 the cadet story complete, M3 to M25 the chapters of the Terran story (escort, mines, patrol, ... the Yaki
   trade mission). The name says whose: `terran_cadet-M3-slot2` is player 2's third.
 - The save waits while player 1 is on foot (it is made when player 1 sits again), and briefly while others are; X4 may
-  hold it during a call. It is not made in a game with a Linux PC or open slots.
+  hold it during a call. It is not made in a game with a Linux PC.
 - After the game the run folder has `saves/milestones/<name>.xml.gz` and `<name>.json`. Keep both. To go on:
 
 ```
@@ -1634,7 +1642,8 @@ python tools/x4ls.py host --milestone .local/runs/<time>/saves/milestones/terran
 - What comes back: player 1 exactly as saved. Players 2..N in the ship they flew (or last sat in), with their
   inventory (and in factions mode their research and blueprints), their story where it was and their missions their
   own again (by their scripts' names, before the first tick). What does not: the mission each player 2..N had selected
-  (select it again in the mission menu), a mission a player 2..N had taken from a shared script such as a generic
+  (select it again in the mission menu; what scripts keep on a player, as the ability to fly under another flag, comes
+  back since 27 Dec 2026: one row `PLAYER_MEMORY slot= given=` each), a mission a player 2..N had taken from a shared script such as a generic
   mission (everyone's after a continue: open, LAUNCHER.md), and what a player 2..N had learned in the encyclopedia and
   on the map of their own. The gate must be one that names a story for its slot (built 24 Nov or later: the probe
   refuses an older one at load, `native_gate_plot_owned: this gate names scripts for slot 1 only`).
@@ -2108,10 +2117,11 @@ player's entity (`$X4LAN_Pilots`, `$X4LAN_Controlled`), set at the same ticks on
 - **A station's police watchdog** (`masstraffic.watchdog.xml`): it prefers a player's ship one time in five, and
   it and police traffic (`masstraffic.police.xml`) also search that player's own inventory for contraband.
 
-Not changed (open): the Police order's halt, scan and contraband conversation with the player's ship
-(`order.move.recon.xml`), the pirate's "drop your cargo" conversation (`order.plunder.xml`), the watchdog's and
-police's voice lines to the player, and combat music and kill notices on the player (native, presentation). The
-turrets of a player 2..N's own ship: next section.
+The Police order's halt, scan and contraband conversation (`order.move.recon.xml`) follow since 27 Dec 2026
+(`native_gate_player_police_order.xml`, `native_gate_player_interaction.xml`, `md/native_gate_talk.xml`): rows
+`TALK_RELAY`, `TALK_CLICKED`, `TALK_MENU`, `TALK_GONE`. The pirate's "drop your cargo" conversation (`order.plunder.xml`,
+`native_gate_player_plunder.xml`) and the watchdog's voice lines go the same way. Not changed (open): combat music and
+kill notices on the player (native, presentation). The turrets of a player 2..N's own ship: next section.
 
 Test op (in a slot's plan, `native_gate_ui_replay_script`): `hostile` (MD `Hostile`) puts armed ships of a faction
 with X4's Patrol (or Recon) order ahead of a slot's ship, optionally looking for trade ships only and with the slot's

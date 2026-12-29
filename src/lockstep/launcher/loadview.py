@@ -10,13 +10,16 @@ the game's first steps, each launcher knows where its own PC is in the load, fro
     ready  loaded: the relay has this player's first step and waits only for the others (the relay's STALL rows,
            seen on the PC that runs the relay; the others hear it from that PC)
 
-X4 says nothing inside a pass, so there is no percentage: a tick per finished phase, the time in the phase and the time
-since the common load. `x4` (X4 starting) is what a player's older step says before its session.
+X4 says nothing inside a pass: the per cent of a row's bar is the time gone / (that + the time still expected), and what
+is expected comes from what that PC needed before (loadtime.py; 28 Dec), so each launcher tells its own share. Of a
+launcher that does not (older ones) this PC's own times are taken at that player's pace. `x4` (X4 starting) is what a
+player's older step says before its session.
 
 The phases travel on channels that are alive during the load:
 - a game of the lobby server: a joiner's step (POST .../step, the deployed server takes it from a joiner at any time and
-  every lobby answer carries it with its age) holds the phase as {what: load|ready, done: phases/5, why: 'lv1 <phase>
-  <s in it> <s since the load>'}; the step is told again every REFRESH_S, so its age says when that launcher last spoke
+  every lobby answer carries it with its age) holds the phase as {what: load|ready, done: the share of the load that is
+  done, why: 'lv1 <phase> <s in it> <s since the load>'}; an older launcher's done only counts phases (phase_share), ours
+  is never that very number; the step is told again every REFRESH_S, so its age says when that launcher last spoke
   (SILENT_S: "no word since"). The host's own step needs a server that takes the host's step (`load_steps` in its lobby
   answer); in a direct game the host's lobby TCP also answers (below).
 - a LAN game, and a direct game of the lobby server: each joiner asks the host's lobby TCP ({'loads': key, 'slot': K,
@@ -28,8 +31,10 @@ import re
 import threading
 import time
 
+from . import loadtime
+
 PHASES = ('x4', 'menu', 'read', 'build', 'prep', 'ready')
-LOAD_PHASES = PHASES[1:]     # the ticks a row shows (x4 is before the load)
+LOAD_PHASES = PHASES[1:]     # x4 is before the load
 LABELS = {
     'x4': 'Starting X4',
     'menu': 'X4 at its menu, the load begins',
@@ -45,12 +50,19 @@ WAITING = {   # "Waiting for <name>: <this>"
     'build': 'loading the saved game (building the world, 2 of 2)',
     'prep': 'preparing multiplayer',
 }
+WAITING_SEVERAL = {'menu': 'the load has not begun on these PCs yet'}   # ... for several players; the other words fit both
+WAITING_OWN = {   # ... for this PC alone; the others go behind 'your PC is'
+    'x4': 'X4 is still starting on your PC',
+    'menu': 'the load has not begun on your PC yet',
+}
 CODE = re.compile(r'lv1 ([a-z0-9]{1,8}) (\d{1,6}) (-?\d{1,6})')
 VERSION_WORD = 'lv1'
 REFRESH_S = 5.0      # a launcher tells its phase again this often (its age then says it is alive)
 SILENT_S = 20.0      # no word from a launcher for this long: "no word since"
 ASK_S = 2.0          # a joiner asks the host's lobby TCP this often
 ASK_TIMEOUT_S = 1.5
+HOST_QUIET_ASKS = 3    # the server no longer knows the game: the host is gone once its own lobby missed so many asks too
+HOST_LOST_ASKS = 10    # a game without the server: so many asks in a row without an answer, once it had answered
 IN_GAME_TICK = 45    # as progress.IN_GAME_TICK: every player's inputs arrived, the game runs
 LOAD_FIRST = re.compile(r"Loading saved game '[^']*', first pass")
 LOAD_SECOND = re.compile(r"Loading saved game '[^']*', second pass")
@@ -64,6 +76,12 @@ def rank(phase):
     return PHASES.index(phase) if phase in PHASES else -1
 
 
+def named(rows):
+    """'B', 'you and B', 'you, B and C': the players of these rows inside a sentence, the reader first."""
+    names = ['you' for r in rows if r['you']] + [r['name'] for r in rows if not r['you']]
+    return ', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]
+
+
 def clock_text(seconds):
     """m:ss (h:mm:ss past an hour): the times a row shows."""
     seconds = max(0, int(seconds))
@@ -72,11 +90,28 @@ def clock_text(seconds):
     return f'{seconds // 60}:{seconds % 60:02d}'
 
 
-def step_for(phase, in_s, load_s):
-    """The phase as a joiner's step (the server's STEPS and limits): what, done (phases finished of 5), why (the code)."""
+def phase_share(phase):
+    """What a launcher before 28 Dec says is done: the phases behind it."""
+    return round(max(0, rank(phase) - 1) / float(len(LOAD_PHASES) - 1), 3)
+
+
+def step_for(phase, in_s, load_s, share=None):
+    """The phase as a joiner's step (the server's STEPS and limits): what, done (the share of the load behind that PC),
+    why (the code)."""
     what = 'ready' if phase == 'ready' else ('x4' if phase == 'x4' else 'load')
-    done = max(0, rank(phase) - 1) / float(len(LOAD_PHASES) - 1)
-    return {'what': what, 'done': round(done, 3), 'why': f'{VERSION_WORD} {phase} {max(0, int(in_s))} {int(load_s)}'}
+    done = phase_share(phase)
+    if share is not None and phase in loadtime.PARTS:
+        told = round(max(0.001, min(0.999, share)), 3)
+        done = told if told != done else round(told + 0.001, 3)
+    return {'what': what, 'done': done, 'why': f'{VERSION_WORD} {phase} {max(0, int(in_s))} {int(load_s)}'}
+
+
+def told_share(step, phase):
+    """The share of its load a player's launcher says is done, None when it only counts phases (an older one)."""
+    done = step.get('done')
+    if phase not in loadtime.PARTS or not isinstance(done, (int, float)) or isinstance(done, bool) or not 0 < done < 1:
+        return None
+    return float(done) if abs(done - phase_share(phase)) > 0.0005 else None
 
 
 def parse_step(step):
@@ -94,7 +129,7 @@ def parse_step(step):
 
 
 class Row:
-    __slots__ = ('slot', 'name', 'host', 'phase', 'began', 'heard', 'loaded_in', 'relay_ready', 'before')
+    __slots__ = ('slot', 'name', 'host', 'phase', 'began', 'heard', 'loaded_in', 'relay_ready', 'before', 'load', 'told', 'bar')
 
     def __init__(self, slot):
         self.slot = slot
@@ -106,20 +141,25 @@ class Row:
         self.loaded_in = None    # seconds from the load second to 'ready'
         self.relay_ready = False # the relay has this player's first step (STALL rows of another slot)
         self.before = None       # (phase, began, loaded_in, heard) before a STALL row of another slot said 'ready'
+        self.load = None         # its load by this PC's clock (loadtime.Load)
+        self.told = None         # (seconds of the load still to come, as its own launcher said, this PC's clock then)
+        self.bar = loadtime.Bar()
 
 
 class Board:
     """One load's rows (slot -> Row): this PC's own phase from its events, the others' from what the channels bring.
     clock: time.time (wall clock: the load second is a wall-clock second on every PC)."""
 
-    def __init__(self, slot, clients, arm_at=None, clock=time.time):
+    def __init__(self, slot, clients, arm_at=None, clock=time.time, times=None):
         self.clock = clock
+        self.times = times or loadtime.Memory().times(clock())   # what this PC's own load is expected to take, by part
         self.slot = int(slot or 0)
         self.clients = int(clients or 0)
         self.arm_at = float(arm_at) if isinstance(arm_at, (int, float)) and not isinstance(arm_at, bool) else None
         self.lock = threading.RLock()
         self.rows = {}
         self.done = False
+        self.host_gone = None           # 'left' or 'lost' while this PC still loads (Share.look_for_host)
         self.server_host_steps = False   # the lobby server passes the host's step on (its lobby answer's load_steps)
         self.stalled = set()             # the slots the relay's STALL rows of the load name and no STALL_END row has yet
         self.second_seen = False   # rows: this PC's and every player the lobby's rows or a channel names (a parked slot
@@ -153,6 +193,10 @@ class Board:
         if phase == 'ready' and row.loaded_in is None and self.arm_at is not None:
             row.loaded_in = max(0, int(began - self.arm_at))
         row.phase, row.began = phase, began
+        if phase in loadtime.PARTS:
+            if row.load is None:
+                row.load = loadtime.Load(self.times, self.arm_at if self.arm_at is not None else began)
+            row.load.enter(phase, began)
 
     def own_step(self):
         """This PC's phase as a step (None before the board knows its own slot)."""
@@ -161,7 +205,35 @@ class Board:
             if row is None or row.phase is None:
                 return None
             now = self.clock()
-            return step_for(row.phase, now - (row.began or now), self.load_s(now))
+            return step_for(row.phase, now - (row.began or now), self.load_s(now), self.share(row, now))
+
+    # ---- how far a load is ----
+    def rest(self, row, now):
+        """Seconds that player's load still takes: as its own launcher says, else at its pace by this PC's times; None when
+        nothing is known of it. A launcher that went silent says nothing new: its rest stays what it was then."""
+        if row.phase == 'ready':
+            return 0.0
+        if row.load is None:
+            return None
+        if self.silent(row, now):
+            now = row.heard + SILENT_S
+        if row.told is not None:
+            rest, at = row.told
+            return loadtime.still(rest, now - at)
+        return row.load.rest(now)
+
+    def share(self, row, now):
+        """The share of its load behind that player (0 to 1), None when nothing is known of it."""
+        rest = self.rest(row, now)
+        if rest is None or row.phase == 'ready':
+            return None if rest is None else 1.0
+        if self.silent(row, now):
+            now = row.heard + SILENT_S
+        gone = row.load.gone(now)
+        return gone / (gone + max(1.0, rest))
+
+    def silent(self, row, now):
+        return row.slot != self.slot and row.heard is not None and now - row.heard > SILENT_S and row.phase != 'ready'
 
     def client_line(self, line):
         """A line of this PC's X4 log: the load's passes, the first step row, the game's first steps."""
@@ -209,6 +281,7 @@ class Board:
             if late is not None and late.before is not None:
                 late.phase, late.began, late.loaded_in, late.heard = late.before
                 late.before, late.relay_ready = None, False
+                late.bar = loadtime.Bar()   # it was full by mistake
             for slot, row in self.rows.items():
                 if slot in self.stalled:
                     continue
@@ -265,6 +338,9 @@ class Board:
             self.enter(row, phase, heard - in_s)
             if phase == 'ready' and load_s is not None and load_s >= 0:
                 row.loaded_in = max(0, load_s - in_s)
+        share = told_share(step, phase)
+        if share is not None and load_s is not None and load_s >= 1 and phase == row.phase:
+            row.told = (load_s * (1.0 - share) / share, heard)
         row.heard = heard if row.heard is None else max(row.heard, heard)
 
     def take_master(self, answer, received=None):
@@ -321,7 +397,7 @@ class Board:
                     in_s = now - (row.began or now)
                     if row.phase == 'ready' and row.loaded_in is not None and load >= 0:
                         in_s = max(0, load - row.loaded_in)   # the receiver gets the same 'loaded in'
-                    entry['step'] = step_for(row.phase, in_s, load)
+                    entry['step'] = step_for(row.phase, in_s, load, self.share(row, now))
                     entry['quiet_s'] = round(max(0.0, now - (row.heard or now)), 1)
                 out.append(entry)
             return out
@@ -343,8 +419,15 @@ class Board:
                 row = self.rows[slot]
                 you = slot == self.slot
                 shown, name = self.who(row)
-                entry = {'slot': slot, 'name': shown if you else name, 'you': you, 'host': row.host,
-                         'ticks': len(LOAD_PHASES), 'done': 0, 'phase': row.phase or ''}
+                rest = self.rest(row, now)
+                entry = {'slot': slot, 'name': shown if you else name, 'you': you, 'host': row.host, 'phase': row.phase or '',
+                         'left': None if rest is None else round(rest, 1), 'share': None}
+                if row.phase == 'ready':
+                    entry['share'] = 1.0
+                elif self.silent(row, now):
+                    entry['share'] = round(row.bar.shown, 3)   # it stands
+                elif rest is not None:
+                    entry['share'] = round(row.bar.move(row.load.gone(now), rest, now), 3)
                 quiet = now - row.heard if row.heard is not None else None
                 if row.phase is None:
                     entry['state'] = 'unknown'
@@ -352,7 +435,6 @@ class Board:
                                       and not self.server_host_steps else 'No progress from this player yet')
                     entry['time'] = ''
                 else:
-                    entry['done'] = max(0, rank(row.phase) - rank('menu')) + (1 if row.phase == 'ready' else 0)
                     entry['label'] = LABELS[row.phase]
                     if row.phase == 'ready':
                         entry['state'] = 'ready'
@@ -360,21 +442,22 @@ class Board:
                     else:
                         entry['state'] = 'loading'
                         entry['time'] = f'{clock_text(now - row.began)} in this step' if row.began else ''
-                    if not you and quiet is not None and quiet > SILENT_S and row.phase != 'ready':
+                    if self.silent(row, now):
                         entry['state'] = 'silent'
                         since = time.strftime('%H:%M:%S', time.localtime(row.heard))
                         entry['time'] = f'silent since {since} ({clock_text(quiet)})'
                 rows.append(entry)
-            return {'rows': rows, 'head': self.head(rows, now), 'load_s': self.load_s(now)}
+            return {'rows': rows, 'head': self.head(rows, now), 'load_s': self.load_s(now), 'warn': self.host_gone is not None}
 
     def head(self, rows, now):
         """One line: whom everyone waits for (the slowest: silent first, then the earliest phase, then the longest in it)."""
+        if self.host_gone == 'left':
+            return 'The host left the game, or ended it. X4 finishes its load on this PC first, then it offers the way back.'
         load = self.load_s(now)
         so_far = f', {clock_text(load)} so far' if load >= 0 else ''
         silent = [r for r in rows if r['state'] == 'silent']
         if silent:
-            names = ', '.join(r['name'] for r in silent)
-            return f'Waiting for {names}: no word from {"their launchers" if len(silent) > 1 else "its launcher"} for a while.'
+            return f'Waiting for {named(silent)}: no word from {"their launchers" if len(silent) > 1 else "its launcher"} for a while.'
         behind = [r for r in rows if r['state'] == 'loading']
         if not behind:
             if all(r['state'] == 'ready' for r in rows):
@@ -383,11 +466,15 @@ class Board:
         least = min(rank(r['phase']) for r in behind)
         slowest = [r for r in behind if rank(r['phase']) == least]
         others = [r for r in behind if r not in slowest]
-        mine = [r for r in slowest if r['you']]
-        if mine and len(slowest) == 1 and not others:
-            return f'Everyone else is further: your PC is {WAITING.get(mine[0]["phase"], "loading")}{so_far}.'
-        names = ', '.join(r['name'] for r in slowest)
-        return f'Waiting for {names}: {WAITING.get(slowest[0]["phase"], "loading")}{so_far}.'
+        phase = slowest[0]['phase']
+        why = WAITING.get(phase, 'loading')
+        if len(slowest) > 1:
+            why = WAITING_SEVERAL.get(phase, why)
+        elif slowest[0]['you']:
+            why = WAITING_OWN.get(phase) or f'your PC is {why}'
+            if not others:
+                return f'Everyone else is further: {why}{so_far}.'
+        return f'Waiting for {named(slowest)}: {why}{so_far}.'
 
 
 # ---- the launcher's one board (play_session begins it; every hook is a no-op without it) ----
@@ -397,8 +484,13 @@ _LOCK = threading.Lock()
 
 def begin(slot, clients, arm_at=None, clock=time.time):
     global BOARD
+    from . import progress
+    try:
+        times = progress.load_times()
+    except Exception:   # noqa: BLE001 - the display never ends a session
+        times = None
     with _LOCK:
-        BOARD = Board(slot, clients, arm_at, clock=clock)
+        BOARD = Board(slot, clients, arm_at, clock=clock, times=times)
         return BOARD
 
 
@@ -443,9 +535,15 @@ def view():
 class Share:
     """A job's side of the board while its session loads (netjoin / nethost in_session call tick() in their loops):
     this PC's phase out (send: a step sender's put, or None), the server's lobby answer in (watch), the host's lobby TCP
-    asked in its own thread (ask: step -> rows, or None). Never blocks the caller; ends with the board."""
+    asked in its own thread (ask: step -> rows, or None). Never blocks the caller; ends with the board.
 
-    def __init__(self, send=None, watch=None, ask=None, clock=time.time, log=print):
+    joiner: this PC is not the host. host_gone then says that the host went while this PC still loads: X4 hears
+    nothing in its load, and its player, who closes a window that stands still, read 'X4's window was closed on this PC'
+    (28 Dec). 'left': the server says the game ended, or knows it no longer and the host's own lobby is silent too (a server
+    that was started again has forgotten a game that goes on). 'lost': a game without the server, whose host answered
+    before and then not for HOST_LOST_ASKS asks. Taken back when either is heard of again. The page's state carries it to X4's ended page."""
+
+    def __init__(self, send=None, watch=None, ask=None, clock=time.time, log=print, joiner=False):
         self.send = send
         self.watch = watch
         self.ask = ask
@@ -457,6 +555,31 @@ class Share:
         self.asking = None
         self.answer_seen = None
         self.failed = 0
+        self.answered = False
+        self.joiner = joiner
+        self.host_gone = None
+
+    def look_for_host(self, b):
+        if not self.joiner:
+            return
+        answers = self.answered and self.failed == 0
+        if self.watch is None:
+            gone = 'lost' if self.answered and self.failed >= HOST_LOST_ASKS else None
+            back = answers
+        else:
+            ended = (self.watch.latest() or {}).get('state') == 'ended'
+            unknown = self.watch.gone() and (self.ask is None or self.failed >= HOST_QUIET_ASKS)
+            gone = 'left' if ended or unknown else None
+            knows = not self.watch.gone() and getattr(self.watch, 'error', None) is None   # a real answer, not a failed ask
+            back = not ended and (knows or answers)
+        if self.host_gone is not None:
+            if back and gone is None:   # the server was started again, or the line to the host was cut for a while
+                self.host_gone = b.host_gone = None
+                self.log('loadview: the host is there after all, while this PC still loads')
+        elif gone is not None:
+            self.host_gone = b.host_gone = gone
+            self.log('loadview: the host ' + ('left the game, or ended it,' if gone == 'left' else 'no longer answers')
+                     + ' while this PC still loads')
 
     def tick(self, players=None):
         b = BOARD
@@ -477,6 +600,7 @@ class Share:
                 if answer is not None and answer is not self.answer_seen:
                     self.answer_seen = answer
                     b.take_master(answer, now)
+            self.look_for_host(b)
             if self.ask is not None and now - self.asked_at >= ASK_S and (self.asking is None or not self.asking.is_alive()):
                 self.asked_at = now
                 self.asking = threading.Thread(target=self.ask_once, args=(b, step), name='loadview-ask', daemon=True)
@@ -496,6 +620,7 @@ class Share:
                          'the lobby server only, if at all)')
             return
         self.failed = 0
+        self.answered = True
         b.take_rows(rows, self.clock())
 
 

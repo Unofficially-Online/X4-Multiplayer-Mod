@@ -4,8 +4,8 @@
 //! identities, the UI replay, the status rows.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::state::CText;
 use x4::{Address, Row};
 

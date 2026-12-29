@@ -287,6 +287,19 @@ static void test_anim_load(void) {
         CloseHandle(t);
     }
     assert(animld_foreign == 1 && test_al_queue_calls == 1 && test_al_set[0x130] == 0);
+    /* But at a late join's admission, on X4's main thread, it does; its row says so. */
+    ui_thread = GetCurrentThreadId() + 1;
+    join_ids_admit_load = 1;
+    assert(animld_read_with(test_al_reader, test_al_timeline) == 1);
+    test_al_join();
+    join_ids_admit_load = 0;
+    ui_thread = GetCurrentThreadId();
+    assert(animld_foreign == 1 && test_al_queue_calls == 2);
+    assert(animld_row_text((uint64_t)animld_rows - 1u, text, sizeof(text)) > 0 &&
+           strstr(text, " thread=a ") && strstr(text, " loaded=1 after=1 "));
+    test_al_queue_calls = 1;
+    test_al_make_set("turret_anim");
+    test_al_resident(0);
     /* Boot frames: while X4 loads itself (the manager's loading flag) the original runs alone; after it, the gate loads. */
     boot_phase = 2;
     test_al_manager[SORDER_LOADING] = 1;

@@ -37,8 +37,10 @@ pub const EVQT_MAX: u32 = 400_000;
 /// U::KillCheckEvent (C's JOIN_EVQT_KILLCHECK).
 pub const EVQT_KILLCHECK: u32 = 0x2a3_6518;
 /// The classes the joiner rebuilds (C's join_evqt_rebuilt): UpdateEngineParametersEvent, UpdateBuildEvent,
-/// UpdateTradeOffersEvent, KillCheckEvent (a load schedules its own of these), TurretDeactivatedEvent (in no save).
-const EVQT_REBUILT: [u32; 5] = [0x2ba_f650, 0x2ac_1710, 0x2ac_17b8, EVQT_KILLCHECK, TURRET_OFF_EVENT];
+/// UpdateTradeOffersEvent, KillCheckEvent (a load schedules its own of these), TurretDeactivatedEvent (in no save),
+/// CooldownFinishedEvent (a load works it out from another heat).
+const EVQT_REBUILT: [u32; 6] =
+    [0x2ba_f650, 0x2ac_1710, 0x2ac_17b8, EVQT_KILLCHECK, TURRET_OFF_EVENT, 0x2b8_a4f0];
 /// U::NPCCreatedEvent (C's JOIN_NPC_CREATED_EVENT) ...
 pub const NPC_CREATED_EVENT: u32 = 0x2ba_a930;
 /// ... and its NPC's runtime ID (C's JOIN_NPC_CREATED_NPC).

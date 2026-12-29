@@ -124,8 +124,8 @@ static int mpp_script_denied(const unsigned char *cue) {
     return n > 0 && (size_t)n == strlen(mpp_place_denied_cue) &&
            !memcmp(name, mpp_place_denied_cue, (size_t)n);
 }
-/* The step of ours that stands for its whole story, by its own name. */
-static int mpp_story_step(const unsigned char *cue) {
+/* This cue's own name is this one. */
+static int mpp_cue_named(const unsigned char *cue, const char *wanted) {
     uintptr_t def = 0;
     char name[CUE_PATH_NAME_MAX];
     uint64_t size = 0;
@@ -133,7 +133,14 @@ static int mpp_story_step(const unsigned char *cue) {
         def = (uintptr_t)cue;
     }
     const int n = cue_string_with(read_local, def + CUE_PATH_NAME, name, sizeof(name), &size);
-    return n > 0 && (size_t)n == strlen(MPP_STORY_STEP) && !memcmp(name, MPP_STORY_STEP, (size_t)n);
+    return n > 0 && (size_t)n == strlen(wanted) && !memcmp(name, wanted, (size_t)n);
+}
+/* The steps of ours that stand for their whole story. The second also takes a story somebody holds. */
+static int mpp_story_pass(const unsigned char *cue) {
+    return mpp_cue_named(cue, MPP_STORY_PASS);
+}
+static int mpp_story_step(const unsigned char *cue) {
+    return mpp_cue_named(cue, MPP_STORY_STEP) || mpp_story_pass(cue);
 }
 /* 1: the forward does not hand a place event to this cue (its script or its own name above); counted. */
 static int mpp_place_denied(const unsigned char *cue) {
@@ -226,13 +233,20 @@ static unsigned mpp_camera_shown(const unsigned char *cue) {
 }
 static volatile LONG64 mpp_place1_frames, mpp_tree_watched, mpp_tree_claims, mpp_tree_full,
         mpp_first_tree_frames;
-/* A frame of the open tree begins: a static cue nobody owns that waits is watched; 1 watched. */
-static int mpp_tree_enter_watch(const unsigned char *cue) {
-    if (!mpp_tree_slot || mpp_cue_state(cue) != MPP_STATE_WAITING) {
+/* A frame of the open tree begins: a static cue nobody owns that waits is watched, and in a slot's
+ * approach tree the step that passes a held story on; 1 watched. With no tree open only a story's step
+ * (MPP_STORY_STEP) inside slot scope's own scope is, for that slot: a talk runs in the talker's scope and
+ * opens no tree. Never the step that passes a story on there: it gives a story away, held or not, and only
+ * a relay of ours may ask for that. */
+static int mpp_tree_enter_watch(const unsigned char *cue, unsigned scope) {
+    if ((!mpp_tree_slot && !scope) || mpp_cue_state(cue) != MPP_STATE_WAITING) {
+        return 0;
+    }
+    if (!mpp_tree_slot && !mpp_cue_named(cue, MPP_STORY_STEP)) {
         return 0;
     }
     const uint64_t id = mpp_static_id(cue);
-    if (!id || mpp_slot_of(cue)) {
+    if (!id || (mpp_slot_of(cue) && !(mpp_tree_first && mpp_story_pass(cue)))) {
         return 0;
     }
     if (mpp_tree_top >= MPP_TREE_WATCH) {
@@ -241,7 +255,7 @@ static int mpp_tree_enter_watch(const unsigned char *cue) {
     }
     mpp_tree_watch[mpp_tree_top].cue = cue;
     mpp_tree_watch[mpp_tree_top].id = id;
-    mpp_tree_watch[mpp_tree_top].slot = mpp_tree_slot;
+    mpp_tree_watch[mpp_tree_top].slot = mpp_tree_slot ? mpp_tree_slot : scope;
     mpp_tree_watch[mpp_tree_top].shown = mpp_tree_first;
     ++mpp_tree_top;
     InterlockedIncrement64(&mpp_tree_watched);
@@ -257,12 +271,16 @@ static void mpp_tree_leave_watch(void) {
     const unsigned char *const cue = mpp_tree_watch[mpp_tree_top].cue;
     const uint32_t after = mpp_cue_state(cue);
     if ((after != MPP_STATE_ACTIVE && after != MPP_STATE_COMPLETE) ||
-        mpp_static_id(cue) != mpp_tree_watch[mpp_tree_top].id || mpp_slot_of(cue)) {
+        mpp_static_id(cue) != mpp_tree_watch[mpp_tree_top].id) {
+        return;
+    }
+    const unsigned held = mpp_slot_of(cue);
+    if (held && !(mpp_tree_watch[mpp_tree_top].shown && mpp_story_pass(cue))) {
         return;
     }
     if (mpp_story_step(cue)) {
         if (mpp_claim_story(mpp_tree_watch[mpp_tree_top].slot, cue)) {
-            InterlockedIncrement64(&mpp_story_claimed);
+            InterlockedIncrement64(held ? &mpp_story_passed : &mpp_story_claimed);
         }
         return;
     }

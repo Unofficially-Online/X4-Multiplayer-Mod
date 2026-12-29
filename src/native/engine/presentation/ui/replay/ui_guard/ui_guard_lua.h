@@ -29,13 +29,14 @@ static int lua_ui_guard_pins(lua_State *L) {
     p_lua_pushlstring(L, why, strlen(why));
     return 2;
 }
-/* gate.ui_guard(groups): a bit mask of the groups in ui_guard.h's order, all = 16383.
+/* gate.ui_guard(groups): a bit mask of the groups in ui_guard.h's order, all = 65535.
  * 1 and the number of entries, or 0 and the reason. */
 static int lua_ui_guard(lua_State *L) {
     double groups = p_lua_tonumber(L, 1);
     uiguard_refuse("arguments");
     uiguard_lua_string = (const char *(*)(
             void *, int, size_t *))p_lua_tolstring; /* the rows' arguments (UIGUARD_ARGS_*) */
+    uiguard_lua_known(L);
     int ok = isfinite(groups) && floor(groups) == groups && groups >= 1 && groups <= UIGUARD_ALL_GROUPS &&
              accept_ui() && uiguard_arm((unsigned)groups);
     p_lua_pushnumber(L, ok);

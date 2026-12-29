@@ -326,9 +326,39 @@ static void join_text_section(join_buf *b, const join_tables *t) {
         join_put(&text, t->lua, t->lua_len);
     }
     join_text_put(&text, &lines, JOIN_TEXT_PLANS, t->plans, (size_t)t->nplans * sizeof(*t->plans));
+    join_buf heat = {0};
+    for (uint32_t i = 0; i < t->nattk; i++) {
+        if (t->attk[i].pad == JOIN_ATTK_HEAT) {
+            join_put(&heat, &t->attk[i], sizeof(t->attk[i]));
+        }
+    }
+    join_text_put(&text, &lines, JOIN_TEXT_HEAT, heat.data, heat.size);
+    b->failed |= heat.failed;
+    free(heat.data);
+    join_text_put(&text, &lines, JOIN_TEXT_SPOKEN, t->spoken, (size_t)t->nspoken * sizeof(*t->spoken));
+    join_text_put(&text, &lines, JOIN_TEXT_SPEAKERS, t->speakers, (size_t)t->nspeakers * sizeof(*t->speakers));
+    join_text_put(&text, &lines, JOIN_TEXT_PICKUPS, t->pickups, (size_t)t->npickups * sizeof(*t->pickups));
+    join_text_put(&text, &lines, JOIN_TEXT_TURNS, t->turns, (size_t)t->nturns * sizeof(*t->turns));
+    join_text_put(&text, &lines, JOIN_TEXT_FUSES, t->fuses, (size_t)t->nfuses * sizeof(*t->fuses));
+    join_text_put(&text, &lines, JOIN_TEXT_ROWS, t->rows, (size_t)t->nrows * sizeof(*t->rows));
+    join_text_put(&text, &lines, JOIN_TEXT_SCENES, t->scenes, (size_t)t->nscenes * sizeof(*t->scenes));
+    join_text_put(&text, &lines, JOIN_TEXT_CELLS, t->cells, (size_t)t->ncells * sizeof(*t->cells));
+    join_text_put(&text, &lines, JOIN_TEXT_CLIPS, t->clips, (size_t)t->nclips * sizeof(*t->clips));
     b->failed |= text.failed;
     join_section(b, JOIN_SEC_LUA, lines, text.data, text.size);
     free(text.data);
+}
+/* ATTK without the guns' heat, which is a kind of row the servers' reader does not know (above). */
+static void join_attk_section(join_buf *b, const join_tables *t) {
+    join_buf rows = {0};
+    for (uint32_t i = 0; i < t->nattk; i++) {
+        if (t->attk[i].pad != JOIN_ATTK_HEAT) {
+            join_put(&rows, &t->attk[i], sizeof(t->attk[i]));
+        }
+    }
+    b->failed |= rows.failed;
+    join_section(b, JOIN_SEC_ATTK, (uint32_t)(rows.size / sizeof(*t->attk)), rows.data, rows.size);
+    free(rows.data);
 }
 /* Byte for byte native_gate_join.py write_package; the portable digest goes into the GATE record first. */
 static int join_package_build(join_tables *t, join_buf *b) {
@@ -398,7 +428,7 @@ static int join_package_build(join_tables *t, join_buf *b) {
     join_section(b, JOIN_SEC_VIEWF, t->nviewf, t->viewf, (uint64_t)t->nviewf * sizeof(*t->viewf));
     join_section(b, JOIN_SEC_VIEWP, t->nviewp, t->viewp, (uint64_t)t->nviewp * sizeof(*t->viewp));
     join_section(b, JOIN_SEC_SHOOT, t->nshoot, t->shoot, (uint64_t)t->nshoot * sizeof(*t->shoot));
-    join_section(b, JOIN_SEC_ATTK, t->nattk, t->attk, (uint64_t)t->nattk * sizeof(*t->attk));
+    join_attk_section(b, t);
     join_section(b, JOIN_SEC_LIVEF, t->nlivef, t->livef, (uint64_t)t->nlivef * sizeof(*t->livef));
     join_section(b, JOIN_SEC_SPEC, t->nspec, t->spec, (uint64_t)t->nspec * sizeof(*t->spec));
     join_section(b, JOIN_SEC_NAVC, t->nnavc, t->navc, (uint64_t)t->nnavc * sizeof(*t->navc));

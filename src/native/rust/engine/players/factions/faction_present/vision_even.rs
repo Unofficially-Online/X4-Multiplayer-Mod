@@ -13,17 +13,22 @@
 //! a thing that went out of sight less than three seconds ago, is forgotten on all PCs alike. What a radar sees is made
 //! known once more in the next step, which changes nothing where it is known.
 //!
+//! All of it is done once more behind the first step after the save's, and until then no owner update notes a source, on no
+//! PC. For behind the first emptying the PC that joins noted a few things of the players' as sources that the others did
+//! not: they stood in the table there alone from then on, and their company learned of what lies in their sector.
+//!
 //! What could not be done is told by the row JOIN_VISION and changes nothing else: the join goes on as without this.
 //! History: docs/native/history/faction_present.md
 use core::ffi::{CStr, c_char};
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{active_gravidar_unit, gravidar, gravidar_unit};
 use x4::sync::X4Lock;
-use x4::{Address, Cell, Row, image};
+use x4::{Address, Cell, Row, image, os};
 
 use super::status_write::companies;
 use super::vision_apply::{self, SEEN, SOURCES};
+use crate::determinism::creation::world_identity::portable_key;
 use crate::determinism::scripts::radar::gravidar::contacts_read::contact_span;
 use crate::determinism::scripts::radar::gravidar_digest::units_read::tree_walk;
 use crate::perf::switches;
@@ -41,6 +46,8 @@ static FOUND: Cell<[(Address, u64); LIST_MAX]> = Cell::new([(Address::NULL, 0); 
 static RADARS: AtomicU32 = AtomicU32::new(0);
 /// How this PC's tables came to be: see `fields`.
 static STATE: AtomicU32 = AtomicU32::new(NOTHING);
+/// Sources that were not noted in the step before, the first one's runtime ID, and the microseconds it all took.
+static TOLD: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Nothing was done.
 const NOTHING: u32 = 0;
 /// All is as it should be.
@@ -100,10 +107,11 @@ fn contacts(radar: Address, mut each: impl FnMut(Address, usize)) {
 
 /// Both tables anew from X4's radars, as they are right behind step `tick`.
 fn tell(tick: u64) -> u32 {
-    if !is_on() || !vision_apply::on() || image::base().is_null() {
+    if !is_on() || !vision_apply::on() {
         return NOTHING;
     }
-    let Some(worker) = radars() else {
+    let worker = if image::base().is_null() { None } else { radars() };
+    let Some(worker) = worker else {
         return UNREAD;
     };
     let state = || worker.offset(gravidar::IDLE).load_plain::<u8>();
@@ -129,19 +137,32 @@ fn tell(tick: u64) -> u32 {
 }
 
 /// Right behind step `tick` of a join: every PC that plays, before the save; the PC that joins, before its first step.
+/// And on every PC behind the step after it. Between the two no owner update notes a source.
 fn even(tick: u64) {
+    let [last, held, first] = vision_apply::held();
+    let is_second = tick != 0 && last == tick;
+    let started = os::performance_counter();
     RADARS.store(0, Relaxed);
-    STATE.store(tell(tick), Relaxed);
+    let state = tell(tick);
+    vision_apply::hold_to(if is_second || state == NOTHING { 0 } else { tick + 1 });
+    STATE.store(state, Relaxed);
+    let ticks = os::performance_counter().wrapping_sub(started).max(0);
+    let us = (ticks.wrapping_mul(1_000_000) / os::performance_frequency().max(1)) as u64;
+    let told = if is_second { [held, first, us] } else { [0, 0, us] };
+    TOLD.iter().zip(told).for_each(|(own, now)| own.store(now, Relaxed));
 }
 
-/// The row JOIN_VISION behind its step, on every PC: `state` 0: the switch or company vision is off, 1: done, 2: X4's radar
-/// was at work, 3: its lists were not as known. Then, alike on all PCs: X4's active radars, for each company its sources and
-/// what they see, how many finds the next step makes known, and `sum` of both tables.
+/// The row JOIN_VISION behind its step and the next, on every PC: `state` 0: the switch or company vision is off, 1: done,
+/// 2: X4's radar was at work, 3: its lists were not as known. Then, alike on all PCs: X4's active radars, for each company
+/// its sources and what they see, how many finds the next step makes known, and `sum` of both tables. Then each PC's own:
+/// how many sources were not noted in the step between, the first one's key for all PCs, and the microseconds.
 fn fields(row: &mut Row<'_>) {
     row.uint("state", STATE.load(Relaxed)).uint("radars", RADARS.load(Relaxed));
     companies(row, "sources", &SOURCES);
     companies(row, "seen", &SEEN);
     row.uint("pending", vision_apply::pending()).hex_u64("sum", vision_apply::sum());
+    let [held, first, us] = [0, 1, 2].map(|i| TOLD[i].load(Relaxed));
+    row.u64("held", held).hex_u64("first", portable_key(first)).u64("us", us);
 }
 
 /// What C calls: session/join/join/saver.h and admit.h.

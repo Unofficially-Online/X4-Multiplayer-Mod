@@ -124,21 +124,27 @@ end
 
 -- A line: {segments = {{text, color id or {r,g,b}}, ...}, color (the text's colour id), at (real seconds), kind}.
 local function slot_color(k) return M.SLOT_COLORS[((tonumber(k) or 1)-1)%#M.SLOT_COLORS+1] end
+-- A name as it is drawn: with the player's number where X4 has no letters for it (native_gate_chat_core.lua S.shown).
+function M.drawn(k,name)
+ local S=M.section
+ if S and S.shown then return S.shown(k,name) end
+ return name or S and S.name_of(k) or K.default_name(k)
+end
 local function line_of(e)
- local name={e.name,slot_color(e.slot)}
+ local name={M.drawn(e.slot,e.name),slot_color(e.slot)}
  if e.kind=='say' then return {segments={name,{': '..e.text,'text_normal'}},color='text_normal'} end
  if e.kind=='me' then return {segments={{'* ','text_normal'},name,{' '..e.text,'text_normal'}},color='text_normal'} end
  if e.kind=='name' and K and e.text==K.default_name(e.slot) then   -- a player's name told at the start (M.start)
-  return {segments={name,{' is player '..tostring(e.slot)..'.','text_lowlight'}},color='text_lowlight'}
+  return {segments={{e.name,name[2]},{' is player '..tostring(e.slot)..'.','text_lowlight'}},color='text_lowlight'}
  end
  if e.kind=='name' then
-  return {segments={{e.text,slot_color(e.slot)},{' is now called ','text_lowlight'},name,{'.','text_lowlight'}},color='text_lowlight'}
+  return {segments={{M.drawn(e.slot,e.text),slot_color(e.slot)},{' is now called ','text_lowlight'},name,{'.','text_lowlight'}},color='text_lowlight'}
  end
  if e.kind=='joined' then return {segments={name,{' joined the game.','text_lowlight'}},color='text_lowlight'} end
  if e.kind=='respawn' then return {segments={name,{' respawned.','text_lowlight'}},color='text_lowlight'} end
  if e.kind=='died' and e.death then
   local d,segments=e.death,{}
-  for _,p in ipairs(K.death_line(d,e.name,d.by and M.section and M.section.name_of(d.by))) do
+  for _,p in ipairs(K.death_line(d,name[1],d.by and M.section and M.drawn(d.by))) do
    local c=p[2]=='victim' and slot_color(e.slot) or p[2]=='player' and slot_color(d.by) or p[2]=='name' and 'text_normal' or 'text_lowlight'
    segments[#segments+1]={p[1],c}
   end
@@ -237,7 +243,7 @@ local function name_of(k) return M.section and M.section.name_of(k) or K.default
 -- Sector loading on: player k's ship has been more than 1 km from where their own PC has it, or missing here, for
 -- twenty seconds (players/slots/pilot_places/drift.rs says when: once until it is right again). A line of this PC only.
 function M.ship_apart(k)
- return M.urgent('ship_apart_'..tostring(k),name_of(k).."'s ship is not where they see it. The host can press Resync.")
+ return M.urgent('ship_apart_'..tostring(k),M.drawn(k).."'s ship is not where they see it. The host can press Resync.")
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -443,6 +449,9 @@ function M.restart(rest)
  local okv,rv=pcall(function() return rs.state() end)
  local flagged=okv and type(rv)=='table' and rv.flagged
  M.restart_say('a save taken now (step '..tostring(tick or '?')..(flagged and "; the games differ, so the host's game is kept" or '')..')')
+ -- the host alone (a chat line holds 200 characters): no way back; the save of now is -1 then, so the newest one there is by now is -2
+ local older=type(s.saves)=='table' and M.save_when(s.saves[1])
+ M.notice('The world stays as it is now.'..(older and ' To go back to the save of '..older..' instead: type /restart -2 once the game runs again.' or ''))
  return true,'restart_now'
 end
 -- /unstuck: this client's own controls back, presentation only (13 Dec: a player on foot whose FIRST_PERSON keys
@@ -1585,7 +1594,7 @@ function M.poll_drops()
    if not M.left[k] and k~=M.slot then
     log('PLAYER_LOST slot='..k..' why=dropped')   -- not by the page's Leave: the host's launcher waits for them at a Resync
     local host=M.slot==(tonumber((M.cfg or {}).native_gate_host_slot) or 1)
-    M.notice(name_of(k)..' dropped out of the game.'..(host and ' Your next Resync brings them back once their connection works.' or ''),'text_lowlight','dropped')
+    M.notice(M.drawn(k)..' dropped out of the game.'..(host and ' Your next Resync brings them back once their connection works.' or ''),'text_lowlight','dropped')
    end
   end
  end
@@ -1650,7 +1659,7 @@ function M.poll_lobby()
   for k in pairs(M.lobby_slots) do
    if not now[k] and k~=M.slot and not M.left[k] then
     M.left[k]=true
-    if not M.dropped[k] then M.notice(name_of(k)..' left the game.','text_lowlight','left') end
+    if not M.dropped[k] then M.notice(M.drawn(k)..' left the game.','text_lowlight','left') end
    end
   end
  end
@@ -1659,10 +1668,49 @@ function M.poll_lobby()
  M.report_news(state)
  M.report_answer(state)
  M.resync_news(state)
+ M.room_news(state)
  -- a save this PC's disk did not take (saves.py: state.save_notice): one line; told again only after it was over
  local words=type(state.save_notice)=='string' and state.save_notice~='' and state.save_notice or nil
  if words and not M.save_told then M.urgent('save',words) end
  M.save_told=words~=nil
+end
+-- The safe way to join (letin.py; only the host's launcher sets state.room): its friends wait in the waiting room. say: a
+-- number new for every line, which every player reads as the host's /me; press: a number new for every ask, the host's own
+-- Resync (the friends load with everybody in its next round); it stands there until the resync began. Player 1 out in the suit
+-- (a Resync gives him a new ship after a minute): for a friend's sake the press waits for him, ROOM_SUIT_S at most. Nothing of
+-- it reaches the simulation but the resync's save ask.
+M.room_seen={}
+M.ROOM_SUIT_S=180
+M.ROOM_FRAMES=120   -- the host of such a game reads its launcher's state this often, with friends in the room twice as often
+function M.room_news(state)
+ local w=type(state.room)=='table' and state.room or nil
+ M.room_frames=w and (type(w.friends)=='table' and #w.friends>0 and M.DROP_FRAMES or M.ROOM_FRAMES) or nil
+ if not w then return end
+ local say,press=tonumber(w.say),tonumber(w.press)
+ if say and say~=M.room_seen.say and type(w.text)=='string' and w.text~='' then
+  M.room_seen.say=say
+  local ok=M.started and M.section and not M.ended and M.section.say('me',w.text,M.name)
+  if not ok then M.notice('Waiting room: the host '..w.text,'text_warning') end
+  log('ROOM_SAID all='..tostring(ok and true or false))
+ end
+ if press and press~=M.room_seen.press then
+  local rs=X4LAN_RESYNC_UI
+  if not M.room_seen.suit or M.room_seen.suit.press~=press then M.room_seen.suit={press=press} end
+  local suit=M.room_seen.suit
+  local inside,out=pcall(function() return rs.suit() end)
+  if inside and out==true and M.now()-(suit.since or M.now())<M.ROOM_SUIT_S then
+   if not suit.since then
+    suit.since=M.now()
+    log('ROOM_PRESS waits why=player1_in_suit')
+    if M.section then M.section.say('me','waits until player 1 is back in a ship from the spacesuit, 3 minutes at most: then the game is saved.',M.name) end
+   end
+   return
+  end
+  local ok,done,why=pcall(function() return rs.start() end)
+  if ok and why=='running' then return end   -- (asked again at the next look, while the press stands)
+  M.room_seen.press=press
+  log('ROOM_PRESS ok='..tostring(ok and done==true)..(ok and done==true and '' or ' why='..tostring(ok and why or done)))
+ end
 end
 -- The restart after a desync (docs/NETPLAY.md "Restart after a desync"): the launcher's resync news in the chat once per
 -- kind (state.resync.news: 'back' in the continued game, after the restart).
@@ -1751,7 +1799,7 @@ function M.report_news(state)
    if k and k~=M.slot and not M.reported[k] then
     M.reported[k]=true
     local own=type(trouble)=='table' and (trouble.report=='sent' or trouble.report=='later' or trouble.report=='sending')
-    local text=name_of(k)..(own and ' sent a problem report too.' or ' sent a problem report. Send yours too? Escape, Multiplayer session, Send report.')
+    local text=M.drawn(k)..(own and ' sent a problem report too.' or ' sent a problem report. Send yours too? Escape, Multiplayer session, Send report.')
     if own and M.desync_told==true then quiet('report',text)   -- (12 Dec) the same desync's automatic reports: quiet
     else M.notice(text,own and 'text_lowlight' or 'text_warning','note') end
    end
@@ -1772,21 +1820,27 @@ function M.joined(k,tick)
  end
 end
 -- X4 saves no game while its own player talks, sees a call video or sits down, and a joiner loads that save. Said on that
--- player's PC alone, once for each joiner until it is in or gone.
-function M.join_cannot_save(k,alone)
+-- player's PC alone, once for each joiner until it is in or gone. `who`: the player the save waits for, dead or on foot; said
+-- on every PC, that one's too.
+function M.join_cannot_save(k,alone,who)
  if not M.started or M.join_waits[k] then return end
+ if who then
+  M.join_waits[k]=M.urgent('join_waits',M.drawn(k)..' wants to join. They come in as soon as '..
+   (who==M.slot and 'you sit' or M.drawn(who)..' sits')..' in a ship again.') or nil
+  return
+ end
  -- not shown (another friend's line stands there since less than a minute): said at the next question
- M.join_waits[k]=M.urgent('join_waits',name_of(k)..' wants to join. X4 cannot save while you talk, watch a call or sit '..
+ M.join_waits[k]=M.urgent('join_waits',M.drawn(k)..' wants to join. X4 cannot save while you talk, watch a call or sit '..
   'down: '..(alone and 'finish that and they come in.' or 'finish that, then ask them to join again.')) or nil
 end
 function M.join_aborted(k,reason)
  M.join_waits[k]=nil
  if M.started and reason=='dropped' and not M.dropped[k] and k~=M.slot then
   M.dropped[k]=true
-  M.notice(name_of(k)..' dropped out of the game.','text_lowlight','dropped')
+  M.notice(M.drawn(k)..' dropped out of the game.','text_lowlight','dropped')
  elseif M.started and reason=='mismatch' and k~=M.slot then
   -- the early stop (native_gate_join.py): a joiner apart from the session at its join step is not brought in
-  M.notice(name_of(k)..' was out of sync at the join and did not join. The host can press Resync to bring them in.','text_warning','join_out_of_sync')
+  M.notice(M.drawn(k)..' was out of sync at the join and did not join. The host can press Resync to bring them in.','text_warning','join_out_of_sync')
  end
 end
 
@@ -2088,6 +2142,18 @@ local function hud_visible()
  if ok and active==false then return false end
  return true
 end
+-- What this game began without because a mod changed one of X4's scripts (cfg.native_gate_left_out, the session's own:
+-- native_gate_session_start.py left_out): said once at the start on every PC, the reason is in the launcher's log.
+M.LEFT_OUT={story="the story of their start",terran_way="the Terran way to a headquarters",hq="X4's story of the headquarters"}
+function M.say_left_out()
+ local list=M.cfg and M.cfg.native_gate_left_out
+ for _,e in ipairs(type(list)=='table' and list or {}) do
+  local what=type(e)=='table' and M.LEFT_OUT[e[2]]
+  if what and type(e[1])=='number' then
+   M.notice('Player '..e[1]..' plays without '..what..': it could not be made for this game.','text_warning','left_out')
+  end
+ end
+end
 function M.update()
  if not M.started then return end
  M.frames=M.frames+1
@@ -2101,6 +2167,7 @@ function M.update()
   M.hinted=true
   if M.switched_text then M.notice(M.switched_text) end   -- only when this player's key changed (chatkeys.py)
   if M.hint then M.notice('Press '..M.keys_text()..' to chat with the other players.',nil,'hint') end
+  M.say_left_out()
  end
  M.poll_layout()
  M.poll_key()
@@ -2112,7 +2179,7 @@ function M.update()
   if M.delay_line and M.section.applied>0 then M.poll_delay() end
  end
  local _,pipe=lobby_source()
- if M.frames%(pipe and M.PIPE_FRAMES or M.LOBBY_FRAMES)==0 then M.poll_lobby() end
+ if M.frames%(M.room_frames or (pipe and M.PIPE_FRAMES or M.LOBBY_FRAMES))==0 then M.poll_lobby() end
  local t=M.now()
  local want=M.input and 'input' or (hud_visible() and any_visible(t) and 'hud' or nil)
  local owner=layer_owner()

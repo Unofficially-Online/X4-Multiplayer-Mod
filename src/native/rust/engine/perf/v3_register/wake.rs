@@ -8,6 +8,11 @@
 //! An order that waits when a pass begins counts as well: a ship set to a pose has it in the bank read at once, and
 //! the order behind it. So does a ship whose flight parameters were written, which X4 does without an order (`slots`).
 //!
+//! Two orders name a second ship: to join a leader's formation, and to take a wingman into one's own. When such an order
+//! fails, X4 marks both ships, and the next update of each tells its script so; but the second one is in no formation with
+//! the first then. So it is awake, too, by its name in the order. Before, it slept with its mark until its turn, up to
+//! eleven steps, and its script heard late of an order that had failed.
+//!
 //! A sleeper's controller was not stamped. X4's refresh skips a controller stamped from the bank it reads now, and
 //! with the banks taking turns that is every second step. A woken ship's controller is therefore stamped before the
 //! swap as it would have been in this step: the refresh of the next one, and no call before it, takes what the order
@@ -26,7 +31,9 @@ use x4::{Address, Cell, Row, image};
 
 use super::slots;
 use crate::determinism::navigation::left_leader;
-use crate::determinism::navigation::path_parallel::fast_cheap::AGENT_FORMATION_PARENT;
+use crate::determinism::navigation::path_parallel::fast_cheap::{
+    AGENT_FORMATION_PARENT, AGENT_PENDING_EVENTS,
+};
 
 /// X4's ApplyQueuedOrders(manager).
 const APPLY: u32 = 0x00ea_ce40;
@@ -46,6 +53,15 @@ const PAGE: usize = 4096;
 const NODE_NEXT: usize = 0;
 /// The ship's runtime ID.
 const NODE_SHIP: usize = 0x10;
+/// The order.
+const NODE_ORDER: usize = 0x18;
+/// In an order's table: what carries it out.
+const ORDER_WORK: usize = 8;
+/// The two orders that name a second ship by its runtime ID, each by what carries it out and where the name is:
+/// AddToFormationOfOrder its leader, CreateOrUpdateFormationOrder its wingman.
+const NAMING: [(u32, usize); 2] = [(0xe9_7dd0, 8), (0xe9_7a70, 0x10)];
+/// An Agent's mark that a formation order failed.
+const ORDER_FAILED: usize = AGENT_PENDING_EVENTS + 1;
 /// The manager's map of all ships: its root, a node's children, its key and its Agent.
 const MAP_ROOT: usize = pathing_manager::AGENTS + 8;
 /// The child with smaller keys.
@@ -79,8 +95,11 @@ static N: AtomicU32 = AtomicU32::new(0);
 static AT: Cell<[usize; WOKEN]> = Cell::new([0; WOKEN]);
 /// The Agents of this step's orders.
 static ORDERED: Cell<[usize; TWICE]> = Cell::new([0; TWICE]);
-/// Orders seen; ships woken; steps with too many; controllers set to the other bank.
-static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// The second ships of this step's orders,
+static NAMED: Cell<[usize; TWICE]> = Cell::new([0; TWICE]);
+/// Orders seen; ships woken; steps with too many; controllers set to the other bank; second
+/// ships of failed orders that slept.
+static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 /// `agent` is awake in the next pass.
 pub(super) fn wake(agent: Address) {
@@ -140,8 +159,19 @@ pub(crate) fn agent_of(manager: Address, id: u64) -> Address {
     Address::NULL
 }
 
-/// The ships of the orders that wait in `manager`'s queue, each to `each`; false: the queue has no end.
-pub(super) fn waiting(manager: Address, mut each: impl FnMut(Address)) -> bool {
+/// The runtime ID of the second ship `order` names, if it is one of `naming`; 0: none.
+fn second_of(order: Address, naming: &[(Address, usize)]) -> u64 {
+    if order.is_null() {
+        return 0;
+    }
+    let work = order.load_plain::<Address>().offset(ORDER_WORK).load_plain::<Address>();
+    let own = naming.iter().find(|(own, _)| *own == work);
+    own.map_or(0, |&(_, at)| order.offset(at).load_plain::<u64>())
+}
+
+/// The ships of the orders that wait in `manager`'s queue, each to `each` with the second one its order names (`naming`;
+/// NULL: none); false: the queue has no end.
+fn waiting(manager: Address, naming: &[(Address, usize)], mut each: impl FnMut(Address, Address)) -> bool {
     let sentinel = manager.offset(pathing_manager::ORDERS).load_plain::<Address>();
     if sentinel.is_null() {
         return true;
@@ -152,16 +182,29 @@ pub(super) fn waiting(manager: Address, mut each: impl FnMut(Address)) -> bool {
             return true;
         }
         COUNTS[0].fetch_add(1, Relaxed);
-        each(agent_of(manager, node.offset(NODE_SHIP).load_plain::<u64>()));
+        let second = match second_of(node.offset(NODE_ORDER).load_plain::<Address>(), naming) {
+            0 => Address::NULL,
+            id => agent_of(manager, id),
+        };
+        each(agent_of(manager, node.offset(NODE_SHIP).load_plain::<u64>()), second);
         node = node.offset(NODE_NEXT).load_plain::<Address>();
     }
     false
 }
 
 /// The queue looked through under its lock; false: everybody is awake.
-fn look(manager: Address, each: impl FnMut(Address)) -> bool {
+fn look(manager: Address, each: impl FnMut(Address, Address)) -> bool {
+    let naming = NAMING.map(|(work, at)| (image::address(work), at));
     X4Lock::at(manager.offset(pathing_manager::ORDER_LOCK))
-        .plain(|| guard::catch(Filter::Any, || waiting(manager, each)).unwrap_or(false))
+        .plain(|| guard::catch(Filter::Any, || waiting(manager, &naming, each)).unwrap_or(false))
+}
+
+/// Whom an order for `agent` wakes: it, its formations, and the `second` ship the order names (NULL: none).
+fn ordered(agent: Address, second: Address) {
+    with_formation(agent, &mut wake);
+    if !second.is_null() {
+        wake(second);
+    }
 }
 
 /// A woken ship's controller, before the banks change places, gets the stamp of this step (`now`, the bank read
@@ -215,15 +258,16 @@ extern "C" fn apply(manager: usize) -> usize {
     let at = Address::new(manager);
     let from = N.load(Relaxed);
     let mut n = 0;
-    let mut whole = look(at, |agent| {
+    let mut whole = look(at, |agent, second| {
         if agent.is_null() {
             return;
         }
         if n < TWICE {
             ORDERED.set_at(n, agent.value());
+            NAMED.set_at(n, second.value());
         }
         n += 1;
-        with_formation(agent, &mut wake);
+        ordered(agent, second);
     });
     whole &= n <= TWICE;
     let result = own();
@@ -232,6 +276,11 @@ extern "C" fn apply(manager: usize) -> usize {
     let after = guard::catch(Filter::Any, || {
         for k in 0..n.min(TWICE) {
             with_formation(Address::new(ORDERED.at(k)), &mut wake);
+            let second = Address::new(NAMED.at(k));
+            let slept = !second.is_null()
+                && second.offset(ORDER_FAILED).load_plain::<u8>() != 0
+                && super::unvisited(second);
+            COUNTS[4].fetch_add(u64::from(slept), Relaxed);
         }
         let to = N.load(Relaxed).min(WOKEN as u32);
         let mut set = 0;
@@ -267,7 +316,7 @@ pub(super) fn take(wanted: bool) -> Option<u32> {
     }
     if wanted {
         let manager = image::load_value::<usize>(&pathing_manager::global::INSTANCE);
-        if manager == 0 || !look(Address::new(manager), |agent| with_formation(agent, &mut wake)) {
+        if manager == 0 || !look(Address::new(manager), ordered) {
             N.store(0, Relaxed);
             return None;
         }
@@ -350,7 +399,9 @@ pub(super) fn restore() -> bool {
 /// The status row's fields: 1 the calls are ours, 2 refused; then the counts.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.uint("v3_armed", ARMED.load(Relaxed));
-    for (name, count) in ["v3_orders", "v3_woken", "v3_all_woken", "v3_bank_set"].into_iter().zip(&COUNTS) {
+    for (name, count) in
+        ["v3_orders", "v3_woken", "v3_all_woken", "v3_bank_set", "v3_named"].into_iter().zip(&COUNTS)
+    {
         row.u64(name, count.load(Relaxed));
     }
     slots::fields(row);
@@ -387,7 +438,7 @@ mod tests {
     }
 
     /// Three ships in X4's map (5 at the root, 2 and 9 below it), orders for 9, for one that is gone and for 2: both
-    /// are named, 2 with the two others of its formation; the queue is left as it is.
+    /// are named, 2 with the two others of its formation, 9 with the leader it asks to join; the queue is left as it is.
     #[test]
     fn who_has_an_order_is_found_with_its_formation() {
         let agents = [[0usize; 0xf90 / 8]; 3];
@@ -419,9 +470,23 @@ mod tests {
         }
         at(&orders[3]).store_plain::<Address>(at(&orders[0]));
         at(&manager).offset(pathing_manager::ORDERS).store_plain::<Address>(at(&orders[0]));
-        let mut named = Vec::new();
-        assert!(waiting(at(&manager), |ship| named.push(ship)));
+        // 9 asks to join 5, the one that is gone to join 2; what 2 has to do names nobody
+        let tables = [[0usize, 0x11], [0, 0x22]];
+        let [join, other] = [0, 1].map(|i| [at(&tables[i]).value(), if i == 0 { 5 } else { 9 }]);
+        let gone = [join[0], 2];
+        for (i, order) in [(1, &join), (2, &gone), (3, &other)] {
+            at(&orders[i]).offset(NODE_ORDER).store_plain::<Address>(at(order));
+        }
+        let naming = [(Address::new(0x11), 8), (Address::new(0x33), 0x10)];
+        assert_eq!([&join, &gone, &other].map(|order| second_of(at(order), &naming)), [5, 2, 0]);
+        assert_eq!(second_of(Address::NULL, &naming), 0);
+        let (mut named, mut seconds) = (Vec::new(), Vec::new());
+        assert!(waiting(at(&manager), &naming, |ship, second| {
+            named.push(ship);
+            seconds.push(second);
+        }));
         assert!(named == [agent(2), Address::NULL, agent(0)]);
+        assert!(seconds == [agent(1), agent(0), Address::NULL]);
         let mut with = Vec::new();
         for ship in named {
             with_formation(ship, &mut |ship| with.push(ship));
@@ -429,6 +494,6 @@ mod tests {
         assert!(with == [agent(2), agent(0), agent(0), agent(1), agent(2)]);
         // an empty queue names nobody
         at(&orders[0]).store_plain::<Address>(at(&orders[0]));
-        assert!(waiting(at(&manager), |_| panic!()));
+        assert!(waiting(at(&manager), &naming, |_, _| panic!()));
     }
 }

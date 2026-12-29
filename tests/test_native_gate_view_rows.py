@@ -21,6 +21,12 @@ RUST = ROOT / 'src/native/rust/engine'
 NOT_ROWS = {
     'fp_registry': None,  # the view's own registry row (checked below)
     'rwarm': (ENGINE / 'determinism/scripts/radar/radar_walk/c_kept_copy.h', 'rwarm_unpatch_copy(source, copy, bytes)'),
+    # Three more that stand inside another module's row and are called by it:
+    'fa': (ENGINE / 'determinism/float/fp_redirect_win.h', 'fa_unpatch_copy(a, (unsigned char *)copy, bytes);',
+           'return fa_overlaps(a, b) || fdr_overlaps(a, b);'),
+    'fdr': (ENGINE / 'determinism/float/fp_redirect_win.h', 'fdr_unpatch_copy(a, (unsigned char *)copy, bytes);'),
+    'nset': (ENGINE / 'determinism/flight/solver_init.h', 'nset_unpatch_copy(s, copy, bytes);',
+             'return nset_overlaps(s, bytes);'),
     'cov': None,  # Linux gate only (linux/gate_coverage.h); core/gate.c does not include it (checked below)
 }
 
@@ -84,7 +90,8 @@ class GateViewRows(unittest.TestCase):
     def test_not_rows_are_reached_elsewhere(self):
         for name, place in NOT_ROWS.items():
             if place:
-                self.assertIn(place[1], text(place[0]), name)
+                for call in place[1:]:
+                    self.assertIn(call, text(place[0]), name)
         self.assertNotIn('census/coverage.h', text(ENGINE / 'core/gate.c'))
 
 

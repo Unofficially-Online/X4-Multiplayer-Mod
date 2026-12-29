@@ -2,7 +2,8 @@
  * The gate's own log rows come from the Lua UI, which runs on the hung threads, so a hang leaves no trace
  * there. When X4 holds the main thread past the threshold, STEP_HANG lines go into the crash note.
  * Turn on: native_gate_step_watch = 2000 ms in every session (needs native_gate_crash_note); false: off.
- * Limits: reads only. It suspends a thread only for GetThreadContext. At most 64 hangs a process are written.
+ * Limits: reads only. It suspends a thread only for GetThreadContext, and never while another thread halts them all to
+ * write X4's code (such a look says "halting"). At most 64 hangs a process are written.
  * History: docs/native/history/step_watch.md */
 
 #ifndef X4MP_RUST_STEP_WATCH /* the C module; Rust: src/native/rust/engine */
@@ -12,7 +13,8 @@
  * of the threshold or longer is a hang, with STEP_HANG lines at 1, 2, 4, 8, 16 and 32 times the threshold and
  * a STEP_HANG_END line. Each sample also writes every thread's CPU and the busiest threads' stacks. At 1 s one
  * STEP_HANG_STAND row names every thread the step may wait for with its state, awake or asleep. From 3 s
- * into a stretch the watch tells the relay the client is alive though busy (NGBUSY). */
+ * into a stretch the watch tells the relay the client is alive though busy (NGBUSY). A wait of 2 s or longer for
+ * the relay's next step is no hang; it gets one STEP_HANG_RELAY row when it is over. */
 
 /* Entry points (callers named).
  * The gate.* methods are in diagnostics/watches/step_watch/step_watch_lua.h.
@@ -28,8 +30,8 @@
  *   The busy notice to the relay (NGBUSY, session/leave.h) is part of this watch: no switch of its own.
  *   Stop reason: none.
  *   Status: swatch_status (gate.step_watch_status). The crash note's STEP_HANG, STEP_HANG_THREADS,
- *   STEP_HANG_THREAD, STEP_HANG_STAND, STEP_HANG_WAITED, STEP_HANG_END and TEARDOWN_SAMPLE lines are parsed by tools
- *   and tests. */
+ *   STEP_HANG_THREAD, STEP_HANG_STAND, STEP_HANG_WAITED, STEP_HANG_RELAY, STEP_HANG_END and TEARDOWN_SAMPLE
+ *   lines are parsed by tools and tests. */
 
 /* Parts, in include order (each needs only the ones above it; "kept" = stays C with the module in Rust, see
  * diagnostics/watches/step_watch/c_kept.h):
@@ -40,6 +42,7 @@
  *   diagnostics/watches/step_watch/stacks.h    kept: the module table, a frame's name, a thread's stack
  *   diagnostics/watches/step_watch/figures.h   kept: the process's memory, I/O and CPU, the wall clock
  *   diagnostics/watches/step_watch/threads.h   kept: every thread: CPU times, names, the loaders, a stand's row
+ *   diagnostics/watches/step_watch/relay_wait.h   kept: how long this PC waited for the relay's next step
  *   diagnostics/watches/step_watch/lines.h     the crash note's lines: hangs, every thread, teardown
  *   diagnostics/watches/step_watch/poll.h      the poll and the busy notice, the thread, its stop, status */
 
@@ -86,6 +89,7 @@ static DWORD WINAPI swatch_main(LPVOID unused);
 #include "diagnostics/watches/step_watch/stacks.h"
 #include "diagnostics/watches/step_watch/figures.h"
 #include "diagnostics/watches/step_watch/threads.h"
+#include "diagnostics/watches/step_watch/relay_wait.h"
 #include "diagnostics/watches/step_watch/lines.h"
 #include "diagnostics/watches/step_watch/poll.h"
 #else

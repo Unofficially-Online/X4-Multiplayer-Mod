@@ -41,14 +41,17 @@ const ARGUMENT: [UnwindOp; 5] = [
 /// on top) and calls us from the page; its pushes and stack allocation are registered (pss_unwind).
 pub fn unwind() -> bool {
     (0..HOOKS).all(|hook| {
-        let ops: &[UnwindOp] =
-            if hook == HOOK_PAINT || hook == HOOK_ILLEGAL || hook == HOOK_REPAINT || hook == HOOK_AVAIL_THEMES {
-                &WHOLE
-            } else if hook == HOOK_CLOTHING {
-                &CHOICE
-            } else {
-                &ARGUMENT
-            };
+        let ops: &[UnwindOp] = if hook == HOOK_PAINT
+            || hook == HOOK_ILLEGAL
+            || hook == HOOK_REPAINT
+            || hook == HOOK_AVAIL_THEMES
+        {
+            &WHOLE
+        } else if hook == HOOK_CLOTHING {
+            &CHOICE
+        } else {
+            &ARGUMENT
+        };
         let begin = c_api::page_offset(STUB * hook);
         patch::add_unwind(c_api::image_base(), c"player_settings", begin, STUB, hook_rva(hook), ops)
     })

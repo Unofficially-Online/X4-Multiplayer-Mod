@@ -475,11 +475,7 @@ where
 }
 
 /// Pre-evaluate `Player::CanShowDockingGuidance` (`0x7304b0`) for Client `slot` on the frame thread.
-fn capture_can_show_docking_guidance(
-    pk: Address,
-    occupied_ship_ptr: u64,
-    autopilot_target: u64,
-) -> u8 {
+fn capture_can_show_docking_guidance(pk: Address, occupied_ship_ptr: u64, autopilot_target: u64) -> u8 {
     let autopilot_rva = player::global::AUTOPILOT_SHIP_ID.rva;
     if !sites::all_installed() || !gate::on_frame_thread() || !image::mapped(autopilot_rva) {
         return 0;
@@ -832,8 +828,7 @@ pub(super) fn eval_predicate(
         }
         IDX_WEAPON_AIM_INDICATOR if binding.input_flight_control == 0 => Some(0),
         IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE
-            if arg_rcx != 0
-                && (arg_rcx as u64 == binding.p1_ptr || arg_rcx as u64 == binding.pk_ptr) =>
+            if arg_rcx != 0 && (arg_rcx as u64 == binding.p1_ptr || arg_rcx as u64 == binding.pk_ptr) =>
         {
             Some(usize::from(binding.autopilot_target == 0 && binding.can_show_docking_guidance != 0))
         }

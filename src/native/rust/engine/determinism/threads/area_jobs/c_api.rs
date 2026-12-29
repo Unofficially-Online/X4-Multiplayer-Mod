@@ -78,6 +78,7 @@ x4::c_api! {
             posts_apply::post_keep(address(sector), address(event), time);
         fn areaj_sector_release(sector: *mut c_void) = posts_apply::sector_release(address(sector));
         fn areaj_release(tick: u64, timeout_ms: c_uint) -> c_int = flag(posts_apply::posts_apply(tick, timeout_ms));
+        fn areaj_settle(tick: u64) = posts_apply::posts_settle(tick);
         fn areaj_in_flight() -> c_uint = posts_apply::in_flight();
         fn areaj_window_at(save_tick: u64, now: u64) = window_set::window_set(save_tick, now);
         fn areaj_restore() = sites_restore::sites_restore();
@@ -102,6 +103,7 @@ x4::c_api! {
     }
     imports {
         fn issued_tick() -> u64 = "stats.issued";
+        fn game_time() -> f64 = "stats.game";
         fn session_active() -> u32 = "stats.active";
         fn boot_phase() -> c_int = "boot_phase";
         fn ui_thread() -> u32 = "ui_thread";
@@ -284,6 +286,22 @@ pub fn post_call(sector: Address, event: Address, time: f64) {
             .expect("PostEventDeferred")
     });
     post(as_void(sector), as_void(event), time);
+}
+
+/// X4's PostEvent(source, event, time, at once).
+type PostNowFn = extern "C" fn(*mut c_void, *mut c_void, f64, c_uint);
+
+/// Behind a step, on the main thread: X4 gives `event` to those who wait for it now, not in its next step; what
+/// they throw comes from `key`. The test's post in its place when one is set.
+pub fn post_now(sector: Address, event: Address, key: u64) {
+    let now = game_time();
+    if let Some(post) = STATE.post_test.get() {
+        return post(as_void(sector), as_void(event), now);
+    }
+    let post = x4::image::address(x4::data::event_source::function::POST_EVENT.rva)
+        .as_c_fn::<PostNowFn>()
+        .expect("PostEvent");
+    jobs_apply::at_step(x4::tls::x4_block(), now, key, || post(as_void(sector), as_void(event), now, 1));
 }
 
 /// Call the release in slot 0 of the interface's vtable with the interface (unchecked in C).

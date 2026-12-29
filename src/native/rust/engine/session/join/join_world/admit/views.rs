@@ -512,17 +512,47 @@ const FLIGHT_PARTS: [(u32, usize, usize); 5] = [
     (BULLET_SCALE, 0x80, 12),
 ];
 
-/// The controller of the joiner's shot that takes the session's words: a beam's own one, inside the length's.
-fn flight_controller(own: &BulletRecord) -> Option<Address> {
+/// The controller the joiner's shot has, and the one inside a growing shot's.
+fn flight_controllers(own: &BulletRecord) -> Option<(Address, Option<Address>)> {
     let object = c::object(word(own, COMPONENT_ID));
     if object.is_null() {
         return None;
     }
-    let mut at = c::reader().read::<usize>(object.offset(CONTROLLER)).filter(|&m| m != 0)?;
-    if own.motion_kind == BULLET_SCALE {
-        at = c::reader().read::<usize>(Address::new(at).offset(BULLET_INNER)).filter(|&m| m != 0)?;
+    let at = |from: Address| c::reader().read::<usize>(from).filter(|&m| m != 0).map(Address::new);
+    let outer = at(object.offset(CONTROLLER))?;
+    let inner = if own.motion_kind == BULLET_SCALE { at(outer.offset(BULLET_INNER)) } else { None };
+    Some((outer, inner))
+}
+
+/// A shot that grows out of its barrel, a railgun's or a beam. As the growth's start X4's save writes the start of the
+/// controller inside, which is 0 for a shot that stands still: the load makes it as long as it can get, and in the
+/// joiner's first step it hit what the session's reached later (a test of 27 December). The joiner's takes the
+/// session's start, and of a shot that stands still the place and turn too.
+fn restore_growth(
+    session: &BulletRecord,
+    own: &mut BulletRecord,
+    outer: Address,
+    inner: Option<Address>,
+) -> bool {
+    let start = &session.motion[0x90..0x98];
+    let mut wrote = false;
+    if f64::from_le_bytes(start.try_into().expect("a growth's start")) > 0.0 {
+        wrote = c::poke(outer.offset(0x60), start) != 0;
+        own.motion[0x90..0x98].copy_from_slice(start);
     }
-    Some(Address::new(at))
+    let place = &session.motion[0x60..0x90];
+    let stands = |at: &Address| c::reader().read::<usize>(*at) == Some(image::address(BULLET_STATIC).value());
+    let Some(inner) = inner.filter(stands) else {
+        return wrote;
+    };
+    if session.flags & BULLET_BEAM != 0 || place[0x24..].iter().all(|&byte| byte == 0) {
+        return wrote; // the place is not in the package
+    }
+    for (i, vector) in place.chunks_exact(12).enumerate() {
+        wrote |= c::poke(inner.offset(0x10 + 16 * i), vector) != 0;
+    }
+    own.motion[0x60..0x90].copy_from_slice(place);
+    wrote
 }
 
 /// X4's save keeps a shot's turn as angles, which come back with other last bits, and of a beam's sweep only the start,
@@ -530,19 +560,22 @@ fn flight_controller(own: &BulletRecord) -> Option<Address> {
 /// of its life. The joiner's shot takes the session's place, turn, start and speeds, a beam its sweep. `own` takes what
 /// is written too.
 fn restore_flight(session: &BulletRecord, own: &mut BulletRecord) {
-    let both = session.flags & own.flags;
-    let either = session.flags | own.flags;
-    if both & BULLET_NO_MOTION != 0 || (session.motion_kind == BULLET_SCALE && either & BULLET_BEAM == 0) {
-        return; // neither has one; a beam that does not sweep
+    if session.flags & own.flags & BULLET_NO_MOTION != 0 {
+        return; // neither has one
     }
-    let alike =
-        session.motion_kind == own.motion_kind && (both ^ either) & (BULLET_NO_MOTION | BULLET_BEAM) == 0;
-    let Some(motion) = flight_controller(own).filter(|_| alike) else {
+    let alike = session.motion_kind == own.motion_kind
+        && (session.flags ^ own.flags) & (BULLET_NO_MOTION | BULLET_BEAM) == 0;
+    let grows = session.motion_kind == BULLET_SCALE;
+    let beam = session.flags & BULLET_BEAM != 0;
+    let found = flight_controllers(own).filter(|(_, inner)| alike && (!beam || inner.is_some()));
+    let Some((outer, inner)) = found else {
         add(&c::bul_flight_missing);
         return;
     };
-    let mut wrote = false;
-    for (_, at, bytes) in FLIGHT_PARTS.into_iter().filter(|part| part.0 == session.motion_kind) {
+    let mut wrote = grows && restore_growth(session, own, outer, inner);
+    let motion = inner.unwrap_or(outer);
+    let parts = FLIGHT_PARTS.into_iter().filter(|part| part.0 == session.motion_kind && (!grows || beam));
+    for (_, at, bytes) in parts {
         let words = &session.motion[at..at + bytes];
         wrote |= c::poke(motion.offset(at), words) != 0;
         own.motion[at..at + bytes].copy_from_slice(words);

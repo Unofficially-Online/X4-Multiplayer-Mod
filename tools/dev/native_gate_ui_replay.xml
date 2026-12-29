@@ -1151,6 +1151,65 @@
     </do_else>
    </actions>
   </cue>
+  <!-- A voiced article of the encyclopedia's timeline (core K.article_page; 28 Dec). X4's page starts the voice on the PC where it
+       is open, as a line of the world's ship computer, and scripts hear its end: that PC's scripts went on alone. Here every
+       PC speaks it at the same step, title, two seconds, text, as X4's own list of the article has it (voicesequences.xml; the
+       numbers are the titles' lines on X4's page 20299). As WingKey, this instance is the reader's, so the reader alone hears
+       it. event.param2: X4's name of the voice, or 'stop'; event.param3: the reader's slot. An article of a mod has no voice
+       here. Priority 1: warnings cut it, chatter does not. $by keeps whose article speaks, by the instance's number. -->
+  <cue name="Article" instantiate="true">
+   <conditions><event_object_signalled object="player.galaxy" param="'x4lan_article'"/></conditions>
+   <actions>
+    <set_value name="$by" exact="'$s' + event.param3"/>
+    <do_if value="not md.$X4LAN_Articles?"><set_value name="md.$X4LAN_Articles" exact="table[$n = 0]"/></do_if>
+    <do_if value="md.$X4LAN_Articles.{$by}?">
+     <remove_value name="md.$X4LAN_Articles.{$by}"/>
+     <interrupt_speak actor="player.computer" priority="1"/>
+    </do_if>
+    <set_value name="$titles" exact="table[
+       $timeline_earth_jumpgates = 1261, $timeline_winterblossom = 1171,
+       $timeline_terraformer_project_starts = 1101, $timeline_terraformer_project_ends = 1271,
+       $timeline_terraformer_war = 1111, $timeline_first_contact_paranid = 1031,
+       $timeline_foundation_federation = 1041, $timeline_first_contact_boron = 1051,
+       $timeline_first_contact_split = 1061, $timeline_foundation_community = 1071, $timeline_cold_war = 1081,
+       $timeline_first_contact_teladi = 1091, $timeline_xenon_evolution = 1121,
+       $timeline_kyle_brennan_arrival = 1001, $timeline_khaak_arrival = 1011, $timeline_presidents_end = 1211,
+       $timeline_omicron_lyrae = 1221, $timeline_race_to_find_earth = 1021,
+       $timeline_terran_khaak_assistance = 1131, $timeline_operation_final_fury = 1231,
+       $timeline_agi_tension = 1141, $timeline_terran_conflict = 1151, $timeline_torus_aeternal = 1161,
+       $timeline_warp_instability = 1181, $timeline_gate_shutdown = 1191, $timeline_alliance_of_the_word = 1201,
+       $timeline_gate_reopening = 1241, $timeline_gate_stabilisation = 1251, $timeline_unbihexium = 1281]"/>
+    <set_value name="$title" exact="@$titles.{'$' + event.param2}"/>
+    <debug_text text="'[X4LAN] ARTICLE what=%s slot=%s title=%s player=%s time=%s'.[event.param2, event.param3, $title, player.entity, player.age]"/>
+    <do_if value="$title">
+     <set_value name="md.$X4LAN_Articles.$n" operation="add"/>
+     <set_value name="$n" exact="md.$X4LAN_Articles.$n"/>
+     <set_value name="md.$X4LAN_Articles.{$by}" exact="$n"/>
+     <do_if value="$title == 1281">
+      <speak actor="player.computer" priority="1">
+       <text page="20299" line="1281"/>
+       <text page="20299" line="1282" delay="2s"/>
+       <text page="20299" line="1283" delay="1s"/>
+       <text page="20299" line="1284" delay="1s"/>
+       <text page="10150" line="99911" delay="1s"/>
+      </speak>
+     </do_if>
+     <do_else>
+      <speak actor="player.computer" priority="1">
+       <text page="20299" line="$title"/>
+       <text page="20299" line="$title + 1" delay="2s"/>
+      </speak>
+     </do_else>
+    </do_if>
+    <do_else><cancel_cue cue="this"/></do_else>
+   </actions>
+   <cues>
+    <cue name="ArticleEnd">
+     <conditions><event_speak_finished actor="player.computer" page="20299" line="$title"/></conditions>
+     <actions><do_if value="@md.$X4LAN_Articles.{$by} == $n"><remove_value name="md.$X4LAN_Articles.{$by}"/></do_if></actions>
+    </cue>
+   </cues>
+  </cue>
   <!-- The wing keys (core S.wing_key; native half ui_compslot/c_kept_wing.h): the ships that follow a player's own attack the
        target it had when it pressed the key (event.param2), or drop their orders and follow again. As AiDock, this
        instance is the presser's (core K.SLOT_SIGNALS), so `player` is its player on every client and the answer is

@@ -20,7 +20,7 @@ use crate::determinism::navigation::path_parallel::{MapView, ids_table};
 use crate::determinism::navigation::path_pass::{count_of, count_offset};
 use crate::perf::pipe_far::REASONS;
 use crate::perf::pipe_far::memo::{self, Place};
-use crate::perf::pipe_far::quiet::{WHY_FORGOTTEN, asked};
+use crate::perf::pipe_far::quiet::{WHY_FORGOTTEN, WHY_PLACE, asked};
 
 /// The controller's refresh would do more than store its stamp, or the controller is not an ordinary one.
 const WHY_STAMP: usize = REASONS;
@@ -226,7 +226,12 @@ impl Keeper {
                 }
             }
         }
-        place(&TABLES[usize::from(write)].state, i).store_plain::<u8>(next);
+        let table = &TABLES[usize::from(write)];
+        place(&table.state, i).store_plain::<u8>(next);
+        if next == ASLEEP && self.kept != 0 && !in_formation(Address::new(agent)) {
+            // asked just now (`still`): neither bank has a place any more, so another list does not concern it
+            place(&table.word, i).store_plain::<u64>(0);
+        }
     }
 
     /// The thread's counts.
@@ -237,9 +242,10 @@ impl Keeper {
     }
 
     /// A ship that slept until now and is laid out all the same: awake or asleep. In value 2 only a formation's ship
-    /// is asked: another one that came or went may have changed its place.
+    /// is asked: another one that came or went may have changed its place. So is one that had a place when it was last
+    /// updated: when one of two goes, X4 dissolves the formation (Formation::RemoveWingMan) without an order.
     fn sleeper(&mut self, i: u32, agent: usize, dock: bool, plain: bool) -> u8 {
-        if self.pass.mode != VERIFY && !in_formation(Address::new(agent)) {
+        if self.pass.mode != VERIFY && self.kept == 0 && !in_formation(Address::new(agent)) {
             return if plain { ASLEEP } else { AWAKE };
         }
         if self.slept(i, agent, dock, plain, usize::from(!self.pass.same)) { ASLEEP } else { AWAKE }
@@ -253,6 +259,8 @@ impl Keeper {
             UNSURE.fetch_add(1, Relaxed);
             return false;
         }
+        // its turn is the very step of the loss: not late
+        let kind = if why == WHY_PLACE && !self.pass.same { 1 } else { kind };
         MISSED[kind][why].fetch_add(1, Relaxed);
         // a formation's place after a loss is asked for, not missed
         if kind != 1 {
@@ -410,6 +418,58 @@ mod tests {
             ship.at(waits).store_plain::<u8>(0);
         }
         assert_eq!(still(), Ok(()));
+    }
+
+    /// The other ship of its formation is gone, and with it the formation: the sleeper that had a place in it is awake in
+    /// that step. One that never had a place is not asked.
+    #[test]
+    fn who_had_a_place_wakes_when_the_formation_is_gone() {
+        let ship = settled();
+        let agent = ship.at(0).value();
+        let mut keeper = keeper(&ship, 0);
+        keeper.pass.mode = ON; // and another list
+        for (kept, next) in [(0, ASLEEP), (7, ASLEEP)] {
+            keeper.kept = kept;
+            assert_eq!(keeper.sleeper(0, agent, false, true), next);
+        }
+        for bank in 0..2 {
+            ship.at(navigation_agent::FORMATION_BANKS + bank * 0x60).store_plain::<u64>(0x1234); // its leader
+        }
+        let asked = || MISSED[1][WHY_PLACE].load(Relaxed);
+        let before = asked();
+        assert_eq!((keeper.sleeper(0, agent, false, true), asked()), (AWAKE, before + 1));
+        assert!(!keeper.slept(0, agent, false, true, 2)); // at its turn, in the same step
+        assert_eq!(asked(), before + 2);
+        keeper.kept = 0;
+        assert_eq!(keeper.sleeper(0, agent, false, true), ASLEEP);
+    }
+
+    /// A ship whose formation is gone loses the word of its place as soon as it may sleep, and not before.
+    #[test]
+    fn a_place_that_is_gone_is_forgotten() {
+        let ship = settled();
+        let agent = ship.at(0).value();
+        let i = super::super::SHIPS as u32 - 12; // nobody else's
+        let table = &TABLES[1];
+        let mut keeper = keeper(&ship, 0);
+        keeper.pass = Pass { mode: ON, quick: true, known: true, tables: [1, 1], ..Pass::NONE };
+        let leader = |of: u64| {
+            for bank in 0..2 {
+                ship.at(navigation_agent::FORMATION_BANKS + bank * 0x60).store_plain::<u64>(of);
+            }
+        };
+        for (of, state, word) in [(0x1234, AWAKE, 7), (0, ASLEEP, 0)] {
+            leader(of);
+            table.state.set_at(i as usize, AWAKE);
+            table.turn.set_at(i as usize, super::super::EVERY);
+            table.word.set_at(i as usize, 7);
+            keeper.ask(i, 0, agent, false, true);
+            assert_eq!(
+                (table.state.at(i as usize), table.word.at(i as usize)),
+                (state, word),
+                "leader {of:#x}"
+            );
+        }
     }
 
     /// A way point that ends before the ship's next turn keeps it awake; one far off, or without an end, does not.

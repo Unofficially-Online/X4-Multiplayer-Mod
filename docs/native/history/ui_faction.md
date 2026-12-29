@@ -77,3 +77,38 @@ mismatch at that tick. 'x' is a slot without a faction, '?' a manager that canno
 
 A claim the guard table does not hold or another family holds, a pin that differs (the managers' code, the entity
 setters, the trade family's scope pins), a malformed record, references that differ, a fault in a replayed call.
+
+## X4's readers know a rule by our number too (27 Dec)
+
+READING; md-0296m2-gt-fleet is to show it red. A rule made in the session (a blacklist, a fight rule, a trade rule) answers its
+page with a number of ours, because X4's is known only when the create has run on every PC. Our own calls and the words to the
+scripts know that number; X4's readers did not. A page that keeps the number of the list it made (a mod's list of sectors made
+anew from its settings page) asked X4 for it, heard that there is no such list, and made another one at every change until the
+next load. X4's six readers of a rule by its number are entries of the UI guard now, in a group of their own (`reads`) that
+refuses nothing; the faction family claims them and, for a number of ours whose rule has been made, asks X4's function for
+X4's own (`reads_resolve.rs`, C `uifac_read_decide`). Counter: `reads=` in UI_FACTION_STATUS.
+Limits: until the create has run X4 still says there is no such rule; what the readers write back into the page's record is X4's
+own number. The native Linux build has no such entries yet and stays as it was.
+
+## A mod keeps one list for all companies (27 Dec)
+
+MEASURED (md-0296m6-gt-fleet-own, a company each): a mod's list of forbidden sectors never reached player 2's ships. A mod
+knows one player, so it keeps one list and its number, player 1's company's; the word 'this ship gets the list' is
+nobody's, so player 1's PC said it, and for player 2's ship it was refused (not_owner), as was every change player 2 made on
+the mod's page. Two things, neither by a mod's name:
+- a record may name another player's company's rule to give it to a ship of one's own, or to bring it up to date. X4 asks for
+  the list's number alone when a ship follows it (0x1ff590). A change runs in the scope of the list's owner: X4 builds what
+  the list lets through anew and asks whether the owner is the player's faction (0x370740). Removing it and making it one's
+  company's default stay refused. X4's own pages offer a company its own rules alone (the view), so nothing changes there;
+- in a script's word that is nobody's (`gate.ui_replay_mute`'s third argument), a claimed call whose subject is this
+  player's company's goes out from this player's PC, though the host's gives the answer. The host's PC says it too, and there
+  it is refused as before. In one company nothing changes: the subject is everybody's. A late guest who hears the words of
+  the beginning again says nothing.
+Counters in UI_FACTION_STATUS: `friends=` (records that named another company's rule, alike on every PC), `owners=` (calls
+this PC sent for its own player). Other families' calls (orders, trade, names) about player 2's things in such a word are still
+the host's PC's and refused.
+MEASURED on the kit with it (md-0296m11-gt-fleet-own): player 2's ship followed the list from player 2's own click on (friends=4),
+not from player 1's. The mod gives its list out behind a button alone, that word is the clicking player's, and for the other
+company's ship it was refused at step 1,699, while the mod's page said "on" to both. So a record that gives a list or a fight
+rule to a thing, or takes it off, may name any player's company's thing (`F.GIVEN`, the Lua half's authority; X4's function asks
+nobody whose ship it is). A ship a player sits in and everybody else's things stay refused. Counter: `given=`.

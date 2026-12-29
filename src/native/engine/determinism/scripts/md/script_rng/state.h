@@ -4,7 +4,7 @@ static volatile LONG script_rng_active;
 static int script_rng_armed, script_rng_mode, script_rng_restored, script_rng_cue_installed,
         script_rng_stack_installed, script_rng_exec_owned;
 static int script_rng_rows; /* explicit full trace */
-static int script_rng_draw_ring; /* outer AI draws retained in the idle census ring */
+static int script_rng_draw_ring; /* AI runs and handlers that drew, kept in the idle census ring */
 static unsigned script_rng_mask, script_rng_depth_max, script_rng_name_count, script_rng_options;
 static LONG64 script_rng_unmapped_keyed, script_rng_unkeyed_rows;
 static uint32_t script_rng_epoch;

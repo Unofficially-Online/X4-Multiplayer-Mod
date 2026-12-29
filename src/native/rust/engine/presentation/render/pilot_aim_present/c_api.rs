@@ -3,8 +3,8 @@
 //! ray, pilot_fire's guns and time, the slots, join's IKValue walk, render_rng's slot, the kept dot site (c_kept.h).
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::facts::Function;
 use x4::{Address, CText};
 

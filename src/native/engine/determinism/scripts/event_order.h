@@ -24,6 +24,7 @@
  *   event_order_row(index, out, size)       one census row
  *   event_order_scope_enter/leave/forward   set by pilot_death.h: a slot player's events in its scope
  *   event_order_catch_up                    set by anim_clock.h: its units caught up first
+ *   event_order_word                        set by mission_owners.h: player 1's own word to a mod's scripts
  *   event_order_tls()                       also scan_mode.h: the delivering thread's TLS block */
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
@@ -329,6 +330,14 @@ static uint64_t event_order_find(const unsigned char *batch, uint64_t count, con
 /* ---- Delivery ---- */
 
 #include "determinism/scripts/event_order/c_shared_hooks.h"
+/* X4's delivery of one event: native unless native_gate_event_rng is armed. */
+static void event_order_hand_out(event_order_deliver_fn native, void *source, void *event, double due) {
+    const int word = event_order_word.begin && event_order_word.begin(source, event);
+    event_rng_deliver(native, source, event, due);
+    if (word) {
+        event_order_word.end();
+    }
+}
 /* The native loop already read slot j into (source, event, time) and releases slot j after this returns, so
  * the slot's current contents are delivered. */
 static void event_order_deliver_with(event_order_deliver_fn native, unsigned char *batch,
@@ -362,14 +371,14 @@ static void event_order_deliver_with(event_order_deliver_fn native, unsigned cha
     memcpy(&due, &e.time, 8);
     if (e.source) {
         if (event_order_catch_up) {
-            event_order_catch_up(e.source);
+            event_order_catch_up(e.source, e.event);
         }
         const int scope = event_order_scope_enter ? event_order_scope_enter(e.source) : 0;
         unsigned char *const outer_source = event_order_now_source;
         unsigned char *const outer_event = event_order_now_event;
         event_order_now_source = e.source;
         event_order_now_event = e.event;
-        event_rng_deliver(native, e.source, e.event, due); /* native unless native_gate_event_rng is armed */
+        event_order_hand_out(native, e.source, e.event, due);
         if (scope && event_order_scope_forward) {
             event_order_scope_forward(scope, e.event, due);
         }

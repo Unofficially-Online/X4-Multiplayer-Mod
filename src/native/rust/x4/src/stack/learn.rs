@@ -252,13 +252,7 @@ fn unwind_code_slots(code: &[u8]) -> usize {
 /// Check whether a version-1 unchained `UNWIND_INFO` establishes `FrameRegister` with no prior `PUSH_NONVOL`
 /// or `PUSH_MACHFRAME` and `rip` is strictly past the prologue (guaranteeing `RtlVirtualUnwind` depends only
 /// on the frame register, never on input `RSP` — even under `and rsp, -32` or `alloca`).
-fn is_pure_frame_reg_bytes(
-    func_begin: u32,
-    func_end: u32,
-    rva: u64,
-    head: [u8; 4],
-    codes: &[u8],
-) -> bool {
+fn is_pure_frame_reg_bytes(func_begin: u32, func_end: u32, rva: u64, head: [u8; 4], codes: &[u8]) -> bool {
     let version = head[0] & 7;
     let flags = head[0] >> 3;
     let prolog = head[1];
@@ -330,19 +324,200 @@ impl PinnedModule {
     }
 }
 
-const NTDLL_W: &[u16] = &[b'n' as u16, b't' as u16, b'd' as u16, b'l' as u16, b'l' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const KERNEL32_W: &[u16] = &[b'k' as u16, b'e' as u16, b'r' as u16, b'n' as u16, b'e' as u16, b'l' as u16, b'3' as u16, b'2' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const KERNELBASE_W: &[u16] = &[b'k' as u16, b'e' as u16, b'r' as u16, b'n' as u16, b'e' as u16, b'l' as u16, b'b' as u16, b'a' as u16, b's' as u16, b'e' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const LUA51_W: &[u16] = &[b'l' as u16, b'u' as u16, b'a' as u16, b'5' as u16, b'1' as u16, b'_' as u16, b'6' as u16, b'4' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const UCRTBASE_W: &[u16] = &[b'u' as u16, b'c' as u16, b'r' as u16, b't' as u16, b'b' as u16, b'a' as u16, b's' as u16, b'e' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const MSVCP140_W: &[u16] = &[b'm' as u16, b's' as u16, b'v' as u16, b'c' as u16, b'p' as u16, b'1' as u16, b'4' as u16, b'0' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const VCRUNTIME140_W: &[u16] = &[b'v' as u16, b'c' as u16, b'r' as u16, b'u' as u16, b'n' as u16, b't' as u16, b'i' as u16, b'm' as u16, b'e' as u16, b'1' as u16, b'4' as u16, b'0' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const VCRUNTIME140_1_W: &[u16] = &[b'v' as u16, b'c' as u16, b'r' as u16, b'u' as u16, b'n' as u16, b't' as u16, b'i' as u16, b'm' as u16, b'e' as u16, b'1' as u16, b'4' as u16, b'0' as u16, b'_' as u16, b'1' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const MSVCRT_W: &[u16] = &[b'm' as u16, b's' as u16, b'v' as u16, b'c' as u16, b'r' as u16, b't' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const USER32_W: &[u16] = &[b'u' as u16, b's' as u16, b'e' as u16, b'r' as u16, b'3' as u16, b'2' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const WIN32U_W: &[u16] = &[b'w' as u16, b'i' as u16, b'n' as u16, b'3' as u16, b'2' as u16, b'u' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const GDI32_W: &[u16] = &[b'g' as u16, b'd' as u16, b'i' as u16, b'3' as u16, b'2' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
-const SECHOST_W: &[u16] = &[b's' as u16, b'e' as u16, b'c' as u16, b'h' as u16, b'o' as u16, b's' as u16, b't' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+const NTDLL_W: &[u16] = &[
+    b'n' as u16,
+    b't' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const KERNEL32_W: &[u16] = &[
+    b'k' as u16,
+    b'e' as u16,
+    b'r' as u16,
+    b'n' as u16,
+    b'e' as u16,
+    b'l' as u16,
+    b'3' as u16,
+    b'2' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const KERNELBASE_W: &[u16] = &[
+    b'k' as u16,
+    b'e' as u16,
+    b'r' as u16,
+    b'n' as u16,
+    b'e' as u16,
+    b'l' as u16,
+    b'b' as u16,
+    b'a' as u16,
+    b's' as u16,
+    b'e' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const LUA51_W: &[u16] = &[
+    b'l' as u16,
+    b'u' as u16,
+    b'a' as u16,
+    b'5' as u16,
+    b'1' as u16,
+    b'_' as u16,
+    b'6' as u16,
+    b'4' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const UCRTBASE_W: &[u16] = &[
+    b'u' as u16,
+    b'c' as u16,
+    b'r' as u16,
+    b't' as u16,
+    b'b' as u16,
+    b'a' as u16,
+    b's' as u16,
+    b'e' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const MSVCP140_W: &[u16] = &[
+    b'm' as u16,
+    b's' as u16,
+    b'v' as u16,
+    b'c' as u16,
+    b'p' as u16,
+    b'1' as u16,
+    b'4' as u16,
+    b'0' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const VCRUNTIME140_W: &[u16] = &[
+    b'v' as u16,
+    b'c' as u16,
+    b'r' as u16,
+    b'u' as u16,
+    b'n' as u16,
+    b't' as u16,
+    b'i' as u16,
+    b'm' as u16,
+    b'e' as u16,
+    b'1' as u16,
+    b'4' as u16,
+    b'0' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const VCRUNTIME140_1_W: &[u16] = &[
+    b'v' as u16,
+    b'c' as u16,
+    b'r' as u16,
+    b'u' as u16,
+    b'n' as u16,
+    b't' as u16,
+    b'i' as u16,
+    b'm' as u16,
+    b'e' as u16,
+    b'1' as u16,
+    b'4' as u16,
+    b'0' as u16,
+    b'_' as u16,
+    b'1' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const MSVCRT_W: &[u16] = &[
+    b'm' as u16,
+    b's' as u16,
+    b'v' as u16,
+    b'c' as u16,
+    b'r' as u16,
+    b't' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const USER32_W: &[u16] = &[
+    b'u' as u16,
+    b's' as u16,
+    b'e' as u16,
+    b'r' as u16,
+    b'3' as u16,
+    b'2' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const WIN32U_W: &[u16] = &[
+    b'w' as u16,
+    b'i' as u16,
+    b'n' as u16,
+    b'3' as u16,
+    b'2' as u16,
+    b'u' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const GDI32_W: &[u16] = &[
+    b'g' as u16,
+    b'd' as u16,
+    b'i' as u16,
+    b'3' as u16,
+    b'2' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
+const SECHOST_W: &[u16] = &[
+    b's' as u16,
+    b'e' as u16,
+    b'c' as u16,
+    b'h' as u16,
+    b'o' as u16,
+    b's' as u16,
+    b't' as u16,
+    b'.' as u16,
+    b'd' as u16,
+    b'l' as u16,
+    b'l' as u16,
+    0,
+];
 
 /// Whitelisted never-unloaded system, CRT, and core Lua DLLs cached once on miss.
 static PINNED: [PinnedModule; 13] = [

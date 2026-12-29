@@ -106,6 +106,12 @@ pub const IPPROTO_UDP: i32 = 17;
 pub const INADDR_LOOPBACK: u32 = 0x7f00_0001;
 /// `INADDR_ANY` of winsock2.h: every local address.
 pub const INADDR_ANY: u32 = 0;
+/// `SOL_SOCKET` of winsock2.h: options of the socket itself.
+const SOL_SOCKET: i32 = 0xffff;
+/// `SO_RCVTIMEO` of winsock2.h: how long a blocking receive waits, a DWORD of milliseconds.
+const SO_RCVTIMEO: i32 = 0x1006;
+/// `SIO_UDP_CONNRESET` of mstcpip.h: whether a refused port at the other end fails the next receive.
+const SIO_UDP_CONNRESET: u32 = 0x9800_000c;
 /// `FD_SETSIZE` of winsock2.h: sockets an fd_set holds.
 pub const FD_SETSIZE: usize = 64;
 
@@ -191,6 +197,19 @@ unsafe extern "system" {
         size: *mut i32,
     ) -> i32;
     fn closesocket(socket: Socket) -> i32;
+    fn connect(socket: Socket, address: *const SocketAddress, length: i32) -> i32;
+    fn setsockopt(socket: Socket, level: i32, name: i32, value: *const u32, length: i32) -> i32;
+    fn WSAIoctl(
+        socket: Socket,
+        code: u32,
+        input: *const i32,
+        input_bytes: u32,
+        output: *mut core::ffi::c_void,
+        output_bytes: u32,
+        returned: *mut u32,
+        overlapped: *mut core::ffi::c_void,
+        completion: *mut core::ffi::c_void,
+    ) -> i32;
     fn select(
         top: i32,
         readable: *mut FdSet,
@@ -203,8 +222,8 @@ unsafe extern "system" {
 }
 #[cfg(not(windows))]
 use crate::platform::win32::{
-    BCryptGenRandom, GetEnvironmentVariableA, GetTickCount64, WSAGetLastError, bind, closesocket,
-    getpeername, getsockname, ioctlsocket, recv, recvfrom, select, send, sendto, socket,
+    BCryptGenRandom, GetEnvironmentVariableA, GetTickCount64, WSAGetLastError, WSAIoctl, bind, closesocket,
+    connect, getpeername, getsockname, ioctlsocket, recv, recvfrom, select, send, sendto, setsockopt, socket,
 };
 
 /// sizeof(struct sockaddr_in).
@@ -273,6 +292,28 @@ pub fn random_bytes(out: &mut [u8]) -> i32 {
 pub fn open_udp() -> Socket {
     // SAFETY: no pointers.
     unsafe { socket(i32::from(AF_INET), SOCK_DGRAM, IPPROTO_UDP) }
+}
+
+/// A new UDP socket that speaks to `to` alone, whose blocking receive ends after `receive_ms`; a refused port at the
+/// other end is no error of its receives (SIO_UDP_CONNRESET off). INVALID_SOCKET when any of it failed.
+pub fn open_udp_to(to: &SocketAddress, receive_ms: u32) -> Socket {
+    let new = open_udp();
+    if new == INVALID_SOCKET {
+        return new;
+    }
+    let (off, mut returned) = (0i32, 0u32);
+    let none = core::ptr::null_mut();
+    // SAFETY: Winsock reads the 4-byte flag and timeout and the 16-byte address through the references during the calls.
+    let is_ready = unsafe {
+        WSAIoctl(new, SIO_UDP_CONNRESET, &off, 4, none, 0, &mut returned, none, none);
+        setsockopt(new, SOL_SOCKET, SO_RCVTIMEO, &receive_ms, 4) == 0 && connect(new, to, ADDRESS_BYTES) == 0
+    };
+    if is_ready {
+        new
+    } else {
+        close(new);
+        INVALID_SOCKET
+    }
 }
 
 /// `bind(socket, address, sizeof(struct sockaddr_in))`: 0, or SOCKET_ERROR.

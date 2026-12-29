@@ -40,7 +40,7 @@ class RustTableTests(unittest.TestCase):
         self.assertIn('rva: 0x14f70b9, length: 8, count: 2, digest: 0x01b8390d302a9424,', windows[-1])
 
     def test_ui_entries(self):
-        entries = self.converted(tables.GUARD, 'Entry', 285, r'^    \{"(\w+)"', r'name: CText::of\(c"(\w+)"')
+        entries = self.converted(tables.GUARD, 'Entry', 315, r'^    \{"(\w+)"', r'name: CText::of\(c"(\w+)"')
         self.assertIn('kind: 0, group: 0, covered: 512, ret: 0,', entries[0])
         self.assertIn('checkonly: -1, prefix: 5, tail: 0x0,', entries[0])
         self.assertIn('bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]', entries[0])
@@ -48,7 +48,9 @@ class RustTableTests(unittest.TestCase):
         self.assertIn('size: 40, strings: 3, checkonly: -1,', entries[101])
         self.assertIn('kind: 1, group: 3,', entries[144])
         self.assertIn('rip: [0x07, 0]', entries[144])
-        self.assertIn('kind: 0, group: 13,', entries[-1])
+        self.assertIn('kind: 0, group: 13,', entries[284])
+        self.assertIn('kind: 0, group: 14, covered: 0, ret: 0,', entries[308])
+        self.assertIn('kind: 0, group: 15, covered: 0, ret: 0,', entries[-1])
 
     def test_check_reports_stale_and_missing_files_without_writing(self):
         self.assertEqual(tables.main(['--check']), 0)

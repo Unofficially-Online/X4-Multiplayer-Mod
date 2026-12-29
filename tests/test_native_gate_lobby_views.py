@@ -294,7 +294,7 @@ class Views(unittest.TestCase):
         relations.handlers.onDropDownConfirmed(None, 'friendly')    # the default: no field
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)                   # the counts are drawn again at the next frame
         summary = [t for t in drawn.texts() if t.startswith('Up to')]
-        self.assertEqual(summary, ['Up to 8 players: 5 load together, 3 more join while the game runs.'])
+        self.assertEqual(summary, ['Up to 8 players: 5 load together, 3 more can come later. The game is then saved and loaded again for everybody.'])
         # X4's picture of the chosen start, following the dropdown without a redraw
         icons = [c for c in drawn.of_type('icon') if lua.eval('type')(c.icon) == 'function']
         self.assertEqual(icons[0].icon(), 'gamestart_default')       # The Young Trader has no image of its own
@@ -435,6 +435,11 @@ class Views(unittest.TestCase):
         self.assertEqual(lobby.saves.kind_name(auto), 'Saved: desync')
         self.assertTrue(str(lobby.saved_line(game, mine)).endswith('saved 2026-12-11 23:34 (Our_base) by Tobi'))
         self.assertTrue(str(lobby.saved_line(game, auto)).endswith('saved 2026-12-11 23:36 (desync)'))
+        # a name X4 has no letter of ('?' for each on the screen): its player's number behind it
+        mine.names = '\u73a9\u5bb6, \u041e\u043b\u044f, \U0001f680, Zo\u00eb'
+        self.assertEqual(lobby.saves.players(mine), '\u73a9\u5bb6 (player 1), \u041e\u043b\u044f, \U0001f680 (player 3), Zo\u00eb')
+        mine.names = ''
+        self.assertEqual(lobby.saves.players(mine), '3 players')
 
     def test_continue_a_game_offers_every_save_of_a_game_and_continues_the_chosen_one(self):
         """The start view's Continue a game renders a compact 1-row-per-game list plus a single selected-game panel
@@ -545,6 +550,39 @@ class Views(unittest.TestCase):
         self.assertEqual(len(save_dropdowns(drawn)), 0)
         continues(drawn)[0].handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')
+
+    def test_allow_answers_beside_the_button(self):
+        lua, g = self.start('{netplay = true, single = true}')
+
+        def show(row, stamp):   # a state as it comes in (apply_state), then the page
+            lua.execute('X4LAN_LOBBY.state = ' + state_of(row, stamp) + ' X4LAN_LOBBY.firewall_hears(X4LAN_LOBBY.state)')
+            g.menu.submenuHandler('x4lan_lobby')
+            return fake.Drawn(lua, g)
+        self.assertRegex(LOBBY, r'local function apply_state\(state\)\n(?:  .*\n)*  lobby\.firewall_hears\(state\)\n')
+        offers = {'hosting-firewall-ready': 'Windows Firewall blocks direct connections.',
+                  'browsing-empty': 'Windows Firewall may hide games on your network.'}
+        said = {'Windows Firewall was not changed: the game goes on through the server\'s relay.':
+                'Refused by Windows: nothing was changed.',
+                'Windows Firewall: once allowed, the next game you host is direct (Cancel, then Host again).':
+                'Allowed, from the next game you host on.'}
+        stamp = 1
+        for name, offer in offers.items():
+            for line, answer in said.items():
+                with self.subTest(name=name, answer=answer):
+                    row = dict(preview(name))
+                    drawn = show(dict(row, lines=[line]), stamp)   # an older press's line is no answer
+                    self.assertIn(offer, drawn.texts())
+                    drawn.press('Allow')
+                    drawn = show(dict(row, lines=[line]), stamp)
+                    self.assertIn('Windows asks for your permission now.', drawn.texts())
+                    self.assertNotIn(offer, drawn.texts())
+                    drawn = show(dict(row, lines=[*row['lines'], line]), stamp + 1)
+                    self.assertIn(answer, drawn.texts())
+                    drawn = show(row, stamp + 2)   # the next state holds the line no more: still said
+                    self.assertIn(answer, drawn.texts())
+                    show(preview('idle'), stamp + 3)
+                    stamp += 4
+        self.clean(g)
 
     def test_steam_and_single_player(self):
         lua, g = self.start("{netplay = true, single = true}")
@@ -724,16 +762,77 @@ class Views(unittest.TestCase):
         drawn = self.show(lua, g, state)
         self.clean(g)
         self.assertIn('Remove', drawn.buttons())
+        g.clock = 100
         drawn.press('Remove')
         self.assertNotIn('KICK|2', self.requests(g))
         drawn = self.show(lua, g, state)
         self.clean(g)
         self.assertIn('Sure?', drawn.buttons())
+        g.clock = 100.3                      # the same press clicked twice: no answer
+        drawn.press('Sure?')
+        self.assertNotIn('KICK|2', self.requests(g))
+        g.clock = 105.5                      # nobody answered: "Remove" again, and the next press asks anew
+        self.assertIn('Remove', drawn.buttons())
+        drawn.press('Remove')
+        self.assertNotIn('KICK|2', self.requests(g))
+        g.clock = 107
         drawn.press('Sure?')
         self.assertEqual(self.requests(g)[-1], 'KICK|2')
         # a joiner's page has no Remove
         drawn = self.show(lua, g, state_of(dict(preview('hosting-direct'), host=False, slot=2)))
         self.assertNotIn('Remove', drawn.buttons())
+
+    def alone(self, **fields):
+        """The host alone in a lobby of two that may start."""
+        row = dict(preview('hosting-direct'), can_start=True, late_joins=False,
+                   players=[{'slot': 1, 'ready': True, 'host': True}])
+        row['game'] = dict(row.get('game') or {}, players_max=2, open=[])
+        return dict(row, **fields)
+
+    def test_a_start_alone_asks_once_when_nobody_can_come_later(self):
+        lua, g = self.start()
+        drawn = self.show(lua, g, state_of(self.alone()))
+        self.clean(g)
+        g.clock = 100
+        drawn.press('Start alone')
+        self.assertEqual(self.requests(g), [])
+        drawn = self.show(lua, g, state_of(self.alone()))
+        self.clean(g)
+        self.assertIn('Your friends cannot join once the game runs. Start anyway, or wait for them?', drawn.texts())
+        self.assertLessEqual({'Start anyway', 'Wait'}, drawn.buttons().keys())
+        g.clock = 100.2                      # the same press clicked twice
+        drawn.press('Start anyway')
+        self.assertEqual(self.requests(g), [])
+        drawn.press('Wait')
+        drawn = self.show(lua, g, state_of(self.alone()))
+        self.assertIn('Start alone', drawn.buttons())
+        self.assertNotIn('Wait', drawn.buttons())
+        g.clock = 110
+        drawn.press('Start alone')
+        drawn = self.show(lua, g, state_of(self.alone()))
+        g.clock = 111
+        drawn.press('Start anyway')
+        self.assertEqual(self.requests(g), ['START'])
+        self.clean(g)
+
+    def test_a_friend_who_comes_answers_the_question(self):
+        lua, g = self.start()
+        g.clock = 100
+        self.show(lua, g, state_of(self.alone())).press('Start alone')
+        there = [{'slot': 1, 'ready': True, 'host': True}, {'slot': 2, 'ready': True}]
+        drawn = self.show(lua, g, state_of(self.alone(players=there)))
+        self.clean(g)
+        self.assertNotIn('Wait', drawn.buttons())
+        g.clock = 100.1
+        drawn.press('Start the game')
+        self.assertEqual(self.requests(g), ['START'])
+
+    def test_a_start_alone_is_not_asked_about_when_players_can_come_later_or_nobody_knows(self):
+        for late in (True, None):
+            with self.subTest(late):
+                lua, g = self.start()
+                self.show(lua, g, state_of(self.alone(late_joins=late))).press('Start alone')
+                self.assertEqual(self.requests(g), ['START'])
 
     def test_the_game_view(self):
         lua, g = self.start()
@@ -1273,6 +1372,7 @@ class SessionPage(unittest.TestCase):
             drawn.press('Remove')
             drawn = fake.Drawn(lua, g)
             self.assertIn('Sure?', drawn.buttons())
+            g.clock = g.clock + 1   # not the same press clicked twice
             drawn.press('Sure?')
             requests = [r for r in fake.lua_list(g.requests) if r.startswith('[X4LAN] LOBBY REQUEST')]
             self.assertEqual(requests, ['[X4LAN] LOBBY REQUEST KICK|3'])   # (the fake presses the last Remove: player 3's)
@@ -1436,7 +1536,7 @@ class SessionPage(unittest.TestCase):
         lua.execute("status = {can = false}")
         g.menu.submenuHandler('x4lan_mp')
         drawn = fake.Drawn(lua, g)
-        self.assertIn('Saving is off in this game (a Linux PC or drop-in slots).', drawn.texts())
+        self.assertIn('Saving is off in this game (a Linux PC).', drawn.texts())
         self.assertNotIn('Save game', drawn.buttons())
 
     def test_the_session_page_opens_the_chat_by_the_mouse(self):
@@ -1791,6 +1891,42 @@ class ReportViews(unittest.TestCase):
         drawn.press('Copy')
         self.assertEqual(self.requests(g), ['COPYREPORT', 'COPYREPORT'])
 
+    def test_send_report_says_sending_at_the_press_and_is_free_again_without_an_answer(self):
+        """28 Dec, a player: "the send report button takes like 5s to respond". The page says it in the next picture, before
+        the launcher's state; an earlier report's code is never taken for this one's; no answer in 90 s: free again."""
+        lua, g = self.start()
+
+        def picture(clock, state=None):
+            g.clock = clock
+            if state:
+                lua.execute('X4LAN_LOBBY.state = ' + state)
+                lua.execute('X4LAN_LOBBY.redraw_next = true')
+            g.scripts.onUpdate()
+            return fake.Drawn(lua, g)
+        old = "{stamp = 1, phase = 'idle', lines = {}, report = {state = 'sent', code = 'R-OLD1', what = 'x'}}"
+        g.clock = 100
+        self.show(lua, g, old).press('Send report')
+        drawn = picture(100.02)                      # the launcher has said nothing yet
+        self.assertIn('Sending...', drawn.buttons())
+        self.assertFalse(drawn.active('Sending...'))
+        self.assertNotIn('Report R-OLD1 sent.', drawn.texts())
+        self.assertIn('Sending...', picture(189).buttons())
+        drawn = picture(190.1)
+        self.assertTrue(drawn.active('Send report'))
+        self.assertIn('X4 Online has not answered.', drawn.texts())
+        drawn.press('Send report')                   # once more: now it answers, slowly
+        self.assertIn('Sending...', picture(191).buttons())
+        self.assertIn('Sending...', picture(192, "{stamp = 2, phase = 'idle', lines = {}, report = {state = 'sending'}}").buttons())
+        self.assertIn('Sending...', picture(300).buttons())   # the launcher is at it: no time limit of the page's own
+        drawn = picture(301, "{stamp = 3, phase = 'idle', lines = {}, report = {state = 'sent', code = 'R-9XWZ', what = 'x'}}")
+        self.assertIn('Report R-9XWZ sent.', drawn.texts())
+        self.assertTrue(drawn.active('Send report'))
+        drawn.press('Send report')                   # the word 'sending' missed: another code is an answer too
+        self.assertIn('Report R-9XYZ sent.', picture(
+            302, "{stamp = 5, phase = 'idle', lines = {}, report = {state = 'sent', code = 'R-9XYZ', what = 'x'}}").texts())
+        self.clean(g)
+        self.assertEqual(self.requests(g), ['REPORT|0|manual|'] * 3)
+
     def test_a_failed_host_or_join_offers_send_report(self):
         lua, g = self.start()
         drawn = self.show(lua, g, state_of(preview('error')))
@@ -1844,7 +1980,11 @@ class ReportViews(unittest.TestCase):
         self.assertEqual(fake.lua_list(g.widget_errors), [])
         self.assertIn('The game went out of step at step 229 (a desync). A report helps us fix it: press Send report.', drawn.texts())
         drawn.press('Send report')
+        g.files['./extensions/x4_lan_lab/lobby/state.lua'] = launcher_lobby.state_text(   # the launcher's word on it
+            8, 'session', ['You are player 2 of 2.'], players=[{'slot': 1, 'host': True}, {'slot': 2}],
+            report={'state': 'sent', 'code': 'R-AB12CD', 'what': 'the logs'})
         end_session('stop', 104)
+        g.menu.currentOption = 'main'   # the page opens again: it reads the state
         g.menu.submenuHandler('x4lan_mp')
         drawn = fake.Drawn(lua, g)
         self.assertEqual(fake.lua_list(g.widget_errors), [])

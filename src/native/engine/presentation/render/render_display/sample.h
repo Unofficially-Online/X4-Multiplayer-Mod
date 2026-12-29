@@ -25,6 +25,7 @@ static void rdisp_cam_reset(void) {
     rdisp_cam_last_motion = 0;
     rdisp_walk_motion = 0;
     rdisp_walk_last_valid = 0;
+    rdisp_shaken = rdisp_walk_shaken = 0;
 }
 static void rdisp_items_reset(void) {
     rdisp_items_valid = 0;
@@ -128,6 +129,7 @@ static int rdisp_sample_camera(unsigned bank) {
     rdisp_cam_last = rdisp_cam.anchor_pose;
     rdisp_cam_last_anchor = anchor;
     rdisp_cam_last_valid = 1;
+    rdisp_shaken = pwcam_shake_sampled();
     /* On foot: the camera's motion in the anchor's parent (entry 2, the room it walks in); the own walk's
      * prediction samples the same entry (players/on_foot/foot_predict.h). */
     rdisp_walk_motion = 0;
@@ -136,10 +138,15 @@ static int rdisp_sample_camera(unsigned bank) {
     rdisp_xf m2;
     int landed = 0;
     rdisp_identity(&m2);
+    rdisp_walk_shaken = walking && rdisp_shaken;
     if (walking) {
         key = rdisp_entry_key(rdisp_cam.bytes, 2);
         rdisp_entry_pose(rdisp_cam.bytes, 2, c);
         rdisp_xf_from(c, &m2);
+        if (rdisp_walk_shaken) {
+            pwcam_shake_off((unsigned char *)&m2);
+        }
+        rdisp_walk_rest = m2;
         landed = rfoot_own_landing();
         const double up = m2.r[7] > 1.0 ? 1.0 : m2.r[7] < -1.0 ? -1.0 : m2.r[7];
         pflook.sim_yaw = atan2(m2.r[6], m2.r[8]);

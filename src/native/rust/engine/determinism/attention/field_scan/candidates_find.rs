@@ -10,7 +10,8 @@ fn grid_marked(c: &Context, z: u32, y: u32, x: u32) -> bool {
 }
 
 /// The candidate of draws u1, u2, u3 is certainly outside every capsule: by the grid for many capsules; for a
-/// few, the draws' intervals first, then the distance to the capsule's segment (C's fsc_outside).
+/// few, the draws' intervals first, then the flat ends (a point before or past them is outside whatever its
+/// distance), then the distance to the capsule's segment (C's fsc_outside).
 pub fn outside_find(c: &Context, index: usize, u1: u32, u2: u32, u3: u32) -> bool {
     if c.gridded.get() != 0 {
         return !grid_marked(c, u1 >> CELL_SHIFT, u2 >> CELL_SHIFT, u3 >> CELL_SHIFT);
@@ -20,6 +21,11 @@ pub fn outside_find(c: &Context, index: usize, u1: u32, u2: u32, u3: u32) -> boo
         let g = &c.group[h.group.get() as usize];
         let (lo, hi) = (h.lo.get(), h.hi.get());
         if u1 < lo[0] || u1 > hi[0] || u2 < lo[1] || u2 > hi[1] || u3 < lo[2] || u3 > hi[2] {
+            continue;
+        }
+        let (at, ends) = (h.along.get(), h.ends.get());
+        let t = at[0] + f64::from(u1) * at[1] + f64::from(u2) * at[2] + f64::from(u3) * at[3];
+        if t < ends[0] || t > ends[1] {
             continue;
         }
         let f1 = f64::from(u1) * DRAW_UNIT;
@@ -43,6 +49,41 @@ pub fn outside_find(c: &Context, index: usize, u1: u32, u2: u32, u3: u32) -> boo
         }
     }
     true
+}
+
+/// All draws of one axis (2^32), as f64.
+const DRAWS: f64 = 4_294_967_296.0;
+
+/// `scan_find` for a fill of one shape: two draws and the flat ends tell most candidates apart, the third draw is
+/// made only for the rest. A ring as flat as Saturn's (195,000 km wide, 2 km thick) that lies aslant in its cells has
+/// 178 million candidates of which one in a thousand is in it (C's fsc_scan_flat).
+fn scan_flat_find(c: &Context, index: usize, k: u32, count: u32, state: u64) -> (u32, u64) {
+    let shape = &c_api::shapes_of(index)[0];
+    let (at, ends) = (shape.along.get(), shape.ends.get());
+    let (lo, hi) = (c.lo0.get()[0], c.hi0.get()[0]);
+    // What draw 3 can still add, either way, and a hair for the sums' own rounding.
+    let last = at[3] * DRAWS;
+    let hair = 1e-9 * shape.dd.get();
+    let low = ends[0] - (if last > 0.0 { last } else { 0.0 }) - hair;
+    let high = ends[1] - (if last < 0.0 { last } else { 0.0 }) + hair;
+    let mut s = state;
+    let mut j = k.wrapping_add(1);
+    while j < count {
+        let next = chain_step(s);
+        let l1 = chain_step(next);
+        let u1 = l1 as u32;
+        if u1 >= lo && u1 <= hi {
+            let l2 = chain_step(l1);
+            let t = at[0] + f64::from(u1) * at[1] + f64::from(l2 as u32) * at[2];
+            let is_past = t < low || t > high; // a number that is none is not
+            if !is_past && !outside_find(c, index, u1, l2 as u32, chain_step(l2) as u32) {
+                break;
+            }
+        }
+        s = next;
+        j += 1;
+    }
+    (j, s)
 }
 
 /// From candidate k with chain state `state`: the first later candidate not certainly outside (or count), and the
@@ -70,6 +111,9 @@ pub fn scan_find(c: &Context, index: usize, k: u32, count: u32, state: u64) -> (
     }
     let (lo0, hi0) = (c.lo0.get(), c.hi0.get());
     let shapes = c.shapes.get() as usize;
+    if shapes == 1 {
+        return scan_flat_find(c, index, k, count, state);
+    }
     while j < count {
         let next = chain_step(s);
         let l1 = chain_step(next);

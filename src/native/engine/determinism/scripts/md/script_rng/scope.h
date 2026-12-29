@@ -48,11 +48,15 @@ static int script_rng_enter(script_rng_frame *f, unsigned source, void *object, 
     if (owner && !why && f->id.local == owner->id.local) {
         f->state = SR_SAME;
         ++script_rng_same;
-        if (script_rng_rows &&
-            (script_rng_options & SCRIPT_RNG_OPT_TRACE)) { /* its row names the owner's scope */
+        const int ring = script_rng_draw_ring && source == SR_RANGE;
+        if (ring || (script_rng_rows &&
+                     (script_rng_options & SCRIPT_RNG_OPT_TRACE))) { /* its row names the owner's scope */
             f->id.owner = owner->id.owner;
             f->id.stream = owner->id.stream;
             memcpy(f->id.name, owner->id.name, sizeof(f->id.name));
+        }
+        if (ring) { /* which handler of the script: first instruction, the one behind its last; no key */
+            f->id.detail = begin << 32 | (uint32_t)end;
         }
     } else {
         if (!why) {
@@ -171,8 +175,14 @@ static void script_rng_leave(script_rng_frame *f, int entered, uint64_t *rng, in
     } else if (f->state == SR_UNKEYED && f->why != SR_MASKED &&
                (script_rng_options & SCRIPT_RNG_OPT_NATURAL)) {
         script_rng_record_unkeyed(f, exit);
-    } else if (f->state == SR_SAME && script_rng_rows && (script_rng_options & SCRIPT_RNG_OPT_TRACE)) {
-        script_rng_push(f, exit, script_rng_steps(f->seed, exit)); /* evidence only, outside every tally */
+    } else if (f->state == SR_SAME) { /* evidence only, outside every tally */
+        const int trace = script_rng_rows && (script_rng_options & SCRIPT_RNG_OPT_TRACE);
+        if (trace || (script_rng_draw_ring && f->source == SR_RANGE)) {
+            const uint32_t draws = script_rng_steps(f->seed, exit);
+            if (trace || script_rng_ring_keeps(f, draws)) {
+                script_rng_push(f, exit, draws);
+            }
+        }
     }
     script_rng_spent(start);
 }

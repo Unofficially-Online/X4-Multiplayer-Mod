@@ -4,8 +4,12 @@
 //! entry is ours, the pass is waited for, then X4's own runs. The last five change player 1's words, not weapons.
 //! Other writers do not run beside a pass: the players' commands and the events come before its release, the weapons'
 //! own Move behind its join.
+//!
+//! One entry has a second owner: a story that stands a later player up (players/slots/pilot_teleport/story.h) takes
+//! `LeaveControlPositionAction` too. Whoever came second found the other's address there and refused, and no game began.
+//! So the teleport says what of its own stands in X4's place (`leave_over`), and either may come and go first.
 use x4::hook::Code;
-use x4::{Address, image, patch};
+use x4::{Address, Cell, image, patch};
 
 use super::writers;
 
@@ -20,6 +24,8 @@ struct Action {
 const ACTIONS: usize = 15;
 /// How many of them change weapons.
 const WEAPONS: usize = 10;
+/// `LeaveControlPositionAction` among them.
+const LEAVE: usize = 11;
 /// The actions.
 const ACTION: [Action; ACTIONS] = [
     Action { entry: 0x02c0_d8e0, own: 0x00bc_8020 }, // ActivateWeaponGroupAction
@@ -59,19 +65,43 @@ const OURS: [Execute; ACTIONS] = [
     execute::<14>,
 ];
 
-/// In the place of action `N`'s Execute: the pass waited for, then X4's own.
+/// What the teleport put in X4's place at `LEAVE`. NULL: nothing.
+static OVER: Cell<Address> = Cell::new(Address::NULL);
+
+/// What stands at action `n` without us: X4's Execute, or the teleport's.
+fn own(n: usize) -> Address {
+    let over = OVER.get();
+    if n == LEAVE && !over.is_null() { over } else { image::address(ACTION[n].own) }
+}
+
+/// In the place of action `N`'s Execute: the pass waited for, then what stands there without us.
 extern "C" fn execute<const N: usize>(action: usize, state: usize, frame: usize) -> usize {
     if N < WEAPONS {
         writers::before_weapons();
     } else {
         writers::before_scope();
     }
-    image::address(ACTION[N].own).as_c_fn::<Execute>().map_or(0, |own| own(action, state, frame))
+    own(N).as_c_fn::<Execute>().map_or(0, |own| own(action, state, frame))
 }
 
-/// Action `n`'s entry, X4's function and ours.
+/// Action `n`'s entry, what stands there without us, and ours.
 fn places(n: usize) -> [Address; 3] {
-    [image::address(ACTION[n].entry), image::address(ACTION[n].own), Code::of(OURS[n]).address()]
+    [image::address(ACTION[n].entry), own(n), Code::of(OURS[n]).address()]
+}
+
+/// The teleport's Execute for `LEAVE` is `over` from here on (NULL: X4's own again; frame thread, at its arm and stop).
+/// True: the entry is ours and asks it. False: the entry is the teleport's to change, an arm of ours later goes over it.
+fn leave_over(over: Address) -> bool {
+    OVER.set(over);
+    let [at, _, ours] = places(LEAVE);
+    at.load_plain::<Address>() == ours
+}
+
+/// C's `x4ppath_leave_over` (core/gate/hud_thread.h).
+mod to_c {
+    use super::*;
+    x4::c_api_function! { [] x4ppath leave_over(over: Address) -> core::ffi::c_int
+    = core::ffi::c_int::from(super::leave_over(over)) }
 }
 
 /// All are ours (frame thread, at the arm). False: one held something else; `restore` puts the rest back.
@@ -90,10 +120,35 @@ pub(super) fn owned() -> bool {
     })
 }
 
-/// X4's entries back where ours are. False: one did not go back.
+/// The entries back where ours are. False: one did not go back.
 pub(super) fn restore() -> bool {
     (0..ACTIONS).fold(true, |back, n| {
         let [at, own, ours] = places(n);
         (at.load_plain::<Address>() != ours || patch::swap_entry(at, ours, own)) && back
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The teleport's, in the test: it says that it was asked and with what.
+    extern "C" fn story(action: usize, state: usize, frame: usize) -> usize {
+        action * 100 + state * 10 + frame
+    }
+
+    /// The entry the teleport names to us is its own alone, and what it puts there is asked in X4's place with X4's
+    /// arguments. (X4's own function stands in no unit test: what is asked without the teleport is the game's to show.)
+    #[test]
+    fn the_teleport_stands_in_x4s_place_at_one_entry() {
+        assert_eq!([ACTION[LEAVE].entry, ACTION[LEAVE].own], [0x02c7_4d20, 0x0113_36b0]);
+        assert_eq!(ACTION.iter().filter(|one| one.entry == ACTION[LEAVE].entry).count(), 1);
+        const { assert!(LEAVE >= WEAPONS) }; // the player's words are waited for, not the weapons'
+        assert!(OVER.get().is_null());
+        let over = Code::of(story as Execute).address();
+        OVER.set(over);
+        assert_eq!(own(LEAVE), over);
+        assert_eq!(execute::<LEAVE>(1, 2, 3), 123);
+        OVER.set(Address::NULL);
+    }
 }

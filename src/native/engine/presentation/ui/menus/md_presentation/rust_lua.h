@@ -13,6 +13,10 @@ int x4mdp_lua_md_presentation_status(lua_State *L);
 static int lua_md_presentation_status(lua_State *L) {
     return x4mdp_lua_md_presentation_status(L);
 }
+int x4mdp_lua_md_raise_marks(lua_State *L);
+static int lua_md_raise_marks(lua_State *L) {
+    return x4mdp_lua_md_raise_marks(L);
+}
 int x4mdp_lua_md_menu_state(lua_State *L);
 static int lua_md_menu_state(lua_State *L) {
     return x4mdp_lua_md_menu_state(L);

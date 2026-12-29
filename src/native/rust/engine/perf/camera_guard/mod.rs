@@ -97,22 +97,10 @@ struct Spec {
 
 /// The hooked functions, in the order of the site indices.
 const SPECS: [Spec; SITES] = [
-    Spec {
-        func: &camera::proposed::function::HAS_ANIMATION_CONTROLLER,
-        expected_head: HEAD_HAS_ANIM,
-    },
-    Spec {
-        func: &camera::proposed::pin::GET_OFFSET,
-        expected_head: HEAD_GET_OFFSET,
-    },
-    Spec {
-        func: &camera::proposed::function::UNLINK_CONTROLLER,
-        expected_head: HEAD_UNLINK,
-    },
-    Spec {
-        func: &camera::proposed::function::RENDER,
-        expected_head: HEAD_RENDER,
-    },
+    Spec { func: &camera::proposed::function::HAS_ANIMATION_CONTROLLER, expected_head: HEAD_HAS_ANIM },
+    Spec { func: &camera::proposed::pin::GET_OFFSET, expected_head: HEAD_GET_OFFSET },
+    Spec { func: &camera::proposed::function::UNLINK_CONTROLLER, expected_head: HEAD_UNLINK },
+    Spec { func: &camera::proposed::function::RENDER, expected_head: HEAD_RENDER },
 ];
 
 /// Pass enrolled in `camera_guard` (one bit each).
@@ -626,9 +614,7 @@ pub(crate) fn restore_in_copy(rva: u32, bytes: &mut [u8]) {
             continue;
         }
         let off = (site.rva - rva) as usize;
-        if off.saturating_add(site.len) <= len
-            && bytes[off..off + site.len] == site.jump[..site.len]
-        {
+        if off.saturating_add(site.len) <= len && bytes[off..off + site.len] == site.jump[..site.len] {
             bytes[off..off + site.len].copy_from_slice(&site.original[..site.len]);
         }
     }
@@ -814,35 +800,38 @@ mod tests {
     #[test]
     fn age_chain_unlinks_finished_before_detach_zeroes_vtable() {
         TEST_SERIAL.with_exclusive(|| {
-        let vt = make_vtable();
-        let vt_ptr = vt.as_ptr() as usize;
-        let mut head_buf = [0u8; 0xa0];
-        let mut shake_buf = [0u8; 0xa0];
-        let mut anchor_buf = [0u8; 0xa0];
-        let mut cam_buf = [0u8; 0x40];
+            let vt = make_vtable();
+            let vt_ptr = vt.as_ptr() as usize;
+            let mut head_buf = [0u8; 0xa0];
+            let mut shake_buf = [0u8; 0xa0];
+            let mut anchor_buf = [0u8; 0xa0];
+            let mut cam_buf = [0u8; 0x40];
 
-        let head_addr = init_controller(&mut head_buf, vt_ptr, Address::NULL, false);
-        let shake_addr = init_controller(&mut shake_buf, vt_ptr, head_addr, true);
-        let anchor_addr = init_controller(&mut anchor_buf, vt_ptr, shake_addr, false);
-        let cam_addr = addr_of_slice(&mut cam_buf);
-        cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(anchor_addr);
+            let head_addr = init_controller(&mut head_buf, vt_ptr, Address::NULL, false);
+            let shake_addr = init_controller(&mut shake_buf, vt_ptr, head_addr, true);
+            let anchor_addr = init_controller(&mut anchor_buf, vt_ptr, shake_addr, false);
+            let cam_addr = addr_of_slice(&mut cam_buf);
+            cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(anchor_addr);
 
-        DETACH_COUNT.store(0, Relaxed);
-        DETACH_SAW_UNLINKED.store(true, Release);
-        DETACH_CAM_PTR.store(cam_addr.value(), Release);
+            DETACH_COUNT.store(0, Relaxed);
+            DETACH_SAW_UNLINKED.store(true, Release);
+            DETACH_CAM_PTR.store(cam_addr.value(), Release);
 
-        let aged = age_chain_with(cam_addr, fake_detach);
-        assert_eq!(aged, 1);
-        assert_eq!(DETACH_COUNT.load(Relaxed), 1);
-        assert!(DETACH_SAW_UNLINKED.load(Acquire), "node must be unlinked before detach destroys/frees it");
-        assert_eq!(shake_addr.load_plain::<usize>(), 0, "simulated free zeroes vtable");
-        assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), anchor_addr);
-        assert_eq!(anchor_addr.offset(link_class::proposed::NEXT).load_plain::<Address>(), head_addr);
-        assert_eq!(head_addr.offset(link_class::proposed::NEXT).load_plain::<Address>(), Address::NULL);
+            let aged = age_chain_with(cam_addr, fake_detach);
+            assert_eq!(aged, 1);
+            assert_eq!(DETACH_COUNT.load(Relaxed), 1);
+            assert!(
+                DETACH_SAW_UNLINKED.load(Acquire),
+                "node must be unlinked before detach destroys/frees it"
+            );
+            assert_eq!(shake_addr.load_plain::<usize>(), 0, "simulated free zeroes vtable");
+            assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), anchor_addr);
+            assert_eq!(anchor_addr.offset(link_class::proposed::NEXT).load_plain::<Address>(), head_addr);
+            assert_eq!(head_addr.offset(link_class::proposed::NEXT).load_plain::<Address>(), Address::NULL);
 
-        // Second pass finds zero finished nodes.
-        assert_eq!(age_chain_with(cam_addr, fake_detach), 0);
-        DETACH_CAM_PTR.store(0, Release);
+            // Second pass finds zero finished nodes.
+            assert_eq!(age_chain_with(cam_addr, fake_detach), 0);
+            DETACH_CAM_PTR.store(0, Release);
         });
     }
 
@@ -861,40 +850,40 @@ mod tests {
     #[test]
     fn unlink_controller_unlinks_before_detach() {
         TEST_SERIAL.with_exclusive(|| {
-        let vt = make_vtable();
-        let vt_ptr = vt.as_ptr() as usize;
-        let mut c2_buf = [0u8; 0xa0];
-        let mut c1_buf = [0u8; 0xa0];
-        let mut cam_buf = [0u8; 0x40];
+            let vt = make_vtable();
+            let vt_ptr = vt.as_ptr() as usize;
+            let mut c2_buf = [0u8; 0xa0];
+            let mut c1_buf = [0u8; 0xa0];
+            let mut cam_buf = [0u8; 0x40];
 
-        let c2_addr = init_controller(&mut c2_buf, vt_ptr, Address::NULL, false);
-        let c1_addr = init_controller(&mut c1_buf, vt_ptr, c2_addr, false);
-        let cam_addr = addr_of_slice(&mut cam_buf);
-        cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(c1_addr);
+            let c2_addr = init_controller(&mut c2_buf, vt_ptr, Address::NULL, false);
+            let c1_addr = init_controller(&mut c1_buf, vt_ptr, c2_addr, false);
+            let cam_addr = addr_of_slice(&mut cam_buf);
+            cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(c1_addr);
 
-        DETACH_COUNT.store(0, Relaxed);
-        DETACH_SAW_UNLINKED.store(true, Release);
-        DETACH_CAM_PTR.store(cam_addr.value(), Release);
+            DETACH_COUNT.store(0, Relaxed);
+            DETACH_SAW_UNLINKED.store(true, Release);
+            DETACH_CAM_PTR.store(cam_addr.value(), Release);
 
-        // Null target -> NULL, no detach.
-        assert!(unlink_controller_with(cam_addr, Address::NULL, fake_detach).is_null());
-        // Missing target -> returns target unchanged, no detach.
-        let bogus = Address::new(0x12340);
-        assert_eq!(unlink_controller_with(cam_addr, bogus, fake_detach), bogus);
-        assert_eq!(DETACH_COUNT.load(Relaxed), 0);
+            // Null target -> NULL, no detach.
+            assert!(unlink_controller_with(cam_addr, Address::NULL, fake_detach).is_null());
+            // Missing target -> returns target unchanged, no detach.
+            let bogus = Address::new(0x12340);
+            assert_eq!(unlink_controller_with(cam_addr, bogus, fake_detach), bogus);
+            assert_eq!(DETACH_COUNT.load(Relaxed), 0);
 
-        // Unlink head (c1) -> returns c2, chain now starts at c2.
-        assert_eq!(unlink_controller_with(cam_addr, c1_addr, fake_detach), c2_addr);
-        assert!(DETACH_SAW_UNLINKED.load(Acquire));
-        assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), c2_addr);
-        assert_eq!(c1_addr.load_plain::<usize>(), 0);
+            // Unlink head (c1) -> returns c2, chain now starts at c2.
+            assert_eq!(unlink_controller_with(cam_addr, c1_addr, fake_detach), c2_addr);
+            assert!(DETACH_SAW_UNLINKED.load(Acquire));
+            assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), c2_addr);
+            assert_eq!(c1_addr.load_plain::<usize>(), 0);
 
-        // Unlink remaining node (c2) -> returns NULL, chain is empty.
-        assert!(unlink_controller_with(cam_addr, c2_addr, fake_detach).is_null());
-        assert!(DETACH_SAW_UNLINKED.load(Acquire));
-        assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), Address::NULL);
-        assert_eq!(c2_addr.load_plain::<usize>(), 0);
-        DETACH_CAM_PTR.store(0, Release);
+            // Unlink remaining node (c2) -> returns NULL, chain is empty.
+            assert!(unlink_controller_with(cam_addr, c2_addr, fake_detach).is_null());
+            assert!(DETACH_SAW_UNLINKED.load(Acquire));
+            assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), Address::NULL);
+            assert_eq!(c2_addr.load_plain::<usize>(), 0);
+            DETACH_CAM_PTR.store(0, Release);
         });
     }
 
@@ -903,38 +892,42 @@ mod tests {
     #[test]
     fn a_long_fights_chain_is_walked_to_its_end() {
         TEST_SERIAL.with_exclusive(|| {
-        let vt = make_vtable();
-        let vt_ptr = vt.as_ptr() as usize;
-        for shakes in [63usize, 64, 65, 170, 1000] {
-            let mut bufs = std::vec![[0u8; 0xa0]; shakes + 1];
-            let mut cam_buf = [0u8; 0x40];
-            let cam_addr = addr_of_slice(&mut cam_buf);
-            let head = init_controller(&mut bufs[shakes], vt_ptr, Address::NULL, false);
-            let mut first = head;
-            for i in (0..shakes).rev() {
-                // Every tenth shake still runs.
-                first = init_controller(&mut bufs[i], vt_ptr, first, i % 10 != 0);
-            }
-            cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(first);
-            DETACH_COUNT.store(0, Relaxed);
-            DETACH_SAW_UNLINKED.store(true, Release);
-            DETACH_CAM_PTR.store(cam_addr.value(), Release);
+            let vt = make_vtable();
+            let vt_ptr = vt.as_ptr() as usize;
+            for shakes in [63usize, 64, 65, 170, 1000] {
+                let mut bufs = std::vec![[0u8; 0xa0]; shakes + 1];
+                let mut cam_buf = [0u8; 0x40];
+                let cam_addr = addr_of_slice(&mut cam_buf);
+                let head = init_controller(&mut bufs[shakes], vt_ptr, Address::NULL, false);
+                let mut first = head;
+                for i in (0..shakes).rev() {
+                    // Every tenth shake still runs.
+                    first = init_controller(&mut bufs[i], vt_ptr, first, i % 10 != 0);
+                }
+                cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(first);
+                DETACH_COUNT.store(0, Relaxed);
+                DETACH_SAW_UNLINKED.store(true, Release);
+                DETACH_CAM_PTR.store(cam_addr.value(), Release);
 
-            assert!(unlink_controller_with(cam_addr, head, fake_detach).is_null(), "{shakes} shakes");
-            assert_eq!(DETACH_COUNT.load(Relaxed), 1);
-            let running = shakes.div_ceil(10);
-            assert_eq!(age_chain_with(cam_addr, fake_detach) as usize, shakes - running, "{shakes} shakes");
-            assert!(DETACH_SAW_UNLINKED.load(Acquire));
-            let mut left = 0;
-            let mut link = cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>();
-            while !link.is_null() {
-                assert_eq!(link.offset(FINISHED_OFF).load_plain::<u8>(), 0);
-                left += 1;
-                link = link.offset(link_class::proposed::NEXT).load_plain::<Address>();
+                assert!(unlink_controller_with(cam_addr, head, fake_detach).is_null(), "{shakes} shakes");
+                assert_eq!(DETACH_COUNT.load(Relaxed), 1);
+                let running = shakes.div_ceil(10);
+                assert_eq!(
+                    age_chain_with(cam_addr, fake_detach) as usize,
+                    shakes - running,
+                    "{shakes} shakes"
+                );
+                assert!(DETACH_SAW_UNLINKED.load(Acquire));
+                let mut left = 0;
+                let mut link = cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>();
+                while !link.is_null() {
+                    assert_eq!(link.offset(FINISHED_OFF).load_plain::<u8>(), 0);
+                    left += 1;
+                    link = link.offset(link_class::proposed::NEXT).load_plain::<Address>();
+                }
+                assert_eq!(left, running);
+                DETACH_CAM_PTR.store(0, Release);
             }
-            assert_eq!(left, running);
-            DETACH_CAM_PTR.store(0, Release);
-        }
         });
     }
 

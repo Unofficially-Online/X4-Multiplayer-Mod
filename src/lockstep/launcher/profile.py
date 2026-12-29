@@ -2,9 +2,12 @@
 
 Only the ids in PROFILES are ever written; anything else, including the player's
 own Steam-id profile, is refused. A client profile is wiped before each session
-so no world, autosave or setting carries over. A profile that a running X4 was
+so no world, autosave or setting carries over; only what a player saved there by
+X4's own save menu, in a game of his own, stays (own_saves). A profile that a running X4 was
 started with is never wiped: it belongs to another session on this PC.
 """
+import gzip
+import json
 import os
 import re
 import stat
@@ -28,6 +31,10 @@ PROFILES = ALL_PROFILES[FIRST_PROFILE:] + ALL_PROFILES[:FIRST_PROFILE]
 PLAYER_PROFILE = PROFILES[0]
 CAPTURE_PROFILE = 45841  # tools/dev/native_gate_snapshot.lua only saves inside .../45841/save
 SNAPSHOT_SLOT = 'save_009.xml.gz'
+OWN_SAVES = re.compile(r'(?:save_\d{3}|quicksave|autosave_\d{2})\.xml\.gz')   # the names of X4's own save menu
+# (saves.save_description, the probe's and the capture's SaveGame, the library's own saves: a join's or resync's and the timed ones)
+SESSION_NAMES = ('X4 Online: ', 'X4 game', 'Native lockstep ', 'MP join ', 'MP save ')
+SAVES_NOTE = 'x4lan-saves.json'   # in a player's profile: the files of save/ as the launcher left them (note_saves)
 
 
 def documents_folder():
@@ -310,16 +317,19 @@ class ProfileLocked(OSError):
 def clear_profile(path, wait_s=None, sleep=time.sleep, remove=None, keep=None):
     """Empty a profile folder for prepare(): remove_tree, tried again every LOCKED_EVERY_S for wait_s seconds while a
     file in it is in use; then what can go goes and each file that stays locked is set aside (renamed), emptied (a log)
-    or kept (locked_note). A retained top-level file stays on disk throughout both paths."""
+    or kept (locked_note). keep: files that stay on disk throughout both paths, a top-level one or some of one folder."""
     remove = remove or remove_tree
+    keep = set() if keep is None else {keep} if isinstance(keep, Path) else set(keep)
     deadline = time.monotonic() + (LOCKED_WAIT_S if wait_s is None else wait_s)
     while True:
         try:
-            if keep is None:
+            if not keep:
                 remove(path)
             else:
-                for entry in path.iterdir():
-                    if entry == keep:
+                folders = {kept.parent for kept in keep} - {path}
+                entries = [e for folder in (path, *folders) for e in folder.iterdir()]
+                for entry in entries:
+                    if entry in keep or entry in folders:
                         continue
                     if entry.is_dir() and not entry.is_symlink():
                         remove(entry)
@@ -339,7 +349,7 @@ def clear_profile(path, wait_s=None, sleep=time.sleep, remove=None, keep=None):
     for root, dirs, files in os.walk(path, topdown=False):
         for name in files:
             entry = Path(root) / name
-            if entry == keep:
+            if entry in keep:
                 continue
             try:
                 _writable_again(os.unlink, str(entry), None)
@@ -445,6 +455,7 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     else:
         kept = ownsettings.remember_player(path) if player and path_is_dir else {}
     ui_memory = kept_ui_memory(path, source) if own is not None else {}
+    options_note = keep_mod_options(path, source, ui_memory) if own is not None else ''
     libraries, library_notes = kept_libraries(path, source) if own is not None else ({}, [])
     custom_starts = kept_custom_starts(path) if own is not None else {}
     # X4's station editor saves reusable layouts in this multiplayer profile, outside the game save.
@@ -453,13 +464,19 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     keep = multiplayer_plans(path) if own is not None else None
     if keep is not None:
         library_notes.append(f'{STATION_PLANS} (kept in multiplayer)')
+    saves = own_saves(path) if own is not None else []
+    if saves:
+        library_notes.append(f"own saves kept={len(saves)} beyond_slot_10={sum(p.name > 'save_010.xml.gz' for p in saves if p.name[:5] == 'save_')}")
+        keep = {*saves, *([keep] if keep is not None else [])}
     global locked_notes
     if presses:
         dlcs.made_anew(profile, done=False)
     try:
         locked_notes = clear_profile(path, keep=keep) if path.exists() else []
         (path / 'save').mkdir(parents=True, exist_ok=True)
-        (path / 'config.xml').write_text(with_settings(config_xml(width, height, fast, borderless), settings))
+        if own is not None:
+            note_saves(path, *saves, first=True)
+        (path / 'config.xml').write_text(with_settings(config_xml(width, height, fast, borderless), settings), encoding='utf-8')
         last_note = ''
         ownsettings.last_held = []
         if source:
@@ -497,10 +514,13 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
         library_notes.append(dlcs.told(pressed))
     if library_notes or locked_notes:
         last_note = '; '.join(filter(None, [*locked_notes, last_note] + library_notes))
+    if options_note:
+        last_note = '; '.join(filter(None, [last_note, options_note]))
     if snapshot:
         global save_text
         from . import savetext
         save_text = savetext.copy(snapshot, path / 'save' / SNAPSHOT_SLOT, game, language)
+        note_saves(path, path / 'save' / SNAPSHOT_SLOT)
     global speech_lines
     speech_lines = 0
     if game is not None:
@@ -560,6 +580,17 @@ def kept_ui_memory(path, source):
             except OSError:
                 continue
     return out
+
+
+def keep_mod_options(path, source, ui_memory):
+    """The player's own mod options into ui_memory (modoptions.py): never those a joined game left there. The note."""
+    from . import modoptions
+    data, state, note = modoptions.carry(path, source, ui_memory.get(modoptions.UI_DATA))
+    if data is not None:
+        ui_memory[modoptions.UI_DATA] = data
+    if state is not None:
+        ui_memory[modoptions.STATE] = state
+    return note
 
 
 def read_library(path):
@@ -632,18 +663,123 @@ def stage(profile, snapshot, root=None, game=None, language=None):
     its written-out texts in this PC's language when the game (the view) is given (savetext.py)."""
     global save_text
     from . import savetext
-    staged = profile_dir(profile, root) / 'save' / SNAPSHOT_SLOT
-    part = staged.with_name(staged.name + '.part')
+    slot = profile_dir(profile, root) / 'save' / SNAPSHOT_SLOT
+    free_slot(slot)
+    part = slot.with_name(slot.name + '.part')
     save_text = savetext.copy(snapshot, part, game, language)
-    part.replace(staged)
-    return staged
+    part.replace(slot)
+    note_saves(slot.parent.parent, slot)
+    return slot
+
+
+def saves_note(path):
+    """{name: [bytes, time], or None for a file that is the launcher's whatever it holds}; None without a note: no player's
+    start made this profile (prepare's own)."""
+    try:
+        note = json.loads((path / SAVES_NOTE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return note if isinstance(note, dict) else None
+
+
+def note_saves(path, *files, first=False, ours=False):
+    """These files of save/ are as the launcher left them now; ours: the launcher's, also what X4 will write there for it."""
+    note = {} if first else saves_note(path)
+    if note is None:
+        return
+    for file in files:
+        if ours or file.is_file():
+            now = None if ours else file.stat()
+            note[file.name] = None if ours else [now.st_size, now.st_mtime_ns]
+        else:
+            note.pop(file.name, None)
+    part = path / (SAVES_NOTE + '.part')
+    part.write_text(json.dumps(note), encoding='utf-8')
+    os.replace(part, path / SAVES_NOTE)
+
+
+def by_x4(save):
+    """True when X4 wrote this file of save/ and not the launcher; without a note: every one but the snapshot slot's."""
+    note = saves_note(save.parent.parent)
+    if note is None:
+        return save.name != SNAPSHOT_SLOT
+    left = note.get(save.name, ())
+    now = save.stat()
+    return left is not None and left != [now.st_size, now.st_mtime_ns]
+
+
+def own_saves(path):
+    """The saves a player made in this profile by X4's own save menu, in a game of his own (a session's are the launcher's and
+    leave the folder: saves.py). One in the snapshot slot, which the sessions need, goes to the first free one."""
+    folder = path / 'save'
+    if not folder.is_dir() or game.is_link_or_reparse(folder):
+        return []
+    slot = folder / SNAPSHOT_SLOT
+    if saves_note(path) is None and slot.is_file() and not of_a_session(slot):   # an older version's profile: no note yet
+        note_saves(path, first=True)
+    free_slot(slot)
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.name != SNAPSHOT_SLOT and OWN_SAVES.fullmatch(p.name))
+
+
+def free_name(folder, last=999):
+    """The first free file of X4's save menu (its slots 1 to 10 without the sessions'), then one beyond them: X4 lists that
+    too, but not in the order of the slots. None beyond `last`."""
+    names = (folder / f'save_{k:03d}.xml.gz' for k in range(1, last + 1))
+    return next((p for p in names if p.name != SNAPSHOT_SLOT and not p.exists()), None)
+
+
+def free_slot(slot):
+    if slot.is_file() and by_x4(slot):
+        os.replace(slot, free_name(slot.parent))
+
+
+def of_a_session(save):
+    """True when the name in this save's head is one the sessions' saves have, and not one a player gave it."""
+    from . import saves
+    try:
+        with gzip.open(save, 'rb') as f:
+            found = saves.SAVE_XML_NAME.search(f.read(1 << 16))
+    except (OSError, EOFError, ValueError):
+        return False
+    return found is not None and found.group(2).decode('utf-8', 'replace').startswith(SESSION_NAMES)
+
+
+def bring_back(profile, runs, lane, root=None):
+    """Until 28 Dec 2026 every start emptied the save folder: what the player had saved in a game of his own was only in the
+    run folder of that day (collect). Once a PC those come back into free slots, the newest first and at most ten; nothing
+    is written over, the copies stay where they are. (how many came back, how many are left), None when it was done."""
+    runs, folder = Path(runs), profile_dir(profile, root) / 'save'
+    done = runs / f'own-saves-{lane}.txt'
+    if done.exists() or not runs.is_dir():
+        return None
+    def look(save):
+        now = save.stat()
+        return now.st_size, now.st_mtime_ns
+    there = {look(p) for p in folder.iterdir() if p.is_file()}   # one that still stands there does not come twice
+    found = [p for p in runs.glob(f'*-lobby{lane}/client{lane}*/*.xml.gz')
+             if OWN_SAVES.fullmatch(p.name) and look(p) not in there and not of_a_session(p)]
+    back = 0
+    for save in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True):
+        free = folder / save.name
+        if save.name == SNAPSHOT_SLOT or free.exists():
+            free = free_name(folder, last=10)
+        if free is None or shutil.disk_usage(folder).free < save.stat().st_size + (1 << 30):
+            break
+        part = free.with_name(free.name + '.part')
+        shutil.copy2(save, part)
+        os.replace(part, free)
+        note_saves(folder.parent, free)
+        back += 1
+    done.write_text(f'{back} of {len(found)} came back\n', encoding='utf-8')
+    return back, len(found) - back
 
 
 def unstage(profile, root=None):
     """Remove the snapshot prepare() staged: the lane tool shares these profiles and refuses to overwrite a staged save."""
-    staged = profile_dir(profile, root) / 'save' / SNAPSHOT_SLOT
-    if staged.is_file():
-        staged.unlink()
+    slot = profile_dir(profile, root) / 'save' / SNAPSHOT_SLOT
+    free_slot(slot)   # the player's own over it stays
+    if slot.is_file():
+        slot.unlink()
         return True
     return False
 
@@ -663,6 +799,8 @@ def collect(profile, logfile, out, root=None):
     # The census record (native_gate_world_record): the objects of the last captures, for tools/dev/census_record_diff.py.
     for record in sorted(path.glob('x4lan-census-*.txt')) if path.is_dir() else []:
         shutil.copy2(record, out / record.name)
-    saves = [p for p in (path / 'save').glob('*') if p.is_file() and p.name != SNAPSHOT_SLOT] if (path / 'save').is_dir() else []   # files only: a hot join's save/mpjoin stays
+    stays = saves_note(path) is not None   # a player's profile: his own saves stay there (own_saves), no copy each time
+    saves = [p for p in (path / 'save').glob('*') if p.is_file() and by_x4(p) and not (stays and OWN_SAVES.fullmatch(p.name))] \
+        if (path / 'save').is_dir() else []   # files only: a hot join's save/mpjoin stays
     for save in saves:
         shutil.copy2(save, out / save.name)

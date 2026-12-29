@@ -101,7 +101,7 @@ jobs:
       - name: Kit and installer tests
         shell: pwsh
         run: |
-          foreach ($pattern in 'test_release_kit*.py', 'test_release_workflow.py', 'test_playtest*.py', 'test_launcher_steamplay.py', 'test_dll_code_digest.py', 'test_mac_package.py', 'test_linux_proton.py') {
+          foreach ($pattern in 'test_release_kit*.py', 'test_release_workflow.py', 'test_playtest*.py', 'test_launcher_steamplay.py', 'test_dll_code_digest.py', 'test_mac_package.py', 'test_linux_proton.py', 'test_linux_gog.py') {
             python -B -m unittest discover -s tests -p $pattern -v
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
@@ -223,13 +223,17 @@ jobs:
           python-version: '3.10'
       - name: Linux package tests (Python 3.10)
         shell: bash
-        run: python -B -m unittest discover -s tests -p test_linux_proton.py -v
+        run: |
+          python -B -m unittest discover -s tests -p test_linux_proton.py -v
+          python -B -m unittest discover -s tests -p test_linux_gog.py -v
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Linux package tests (Python 3.12, shellcheck)
         shell: bash
-        run: python -B -m unittest discover -s tests -p test_linux_proton.py -v
+        run: |
+          python -B -m unittest discover -s tests -p test_linux_proton.py -v
+          python -B -m unittest discover -s tests -p test_linux_gog.py -v
       - uses: actions/download-artifact@v4
         with:
           name: x4-online-${{ inputs.version }}

@@ -36,8 +36,9 @@ impl MoneyTransfers {
     pub const fn new() -> Self {
         Self {
             count: Cell::new(0),
-            entries: Cell::new([MoneyTransfer { slot: 0, cur_cents: 0, target_cents: 0, tick: 0 };
-                MONEY_TRANSFER_LIMIT]),
+            entries: Cell::new(
+                [MoneyTransfer { slot: 0, cur_cents: 0, target_cents: 0, tick: 0 }; MONEY_TRANSFER_LIMIT],
+            ),
         }
     }
 
@@ -246,6 +247,12 @@ pub fn same_company(a: u32, b: u32, faction_a: Address, faction_b: Address) -> b
     faction_a == faction_b
 }
 
+/// Whether what the cue `cue_name` shows, run for nobody in particular, is about one player or company, and this client's
+/// company is another one (`is_own`: the same). In one shared company this never hides anything.
+pub fn is_another_companys(frame_kind: u32, cue_name: &[u8], is_own: bool) -> bool {
+    !is_own && matches!(classify_md_frame(frame_kind, cue_name), Audience::Personal | Audience::Company)
+}
+
 /// Whether an unowned `show_notification` (where `show_slot() == 0`) should display on this client.
 pub fn keep_notification(ctx: NotificationContext<'_>) -> bool {
     if ctx.own == 0 || ctx.own > PLAYER_SLOTS {
@@ -410,6 +417,20 @@ mod tests {
                 assert!(keep_notification(ctx(2, own_companies, cue)));
             }
         }
+    }
+
+    /// Player 1's standing, money and own ship's notices are not another company's; in a shared company, and for news of
+    /// the galaxy or a script nobody knows, nothing is hidden.
+    #[test]
+    fn a_companys_notices_stay_in_it() {
+        for cue in [&b"Notifications.Init.BaseRelationChanged"[..], b"Notifications.Init.TravelModeStarted"] {
+            assert!(is_another_companys(FRAME_KIND_MD, cue, false));
+            assert!(!is_another_companys(FRAME_KIND_MD, cue, true));
+        }
+        for cue in [&b"GenericMissions.GenericNewsLogbookEntry"[..], b"Some_Mod.Start", b""] {
+            assert!(!is_another_companys(FRAME_KIND_MD, cue, false));
+        }
+        assert!(!is_another_companys(1, b"Notifications.Init.BaseRelationChanged", false));
     }
 
     /// Company equality compares non-null pointers and defaults to shared when unavailable.

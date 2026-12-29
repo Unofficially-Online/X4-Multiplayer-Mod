@@ -25,6 +25,12 @@ mod vision_apply;
 mod vision_even;
 mod vision_install;
 
+/// X4's player faction of this moment: player 1's, or the company whose view is open or whose building is worked on.
+pub(crate) fn player_faction() -> x4::Address {
+    let cell = c_api::cell();
+    if cell.is_null() { cell } else { cell.load_plain::<x4::Address>() }
+}
+
 /// The gate applies what a player did, on every PC in the same step.
 pub(crate) fn is_applying() -> bool {
     c_api::replaying() != 0

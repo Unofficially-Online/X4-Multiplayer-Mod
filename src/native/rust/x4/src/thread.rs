@@ -9,10 +9,12 @@ use crate::Address;
 
 mod context;
 mod find;
+mod halt;
 mod scoped;
 
 pub use context::{CONTROL, Context, FLOATING_POINT, INTEGER};
 pub use find::{Found, sample, tls_slot_by_name, yield_now};
+pub use halt::HaltLock;
 pub use scoped::{SCOPED_HELPERS_MAX, scoped};
 
 /// A thread's entry, C's `DWORD WINAPI entry(LPVOID argument)`.

@@ -186,6 +186,7 @@ pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
     // launching GameRender on a helper thread (GitHub #43 defense-in-depth alongside camera_guard).
     let _ = crate::perf::camera_guard::age_player_camera();
     context.word = STATE.word.get();
+    crate::perf::particles_beside::before_picture();
     ISSUED.fetch_add(1, Ordering::Relaxed);
     Some(Call {
         tick,

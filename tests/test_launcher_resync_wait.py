@@ -68,15 +68,17 @@ class ReportHoldTest(unittest.TestCase):
         self.assertEqual(flow.now, [])   # as before: game_over does it all
 
     def test_end_now_stops_the_desync_report_and_files_the_hosts_game_folder(self):
-        cancel, filed = threading.Event(), []
+        cancel, filed, stopped = threading.Event(), [], []
+        pieces = SimpleNamespace(stop=lambda *args, **kw: stopped.append(kw))
         inbox = SimpleNamespace(set_run_dir=lambda game, run_dir: filed.append((game, run_dir)))
-        host = SimpleNamespace(desync_job=SimpleNamespace(cancel=cancel), host_inbox=inbox,
+        host = SimpleNamespace(desync_job=SimpleNamespace(cancel=cancel), host_inbox=inbox, save_reports={'run': pieces, 'other': None},
                                host_target=SimpleNamespace(local='game-7'))
         netplay.Flow.end_now(host, Path('run'))
         self.assertTrue(cancel.is_set())
+        self.assertEqual(stopped, [{'close': True}])   # nor a piece of the report at an autosave, and not waited for
         self.assertEqual(filed, [('game-7', Path('run'))])
         self.assertIsNotNone(host.host_target)   # game_over's host_end still makes the record later
-        joiner = SimpleNamespace(desync_job=None, host_inbox=inbox, host_target=SimpleNamespace(local=None))
+        joiner = SimpleNamespace(desync_job=None, save_reports={}, host_inbox=inbox, host_target=SimpleNamespace(local=None))
         netplay.Flow.end_now(joiner, Path('run'))
         self.assertEqual(len(filed), 1)   # a joiner's records go to the host: nothing filed here
 

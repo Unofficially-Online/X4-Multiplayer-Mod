@@ -152,9 +152,61 @@ static void pjoin_b1_pack(uint64_t t) {
     }
     pjoin_b1_row("session", b, &count);
 }
+/* Behind pjoin_walk_over_at: the package's bytes that are not the controller's; -1: none packed at T here. */
+static int pjoin_walk_told(uint64_t t, const unsigned char *c) {
+    unsigned char now[PJOIN_WALK_BYTES];
+    int apart = 0;
+    if (pjoin_b1_tx.tick != t || !pjoin_b1_tx.feet || !pjoin_walk_numbers(now, c)) {
+        return -1;
+    }
+    for (unsigned i = 0; i < PJOIN_WALK_BYTES; i++) {
+        apart += now[i] != pjoin_b1_tx.foot[i];
+    }
+    return apart;
+}
 
 /* ---- The joiner ---- */
 
+static int pjoin_m5_get(const char *name, size_t length, const char *value, size_t chars);
+/* The entry b1 of a pilot_state line of `chars` letters into pjoin_b1_rx; 0: none, or not whole. */
+static int pjoin_b1_find(const char *state, size_t chars) {
+    static const char name[] = "|b1=";
+    const size_t length = sizeof(name) - 1;
+    for (size_t at = 0; state && at + length < chars; at++) {
+        if (!memcmp(state + at, name, length)) {
+            const char *value = state + at + length, *end = memchr(value, '|', chars - at - length);
+            const size_t letters = end ? (size_t)(end - value) : chars - at - length;
+            const int taken = pjoin_m5_get("b1", 2, value, letters);
+            pjoin_b1_seen = 0; /* the whole line is parsed in T+1 */
+            return taken == 1;
+        }
+    }
+    return 0;
+}
+/* At the admission, before the joiner's first step: player 1's walking numbers alone (walk.h).
+ * Until 27 Dec they came in the slots' pass of T+1 only. The scripts of that step ran before it and asked
+ * where player 1 is; the load's place was another, and the one that keeps his figure beside him
+ * (md.X4LAN_UiReplay.AvatarStep) put it there on this PC alone. */
+static void pjoin_walk_early(uint64_t t, const char *state, size_t chars) {
+    unsigned char *player = NULL, *const c = pjoin_walk_of_player(&player);
+    float was[3] = {0}, now[3] = {0};
+    char row[240];
+    if (!pjoin_b1_find(state, chars) || pjoin_b1_rx.tick != t || !pjoin_b1_rx.feet) {
+        return;
+    }
+    if (c) {
+        memcpy(was, c + pjoin_walk_parts[0][0], sizeof(was));
+    }
+    const int differed = pjoin_walk_apply(c, pjoin_b1_rx.foot);
+    memcpy(now, pjoin_b1_rx.foot, sizeof(now));
+    const int n = snprintf(row, sizeof(row),
+                           "[X4LAN] NATIVE_GATE JOIN_FEET tick=%llu differed=%d was=%.7g,%.7g,%.7g "
+                           "at=%.7g,%.7g,%.7g\r\n",
+                           (unsigned long long)t, differed, was[0], was[1], was[2], now[0], now[1], now[2]);
+    if (n > 0 && n < (int)sizeof(row)) {
+        crash_note_write(row, n);
+    }
+}
 /* After R3 made X4's controller player 1's again and wrote the words of the older lists. */
 static void pjoin_b1_apply(void) {
     pjoin_b1 *b = &pjoin_b1_rx;
@@ -173,7 +225,7 @@ static void pjoin_b1_apply(void) {
         count.feet = pfoot_install() ? 0 : -2;
     }
     if (b->feet && !count.feet) {
-        count.feet = pjoin_walk_apply(b->foot);
+        count.feet = pjoin_walk_apply(pjoin_walk_controller(&player), b->foot);
     }
     for (unsigned i = 0; b->walks && i < PFOOT_BANK_SIZE; i++) {
         unsigned char *at = X4B(pnat_base, PFOOT_BANK) + i;

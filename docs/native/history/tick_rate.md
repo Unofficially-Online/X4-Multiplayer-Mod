@@ -23,6 +23,10 @@ step this client ran and no entry is pending. Any other epoch, an invalid rate, 
 gate that did not arm the dynamic rate, or a pending entry whose step was passed stops the session (reason 232). A
 hot joiner takes the rate of its step T from its package and accepts the first entry it sees in any epoch; one whose
 step it passed must hold that rate.
+When a change is announced at T and its step lies ahead (up to 36 steps), the package holds step T's rate and the
+number of the change, not its rate: the joiner waits for the change from its first permits (27 Dec 2026). Before, it
+noted the old rate under the new number, and the first permit that carried the change stopped it (232 entry_copy;
+MEASURED: speak-0296m9-green-rate, joined at 3,042, a change at 3,044).
 
 ## Load reports
 Load is advisory and never part of the simulation: each step's own work, its period (FrameTick start to FrameTick

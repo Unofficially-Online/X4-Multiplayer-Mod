@@ -52,3 +52,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_hold_leave), void (
 _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_leave), void (void)), "c_api.rs function pwcam_leave: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_reset), void (void)), "c_api.rs function pwcam_reset: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_status), int (char *out, size_t capacity)), "c_api.rs function pwcam_status: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_seat_refilled), void (unsigned char *camera)), "c_api.rs function pwcam_seat_refilled: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_seat_moved), int (unsigned char *link, unsigned char *out)), "c_api.rs function pwcam_seat_moved: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_shake_sampled), int (void)), "c_api.rs function pwcam_shake_sampled: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_shake_off), void (unsigned char *eye)), "c_api.rs function pwcam_shake_off: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_shake_on), void (unsigned char *eye, double s)), "c_api.rs function pwcam_shake_on: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_shake_row), void (unsigned char *row, double s)), "c_api.rs function pwcam_shake_row: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_shake_drawn), void (unsigned char *row)), "c_api.rs function pwcam_shake_drawn: not the C prototype");

@@ -14,6 +14,9 @@
 //! through). A list that grows moves; the walk would go on in the old one. In a step without such a change nobody waits.
 //! The lock the UI holds at that moment is its own, the walk never takes it, so the wait ends (MEASURED).
 //!
+//! And before one that only reads: the way on foot, which the walk may throw away meanwhile (`foot_way`). And before the
+//! six that change the lists of an object's outlines and fills (`outlines`).
+//!
 //! Every door is a registered site: other modules hash some of these functions, one in every step, and read X4's bytes.
 use core::sync::atomic::{
     AtomicU32, AtomicU64,
@@ -26,7 +29,8 @@ use x4::hook::Code;
 use x4::patch::{self, CodePage, Site};
 use x4::{Cell, Row, image, os, thread};
 
-use super::{cameras, view_blocks};
+use super::{cameras, foot_way, outlines, view_blocks};
+use crate::perf::pipe_path::place_writes;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
 /// The widest of them: a function with six whole-number arguments.
@@ -43,12 +47,18 @@ const HOME: &[u8] = &[0x48, 0x89, 0x4c, 0x24, 0x08];
 const SAVE: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x10];
 /// `mov [rsp+8], rbx`.
 const KEEP: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x08];
+/// `mov [rsp+0x18], rbx`.
+const LATE: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x18];
+/// `mov [rsp+0x20], rsi`.
+const SOURCE: &[u8] = &[0x48, 0x89, 0x74, 0x24, 0x20];
+/// `mov [rsp+0x20], rbx`.
+const LAST: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x20];
 /// `mov rax, rsp`; `mov [rax+0x20], r9b`.
 const FRAME: &[u8] = &[0x48, 0x8b, 0xc4, 0x44, 0x88, 0x48, 0x20];
 /// `mov [rsp+0x18], rbp`.
 const BASE: &[u8] = &[0x48, 0x89, 0x6c, 0x24, 0x18];
 /// The doors.
-const DOORS: usize = 11;
+const DOORS: usize = MARKS + outlines::DOORS;
 /// X4's function and its first whole instructions, five bytes or more, none with a reference in it. One instruction, where
 /// other threads may call: none can then stand behind the first one, inside our jump, while the doors go in.
 static ENTRIES: [facts::Site; DOORS] = [
@@ -63,11 +73,24 @@ static ENTRIES: [facts::Site; DOORS] = [
     entry(0x3d8240, BASE),   // an object taken from its parent
     entry(0x745e00, KEEP),   // its place relative to the parent set
     entry(0x744fc0, SAVE),   // an object ended: that place taken away, then the parent
+    entry(0x774f50, LATE),   // the way on foot, read for the arrow at the crosshair
+    entry(0x5e8f60, SOURCE), // an outline set
+    entry(0x5e9320, SOURCE), // a fill set
+    entry(0x5e9050, SAVE),   // an outline taken off
+    entry(0x5e9410, SAVE),   // a fill taken off
+    entry(0x5e9200, LAST),   // the outlines of a monitor that goes on or off
+    entry(0x5e95d0, LAST),   // its fills
 ];
 /// The first of them change the view.
 const VIEWS: usize = 4;
 /// From this one on they change the tree of objects.
 const TREE: usize = 7;
+/// This one sets what moves an object relative to its parent; the scripts' guard beside the path pass asks here too.
+const PLACE: usize = 9;
+/// This one reads the way on foot.
+const WAY: usize = 11;
+/// From this one on they change an object's outlines and fills.
+const MARKS: usize = 12;
 
 /// A door's fact.
 const fn entry(rva: u32, head: &'static [u8]) -> facts::Site {
@@ -88,10 +111,11 @@ static TREES: AtomicU64 = AtomicU64::new(0);
 static WAITED: AtomicU64 = AtomicU64::new(0);
 /// See `WAITED`, nanoseconds.
 static WAITED_NS: AtomicU64 = AtomicU64::new(0);
-/// Of them, those that went on beside the walk after all (must stay 0): the walk waited for something of the helper's.
+/// Of them, those whose patience ended before the walk (must stay 0): the walk waited for something of the helper's.
 static GAVE_UP: AtomicU64 = AtomicU64::new(0);
-/// A walk takes 2 to 5 ms; a hundred is a deadlock.
-const PATIENCE_NS: u64 = 100_000_000;
+/// A walk takes 2 to 5 ms, one that lays a long way on foot anew a hundred and more (MEASURED 28 Dec); two seconds are a
+/// deadlock.
+const PATIENCE_NS: u64 = 2_000_000_000;
 
 /// Ours.
 fn ours() -> [Code; DOORS] {
@@ -107,6 +131,13 @@ fn ours() -> [Code; DOORS] {
         Code::of::<Switch>(switch::<8>),
         Code::of::<Switch>(switch::<9>),
         Code::of::<Switch>(switch::<10>),
+        Code::of::<Switch>(switch::<WAY>),
+        Code::of::<Switch>(switch::<MARKS>),
+        Code::of::<Switch>(switch::<{ MARKS + 1 }>),
+        Code::of::<Switch>(switch::<{ MARKS + 2 }>),
+        Code::of::<Switch>(switch::<{ MARKS + 3 }>),
+        Code::of::<Switch>(switch::<{ MARKS + 4 }>),
+        Code::of::<Switch>(switch::<{ MARKS + 5 }>),
     ]
 }
 
@@ -164,10 +195,10 @@ pub(super) fn restore() -> bool {
     STATE.swap(0, Relaxed) != 1 || swap(false)
 }
 
-/// The UI helper waits for the walk's end.
-fn wait() {
+/// The UI helper waits for the walk's end; false: its patience ended first, the walk still runs.
+fn wait() -> bool {
     if !cameras::walking() {
-        return;
+        return true;
     }
     let start = os::now_ns();
     let mut waited = 0;
@@ -177,21 +208,37 @@ fn wait() {
     }
     WAITED.fetch_add(1, Relaxed);
     WAITED_NS.fetch_add(waited, Relaxed);
-    GAVE_UP.fetch_add(u64::from(waited >= PATIENCE_NS), Relaxed);
+    let ended = waited < PATIENCE_NS;
+    GAVE_UP.fetch_add(u64::from(!ended), Relaxed);
+    ended
+}
+
+/// X4's own function behind a door.
+fn original(door: usize) -> Option<Switch> {
+    PAGE.get()
+        .and_then(|page| page.address_at(door as u32 * STRIDE + BACK))
+        .and_then(|at| at.as_c_fn::<Switch>())
 }
 
 /// Door `I`.
 extern "C" fn switch<const I: usize>(a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> usize {
     let helper = ui_thread::on_helper();
+    let x4 = original(I);
+    if helper && I == WAY {
+        return foot_way::ask(a, b, wait, |room, out| x4.map_or(0, |x4| x4(room, out, c, d, e, f)));
+    }
+    if helper && let Some(door) = I.checked_sub(MARKS) {
+        let x4 = |door| original(MARKS + door).map_or(0, |x4| x4(a, b, c, d, e, f));
+        return outlines::go(door, a, || _ = wait(), x4);
+    }
+    if I == PLACE && !helper {
+        place_writes::at_the_door(a);
+    }
     if helper {
         SWITCHES.fetch_add(1, Relaxed);
         TREES.fetch_add(u64::from(I >= TREE), Relaxed);
         wait();
     }
-    let x4 = PAGE
-        .get()
-        .and_then(|page| page.address_at(I as u32 * STRIDE + BACK))
-        .and_then(|at| at.as_c_fn::<Switch>());
     let answer = x4.map_or(0, |x4| x4(a, b, c, d, e, f));
     if helper && I < VIEWS {
         view_blocks::fresh();
@@ -211,4 +258,6 @@ pub(super) fn fields(row: &mut Row<'_>) {
     ] {
         row.u64(name, value.load(Relaxed));
     }
+    foot_way::fields(row);
+    outlines::fields(row);
 }

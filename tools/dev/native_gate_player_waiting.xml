@@ -15,6 +15,13 @@
      the same two orders are the answer. Nothing is written to a global value here: the order is known by its own
      release signal, X4's 'playerownedship_proceed'. X4's own block behind it finds nothing left to do.
 
+     One wait for each time a player gets up. X4's two orders forget the time player 1 left the seat when they end (the
+     order deleted, a new order given, the word to go on), so that the next order is not held up again. For players 2..N
+     nobody forgot it: for a minute every order that ended was followed by a new wait, and the last one, which has no
+     end of its own, stayed for good; the ship took no order any more (d0146e, 28 Dec). The pilot notes which getting up
+     it has waited for ($x4lan_waited, on the pilot, as X4's own $skipwait: the latest one, for two players may leave the
+     same ship within a minute), and waits only for a later one.
+
      A company's ship counts as a player's ship (own companies: global.$X4LAN_Companies, native_gate_player_identity.xml).
      No player 2..N, or none that got up: X4's script as it is. Our own lines only; the stock script is patched in
      memory by X4's own diff loading, never on disk. -->
@@ -25,7 +32,14 @@
    <do_all exact="global.$X4LAN_LastShips.count" counter="$x4lan_i">
     <do_if value="global.$X4LAN_LastShips.{$x4lan_i} == $object and global.$X4LAN_TaxiWaits.{$x4lan_i} and global.$X4LAN_LeftTimes.{$x4lan_i} != null">
      <do_if value="player.age le global.$X4LAN_LeftTimes.{$x4lan_i} + 1min">
-      <set_value name="$x4lan_left" exact="$x4lan_i"/>
+      <do_if value="not this.$x4lan_waited? or this.$x4lan_waited lt global.$X4LAN_LeftTimes.{$x4lan_i}">
+       <do_if value="not $x4lan_left or global.$X4LAN_LeftTimes.{$x4lan_left} lt global.$X4LAN_LeftTimes.{$x4lan_i}">
+        <set_value name="$x4lan_left" exact="$x4lan_i"/>
+       </do_if>
+      </do_if>
+      <do_elseif value="$object.order.id != 'WaitForSignal' and $object.order.id != 'DockAndWait'">
+       <debug_text text="'[X4LAN] PILOT_WAITED slot=%s ship=%s order=%s time=%s'.[$x4lan_i, $object.idcode, $object.order.id, player.age]"/>
+      </do_elseif>
      </do_if>
     </do_if>
    </do_all>
@@ -37,6 +51,7 @@
        <param name="releasesignal" value="['playerownedship_proceed']"/>
        <param name="showroom" value="$object.dock.isshowroom"/>
       </create_order>
+      <set_value name="this.$x4lan_waited" exact="global.$X4LAN_LeftTimes.{$x4lan_left}"/>
       <debug_text text="'[X4LAN] PILOT_WAITS slot=%s ship=%s docked=1 time=%s'.[$x4lan_left, $object.idcode, player.age]"/>
      </do_if>
      <remove_value name="$undock"/>
@@ -48,6 +63,7 @@
       <param name="timeout" value="0s"/>
       <param name="alignwithecliptic" value="false"/>
      </create_order>
+     <set_value name="this.$x4lan_waited" exact="global.$X4LAN_LeftTimes.{$x4lan_left}"/>
      <debug_text text="'[X4LAN] PILOT_WAITS slot=%s ship=%s docked=0 time=%s'.[$x4lan_left, $object.idcode, player.age]"/>
     </do_elseif>
    </do_if>

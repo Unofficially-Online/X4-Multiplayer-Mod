@@ -33,6 +33,10 @@ int x4mpp_lua_mpp_sched(lua_State *L);
 static int lua_mpp_sched(lua_State *L) {
     return x4mpp_lua_mpp_sched(L);
 }
+int x4mpp_lua_mpp_ties(lua_State *L);
+static int lua_mpp_ties(lua_State *L) {
+    return x4mpp_lua_mpp_ties(L);
+}
 int x4mpp_lua_mpp_status(lua_State *L);
 static int lua_mpp_status(lua_State *L) {
     return x4mpp_lua_mpp_status(L);
@@ -53,9 +57,21 @@ int x4mpp_lua_mpp_first(lua_State *L);
 static int lua_mpp_first(lua_State *L) {
     return x4mpp_lua_mpp_first(L);
 }
+int x4mpp_lua_mpp_mod_script(lua_State *L);
+static int lua_mpp_mod_script(lua_State *L) {
+    return x4mpp_lua_mpp_mod_script(L);
+}
+int x4mpp_lua_mpp_mod_word(lua_State *L);
+static int lua_mpp_mod_word(lua_State *L) {
+    return x4mpp_lua_mpp_mod_word(L);
+}
 int x4mpp_lua_mpp_ai_frames(lua_State *L);
 static int lua_mpp_ai_frames(lua_State *L) {
     return x4mpp_lua_mpp_ai_frames(L);
+}
+int x4mpp_lua_mpp_company_ai(lua_State *L);
+static int lua_mpp_company_ai(lua_State *L) {
+    return x4mpp_lua_mpp_company_ai(L);
 }
 int x4mpp_lua_mpp_notices(lua_State *L);
 static int lua_mpp_notices(lua_State *L) {

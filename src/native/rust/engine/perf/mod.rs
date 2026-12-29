@@ -10,8 +10,10 @@ pub(crate) mod bubble_remerge;
 pub mod camera_guard;
 pub mod dead_listeners;
 pub(crate) mod fight_guns;
-pub(crate) mod fight_move;
+pub mod fight_move;
 pub(crate) mod font_guard;
+pub(crate) mod job_wake;
+pub(crate) mod lane_ways;
 pub(crate) mod m2_bypasses;
 pub(crate) mod m3_bypasses;
 pub(crate) mod octree_store;
@@ -19,6 +21,7 @@ pub(crate) mod oos_stride;
 pub(crate) mod orphans;
 pub(crate) mod own_trim;
 pub(crate) mod own_ui;
+pub(crate) mod particles_beside;
 pub mod picture;
 pub(crate) mod pipe_anim;
 pub(crate) mod pipe_checks;
@@ -32,16 +35,22 @@ pub(crate) mod pipe_sound;
 pub(crate) mod pipe_walk;
 pub mod pose_guard;
 pub(crate) mod pres_hooks;
+pub(crate) mod probe_helpers;
+pub(crate) mod regions_due;
 pub(crate) mod rows;
+pub(crate) mod script_cuts;
+pub(crate) mod shape_due;
 pub(crate) mod space_guard;
 pub(crate) mod stations;
 pub(crate) mod step_breakdown;
 pub(crate) mod switches;
+pub(crate) mod trade_search;
 pub(crate) mod v3_cuts;
 pub(crate) mod v3_faction_picture;
 pub(crate) mod v3_probe;
 pub(crate) mod v3_register;
 pub(crate) mod v3_scripts;
+pub(crate) mod v4_menu;
 pub(crate) mod walk_root;
 
 /// Advance per-step performance bypasses (`m2_bypasses`, `m3_bypasses`, `oos_stride`, `bubble_remerge`)
@@ -59,10 +68,18 @@ pub(crate) fn step_begin(tick: u64) {
     pipe_anim::step_begin();
     pipe_walk::step_begin();
     v3_probe::step_begin();
+    script_cuts::step_begin();
     step_breakdown::begin_step(tick);
     pipe_events::step_begin(tick);
+    trade_search::step_begin(tick);
+    particles_beside::step_begin(tick);
+    job_wake::step_begin(tick);
     fight_guns::step_begin();
     v3_register::step_begin();
+    regions_due::step_begin(tick);
+    v4_menu::step_begin();
+    shape_due::step_begin();
+    lane_ways::step_begin();
     crate::determinism::random::wake_spot::step_begin();
     crate::determinism::scripts::offer_order::step_begin();
     crate::determinism::creation::own_numbers::step_begin();
@@ -72,8 +89,10 @@ pub(crate) fn step_begin(tick: u64) {
     crate::determinism::navigation::observe_speed::step_begin();
     crate::determinism::navigation::left_leader::step_begin(); // after v3_register: they share X4's order calls
     crate::determinism::scripts::radar::target_asks::step_begin();
+    crate::determinism::flight::place_boxes::step_begin();
     crate::determinism::attention::plot_traffic::step_begin();
     crate::determinism::scripts::ai_timers::step_begin(tick);
+    crate::presentation::ui::scan_long::finds::step_begin(tick);
     if m2_bypasses::requested() {
         let _ = m2_bypasses::ensure_installed();
     }
@@ -109,12 +128,17 @@ pub(crate) fn restore() -> bool {
     ok &= pipe_events::restore();
     ok &= pipe_hud::restore();
     ok &= crate::players::factions::players_property::restore();
+    ok &= crate::players::factions::company_books::restore();
+    ok &= crate::players::factions::account_door::restore();
     crate::players::slots::ship_lost::lift();
     ok &= pipe_anim::restore(); // its entry first, then the helper it hands to
     pipe_sound::restore();
     ok &= pipe_line::restore();
     ok &= pipe_walk::restore();
     ok &= v3_register::restore();
+    ok &= v4_menu::restore();
+    ok &= shape_due::restore();
+    ok &= lane_ways::restore();
     ok &= crate::determinism::random::wake_spot::restore();
     ok &= crate::determinism::scripts::offer_order::restore();
     ok &= crate::determinism::creation::own_numbers::restore();
@@ -123,14 +147,19 @@ pub(crate) fn restore() -> bool {
     ok &= crate::determinism::navigation::observe_speed::restore();
     ok &= crate::determinism::navigation::left_leader::restore();
     ok &= crate::determinism::scripts::radar::target_asks::restore();
+    ok &= crate::determinism::flight::place_boxes::restore();
     ok &= crate::determinism::attention::plot_traffic::restore();
+    ok &= crate::presentation::ui::scan_long::finds::restore();
     pipe_far::lists::restore();
     ok &= m2_bypasses::restore();
     ok &= m3_bypasses::restore();
+    ok &= trade_search::restore();
+    ok &= particles_beside::restore();
     ok &= oos_stride::restore();
     ok &= bubble_remerge::restore();
     ok &= pres_hooks::restore();
     ok &= fight_guns::restore();
+    ok &= job_wake::restore();
     ok &= walk_root::restore();
     ok &= x4::perf_hooks::restore_all();
     ok

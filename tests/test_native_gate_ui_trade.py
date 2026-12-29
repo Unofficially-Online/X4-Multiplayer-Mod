@@ -88,12 +88,12 @@ WORLD = r'''
   C.HasShipTradeLoopCargoReservationOverride=function(id) return LOOP[dec(id)] or false end
   C.SetShipTradeLoopCargoReservationOverride=function(id,v) stock_calls[#stock_calls+1]='SetLoop:'..dec(id)..':'..tostring(v) end
   C.RemoveShipTradeLoopCargoReservationOverride=function(id) stock_calls[#stock_calls+1]='RemoveLoop:'..dec(id) end
-  X4LAN_UI_REPLAY_STOCK=nil;NOTES={}
+  X4LAN_UI_REPLAY_STOCK=nil;NOTES={};SAID={}
   function trade_session(slot,extra)
     extra=extra or {}
     return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=extra.mask or 1024,slot_ships=function() return SLOT_SHIPS end,
       own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,company_of=extra.company_of,
-      notify=function(text) NOTES[#NOTES+1]=text end})
+      notify=function(text) NOTES[#NOTES+1]=text end,say=function(kind,text) SAID[#SAID+1]=kind..'|'..text end})
   end
 '''
 
@@ -907,20 +907,49 @@ class FrameTests(unittest.TestCase):
 
     def test_a_player_without_a_ship_still_trades_for_their_company(self):
         """25 Dec: who gave their only ship away (it is no ship of theirs any more) has their company and its money all the
-        same. In one shared company nothing changes: no ship, no trade."""
-        for settled in (True, False):
-            with self.subTest(settled=settled):
-                lua, _ = client()
-                lua.execute(self.PLAN)
-                lua.execute("S=trade_session(1,{%sslots=2});S.frame(10);SLOT_SHIPS={['100']=1};S.frame(11)" % ('company_of=OF,' if settled else ''))
+        same. 29 Dec: in one shared company too, whoever lost their ship and walks; without a plan nothing says whose they are."""
+        for plan, coop in (('OF', False), ('SHARED', True), (None, False)):
+            with self.subTest(plan=plan):
+                lua, _ = client(coop)
+                lua.execute(self.PLAN + ';' + self.SHARED)
+                lua.execute("S=trade_session(1,{%s});S.frame(10);SLOT_SHIPS={['100']=1};S.frame(11)" % (f'company_of={plan}' if plan else ''))
                 why = lua.eval("S.trade.authority(2,env.ConvertStringTo64Bit('300'),'SetMinBudget',{})")
-                self.assertEqual(why, None if settled else 'no_ship')
+                self.assertEqual(why, None if plan else 'no_ship')
                 self.assertEqual(lua.eval("S.trade.authority(2,env.ConvertStringTo64Bit('100'),'SetMinBudget',{})"), 'slot_ship')
 
-    def test_only_own_companies_have_a_plan(self):
+    SHARED = "SHARED=X4LAN_UI_REPLAY_CORE.company_of({mode='coop',slots={{},{}}})"
+
+    def test_on_foot_the_shared_company_s_station_takes_the_page_s_orders(self):
+        """29 Dec, a player's log: their only ship lost, on foot, 78 orders to the company's stations refused 'no_ship'. Both
+        ways the page sends them (the C call and the Lua call), with no ship from the session's first step on too, and never
+        for a station that is another faction's."""
+        for late in (True, False):
+            with self.subTest(had_a_ship=late):
+                lua, g = client(coop=True)
+                lua.execute(self.PLAN + ';' + self.SHARED + ("" if late else ";SLOT_SHIPS={['100']=1}"))
+                lua.execute("S=trade_session(1,{company_of=SHARED});S.frame(10);SLOT_SHIPS={['100']=1};S.frame(11)")
+                self.assertEqual(lua.eval('S.companies.state()'), 'v1|1:player,2:player')
+                self.assertEqual(sorted(values(g.natives)), ['1:', '1:player', '2:', '2:player'])   # the gate knows it as well
+                lua.execute("gate.ui_trade_subject=function() return '300' end;OK,WHAT=S.trade.run(2,X4LAN_UI_TRADE.OP_FFI,'00',12)")
+                self.assertEqual((g.OK, g.WHAT), (True, 'SetContainerTradeRule'))
+                lua.execute("OWNERS['300']='argon';OK,WHAT=S.trade.run(2,X4LAN_UI_TRADE.OP_FFI,'00',13)")
+                self.assertEqual((g.OK, g.WHAT), (False, 'ffi not_owner'))
+
+    def test_an_order_nobody_carried_out_says_so_to_the_player_who_gave_it(self):
+        """29 Dec: 78 skipped orders and no word. One chat line's text for this client's own player; for another's nothing."""
+        for own, said in ((2, ["order_refused|Your order was not carried out: you have no ship right now."]), (1, [])):
+            with self.subTest(own=own):
+                lua, g = client()
+                lua.execute(f"S=trade_session({own});SLOT_SHIPS={{['100']=1}};gate.ui_trade_subject=function() return '300' end;DUE={{[50]='2:89:00'}};S.apply(50)")
+                self.assertIn('slot=2 op=89 result=refused what=ffi no_ship', values(g.logs)[-1])
+                self.assertEqual(values(g.SAID), said)
+
+    def test_whose_company_a_plan_names(self):
         lua, _ = client()
-        for plan in ('nil', '{mode="coop",slots={{faction="player"}}}', '{mode="factions"}'):
+        for plan in ('nil', '{mode="coop"}', '{mode="factions"}', '{slots={{faction="player"}}}'):
             self.assertIsNone(lua.eval(f'X4LAN_UI_REPLAY_CORE.company_of({plan})'))
+        shared = lua.eval('X4LAN_UI_REPLAY_CORE.company_of({mode="coop",slots={{faction="player"},{}}})')
+        self.assertEqual([shared(k) for k in (1, 2, 16)], ['player'] * 3)   # one shared company: everybody's
 
     def test_the_kept_companies_text(self):
         lua, g = client()

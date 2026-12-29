@@ -60,5 +60,6 @@ and the first 24 settled shields by step, time and ship in the crash note file (
 census row's `canonical=` is the same on every PC of a game that began with the module.
 
 Searched for others of the kind: of X4's functions only this getter and the boost energy's (its float copy, `0x855bb1`)
-write when asked; hull does not. Open: shield modifications that change only the rate or the delay (`0x792830`,
+write when asked; hull does not. Since the version after 0.29.5.1 asking for the boost energy writes nothing either
+(site six, `sites=6/6`); the stored energy itself is not in the census. Open: shield modifications that change only the rate or the delay (`0x792830`,
 `0x2182f0`) settle nothing before, and the native Linux gate has no such module yet.

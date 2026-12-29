@@ -53,6 +53,18 @@ static double fsc_abs3(const double *v) {
     } /* a NaN stays */
     return m;
 }
+/* A shape's flat ends, each moved out by X4's float error: X4's capsule is a cylinder (0x971440: t < 0 or
+ * t > 1.0 is outside), a point before a or past b is outside whatever its distance. The error grows with the
+ * place, not with the radius: 2e-6 of the sizes it is made from (all of X4's roundings on the way come to
+ * 1.3e-6), twice that in a tube's own space. A sphere has d = 0 and no ends. */
+static void fsc_ends(fsc_shape_t *h, const fsc_group_t *g, double size) {
+    const double end[3] = {h->a[0] + h->d[0], h->a[1] + h->d[1], h->a[2] + h->d[2]};
+    const double places = size + g->size + fsc_abs3(h->a) + fsc_abs3(end);
+    const double error = 2e-6 * places * g->scale * (h->group ? 2.0 : 1.0) + 0.01,
+                 slack = error * sqrt(h->dd);
+    h->ends[0] = fsc_ends_off ? -1e300 : -slack;
+    h->ends[1] = fsc_ends_off ? 1e300 : h->dd + slack;
+}
 #include "determinism/attention/field_scan/c_kept_room.h"
 /* One capsule into the fill's list. 0: not a shape of ours, or not a number. */
 static int fsc_take(fsc_ctx_t *c, size_t at, const unsigned char *shape, unsigned group) {
@@ -355,6 +367,7 @@ static int fsc_build(fsc_ctx_t *c, const unsigned char *body, const unsigned cha
             h->lo[k] = 0;
             h->hi[k] = 0xffffffffu;
         }
+        fsc_ends(h, &c->group[h->group], size);
     }
     c->shapes = (unsigned)at;
     c->groups = next;

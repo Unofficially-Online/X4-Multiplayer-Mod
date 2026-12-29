@@ -32,7 +32,8 @@ struct Removal {
 }
 
 /// The step's removals.
-static LIST: Cell<[Removal; CAP]> = Cell::new([Removal { by: (0, 0), source: 0, listener: 0, event: 0 }; CAP]);
+static LIST: Cell<[Removal; CAP]> =
+    Cell::new([Removal { by: (0, 0), source: 0, listener: 0, event: 0 }; CAP]);
 /// How many.
 static COUNT: AtomicU32 = AtomicU32::new(0);
 /// Past CAP: one worker at a time in X4's function (what is left of a table does not depend on the order).

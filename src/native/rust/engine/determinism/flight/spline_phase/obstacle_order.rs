@@ -98,7 +98,12 @@ fn read_vector_head(request: Address) -> Option<(Address, usize)> {
 
 /// Populate `entries` from `raw`, sort them in place, and report whether any slot moved; `None` if a non-null
 /// pointer's runtime ID could not be read.
-fn build_and_sort<R, L>(raw: &[usize], entries: &mut [ObstacleEntry], mut read_runtime: R, mut lookup: L) -> Option<bool>
+fn build_and_sort<R, L>(
+    raw: &[usize],
+    entries: &mut [ObstacleEntry],
+    mut read_runtime: R,
+    mut lookup: L,
+) -> Option<bool>
 where
     R: FnMut(usize) -> Option<u64>,
     L: FnMut(u64) -> (u64, u32),
@@ -175,7 +180,8 @@ where
             return false;
         };
         let reordered = raw_block.with_mut(|raw| {
-            entry_block.with_mut(|entries| sort_slice(begin, &mut raw[..count], &mut entries[..count], lookup))
+            entry_block
+                .with_mut(|entries| sort_slice(begin, &mut raw[..count], &mut entries[..count], lookup))
         });
         entry_block.free();
         raw_block.free();
@@ -224,7 +230,10 @@ mod tests {
 
         let raw = [0x10, 0x20];
         let mut entries = [ObstacleEntry::default(); 2];
-        assert_eq!(build_and_sort(&raw, &mut entries, |p| if p == 0x20 { None } else { Some(1) }, |r| (r, 0)), None);
+        assert_eq!(
+            build_and_sort(&raw, &mut entries, |p| if p == 0x20 { None } else { Some(1) }, |r| (r, 0)),
+            None
+        );
     }
 
     /// Slices above the insertion-sort cutoff sort identically through UCRT qsort.

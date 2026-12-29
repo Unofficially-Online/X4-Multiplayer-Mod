@@ -49,6 +49,7 @@ static void *test_pdf_fade(double a, double b, double c, double d, uint64_t e, u
 /* The scan callback distinguishes an existing scope from a failed entry by the supplied byte. */
 static void test_pdf_scan(void *player, unsigned char flag) {
     assert(player == pslots[2].player && flag == (pstk_scope_slot ? 167 : 195));
+    assert(pvehk_scanner == (pslots[2].seated ? 2u : 0u));
     ++pslots[2].player[0];
 }
 static unsigned test_pdf_entered;
@@ -1438,6 +1439,58 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             s->walk_room = place;
             assert(pvehk_leaves(2) == s->ship);
         }
+        /* The ship it is a guest in is shot down: X4 asks for the ship first, its mark of the end still 0,
+         * then for its rooms: noted with that ship's ID, no tick due; the next pass asks for the suit there.
+         * In its own ship: nothing. Dead: the death's way. The room alone, the ship living on: home, no suit. */
+        {
+            static __attribute__((aligned(16))) unsigned char wreck[PDEATH_LIFECYCLE + 1u], wreck_room[144];
+            unsigned char *const place = s->walk_room;
+            void *parent, *under;
+            memcpy(&parent, s->player + X4_OFF_COMPONENT_PARENT, 8);
+            unsigned char *const own = s->ship;
+            const pdeath_slot asked = *d2;
+            const int was_dead = pilot_slots[1].dead;
+            test_pdf_component(wreck, test_pdf_vt, 8215, NULL, 1);
+            test_pdf_component(wreck_room, test_pdf_vt, 8216, wreck, 0);
+            s->walk_room = wreck_room;
+            assert(!pfbody_kill_query(wreck)); /* on its way through the airlock already */
+            assert(!memcmp(d2, &asked, sizeof(asked)));
+            d2->out = 0;
+            d2->suit_tick = 0;
+            s->ship = wreck;
+            assert(!pfbody_kill_query(wreck));
+            s->ship = own;
+            pilot_slots[1].dead = 1;
+            assert(!pfbody_kill_query(wreck));
+            pilot_slots[1].dead = was_dead;
+            pvehk_thrown_out(1, wreck);
+            assert(!pfbody_kill_query(wreck_room) && !s->walk_room);
+            s->walk_room = wreck_room;
+            assert(!d2->out && !d2->ask && !pdeath_slots[0].out);
+            assert(!pfbody_kill_query(wreck) && s->walk_room == wreck_room);
+            assert(!pfbody_kill_query(wreck_room) && !s->walk_room);
+            memcpy(&under, s->player + X4_OFF_COMPONENT_PARENT, 8);
+            assert(under == s->room);
+            assert(d2->out == 1 && d2->ask == 1 && d2->home == 8215 && !d2->suit);
+            assert(d2->suit_tick == UINT64_MAX);
+            assert(!pvehk_home(2)); /* the wreck is no way home */
+            assert(pvehk_pass(2, 141));
+            assert(test_pdf_events("thrown:2"));
+            assert(d2->out == 1 && d2->ask == 2 && d2->suit_tick == 141 + PDEATH_SUIT_LAG);
+            assert(pvehk_pass(2, 142) && d2->out == 1);
+            assert(pvehk_pass(2, 141 + PDEATH_SUIT_LAG)); /* MD gave none */
+            assert(test_pdf_events("noout:2"));
+            assert(!d2->out && !d2->ask && !d2->home && !d2->suit_tick);
+            s->walk_room = wreck_room;
+            assert(!pfbody_kill_query(wreck) && d2->ask == 1);
+            pilot_slots[1].dead = 1;
+            assert(pvehk_pass(2, 141));
+            assert(!d2->out && !d2->ask && !d2->home && !d2->suit_tick);
+            pilot_slots[1].dead = was_dead;
+            s->walk_room = place;
+            memcpy(s->player + X4_OFF_COMPONENT_PARENT, &parent, 8);
+            *d2 = asked;
+        }
         assert(pdeath_pass(142, controller));
         assert(d2->out == 1);
         assert(f->walking);
@@ -2014,7 +2067,7 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
                 assert(!pstk_scope_slot && body[0] == calls + 2 && pvehk_scans_plain == plain + 1);
                 pslots[2].seated = 0;
                 pvehk_scan(body, 195);
-                assert(body[0] == calls + 3 && pvehk_scans_plain == plain + 1);
+                assert(body[0] == calls + 3 && pvehk_scans_plain == plain + 1 && !pvehk_scanner);
                 assert(pvehk_scans_scoped == scoped);
                 body[0] = calls;
                 pvehk_scan_test = original;

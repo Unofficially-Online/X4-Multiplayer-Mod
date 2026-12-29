@@ -101,3 +101,17 @@ conversation's own menu (node type 0x7f0): X4's action runs on every client, and
 the menu itself on the clients that do not own the conversation. The same holds for every mission cue that opens a
 conversation menu (the passenger and specialist transports, the mad scientist, dead drops, the build and fleet
 requests, the stories' and tutorials' menus).
+
+## A notice of another company's standing (27 Dec)
+
+Two players of 0.29.5 with a company each: player 2 read in their ticker how player 1's reputation rose. The notice
+filter goes by the name of the cue the action belongs to ("Notifications.BaseRelationChanged" is a company's), and it
+never got one. X4 runs a cue's actions in a frame of their own inside the cue's (the same script, SR_SAME), and that
+inner frame gets no copy of the name while no trace rows are written, that is in every game. So each notice counted as
+one of nobody's and was shown to all. `script_rng_frame_name` answers for such a frame with the name of the cue's own.
+Only one thing goes by it: a notice about player 1 or player 1's company, run in nobody's scope, is not shown to a player
+of another company (a money transfer: to one of another company than the payer's). In one shared company everything is as
+it was, though the rule as it was written for 0.28.0 says more (player 1's own ship's notices to player 1 alone): some
+20 kinds would have gone to player 1 alone from one day to the next, a deed of player 2 that is not recognised as theirs
+among them (share-audit's reading). The test of the frames enters a cue's event and its action the way X4 does, without
+trace rows.

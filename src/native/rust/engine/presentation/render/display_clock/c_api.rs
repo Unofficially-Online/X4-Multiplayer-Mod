@@ -4,8 +4,8 @@
 //! draw slot word (C-owned in c_shared.h).
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{effect_object, frame, glow_render_param, render, timer};
 use x4::hook::Code;
 use x4::{Address, CText};

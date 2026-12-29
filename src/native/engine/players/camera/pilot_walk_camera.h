@@ -349,6 +349,34 @@ static int pwcam_status(char *out, size_t capacity) {
     }
     return status_end(&row);
 }
+
+/* ---- The shake in the seat and between two steps: Rust only (own_shake::seat, own_shake::between) ---- */
+
+static __attribute__((unused)) void pwcam_seat_refilled(unsigned char *camera) {
+    (void)camera;
+}
+static __attribute__((unused)) int pwcam_seat_moved(unsigned char *link, unsigned char *out) {
+    (void)link;
+    (void)out;
+    return 0;
+}
+static __attribute__((unused)) int pwcam_shake_sampled(void) {
+    return 0;
+}
+static __attribute__((unused)) void pwcam_shake_off(unsigned char *eye) {
+    (void)eye;
+}
+static __attribute__((unused)) void pwcam_shake_on(unsigned char *eye, double s) {
+    (void)eye;
+    (void)s;
+}
+static __attribute__((unused)) void pwcam_shake_row(unsigned char *row, double s) {
+    (void)row;
+    (void)s;
+}
+static __attribute__((unused)) void pwcam_shake_drawn(unsigned char *row) {
+    (void)row;
+}
 #ifdef X4MP_RUST_SHELL_CHECK
 #include "players/camera/pilot_walk_camera/rust_check.h"
 #endif

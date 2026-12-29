@@ -23,7 +23,9 @@ use core::sync::atomic::{
 use x4::{Cell, Row, guard, os};
 
 use super::walk::{self, Resolved, SNAP_MAX, SnapEntry, Walk};
-use super::{ARENA, ARENA_E, ARENA_N, BUDGET_USED, CAP, COUNT, HEADS, HEAVY_COUNT, JOBS, PASS, SNAPS, SNAPS_N};
+use super::{
+    ARENA, ARENA_E, ARENA_N, BUDGET_USED, CAP, COUNT, HEADS, HEAVY_COUNT, JOBS, PASS, SNAPS, SNAPS_N,
+};
 use crate::determinism::navigation::path_determinism::client_slot;
 use crate::perf::ab::{self, Change};
 use crate::perf::{pipe_far, step_breakdown, switches};

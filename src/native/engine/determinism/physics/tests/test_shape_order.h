@@ -192,12 +192,13 @@ static void test_shape_order(void) {
     /* Built from cache: hull 0x10 first. Built with a stand-in 0x99 at the hull's place, replaced later. */
     static test_so_compound cached, late;
     const uintptr_t direct[4] = {0x10, 0x20, 0x30, 0x40}, stand_in[4] = {0x99, 0x20, 0x30, 0x40};
+    void *const hull = (void *)direct[0];
     test_so_init(&cached, direct, 4);
     test_so_init(&late, stand_in, 4);
     sorder_remove_with(test_so_remove, late.compound, 0);
     assert(sorder_cur.pending && sorder_removals == 1);
     float position = 16.0f;
-    sorder_add_with(test_so_add, test_so_bounds, late.compound, &position, NULL, (void *)0x10, 0, 0);
+    sorder_add_with(test_so_add, test_so_bounds, late.compound, &position, NULL, hull, 0, 0);
     for (unsigned i = 0; i < 4; i++) {
         assert(test_so_child(&late, i) == test_so_child(&cached, i));
     }
@@ -219,16 +220,25 @@ static void test_shape_order(void) {
     test_so_init(&late, stand_in, 4);
     boot_phase = 2;
     sorder_remove_with(test_so_remove, late.compound, 0);
-    sorder_add_with(test_so_add, test_so_bounds, late.compound, NULL, NULL, (void *)0x10, 0, 0);
+    sorder_add_with(test_so_add, test_so_bounds, late.compound, NULL, NULL, hull, 0, 0);
     assert(test_so_child(&late, 0) == 0x10 && test_so_child(&late, 3) == 0x40 && sorder_moves == 2 &&
            sorder_boot_moves == 1 && !sorder_native);
     boot_phase = 3;
     test_so_init(&late, stand_in, 4);
     ui_thread = GetCurrentThreadId() + 1;
     sorder_remove_with(test_so_remove, late.compound, 0);
-    sorder_add_with(test_so_add, test_so_bounds, late.compound, NULL, NULL, (void *)0x10, 0, 0);
+    sorder_add_with(test_so_add, test_so_bounds, late.compound, NULL, NULL, hull, 0, 0);
     assert(test_so_child(&late, 0) == 0x20 && test_so_child(&late, 3) == 0x10 && sorder_native == 2 &&
            !sorder_cur.pending);
+    /* But at a late join's admission: X4 makes the session's things on the main thread. */
+    test_so_init(&late, stand_in, 4);
+    join_ids_admit_load = 1;
+    sorder_remove_with(test_so_remove, late.compound, 0);
+    sorder_add_with(test_so_add, test_so_bounds, late.compound, NULL, NULL, hull, 0, 0);
+    join_ids_admit_load = 0;
+    assert(test_so_child(&late, 0) == direct[0] && test_so_child(&late, 3) == direct[3]);
+    assert(sorder_moves == 3 && sorder_native == 2);
+    sorder_moves = 2;
     ui_thread = GetCurrentThreadId();
     /* An append for another compound than the removal's, or two removals in a row, fail closed. */
     test_so_init(&late, stand_in, 4);

@@ -1,6 +1,7 @@
 //! The three functions of X4 in which a faction's money and its standings change, ours first: every change of a player's
 //! company is noted in the book, then X4's own work goes on as before. Taken in the first step of a game with dynamic
-//! sector loading, all or none; given back at the gate's stop.
+//! sector loading, all or none; given back at the gate's stop. The end of every change of a faction's account is one of
+//! them; its door is shared (`account_door.rs`).
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 
 use x4::data::faction;
@@ -11,10 +12,8 @@ use x4::{Address, Cell, gate, image};
 
 use super::items::Item;
 use super::{decider, steps_run, world};
+use crate::players::factions::account_door::{self, Change};
 
-/// (faction, cents before, cents more, reason, the paying or paid object, for X4's log) -> cents more: the end of every
-/// change of a faction's account.
-type MoneyChanged = extern "C" fn(usize, i64, i64, u32, usize, usize) -> i64;
 /// (ship or station, cents before, cents more, reason, the paying or paid object, for X4's log) -> cents more: the end of
 /// every change of a ship's or station's account. One without an account of its own pays from its company's.
 type PaidThrough = extern "C" fn(usize, i64, i64, u32, usize, usize) -> i64;
@@ -28,21 +27,18 @@ type Page = CodePage<4096>;
 const STRIDE: u32 = 64;
 /// The trampoline's place in it.
 const BACK: u32 = 32;
-/// The doors.
-const DOORS: usize = 3;
-/// The door of the money.
-const MONEY: usize = 0;
+/// The doors here.
+const DOORS: usize = 2;
 /// The door of the standings.
-const STANDINGS: usize = 1;
+const STANDINGS: usize = 0;
 /// The door of the money that goes from ship to ship.
-const SHIPS: usize = 2;
-/// Where, and X4's first whole instructions there, five bytes or more, none with a reference in it. The second is nine
+const SHIPS: usize = 1;
+/// Where, and X4's first whole instructions there, five bytes or more, none with a reference in it. The first is nine
 /// bytes into its function: before it X4 only leaves when there is no other faction, and stack and arguments are as at
 /// the entry.
 const SITES: [(u32, &[u8]); DOORS] = [
-    (0x9d_c7a0, &[0x40, 0x56, 0x57, 0x48, 0x83, 0xec, 0x48]), // push rsi; push rdi; sub rsp, 0x48
-    (0x9d_a589, &[0x4c, 0x8b, 0xdc, 0x53, 0x57]),             // mov r11, rsp; push rbx; push rdi
-    (0x3f_8b30, &[0x40, 0x53, 0x56, 0x41, 0x54]),             // push rbx; push rsi; push r12
+    (0x9d_a589, &[0x4c, 0x8b, 0xdc, 0x53, 0x57]), // mov r11, rsp; push rbx; push rdi
+    (0x3f_8b30, &[0x40, 0x53, 0x56, 0x41, 0x54]), // push rbx; push rsi; push r12
 ];
 
 /// Tries to stop the other threads with none of them inside a head, a millisecond apart.
@@ -83,11 +79,7 @@ impl Half {
 
 /// Ours.
 fn ours() -> [Code; DOORS] {
-    [
-        Code::of::<MoneyChanged>(money_changed),
-        Code::of::<SetStanding>(set_standing),
-        Code::of::<PaidThrough>(paid_through),
-    ]
+    [Code::of::<SetStanding>(set_standing), Code::of::<PaidThrough>(paid_through)]
 }
 
 /// X4's five bytes at door `i`.
@@ -170,7 +162,7 @@ fn swap(page: Page, on: bool) -> bool {
 /// Frame thread: all doors ours (tried once a game).
 pub(super) fn ensure() -> bool {
     if STATE.load(Relaxed) == 0 {
-        let page = PAGE.get().or_else(prepare);
+        let page = PAGE.get().or_else(prepare).filter(|_| account_door::take());
         PAGE.set(page);
         let all = page.is_some_and(|page| swap(page, true));
         if let (false, Some(page)) = (all, page) {
@@ -207,16 +199,10 @@ fn x4<F: x4::facts::CFn>(i: usize) -> Option<F> {
 }
 
 /// A faction's account has changed, on any thread of the simulation.
-extern "C" fn money_changed(
-    faction: usize,
-    before: i64,
-    more: i64,
-    reason: u32,
-    place: usize,
-    rest: usize,
-) -> i64 {
-    note_money(Address::new(faction), more, Address::new(place), None);
-    x4::<MoneyChanged>(MONEY).map_or(more, |x4| x4(faction, before, more, reason, place, rest))
+pub(in super::super) fn account_changed(change: &Change) {
+    if are_ours() {
+        note_money(Address::new(change.company), change.more, Address::new(change.other), None);
+    }
 }
 
 /// The account a ship or station pays from has changed, on any thread of the simulation. When it is its company's, X4

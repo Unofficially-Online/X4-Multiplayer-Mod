@@ -6,6 +6,7 @@ use x4::lua::Lua;
 use super::c_api;
 use super::help_set::help;
 use super::hook_install::{arm, menu_state_arm};
+use super::raise_marks;
 use super::status_write::{menu_state_status, status};
 
 /// A row of `out`'s size pushed as text, empty when the row is (C: pushlstring of n > 0 ? n : 0).
@@ -36,6 +37,13 @@ pub fn md_presentation_help(lua: &mut Lua) -> i32 {
 pub fn md_presentation_status(lua: &mut Lua) -> i32 {
     let mut out = [0u8; 512];
     push_row(lua, &mut out, status);
+    1
+}
+
+/// gate.md_raise_marks(on): our marks around a script's Lua event; 1 while they are on.
+pub fn md_raise_marks(lua: &mut Lua) -> i32 {
+    let on = c_api::accept_ui() && raise_marks::set(lua.number(1) == 1.0);
+    lua.push_flag(on);
     1
 }
 

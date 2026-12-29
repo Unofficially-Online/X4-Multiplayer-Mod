@@ -2,8 +2,8 @@
 use core::ffi::{c_int, c_uint};
 use core::ptr;
 
-use ::x4::c::{flag, refer};
 use crate::win_ffi::c_ulong;
+use ::x4::c::{flag, refer};
 
 use super::UnwindRecipe;
 use super::recipe_check::{RECIPE_COUNT, find, valid};

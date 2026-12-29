@@ -2,7 +2,7 @@
 
 #define UNWIND_ENTRIES 1024u
 #define UNWIND_ARENA 0x10000u
-#define UNWIND_ARENAS 32u
+#define UNWIND_ARENAS 64u
 #define UNWIND_SLOTS 96u          /* unwind code slots of one entry */
 #define UNWIND_DEPTH 128u         /* frames a walk follows at most */
 /* X4 9.00's exception directory (its .pdata), the build the gate is pinned to */

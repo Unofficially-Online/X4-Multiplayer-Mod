@@ -1,9 +1,9 @@
 //! What the C unit sees of view points while C code still reads it (tests, neighbours): its C names mapped onto
 //! the Rust state and functions, and what it asks of its C neighbours (tools/dev/rust_shell.py writes the shell).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+use crate::win_ffi::c_long;
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::hook::Code;
 use x4::patch::{OwnPage, Site, SiteState};
 
@@ -202,6 +202,7 @@ x4::c_api! {
         VIEW_POINT_FLOOR = POINT_FLOOR;
         VIEW_CLASS_SEARCH_DEPTH = CLASS_SEARCH_DEPTH;
         VIEW_CHAIN_DEPTH = CHAIN_DEPTH;
+        VIEW_NEIGHBOURS_MAX = NEIGHBOURS_MAX;
         VIEW_EXTRA_MAX = PHANTOMS_MAX;
         VIEW_EXTRA_STOPS = ROUTE_STOPS_MAX;
         VIEW_MASK_ALL = MASK_ALL;

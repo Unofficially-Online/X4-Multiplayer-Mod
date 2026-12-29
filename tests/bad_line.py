@@ -1,5 +1,7 @@
 """A player's bad line on 127.0.0.1: a TCP way to a server that carries so many bytes a second each way, is late, loses
-packets, and is cut for some seconds. Nothing of the PC's own network is touched. Not a test module itself."""
+packets, and is cut for some seconds. Its connections share it block by block, as they share a real line: a small question
+does not wait behind the save that another connection still has in its PC. Nothing of the PC's own network is touched. Not a
+test module itself."""
 import os
 import random
 import select
@@ -12,6 +14,7 @@ BLOCK = 16 * 1024
 # What the sender's PC takes before the line has carried it. The launcher asks for a send buffer of 4 MiB: Windows gives it,
 # Linux gives some 400 KB, so there the rest of it is here.
 HELD = 256 * 1024 if os.name == 'nt' else 3600 * 1024
+ROUTER_S = 0.3   # so much of the line's time lies in the router in front of it: what comes next waits behind it
 
 
 class Line:
@@ -26,6 +29,7 @@ class Line:
         self.carried, self.free, self.lock = {'up': 0, 'down': 0}, {'up': 0.0, 'down': 0.0}, threading.Lock()
         self.cut_until, self.dead_before, self.ended, self.random = 0.0, 0.0, threading.Event(), random.Random(seed)
         self.sockets, self.connections = [], 0
+        self.asking = {'up': deque(), 'down': deque()}   # whose turn it is
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 128 * 1024)
         self.listener.bind(('127.0.0.1', 0))
@@ -74,22 +78,49 @@ class Line:
                 late += max(0.2, 2 * self.delay)   # a lost packet is sent once more after that long
             return self.free[way] + late
 
+    def turn(self, way, me):
+        """True when `me` may put its next block on the line: the router has room, and it is this connection's turn."""
+        with self.lock:
+            if me not in self.asking[way]:
+                self.asking[way].append(me)
+            now = time.monotonic()
+            if self.asking[way][0] is not me or now < self.cut_until or self.free[way] - now > ROUTER_S:
+                return False
+            self.asking[way].popleft()
+            return True
+
+    def leave(self, way, me):
+        with self.lock:
+            if me in self.asking[way]:
+                self.asking[way].remove(me)
+
     def carry(self, way, a, b, born):
-        waiting, held, ended, last = deque(), 0, False, 0.0
+        me = object()
+        try:
+            self.carry_on(way, a, b, born, me)
+        finally:
+            self.leave(way, me)
+
+    def carry_on(self, way, a, b, born, me):
+        waiting, flying, held, ended, last = deque(), deque(), 0, False, 0.0   # in the sender's PC; on the line
         while not self.ended.is_set():
             now = time.monotonic()
             if self.dead_before > born:   # held open, never heard of again
+                self.leave(way, me)
                 time.sleep(0.05)
                 continue
-            while waiting and waiting[0][0] <= now and now >= self.cut_until:
-                _, block = waiting.popleft()
+            while flying and flying[0][0] <= now and now >= self.cut_until:
+                _, block = flying.popleft()
                 held -= len(block)
                 try:
                     b.sendall(block)
                 except OSError:
                     return self.close(a, b)
                 self.carried[way] += len(block)
-            if ended and not waiting:
+            while waiting and self.turn(way, me):
+                last = max(last, self.due(way, len(waiting[0]), time.monotonic()))   # in the order they were sent
+                flying.append((last, waiting.popleft()))
+            if ended and not waiting and not flying:
                 try:
                     b.shutdown(socket.SHUT_WR)
                 except OSError:
@@ -99,13 +130,12 @@ class Line:
                 time.sleep(0.002)
                 continue
             try:
-                ready = select.select([a], [], [], 0.002 if waiting else 0.02)[0]
+                ready = select.select([a], [], [], 0.002 if waiting or flying else 0.02)[0]
                 block = a.recv(BLOCK) if ready else None
             except (OSError, ValueError):
                 return self.close(a, b)
             if block:
-                last = max(last, self.due(way, len(block), time.monotonic()))   # in the order they were sent
-                waiting.append((last, block))
+                waiting.append(block)
                 held += len(block)
             elif block == b'':
                 ended = True

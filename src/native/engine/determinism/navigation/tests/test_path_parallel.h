@@ -797,6 +797,103 @@ static void test_dock_path_group(test_ppar_batch *batches, const test_ppar_world
     pdock_late = pdock_late_tick = 0;
     ppar_agent_override = test_ppar_agent;
 }
+/* X4MP_PATH_SLEEP: whoever waits long for the others in a pass sleeps meanwhile. The pass is the same, and its
+ * waiting threads leave the processors to others; without the switch they turn all the while (the fault itself:
+ * a helper that lost its processor got none of theirs). */
+#define TSLEEP_MS 400u
+#define TSLEEP_HELPERS 4u
+extern uint32_t x4psleep_set(uint32_t value); /* path_parallel/sleep.rs */
+static struct {
+    DWORD pathing;
+    volatile LONG taken; /* a helper has its ship */
+} tsleep;
+static unsigned tsleep_cpu_ms(void) {
+    FILETIME made, ended, kernel, user;
+    assert(GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user));
+    const uint64_t k = (uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime;
+    return (unsigned)((k + ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime)) / 10000u);
+}
+/* The sleeps so far, of the status row. */
+static unsigned long long tsleep_slept(void) {
+    char row[4096];
+    assert(ppar_status(row, sizeof(row)));
+    const char *at = strstr(row, " sl_slept=");
+    assert(at);
+    return strtoull(at + 10, NULL, 10);
+}
+/* The first ship a helper gets takes long; the pathing thread goes on when a helper has one. */
+static void tsleep_agent(void *agent, void *list, float dt, double time, unsigned char cheap) {
+    test_ppar_agent(agent, list, dt, time, cheap);
+    if (GetCurrentThreadId() == tsleep.pathing) {
+        for (unsigned ms = 0; !tsleep.taken && ms < 5000; ms++) {
+            Sleep(1);
+        }
+    } else if (!InterlockedExchange(&tsleep.taken, 1)) {
+        Sleep(TSLEEP_MS);
+    }
+}
+/* The processor time of a pass whose pathing thread waits TSLEEP_MS for one helper. */
+static unsigned tsleep_pass(const test_ppar_world *reference) {
+    test_ppar_world w;
+    test_ppar_reset();
+    test_ppar_calls = 0;
+    tsleep.taken = 0;
+    const unsigned before = tsleep_cpu_ms();
+    test_ppar_pass(40, TSLEEP_HELPERS, PPAR_ORDER_SIZE);
+    const unsigned spent = tsleep_cpu_ms() - before;
+    test_ppar_join_threads();
+    test_ppar_take(&w);
+    assert(tsleep.taken && !ppar_failures && test_ppar_same(&w, reference));
+    return spent;
+}
+static DWORD WINAPI tsleep_helper(void *token) {
+    ppar_helper(token);
+    return 0;
+}
+/* The processor time of helpers that wait TSLEEP_MS for a pass's groups. Nobody wakes them: they look themselves. */
+static unsigned tsleep_stage(void) {
+    ppar_token *t = &ppar_tokens[0];
+    HANDLE threads[TSLEEP_HELPERS];
+    assert(!t->refs);
+    t->refs = (LONG)TSLEEP_HELPERS;
+    t->next = t->done = t->total = t->own = t->key_next = t->key_done = t->key_chunks = 0;
+    t->phase = PPAR_PHASE_KEYS;
+    const unsigned before = tsleep_cpu_ms();
+    for (unsigned i = 0; i < TSLEEP_HELPERS; i++) {
+        threads[i] = CreateThread(NULL, 0, tsleep_helper, t, 0, NULL);
+        assert(threads[i]);
+    }
+    Sleep(TSLEEP_MS);
+    const unsigned spent = tsleep_cpu_ms() - before;
+    InterlockedExchange(&t->phase, PPAR_PHASE_GROUPS);
+    for (unsigned i = 0; i < TSLEEP_HELPERS; i++) {
+        assert(WaitForSingleObject(threads[i], 10000) == WAIT_OBJECT_0);
+        CloseHandle(threads[i]);
+    }
+    assert(!t->refs);
+    return spent;
+}
+static void test_ppar_sleep(const test_ppar_world *reference) {
+    const uint32_t before = x4psleep_set(0);
+    unsigned pass[2], stage[2];
+    tsleep.pathing = GetCurrentThreadId();
+    ppar_agent_override = tsleep_agent;
+    for (uint32_t on = 0; on < 2; on++) {
+        const unsigned long long none = tsleep_slept();
+        x4psleep_set(on);
+        pass[on] = tsleep_pass(reference);
+        const unsigned long long one = tsleep_slept();
+        stage[on] = tsleep_stage();
+        assert(on ? one > none && tsleep_slept() > one : tsleep_slept() == none);
+    }
+    printf("path sleep: processor ms of a wait of %u ms, turning | sleeping: the pathing thread %u | %u, %u helpers "
+           "%u | %u\n",
+           TSLEEP_MS, pass[0], pass[1], TSLEEP_HELPERS, stage[0], stage[1]);
+    /* How much the turning ones get depends on what else runs; the sleeping ones need nearly none. */
+    assert(pass[1] < TSLEEP_MS / 4 && stage[1] < TSLEEP_MS / 4 && stage[0] > stage[1]);
+    x4psleep_set(before);
+    ppar_agent_override = test_ppar_agent;
+}
 /* X4MP_UNDOCK_LAST: a ship that leaves a dock turns the place it shows to all others round in its own update. Who
  * asks for it in the same pass gets the old form, whatever the order and the helpers; without the switch it depends
  * on them. The three ships of the test: two alone, the third leads a formation. */
@@ -1165,6 +1262,7 @@ static void test_path_parallel(void) {
     }
     test_dock_path_group(batches, reference);
     test_undock_last(batches);
+    test_ppar_sleep(&reference[0]);
     /* Late helpers: their jobs start after the pass; they find the token
      * spent, run nothing and give it back. */
     test_ppar_reset();

@@ -2,8 +2,8 @@
 //! (or the tests' stand-ins) and the kept C part's sites (seta/c_kept.h) by their C names.
 use core::ptr;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::{Address, CText, data};
 
 use super::state::STATE;

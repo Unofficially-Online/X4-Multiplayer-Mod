@@ -4,8 +4,8 @@
 //! An octree depends on nothing but what X4 collected of the object: the box, the meshes and their places. So the same
 //! input gives the same octree, byte for byte, whoever works it out and when; at which step an object's octree is seen
 //! is decided elsewhere (determinism/navigation/nav_octree) and does not change here.
-//! `X4MP_OCTREE_STORE`: 0 X4's own way, 1 work them out beside X4 and compare, 2 X4 gets a copy; unset: 2 while
-//! sector loading is on, else 0. `X4MP_OCTREE_HELPERS`: how many threads (unset: a quarter of the cores, 1 to 4).
+//! `X4MP_OCTREE_STORE`: 0 X4's own way, 1 work them out beside X4 and compare, 2 (unset) X4 gets a copy; each PC for
+//! itself. `X4MP_OCTREE_HELPERS`: how many threads (unset: a quarter of the cores, 1 to 4).
 mod shapes;
 mod sleep;
 #[cfg(test)]
@@ -19,7 +19,7 @@ use core::sync::atomic::{
 };
 
 use x4::thread::{self, Handle};
-use x4::{Address, Cell, Row, float, net, perf_hooks};
+use x4::{Address, Cell, Row, float, net};
 
 pub(crate) use shapes::Ticket;
 use shapes::{Asked, Key, Shapes};
@@ -29,9 +29,6 @@ use tree::{Tree, X4Side};
 const SWITCH: &CStr = c"X4MP_OCTREE_STORE";
 /// How many threads work ahead.
 const HELPERS: &CStr = c"X4MP_OCTREE_HELPERS";
-
-/// `perf_hooks::satt_mode` while sector loading is on.
-const LOADING_ACTIVE: u32 = 2;
 
 /// X4's own way.
 const OFF: u32 = 0;
@@ -92,9 +89,7 @@ fn mode() -> u32 {
     let read = match number(SWITCH) {
         Some(value) if value <= ON => value,
         Some(_) => OFF,
-        // Sector loading itself is asked, not its variable: with nothing set it is on, and so is this module.
-        None if perf_hooks::satt_mode() == LOADING_ACTIVE => ON,
-        None => OFF,
+        None => ON,
     };
     MODE.store(read, Release);
     read

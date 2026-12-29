@@ -45,6 +45,12 @@ static int join_flight_shape(const join_flight_rec *f, uint32_t nf, const join_s
                 memcmp(r->state, zero, sizeof(zero))) {
                 return 0;
             }
+        } else if (r->kind == X4_RVA_HIGHWAY_FLIGHT_CONTROL_MODEL_VTABLE) {
+            if (r->flags || r->segments || r->pairs ||
+                memcmp(r->state + X4_HIGHWAY_FLIGHT_CONTROL_MODEL_WORDS, zero,
+                       sizeof(zero) - X4_HIGHWAY_FLIGHT_CONTROL_MODEL_WORDS)) {
+                return 0;
+            }
         } else if (r->kind != JOIN_FLIGHT_LINEAR) {
             return 0;
         }

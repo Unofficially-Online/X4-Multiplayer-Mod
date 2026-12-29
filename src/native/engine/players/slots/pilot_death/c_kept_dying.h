@@ -34,13 +34,18 @@ static int pdeath_release_held(void) {
 /* ---- A death or a loss ---- */
 
 /* The slot's ship is going or gone; a ship that resolved once and a registry that no longer knows it,
- * or a hull at zero (518210's own test). */
+ * or a hull at zero (518210's own test), or X4 taking it away with its hull whole, as a script's destroy
+ * order does (its life byte is no longer 0 while the registry still knows it). */
 static int pdeath_dying(const pilot_slot *s) {
     double hull = 1.0;
+    unsigned char life = 0;
     if (!s->seen) {
         return 0;
     }
     if (!s->found) {
+        return 1;
+    }
+    if (x4_component_read_lifecycle_at(s->found, &life, 1) && life) {
         return 1;
     }
     return read_local(s->found + PDEATH_HULL, &hull, 8) && fabs(hull) < PDEATH_HULL_EPSILON;

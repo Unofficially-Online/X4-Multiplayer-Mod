@@ -31,6 +31,11 @@ static uint32_t ai_sched_perm[AI_SCHED_ORDER_CAP];
 static uint64_t ai_sched_keys[AI_SCHED_ORDER_CAP];
 static uintptr_t ai_sched_order_bounds[2], ai_sched_order_sectors[AI_SCHED_ORDER_CAP];
 static unsigned char ai_sched_order_copy[AI_SCHED_ORDER_CAP][32];
+/* A late joiner's list: how many of its sectors the session's radar does not go round, which (1, by their place in
+ * X4's own list, which X4 builds at a load and never changes) and the passes that ran without them. */
+static unsigned ai_sched_left;
+static unsigned char ai_sched_left_out[AI_SCHED_ORDER_CAP];
+static uint64_t ai_sched_left_passes;
 
 /* ---- The cursor model ---- */
 

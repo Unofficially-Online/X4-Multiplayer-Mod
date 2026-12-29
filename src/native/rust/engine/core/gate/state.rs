@@ -4,8 +4,8 @@
 use core::ffi::{c_char, c_int, c_uint};
 use core::sync::atomic::{AtomicI32, AtomicI64};
 
-use x4::c::Opaque;
 use crate::win_ffi::c_ulong;
+use x4::c::Opaque;
 use x4::crypto::Sha256Algorithm;
 use x4::sync::SrwLock;
 use x4::{Address, CText, Cell};

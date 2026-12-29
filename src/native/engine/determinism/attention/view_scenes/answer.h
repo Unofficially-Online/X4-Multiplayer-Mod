@@ -27,23 +27,23 @@ static void *vsc_lazy_scene(void *sector) {
     if (!point) {
         return NULL;
     }
-    for (unsigned k = 0; k < VSC_ENTRIES; k++) {
-        vsc_entry_t *const e = &vsc_entries[k];
-        if (!vsc_free(e, stats.issued)) {
-            continue;
-        }
-        e->point = point;
-        e->view = view;
-        e->released = 0;
-        MemoryBarrier();
-        e->sector = sector;
-        ++vsc_lazy;
-        ++vsc_assigns;
-        vsc_arrival_made += arrival;
-        vsc_anchor(e);
-        return e->scene;
+    int free = 0;
+    const unsigned k = vsc_first_free(sector, stats.issued, &free);
+    if (k == VSC_ENTRIES) {
+        return NULL;
     }
-    return NULL;
+    vsc_entry_t *const e = &vsc_entries[k];
+    e->point = point;
+    e->view = view;
+    e->released = 0;
+    MemoryBarrier();
+    e->sector = sector;
+    ++vsc_lazy;
+    ++vsc_assigns;
+    vsc_returns += free == 3;
+    vsc_arrival_made += arrival;
+    vsc_anchor(e);
+    return e->scene;
 }
 /* 'latch', A not pinned, X4 answers A for `sector`: when that is view point 1's sector now and A's anchor is
  * still in the sector it came from, where another view point stays, A is pinned there (the question of view

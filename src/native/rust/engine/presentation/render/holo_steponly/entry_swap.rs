@@ -49,10 +49,7 @@ pub fn install(flags: u32) -> bool {
     let map_len = net::environment_variable(c"X4MP_HOLO_MAP_STRIDE", &mut map_buf) as usize;
     let map_cfg = parse_map_stride(&map_buf[..map_len.min(map_buf.len())]);
     STATE.map_stride_cfg.store(map_cfg, SeqCst);
-    STATE.map_stride_now.store(
-        if map_cfg == MAP_STRIDE_AUTO { DEFAULT_MAP_STRIDE } else { map_cfg },
-        SeqCst,
-    );
+    STATE.map_stride_now.store(if map_cfg == MAP_STRIDE_AUTO { DEFAULT_MAP_STRIDE } else { map_cfg }, SeqCst);
     forget();
     STATE.mode.store(mode, SeqCst);
     if !patch::swap_entry(entry(), PREPARE.entry(), ours()) {

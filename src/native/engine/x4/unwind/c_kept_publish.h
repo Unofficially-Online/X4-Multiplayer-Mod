@@ -31,7 +31,11 @@ if (!e) {
     e = &unwind_entries[used];
     InterlockedExchange(&unwind_entry_count, used + 1);
 }
-unsigned char *at = (e->info && e->info_size >= info_size && unwind_reach(e->info, begin))
+/* A record used again keeps its old room only at or above the new stub (or for the same stub): from a room below, its range
+ * would cover every stub in between and Wine's lookup would refuse them (unwind_room's rule). */
+const int kept_room = e->info && e->info_size >= info_size && (e->info >= begin || e->begin == begin) &&
+                      unwind_reach(e->info, begin);
+unsigned char *at = kept_room
                             ? e->info
                             : unwind_room(begin, info_size);
 if (!at) {

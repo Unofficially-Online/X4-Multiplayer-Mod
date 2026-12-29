@@ -33,7 +33,8 @@ typedef struct {
     unsigned losses; /* the ship went while the slot was off its seat (an asset's loss, not a death) */
     unsigned out; /* through the airlock: 1 leaving (the suit asked for), 2 in its suit */
     uint64_t home; /* ...the ship it left */
-    unsigned ask, ranged; /* ask: unused since X4's dock handlers run; ranged: range holds a distance */
+    unsigned ask, ranged; /* ask: a guest in a ship that was shot down (home: that ship): 1 noted, 2 its suit
+                             asked for; ranged: range holds a distance */
     double range; /* in its suit: the probe's distance to the home ship */
     uint64_t dock_tick; /* in its suit: its last dock key or dock request, given to X4's handler */
     unsigned arrive;

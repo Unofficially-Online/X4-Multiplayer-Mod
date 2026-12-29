@@ -184,6 +184,25 @@ static int hitn_world_apply(void *context, const hit_staged *s, const int64_t wo
 
 /* ---- Resolution ---- */
 
+/* X4's two calls that give a shot another end (here and in kept.h) only write it down, in a list of its
+ * own; the next one who posts an event or asks for one brings it to the shot. The hits of a step count
+ * behind the world's step, so the last one's lay in that list when a late join's save and package were
+ * taken: both name the shot's old end. READ in a package (25 Dec, a battle): of five hits counted in step T
+ * four shots ended at T, the fifth in 44 steps; it was gone at the host one step later and flew on at the
+ * joiner. So the list is emptied here, on every client in the same step, as X4 does it. The hits themselves
+ * do not change by it. */
+static struct {
+    uint64_t steps, ends; /* the steps that did it; the ends there were by then */
+} hitn_settled;
+static void hitn_settle(void) {
+    const uint64_t ends = hitn_applied + hitn_kept;
+    if (ends != hitn_settled.ends) {
+        hitn_settled.ends = ends;
+        ++hitn_settled.steps;
+        ((hitn_flush_fn)(X4P(HITN_FLUSH)))();
+    }
+}
+
 _Static_assert(48 + 47 * HIT_STAGED_MAX < HITN_RECEIPT_BYTES, "a tick's hits fit their text");
 /* Every client, slot 6: apply the claims due at tick; out gets the HITS_1 receipt. */
 static int hitn_resolve(uint64_t tick, char *out, size_t capacity) {
@@ -200,6 +219,7 @@ static int hitn_resolve(uint64_t tick, char *out, size_t capacity) {
     __try {
         n = hit_resolve(&world, tick, pilot_slot_count, pilot_delay, wire_lookahead, hitn_policy, outcomes,
                         HIT_STAGED_MAX, &receipt);
+        hitn_settle();
     } __finally {
         InterlockedDecrement(&hitn_apply_depth);
     }

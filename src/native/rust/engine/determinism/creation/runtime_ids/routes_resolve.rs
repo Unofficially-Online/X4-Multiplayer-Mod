@@ -2,7 +2,7 @@
 //! local, a UI element's or a local object's attention change (in the load too), a joiner's physics bodies; and which
 //! list a slot belongs to.
 use x4::c::Opaque;
-use x4::data::{component, destructible, ui_element};
+use x4::data::{component, destructible, holo_map, ui_element};
 use x4::{Address, Ordering, gate};
 
 use super::c_api;
@@ -279,7 +279,7 @@ pub fn body_clear() {
 /// native_gate_join_body_make: a body made under one of the maker's returns for a pending object takes the view
 /// list, each of its two bodies once (C's rid_body_route); 0 for none.
 pub fn body_route(frames: &[u32]) -> u32 {
-    if STATE.body_pending_n.load(Ordering::SeqCst) == 0 {
+    if STATE.body_pending_n.load(Ordering::Acquire) == 0 {
         return 0;
     }
     for &frame in frames {
@@ -478,6 +478,22 @@ fn load_element(frames: &[u32]) -> bool {
     frames.starts_with(&super::x4_needs::DISPLAY_PATH)
 }
 
+/// In the load, a map of space made for this PC's display (the cockpit's radar, a menu's map) takes the
+/// UI's list, as in play. A player who has switched the radar off has none: with one shared number less in
+/// his load than in the other's, the two parted at their first step, and every Resync did it again. What a
+/// save brings has the other constructor, on every PC alike: it stays shared.
+fn load_map(frames: &[u32]) -> bool {
+    use super::x4_needs::LOAD_STACK;
+
+    let maker = &holo_map::proposed::function::HOLOMAP_CONSTRUCT_SECOND;
+    let Some((&LOAD_STACK, callers)) = frames.split_first() else { return false };
+    let own = callers.iter().any(|f| (maker.rva..maker.rva + maker.size).contains(f));
+    if own {
+        STATE.load_maps.fetch_add(1, Ordering::SeqCst);
+    }
+    own
+}
+
 /// The list an allocation with these X4 return addresses takes (C's rid_route_of).
 pub fn route_of(frames: &[u32]) -> u32 {
     if STATE.local_on.load(Ordering::Acquire) == 0 {
@@ -487,7 +503,7 @@ pub fn route_of(frames: &[u32]) -> u32 {
         if load_view(frames) {
             return ROUTE_VIEW;
         }
-        if load_ui_call(frames) || own_route(frames) || load_element(frames) {
+        if load_ui_call(frames) || own_route(frames) || load_element(frames) || load_map(frames) {
             return ROUTE_UI;
         }
         return load_attention(frames);
@@ -499,13 +515,11 @@ pub fn route_of(frames: &[u32]) -> u32 {
     if c_api::uirep_dispatch_depth() > 0 && x4::os::thread_id() == c_api::ui_thread() {
         return ROUTE_UI;
     }
-    // C reads the volatile twice.
-    if STATE.scope_thread.load(Ordering::SeqCst) != 0
-        && STATE.scope_thread.load(Ordering::SeqCst) == x4::os::thread_id()
-    {
+    let scope_thread = STATE.scope_thread.load(Ordering::Acquire);
+    if scope_thread != 0 && scope_thread == x4::os::thread_id() {
         return ROUTE_UI;
     }
-    let probe = STATE.probe_frame.load(Ordering::SeqCst) != 0;
+    let probe = STATE.probe_frame.load(Ordering::Acquire) != 0;
     let route = site_route(frames, probe);
     if route == ROUTE_UI {
         return ROUTE_UI;
@@ -620,6 +634,24 @@ mod tests {
         assert!(
             ![&[][..], &[0x80d42e], &[0xaddb73], &[0xaf0fc0], &[0xb3bb00]].iter().any(|f| load_ui_call(f))
         );
+    }
+
+    /// The cockpit radar's map (the session of a player with the radar off, which parted at step 1) is the
+    /// UI's in the load too; a save's own map, a neighbour of the constructor and a stack that does not begin
+    /// at a component are not.
+    #[test]
+    fn load_maps_are_the_displays() {
+        use super::super::x4_needs::LOAD_STACK;
+
+        let radar = [LOAD_STACK, 0x7429dc, 0x779302, 0xe189e2, 0x8e1eb9, 0x7bbb94, 0x77317d, 0xb0ad7f];
+        let maps = STATE.load_maps.load(Ordering::SeqCst);
+        assert!(load_map(&radar) && load_map(&radar[..4]));
+        assert!(STATE.load_maps.load(Ordering::SeqCst) >= maps + 2);
+        assert!(!load_map(&radar[..3]) && !load_map(&radar[1..]) && !load_map(&[]));
+        assert!(!load_map(&[LOAD_STACK, 0x7426ec, 0x7791d2, 0xe186d2, 0x8e4e6a]), "a save's own map");
+        for frame in [0xe189cf, 0xe18c12] {
+            assert!(!load_map(&[LOAD_STACK, frame]), "{frame:#x} is outside the constructor");
+        }
     }
 
     /// An interval, an unpinned return or a UI target stays on the shared list.

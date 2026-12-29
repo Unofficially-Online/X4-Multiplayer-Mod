@@ -5,9 +5,9 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
+use crate::win_ffi::{c_long, c_ulong};
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::{c_long, c_ulong};
 use x4::data::app;
 use x4::thread::Handle;
 
@@ -104,6 +104,7 @@ x4::c_api! {
         fn look_last_take_c() -> c_int = "swatch_threads_take(&swatch_tlast)";
         fn look_now_take_c() -> c_int = "swatch_threads_take(&swatch_tnow)";
         fn stand_c(since: i64, age: u64) = "swatch_stand(since, age)";
+        fn relay_wait_c(active: c_int, since: i64, age: u64) = "swatch_relay(active, since, age)";
         fn thread_name_c(handle: *mut c_void, out: *mut c_char, capacity: usize) =
             "swatch_thread_name(handle, out, capacity)";
         fn thread_start_c(handle: *mut c_void, out: *mut c_char, capacity: usize) =
@@ -233,6 +234,11 @@ pub fn loaders_find() {
 /// The row of a stretch of a second or longer, once: every thread the step may wait for (the kept C swatch_stand).
 pub fn stand(since: i64, age: u64) {
     stand_c(since, age)
+}
+
+/// How long this PC waited for the relay's next step: a row behind a long wait (the kept C swatch_relay).
+pub fn relay_wait(active: bool, since: i64, age: u64) {
+    relay_wait_c(i32::from(active), since, age)
 }
 
 /// Rows in the kept C module table (swatch_module_count).

@@ -48,7 +48,7 @@ static unsigned char *uirep_site_stride(unsigned i) {
 static unsigned uirep_write_site(unsigned i, unsigned char *p) {
     static const unsigned char head[8] = {0x48, 0x8b, 0xd8, 0x48, 0x85, 0xc0, 0x75, 0x0e},
                                mov_rcx[3] = {0x48, 0x89, 0xd9}, mov_rdx[3] = {0x4c, 0x89, 0xea},
-                               call_rax[2] = {0xff, 0xd0};
+                               call_rax[3] = {0xff, 0xd0, 0x90}; /* and a nop: x4/unwind.h, Wine */
     void *stub = i == UIREP_S_TARGET_SET ? (void *)uirep_target_set_stub : (void *)uirep_target_clear_stub;
     unsigned n = 0;
     memset(p, 0xcc, UIREP_STRIDE);
@@ -65,8 +65,8 @@ static unsigned uirep_write_site(unsigned i, unsigned char *p) {
         n += 3;
     }
     n += pview_mov_rax(p + n, stub);
-    memcpy(p + n, call_rax, 2);
-    n += 2;
+    memcpy(p + n, call_rax, 3);
+    n += 3;
     n += pview_abs_jump(p + n, X4B(pnat_base, uirep_sites[i].resume));
     return n;
 }

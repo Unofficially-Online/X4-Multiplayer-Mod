@@ -623,10 +623,14 @@ static int cvo_status(char *out, size_t cap) {
 
 /* ---- Conversation ends ---- */
 
-/* gate.conversation_ends(1): after gate.conversation_owner(1), before the first tick. */
+/* gate.conversation_ends(1): after gate.conversation_owner(1), before the first tick. Later: yes when
+ * it is on, and what it has noted stays (scripts that start again). */
 static int cvo_ends_arm(void) {
-    if (!cvo_armed || stats.issued || GetCurrentThreadId() != ui_thread) {
+    if (!cvo_armed || GetCurrentThreadId() != ui_thread) {
         return 0;
+    }
+    if (stats.issued) {
+        return cvo_ends_on;
     }
     cvo_ended = 0;
     cvo_ended_dispatches = 0;

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'tools/dev'))
 sys.path.insert(0, str(ROOT / 'src'))
 import native_gate_milestones as milestones  # noqa: E402
 import native_gate_player_refs as refs  # noqa: E402
+import native_gate_refs_fast as refs_fast  # noqa: E402
 from lockstep.launcher import milestone  # noqa: E402
 
 try:
@@ -396,11 +397,78 @@ class RefsTests(unittest.TestCase):
         p = refs.plan(s, [f for f in findings if f.fix in ('none', 'unsupported')], refs.objects_of(SLOTS), P[1])
         self.assertEqual((p.edits, p.entries, p.ships), ({}, [], []))
 
-    def test_a_save_that_holds_the_lists_already_is_refused(self):
+    def test_a_save_whose_lists_nobody_can_read_is_repointed_beside_them(self):
+        """Before 27 Dec such a save was refused and nothing of it was repointed."""
         text = save_text().replace('<value name="$Other" type="list" value="14"/>', '<value name="$X4LAN_RefCues" type="list" value="14"/>')
         _, s, findings, _ = self.judged(text)
-        with self.assertRaisesRegex(refs.RefsError, 'already'):
-            refs.plan(s, findings, refs.objects_of(SLOTS), P[1])
+        p = refs.plan(s, findings, refs.objects_of(SLOTS), P[1])
+        self.assertEqual((p.generation, p.taken, len(p.entries)), (1, 0, 9))
+
+    def waiting(self, done=(2,)):
+        """(save, block): the save of a game of players 1, 2, 3, 8 continued by players 1 and 2 alone: the repoint is done
+        for the slots `done`, X4 has dropped the references to the players who are away."""
+        save, s, findings, _ = self.judged()
+        p = refs.plan(s, findings, refs.objects_of(SLOTS), P[1])
+        out = self.root / 'copy.xml.gz'
+        milestone.one_player(save, out, f'{P[1]:016x}', None, None, p.edits)
+        with gzip.open(out, 'rt') as f:
+            text = f.read()
+        if done:
+            text = text.replace('<value name="$X4LAN_RefCues"', '<value name="$X4LAN_RefDone" type="list" value="77"/>\n<value name="$X4LAN_RefCues"', 1)
+            pool = '<ref id="77">\n' + ''.join(f'<value type="integer" value="{k}"/>\n' for k in done) + '</ref>\n'
+            text = text.replace('<refs type="list">\n', '<refs type="list">\n' + pool, 1)
+        for k in (3, 8):   # read as nothing at the load, saved as nothing
+            text = text.replace(f' type="component" value="[0x{P[k]:x}]"', '')
+        return write(self.root / 'later.xml.gz', text), refs.block(p)
+
+    def test_a_player_who_was_away_is_still_waited_for_behind_the_next_continue(self):
+        """A game of three continued by two, saved, continued again: the third player's own references are nowhere in the
+        save but in the first continue's lists."""
+        later, block = self.waiting()
+        for s in (refs.scan(later, refs.objects_of(SLOTS)), refs_fast.scan(later, refs.objects_of(SLOTS), refs)):
+            findings, _ = refs.judge(s, refs.objects_of(SLOTS), {P[2]}, SCRIPTS, P[1])
+            findings = [f for f in findings if f.fix != 'signal']
+            p = refs.plan(s, findings, refs.objects_of(SLOTS), P[1], before=block)
+            new = {(e[0], e[1], p.vars[e[2] - 1]) for e in p.entries if e[1] in (3, 8)}
+            self.assertEqual(new, {('50', 3, '$X4LAN_Owner'), ('60', 8, '$X4LAN_Owner'), ('72', 3, '$X4LAN_Owner'), ('90', 3, '$ApproachObject'),
+                                   ('91', 3, '$Player')})
+            self.assertEqual((p.generation, p.taken, p.ships), (1, 5, [SHIP[3]]))
+            self.assertEqual(p.slots, sorted({3, 8} | {e[1] for e in p.entries if e[3] == 0}))
+            again = refs.block(p)
+            self.assertEqual((again['gen'], again['entries']), (1, len(p.entries)))
+            refs.check_block(again)
+            out = self.root / 'copy2.xml.gz'
+            milestone.one_player(later, out, f'{P[1]:016x}', None, None, p.edits)
+            with gzip.open(out, 'rt') as f:
+                names = [v.get('name') for v in ET.fromstring(f.read()).find('md').find('vars')]
+            self.assertEqual(names[:6], [f'{n}_1' for n in refs.LISTS])
+            self.assertEqual(len(names), len(set(names)))
+            script = refs.refs_md(again)
+            for name in (*refs.LISTS, refs.DONE):   # the older ones go, these are read
+                self.assertIn(f'<remove_value name="md.{name}"', script)
+                self.assertIn(f'<remove_value name="md.{name}_1"', script)
+            # and a third time, nobody having come: from the lists of generation 1
+            s = refs.scan(out, refs.objects_of(SLOTS))
+            third = refs.plan(s, [], refs.objects_of(SLOTS), P[1], before=again)
+            self.assertEqual({(e[0], e[1], third.vars[e[2] - 1]) for e in third.entries if e[1] in (3, 8)}, new)
+            self.assertEqual(third.generation, 2)
+
+    def test_what_is_done_is_not_done_again(self):
+        later, block = self.waiting(done=(2, 3, 8))
+        s = refs.scan(later, refs.objects_of(SLOTS))
+        self.assertEqual(refs.unfinished(s, block), refs.Unfinished(1, [], [], []))
+        later, block = self.waiting(done=())   # a build before the slots were named: nothing of it ran
+        s = refs.scan(later, refs.objects_of(SLOTS))
+        self.assertEqual({e[1] for e in refs.unfinished(s, block).entries}, {2, 3, 8})
+        for other in (None, {}, dict(block, entries=3), dict(block, gen=1)):   # not this save's block
+            self.assertEqual(refs.unfinished(s, other).entries, [])
+
+    def test_a_ship_that_is_gone_is_not_taken_for_a_players_person(self):
+        later, block = self.waiting(done=())
+        with gzip.open(later, 'rt') as f:
+            text = f.read()
+        s = refs.scan(write(later, text.replace(f'<value type="component" value="[0x{SHIP[2]:x}]"/>', '<value/>')), refs.objects_of(SLOTS))
+        self.assertNotIn(('80', '$CurrentPlayerShip'), [(e[0], e[2]) for e in refs.unfinished(s, block).entries])
 
     def test_an_edit_that_is_not_written_stops_the_copy(self):
         save, s, findings, _ = self.judged()
@@ -419,10 +487,19 @@ class RefsTests(unittest.TestCase):
         cue = root.find('cues/cue')
         self.assertEqual((cue.get('name'), cue.get('instantiate'), cue.get('checkinterval')), ('Repoint', 'true', '100ms'))
         self.assertEqual(cue.find('conditions/check_value').get('value'),
-                         'md.$X4LAN_RefCues? and global.$X4LAN_Players? and @global.$X4LAN_Players.{2}.exists and '
-                         '@global.$X4LAN_Players.{3}.exists and @global.$X4LAN_Players.{8}.exists')
+                         'md.$X4LAN_RefCues? and global.$X4LAN_Players? and ('
+                         + ' or '.join(f'(@global.$X4LAN_Players.{{{k}}}.exists and not @md.$X4LAN_RefDone.indexof.{{{k}}})' for k in (2, 3, 8)) + ')')
         actions = cue.find('actions')
-        self.assertEqual([r.get('name') for r in actions.findall('remove_value')], [f'md.{n}' for n in refs.LISTS])   # once per set
+        # the lists go when everybody was there, not at the first of them
+        self.assertEqual(actions.findall('remove_value'), [])
+        over = next(e for e in actions.findall('do_if') if e.get('value') == '$later == 0')
+        self.assertEqual([r.get('name') for r in over.iter('remove_value')], [f'md.{n}' for n in (*refs.LISTS, refs.DONE)])
+        self.assertEqual([r.get('name') for r in actions.iter('remove_value') if r.get('name').startswith('md.')],
+                         [r.get('name') for r in over.iter('remove_value')])
+        turns = [e for e in actions.findall('do_if') if [c.get('name') for c in e] == ['$turn', 'md.$X4LAN_RefDone']]
+        self.assertEqual([[c.get('exact') for c in e] for e in turns], [['2', '2'], ['3', '3'], ['8', '8']])
+        loop = next(e for e in actions.findall('do_all') if e.get('exact') == '$cues.count')
+        self.assertEqual([e.get('value') for e in loop], ['if typeof $want.{$i} == datatype.component then $first else $turn.indexof.{@$slots.{$i}}'])
         sets = [e.get('name') for e in actions.iter('set_value')]
         for name in p.vars:
             self.assertIn(f'$c.{name}', sets)
@@ -483,6 +560,138 @@ class RefsTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+BOARD = ('<blackboard>', '<value name="$X4LAN_Pilots" type="table" value="31"/>',
+         '<value name="$x4ep1_player_cover_ability" type="table" value="32"/>',
+         '<value name="$x4ep1_player_cover_ability_cooldown" type="time" value="512.5"/>', '<value name="$Mod_Off" type="integer"/>',
+         '<value name="$X4LAN_LastExposedObject" type="component" value="[0x210]"/>', '</blackboard>')
+KEPT = f'$X4LAN_Kept_{P[2]:016x}'
+
+
+def with_board(text, k=2, board=BOARD, cover=' cover="yaki"'):
+    """The save with values of scripts on player k's person, and a cover on it."""
+    person = f' owner="player" id="[0x{P[k]:x}]">\n'
+    assert text.count(person) == 1
+    return text.replace(person, f' owner="player"{cover} id="[0x{P[k]:x}]">\n' + '\n'.join(board) + '\n')
+
+
+class MemoryTests(unittest.TestCase):
+    """27 Dec, md-0296m5-coverb-back: behind a Resync player 2 flew on under a foreign flag and had lost the ability to take
+    it off, which X4 keeps on the player's person; player 1 kept it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+
+    def copied(self, text):
+        save, out = write(self.root / 's.xml.gz', text), self.root / 'copy.xml.gz'
+        s = refs.scan(save, refs.objects_of(SLOTS))
+        findings, _ = refs.judge(s, refs.objects_of(SLOTS), {o for o in s.players if o != P[1]}, SCRIPTS, P[1])
+        p = refs.plan(s, findings, refs.objects_of(SLOTS), P[1])
+        _, removed = milestone.one_player(save, out, f'{P[1]:016x}', None, None, refs.memory_place(s, p.edits))
+        with gzip.open(out, 'rt') as f:
+            doc = ET.fromstring(f.read())
+        return removed, [dict(v.attrib) for v in doc.find('md').find('vars')]
+
+    def test_the_persons_values_go_among_the_md_level_variables(self):
+        removed, values = self.copied(with_board(save_text()))
+        self.assertEqual([v['name'] for v in values][:len(refs.LISTS)], list(refs.LISTS))
+        self.assertEqual(values[len(refs.LISTS):len(refs.LISTS) + 5], [
+            {'name': KEPT, 'type': 'integer', 'value': '1'},
+            {'name': KEPT + '_1', 'type': 'table', 'value': '32'},             # X4's: the ships whose flag the player can change
+            {'name': KEPT + '_2', 'type': 'time', 'value': '512.5'},
+            {'name': KEPT + '_3', 'type': 'integer'},                          # a mod's, off (X4 writes a 0 so)
+            {'name': KEPT + '_4', 'type': 'component', 'value': '[0x210]'}])   # of ours only the ship last exposed
+        self.assertEqual([v['name'] for v in values][len(refs.LISTS) + 5:], ['$X4LAN_Owners', '$X4LAN_OwnerSlots', '$Other'])
+        state = refs.memory_state(f'{P[2]:016x}', removed[f'{P[2]:016x}']['memory'])
+        self.assertEqual(state, {'object': f'{P[2]:016x}', 'cover': True, 'names': [
+            '$x4ep1_player_cover_ability', '$x4ep1_player_cover_ability_cooldown', '$Mod_Off', '$X4LAN_LastExposedObject']})
+        self.assertIs(refs.check_memory(state), state)
+        self.assertIsNone(refs.memory_state(f'{P[3]:016x}', removed[f'{P[3]:016x}']['memory']))   # nothing on player 3's
+
+    def test_a_save_without_md_level_variables_gets_them(self):
+        _, values = self.copied(with_board(save_text(owners=False, md_vars=False)))
+        self.assertEqual([v['name'] for v in values], [*refs.LISTS, KEPT, *(f'{KEPT}_{n}' for n in (1, 2, 3, 4))])
+
+    def test_nobody_had_anything_nothing_is_written(self):
+        save = write(self.root / 's.xml.gz', save_text(md_vars=False))
+        s = refs.scan(save, refs.objects_of(SLOTS))
+        out = self.root / 'copy.xml.gz'
+        milestone.one_player(save, out, f'{P[1]:016x}', None, None, refs.memory_place(s, {}))
+        with gzip.open(out, 'rt') as f:
+            self.assertIsNone(ET.fromstring(f.read()).find('md').find('vars'))
+        self.assertEqual(refs.rewrite(b'<vars>\r\n', ('persons', 'after', b''), {}), b'<vars>\r\n')
+
+    def test_a_value_x4_would_not_read_back_is_left_and_named(self):
+        person = ET.fromstring('<component class="player"><blackboard><value name="$Good" type="string" value="5"/>'
+                               '<value name="$Deep" type="table"><value/></value><value name="No name" type="integer"/></blackboard></component>')
+        self.assertEqual(refs.memory_of(person), {'values': [['$Good', {'type': 'string', 'value': '5'}]], 'left': ['$Deep', 'No name'], 'cover': False})
+        self.assertEqual(refs.memory_of(ET.fromstring('<component class="player"/>')), {'values': [], 'left': [], 'cover': False})
+
+    def test_the_md_gives_each_player_its_own_and_only_once(self):
+        ids = {k: f'{P[k]:016x}' for k in (2, 8)}
+        doc = ET.fromstring(refs.memory_md({8: {'object': ids[8], 'names': ['$Mod_Off']},
+                                            2: {'object': ids[2], 'names': [refs.ABILITY, refs.COOLDOWN], 'cover': True}}).split('-->', 1)[1])
+        cues = {c.get('name'): c for c in doc.iter('cue')}
+        self.assertEqual(list(cues), ['Person_2', 'Person_8', 'Ability'])
+        for k in (2, 8):
+            cue, mark = cues[f'Person_{k}'], f'md.$X4LAN_Kept_{ids[k]}'
+            self.assertEqual(cue.find('conditions/check_value').get('value'),
+                             f'{mark}? and global.$X4LAN_Players? and @global.$X4LAN_Players.{{{k}}}.exists')
+            actions = cue.find('actions')
+            self.assertEqual(actions[0].attrib, {'name': mark})                 # the mark goes first: once
+            self.assertEqual(actions[1].get('exact'), f'global.$X4LAN_Players.{{{k}}}')
+        first = cues['Person_2'].find('actions').findall('do_if')[0]
+        self.assertEqual(first.get('value'), f'md.$X4LAN_Kept_{ids[2]}_1?')
+        self.assertEqual(first.find('do_if').get('value'), '$p.$x4ep1_player_cover_ability?')          # what it has stays
+        self.assertEqual(first.find('do_else/set_value').attrib, {'name': '$p.$x4ep1_player_cover_ability', 'exact': f'md.$X4LAN_Kept_{ids[2]}_1'})
+        self.assertEqual(first.find('remove_value').get('name'), f'md.$X4LAN_Kept_{ids[2]}_1')
+        two, eight = (ET.tostring(cues[f'Person_{k}'], encoding='unicode') for k in (2, 8))
+        for piece in ('global.$X4LAN_CoverDueNext', '<set_cover_owner object="$p" faction="$p.object.coverowner"', 'md.X4LAN_SlotP2.Relay'):
+            self.assertIn(piece, two)
+            self.assertNotIn(piece, eight)
+        self.assertIn('PLAYER_MEMORY slot=2 of=2', two)
+        # the names our cover manager ends a cooldown by, and the relay, are these
+        manager = (ROOT / 'tools/dev/native_gate_player_cover_manager.xml').read_text(encoding='utf-8')
+        for name in ('global.$X4LAN_CoverDue"', 'global.$X4LAN_CoverDueNext"'):
+            self.assertIn(name, manager)
+
+    def test_a_block_from_a_host_is_checked(self):
+        good = {'object': '0' * 16, 'names': ['$a']}
+        refs.check_memory(good)
+        for bad in ({'names': ['$a']}, dict(good, names=['a']), dict(good, names=["$a'"]), dict(good, names=['$a', '$a']), dict(good, object='x'),
+                    dict(good, names=[]), dict(good, cover='yaki'), dict(good, more=1), dict(good, names=['$a'] * 600), [], 'x'):
+            with self.assertRaises(refs.RefsError, msg=str(bad)[:60]):
+                refs.check_memory(bad)
+
+    def test_what_the_load_before_had_not_given_back_is_given_by_the_next(self):
+        one, two, three = ({'object': f'{P[k]:016x}', 'names': [f'$a{k}']} for k in (2, 3, 8))
+        marks = [one['object'], two['object']]
+        self.assertEqual(refs.memory_waiting(None, one, marks), one)                      # nothing on the new person yet
+        self.assertEqual(refs.memory_waiting(three, one, marks), {**three, 'earlier': [one]})   # something else on it
+        self.assertEqual(refs.memory_waiting(three, {**one, 'earlier': [two]}, marks), {**three, 'earlier': [one, two]})
+        self.assertEqual(refs.memory_waiting(one, {**one, 'earlier': [two]}, marks), {**one, 'earlier': [two]})   # it did not come back
+        for memory in (None, three):                                                      # given: its mark is gone
+            self.assertEqual(refs.memory_waiting(memory, {**one, 'earlier': [two]}, []), memory)
+            self.assertEqual(refs.memory_waiting(memory, None, marks), memory)
+        both = refs.memory_waiting(three, {**one, 'earlier': [two]}, marks)
+        self.assertIs(refs.check_memory(both), both)
+        cues = {c.get('name'): c for c in ET.fromstring(refs.memory_md({2: both}).split('-->', 1)[1]).iter('cue')}
+        self.assertEqual(list(cues), ['Person_2', 'Person_2_1', 'Person_2_2', 'Ability'])
+        self.assertEqual([cues[n].find('actions/remove_value').get('name') for n in list(cues)[:3]],
+                         [f'md.$X4LAN_Kept_{v["object"]}' for v in (three, one, two)])
+        for bad in ({**one, 'earlier': [one]}, {**one, 'earlier': [{**two, 'earlier': [three]}]}, {**one, 'earlier': {}}, {**one, 'earlier': ['x']},
+                    {**one, 'earlier': [two, two]}):
+            with self.assertRaises(refs.RefsError, msg=str(bad)[:80]):
+                refs.check_memory(bad)
+
+    def test_the_files_a_session_asks_for(self):
+        memory = {'object': '0' * 16, 'names': ['$a']}
+        self.assertEqual(refs.write_md(self.root / 'o', {'continue': {'slots': {'2': {'memory': memory}, '3': {'inventory': []}}}}), [refs.MEMORY_FILE])
+        self.assertIn('name="Person_2"', (self.root / 'o' / refs.MEMORY_FILE).read_text(encoding='utf-8'))
+        self.assertEqual(refs.write_md(self.root / 'n', {'continue': {'slots': {'2': {'inventory': []}}}}), [])
 
 
 class ScanSpansTests(unittest.TestCase):

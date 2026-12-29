@@ -3,8 +3,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref, clippy::too_many_arguments, clippy::type_complexity)]
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::weapon;
 use x4::{Address, CText};
 

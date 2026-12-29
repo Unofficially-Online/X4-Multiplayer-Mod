@@ -126,8 +126,12 @@ pub struct Shape {
     pub hi: Cell<[u32; 3]>,
     /// Its group (an index of the context's groups).
     pub group: Cell<u32>,
+    /// A candidate's (x - a) . d: what it is at draws 0, 0, 0, then per unit of the u32 draws 1, 2, 3 (from the anchor).
+    pub along: Cell<[f64; 4]>,
+    /// The least and the greatest (x - a) . d between the shape's flat ends, each moved out by its margin.
+    pub ends: Cell<[f64; 2]>,
 }
-x4::cell_struct!(Shape { a, d, dd, r2, reach, lo, hi, group });
+x4::cell_struct!(Shape { a, d, dd, r2, reach, lo, hi, group, along, ends });
 
 /// A group's space: a region position p is `m p + b` in it (C's fsc_group_t).
 #[repr(C)]

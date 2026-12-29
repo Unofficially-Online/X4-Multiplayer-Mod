@@ -25,27 +25,50 @@ fn validate() -> Option<Table> {
 
 /// Motion relative to the first member, before the walk or a displaced parent.
 fn anchor(enabled: bool, s: f64, out: &MotionOut) -> Option<Pose> {
-    if !enabled || c::cam_motion.get() == 0 || s == 0.0 {
+    let shaken = c::shaken.get() != 0;
+    if !enabled || !(c::cam_motion.get() != 0 || shaken) || s == 0.0 {
         return Some(pose::IDENTITY);
     }
     let start = c::camera().anchor_pose.get();
-    let next = pose::advance(start, c::cam_dp.get(), c::cam_w.get(), s);
+    let mut next = start;
+    if shaken {
+        c::shake_row(&mut next, s);
+    } else {
+        next = pose::advance(start, c::cam_dp.get(), c::cam_w.get(), s);
+    }
+    c::shake_drawn(&mut next);
     let delta = pose::compose(next, pose::inverse(start)?);
-    out.record(s);
+    if shaken {
+        let (dp, turn) = pose::motion(start, next);
+        out.record_moved(pose::norm(dp), pose::norm(turn));
+    } else {
+        out.record(s);
+    }
     Some(delta)
 }
 
 /// Use the leading foot prediction even at offset zero, otherwise advance the recorded step.
 fn walking(enabled: bool, s: f64, count: usize, out: &MotionOut) -> Option<Option<Pose>> {
     let foot = if enabled && count >= 3 { c::foot_pose() } else { None };
-    if foot.is_none() && !(enabled && c::walk_motion.get() != 0 && s != 0.0 && count >= 3) {
+    let shaken = enabled && c::shaken.get() != 0 && c::walk_shaken.get() != 0;
+    let moves = c::walk_motion.get() != 0;
+    if foot.is_none() && !(enabled && (moves || shaken) && s != 0.0 && count >= 3) {
         return Some(None);
     }
     let start = pose::decode(&c::raw(2));
     let inverse = pose::inverse(start)?;
-    let (next, dp, turn) = if let Some(predicted) = foot {
-        let (dp, turn) = pose::motion(start, predicted);
-        (predicted, dp, turn)
+    let (next, dp, turn) = if foot.is_some() || shaken {
+        let rest = c::walk_rest.get();
+        let mut next = match foot {
+            Some(predicted) => predicted,
+            None if moves => pose::advance(rest, c::walk_dp.get(), c::walk_w.get(), s),
+            None => rest,
+        };
+        if shaken {
+            c::shake_on(&mut next, s);
+        }
+        let (dp, turn) = pose::motion(start, next);
+        (next, dp, turn)
     } else {
         let target = pose::advance(start, c::walk_dp.get(), c::walk_w.get(), s);
         (target, c::walk_dp.get().map(|v| s * v), c::walk_w.get().map(|v| s * v))

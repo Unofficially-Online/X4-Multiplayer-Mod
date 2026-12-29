@@ -69,7 +69,7 @@ class Client(unittest.TestCase):
           function make(slot,joiner)
             return X4LAN_JOIN_CORE.client{slot=slot,joiner=joiner,log=function(t) logs[#logs+1]=t end,
               arm=function(t,k,mask) armed[#armed+1]=t..'/'..k..'/'..mask;return t~=999 end,
-              cannot_save=function(k,alone) handed[#handed+1]='talk '..k..' '..tostring(alone) end,
+              cannot_save=function(k,alone,who) handed[#handed+1]='talk '..k..' '..tostring(alone)..(who and ' '..who or '') end,
               result=function() return result end,handover=function(k,h) handed[#handed+1]=k..'@'..h end}
           end''')
         self.g = self.lua.globals()

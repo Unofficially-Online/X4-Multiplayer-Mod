@@ -66,6 +66,18 @@ class Gate(ResyncRuns):
         self.assertLess(time.monotonic() - began, 2.0)
         self.assertTrue(rejoin.resync_running())
 
+    def test_this_pcs_own_end_alone_holds_nobody(self):
+        """Who lost his line and sends a report by hand then: its whole logs go now, not ten minutes later."""
+        def waited(most):
+            stop = threading.Event()
+            threading.Timer(most, stop.set).start()
+            return rejoin.wait_resync_quiet(stop=stop)
+        self.press()
+        rejoin.resync_step(lambda text: None, 'stopped')
+        self.assertLess(waited(0.5), 0.3)
+        rejoin.resync_step(lambda text: None, 'start_told')                 # the host continues the game: a resync now
+        self.assertGreaterEqual(waited(0.2), 0.15)
+
 
 class Flow:
     """flow.game_over that notes when it ran."""

@@ -171,6 +171,9 @@ function K.client(o)
     -- words may take a second or two, so the relay is told what it asks again for with several savers too.
     if C.outbox.reason=='not_possible' and not a.alone and text:match('is_saving_possible_[67]$') then C.outbox.reason='busy' end
     if C.outbox.reason=='not_possible' and o.cannot_save then o.cannot_save(a.k,a.alone) end
+    -- Somebody is dead or on foot: asked again for two minutes, so every player reads whom the friend waits for.
+    local who=C.outbox.reason=='busy' and (text:match('|player_dead:(%d)$') or text:match('|on_foot:(%d)$'))
+    if who and o.cannot_save then o.cannot_save(a.k,a.alone,tonumber(who)) end
    end
    o.log('JOIN_RESULT '..text)
   end

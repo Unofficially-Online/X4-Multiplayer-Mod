@@ -9,6 +9,7 @@ use super::{c_api, jobs_apply, save_arm};
 
 /// The boundary after step `completed`: the armed save when `completed` is its tick; a passed tick fails it.
 pub fn boundary(completed: u64) {
+    c_api::scripts_boundary(completed); // first, also on a client that cannot save (C: session/join/join/cues.h)
     let arming = &STATE.arming;
     if arming.state.get() != ARMED {
         return;

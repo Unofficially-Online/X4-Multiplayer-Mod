@@ -35,7 +35,7 @@ pub fn uncache(sequence: usize) {
 
 /// Rule 'next': whether a listener waits for the state the unit goes on to, compared as X4's serve compares them
 /// (C: animc_waits_for_next).
-fn waits_for_next(unit: usize) -> bool {
+pub fn waits_for_next(unit: usize) -> bool {
     let Some(next) = word(unit + UNIT_NEXT) else {
         return false;
     };
@@ -108,8 +108,9 @@ pub fn weapon_class(vt: u32) -> bool {
 }
 
 /// The owners 'events' holds: a weapon, a docking bay, a production module. The catch-up did not reach every unit
-/// of a bay, so bays and production modules stay held and the catch-up is off (C: animc_held_class).
-fn held_class(vt: u32) -> bool {
+/// of a bay, so bays and production modules stay held; other owners are caught up before a TriggerAnimationEvent
+/// (C: animc_held_class).
+pub fn held_class(vt: u32) -> bool {
     weapon_class(vt) || vt == DOCK_VT || vt == PRODUCTION_VT
 }
 

@@ -3,7 +3,11 @@
 The launcher prints its lines into a console or a log file of the PC's code page (cp1252, gbk, cp437 ..). A player's
 name, a save's name or a folder may hold a letter that code page has not: print() then raises UnicodeEncodeError, and the
 host's start ended there. A full disk or a closed window raises too. The run folder's launcher.log (UTF-8) has every
-line whole; what the console cannot show is written as its code (\\U0001f680)."""
+line whole; what the console cannot show is written as its code (\\U0001f680).
+
+What goes into a pipe or a file instead of a console is UTF-8 (28 Dec: our programs read one another's output, and the
+code pages of Japan, China and Korea cannot read every byte of ours): the readers say encoding='utf-8'."""
+import os
 import sys
 import time
 
@@ -52,7 +56,10 @@ def guard():
         if stream is None or isinstance(stream, Guarded):
             continue
         try:
-            stream.reconfigure(errors='backslashreplace')
+            if stream.isatty() or os.environ.get('PYTHONIOENCODING'):
+                stream.reconfigure(errors='backslashreplace')
+            else:
+                stream.reconfigure(encoding='utf-8', errors='backslashreplace')
         except (AttributeError, *REFUSED):   # a stand-in (a test's StringIO): the guard's own way does it
             pass
         setattr(sys, name, Guarded(stream))

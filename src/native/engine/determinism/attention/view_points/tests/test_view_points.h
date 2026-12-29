@@ -87,6 +87,27 @@ static void test_vp_set_attention(x4_component handle, int level) {
     }
     ++test_vp_refreshed;
 }
+/* Zones linked to a zone, as X4's camera handler (slot 366) asks them: in the links' order, then the zone itself. While it
+ * runs for the latch every question keeps the old level and evaluates nothing. */
+static test_vp_object test_vp_near[3];
+static int *test_vp_level(void *object) {
+    return (int *)((unsigned char *)object + 0x1ec);
+}
+static void test_vp_camera_entered(void *zone, void *entered) {
+    void *asked[] = {&test_vp_near[2], &test_vp_near[0], &test_vp_near[2], &test_vp_near[1], zone};
+    assert(zone == entered);
+    for (unsigned i = 0; i < sizeof(asked) / sizeof(*asked); i++) {
+        const unsigned calls = test_vp_calls;
+        assert(view_attention(x4_component_from_pointer(asked[i])) == *test_vp_level(asked[i]) &&
+               test_vp_calls == calls);
+    }
+}
+static void test_vp_raise(x4_component handle, int level) {
+    test_vp_set_attention(handle, level);
+    if (x4_component_pointer(handle) == &test_vp_near[0] || x4_component_pointer(handle) == &test_vp_near[2]) {
+        *test_vp_level(x4_component_pointer(handle)) = 7;
+    }
+}
 static DWORD WINAPI test_vp_foreign(LPVOID object) {
     return (DWORD)view_attention(x4_component_from_pointer(object));
 }
@@ -315,6 +336,39 @@ static void test_view_points(void) {
         test_vp_zone.id -= 0x1000;
         view_before_refresh = NULL;
         test_vp_zone2.parent = &test_vp_root;
+        assert(view_frame(8));
+    }
+    /* The zones beside the one a view point comes into are asked too: each once, in the order of their runtime IDs, behind
+     * the chains; not the zone itself, nor one that keeps no level of its own. */
+    {
+        for (unsigned i = 0; i < 3; i++) {
+            test_vp_near[i].vtable = test_vp_vtable;
+            test_vp_near[i].id = i == 2 ? 0x2ff : 0x300 + i;
+            ((unsigned char *)&test_vp_near[i])[0xd1] = i != 1;
+            *test_vp_level(&test_vp_near[i]) = i == 2 ? 6 : 5;
+        }
+        char text[1600];
+        test_vp_vtable[X4_SLOT_COMPONENT_CAMERA_ENTERED] = (void *)test_vp_camera_entered;
+        view_set_attention_override = test_vp_raise;
+        test_vp_refreshed = 0;
+        assert(view_frame(8) && !test_vp_refreshed); /* nobody moved */
+        test_vp_a.parent = &test_vp_zone;
+        assert(view_frame(8) && test_vp_refreshed == 6 + 2 && test_vp_refresh_log[5] == &test_vp_zone &&
+               test_vp_refresh_log[6] == &test_vp_near[2] && test_vp_refresh_log[7] == &test_vp_near[0]);
+        assert(view_status(text, sizeof(text)) && strstr(text, " neighbours=1/2/1/0@8:300:5:7"));
+        /* A refresh that was held asks for every view point's zone when it is made. */
+        view_refresh_hold = test_vp_hold;
+        test_vp_scene.hold_on = 1;
+        test_vp_refreshed = 0;
+        test_vp_a.parent = &test_vp_zone2;
+        assert(view_frame(8) && !test_vp_refreshed);
+        test_vp_scene.hold_on = 0;
+        assert(view_frame(8) && test_vp_refreshed);
+        assert(view_status(text, sizeof(text)) && strstr(text, " neighbours=3/4/1/0@8:300:5:7"));
+        view_refresh_hold = NULL;
+        view_refresh_holds = 0;
+        view_set_attention_override = test_vp_set_attention;
+        test_vp_vtable[X4_SLOT_COMPONENT_CAMERA_ENTERED] = NULL;
         assert(view_frame(8));
     }
     pilot_slots[1].runtime = 0x999;
@@ -608,7 +662,7 @@ static void test_view_points(void) {
     int n = view_status(status, sizeof(status));
     assert(n > 0 &&
            strstr(status,
-                  "mode=observe armed=1 installed=1 frame=5 source=player viewpoints=1 ids=102 calls=0 evaluations=0 levels=0/0/0/0/0/0/0/0/0/0/0"));
+                  "mode=observe armed=1 installed=1 frame=8 source=player viewpoints=1 ids=102 calls=0 evaluations=0 levels=0/0/0/0/0/0/0/0/0/0/0"));
     /* Aligned-block CAS: a straddling write lands in both blocks or in neither. */
     unsigned char want[4] = {0xaa, 0xbb, 0xcc, 0xdd}, had[4] = {1, 2, 3, 4};
     memcpy(X4P(0x100e), had, 4);

@@ -13,7 +13,7 @@ from pathlib import Path
 import threading
 import time
 
-from . import joinfiles, perflog
+from . import joinfiles, perflog, savereport
 
 POLL_S = 0.5
 FILES_WAIT_S = 90      # the relay announces a join once the saver's X4 wrote it; the files are there by then
@@ -70,7 +70,8 @@ class JoinSender:
                     continue
                 self.tries[tick] = self.tries.get(tick, 0) + 1
                 try:
-                    self.send(tick, slot)
+                    with savereport.upload():   # no piece of a report beside it
+                        self.send(tick, slot)
                     self.sent.add(tick)
                 except self.errors as error:
                     status = getattr(error, 'status', 0)

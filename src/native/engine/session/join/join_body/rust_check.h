@@ -15,6 +15,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_missing), uint6
 _Static_assert(_Generic(&(join_body_missing), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_body_missing: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_shape), uint64_t), "c_api.rs state join_body_shape: not the C type");
 _Static_assert(_Generic(&(join_body_shape), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_body_shape: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_body_sensor), uint64_t), "c_api.rs state join_body_sensor: not the C type");
+_Static_assert(_Generic(&(join_body_sensor), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_body_sensor: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_cap), uint32_t), "c_api.rs state join_body_cap: not the C type");
 _Static_assert(_Generic(&(join_body_cap), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state join_body_cap: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_make_on), int), "c_api.rs state join_body_make_on: not the C type");
@@ -26,4 +28,5 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_read), int (uns
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_capture_body), int (join_tables *t, unsigned char *object, uint64_t portable, uint32_t *cap)), "c_api.rs function join_capture_body: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_sort), int (join_tables *t)), "c_api.rs function join_body_sort: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_body_make), void (unsigned char *object)), "c_api.rs function join_body_make: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_body_touch), int (unsigned char *body, uint32_t own, uint32_t session)), "c_api.rs function join_body_touch: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_admit_body), void (const join_tables *s, const join_tables *mine)), "c_api.rs function join_admit_body: not the C prototype");

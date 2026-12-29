@@ -3,8 +3,8 @@
 //! the groups once built (largest first), the joins, the walk checked again, the splices, the deal file, the
 //! cursors and the barrier; path_pass's own pass instead hands the write lock back and runs the tail stage.
 //! Then the timings, the keyed turns' and the travel module's join timing.
-use core::ffi::c_void;
 use crate::win_ffi::c_ulong;
+use core::ffi::c_void;
 use core::mem::offset_of;
 use core::sync::atomic::fence;
 
@@ -15,11 +15,12 @@ use x4::{Address, CText, Ordering, gate, image, os, perf_hooks};
 use super::c_api;
 use super::deal_write::deal_write;
 use super::dock_group;
-use super::groups_run::{read, spin, token_at, token_take, work, work_leavers};
+use super::groups_run::{read, token_at, token_take, work, work_leavers};
 use super::keyed_turns::alt_now;
 use super::keys_stage::{effective_key_chunk, keys_work, tail_work};
 use super::lists_walk::{begin_parallel_walk, finish_parallel_walk, walk_lists, walk_lists_prepare_parallel};
 use super::map_find::find;
+use super::sleep;
 use super::state::STATE;
 use super::tables_make::{fail_at, id, job, tables, task, us};
 use super::types::{Group, KEYED_MAX, PHASE_GROUPS, PHASE_KEYS, PHASE_TAIL, QueueFn, TOKENS, Token};
@@ -97,16 +98,14 @@ fn set(t: Address, field: usize, value: i32) {
 
 /// Spun until the token's `field` reaches `count` (the other workers finish their pieces).
 fn wait_for(t: Address, field: usize, count: i32) {
-    let mut spins = 0u32;
-    while read(t, field) < count {
-        spin(&mut spins);
-    }
+    sleep::joined(|| read(t, field) >= count);
 }
 
 /// The token's stage published after every write before it (C's MemoryBarrier, then the interlocked store).
 fn publish(t: Address, phase: i32) {
     fence(Ordering::SeqCst);
     set(t, offset_of!(Token, phase), phase);
+    sleep::HELPERS.wake();
 }
 
 /// Up to `helpers` helper jobs queued on X4's JobThreadManager with token `t` (each holds a reference); the
@@ -186,10 +185,18 @@ fn pass_timings(t0: i64, t1: i64, t2: i64, t3: i64, t4: i64) {
     }
 }
 
+/// The pieces of a stage of `visits` (`keys_stage::claim`).
+fn chunks_of(visits: u32, fast_mode: bool) -> i32 {
+    let chunk = effective_key_chunk(STATE.key_chunk.get(), visits, fast_mode);
+    (visits.wrapping_add(chunk).wrapping_sub(1) / chunk) as i32
+}
+
 /// path_pass's own pass after the splice: RunPass's write lock taken back for its last walk (left by
 /// ppass_run), then the tail stage shared with the helpers; its time.
-fn own_tail(t: Address, manager: Address, chunks: i32) {
+fn own_tail(t: Address, manager: Address) {
     let u0 = os::performance_counter();
+    let visits = v3_register::carry::tail_opens(STATE.ntasks.get());
+    let chunks = chunks_of(visits, perf_hooks::m2_own_path_mode() == 2);
     c_api::pass_upgrade(manager.offset(MANAGER_LOCK));
     set(t, offset_of!(Token, tail_chunks), chunks);
     publish(t, PHASE_TAIL);
@@ -227,6 +234,7 @@ pub fn pass(manager: Address) -> bool {
     let own_pass = !c_api::pass_manager().is_null();
     let known = v3_register::pass_opens();
     let mut quick = false;
+    sleep::ready();
     pipe_path::jitter::path(false);
     let t0 = os::performance_counter();
     let dt = manager.offset(pathing_manager::PASS_DT).load_plain::<f32>();
@@ -301,8 +309,7 @@ pub fn pass(manager: Address) -> bool {
     t.offset(offset_of!(Token, own)).store_plain::<i32>(i32::from(own_pass));
     let ntasks = STATE.ntasks.get();
     let visits = v3_register::visits(ntasks);
-    let chunk = effective_key_chunk(STATE.key_chunk.get(), visits, fast_mode);
-    let chunks = (visits.wrapping_add(chunk).wrapping_sub(1) / chunk) as i32;
+    let chunks = chunks_of(visits, fast_mode);
     t.offset(offset_of!(Token, key_chunks)).store_plain::<i32>(chunks);
     t.offset(offset_of!(Token, pass)).store_plain::<u64>(STATE.timings.passes.get().wrapping_add(1));
     STATE.counters.job_us_acc.swap(0, Ordering::SeqCst);
@@ -357,6 +364,7 @@ pub fn pass(manager: Address) -> bool {
     if fast_mode && !fault && queued != 0 && !quick {
         // Overlap batch FNV-1a hashes on idle helpers concurrently with `ppass_keyed` and `walk_finish`.
         begin_parallel_hashes(t, n);
+        sleep::HELPERS.wake();
     }
     // the groups are always built: the last is never an own pass's
     let keyed = (!own_pass || c_api::pass_keyed(i32::from(fault)) != 0) && !fault;
@@ -410,6 +418,7 @@ pub fn pass(manager: Address) -> bool {
     if fast_mode && own_pass && queued != 0 && !quick {
         // Overlap read-only `walk_check` across helpers waiting for `PHASE_TAIL` alongside `splice_all`.
         begin_parallel_walk_check(t, n);
+        sleep::HELPERS.wake();
     }
     readers_leave();
     c_api::dock_after(STATE.ntasks.get());
@@ -425,7 +434,7 @@ pub fn pass(manager: Address) -> bool {
         }
     }
     if own_pass {
-        own_tail(t, manager, chunks);
+        own_tail(t, manager);
     } else {
         barrier(manager, n);
     }

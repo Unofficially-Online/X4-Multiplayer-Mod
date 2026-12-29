@@ -73,3 +73,11 @@ at once, as before: the lines of a crash, the step watch's own, a taken-over fil
 the rows still put aside), and all rows while no watch runs. Behind the CRASH line of the last-chance filter come the
 rows still put aside, so a line of a crash or a hang may stand before rows up to 250 ms older. A process that somebody
 else ends may lose the rows of its last 250 ms.
+
+## All registers, and the state of the address (26 Dec 2026)
+
+One of our test X4s fell while it loaded its first save, in X4's memory manager, on the file loader's thread: the
+second piece on a list of returned blocks was no longer mapped. The line had the address of that piece but not the
+register that held it (r10), nor whether the page was reserved or free, which tells a piece given back from a wrong
+pointer. The line now has rbp and r10 to r15 as well, and `mem=`: what Windows says of the data address, `used`,
+`reserved`, `free`, or `-` when the exception names no address.

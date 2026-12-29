@@ -183,13 +183,13 @@ def write_manifest(out):
     else:
         digests = [_hash_manifest_file(f) for f in files]
     manifest = {str(f.relative_to(out)).replace('\\', '/'): dig for f, dig in zip(files, digests)}
-    (out / 'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    (out / 'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
 def gate_overlay(base):
     base = Path(base)
     config = base / 'ui/config.lua.append'
-    files = (base / 'ui.xml.files').read_text().split() if (base / 'ui.xml.files').is_file() else []
+    files = (base / 'ui.xml.files').read_text(encoding='utf-8').split() if (base / 'ui.xml.files').is_file() else []
     if 'ui/native_gate_probe.lua' not in files or not config.is_file() or not (base / 'native/x4lan_gate_64.dll').is_file():
         raise ValueError('base is not a native gate overlay (probe, config or gate DLL missing)')
     return config
@@ -216,12 +216,12 @@ def build_overlay(scenario, base, out, lines, probe=None, gate_dll=None, watch=(
     if speech_game_time:
         lines = lines + ['X4LAN_CONFIG.native_gate_speech_game_time = true']
     if watch:
-        if parse_config(config.read_text()).get('native_gate_gravidar_key_all') != 'true':
+        if parse_config(config.read_text(encoding='utf-8')).get('native_gate_gravidar_key_all') != 'true':
             raise ValueError('the Gravidar watch rides native_gate_gravidar_key_all, which the base does not set')
         lines = lines + [watch_line(list(watch))]
     if gate_dll and not Path(gate_dll).is_file():
         raise ValueError(f'gate DLL {gate_dll} missing')
-    text = merged_config(config.read_text(), scenario, lines)
+    text = merged_config(config.read_text(encoding='utf-8'), scenario, lines)
     out = copy_base(base, out)
     (out / 'md').mkdir(exist_ok=True)
     for name in MD.values():
@@ -232,7 +232,7 @@ def build_overlay(scenario, base, out, lines, probe=None, gate_dll=None, watch=(
     shutil.copy2(probe or DEV / 'native_gate_probe.lua', out / 'ui/native_gate_probe.lua')
     if gate_dll:
         shutil.copy2(gate_dll, out / 'native/x4lan_gate_64.dll')
-    (out / 'ui/config.lua.append').write_text(text)
+    (out / 'ui/config.lua.append').write_text(text, encoding='utf-8')
     write_manifest(out)
     return out
 
@@ -375,14 +375,14 @@ def build_capture_overlay(gamestart, fixedtick_dll, out, allowed=None, extra_md=
     if fixedtick_dll:
         shutil.copy2(fixedtick_dll, out / 'native/x4lan_fixedtick_64.dll')
     shutil.copy2(DEV / 'native_gate_snapshot.lua', out / 'ui/native_gate_snapshot.lua')
-    (out / 'ui.xml.files').write_text('ui/native_gate_snapshot.lua\n')
+    (out / 'ui.xml.files').write_text('ui/native_gate_snapshot.lua\n', encoding='utf-8')
     (out / 'ui/config.lua.append').write_text(
         'X4LAN_CONFIG.enabled = false\nX4LAN_CONFIG.test_profile = "45841"\n'
         'X4LAN_CONFIG.native_gate_snapshot = "capture"\n'
         f'X4LAN_CONFIG.native_gate_snapshot_gamestart = "{gamestart}"\n'
         + ('' if fixedtick_dll else 'X4LAN_CONFIG.native_gate_snapshot_fixed = false\n')
         + ('X4LAN_CONFIG.native_gate_snapshot_no_fixture = true\n' if fixture == 'none' else '')
-        + ''.join(line + '\n' for line in extra_config))
+        + ''.join(line + '\n' for line in extra_config), encoding='utf-8')
     write_manifest(out)
     return out
 
@@ -757,9 +757,9 @@ def rebased_config(base_text, lines):
 def build_rebased(base, snapshot, out):
     config = gate_overlay(base)
     lines, header = snapshot_lines(snapshot)
-    text = rebased_config(config.read_text(), lines)
+    text = rebased_config(config.read_text(encoding='utf-8'), lines)
     out = copy_base(base, out)
-    (out / 'ui/config.lua.append').write_text(text)
+    (out / 'ui/config.lua.append').write_text(text, encoding='utf-8')
     write_manifest(out)
     return out, header
 

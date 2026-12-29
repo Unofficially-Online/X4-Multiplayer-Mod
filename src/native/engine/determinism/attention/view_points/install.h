@@ -74,6 +74,7 @@ static int view_arm(int mode) {
     view_points_refresh.owed = 0;
     view_refresh_holds = 0;
     memset(&view_kept_ends, 0, sizeof(view_kept_ends));
+    memset(&view_neighbours, 0, sizeof(view_neighbours));
     view_mode = mode;
     InterlockedExchange(&view_active, 1);
     if (!view_install_patches()) {

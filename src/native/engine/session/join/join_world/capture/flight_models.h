@@ -325,6 +325,30 @@ static int join_splm_shape(const join_splm_rec *m, uint32_t nm, const join_splme
 
 /* ---- FLIGHT: a navigation controller's flight model and its Agent ---- */
 
+#define JOIN_HWF_WORDS X4_HIGHWAY_FLIGHT_CONTROL_MODEL_WORDS
+#define JOIN_HWF_LEADER \
+    (X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_LEADER - X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_TARGET)
+#define JOIN_HWF_UNWRITTEN \
+    (X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_UNWRITTEN - X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_TARGET)
+/* A highway model's words, the ship it follows by its portable ID; 0, and nothing in state, when that has
+ * none. */
+static int join_highway_words(const unsigned char *model, unsigned char state[JOIN_FLIGHT_STATE]) {
+    unsigned char words[JOIN_HWF_WORDS];
+    uint64_t leader = 0;
+    unsigned klass;
+    if (!join_read(model + X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_TARGET, words, sizeof(words))) {
+        return 0;
+    }
+    memcpy(&leader, words + JOIN_HWF_LEADER, 8);
+    if (leader && !(leader = join_key(leader, &klass))) {
+        return 0;
+    }
+    memcpy(words + JOIN_HWF_LEADER, &leader, 8);
+    words[JOIN_HWF_UNWRITTEN] = 0; /* X4 never writes it: each PC has what lay there before */
+    memcpy(state, words, sizeof(words));
+    return 1;
+}
+
 /* One navigation controller's FLIGHT record and the records that pair with it: AGENT, AGTT, PARAM, ROUTE and
  * SOLVER, then by model STEER, OMGS or SPLM, and for the linear model its spline. 0: a fault (join_note). */
 static int join_capture_flight(join_tables *t, const unsigned char *controller, uint64_t runtime,
@@ -409,7 +433,8 @@ static int join_capture_flight(join_tables *t, const unsigned char *controller, 
     r.portable = portable;
     r.kind = (uint32_t)(X4R(vtable));
     if (r.kind != JOIN_FLIGHT_LINEAR) {
-        r.flags = JOIN_FLIGHT_OTHER;
+        const int highway = r.kind == X4_RVA_HIGHWAY_FLIGHT_CONTROL_MODEL_VTABLE;
+        r.flags = highway && join_highway_words(model, r.state) ? 0 : JOIN_FLIGHT_OTHER;
         if (r.kind == JOIN_STEER_VTABLE && !join_capture_steer(t, agent, model, portable, stcap, stpcap)) {
             return 0; /* version 9 */
         }

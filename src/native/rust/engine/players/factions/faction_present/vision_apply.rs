@@ -26,6 +26,10 @@ static SEEN_TICKS: [AtomicU32; SEEN_SLOTS * COMPANIES] =
 static SOURCE_IDS: [AtomicU64; SOURCE_SLOTS] = [const { AtomicU64::new(0) }; SOURCE_SLOTS];
 /// The company of each source, 0 none (no longer a source).
 static SOURCE_COMPANY: [AtomicU8; SOURCE_SLOTS] = [const { AtomicU8::new(0) }; SOURCE_SLOTS];
+/// Through this step no owner update notes a source (a join: `vision_even`); 0: each does.
+static HELD_TO: AtomicU64 = AtomicU64::new(0);
+/// How many it would have noted in that time, and the first one's runtime ID.
+static HELD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Company k's faction as its assets' owner update met it (k - 1; company 1 is the simulation's player faction).
 static COMPANY_FACTION: [AtomicU64; COMPANIES] = [const { AtomicU64::new(0) }; COMPANIES];
 /// Source registrations per company (k - 1; interlocked; the status row).
@@ -136,16 +140,42 @@ pub fn source(object: Opaque) -> u8 {
     if !on() || object.is_null() {
         return x4;
     }
-    x4 | u8::from(note_source(object, runtime_id(object), x4) > 1)
+    let last = HELD_TO.load(Ordering::Acquire);
+    let is_held = last != 0 && c_api::tick() <= last;
+    let note = if is_held { count_source } else { note_source };
+    x4 | u8::from(note(object, runtime_id(object), x4) > 1)
+}
+
+/// The company `object` (its runtime ID `id`) is a radar source of, 0 none: counted, not noted (`hold_to`).
+fn count_source(object: Opaque, id: u64, x4: u8) -> usize {
+    let company = company_from(c_api::owner_of(object), x4);
+    if company != 0 && HELD[0].fetch_add(1, Ordering::AcqRel) == 0 {
+        HELD[1].store(id, Ordering::Release);
+    }
+    company
+}
+
+/// No owner update notes a source from now on through step `last`; 0: each does.
+pub(super) fn hold_to(last: u64) {
+    HELD.iter().for_each(|own| own.store(0, Ordering::Release));
+    HELD_TO.store(last, Ordering::Release);
+}
+
+/// The last step without, how many sources were not noted, and the first one's runtime ID.
+pub(super) fn held() -> [u64; 3] {
+    [&HELD_TO, &HELD[0], &HELD[1]].map(|own| own.load(Ordering::Acquire))
+}
+
+/// The company whose radar source something of `owner`'s is, 0 none. `x4`: X4's source test.
+fn company_from(owner: Address, x4: u8) -> usize {
+    let company = company_of(owner);
+    if company == 0 && x4 != 0 { 1 } else { company }
 }
 
 /// The company `object` (its runtime ID `id`) is a radar source of from now on, noted; 0 none. `x4`: X4's source test.
 fn note_source(object: Opaque, id: u64, x4: u8) -> usize {
     let owner = c_api::owner_of(object);
-    let mut company = company_of(owner);
-    if company == 0 && x4 != 0 {
-        company = 1;
-    }
+    let company = company_from(owner, x4);
     if company > 1 {
         COMPANY_FACTION[company - 1].store(owner.value() as u64, Ordering::Release);
     }
@@ -182,7 +212,7 @@ fn enqueue_known(id: u64, company: u8) {
     loop {
         let idx = cur as usize;
         if idx >= PENDING_MAX {
-            STATE.vision_full.fetch_add(1, Ordering::SeqCst);
+            STATE.known_full.fetch_add(1, Ordering::SeqCst);
             return;
         }
         match PENDING_LEN.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
@@ -437,6 +467,8 @@ static COVER_KEY: AtomicU64 = AtomicU64::new(0);
 static COVER_COUNT: AtomicU32 = AtomicU32::new(0);
 /// The cached sectors and clusters (addresses) where the company's sources are.
 static COVER_SPACES: [AtomicU64; COVER_MAX] = [const { AtomicU64::new(0) }; COVER_MAX];
+/// The ship the asking player is in (UI thread): the company and tick it holds for, and its address, 0 none.
+static ABOARD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// The spaces where `company` has a live radar source now: rebuilt once per tick (each source by X4's own lookup
 /// of its runtime ID, so a destroyed asset counts nowhere).
@@ -471,8 +503,72 @@ fn cover(company: usize) -> usize {
     n
 }
 
+/// A radar of `company` reached `object`, or what it is part of (a station, a carrier), within the last FRESH_SECONDS.
+/// None: no stamp can say it (a sector, a cluster, what is in no sector; or the table was full once).
+fn reached(company: usize, object: Address) -> Option<bool> {
+    // Each radar of X4's with a range lists what it reaches at each of its updates, and `stamp_at` keeps that.
+    let mut a = object;
+    for _ in 0..DISCOVER_DEPTH {
+        let vtable = a.read::<usize>().filter(|&v| v != 0).map(Address::new)?;
+        if c_api::is_class(vtable, a, component::CLASS_SECTOR) != 0
+            || c_api::is_class(vtable, a, class_id::proposed::CLUSTER) != 0
+        {
+            let stamps_tell = a != object && STATE.vision_full.load(Ordering::Relaxed) == 0;
+            return stamps_tell.then_some(false);
+        }
+        let id = runtime_id(Opaque::of_value(a.value()));
+        if place(&SEEN_IDS, id, false).is_some_and(|j| fresh(j, company)) {
+            return Some(true);
+        }
+        let next = a.offset(component::PARENT.offset).read::<u64>().filter(|&next| next != 0)?;
+        a = Address::new(next as usize);
+    }
+    None
+}
+
+/// The player who asks for `company`'s frame, NULL none (or not to be read).
+fn asking_player(company: usize) -> Address {
+    #[cfg(not(test))]
+    {
+        c_api::slot_player(company as u32)
+    }
+    #[cfg(test)]
+    {
+        let _ = company;
+        Address::NULL
+    }
+}
+
+/// The ship the player of `company`'s frame is in, 0 none (UI thread): looked up once a tick.
+fn ship_around(company: usize) -> u64 {
+    let key = (u64::from(stamp_now()) << 8) | company as u64;
+    if ABOARD[0].load(Ordering::Relaxed) == key {
+        return ABOARD[1].load(Ordering::Relaxed);
+    }
+    let (mut ship, mut a) = (0, asking_player(company));
+    for _ in 0..DISCOVER_DEPTH {
+        let Some(vtable) = a.read::<usize>().filter(|&v| v != 0).map(Address::new) else {
+            break;
+        };
+        if c_api::is_class(vtable, a, component::proposed::CLASS_OCCUPIABLE_SHIP) != 0 {
+            ship = a.value() as u64;
+            break;
+        }
+        a = Address::new(a.offset(component::PARENT.offset).read::<u64>().unwrap_or(0) as usize);
+    }
+    ABOARD[1].store(ship, Ordering::Relaxed);
+    ABOARD[0].store(key, Ordering::Relaxed);
+    ship
+}
+
+/// The object with runtime ID `id` is itself a radar source of `company` (its own, or one X4 lends its player).
+fn is_source_of(company: usize, id: u64) -> bool {
+    let company_at = |s: usize| usize::from(SOURCE_COMPANY[s].load(Ordering::Acquire));
+    place(&SOURCE_IDS, id, false).is_some_and(|s| company_at(s) == company)
+}
+
 /// A source of `company` is in the object's sector (an object above the sectors: its cluster; above that: any).
-/// The first rule of radar coverage: the same sector, not yet the radar's range.
+/// Asked for what `reached` can not tell.
 fn covered(company: usize, object: Opaque) -> bool {
     let n = cover(company);
     let (sector, cluster) = spaces_of(Address::new(object.value()));
@@ -520,7 +616,7 @@ fn view_company() -> usize {
 }
 
 /// The live-view test (fpres_live; presentation only): own companies' frames: live = the local company's
-/// assets, what its sources saw now, or what X4 sees where it has a source; elsewhere X4's shared answer.
+/// assets, what its sources reached now, and what X4 sees that is part of such a thing; elsewhere X4's shared answer.
 pub fn live(object: Opaque) -> u8 {
     asked(Asked::Live);
     let company = if on() && !object.is_null() { view_company() } else { 0 };
@@ -532,12 +628,22 @@ pub fn live(object: Opaque) -> u8 {
     if company_of(c_api::owner_of(object)) == company {
         return 1;
     }
-    if place(&SEEN_IDS, runtime_id(object), false).is_some_and(|j| fresh(j, company)) {
+    // X4's own three without a radar: the player's things (above), the ship the player is in, a radar lent to it.
+    let id = runtime_id(object);
+    let is_reached = place(&SEEN_IDS, id, false).is_some_and(|j| fresh(j, company));
+    if is_reached || object.value() as u64 == ship_around(company) {
         return 1;
     }
-    // No stamp of ours: live only where X4's radars see it AND an asset of ours is in its sector; never X4's
-    // shared answer alone (every company's radar sets it).
-    u8::from(c_api::live_call(object) != 0 && covered(company, object))
+    if c_api::live_call(object) == 0 {
+        return 0;
+    }
+    // X4's shared answer is every company's: what no radar of ours reaches is another company's sight, also in a
+    // sector where something of ours is.
+    // A radar never lists itself.
+    let is_ours = is_source_of(company, id)
+        || reached(company, Address::new(object.value())).unwrap_or_else(|| covered(company, object));
+    STATE.view_other.fetch_add(i64::from(!is_ours), Ordering::SeqCst);
+    u8::from(is_ours)
 }
 
 /// With company vision on, the "either" rule of "known to" is off: explored spaces stay per company so
@@ -598,7 +704,9 @@ pub fn clear() {
         t.store(0, Ordering::SeqCst);
     }
     clear_pending();
+    hold_to(0);
     COVER_KEY.store(0, Ordering::SeqCst);
+    ABOARD[0].store(0, Ordering::SeqCst);
 }
 
 #[cfg(test)]
@@ -1055,7 +1163,10 @@ mod tests {
                 ("probe_frame", TestViewScopes { probe_frame: 1, ..TestViewScopes::default() }),
                 ("replaying", TestViewScopes { replaying: 1, ..TestViewScopes::default() }),
                 ("trade_scope_open", TestViewScopes { trade_scope_open: 1, ..TestViewScopes::default() }),
-                ("mission_faction_open", TestViewScopes { mission_faction_open: 1, ..TestViewScopes::default() }),
+                (
+                    "mission_faction_open",
+                    TestViewScopes { mission_faction_open: 1, ..TestViewScopes::default() },
+                ),
                 ("faction_view_open", TestViewScopes { faction_view_open: 1, ..TestViewScopes::default() }),
                 ("stock_scope_slot", TestViewScopes { stock_scope_slot: 1, ..TestViewScopes::default() }),
                 ("sim_slot", TestViewScopes { sim_slot: 2, ..TestViewScopes::default() }),

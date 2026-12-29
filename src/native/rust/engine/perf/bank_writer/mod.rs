@@ -470,11 +470,7 @@ fn helpers_for_work(count: u32, heavy: u32, max_helpers: u32, serial: bool) -> u
         return 0;
     }
     let min_fork = if heavy != 0 { MIN_FORK } else { MIN_FORK_LIGHT };
-    if count < min_fork {
-        0
-    } else {
-        (count / JOBS_PER_HELPER).clamp(1, max_helpers)
-    }
+    if count < min_fork { 0 } else { (count / JOBS_PER_HELPER).clamp(1, max_helpers) }
 }
 
 /// Number of helper threads to queue for `count` deferred jobs (legacy helper preserved for unit tests).
@@ -785,11 +781,7 @@ impl Work {
         if peek >= count {
             return None;
         }
-        let want = if peek < heavy_count {
-            1
-        } else {
-            ((count - peek) / 32).clamp(1, LIGHT_CHUNK_MAX)
-        };
+        let want = if peek < heavy_count { 1 } else { ((count - peek) / 32).clamp(1, LIGHT_CHUNK_MAX) };
         let lo = self.next.0.fetch_add(want, Relaxed);
         if lo >= count {
             return None;

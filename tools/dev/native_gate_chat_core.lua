@@ -106,6 +106,18 @@ function K.clean(text,chars,bytes,name)
 end
 function K.clean_name(name) return K.clean(name,K.NAME_CHARS,K.NAME_BYTES,true) end
 function K.default_name(slot) return 'Player '..tostring(slot) end
+-- What of a name X4 can draw in an English game: its font there has the letters U+0021 to U+0491 (Latin, Greek, Cyrillic)
+-- and draws '?' for the rest (Chinese, Japanese, Korean, emoji). Returns how the name looks there, how many of its
+-- letters can be read and how many cannot. The same on every PC, whatever language its X4 has.
+function K.look(name)
+ local out,read,lost={},0,0
+ for _,cp in ipairs(K.codepoints(tostring(name))) do
+  if cp==0x20 then out[#out+1]=' '
+  elseif cp>0x20 and cp<=0x491 then out[#out+1]=K.utf8(cp);read=read+1
+  else out[#out+1]='?';lost=lost+1 end
+ end
+ return table.concat(out),read,lost
+end
 -- A log row's field: bytes outside A-Z a-z 0-9 . _ ~ - as %XX (no space, so no row of the probe's can be imitated).
 function K.pct(s) return (tostring(s):gsub('[^%w%._~%-]',function(c) return string.format('%%%02X',c:byte()) end)) end
 
@@ -331,6 +343,18 @@ function K.section(o)
   if n==1 then return name end
   local tail=' ('..n..')'
   return K.clean(name,K.NAME_CHARS-#tail,K.NAME_BYTES-#tail,true)..tail
+ end
+ -- Player k's name as the texts on the screen say it (name: another one of k's, such as a chat line's at its time). A
+ -- name with nothing in it X4 can draw, or one that looks like another player's, has the player's number behind it:
+ -- "? (player 2)". Only what is drawn: the chat's own names, the logs, the companies and the saves keep the name as it is.
+ function S.shown(k,name)
+  local raw=name or S.names[k]
+  if not raw then return K.default_name(k) end
+  local look,read,lost=K.look(raw)
+  if lost==0 then return name or S.name_of(k) end
+  local number=read==0
+  for j=1,S.clients or 0 do number=number or j~=k and S.names[j]~=nil and K.look(S.names[j])==look end
+  return number and raw..' (player '..k..')' or raw
  end
  local function tell(e)
   if o.on_entry then

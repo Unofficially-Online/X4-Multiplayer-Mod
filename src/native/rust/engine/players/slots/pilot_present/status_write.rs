@@ -84,6 +84,8 @@ fn present_fields(row: &mut Row, mode: i32) {
     row.append_i64(count(&c.rng_moved)).append_text(" walk_hud=").append_int(life.walk_hud.get());
     row.append_text("/")
         .append_i64(count(&c.walk_scopes))
+        .append_text(" covers=")
+        .append_i64(count(&c.covers))
         .append_text(" plan=")
         .append_int(STATE.plan.state.get());
     row.append_text("/")

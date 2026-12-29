@@ -167,7 +167,7 @@ static struct {
             navc_written, navc_equal, navc_missing,
             /* JOBS: jobs whose state word differs (compared only), equal, not found by ID or without a state
              * object */
-            jobs_written, jobs_equal, jobs_missing, jobs_active_differ, jobs_waiting_differ;
+            jobs_written, jobs_equal, jobs_missing, jobs_active_differ, jobs_waiting_differ, job_ships[3];
     uint32_t evq_sources, evq_events, evq_due, evq_fault;
     char evq_top[640];
     /* evq_*: the census at the admission, of the joiner's own load */
@@ -338,6 +338,15 @@ static void join_tables_free(join_tables *t) {
     free(t->viewm);
     free(t->adapt);
     free(t->plans);
+    free(t->spoken);
+    free(t->speakers);
+    free(t->pickups);
+    free(t->turns);
+    free(t->fuses);
+    free(t->clips);
+    free(t->rows);
+    free(t->scenes);
+    free(t->cells);
     memset(t, 0, sizeof(*t));
 }
 static uint64_t join_bits(double v) {

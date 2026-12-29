@@ -9,7 +9,6 @@ use core::sync::atomic::AtomicU32;
 use x4::data::{navigation_agent, thread_state};
 use x4::guard;
 use x4::mem::prefetch;
-use x4::thread::{switch_to_thread, yield_processor};
 use x4::{Address, Ordering, gate, lockstep, os, perf_hooks};
 
 use super::c_api;
@@ -28,13 +27,9 @@ use super::types::{
 };
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
-use super::{leavers, posts_keep, thrown, writes_probe};
+use super::{leavers, posts_keep, sleep, thrown, writes_probe};
 use crate::perf::{pipe_far, v3_register};
 
-/// Spins before a waiting worker gives its time slice away (default mode).
-const SPINS_BEFORE_SWITCH: u32 = 256;
-/// Extended spin window under `X4MP_OWN_PATH=2` so short barrier waits wake without OS syscall latency.
-const SPINS_BEFORE_SWITCH_FAST: u32 = 1024;
 /// Maximum coalesced claim width for full-update singletons under `X4MP_OWN_PATH=2`.
 const FULL_SINGLETON_MAX_CHUNK: i32 = 4;
 /// Maximum coalesced claim width for cheap-update singletons under `X4MP_OWN_PATH=2`.
@@ -222,18 +217,6 @@ pub fn token_at(i: usize) -> Address {
 /// An interlocked read of a token's field (C's InterlockedCompareExchange(x, 0, 0)).
 pub fn read(t: Address, field: usize) -> i32 {
     t.offset(field).compare_exchange_i32(0, 0)
-}
-
-/// One round of a spin wait: the processor told first, then the time slice given away.
-pub fn spin(spins: &mut u32) {
-    let limit =
-        if perf_hooks::m2_own_path_mode() == 2 { SPINS_BEFORE_SWITCH_FAST } else { SPINS_BEFORE_SWITCH };
-    if *spins < limit {
-        yield_processor();
-    } else {
-        switch_to_thread();
-    }
-    *spins = spins.wrapping_add(1);
 }
 
 /// The chain word of batch `b` (C's `&ppar_jobs[b].chain`): only the group holding the batch's unkeyed agents
@@ -621,7 +604,8 @@ pub fn work_leavers() {
 /// Maximum distinct `JobThread` IDs tracked for one-shot simulation-worker P-core affinity pinning.
 const PINNED_HELPER_SLOTS: usize = 32;
 /// Lock-free table of `JobThread` OS thread IDs already pinned via `perf_hooks::pin_sim_worker_thread()`.
-static PINNED_HELPER_TIDS: [AtomicU32; PINNED_HELPER_SLOTS] = [const { AtomicU32::new(0) }; PINNED_HELPER_SLOTS];
+static PINNED_HELPER_TIDS: [AtomicU32; PINNED_HELPER_SLOTS] =
+    [const { AtomicU32::new(0) }; PINNED_HELPER_SLOTS];
 
 /// Pin the calling `PATH_PARALLEL` helper `JobThread` once to `SIM_MASK` (P-cores on hybrid Intel CPUs,
 /// same CCD on multi-CCD AMD, sparing `MoveWorker`'s primary core and Presentation core).
@@ -652,36 +636,28 @@ fn pin_helper_once() {
 pub fn helper(t: Address) {
     pin_helper_once();
     STATE.counters.helper_starts.fetch_add(1, Ordering::SeqCst);
-    let mut walk_spins = 0u32;
-    while read(t, offset_of!(Token, phase)) == 0 {
-        if help_walk_lists(t) {
-            walk_spins = 0;
-            continue;
-        }
-        spin(&mut walk_spins);
-    }
-    if read(t, offset_of!(Token, phase)) == PHASE_KEYS {
-        keys_work(t);
-    }
-    let mut spins = 0u32;
-    while read(t, offset_of!(Token, phase)) == PHASE_KEYS {
-        if help_hashes(t) {
-            spins = 0;
-            continue;
-        }
-        spin(&mut spins);
-    }
-    let ran = work(t);
-    if read(t, offset_of!(Token, own)) != 0 {
-        let mut spins = 0u32;
-        while read(t, offset_of!(Token, phase)) != PHASE_TAIL {
-            if help_walk_check(t) {
-                spins = 0;
-                continue;
+    let phase = || read(t, offset_of!(Token, phase));
+    let wait = |over: &dyn Fn() -> bool, help: fn(Address) -> bool| {
+        sleep::until(&sleep::HELPERS, over, || {
+            let helped = help(t);
+            if helped {
+                sleep::PATHING.wake();
             }
-            spin(&mut spins);
-        }
+            helped
+        });
+    };
+    wait(&|| phase() != 0, help_walk_lists);
+    if phase() == PHASE_KEYS {
+        keys_work(t);
+        sleep::PATHING.wake();
+    }
+    wait(&|| phase() != PHASE_KEYS, help_hashes);
+    let ran = work(t);
+    sleep::PATHING.wake();
+    if read(t, offset_of!(Token, own)) != 0 {
+        wait(&|| phase() == PHASE_TAIL, help_walk_check);
         tail_work(t);
+        sleep::PATHING.wake();
     }
     if ran != 0 {
         STATE.counters.helper_groups.fetch_add(i64::from(ran), Ordering::SeqCst);

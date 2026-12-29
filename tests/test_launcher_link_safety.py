@@ -73,7 +73,8 @@ class LinksAreNeverEntered(unittest.TestCase):
             return rmdir(path, *a, **k)
 
         for patch in (mock.patch.object(os, 'unlink', held), mock.patch.object(os, 'rmdir', held_folder)):
-            with patch, self.assertRaises(PermissionError):
+            # no other X4 on this PC, whatever plays beside the tests: with one the held file is set aside (game._set_aside)
+            with patch, mock.patch.object(game, 'x4_executables', return_value=[]), self.assertRaises(PermissionError):
                 game.remove_view(view)
             self.assertTrue((view / game.MARKER).is_file())
         game.remove_view(view)

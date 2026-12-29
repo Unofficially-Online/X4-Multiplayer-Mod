@@ -8,6 +8,11 @@ pub const BODIES_PER_OBJECT: u32 = 3;
 /// The first two: X4 makes them together, and their numbers have a route of their own.
 pub const BODIES_MADE: u32 = 2;
 
+/// In a record's flags, whose fourth byte X4 leaves alone: the body is a sensor, its touches push nobody.
+pub const SENSOR: u32 = 1 << 24;
+/// Jolt's sensor bit in a body's own flag byte.
+pub const JOLT_SENSOR: u8 = 1;
+
 /// One destructible's physics body as the saver read it (C's join_body_rec, a package record).
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,7 +21,7 @@ pub struct BodyRecord {
     pub portable: u64,
     /// The record: 0, 1 or 2.
     pub which: u32,
-    /// The record's four flag bytes from its dynamic byte on.
+    /// The record's three flag bytes from its dynamic byte on, and SENSOR.
     pub flags: u32,
     /// The Jolt body's first 32 bytes: position and rotation, four lanes each.
     pub pose: [u32; 8],

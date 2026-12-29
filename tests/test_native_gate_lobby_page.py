@@ -245,6 +245,11 @@ class Page(unittest.TestCase):
         self.assertTrue(self.row(g, 'x4lan_lobby_host').selectable())
         self.state(lua, "{stamp = 1, phase = 'loading', lines = {}, network = {mode = 'lan', mapping = 'none'}}")
         self.assertEqual(self.open(g)[7].name, 'Connection: local network')
+        # a host who started a continued game alone (27 Dec): nobody can come, and the page says so
+        self.state(lua, "{stamp = 1, phase = 'loading', lines = {}, network = {mode = 'lan', mapping = 'none', alone = true}}")
+        self.assertEqual(self.open(g)[7].name, 'You play alone: nobody can join this round')
+        self.state(lua, "{stamp = 1, phase = 'loading', lines = {}, network = {mode = 'lan', mapping = 'none', alone = true, room = true}}")
+        self.assertEqual(self.open(g)[7].name, 'You play alone until a friend joins')
         # the connection path (16 Dec): the host's relay over a virtual LAN, never an address
         self.state(lua, "{stamp = 1, phase = 'loading', lines = {}, network = {mode = 'direct', path = 'vlan', mapping = 'none'}}")
         self.assertEqual(self.open(g)[7].name, 'Connection: virtual LAN')
@@ -655,7 +660,8 @@ class Page(unittest.TestCase):
     def test_new_players_are_offered_only_starts_they_can_take(self):
         """A save begun with a start no new player can take (the launcher's new_why, milestone.py's own check): neither the
         game's own start nor that one is offered, the first offer is a start that works and Continue names it; a mod's
-        galaxy: a start near the game's leads. A save whose own start works, or is not in the list, keeps it in front."""
+        galaxy: a start near the game's leads. A save whose own start works, or is not in the list, keeps it in front.
+        What is not offered stands greyed behind the others with its reason, and a click on it changes nothing."""
         import json
         import sys
         sys.path.insert(0, str(ROOT / 'src'))
@@ -667,13 +673,20 @@ class Page(unittest.TestCase):
                   {'id': 'x4ep1_gamestart_discover', 'label': 'Discover', 'default': True},
                   {'id': 'custom_budgeted', 'label': 'Custom', 'new_why': why},
                   {'id': 'mod_near', 'label': 'Near', 'galaxy': True, 'mod': 'a', 'near': ['x4ep1_gamestart_fight'], 'new_why': why},
-                  {'id': 'mod_host', 'label': 'Host', 'galaxy': True, 'mod': 'a'}]
+                  {'id': 'mod_host', 'label': 'Host', 'galaxy': True, 'mod': 'a'},
+                  {'id': 'mod_shape', 'label': 'Shape', 'galaxy': True, 'mod': 'a', 'players_why': 'a part this reader does not know'},
+                  {'id': 'mod_far', 'label': 'Far', 'galaxy': True, 'mod': 'a', 'universe': 'far_macro', 'others': True},
+                  {'id': 'mod_all', 'label': 'All', 'galaxy': True, 'mod': 'a', 'players': True, 'copies': 'a copy each'}]
         discover, fight = 'x4ep1_gamestart_discover', 'x4ep1_gamestart_fight'
-        for start, offered in (('custom_budgeted', [discover, fight]), ('mod_near', [fight, discover]),
-                               (discover, ['own', fight, discover]), ('gone_start', ['own', fight, discover])):
+        greyed = {'custom_budgeted': why, 'mod_near': why, 'mod_host': 'Only the host of a new game',
+                  'mod_shape': 'a part this reader does not know', 'mod_far': 'Another galaxy than this game',
+                  'lesson': 'Not offered for multiplayer yet: a tutorial'}
+        for start, offered in (('custom_budgeted', [discover, fight, 'mod_all']), ('mod_near', [fight, discover, 'mod_all']),
+                               (discover, ['own', fight, discover, 'mod_all']), ('gone_start', ['own', fight, discover, 'mod_all'])):
             with self.subTest(start=start):
                 fields = {k: v for k, v in row.items() if k not in ('name', 'phase', 'lines')}
                 fields['host_starts'] = starts
+                fields['host_starts_greyed'] = [{'id': 'lesson', 'label': 'Lesson', 'why': 'a tutorial'}]
                 fields['saved_games'] = [dict(fields['saved_games'][0], start=start)]
                 lua, g = self.start()
                 self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
@@ -684,13 +697,68 @@ class Page(unittest.TestCase):
                 self.row(g, 'x4lan_lobby_continue_players').callback('x4lan_lobby_continue_players', '4')
                 self.open(g)
                 choices, chosen = self.row(g, 'x4lan_lobby_continue_start').value()
-                self.assertEqual(([choices[i].id for i in range(1, len(choices) + 1)], chosen), (offered, offered[0]))
+                shown = [choices[i] for i in range(1, len(choices) + 1)]
+                self.assertEqual(([c.id for c in shown if c.active is not False], chosen), (offered, offered[0]))
+                rest = {c.id: c.mouseovertext for c in shown if c.active is False}
+                self.assertEqual([c.active for c in shown], [None] * len(offered) + [False] * len(greyed))   # behind the others
+                self.assertEqual(set(rest), {'x4lan_greyed_' + one for one in greyed})
+                for one, reason in greyed.items():
+                    self.assertIn(reason, rest['x4lan_greyed_' + one])
+                self.assertIn('stations and further ships', next(c for c in shown if c.id == 'mod_all').mouseovertext)
                 mine, same = self.row(g, 'x4lan_lobby_continue_start_4').value()
-                self.assertEqual(([mine[i].id for i in range(1, len(mine) + 1)], same), (['same', *offered], 'same'))
+                mine = [mine[i] for i in range(1, len(mine) + 1)]
+                self.assertEqual(([c.id for c in mine if c.active is not False], same), (['same', *offered], 'same'))
+                self.assertEqual({c.id for c in mine if c.active is False}, set(rest))
+                self.row(g, 'x4lan_lobby_continue_start').callback('x4lan_lobby_continue_start', 'x4lan_greyed_mod_near')
                 self.row(g, 'x4lan_lobby_continue').callback()      # the first offer untouched
                 self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game|players=4'
                                  + ('' if offered[0] == 'own' else '|start=' + offered[0]))
                 self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
+
+    def test_the_starts_offered_are_those_of_the_saves_own_mods(self):
+        """28 Dec: the list was the Host form's, whatever mods the save was made with. The page asks once for each save shown
+        with new players; until the launcher answered it says so and shows what it has."""
+        import json
+        import sys
+        sys.path.insert(0, str(ROOT / 'src'))
+        from lockstep.launcher import lobby as launcher_lobby
+        states = json.loads((ROOT / 'tools/dev/page_preview_states.json').read_text(encoding='utf-8'))
+        row = next(r for r in states if r['name'] == 'idle-saved-games')
+        fields = {k: v for k, v in row.items() if k not in ('name', 'phase', 'lines')}
+        fields['host_starts'] = [{'id': 'x4ep1_gamestart_discover', 'label': 'Discover', 'default': True},
+                                 {'id': 'other_mods', 'label': 'Other', 'galaxy': True, 'mod': 'b', 'players': True}]
+        fields['saved_games'] = [dict(fields['saved_games'][0], start='eod_x')]
+        save = fields['saved_games'][0]['id']
+        eod = {'id': 'eod_x', 'label': 'Eod', 'galaxy': True, 'mod': 'a', 'players': True, 'copies': 'a copy each'}
+
+        def offered(given, stamp):
+            self.state(lua, '(function() ' + launcher_lobby.state_text(stamp, 'idle', row['lines'], **dict(fields, **given)) + ' end)()')
+            self.open(g)
+            choices, _ = self.row(g, 'x4lan_lobby_continue_start').value()
+            choices = [choices[i] for i in range(1, len(choices) + 1)]
+            note = self.row(g, 'x4lan_lobby_continue_starts').name if 'x4lan_lobby_continue_starts' in self.ids(g) else None
+            return [c.id for c in choices if c.active is not False], [c.id for c in choices if c.active is False], note
+        lua, g = self.start()
+        self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
+        self.open(g)
+        self.assertFalse([r for r in self.requests(g) if r.startswith('SAVESTARTS')])   # nobody new: nothing to ask
+        self.row(g, 'x4lan_lobby_continue_players').callback('x4lan_lobby_continue_players', '3')
+        first = offered({}, 2)
+        self.assertEqual(first[0], ['own', 'x4ep1_gamestart_discover', 'other_mods'])
+        self.assertIn('Reading the starts', first[2])
+        mine = {'save_starts': {'save': save, 'starts': [fields['host_starts'][0], eod],
+                                'greyed': [{'id': 'lesson', 'label': 'L', 'why': 'a tutorial'}]}}
+        self.assertEqual(offered(mine, 3), (['own', 'x4ep1_gamestart_discover', 'eod_x'], ['x4lan_greyed_lesson'], None))
+        self.assertEqual(offered({'save_starts': {'save': save, 'same': True}}, 4), (first[0], [], None))
+        self.assertIn('Reading', offered({'save_starts': {'save': 'f' * 16, 'same': True}}, 5)[2])   # another save's answer
+        self.assertEqual(offered({'save_starts': {'save': save, 'why': 'Gone is not on this PC.'}}, 6)[2], 'Gone is not on this PC.')
+        self.assertEqual([r for r in self.requests(g) if r.startswith('SAVESTARTS')], ['SAVESTARTS|' + save])
+        lua.execute('local was=X4LAN_LOBBY.now();X4LAN_LOBBY.now=function() return was+60 end')
+        self.assertIn('Reading', offered({'save_starts': {'save': save, 'reading': True}}, 7)[2])   # heard: not asked again
+        self.assertEqual(len([r for r in self.requests(g) if r.startswith('SAVESTARTS')]), 1)
+        offered({}, 8)                                          # another round of a kept X4: its launcher knows nothing of it
+        self.assertEqual(len([r for r in self.requests(g) if r.startswith('SAVESTARTS')]), 2)
+        self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
 
     def test_new_players_each_with_a_start_and_when_they_join(self):
         """add-player 3 (9 Dec): under a game its players by slot with who last played each; with two new players each

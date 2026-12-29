@@ -903,7 +903,7 @@ class SessionTests(unittest.TestCase):
                                 'UI_REPLAY_SCRIPT tick=42 op=target_none ok=true result=nil scope=1',
                                 'UI_REPLAY_SCRIPT tick=43 op=target_slot ok=true result=false scope=0',
                                 'UI_REPLAY_SCRIPT tick=50 op=target_slot ok=true result=false scope=0'])
-        self.assertEqual(dict(g.X4LAN_UI_REPLAY_CORE.SCOPED), {'obj_dist': True, 'body_look': True, 'body_here': True, 'body_tree': True, 'body_census': True, 'interact_on': True, 'interact_rows': True, 'interact_click': True, 'company_look': True, 'diplo_look': True, 'fleet_look': True, 'build_look': True, 'account': True, 'ap_toggle': True, 'seat_take': True, 'hud_weapons': True, 'target_slot': True, 'target_obj': True, 'target_none': True, 'target_home': True, 'dock_home': True, 'suit_home': True, 'suit_to': True, 'dock_named': True, 'guidance_slot': True, 'guidance_end': True, 'guidance_set': True, 'guidance_look': True, 'guidance_pos': True, 'guidance_asteroid': True, 'course_look': True, 'inv_read': True, 'inv_drop': True,
+        self.assertEqual(dict(g.X4LAN_UI_REPLAY_CORE.SCOPED), {'hand_at': True, 'obj_dist': True, 'body_look': True, 'body_here': True, 'body_tree': True, 'body_census': True, 'interact_on': True, 'interact_rows': True, 'interact_click': True, 'company_look': True, 'diplo_look': True, 'fleet_look': True, 'build_look': True, 'account': True, 'ap_toggle': True, 'seat_take': True, 'hud_weapons': True, 'target_slot': True, 'target_obj': True, 'target_none': True, 'target_home': True, 'dock_home': True, 'suit_home': True, 'suit_to': True, 'dock_named': True, 'guidance_slot': True, 'guidance_end': True, 'guidance_set': True, 'guidance_look': True, 'guidance_pos': True, 'guidance_asteroid': True, 'course_look': True, 'inv_read': True, 'inv_drop': True,
                                                                   'foot_where': True, 'transport_list': True, 'transport_to': True, 'transport_named': True, 'inv_research_seen': True, 'inv_research_hqs': True,
                                                                   # the shops' and the control panels' clicks (reps, itemtrader, hack)
                                                                   'trader_pick': True, 'trader_look': True, 'itemtrader_buy': True, 'itemtrader_sell': True, 'suit_launcher': True, 'suit_weapon': True, 'bombs_look': True, 'inv_total': True,
@@ -1213,6 +1213,24 @@ PROBE_MOCK = CORE + r"""
   CreateOrder=function() return 3 end;SetOrderParam=function() end;RemoveOrderListParam=function() end
   ConvertStringTo64Bit=function(d) return d end;ConvertStringToLuaID=function(d) return d end
 """
+
+
+class SkippedWordsTests(unittest.TestCase):
+    """29 Dec 2026: an order that every client skips tells the player who gave it, in plain words; a talk's or a menu's event does not."""
+    def test_the_words(self):
+        lua, _ = client()
+        words = lua.eval('X4LAN_UI_REPLAY_CORE.skipped_words')
+        for op, what, end in ((0x59, 'ffi no_ship', ': you have no ship right now.'), (0x58, 'SetMinBudget no_faction', ': you have no ship right now.'),
+                              (0x5a, 'SetControllableBlacklist skipped=not_owner', ": that is not your company's."), (0x41, 'slot_ship', ': a player is flying that ship.'),
+                              (0x50, 'CancelConstruction skipped=gone', ': what it was for is not there any more.'), (0x90, 'error', '.')):
+            self.assertEqual(words(op, what), 'Your order was not carried out' + end, what)
+        self.assertEqual(words(0x47, 'offer_of_slot_1 SignalObject(5,accept)'), 'That mission is not offered to you any more.')
+        for op, what in ((0x47, 'AddUITriggeredEvent'), (0x48, 'not_owner'), (0x48, 'busy')):
+            self.assertIsNone(words(op, what), what)
+
+    def test_the_probe_speaks_by_one_chat_line_and_no_banner(self):
+        probe = (ROOT / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
+        self.assertEqual(probe.count('say=ticklog.urgent,'), 1)
 
 
 class ProbeTests(unittest.TestCase):
@@ -2292,6 +2310,20 @@ class SlotLibraryTests(unittest.TestCase):
         self.assertEqual(lua.eval("S.slot_library(70,2,'window',KIT)"), 'given')
         self.assertEqual(values(g.calls), ['scope:2', 'bypass:1', 'blueprint:module_a', 'blueprint:module_b', 'research:research_x', 'bypass:0', 'unscope:2'])
         self.assertEqual(values(g.logs)[-1], 'KIT_LIBRARY tick=70 slot=2 why=window blueprints=2 research=1 given now=blueprints:3 research:2')
+
+    def test_a_joiner_is_given_them_without_the_news(self):
+        lua, g = self.session()
+        lua.execute("gate.library_quiet=function(on) calls[#calls+1]='quiet:'..on;return on,'sites=2/2 blueprints=2 research=1 why=-' end")
+        self.assertEqual(lua.eval("S.slot_library(70,2,'window',KIT)"), 'given')
+        self.assertNotIn('quiet:1', values(g.calls))
+        lua.execute('calls={}')
+        self.assertEqual(lua.eval("S.slot_library(71,2,'join',KIT)"), 'given')
+        self.assertEqual(values(g.calls), ['scope:2', 'bypass:1', 'quiet:1', 'blueprint:module_a', 'blueprint:module_b', 'research:research_x', 'quiet:0', 'bypass:0',
+                                           'unscope:2'])
+        self.assertTrue(values(g.logs)[-1].endswith(' research:2 quiet sites=2/2 blueprints=2 research=1 why=-'))
+        lua.execute('calls={};BAD=true')   # an error half way leaves nothing quiet behind
+        self.assertIn('boom', lua.eval("S.slot_library(72,2,'join',KIT)"))
+        self.assertEqual(values(g.calls), ['scope:2', 'bypass:1', 'quiet:1', 'quiet:0', 'bypass:0', 'unscope:2'])
 
     def test_without_the_scope_or_the_library_nothing_is_given(self):
         lua, g = self.session()

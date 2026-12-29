@@ -52,6 +52,10 @@ pub const PART_TEXT: usize = 1024;
 pub const PARTS_BYTES: usize = 4 * PART_TEXT;
 /// Permits in parts kept, a ring by tick wider than every window (ADAPT_PARTS_RING).
 pub const PARTS_RING: u32 = 64;
+/// Older reports a new one takes along at most, while the relay sees this line lose packets (NGCARRY; ADAPT_CARRY_MAX).
+pub const CARRY_MAX: u32 = 3;
+/// Older reports a new one takes along on a line that loses nothing (LOOKAHEAD_REDUNDANT).
+pub const CARRY_FIRST: u32 = 1;
 /// Bytes of a pong datagram's buffer.
 pub const PONG_BYTES: usize = 128;
 /// The largest hold a pong reports, in microseconds.

@@ -300,6 +300,13 @@ mod perf_bridges {
         engine::perf::dead_listeners::look(x4::Address::new(object as usize));
     }
 
+    /// An X4 that shuts down takes no more collision files (session/quit_shapes.h).
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_quit_shapes() {
+        engine::session::quit_shapes::stand();
+    }
+
     /// True when any prepared `camera_guard` entry jump overlaps `[source, source + bytes)`.
     #[cfg(feature = "engine")]
     #[unsafe(no_mangle)]
@@ -348,6 +355,13 @@ mod perf_bridges {
         engine::perf::pose_guard::image_test()
     }
 
+    /// A save's helpers want to begin (`on`; 1: `pose_guard`'s lock on the players' places is in), or have ended.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pose_guard_save_lanes(on: c_int) -> c_int {
+        c_int::from(engine::perf::pose_guard::save_lanes(on != 0))
+    }
+
     /// One of `pose_guard`'s entry jumps stands inside `[source, source + bytes)`.
     #[cfg(feature = "engine")]
     #[unsafe(no_mangle)]
@@ -372,6 +386,39 @@ mod perf_bridges {
         // SAFETY: Caller (`core/gate/view.h` `fp_patch_view`) passes a writable `bytes`-byte buffer.
         let slice = unsafe { core::slice::from_raw_parts_mut(copy, bytes) };
         engine::perf::pose_guard::unpatch_copy(x4::Address::new(source as usize), slice);
+    }
+
+    /// One of `fight_move`'s entry jumps stands inside `[source, source + bytes)`.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_fight_move_overlaps(source: *const c_void, bytes: usize) -> c_int {
+        c_int::from(engine::perf::fight_move::overlaps(x4::Address::new(source as usize), bytes))
+    }
+
+    /// Undo `fight_move`'s entry jumps inside `copy[..bytes]` read from `source`.
+    ///
+    /// # Safety
+    /// `copy` must be null or point to `bytes` writable bytes.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_fight_move_unpatch_copy(
+        source: *const c_void,
+        copy: *mut u8,
+        bytes: usize,
+    ) {
+        if copy.is_null() || bytes == 0 {
+            return;
+        }
+        // SAFETY: Caller (`core/gate/view.h` `fp_patch_view`) passes a writable `bytes`-byte buffer.
+        let slice = unsafe { core::slice::from_raw_parts_mut(copy, bytes) };
+        engine::perf::fight_move::unpatch_copy(x4::Address::new(source as usize), slice);
+    }
+
+    /// `fight_move`'s jumps in (`on`) or out again on the image test's copy of X4 (0: all held).
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_fight_move_image_test(on: c_int) -> u32 {
+        engine::perf::fight_move::image_test(on != 0)
     }
 
     /// Undo any live `camera_guard` entry jump inside `copy[..bytes]` read from `source`.

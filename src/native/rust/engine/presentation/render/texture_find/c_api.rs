@@ -4,8 +4,8 @@
 //! the page's data (c_shared.h, C's in both builds).
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::texture_table;
 use x4::{Address, CText};
 

@@ -1,8 +1,8 @@
 //! What the C unit sees of world created while C code still reads it (tools/dev/rust_shell.py), and what it asks
 //! of C: the gate's state, the identities, the class bitmaps, the crash note sink. The hook X4 calls
 //! (created_assign) stays C in world_created/c_kept.h: it reads its own return address.
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::data::{id_base, universe_id_map};
 use x4::{Address, CText, Row};
 

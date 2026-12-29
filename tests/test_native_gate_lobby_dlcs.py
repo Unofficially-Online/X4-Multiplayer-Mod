@@ -76,6 +76,22 @@ class NativeForm(views.Views):
         self.assertEqual([r for r in self.requests(g) if r.startswith('DLC')],
                          ['DLC|ego_dlc_mini_01|off', 'DLC|ego_dlc_mini_02|off'])
 
+    def test_a_tests_picks_continue_a_saved_game_with_a_mods_start_for_the_new_player(self):
+        """The rows of a saved game on the drawn form, pressed as a person does: Players, New players start, Continue last."""
+        lua, g = self.start("{netplay = true, picks = {'addplayers=4', 'addstart=eod_x', 'addstart4=x4ep1_gamestart_discover', "
+                            "'continue=press'}}")
+        rows = [*STARTS, {'id': 'eod_x', 'label': 'Eod', 'galaxy': True, 'mod': 'a', 'players': True, 'story': False}]
+        save = {'id': '0a' * 8, 'save': 's.xml.gz', 'kind': 'named', 'players': 2, 'names': 'Ana, Ben', 'slot': 1}
+        fields = {'name': 'c', 'phase': 'idle', 'lines': ['Ready.'], 'host_starts': rows,
+                  'saved_games': [dict(save, name='Eve', game='1b' * 8, start='eod_x', mode='coop', saves=1, list=[save])],
+                  'save_starts': {'save': save['id'], 'same': True}}
+        lua.execute("X4LAN_LOBBY.open_view = nil")
+        for stamp in range(1, 6):
+            self.show(lua, g, views.state_of(fields, stamp=stamp))
+        self.clean(g)
+        self.assertEqual([r for r in self.requests(g) if r.startswith('CONTINUE')],
+                         ['CONTINUE|0|' + save['id'] + '|Eve|players=4|start=eod_x|starts=4:x4ep1_gamestart_discover'])
+
     def test_without_the_launchers_list_there_is_no_row(self):
         lua, g = self.start()
         drawn = self.show(lua, g, state(None))

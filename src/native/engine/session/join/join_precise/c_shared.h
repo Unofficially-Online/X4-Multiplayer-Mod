@@ -42,6 +42,7 @@ static const uint32_t join_parse_sites[] = {
 
 static int join_precise_on; /* native_gate_join_precise: both sides */
 static volatile DWORD join_fmt_thread; /* the saver's thread while its join save runs, 0 otherwise */
+static volatile LONG join_fmt_several; /* x4/save_lanes: helpers write for the saver, not counted */
 static volatile LONG join_parse_on;
 static volatile LONG64 join_fmt_calls, join_fmt_raised, join_parse_calls, join_parse_long, join_parse_exact,
         join_parse_far;

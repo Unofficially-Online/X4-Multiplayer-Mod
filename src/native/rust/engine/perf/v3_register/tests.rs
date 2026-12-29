@@ -1,13 +1,21 @@
 //! Who is visited, from the table of the ships' states and turns.
 extern crate std;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::vec::Vec;
 
 use super::*;
+
+/// `ORDER` and the first rows of the tables are one test's at a time.
+pub(super) fn lock() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A step visits the ships awake and the sleepers whose turn it is, in the tasks' order; over twelve steps every
 /// sleeper once.
 #[test]
 fn a_step_visits_the_awake_and_the_due() {
+    let _alone = lock();
     let table = &TABLES[1];
     let ships = 600u32;
     for i in 0..ships {
@@ -95,4 +103,18 @@ fn only_cheap_sleepers_are_left_out() {
     }
     let mut off = Turns { pass: Pass::NONE, left: 0 };
     assert!(!off.leaves(at + 1, true, key, true));
+}
+
+/// While no pass of the register came to its end, no new ship is looked for: 13,192 of them cost no look-up. After one
+/// each is looked for once.
+#[test]
+fn the_first_pass_looks_for_nobody() {
+    let looks = std::cell::Cell::new(0u32);
+    let look = |found: Option<u32>| {
+        looks.set(looks.get() + 1);
+        found
+    };
+    assert!((0..13_192).all(|i| row_of(None, || look(Some(i))).is_none()) && looks.get() == 0);
+    assert_eq!((row_of(Some(1), || look(Some(7))), row_of(Some(0), || look(None))), (Some((1, 7)), None));
+    assert_eq!(looks.get(), 2);
 }

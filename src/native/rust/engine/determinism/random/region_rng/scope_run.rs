@@ -11,6 +11,7 @@ use super::ordinals_count::ordinal;
 use super::passes_record::{Move, now_update, record, roll};
 use super::state::STATE;
 use super::types::{DOMAIN, FIELD_CAP, Field, KEY, PHASE_ADMITTED};
+use crate::perf::regions_due::{self, Look};
 
 /// A failed scope: counted (stop 93), and the Move runs natively.
 fn run_failed(original: MoveFn, object: Opaque) {
@@ -40,6 +41,10 @@ pub fn run(original: MoveFn, rng: Option<Word<u64>>, object: Opaque) {
         return;
     }
     let region = Address::new(object.value());
+    let look = regions_due::look(region);
+    if look == Look::Sleeps {
+        return; // X4's Move of it would do nothing
+    }
     let mut before = [Field::ZERO; FIELD_CAP];
     let mut count = 0u32;
     let Some(rng) = rng else {
@@ -115,6 +120,9 @@ pub fn run(original: MoveFn, rng: Option<Word<u64>>, object: Opaque) {
         },
     );
     let error = os::last_error();
+    if let Look::Checked(before) = look {
+        regions_due::checked(before, exit != word);
+    }
     record(&Move {
         object: region,
         before: &before[..count as usize],

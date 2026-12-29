@@ -132,6 +132,7 @@ static int ai_sched_list(unsigned char *w, uint64_t *count) {
         return 0;
     }
     *count = (bounds[1] - bounds[0]) / 32;
+    *count = *count > ai_sched_left ? *count - ai_sched_left : 0; /* the round has no place for these */
     return 1;
 }
 /* Under the worker's ready lock: 1 idle (values read, optional zeroing done
@@ -466,8 +467,14 @@ static int ai_sched_fallback_key(const unsigned char *sector, uint64_t runtime, 
     }
     return ok;
 }
+/* Entries left out of the round go behind all others; the rest by key. */
+static int ai_sched_after(const uint64_t *keys, uint32_t a, uint32_t b) {
+    return ai_sched_left_out[a] != ai_sched_left_out[b] ? ai_sched_left_out[a] > ai_sched_left_out[b]
+                                                        : keys[a] > keys[b];
+}
 /* Order (mask 4). Keys: saved ID of the entry's sector (runtime ID at +8), else the fallback key; empty
- * entries sort last, in address order. perm[new]=old. 1 planned, 0 no portable key, -1 equal keys. */
+ * entries sort last, in address order. perm[new]=old. 1 planned, 0 no portable key, -1 equal keys (sorted all
+ * the same). */
 static int ai_sched_order_plan(const unsigned char *entries, unsigned count, uint64_t *keys, uint32_t *perm) {
     size_t note = 0;
     ai_sched_order_unmapped = ai_sched_order_fallback = 0;
@@ -500,21 +507,64 @@ static int ai_sched_order_plan(const unsigned char *entries, unsigned count, uin
     for (unsigned i = 1; i < count; i++) { /* stable insertion sort */
         uint32_t v = perm[i];
         unsigned j = i;
-        while (j && keys[perm[j - 1]] > keys[v]) {
+        while (j && ai_sched_after(keys, perm[j - 1], v)) {
             perm[j] = perm[j - 1];
             --j;
         }
         perm[j] = v;
     }
     for (unsigned i = 1; i < count; i++) {
-        if (keys[perm[i]] == keys[perm[i - 1]] && keys[perm[i]] != UINT64_MAX) {
+        if (keys[perm[i]] == keys[perm[i - 1]] && keys[perm[i]] != UINT64_MAX && !ai_sched_left_out[perm[i]]) {
             ++ai_sched_order_collisions;
             return -1;
         }
     }
     return 1;
 }
-/* MoveWorker, inside the gated publish, ready lock held: the kicked pass waits. */
+/* A late joiner, at its admission. X4 builds the list at a load and never again, so a sector made in the running
+ * game (the empty one behind a presentation) is in the joiner's list and not in the session's: a longer round, in
+ * which every place is another sector's. `session` is the session's round as keys, in its order; what this list has
+ * beside them is left out of every pass. 1 the two are alike now, 0 this list lacks one of the session's (then
+ * nothing is left out) or cannot be read. */
+static int ai_sched_leave_out(const uint64_t *session, unsigned n) {
+    unsigned char *w = ai_sched_worker;
+    int ok = !n;
+    ai_sched_left = 0;
+    memset(ai_sched_left_out, 0, sizeof(ai_sched_left_out));
+    if (!n || !w) {
+        return ok;
+    }
+    EnterCriticalSection((CRITICAL_SECTION *)(w + AI_SCHED_W_READY_LOCK));
+    if (*(volatile unsigned char *)(w + AI_SCHED_W_READY) == 1 && !ai_sched_permuted) {
+        uint64_t count = 0;
+        unsigned char *v = NULL;
+        EnterCriticalSection((CRITICAL_SECTION *)(w + AI_SCHED_W_LIST_LOCK));
+        if (ai_sched_list(w, &count) && count <= AI_SCHED_ORDER_CAP && read_local(w + AI_SCHED_W_LIST, &v, 8) &&
+            ai_sched_order_plan(v, (unsigned)count, ai_sched_keys, ai_sched_perm)) {
+            unsigned at = 0, left = 0;
+            for (unsigned i = 0; i < count; i++) {
+                uint32_t entry = ai_sched_perm[i];
+                if (at < n && session[at] == ai_sched_keys[entry]) {
+                    ++at;
+                } else {
+                    ai_sched_left_out[entry] = 1;
+                    ++left;
+                }
+            }
+            ok = at == n;
+            if (ok) {
+                ai_sched_left = left;
+            } else {
+                memset(ai_sched_left_out, 0, sizeof(ai_sched_left_out));
+            }
+        }
+        LeaveCriticalSection((CRITICAL_SECTION *)(w + AI_SCHED_W_LIST_LOCK));
+    }
+    LeaveCriticalSection((CRITICAL_SECTION *)(w + AI_SCHED_W_READY_LOCK));
+    return ok;
+}
+/* MoveWorker, inside the gated publish, ready lock held: the kicked pass waits. A late joiner's list ends, for the
+ * pass, before the entries that are left out. */
 static int ai_sched_order_apply(unsigned char *w) {
     uintptr_t bounds[2];
     uint64_t priority = 0;
@@ -528,6 +578,7 @@ static int ai_sched_order_apply(unsigned char *w) {
         plan = ai_sched_order_plan(v, count, ai_sched_keys, ai_sched_perm);
         if (plan == 1) {
             uint64_t moved = 0, hash = 0xcbf29ce484222325ULL, portable = priority;
+            unsigned kept = count > ai_sched_left ? count - ai_sched_left : 0;
             if (count) {
                 memcpy(ai_sched_order_copy, v, (size_t)count * 32);
             }
@@ -540,7 +591,14 @@ static int ai_sched_order_apply(unsigned char *w) {
                 if (priority < count && ai_sched_perm[i] == priority) {
                     portable = i;
                 }
-                hash = ai_sched_fnv(hash, ai_sched_keys[ai_sched_perm[i]]);
+                if (i < kept) {
+                    hash = ai_sched_fnv(hash, ai_sched_keys[ai_sched_perm[i]]);
+                }
+            }
+            if (ai_sched_left) {
+                bounds[1] = bounds[0] + (uintptr_t)kept * 32;
+                *(volatile uintptr_t *)(w + AI_SCHED_W_LIST + 8) = bounds[1];
+                ++ai_sched_left_passes;
             }
             *(volatile uint64_t *)(w + AI_SCHED_W_PRIORITY) = portable;
             ai_sched_order_bounds[0] = bounds[0];
@@ -549,8 +607,8 @@ static int ai_sched_order_apply(unsigned char *w) {
             ai_sched_priority_native = priority;
             ai_sched_priority_portable = portable;
             ai_sched_order_moved += moved;
-            ai_sched_order_hash = ai_sched_fnv(hash, portable < count ? ai_sched_keys[ai_sched_perm[portable]]
-                                                                      : UINT64_MAX);
+            ai_sched_order_hash =
+                    ai_sched_fnv(hash, portable < kept ? ai_sched_keys[ai_sched_perm[portable]] : UINT64_MAX);
             ai_sched_permuted = 1;
             ++ai_sched_orders;
             ok = 1;
@@ -614,6 +672,9 @@ static int ai_sched_order_restore(unsigned char *w) {
                     memcpy(v + (size_t)ai_sched_perm[i] * 32, ai_sched_order_copy[i], 32);
                 }
                 *(volatile uint64_t *)(w + AI_SCHED_W_PRIORITY) = ai_sched_priority_native;
+                if (ai_sched_left) {
+                    *(volatile uintptr_t *)(w + AI_SCHED_W_LIST + 8) = bounds[0] + (uintptr_t)count * 32;
+                }
                 ai_sched_permuted = 0;
                 ++ai_sched_order_restores;
                 result = 1;
@@ -734,6 +795,8 @@ static int ai_sched_status(char *out, size_t capacity) {
     status_u64(&row, "order_restores", ai_sched_order_restores);
     status_int(&row, "permuted", ai_sched_permuted);
     status_uint(&row, "order_count", ai_sched_order_count);
+    status_uint(&row, "left_out", ai_sched_left);
+    status_u64(&row, "left_passes", ai_sched_left_passes);
     status_u64(&row, "order_moved", ai_sched_order_moved);
     status_u64(&row, "order_fallback", ai_sched_order_fallback);
     status_u64(&row, "order_unmapped", ai_sched_order_unmapped);

@@ -13,10 +13,19 @@ static int vsc_read_ok(void *p, uint64_t id) {
     uint64_t now = 0;
     return p && read_local((unsigned char *)p + 8, &now, 8) && now == id;
 }
-/* How many new scenes: C and D, or one per further slot beyond four (B and the new ones serve every sector
- * but slot 1's). */
+/* How many new scenes at the first frame (B is there): two for every slot but the first. All of them can leave
+ * their sectors in one step (a load puts everybody back where they stood), and a scene that was left rests.
+ * Tests only: X4LS_SCENE_START=0 to 9 is that number, and the table grows as ever (for a late join into a
+ * grown one: with a seat still open those who play cannot use up the shipped number on purpose). */
 static unsigned vsc_extra_count(void) {
-    const unsigned n = pilot_slot_count > 4u ? pilot_slot_count - 2u : 2u;
+    char text[8];
+    unsigned n = pilot_slot_count > 2u ? 2u * (pilot_slot_count - 1u) - 1u : 2u;
+    if (!vsc_spare_on) {
+        n = pilot_slot_count > 4u ? pilot_slot_count - 2u : 2u;
+    } else if (GetEnvironmentVariableA("X4LS_SCENE_START", text, sizeof(text)) == 1 && text[0] >= '0' &&
+               text[0] <= '9') {
+        n = (unsigned)(text[0] - '0');
+    }
     return n < VSC_EXTRA ? n : VSC_EXTRA;
 }
 /* B from the image, C, D (E..) new. Frame thread, first frame. */
@@ -33,17 +42,19 @@ static void *vsc_new_scene(void) {
     return (vsc_ctor_native ? vsc_ctor_native : (vsc_ctor_fn)(void *)(X4P(VSC_CTOR)))(
             self, &name, 0, VSC_BODIES, VSC_BODIES, VSC_BODIES);
 }
-/* X4LS_SCENE_A_KEEP (answer.h vsc_a_keeps_sector): read when the scenes are made; on unless it is "0". */
-static void vsc_a_keep_read(void) {
+/* Read when the scenes are made; on unless it is "0": X4LS_SCENE_A_KEEP (answer.h vsc_a_keeps_sector),
+ * X4LS_SCENE_SPARE (the scenes beyond one per player: vsc_extra_count, vsc_grow). */
+static int vsc_switch_read(const char *name) {
     char text[8];
-    const DWORD n = GetEnvironmentVariableA("X4LS_SCENE_A_KEEP", text, sizeof(text));
-    vsc_a_keep_on = !(n == 1 && text[0] == '0');
+    const DWORD n = GetEnvironmentVariableA(name, text, sizeof(text));
+    return !(n == 1 && text[0] == '0');
 }
 static int vsc_create(void) {
     void *b = NULL;
     if (!read_local(X4P(VSC_SCENE_B), &b, 8) || !b) {
         return 0;
     }
+    vsc_spare_on = vsc_switch_read("X4LS_SCENE_SPARE");
     void *made[VSC_EXTRA];
     const unsigned n = vsc_extra_count();
     for (unsigned i = 0; i < n; i++) {
@@ -60,7 +71,7 @@ static int vsc_create(void) {
         vsc_entries[1 + i].scene = made[i];
         vsc_extra[i] = made[i];
     }
-    vsc_a_keep_read();
+    vsc_a_keep_on = vsc_switch_read("X4LS_SCENE_A_KEEP");
     vsc_created = 1;
     return 1;
 }
@@ -84,6 +95,38 @@ static int vsc_free(const vsc_entry_t *e, uint64_t tick) {
         return 1;
     }
     return vsc_empty(e->scene) ? 2 : 0;
+}
+/* One more scene, when every one is held or rests: its entry, VSC_ENTRIES when the table is full or X4 makes
+ * none. A sector without a scene has no floor and no hull, for good: what is in it asks once, as its level
+ * rises. */
+static unsigned vsc_grow(void) {
+    unsigned k = 1;
+    while (k < VSC_ENTRIES && vsc_entries[k].scene) {
+        ++k;
+    }
+    if (!vsc_spare_on || !vsc_created || k == VSC_ENTRIES || !(vsc_extra[k - 1] = vsc_new_scene())) {
+        return VSC_ENTRIES;
+    }
+    vsc_entries[k].scene = vsc_extra[k - 1];
+    ++vsc_grown;
+    return k;
+}
+/* The scene for `sector`: the one that still rests from it, for what stands there is in it and does not ask
+ * again (*how 3); else the first that is free (B first; *how as vsc_free); VSC_ENTRIES when none is. */
+static unsigned vsc_first_free(void *sector, uint64_t tick, int *how) {
+    unsigned k = 0;
+    for (; vsc_spare_on && sector && k < VSC_ENTRIES; k++) {
+        const vsc_entry_t *const e = &vsc_entries[k];
+        if (e->scene && !e->sector && e->released && e->left == sector) {
+            *how = 3;
+            return k;
+        }
+    }
+    k = 0;
+    while (k < VSC_ENTRIES && !(*how = vsc_free(&vsc_entries[k], tick))) {
+        ++k;
+    }
+    return k;
 }
 /* The table for this frame, from the latched view points; home is view point 1's sector (A's). */
 static int vsc_a_pin_from(void *scene, void *next);
@@ -196,6 +239,7 @@ static void vsc_latch_home(uint64_t tick, void *current) {
     /* Nobody in it any more: back to the pool once empty, after the grace at the latest. */
     for (unsigned k = 0; k < VSC_ENTRIES; k++) {
         if (vsc_entries[k].sector && !vsc_entries[k].point) {
+            vsc_entries[k].left = vsc_entries[k].sector;
             vsc_entries[k].sector = NULL;
             vsc_entries[k].released = tick;
             ++vsc_releases;
@@ -214,18 +258,16 @@ static void vsc_latch_home(uint64_t tick, void *current) {
         if (held) {
             continue;
         }
-        unsigned k = 0;
         int free = 0;
-        while (k < VSC_ENTRIES && !(free = vsc_free(&vsc_entries[k], tick))) {
-            ++k;
-        }
-        if (k == VSC_ENTRIES) {
+        unsigned k = vsc_first_free(sectors[i], tick, &free);
+        if (k == VSC_ENTRIES && (k = vsc_grow()) == VSC_ENTRIES) {
             ++vsc_blocked_now;
             continue;
         }
         if (free == 2) {
             ++vsc_early;
         }
+        vsc_returns += free == 3;
         vsc_entries[k].point = points[i];
         vsc_entries[k].view = i;
         vsc_entries[k].released = 0;
@@ -235,6 +277,11 @@ static void vsc_latch_home(uint64_t tick, void *current) {
     }
     if (vsc_blocked_now) {
         ++vsc_blocked_ticks;
+    }
+    /* One stays free for who arrives inside a step (answer.h vsc_lazy_scene). */
+    int spare = 0;
+    if (vsc_first_free(NULL, tick, &spare) == VSC_ENTRIES) {
+        (void)vsc_grow();
     }
     vsc_view_forget();
     for (unsigned i = 0; i < view_count && i < VIEW_MAX; i++) {

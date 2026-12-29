@@ -82,6 +82,20 @@ keeps 1,000.
 In most of those stands the main thread sat in X4's main loop (where=2) and waited there for the step's own thread, X4's MoveWorker,
 which no row named. The row of a test game that asks for shorter stands ends with that thread's stack, step=; a player's row has none.
 
+## This PC waited for the relay (27 Dec 2026)
+
+A player's game stood for 4 to 6.5 s every eight to ten minutes, some 67 times in twelve hours. The relay said each time that it waited
+for player 2, and player 2's own logs held nothing: the wait for the relay is no stretch, so the watch leaves it out. A line that is
+silent and a PC that stands looked the same. When a wait of 2 s or longer is over there is now one row, written by the watch's thread:
+
+`STEP_HANG_RELAY tick= ms= watch_gap_ms= at= ended= skipped=`
+
+`ms=` is the time the step number stood while the main thread only went round in short pieces, to a poll (250 ms) exact.
+`watch_gap_ms=` is the longest time between two polls of the watch: near `ms=` the whole PC (or X4's process) stood; near 250 the PC ran
+and nothing came. A row with a small `ms=` and a long gap is a stand in which the step went on before the next poll. When everybody waits
+for one PC the others have the row too: whom the relay waited for stands in its log (`HITCH held_by=`), and the steps match by `at=`. At
+most one row in ten seconds (`skipped=` counts those between) and 512 in one X4. No address is in it.
+
 ## The thread that reads the files (26 Dec 2026)
 
 A step stood for 5 s because X4's asset loader stood, and the loader's own stack showed only that it slept: X4's one file

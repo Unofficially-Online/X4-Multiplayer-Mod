@@ -112,6 +112,14 @@ class CollectorTests(unittest.TestCase):
             self.assertTrue(self.keeper.line(1, row, self.profiles[1]))
             self.assertEqual(self.keeper.slot_rows[(1, NAME, 541)][2].get('throttle'), kept)
 
+    def test_the_ship_a_player_in_the_spacesuit_left_comes_with_its_row(self):
+        row = (f'[X4LAN] NATIVE_GATE SAVE_SLOT name={NAME} tick=541 slot=2 player=502 ship=1002 walking=0 inventory=- research=- '
+               'active=- chat=- post=- aboard=- left=249361 at=516')
+        for text, kept in ((row, '000000000003ce11'), (row.replace(' left=249361', ''), None), (row.replace('249361', '0'), None)):
+            self.keeper.slot_rows.clear()
+            self.assertTrue(self.keeper.line(1, text, self.profiles[1]))
+            self.assertEqual(self.keeper.slot_rows[(1, NAME, 541)][2].get('left'), kept, text)
+
     def test_where_a_slot_stood_on_foot_comes_with_the_later_row(self):
         for text, kept in (('256679:1.25,-0.5,3e-05,0.6,-1.0000001', {'room': '000000000003eaa7', 'x': 1.25, 'y': -0.5, 'z': 3e-05, 'fx': 0.6, 'fz': -1.0}),
                            ('-', None), ('none', None), ('0:1,2,3,0,1', None), ('256679:1,2,3,0', None), ('256679:1,2,nan,0,1', None),
@@ -496,6 +504,55 @@ class ContinueTests(unittest.TestCase):
         state = json.loads((self.root / 'new/continued-from.json').read_text())
         self.assertEqual((state['kept_player'], state['removed_players']), ('0000000000069539', ['0000000000160455']))
 
+    def test_what_scripts_keep_on_a_player_goes_on_with_them(self):
+        """27 Dec, md-0296m5-coverb-back: player 1 kept X4's cover ability behind a Resync, player 2 lost it."""
+        text = save_text(2).replace(' owner="player" id="[0x160455]">\n', ' owner="player" cover="yaki" id="[0x160455]">\n<blackboard>\n'
+                                    '<value name="$x4ep1_player_cover_ability" type="table" value="7"/>\n'
+                                    '<value name="$X4LAN_Container" type="component" value="[0x3ce11]"/>\n</blackboard>\n')
+        text = text.replace('<md>\n', '<refs type="list">\n</refs>\n<refs type="table">\n<ref id="7"/>\n</refs>\n<md>\n')
+        self.assertIn('cover="yaki"', text)
+        memory = {'object': '0000000000160455', 'names': ['$x4ep1_player_cover_ability'], 'cover': True}
+        value = '<value name="$X4LAN_Kept_0000000000160455_1" type="table" value="7"/>'
+        for beside in ('1', '0'):   # the copy beside the scan and the one after it
+            for fast in ('1', '0'):
+                with self.subTest(beside=beside, fast=fast), mock.patch.dict('os.environ', {'X4MP_COPY_BESIDE_SCAN': beside, 'X4MP_COPY_NATIVE': fast}):
+                    logs = []
+                    self.prepare(self.milestone(text), log=logs.append)
+                    with gzip.open(self.root / 'new/session-save.xml.gz', 'rt') as f:
+                        copy = f.read()
+                    self.assertEqual((copy.count(value), copy.count('$X4LAN_Container')), (1, 0))
+                    self.assertGreater(copy.index(value), copy.index('<md>'))
+                    session = json.loads((self.root / 'new/session.json').read_text())
+                    self.assertEqual(session['continue']['slots']['2']['memory'], memory)
+                    milestone.tools()[1].check_continue(session['continue'])
+                    self.assertTrue(any('1 value(s) scripts keep on it go to its new one' in line for line in logs), logs)
+                    shutil.rmtree(self.root / 'new')
+        # a player who did not come back in that session: the values wait in the save, the next session is told of them again
+        first = json.loads(json.dumps(FIRST))
+        first['continue'] = {'format': 'X4LAN_CONTINUE_1', 'name': NAME, 'slots': {'2': {'inventory': [], 'memory': memory}}}
+        gone = {'session': first, 'slots': {'2': {'ship': '000000000003ce11'}}}
+        self.assertEqual(milestone.slot_state(2, gone, {}, 'coop', [2])[1]['memory'], memory)
+
+    def test_a_second_resync_at_once_does_not_lose_what_the_first_was_to_give_back(self):
+        """share-audit, 27 Dec: saved within three seconds of a load, the new person is there with nothing on it."""
+        memory = {'object': '00000000000abcde', 'names': ['$x4ep1_player_cover_ability'], 'cover': True}
+        waits = ('<value name="$X4LAN_Kept_00000000000abcde" type="integer" value="1"/>\n'
+                 '<value name="$X4LAN_Kept_00000000000abcde_1" type="table" value="7"/>\n')
+        for there in (True, False):   # the mark says whether they were given
+            text = save_text(2).replace('<md>\n', '<refs type="list">\n</refs>\n<refs type="table">\n<ref id="7"/>\n</refs>\n<md>\n<vars>\n'
+                                        + (waits if there else '<value name="$Other" type="integer" value="1"/>\n') + '</vars>\n')
+            session = json.loads(json.dumps(FIRST))
+            session['continue'] = {'format': 'X4LAN_CONTINUE_1', 'name': NAME, 'slots': {'2': {'inventory': [], 'memory': memory}}}
+            logs = []
+            self.prepare(self.milestone(text, session=session), log=logs.append)
+            block = json.loads((self.root / 'new/session.json').read_text())['continue']
+            self.assertEqual(block['slots']['2'].get('memory'), memory if there else None)
+            self.assertEqual(any('were still waiting for its new one' in line for line in logs), there, logs)
+            milestone.tools()[1].check_continue(block)
+            with gzip.open(self.root / 'new/session-save.xml.gz', 'rt') as f:
+                self.assertEqual(f.read().count('$X4LAN_Kept_00000000000abcde'), 2 if there else 0)
+            shutil.rmtree(self.root / 'new')
+
     def test_an_inventory_not_read_at_the_save_is_the_saved_player_objects_or_said_to_be_lost(self):
         # an outside reading, 16 Dec: a failed read must not become an empty inventory at Continue without a word
         row1 = {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []}
@@ -772,6 +829,58 @@ class ContinueTests(unittest.TestCase):
                 shutil.rmtree(self.root / 'new')
             self.assertEqual(*sessions)
 
+    def test_dlc_the_save_lacks_are_taken_in_by_player_1s_x4_alone(self):
+        """x4ls continue --add-dlc (26 Dec): a load makes what a DLC brings unlike on two PCs (game.leave_out_for), so one X4
+        takes it in, the other places open, and everybody continues from the save it makes."""
+        from lockstep.launcher import game
+        with_dlcs = lambda text, *names: text.replace('</info>', '<patches>\n' + ''.join(
+            f'<patch extension="{name}" version="900" name="{name}"/>\n' for name in names) + '</patches>\n</info>', 1)
+        packs = ('ego_dlc_mini_02', 'ego_dlc_mini_01')
+        for name in ('ego_dlc_split', 'ego_dlc_boron', *packs):
+            (self.root / 'X4/extensions' / name).mkdir(parents=True)
+            (self.root / 'X4/extensions' / name / 'content.xml').write_text(f'<content id="{name}" version="900">', encoding='utf-8')
+        path, rows = self.milestone(with_dlcs(save_text(2), 'ego_dlc_split')), []
+        before = path.read_bytes()
+        with mock.patch.object(game, 'NOT_IN_VIEWS', game.NEVER_RUN):
+            _, calls = self.prepare(path)   # as ever: what the save lacks stays out
+            self.assertEqual(game.leave_out_for(self.root / 'new' / milestone.SESSION_SAVE, self.root / 'X4', rows.append),
+                             ('ego_dlc_boron', *sorted(packs)))
+            self.assertFalse((self.root / 'new' / game.ADD_FILE).exists())
+            self.assertNotIn('--open', calls[0])
+            shutil.rmtree(self.root / 'new')
+            _, calls = self.prepare(path, add_dlcs=packs)
+            self.assertEqual(game.leave_out_for(self.root / 'new' / milestone.SESSION_SAVE, self.root / 'X4', rows.append), ('ego_dlc_boron',))
+            shutil.rmtree(self.root / 'X4/extensions/ego_dlc_mini_02')
+            with self.assertRaisesRegex(SystemExit, 'cannot be taken in'):
+                game.leave_out_for(self.root / 'new' / milestone.SESSION_SAVE, self.root / 'X4', rows.append)
+        self.assertEqual(game.added_dlcs(self.root / 'new' / milestone.SESSION_SAVE), tuple(sorted(packs)))
+        self.assertEqual(calls[0][calls[0].index('--open') + 1], '2')   # nobody but player 1 is there
+        self.assertEqual((path.read_bytes(), game.added_dlcs(path)), (before, ()))   # the older save stays as it is
+
+    def test_dlc_come_only_into_a_save_with_everybody_in_their_own_seat(self):
+        """A player who is away while the DLC is taken in begins in their own ship's seat: a room or the suit would be lost."""
+        text = save_text(2).replace('</info>', '<patches>\n<patch extension="ego_dlc_mini_02" version="900" name="Envoy"/>\n</patches>\n</info>', 1)
+        seated = json.loads(json.dumps(self.SUIT_ROWS))
+        seated['2']['ship'] = '000000000003ce11'
+        walks = json.loads(json.dumps(seated))
+        walks['2']['walking'] = True
+        host = json.loads(json.dumps(seated))
+        host['1']['walking'] = True
+        suit = save_text(2, slot2_suit=True).replace('</info>', '<patches>\n</patches>\n</info>', 1)
+        for what, save, slots, add, why in (
+                ('on foot', text, walks, ('ego_dlc_mini_01',), 'player 2 was on foot'),
+                ('the host on foot', text, host, ('ego_dlc_mini_01',), 'player 1 was on foot'),
+                ('in the suit', suit, self.SUIT_ROWS, ('ego_dlc_mini_01',), 'player 2 was out in the spacesuit'),
+                ('there already', text, seated, ('ego_dlc_mini_02',), 'has Envoy Pack already'),
+                ('another DLC', text, seated, ('ego_dlc_terran', 'ego_dlc_mini_01'), 'Cradle of Humanity cannot be added'),
+                ('no row', text, {'1': seated['1']}, ('ego_dlc_mini_01',), 'player 2 was somewhere the save does not say'),
+                ('a save that names none', save_text(2).replace('</info>', ''), seated, ('ego_dlc_mini_01',), 'does not say which DLC')):
+            with self.subTest(what):
+                shutil.rmtree(self.root / 'new', ignore_errors=True)
+                with self.assertRaisesRegex(milestone.ContinueError, why):
+                    self.prepare(self.milestone(save, slots), add_dlcs=add)
+                self.assertFalse((self.root / 'new/dlc-add.json').exists())
+
     def test_a_process_of_its_own_gives_the_same_refusal_and_its_end_the_same_continue(self):
         path = self.milestone()
         bad = dict(milestone=path, gate_dll=self.root / 'gate.dll', out=self.root / 'new', players=9)
@@ -839,6 +948,14 @@ class ContinueTests(unittest.TestCase):
         # no lastcontrolled: the slot's ship of the session's start, when it is in the save and the players'
         first = dict(json.loads(json.dumps(FIRST)), hulls={'2': '000000000003ce11'})
         self.prepare(self.milestone(save_text(2, slot2_suit=True, left=None), slots=self.SUIT_ROWS, session=first))
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual((session['hulls'], session['continue']['slots']['2']['suit']), ({'2': '00000000001968fd'}, '000000000003ce11'))
+        # 27 Dec: behind every load a player 2 out in the suit had no way home (CONTINUE_PLACE suit home=-): their player object
+        # is off X4's tree, and the start's ship is another load's. The row says the ship they left.
+        self.setUp()
+        rows = json.loads(json.dumps(self.SUIT_ROWS))
+        rows['2']['left'] = '000000000003ce11'
+        self.prepare(self.milestone(save_text(2, slot2_suit=True, left=None), slots=rows))
         session = json.loads((self.root / 'new/session.json').read_text())
         self.assertEqual((session['hulls'], session['continue']['slots']['2']['suit']), ({'2': '00000000001968fd'}, '000000000003ce11'))
         # neither: the ship it left is X4's own player's (another slot's) and the start's ship is not in the save
@@ -913,8 +1030,9 @@ class ContinueTests(unittest.TestCase):
         line = (f'[X4LAN] NATIVE_GATE SAVE_SLOT name={NAME} tick=541 slot=2 player=1 ship=2 walking=0 inventory=none research=- '
                                      'active=- chat=- post=- aboard=gunnercontrol:256679 at=516')
         match = saves.SAVE_SLOT.search(line)
-        self.assertEqual(match.groups()[-2:], ('-', 'gunnercontrol:256679'))
-        self.assertEqual(saves.SAVE_SLOT.search(line.replace(' aboard=gunnercontrol:256679', '')).groups()[-2:], ('-', None))   # an older row
+        self.assertEqual(match.groups()[-3:], ('-', 'gunnercontrol:256679', None))
+        self.assertEqual(saves.SAVE_SLOT.search(line.replace(' aboard=gunnercontrol:256679', '')).groups()[-3:], ('-', None, None))   # an older row
+        self.assertEqual(saves.SAVE_SLOT.search(line.replace(' at=516', ' left=249361 at=516')).groups()[-2:], ('gunnercontrol:256679', '249361'))
 
     def test_a_save_with_player_1_on_foot_continues_as_saved(self):
         # 7 Dec: the session starts with player 1 walking where it stood (the gate's pfoot_walking_start)
@@ -1048,7 +1166,8 @@ class ContinueTests(unittest.TestCase):
         keeper.poll()
         sidecar = json.loads((runs / 'c1-t18000.json').read_text())
         self.assertEqual((sidecar['kind'], sidecar['name'], sidecar['tick'], sidecar['prepared']), ('periodic', 'c1-t18000', 18000, True))
-        with mock.patch.object(milestone, 'game_data_root', side_effect=AssertionError('current copy rebuilt')):
+        with mock.patch.object(milestone, 'game_data_root', side_effect=AssertionError('current copy rebuilt')), \
+                mock.patch.dict(milestone.os.environ, {'X4LS_HQ_PLOTS': '0'}):   # that asks this PC's game data once: test_two_headquarters.py
             _, calls = self.prepare(runs / 'c1-t18000.xml.gz')
         # The new-session default must not replace the 10-minute interval written by the earlier session.
         cmd = calls[0]
@@ -1130,7 +1249,8 @@ class ContinueTests(unittest.TestCase):
             shutil.rmtree(self.root / 'new')
             first['slots']['2']['plots'] = plots
             said.clear()
-            with mock.patch.object(milestone, 'game_data_root', side_effect=AssertionError('game data asked')):
+            with mock.patch.object(milestone, 'game_data_root', side_effect=AssertionError('game data asked')), \
+                    mock.patch.dict(milestone.os.environ, {'X4LS_HQ_PLOTS': '0'}):
                 self.prepare(self.milestone(session=first), log=said.append)
             self.assertEqual(json.loads((self.root / 'new/session.json').read_text())['slots']['2']['plots'], plots)
             self.assertFalse(any(line.startswith('story copies') and 'made again' in line for line in said), said)
@@ -1204,7 +1324,7 @@ class ContinueTests(unittest.TestCase):
     def new_ship(self):
         """The start's ship as this PC's game data gives it, without a game on the PC that runs the test."""
         stack, none = contextlib.ExitStack(), {'player': {}, 'blueprints': [], 'research': []}
-        catalog = mock.Mock(record=mock.Mock(return_value=none), defaults=mock.Mock(return_value=none))
+        catalog = mock.Mock(record=mock.Mock(return_value=none), defaults=mock.Mock(return_value=none), scripts=None)
         stack.enter_context(mock.patch.object(milestone, 'game_data_root', return_value=self.root))
         stack.enter_context(mock.patch.object(milestone, 'start_catalog', return_value=catalog))
         stack.enter_context(mock.patch.object(milestone, 'hq_plots'))
@@ -1615,12 +1735,15 @@ class ContinueTests(unittest.TestCase):
 
     def test_a_wreck_is_no_way_home_for_a_player_in_the_suit(self):
         ship = lambda **more: {'class': 'ship_m', 'owner': 'x4lan_player2', **more}
-        first, left = {'hulls': {'2': '[0x2]'}}, {'home': '[0x1]'}
+        first, left = {'hulls': {'2': '[0x2]'}}, (None, '[0x1]')
         home = lambda components, taken=(): milestone.suit_home(2, left, first, components, set(taken), 'x4lan_player2')
         self.assertEqual(home({'[0x1]': ship(), '[0x2]': ship()}), '[0x1]')
         self.assertEqual(home({'[0x1]': ship(wreck=True), '[0x2]': ship()}), '[0x2]')
         self.assertIsNone(home({'[0x1]': ship(wreck=True), '[0x2]': ship(owner='player')}))    # the other one was given away
         self.assertIsNone(home({'[0x1]': ship(wreck=True), '[0x2]': ship()}, ['[0x2]']))
+        left = ('[0x3]', '[0x1]')   # the game's own word first, what the player object last controlled behind it
+        self.assertEqual(home({'[0x1]': ship(), '[0x2]': ship(), '[0x3]': ship()}), '[0x3]')
+        self.assertEqual(home({'[0x1]': ship(), '[0x2]': ship(), '[0x3]': ship(wreck=True)}), '[0x1]')
 
     def test_a_player_killed_in_the_suit_has_no_ship_in_the_save(self):
         """25 Dec: from a death in the spacesuit to the new ship (300 steps and 15) the save's row names the suit, which is gone:

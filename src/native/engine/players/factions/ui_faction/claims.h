@@ -70,6 +70,26 @@ static const uifac_claim uifac_claims[] = {
         {"SetNotificationTypeEnabled", "sb", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, -1},
 };
 
+/* ---- X4's readers of a rule ---- */
+
+/* Asked for a number one of our creates answered, they are asked for X4's own once it is known (tokens.h).
+ * id_at: which argument the number is; a table without them (Linux) leaves them X4's. */
+static const struct {
+    const char *name;
+    unsigned char kind, id_at;
+} uifac_reads[] = {
+        {"GetBlacklistInfo2", UIFAC_K_BLACKLIST, 1}, {"GetBlacklistInfoCounts", UIFAC_K_BLACKLIST, 0},
+        {"GetFightRuleInfo", UIFAC_K_FIGHT, 1},      {"GetFightRuleInfoCounts", UIFAC_K_FIGHT, 0},
+        {"GetTradeRuleInfo", UIFAC_K_TRADE, 1},      {"GetTradeRuleInfoCounts", UIFAC_K_TRADE, 0},
+};
+#define UIFAC_READS (sizeof(uifac_reads) / sizeof(*uifac_reads))
+static struct {
+    unsigned short read_of[UIFAC_READS]; /* each one's guard entry, UIGUARD_MAX none */
+    volatile LONG64 reads; /* answered by X4's own number of a rule */
+    volatile LONG64 friends; /* records that named another player's company's rule: a mod's, kept for all */
+    volatile LONG64 owners; /* calls about this player's things in a word that is nobody's, sent from here */
+} uifac_rules;
+
 /* ---- The stock struct layouts ---- */
 
 /* As menu_playerinfo.lua, helper.lua and menu_station_overview.lua declare them; the Lua half compares them

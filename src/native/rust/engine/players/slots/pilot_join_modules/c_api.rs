@@ -188,6 +188,14 @@ x4::c_api! {
         fn tx_dead(value: u32) = "(void)(pjoin_m5_buffer()->death_dead = value)";
         fn tx_released(value: u32) = "(void)(pjoin_m5_buffer()->death_released = value)";
         fn tx_retired(value: u32) = "(void)(pjoin_m5_buffer()->death_retired = value)";
+        fn tx_suited(on: u32) = "(void)(pjoin_m5_buffer()->vehicle_suit = on)";
+        fn suited() -> c_int = "pveh_in_suit";
+        fn tx_vehicle(until: u64) = "(void)(pjoin_m5_buffer()->vehicle_until[0] = until)";
+        fn tx_aboard(until: u64) = "(void)(pjoin_m5_buffer()->vehicle_until[1] = until)";
+        fn tx_dropped() = "(void)(pjoin_m5_buffer()->dropped = pilot_dropped)";
+        fn tx_drop_from(i: usize) = "(void)(pjoin_m5_buffer()->drop_from[i] = pilot_drop_from[i])";
+        fn vehicle_until() -> u64 = "pveh_allow_until";
+        fn aboard_until() -> u64 = "pveh_aboard_until";
         fn mark_missile(bit: u32) = "(void)(pjoin_m5_buffer()->missiles |= bit)";
         fn tx_foot(value: u32) = "(void)(pjoin_m5_buffer()->foot_state = value)";
         fn tx_walking(value: u32) = "(void)(pjoin_m5_buffer()->walking = value)";
@@ -271,6 +279,10 @@ x4::c_api! {
         fn death_restore() = "memcpy(pdeath_slots, pjoin_m5_rx.death, sizeof(pdeath_slots))";
         fn restore_released() = "(void)(pdeath_released = pjoin_m5_rx.death_released)";
         fn restore_retired() = "(void)(pdeath_retired = pjoin_m5_rx.death_retired)";
+        fn restore_suited() = "(void)(pveh_in_suit = pjoin_m5_rx.vehicle_suit != 0)";
+        fn restore_vehicle() = "(void)(pveh_allow_until = pjoin_m5_rx.vehicle_until[0])";
+        fn restore_aboard() = "(void)(pveh_aboard_until = pjoin_m5_rx.vehicle_until[1])";
+        fn restore_drop(i: usize) = "(void)(pilot_drop_from[i] = pjoin_m5_rx.drop_from[i], pilot_dropped |= 1u << i)";
         fn copy_fire(slots: *const FireSlot) = "memcpy(pfire_slots, slots, sizeof(pfire_slots))";
         fn restore_alias_count() = "(void)(uirep_q_alias_count = pjoin_m5_rx.q_count)";
         fn restore_applied() = "memcpy(uirep_q_applied, pjoin_m5_rx.q_applied, sizeof(uirep_q_applied))";
@@ -290,6 +302,7 @@ x4::c_api! {
         rx_missiles: u32 = "pjoin_m5_rx.missiles";
         rx_foot: u32 = "pjoin_m5_rx.foot_state";
         rx_walking: u32 = "pjoin_m5_rx.walking";
+        rx_dropped: u32 = "pjoin_m5_rx.dropped";
     }
     constants {
         PJOIN_M5_VERSION = VERSION;

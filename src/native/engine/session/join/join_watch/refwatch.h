@@ -458,6 +458,7 @@ static void join_rw_apply(void) {
                 InterlockedIncrement64(&join_rw_failed);
                 continue;
             }
+            cprot_enter(); /* nobody halts all threads meanwhile (code_protect.h); this one must not be left out */
             if (SuspendThread(h) != (DWORD)-1) {
                 CONTEXT c;
                 memset(&c, 0, sizeof(c));
@@ -476,6 +477,7 @@ static void join_rw_apply(void) {
             } else {
                 InterlockedIncrement64(&join_rw_failed);
             }
+            cprot_leave();
             CloseHandle(h);
         }
         CloseHandle(snap);

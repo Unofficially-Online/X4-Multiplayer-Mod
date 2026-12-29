@@ -31,6 +31,8 @@ from pathlib import Path
 import re
 import time
 
+from . import playername
+
 KEEP_AUTOSAVES = 3
 ROWS_MAX = 12                 # games the page's state carries (the newest)
 SAVES_MAX = 16                # saves per game the page's state carries (the newest; x4ls saved-games --all lists all)
@@ -50,10 +52,16 @@ def clean(text, limit=NAME_BYTES):
     return kept.encode('utf-8')[:limit].decode('utf-8', 'ignore').strip()
 
 
+# What the game leaves out of a player's name (native_gate_chat_core.lua NAME_OUT): the names in a save are the game's.
+NOT_IN_GAME_NAMES = str.maketrans('', '', ':*[]<>{}()')
+
+
 def name_key(name):
     """The key of a chat name for the slot match (32 hex; None for no name): case and outer spaces do not count, nor
-    the " (2)" a second player of the same name is shown with (playername.distinct)."""
-    name = clean(re.sub(r' \([2-8]\)$', '', clean(name)))
+    the " (2)" a second player of the same name is shown with (playername.distinct), nor what the game leaves out: a
+    player "Ben (north)" stands as "Ben north" in the save and is known again under either."""
+    name = re.sub(r' \([2-8]\)$', '', clean(name)).translate(NOT_IN_GAME_NAMES)
+    name = clean(re.sub(r' +', ' ', name))
     if not name:
         return None
     return hashlib.sha256((KEY_PREFIX + name.casefold()).encode('utf-8')).hexdigest()[:32]
@@ -353,15 +361,16 @@ def match_note(names, own_name, players, own_slot_=None):
     plays (own_slot), whose ship that is, and what becomes of a player who is not there at the start."""
     slot, _how = own_slot({'own_slot': own_slot_, 'names': names, 'players': players}, own_name)
     mine = names.get(slot)
-    others = [names.get(k) or f'Player {k}' for k in range(1, players + 1) if k != slot]
+    others = [playername.drawn(names[k], k) if names.get(k) else f'Player {k}' for k in range(1, players + 1) if k != slot]
     who = f'You play player {slot}' + (f' ({mine})' if mine else '') + ': your own ship and missions, where you were.'
     rest = (f" {', '.join(others)} join{'s' if len(others) == 1 else ''} in the lobby to play their own. " if others else ' ')
     return who + rest + PARKED_NOTE
 
 
 def players_text(e):
-    """A save's players by their chat names, in slot order ("Ana, Tobi"; "Player K" for a slot without one)."""
-    names = e['names']
+    """A save's players by their chat names, in slot order ("Ana, Tobi"; "Player K" for a slot without one). The page counts
+    the slots by the commas (native_gate_lobby.lua SAVES.slot_choices), so a name's own comma is a space here."""
+    names = {k: ' '.join(name.replace(',', ' ').split()) for k, name in e['names'].items()}
     return clean(', '.join(names.get(k) or f'Player {k}' for k in range(1, e['players'] + 1)), 160)
 
 
@@ -371,7 +380,7 @@ def save_row(e, own_name='', now=None):
     2026-12-01 21:40; when: "Today 21:40", when_text), the game time played until it, and the note of match_note for
     this save's names. by: who saved it, for a save a player asked for ("Ana", "Player 2"; '' for the game's own saves)."""
     by = e.get('by')
-    by_text = (e['names'].get(by) or f'Player {by}') if type(by) is int else ''
+    by_text = (playername.drawn(e['names'][by], by) if e['names'].get(by) else f'Player {by}') if type(by) is int else ''
     return {'id': e['id'], 'kind': e['kind'], 'save': clean(e['label'], 80), 'description': clean(e.get('description'), 120),
             'by': by_text, 'players': e['players'],
             'names': players_text(e), 'date': time.strftime('%Y-%m-%d %H:%M', time.localtime(e['saved_at'])),

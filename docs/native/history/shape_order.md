@@ -152,6 +152,18 @@ A file the loader really needs longer for than 30 s (5 s before) no longer ends 
 `late_file=`, the step watch's `waiting=` names it meanwhile, and no step waits again before the loader is through
 with it. Such a PC may part from the others; the compare of the worlds finds that.
 
+## 28 Dec: a late join's admission
+
+MEASURED, two games of three players with two sectors apart, the third joining the fast way (third-three-0296m17t2 T
+2,371, third-swap-0296m17t2 T 2,260): at T the joiner's shapes had 5,700 parts fewer than the host's (10,874 against
+16,574 in 692 against 716 shapes), all in the other player's sector, and step T+1 appended 5,759 (1,590 in the second
+game); in every join without another sector 0. The parts stood in another order from then on. The admission lets X4 make
+the bodies of the other sectors, and it runs on X4's main thread while the MoveWorker stands; 'sync' and 'place' acted on
+the MoveWorker alone, so X4 left every part out whose file nobody had asked for yet and its own thread brought them a
+step late. Now a making of the admission (`join_ids_admit_load`, set around each of our calls into X4 there) counts as
+the simulation's thread (`step_makes_here`, runtime_ids/c_shared.h), here and in anim_load. In the SHAPE_ORDER row of
+T+1 `loads=` is then above `boot_loads=` and `appends=0`. No game yet.
+
 ## The stop and the pins
 
 Stop reason 135 (`SORDER_STOP_REASON`): a site no longer ours, a pin change, an append for another compound than

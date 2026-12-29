@@ -4,8 +4,9 @@ inside them (the split rule's 'apart'; a split it calls healed is no failure): t
 to do next, the other players' pages say the host decides. Nothing here changes the game; it only reads the rows the
 launcher already reads (the X4 log's gate rows with a step, the sync view's split rows, the relay's or master's desync).
 
-States: 'watching' -> 'checking' (a split seen, the verdict not yet) -> 'held' | 'split'. A healed split goes back to
-'watching'. A split that is still not judged CHECK_MAX_STEPS after it counts as a split (the split rule's own limit)."""
+States: 'watching' -> 'checking' (a split seen, the verdict not yet) -> 'held' | 'split' | 'alone' (no other
+player is in the round: nothing was compared, so nothing held). A healed split goes back to 'watching'. A split that is
+still not judged CHECK_MAX_STEPS after it counts as a split (the split rule's own limit)."""
 import re
 import threading
 import time
@@ -17,24 +18,31 @@ READER_EVERY_S = 1.0
 
 TEXT = {
     'held': 'Resync held: the game is in sync again.',
+    'alone': 'The game goes on: no other player is in it to compare it with.',
     'split_host': ('The Resync did not hold: out of sync again at step {tick}. Press Resync once more. If that does not '
                    'hold either: every player closes X4 Online and starts it again, then the host continues the last save.'),
     'split_other': 'Out of sync again after the Resync (step {tick}): the host decides what to do.',
 }
 
 
+def nobody_else(start):
+    """True when this PC starts the round with no other player in it (netplay.SessionStart: every other slot is empty)."""
+    empty = {int(k) for name in ('stand_in', 'open_slots', 'gone_at_start') for k in getattr(start, name, ()) or ()}
+    return not set(range(1, int(start.clients) + 1)) - empty - {int(start.slot)}
+
+
 class Hold:
     """One resync round's watch. say(state, text) is called once for 'held' or 'split'; log(line) for the launcher log."""
 
-    def __init__(self, host, round_no, say, log=print, tick_reader=None, clock=time.monotonic):
-        self.host, self.round_no, self.say, self.log = bool(host), int(round_no or 0), say, log
+    def __init__(self, host, round_no, say, log=print, tick_reader=None, clock=time.monotonic, alone=False):
+        self.host, self.round_no, self.say, self.log, self.alone = bool(host), int(round_no or 0), say, log, bool(alone)
         self.tick_reader, self.clock = tick_reader, clock
         self.state, self.step, self.split_tick = 'watching', 0, None
         self.read_at = None
         self.lock = threading.Lock()
 
     def done(self):
-        return self.state in ('held', 'split')
+        return self.state in ('held', 'split', 'alone')
 
     def line(self, line):
         """A line of this PC's X4 log: a gate row's step moves the watch on."""
@@ -107,11 +115,16 @@ class Hold:
         self.end(verdict)
 
     def end(self, verdict):
+        if verdict == 'held' and self.alone:
+            verdict = 'alone'
         with self.lock:
             if self.done():
                 return
             self.state = verdict
-        if verdict == 'held':
+        if verdict == 'alone':
+            text = TEXT['alone']
+            self.log(f'resync hold: round {self.round_no}: nothing compared, this PC plays alone ({self.step} steps)')
+        elif verdict == 'held':
             text = TEXT['held']
             self.log(f'resync hold: round {self.round_no}: held ({self.step} steps equal)')
         else:

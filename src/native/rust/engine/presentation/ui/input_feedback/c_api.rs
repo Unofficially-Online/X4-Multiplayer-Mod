@@ -4,8 +4,8 @@
 //! neighbours: pilot_stock and ui_replay (whose input), speech_local (the speaker, catch-up), actor_all (the word).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, Word, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, Word, flag};
 use x4::data::input_feedback_manager;
 use x4::{Address, CText, Row, image};
 

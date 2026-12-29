@@ -19,6 +19,7 @@
 /* Entry points (Lua methods in players/missions/mission_owners/mission_owners_lua.h; other callers named).
  *   mpp_arm()                       gate.missions_per_player(1): the probe, before step 1
  *   mpp_sched_arm()                 gate.mpp_sched(): the probe, after the MD modules armed
+ *   mpp_ties_run()                  gate.mpp_ties(): the probe, at one step behind a load, a late join
  *   mpp_frame_enter(cue), _leave    determinism/scripts/md/script_rng.h: every MD frame's start and end
  *   mpp_ai_frame_enter(context)     determinism/scripts/md/script_rng.h: every AI frame
  *   mpp_active_enter(k, pres), _leave   players/slots: every slot and presentation scope
@@ -36,10 +37,15 @@
  *   native_gate_missions_per_player             on: the table, the frames, the calls, the active missions
  *   native_gate_missions_per_player_offers      on: generic offers around every player (mpp_generate)
  *   native_gate_missions_per_player_ai_frames   on: AI frames of a player's own entities (mpp_ai_on)
+ *   native_gate_company_ai_frames               off until proven live: AI frames of a player 2+ company's
+ *                                               ships and stations (mpp_ai_company_on)
  *   native_gate_notices_per_player              on: the notice scripts' frames, the live stream's too
  *                                               (mpp_notices_on)
  *   native_gate_shared_groups                   on: every unowned script, by the event's object
  *                                               (mpp_groups_on); set off for mixed Windows/Linux games
+ *   native_gate_mod_events                      on: the scripts of the session's mods (native_gate_mod_scripts),
+ *                                               by whose company's ship or station the event is about
+ *                                               (mpp_mod_count)
  *   native_gate_story, native_gate_plot_first, native_gate_plot_owned   session-supplied names
  *   Stop reason: none of its own; a call scope that cannot be entered stops the UI replay.
  *   Status: mpp_status, the MPP row; rows MPP_NOTICE and MPP_SWITCH; tools parse their keys. */
@@ -51,10 +57,14 @@
  *   players/missions/mission_owners/notices.h  a player's own notices and the shared groups
  *   players/missions/mission_owners/claims.h   claims of a cue for a slot
  *   players/missions/mission_owners/place.h    place events and place trees
+ *   x4/mission_owners/hold.h                   behind a load a part waits until its player sits
+ *   x4/mission_owners/leaks.h                  the mission behind a leak belongs to who opened it
  *   players/missions/mission_owners/hooks.h    root instances and the MD scheduler's calls
  *   players/missions/mission_owners/offers.h   the session's end, a slot's offers, the mission's faction
  *   players/missions/mission_owners/pay.h      a script's payment in a slot's name
+ *   x4/mission_owners/mods.h                   a mod's background scripts hear an event as whom it concerns
  *   players/missions/mission_owners/frames.h   the frame rule
+ *   x4/mission_owners/ties.h                   a waiting step hears its own player behind a load, a late join
  *   players/missions/mission_owners/ai.h       AI frames of a slot's own entities
  *   players/missions/mission_owners/active.h   replayed calls and the active mission per slot
  *   players/missions/mission_owners/active_order.h  the order in which missions were active
@@ -69,10 +79,14 @@
 #include "players/missions/mission_owners/notices.h"
 #include "players/missions/mission_owners/claims.h"
 #include "players/missions/mission_owners/place.h"
+#include "x4/mission_owners/hold.h"
+#include "x4/mission_owners/leaks.h"
 #include "players/missions/mission_owners/hooks.h"
 #include "players/missions/mission_owners/offers.h"
 #include "players/missions/mission_owners/pay.h"
+#include "x4/mission_owners/mods.h"
 #include "players/missions/mission_owners/frames.h"
+#include "x4/mission_owners/ties.h"
 #include "players/missions/mission_owners/ai.h"
 #include "players/missions/mission_owners/active.h"
 #include "players/missions/mission_owners/active_order.h"

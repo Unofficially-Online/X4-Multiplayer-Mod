@@ -3,9 +3,9 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
+use crate::win_ffi::c_long;
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::data::{ai_director, universe};
 
 use super::state::STATE;

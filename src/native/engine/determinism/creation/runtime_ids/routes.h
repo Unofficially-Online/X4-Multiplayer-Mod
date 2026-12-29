@@ -17,6 +17,7 @@ static void rid_scope(int open) {
 static int rid_ui_elements_on;
 static volatile LONG64 rid_ui_element_allocs, rid_ui_element_misses;
 static volatile LONG64 rid_load_ui_calls; /* numbers the UI's own listeners took in the load */
+static volatile LONG64 rid_load_maps;     /* maps of space the load made for this PC's display */
 #include "determinism/creation/runtime_ids/c_kept.h"
 static void *rid_setatt_object_native(void) {
     return rid_frame_register(RID_SETATT_HANDLER_RET, 0);
@@ -248,6 +249,21 @@ static int rid_load_ui_element(const uint32_t *frames, unsigned count) {
            !memcmp(frames, rid_load_display_path, sizeof(rid_load_display_path));
 }
 
+/* In the load, a map of space made for this PC's display (the cockpit's radar, a menu's map) takes the
+ * UI's list, as in play. A player who has switched the radar off has none: with one shared number less in
+ * his load than in the other's, the two parted at their first step, and every Resync did it again. What a
+ * save brings has the other constructor, on every PC alike: it stays shared. */
+static int rid_load_map(const uint32_t *frames, unsigned count) {
+    const x4_function *maker = &x4_fn_holo_map_holomap_construct_second;
+    for (unsigned i = 1; i < count && frames[0] == RID_LOAD_STACK_RVA; i++) {
+        if (frames[i] >= maker->rva && frames[i] < maker->rva + maker->size) {
+            InterlockedIncrement64(&rid_load_maps);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static unsigned rid_route_of(const uint32_t *frames, unsigned count) {
     if (!InterlockedCompareExchange(&rid_local_on, 0, 0)) {
         return RID_ROUTE_SHARED;
@@ -257,7 +273,7 @@ static unsigned rid_route_of(const uint32_t *frames, unsigned count) {
             return RID_ROUTE_VIEW;
         }
         if (rid_load_ui_call(frames, count) || rid_load_own_route(frames, count) ||
-            rid_load_ui_element(frames, count)) {
+            rid_load_ui_element(frames, count) || rid_load_map(frames, count)) {
             return RID_ROUTE_UI;
         }
         /* What an object's attention change makes takes that object's list, as in play: a view object's parts

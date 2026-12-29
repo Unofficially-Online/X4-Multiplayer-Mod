@@ -44,7 +44,8 @@ session** > **Open chat**. **Enter** sends, **Esc** closes; `/chatkey` changes t
 
 **Problem reports are sent automatically.** From 0.27.0 the launcher sends each game's text logs and report to the
 developers after the game, on by default and also after an update: the mod is pre-alpha and these reports are how
-problems are found. To opt out, turn **Send logs automatically** off on the Multiplayer page (it stays off across
+problems are found. From 0.29.6 it also sends the log while you play, 30 to 90 seconds after an autosave: only the rows
+that are new since the last time, at most once in ten minutes and slowly, never the save. To opt out, turn **Send logs automatically** off on the Multiplayer page (it stays off across
 updates); a test rig sets `X4MP_AUTO_REPORTS=0`. **Send report** sends a report now and gives you a code to quote.
 Three things go along, each with its own switch on the Multiplayer page and on by default: the game's logs (**Send logs
 automatically**); your multiplayer and Steam name, and the other players' names in the logs (**Include username in

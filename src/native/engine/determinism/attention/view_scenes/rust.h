@@ -52,6 +52,12 @@ uint64_t *x4vsc_state_vsc_follows(void);
 #define vsc_follows (*x4vsc_state_vsc_follows())
 uint64_t *x4vsc_state_vsc_pre(void);
 #define vsc_pre (*x4vsc_state_vsc_pre())
+uint64_t *x4vsc_state_vsc_grown(void);
+#define vsc_grown (*x4vsc_state_vsc_grown())
+uint64_t *x4vsc_state_vsc_returns(void);
+#define vsc_returns (*x4vsc_state_vsc_returns())
+int *x4vsc_state_vsc_spare_on(void);
+#define vsc_spare_on (*x4vsc_state_vsc_spare_on())
 vsc_entry_t *x4vsc_state_vsc_a(void);
 #define vsc_a (*x4vsc_state_vsc_a())
 uint64_t *x4vsc_state_vsc_pins(void);
@@ -134,6 +140,14 @@ static inline unsigned vsc_extra_count(void) {
 int x4vsc_vsc_create(void);
 static inline int vsc_create(void) {
     return x4vsc_vsc_create();
+}
+unsigned x4vsc_vsc_grow(void);
+static inline unsigned vsc_grow(void) {
+    return x4vsc_vsc_grow();
+}
+int x4vsc_vsc_free(const vsc_entry_t *entry, uint64_t tick);
+static inline int vsc_free(const vsc_entry_t *entry, uint64_t tick) {
+    return x4vsc_vsc_free(entry, tick);
 }
 void *x4vsc_vsc_home_sector(void *home);
 static inline void *vsc_home_sector(void *home) {

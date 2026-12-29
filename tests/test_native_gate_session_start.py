@@ -469,13 +469,15 @@ class SpecTests(unittest.TestCase):
 
 CAPTURE_HARNESS = '''
   X4LAN_CONFIG={enabled=false,test_profile='45841',native_gate_snapshot='capture',native_gate_snapshot_gamestart='war_start'}
-  logs={};raised={};callbacks={};now=7;saved=nil;paused=false
+  logs={};raised={};callbacks={};now=7;saved=nil;paused=false;real=100;saves=0
   package.loadlib=function(path) assert(path:find('fixedtick'));return function() return {start=function() return 1 end} end end
   local ffi={cdef=function() end,string=function(s) return s end,
     C={GetSaveFolderPath=function() return 'fake/45841/save' end,IsPlayerValid=function() return true end,
       IsGamePaused=function() return paused end,GetCurrentGameTime=function() return now end,
       IsSaveListLoadingComplete=function() return true end,ReloadSaveList=function() end,
       IsFullscreenCutsceneActive=function() return false end,GetGameStartName=function() return 'war_start' end}}
+  getElapsedTime=function() return real end
+  Unpause=function() paused=false end
   require=function(name) assert(name=='ffi');return ffi end
   DebugError=function(s) logs[#logs+1]=s end
   RegisterEvent=function(name,fn) callbacks[name]=fn end
@@ -483,7 +485,7 @@ CAPTURE_HARNESS = '''
   GetSaveList=function() return {} end
   IsSavingPossible=function() return true end
   Pause=function() paused=true end
-  SaveGame=function(slot) saved=slot end
+  SaveGame=function(slot) saved=slot;saves=saves+1 end
   AddUITriggeredEvent=function(screen,control,param) raised[#raised+1]=screen..'/'..control..(param and param.count and ('#'..param.count) or '') end
 '''
 
@@ -566,6 +568,66 @@ class StartDefaultsTests(unittest.TestCase):
             new = session_start.rekit(old, c, ())
             self.assertEqual(new['slots']['2']['kit']['blueprints'], ['module_tst_a', 'module_tst_b', 'module_tst_v1', 'module_tst_v2'])
             self.assertEqual(session_start.rekit(new, c, ())['slots']['2']['kit'], new['slots']['2']['kit'])   # once
+            # a session made while the kits held the start's own standings only gets X4's for every other faction too
+            folder = Path(d) / 'libraries/base/libraries'
+            (folder / 'factions.xml').write_text(FACTIONS, encoding='utf-8')
+            c = gamestarts.Catalog(Path(d) / 'libraries', Path(d) / 'scripts')
+            kit = session_start.rekit(new, c, ())['slots']['2']['kit']
+            self.assertTrue(kit['own_standings'])
+            self.assertEqual(len(kit['reputation']), 4)
+
+    def test_a_company_of_its_own_gets_the_standings_its_start_has_in_x4_alone(self):
+        """Two groups of players and the owner (28 Dec): player 2 'does not get separate reputation': their company had
+        player 1's standing toward every faction their own start did not name."""
+        with tempfile.TemporaryDirectory() as d:
+            self.catalog(d)   # the fixture's files
+            root = Path(d) / 'libraries'
+            (root / 'base/libraries/factions.xml').write_text(FACTIONS, encoding='utf-8')
+            (root / 'ego_dlc_split/libraries/factions.xml').write_text(FACTIONS_SPLIT, encoding='utf-8')
+            c = gamestarts.Catalog(root, Path(d) / 'scripts')
+            # X4's player's own row, else the faction's row about them, else 0; no locked faction, no company of ours; the DLC's
+            # change of a faction this game lacks is left out, its other changes count
+            self.assertEqual(c.standings(), {'argon': 0.0, 'outlaw': -0.32, 'split': -0.05, 'teladi': 0.0, 'yaki': -0.1})
+            spec = session_start.build_spec(c, 'war_start', 2, 'factions', {2: 'alpha_start'})
+            kit = spec['slots']['2']['kit']
+            self.assertEqual({r['faction']: r['value'] for r in kit['reputation']},
+                             {'argon': 3200, 'outlaw': -320000, 'split': -32000, 'teladi': 0, 'yaki': -100000})   # the start's own list wins
+            self.assertTrue(kit['own_standings'])
+            P = identity.validate(identity.build_plan(2, 'factions', kits=[kit]))
+            heads = [s['head'] for s in identity.steps(P)]
+            self.assertIn('tick=20 ordinal=2 step=faction slot=2 faction=x4lan_player2 mirror=0 own=1', heads)   # nothing of player 1's
+            self.assertEqual(len([h for h in heads if ' step=reputation ' in h]), 5)
+            # one shared company keeps X4's one set: the start's own list alone, and only upward
+            coop = session_start.build_spec(c, 'war_start', 2, 'coop', {2: 'alpha_start'})['slots']['2']['kit']
+            self.assertNotIn('own_standings', coop)
+            self.assertEqual([r['faction'] for r in coop['reputation']], ['argon', 'split'])
+            # left out by name (a host who allows no own relations): player 1's, as before
+            left = session_start.build_spec(c, 'war_start', 2, 'factions', {2: 'alpha_start'}, {2: 'reputation'})['slots']['2']['kit']
+            self.assertFalse({'own_standings', 'reputation'} & set(left))
+
+    def test_a_game_with_more_factions_than_a_kit_holds_keeps_the_starts_own_and_the_hostile_ones(self):
+        many = {f'mod_{n:03d}': (-0.5 if n == 99 else 0.0) for n in range(100)}
+        rows = gamestarts.kit_reputation({'zzz': 0.1}, many)
+        self.assertEqual(len(rows), identity.KIT_ITEMS)
+        self.assertEqual(rows, sorted(rows, key=lambda r: r['faction']))
+        self.assertIn({'faction': 'mod_099', 'value': -500000}, rows)
+        self.assertIn({'faction': 'zzz', 'value': 100000}, rows)
+
+
+FACTIONS = '''<factions>
+ <faction id="player"><relations><relation faction="outlaw" relation="-0.32"/><relation faction="xenon" relation="-1"/></relations></faction>
+ <faction id="argon"><relations><relation faction="xenon" relation="-1"/></relations></faction>
+ <faction id="outlaw"><relations><relation faction="player" relation="-0.32"/></relations></faction>
+ <faction id="teladi"/>
+ <faction id="xenon"><relations locked="1"><relation faction="player" relation="-1"/></relations></faction>
+ <faction id="x4lan_player2"><relations><relation faction="player" relation="0.75"/></relations></faction>
+</factions>'''
+FACTIONS_SPLIT = '''<diff>
+ <add sel="/factions/faction[@id='court']/relations"><relation faction="argon" relation="0.1"/></add>
+ <add sel="/factions/faction[@id='player']/relations"><relation faction="split" relation="-0.05"/></add>
+ <add sel="/factions"><faction id="split"><relations><relation faction="player" relation="-0.05"/></relations></faction>
+  <faction id="yaki"><relations><relation faction="player" relation="-0.1"/></relations></faction></add>
+</diff>'''
 
 
 def story_catalog(directory, extension='base'):
@@ -656,16 +718,32 @@ class StoryTests(unittest.TestCase):
                              {'id': 'story', 'slot': 3, 'script': 'GS_Station', 'copy': 'GS_Station_P3', 'module': 'station_start',
                               'faction': None})
             self.assertNotIn('links', copy)   # no plot continues this start's story
+            # A start picked on the Host page (story_if): its story as the slot's own copy from the first slot on; a start
+            # without a story gives none and is not refused; --omit K=story still leaves it out.
+            picked = session_start.build_spec(c, 'war_start', 3, 'factions', {2: 'station_start', 3: 'beta_start'}, {2: 'world'},
+                                              story_if=[2, 3])
+            self.assertEqual(session_start.story_slots(picked['slots']), {})
+            [own] = picked['slots']['2']['plots']
+            self.assertEqual((own['id'], own['copy'], own['module'], own['faction']),
+                             ('story', 'GS_Station_P2', 'station_start', session_start.identity.pool(2)))
+            self.assertNotIn('plots', picked['slots']['3'])
+            out = session_start.build_spec(c, 'war_start', 2, 'coop', {2: 'station_start'}, {2: 'world,story'}, story_if=[2])
+            self.assertNotIn('plots', out['slots']['2'])
             self.assertNotIn('plots', two['slots']['2'])
             for args, text in ((((c, 'war_start', 2, 'coop', {2: 'station_start'}, {2: 'world,story'}), dict(story=[2])), 'left out by --omit'),
                                (((c, 'war_start', 2, 'coop', {2: 'station_start'}, {2: 'world,yaki'}), dict(story=[2])),
                                 'start station_start has no such plot after its story'),
                                (((c, 'war_start', 2, 'coop', {2: 'beta_start'}), dict(story=[2])), 'has no story script'),
-                               (((c, 'war_start', 2, 'coop', {}), dict(story=[2])), 'slot 2 has no per-player start')):
+                               (((c, 'war_start', 2, 'coop', {}), dict(story=[2])), 'slot 2 has no per-player start'),
+                               (((c, 'war_start', 2, 'coop', {}), dict(story_if=[2])), 'slot 2 has no per-player start')):
                 with self.subTest(text=text), self.assertRaises(session_start.SessionError) as caught:
                     session_start.build_spec(*args[0], **args[1])
                 self.assertIn(text, str(caught.exception))
             self.assertEqual(session_start.story_slots(None), {})
+        with tempfile.TemporaryDirectory() as d:   # a game mod's start keeps its own rules (docs/MODS.md): no copy of its script
+            c = story_catalog(d, 'ws_1234567890')
+            mod = session_start.build_spec(c, 'war_start', 2, 'coop', {2: 'station_start'}, {2: 'world'}, story_if=[2])
+            self.assertEqual((mod['slots']['2']['story'], mod['slots']['2'].get('plots')), (None, None))
             # An older session.json has no story field: no story.
             self.assertEqual(session_start.story_slots({'2': {'gamestart': 'station_start'}}), {})
             for bad in ({'extension': 'not_stock', **{k: story[k] for k in ('file', 'script', 'cue')}}, dict(story, file='../x.xml'),
@@ -925,6 +1003,41 @@ class CaptureScriptTests(unittest.TestCase):
         self.assertFalse(any('ERROR' in line for line in lua.globals().logs.values()))
         lua.execute('now=15.5;update()')                               # SAVE_WAIT at second 10
         self.assertTrue(any('ERROR' in line and 'native saving unavailable' in line for line in lua.globals().logs.values()))
+
+    def test_a_save_x4_takes_back_is_asked_for_again(self):
+        """27 Dec 2026, a Terran cadet start: X4 allowed the save, its wingmate's call began, and X4's second question three
+        frames later said no (gameSaved with false). The start stood paused for the launcher's whole 15 minutes. Now the
+        pause goes, the call ends, and the save is asked for again. Synthetic: X4's functions stood in."""
+        lua = self.capture()
+        g = lua.globals()
+        lua.execute('update();update()')
+        self.assertEqual((g.saved, g.saves, g.paused), ('save_009', 1, True))
+        lua.execute("IsSavingPossible=function() return false end;callbacks['gameSaved'](nil,false)")
+        self.assertFalse(g.paused)                                     # else the call never ends
+        rows = '\n'.join(g.logs.values())
+        self.assertIn('NATIVE_SNAPSHOT SAVE_FAILED count=1 time=10 reason=', rows)
+        lua.execute('update();real=100.5;update()')
+        self.assertFalse(any('SAVE_WAIT' in line for line in g.logs.values()))   # not asked in the same second
+        lua.execute('real=101.1;now=11;update();now=20;update()')
+        self.assertEqual(g.saves, 1)                                   # the call runs: no save asked
+        self.assertEqual(sum('NATIVE_SNAPSHOT SAVE_WAIT' in line for line in g.logs.values()), 1)
+        lua.execute('IsSavingPossible=function() return true end;now=21;update()')
+        self.assertEqual((g.saves, g.paused), (2, True))
+        lua.execute("callbacks['gameSaved'](nil,true);update();real=200;update()")
+        self.assertEqual(g.saves, 2)
+        rows = '\n'.join(g.logs.values())
+        self.assertIn('NATIVE_SNAPSHOT SAVED slot=save_009 time=21 failed=1', rows)
+        self.assertNotIn('ERROR', rows)
+
+    def test_a_save_that_fails_every_time_stops_the_capture_loudly(self):
+        lua = self.capture()
+        g = lua.globals()
+        lua.execute("""update();update()
+          for i=1,9 do callbacks['gameSaved'](nil,0);real=real+2;now=now+2;update() end""")
+        self.assertEqual(g.saves, 5)
+        errors = [line for line in g.logs.values() if 'NATIVE_SNAPSHOT ERROR' in line]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('native snapshot save failed 5 times', errors[0])
 
     def test_a_failed_or_missing_hull_stops_the_capture_loudly(self):
         lua = self.capture('X4LAN_CONFIG.native_gate_snapshot_hulls=2')
@@ -1216,7 +1329,8 @@ class KitPlanTests(unittest.TestCase):
                 identity.build_plan(2, 'factions', kits=[dict(KIT_F, omitted=['blueprints', 'known', 'research'], inventory=KIT_INVENTORY)]),
                 identity.build_plan(2, 'coop', kits=[dict(KIT_C, omitted=['inventory'], reputation=KIT_F['reputation'])]),   # coop takes a start's reputation
                 # factions: a start's blueprints and research are the slot's faction's own
-                identity.build_plan(2, 'factions', kits=[dict(KIT_F, omitted=['inventory', 'known'], blueprints=['module_tst_a'], research=['research_tst'])])]
+                identity.build_plan(2, 'factions', kits=[dict(KIT_F, omitted=['inventory', 'known'], blueprints=['module_tst_a'], research=['research_tst'])]),
+                identity.build_plan(3, 'factions', kits=[dict(KIT_F, own_standings=True), dict(KIT_F, slot=3)])]   # slot 2's whole standings, 3's list alone
 
     def test_a_factions_kit_carries_its_library_without_identity_steps(self):
         """Coop gives a start's blueprints and research to the one shared library by identity steps; in factions mode the
@@ -1242,6 +1356,16 @@ class KitPlanTests(unittest.TestCase):
         self.assertTrue(with_inventory.endswith(':omit=reputation:inv=inv_tst/2+weapon_tst_laser/1'), with_inventory[-80:])
         self.assertNotIn(':inv=', identity.canonical(identity.validate(self.plans()[2])))
         self.assertEqual(identity.validate(self.plans()[6])['kits'][0]['inventory'], KIT_INVENTORY)
+        # Standings of its own are part of the text; nothing is copied for that company alone; a kit without them keeps its text.
+        P = identity.validate(self.plans()[9])
+        self.assertIn(':omit=blueprints+inventory+known+research:own=1;3:', identity.canonical(P))
+        self.assertFalse(identity.canonical(P).endswith(':own=1'))
+        self.assertEqual([s['text'] for s in identity.steps(P) if s['step'] == 'faction'],
+                         ['faction=x4lan_player2 mirror=0 own=1', 'faction=x4lan_player3 mirror=1'])
+        LP, _ = lua_validate(lua, K, self.plans()[9])
+        steps = K.steps(LP, identity.digest(P))
+        self.assertEqual([(steps[i].step, steps[i].mirror, steps[i].own) for i in range(1, len(steps) + 1) if steps[i].step in ('faction', 'reputation')],
+                         [('faction', 0, 1), ('faction', 1, None)] + [('reputation', None, 1)] * 2 + [('reputation', None, None)] * 2)
         # A plan without kits keeps its earlier text and digest.
         self.assertNotIn('kits', identity.canonical(identity.validate(identity.build_plan(2, 'coop'))))
 
@@ -1397,6 +1521,17 @@ class KitGlueTests(unittest.TestCase):
 
 
 class KitMdTests(unittest.TestCase):
+    def test_md_copies_nothing_and_gives_no_licence_before_own_standings(self):
+        root = ET.fromstring(IDENTITY_MD.read_text(encoding='utf-8'))
+        steps = {e.get('value'): e for e in root.iter('do_elseif')}
+        faction = steps["$a.$step == 'faction'"]
+        self.assertEqual([e.get('exact') for e in faction.iter('do_all') if 'own' in e.get('exact')], ['if $a.$own == 1 then 0 else 2'])
+        self.assertEqual(len([e for e in faction.iter('do_if') if e.get('value') == '$a.$mirror == 1']), 1)
+        first = steps["$a.$step == 'reputation'"].find('do_if')   # X4's own row of a faction this game lacks or locks: no refusal
+        self.assertTrue(first.get('value').startswith('$a.$own == 1 and '))
+        self.assertIn("'unchanged'", ET.tostring(first, encoding='unicode'))
+        self.assertIn('own=step.own or 0', (DEV / 'native_gate_player_identity.lua').read_text(encoding='utf-8'))
+
     def test_md_applies_every_kit_step_with_a_readback(self):
         text = IDENTITY_MD.read_text(encoding='utf-8')
         root = ET.fromstring(text)
@@ -1449,7 +1584,8 @@ class KitMdTests(unittest.TestCase):
         # still one APPLIED line per step; the others are CompanyStationOfficers' row (a station given its missing officers),
         # StartCopyStations' row (a copied station given its paid plot), CompanyBuildManagers' row (a storage given its
         # missing manager) and CompanyStationSurplus' two (that it stands, and a payment)
-        self.assertEqual(text.count('<debug_text '), 6)
+        # (and CompaniesHostNothing's, once for each session: tests/test_native_gate_company_hosts.py)
+        self.assertEqual(text.count('<debug_text '), 7)
         self.assertEqual(text.count('[X4LAN] PLAYER_IDENTITY_APPLIED'), 1)
         self.assertNotIn('add_inventory', text)            # P_k is not reachable from MD: inventory is never applied here
 

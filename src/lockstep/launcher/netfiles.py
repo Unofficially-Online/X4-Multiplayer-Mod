@@ -19,6 +19,8 @@ import socketserver
 import threading
 import time
 
+from . import savereport
+
 PROTOCOL = 1
 TAG = 'X4NS'
 NAMES = re.compile(r'session\.json|session-save\.xml\.gz|play-recipe\.json')
@@ -209,7 +211,7 @@ class FileHost:
         except OSError:
             pass
         conn.sendall(f'OK|{size}|{digest}\n'.encode('ascii'))
-        with open(path, 'rb') as source:
+        with open(path, 'rb') as source, savereport.upload():   # no piece of a report beside it
             source.seek(offset)
             sent = offset
             while sent < size:

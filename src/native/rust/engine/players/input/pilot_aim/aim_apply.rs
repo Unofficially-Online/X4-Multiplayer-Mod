@@ -126,6 +126,10 @@ pub fn aim(call: &AimCall) -> u8 {
                 return turn(slot, call.controller, locked);
             }
             count(&STATE.counts.cone_misses);
+            // Outside the cone the angle steers nothing: the point below is the pilot's own. It stays out of the
+            // fold, because the target's place comes from this client's own copy, which may be an old one.
+            cosine = 0.0;
+            count(&STATE.counts.no_angle);
         }
     }
     c_api::write_point(call.first, &q);

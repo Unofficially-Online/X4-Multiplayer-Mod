@@ -116,9 +116,7 @@ fn p1_base(fpc: Address, p1: Address) -> c_int {
         if let Some(other) = occ_ship.filter(|other| *other != ship) {
             found = anchor(other, &mut base, parent, &position);
         }
-        if !found
-            && let Some(target) = at.filter(|target| *target != ship && Some(*target) != occ_ship)
-        {
+        if !found && let Some(target) = at.filter(|target| *target != ship && Some(*target) != occ_ship) {
             found = anchor(target, &mut base, parent, &position);
         }
     }

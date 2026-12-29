@@ -39,6 +39,14 @@ pub fn arm() -> bool {
     STATE.a1_left.set(0);
     STATE.a1_put.set(0);
     zero(&[&c.pays, &c.pay_in, &c.pay_out]);
+    STATE.hold_until.set(0);
+    zero(&[&c.held, &c.held_first]);
+    zero(&[&c.ties, &c.tie_passes, &c.tie_left, &c.tie_over]);
+    zero(&[&c.leaks, &c.leak_claims, &c.leak_none]);
+    STATE.mod_count.set(0);
+    STATE.mod_rows.set(0);
+    STATE.mod_said.set(0);
+    zero(&[&c.mod_object, &c.mod_param, &c.mod_scoped, &c.mod_held]);
     zero(&[&c.a1_moved, &c.a1_outside, &c.a1_swaps, &c.a1_frames]);
     zero(&[&c.active_repaired, &c.active_refused, &c.active_courses]);
     STATE.changes.reset();
@@ -73,7 +81,8 @@ pub fn arm() -> bool {
     STATE.notice_not.fill(0);
     zero(&[&c.ai_scrapped]);
     zero(&[&c.ai_aboard, &c.ai_refused, &c.ai_conflicts, &c.ai_inside, &c.ai_entered, &c.ai_frames]);
-    zero(&[&c.ai_show1_frames, &c.ai_show_frames]);
+    zero(&[&c.ai_show1_frames, &c.ai_show_frames, &c.ai_company, &c.ai_company_thread]);
+    STATE.companies_step.set(0); // the companies are read again at the next frame
     STATE.ai_show_depth.fill(0);
     super::commands::reset();
     STATE.cmd_show_depth.fill(0);
@@ -89,6 +98,7 @@ pub fn arm() -> bool {
     STATE.camera_by.set(0);
     STATE.place_scripts_denied.fill(0);
     STATE.place_scripts_allowed.fill(0);
+    c_api::word_hooks_set(1);
     c_api::set_armed(1);
     true
 }

@@ -47,12 +47,11 @@ static const char *pfbody_guarded(pslot_slot *s, void *target, int *fault, pfbod
     if (!camera) {
         *(unsigned char *volatile *)(p + PFBODY_CAMERA) = pfbody_no_camera;
     }
+    if (target || deliver) {
+        script_rng_player_made(); /* X4 tells the scripts of a player made: nobody was */
+    }
     __try {
-        if (deliver) {
-            deliver(p, context);
-        } else {
-            pfbody_connect(p, pfbody_filter, target, NULL);
-        }
+        deliver ? deliver(p, context) : pfbody_connect(p, pfbody_filter, target, NULL);
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
                                                                  : EXCEPTION_CONTINUE_SEARCH) {
         *fault = 1;

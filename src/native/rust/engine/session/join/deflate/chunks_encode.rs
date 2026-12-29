@@ -47,6 +47,7 @@ fn encode_symbols(input: &[u8], last: bool, out: &mut Out, scratch: &mut Scratch
     let mut held_distance = 0u32;
     let mut i = 0usize;
     let min = MIN as usize;
+    let depth = if out.depth == 0 { CHAIN } else { out.depth };
     while ok && i < n {
         let mut length = 0;
         let mut distance = 0;
@@ -55,7 +56,7 @@ fn encode_symbols(input: &[u8], last: bool, out: &mut Out, scratch: &mut Scratch
                 // long enough: no search at i
                 chains.insert(input, i);
             } else {
-                let chain = if held && held_length >= GOOD { CHAIN / 4 } else { CHAIN };
+                let chain = if held && held_length >= GOOD { depth / 4 } else { depth };
                 let beat = if held && held_length >= MIN { held_length } else { MIN - 1 };
                 (length, distance) = chains.find_match(input, i, chain, beat);
             }

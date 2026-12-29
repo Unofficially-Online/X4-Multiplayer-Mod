@@ -42,6 +42,7 @@ class Master:
         self.more = []          # per sent report: its extra (part, tick), rate, the zip's names and report.json
         self.reports = []
         self.logs = {}          # (code, name) -> {index: bytes}, and the log's info under 'info'
+        self.refuse = ''        # the code every part of a log is refused with
         self.lock = threading.Lock()
 
     def whole_log(self, code, name):
@@ -65,7 +66,7 @@ class Master:
                 return {'version': 1}
 
             def send_report(self, path, game_id, release, slot, kind, note='', names=False, auto=False, extra=None,
-                            rate=None):
+                            rate=None, hold=None):
                 if not master.up:
                     raise MasterError('unreachable', 'no answer')
                 with zipfile.ZipFile(path) as z:
@@ -79,9 +80,13 @@ class Master:
                             'log_token': 'k' * 32}
 
             def send_log_part(self, code, token, name, index, count, path, offset, length, total, sha256, info=None,
-                              rate=None):
+                              rate=None, hold=None):
                 if not master.up:
                     raise MasterError('unreachable', 'no answer')
+                if hold is not None:
+                    hold()
+                if master.refuse:
+                    raise MasterError(master.refuse, 'no')
                 with Path(path).open('rb') as handle:
                     handle.seek(offset)
                     data = handle.read(length)
@@ -115,7 +120,7 @@ class Backend(netplay.Backend):
         return self.local
 
 
-def wait_for(predicate, timeout=10):
+def wait_for(predicate, timeout=60):   # a busy PC takes its time; whoever is ready goes on at once
     end = time.time() + timeout
     while time.time() < end:
         if predicate():

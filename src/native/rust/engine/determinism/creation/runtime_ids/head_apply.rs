@@ -156,7 +156,9 @@ mod tests {
             for slot in 1..=BLOCK_LAST {
                 let prev = if slot == 1 { 0 } else { slot - 1 };
                 let next = if slot == BLOCK_LAST { 0 } else { slot + 1 };
-                map_read::slot(map, slot).expect("block 0 slot").store_plain(u64::from(prev) | (u64::from(next) << 32));
+                map_read::slot(map, slot)
+                    .expect("block 0 slot")
+                    .store_plain(u64::from(prev) | (u64::from(next) << 32));
             }
             map_read::set_field(map, id_registry::proposed::HEAD, 1);
             map_read::set_field(map, id_registry::proposed::TAIL, BLOCK_LAST);
@@ -182,7 +184,9 @@ mod tests {
             let (bucket, index) = map_read::bucket(self.addr(), slot).expect("block 0 bucket");
             let word = bucket.offset(id_registry::proposed::GROUP_GENERATIONS + (index >> 1) as usize * 4);
             let shift = (index & 1) * 16;
-            word.store_plain((word.load_plain::<u32>() & !(0xffff << shift)) | ((generation & 0xffff) << shift));
+            word.store_plain(
+                (word.load_plain::<u32>() & !(0xffff << shift)) | ((generation & 0xffff) << shift),
+            );
         }
 
         /// Mark a slot used or unused in block 0.
@@ -339,8 +343,16 @@ mod tests {
         assert!(!first.is_null() && !second.is_null() && first != second);
         assert!(super::super::map_again::spare_take().is_null());
         assert_eq!(STATE.spare_back.get(), 2);
-        assert!(map.offset(id_registry::proposed::BANKS + LOCAL_VIEW_BLOCK as usize * 8).load_plain::<Address>().is_null());
-        assert!(map.offset(id_registry::proposed::BANKS + LOCAL_UI_BLOCK as usize * 8).load_plain::<Address>().is_null());
+        assert!(
+            map.offset(id_registry::proposed::BANKS + LOCAL_VIEW_BLOCK as usize * 8)
+                .load_plain::<Address>()
+                .is_null()
+        );
+        assert!(
+            map.offset(id_registry::proposed::BANKS + LOCAL_UI_BLOCK as usize * 8)
+                .load_plain::<Address>()
+                .is_null()
+        );
 
         reset_state();
     }

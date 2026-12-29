@@ -9,3 +9,4 @@
 #include "diagnostics/watches/step_watch/stacks.h"
 #include "diagnostics/watches/step_watch/figures.h"
 #include "diagnostics/watches/step_watch/threads.h"
+#include "diagnostics/watches/step_watch/relay_wait.h"

@@ -19,6 +19,10 @@ use super::{Tables, add, c_api, economy_apply, object_at, resolve};
 pub const SHGR_WAIT: u64 = 216_000;
 /// The child key is already a runtime ID.
 pub const SHGR_RUNTIME: u32 = 1;
+/// Above the flags, one byte: the number the session's X4 gave the group's name. No other PC's need be the same.
+pub const SHGR_NUMBER: u32 = 8;
+/// The flags of a record.
+const FLAGS: u32 = (1 << SHGR_NUMBER) - 1;
 /// Capacity of the shared retry queue.
 pub const SHGR_PENDING: u32 = 4096;
 /// STNW: the float a container's first update re-initialises while it is negative; a load leaves it at -1 (C's
@@ -44,19 +48,24 @@ fn groups(o: Address) -> Option<impl Iterator<Item = Address>> {
     Some((begin..end).step_by(8).map(Address::new))
 }
 
-/// Read both keys before validating the recharge source embedded in the group.
+/// Read the child and the name's number before validating the recharge source embedded in the group.
 fn identify(slot: Address) -> Option<(Address, u64, u32)> {
     let g = object_at(slot)?;
     let reader = c_api::reader();
     let child = reader.read(g.offset(group::CHILD))?;
-    let key = reader.read(g.offset(group::KEY))?;
+    let number = reader.read(g.offset(group::KEY))?;
     let source = reader.read::<Address>(g.offset(group::RECHARGE_SOURCE))?;
-    (source == image::address(SHGR_SOURCE_VT)).then_some((g, child, key))
+    (source == image::address(SHGR_SOURCE_VT)).then_some((g, child, number))
 }
 
-/// The first group with both the child's runtime ID and the second key.
-fn find_group(o: Address, child: u64, key: u32) -> Option<Address> {
-    groups(o)?.filter_map(identify).find_map(|(g, id, k)| (id == child && k == key).then_some(g))
+/// The first group of the child with this runtime ID whose name has this key; `pad` is the record's.
+fn find_group(o: Address, child: u64, key: u32, pad: u32) -> Option<Address> {
+    let is_it = |(_, id, number): &(Address, u64, u32)| *id == child && c_api::shgr_key(*number) == Some(key);
+    let (g, _, number) = groups(o)?.filter_map(identify).find(is_it)?;
+    if number << SHGR_NUMBER != pad & !FLAGS {
+        c_api::shgr_unlike();
+    }
+    Some(g)
 }
 
 /// Read the value and its change time separately and in order.
@@ -67,17 +76,21 @@ fn charge(g: Address) -> Option<(f64, f64)> {
 
 /// Use the runtime ID for a child that has no portable identity yet.
 fn capture_group(container: u64, slot: Address) -> Option<ShgrRecord> {
-    let (g, runtime, key) = identify(slot)?;
+    let (g, runtime, number) = identify(slot)?;
     let portable = c_api::portable_key(runtime);
-    let (ship, pad) = if portable != 0 { (portable, 0) } else { (runtime, SHGR_RUNTIME) };
+    let (ship, flag) = if portable != 0 { (portable, 0) } else { (runtime, SHGR_RUNTIME) };
     if ship == 0 {
         return None;
     }
     let (value, changed) = charge(g)?;
-    Some(ShgrRecord { container, ship, key, pad, value, changed })
+    let Some(key) = c_api::shgr_key(number) else {
+        c_api::shgr_unread();
+        return None;
+    };
+    Some(ShgrRecord { container, ship, key, pad: flag | number << SHGR_NUMBER, value, changed })
 }
 
-/// Container, child and group key, independent of how the child was identified.
+/// Container, child and the key of the group's name, independent of how the child was identified.
 pub fn shgr_order(a: &ShgrRecord, b: &ShgrRecord) -> i32 {
     (a.container, a.ship, a.key).cmp(&(b.container, b.ship, b.key)) as i32
 }
@@ -112,7 +125,7 @@ fn defer(container: u64, child: u64, r: &ShgrRecord) {
         c_api::shgr_nwait.set(n + 1);
         c_api::set_pending_group(
             n,
-            ShgrWait { container, child, key: r.key, pad: 0, value: r.value, changed: r.changed },
+            ShgrWait { container, child, key: r.key, pad: r.pad, value: r.value, changed: r.changed },
         );
     }
 }
@@ -138,7 +151,7 @@ pub fn admit_shgr(s: Tables, mine: Tables) {
         let container = c_api::runtime_of(mine, r.container);
         let o = c_api::object(container);
         let child = if r.pad & SHGR_RUNTIME != 0 { r.ship } else { c_api::runtime_of(mine, r.ship) };
-        let hit = if child != 0 { find_group(o, child, r.key) } else { None };
+        let hit = if child != 0 { find_group(o, child, r.key, r.pad) } else { None };
         let Some(g) = hit else {
             defer(container, child, r);
             add(&c_api::shgr_missing);
@@ -162,7 +175,7 @@ pub fn shgr_late(completed: u64) {
     let mut keep = 0;
     for i in 0..count {
         let w = c_api::pending_group(i);
-        let Some(g) = find_group(c_api::object(w.container), w.child, w.key) else {
+        let Some(g) = find_group(c_api::object(w.container), w.child, w.key, w.pad) else {
             if completed < c_api::shgr_wait_until.get() {
                 c_api::set_pending_group(keep, w);
                 keep += 1;

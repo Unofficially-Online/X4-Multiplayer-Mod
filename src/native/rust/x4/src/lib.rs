@@ -54,6 +54,7 @@ pub mod register;
 pub mod registry;
 pub mod require;
 pub mod row;
+pub mod script_cuts;
 pub mod selftest;
 pub mod stack;
 pub mod state;

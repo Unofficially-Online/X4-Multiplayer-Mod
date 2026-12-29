@@ -1,5 +1,5 @@
-//! A save's window (C's areaj_window_at; at a save, and at a hot join): requests in it run at once and no job is
-//! in flight at the save.
+//! A save's window (C's areaj_window_at; at a save, and at a hot join): requests in it run at once and are answered
+//! behind their own step (posts_apply::posts_settle), so no job is in flight at the save and no answer on its way.
 use super::posts_apply;
 use super::state::STATE;
 use super::types::{JOB_FREE, WINDOW_BEFORE_TICKS};

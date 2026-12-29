@@ -112,5 +112,8 @@ static int uifac_status(char *out, size_t capacity) {
     status_append_i64(&row, uifac_views_nested);
     status_append_text(&row, "/");
     status_append_i64(&row, uifac_views_refused);
+    status_i64(&row, "reads", uifac_rules.reads);
+    status_i64(&row, "friends", uifac_rules.friends);
+    status_i64(&row, "owners", uifac_rules.owners);
     return status_end(&row);
 }

@@ -56,7 +56,9 @@ pub fn find(wanted: u32) -> Option<&'static Picture> {
     if wanted == 0 {
         return None;
     }
-    (0..PICTURES).find(|&at| STATE.pictures[at].used.get() != 0 && number(at) == wanted).map(|at| &STATE.pictures[at])
+    (0..PICTURES)
+        .find(|&at| STATE.pictures[at].used.get() != 0 && number(at) == wanted)
+        .map(|at| &STATE.pictures[at])
 }
 
 /// Whether this PC still asks the question of that number.

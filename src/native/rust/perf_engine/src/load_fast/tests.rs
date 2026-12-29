@@ -464,10 +464,8 @@ fn patch_hook_attr_ex_and_create_file_dispatch() {
             n_file_size_high: 0,
             n_file_size_low: 4096,
         };
-        let count = populate_live_catalog_meta(
-            b"c:/x4/extensions/",
-            &[(b"ego_dlc_split/libraries/wares.xml", meta)],
-        );
+        let count =
+            populate_live_catalog_meta(b"c:/x4/extensions/", &[(b"ego_dlc_split/libraries/wares.xml", meta)]);
         assert_eq!(count, 1);
         assert!(live_authoritative());
         set_mode(MODE_ACTIVE);
@@ -571,11 +569,10 @@ fn patch_hook_attr_ex_and_create_file_dispatch() {
 fn patch_hook_capacity_handles_wide_extension_trees() {
     extern crate std;
     use super::{
-        clear_live_catalog, dispatch_create_file_read, dispatch_file_attributes,
-        dispatch_file_attributes_ex, live_authoritative, patch_saved_stats,
-        populate_live_catalog_meta, reset_stats, set_mode, Win32FileAttrData,
         GET_FILE_EX_INFO_STANDARD, INVALID_FILE_ATTRIBUTES, INVALID_HANDLE_VALUE, LIVE_PATCH_SLOTS,
-        MAX_WALK_DIRS, MODE_ACTIVE, OPEN_EXISTING,
+        MAX_WALK_DIRS, MODE_ACTIVE, OPEN_EXISTING, Win32FileAttrData, clear_live_catalog,
+        dispatch_create_file_read, dispatch_file_attributes, dispatch_file_attributes_ex, live_authoritative,
+        patch_saved_stats, populate_live_catalog_meta, reset_stats, set_mode,
     };
 
     assert!(MAX_WALK_DIRS >= 4_096);
@@ -599,10 +596,8 @@ fn patch_hook_capacity_handles_wide_extension_trees() {
                 owned_paths.push(std::format!("mod_{m:02}/libraries/asset_{f:02}.xml").into_bytes());
             }
         }
-        let entries: std::vec::Vec<(&[u8], Win32FileAttrData)> = owned_paths
-            .iter()
-            .map(|p| (p.as_slice(), attr_file))
-            .collect();
+        let entries: std::vec::Vec<(&[u8], Win32FileAttrData)> =
+            owned_paths.iter().map(|p| (p.as_slice(), attr_file)).collect();
         let count = populate_live_catalog_meta(b"c:/x4/extensions/", &entries);
         assert_eq!(count, 6_400);
         assert!(live_authoritative());

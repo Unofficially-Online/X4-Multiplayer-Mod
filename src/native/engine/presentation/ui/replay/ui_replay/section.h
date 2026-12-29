@@ -261,7 +261,7 @@ static unsigned uirep_take_as(uint64_t tick, unsigned budget, unsigned char *out
         budget = UIREP_SECTION_MAX;
     }
     uibulk_take_check(tick); /* a hold nobody closed goes out as it is */
-    if (!uirep_queue_count) {
+    if (!uirep_queue_count || uirep_early()) { /* early: a mod's calls wait for the window */
         return 0;
     }
     if (!pilot_slot_present(stats.slot, tick)) {

@@ -58,7 +58,7 @@ class ProbeTests(unittest.TestCase):
             self.assertLess(calls.index('stock:1/3'), calls.index('foot'))
             self.assertEqual(calls.count('foot'), 2)                 # armed before loading, again after the UI reload (identical rerun)
             self.assertTrue(any(f'PILOT_FOOT_ARMED slot={c.slot}' in line for line in c.values('logs')))
-            self.assertIn('guard:16383', c.values('ui_calls'))     # the guard the claim needs is armed with the replay
+            self.assertIn('guard:65535', c.values('ui_calls'))     # the guard the claim needs is armed with the replay
 
     def test_refusals_name_themselves(self):
         for extra, prelude, why in (

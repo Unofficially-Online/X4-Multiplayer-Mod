@@ -69,11 +69,17 @@ fn hits_apply() {
 /// Restore the armed modules, then the staged and consumed hits regardless of the native hit flag, unless every client
 /// forgot them at T (session/join/join/hits.h).
 pub fn apply() {
+    for i in (0..SLOTS).filter(|i| c_api::rx_dropped.get() >> i & 1 != 0) {
+        c_api::restore_drop(i);
+    }
     if c_api::death_armed() != 0 {
         c_api::death_restore();
         c_api::held_keys().copy_from_slice(STATE.held.bytes_mut());
         c_api::restore_released();
         c_api::restore_retired();
+        c_api::restore_suited();
+        c_api::restore_vehicle();
+        c_api::restore_aboard();
     }
     if c_api::fire_armed() != 0 {
         c_api::fire_restore();

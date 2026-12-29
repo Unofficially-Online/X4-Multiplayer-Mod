@@ -6,11 +6,16 @@
 
 /* A region's fields keep the objects they spawned in a list, and the salvage search finds a recyclable only
  * through those lists, else spawns one. A load leaves every list empty, so the joiner spawned a recyclable
- * alone and every later object code shifted. The saver records every list in order. With
- * native_gate_join_fobj (a join default) the joiner appends the session's objects to a list it holds empty,
- * leaves an equal one and counts any other. An entry is a counted reference, as the engine's are: the
- * insertion takes the reference that the field's pass later gives back. Counted in the JOIN status row
- * (fobj=). */
+ * alone and every later object code shifted. X4 fills them in the player's sector only, by its own cells:
+ * join_load/hold.h leaves that out. The saver records every list in order. With native_gate_join_fobj (a join
+ * default) the joiner appends the session's objects to a list it holds empty, leaves an equal one and counts
+ * any other. An entry is a counted reference, as the engine's are: the insertion takes the reference that the
+ * field's pass later gives back.
+ *
+ * An object that leaves its field where no cell takes it back stays in the world, and the region keeps its
+ * runtime ID in a waiting list until a cell takes it or nobody attends it. No save holds that list: it goes
+ * along as a field of its own (JOIN_FOBJ_WAITING), without the IDs whose object is gone, as X4 drops them.
+ * Counted in the JOIN status row (fobj=). */
 #define JOIN_FOBJ_FIELDS 0x288u
 #define JOIN_FOBJ_LIST 0x90u
 #define JOIN_FOBJ_SIZE 0x98u
@@ -74,6 +79,39 @@ static int join_fobj_list(unsigned char *field, unsigned char **objs, uint32_t *
 }
 /* in Rust: session/join/join_world/state.rs */
 static unsigned char *join_fobj_objs[JOIN_FOBJ_MAX];
+/* One place of a list; an object without a portable ID keeps it as an unmapped entry. */
+static int join_fobj_add(join_tables *t, uint32_t *cap, uint64_t region, uint32_t field, uint32_t index,
+                         uint64_t runtime) {
+    join_fobj_rec r;
+    unsigned klass;
+    memset(&r, 0, sizeof(r));
+    r.region = region;
+    r.field = field;
+    r.index = index;
+    if (runtime) {
+        r.object = join_key(runtime, &klass);
+    }
+    if (!r.object) {
+        r.flags = JOIN_FOBJ_UNMAPPED;
+    }
+    return JOIN_PUSH(t->fobj, t->nfobj, *cap, r);
+}
+static int join_capture_waiting(join_tables *t, uint32_t *cap, uint64_t portable, unsigned char *region) {
+    unsigned char *v[2];
+    uint32_t n = 0;
+    if (!join_read(region + X4_OFF_REGION_OBJECTS, v, 16) || v[1] < v[0] || (v[1] - v[0]) % 8 ||
+        (v[1] - v[0]) / 8 > (ptrdiff_t)JOIN_FOBJ_MAX) {
+        return 1;
+    }
+    for (const unsigned char *q = v[0]; q < v[1]; q += 8) {
+        uint64_t runtime = 0;
+        if (join_read(q, &runtime, 8) && runtime && join_object(runtime) &&
+            !join_fobj_add(t, cap, portable, JOIN_FOBJ_WAITING, n++, runtime)) {
+            return 0;
+        }
+    }
+    return 1;
+}
 static void join_capture_fobj(join_tables *t) {
     uint32_t cap = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
@@ -90,27 +128,21 @@ static void join_capture_fobj(join_tables *t) {
                 continue;
             }
             for (uint32_t k = 0; k < n; k++) {
-                join_fobj_rec r;
-                memset(&r, 0, sizeof(r));
+                uint32_t place = k;
                 uint64_t rt = 0;
-                unsigned klass;
-                r.region = t->ids[i].portable;
-                r.field = (uint32_t)((q - f[0]) / 8u);
 #ifdef JW_PLANT_FOBJORDER
-                r.index = k + 1u;
-#else
-                r.index = k;
+                place = k + 1u;
 #endif
-                if (join_fobj_objs[k] && join_read(join_fobj_objs[k] + 8, &rt, 8) && rt) {
-                    r.object = join_key(rt, &klass);
+                if (join_fobj_objs[k] && !join_read(join_fobj_objs[k] + 8, &rt, 8)) {
+                    rt = 0;
                 }
-                if (!r.object) {
-                    r.flags = JOIN_FOBJ_UNMAPPED;
-                }
-                if (!JOIN_PUSH(t->fobj, t->nfobj, cap, r)) {
+                if (!join_fobj_add(t, &cap, t->ids[i].portable, (uint32_t)((q - f[0]) / 8u), place, rt)) {
                     return;
                 }
             }
+        }
+        if (!join_capture_waiting(t, &cap, t->ids[i].portable, o)) {
+            return;
         }
     }
     if (t->nfobj > 1) {
@@ -130,6 +162,22 @@ static unsigned char *join_fobj_region(const join_tables *s, const join_tables *
 }
 /* in Rust: session/join/join_world/state.rs */
 static unsigned char *join_fobj_want[JOIN_FOBJ_MAX];
+static int join_flight_put(unsigned char *at, unsigned element, const unsigned char *data, uint32_t n,
+                           int *allocated, int *changed); /* admit/flight.h */
+/* The region's waiting list takes the m wanted objects, by the runtime IDs they have here. */
+static void join_fobj_wait(unsigned char *region, uint32_t m) {
+    static unsigned char ids[JOIN_FOBJ_MAX * 8u];
+    int allocated = 0, changed = 0;
+    for (uint32_t k = 0; k < m; k++) {
+        memcpy(ids + 8u * k, join_fobj_want[k] + X4_OFF_COMPONENT_RUNTIME_ID, 8);
+    }
+    const int put = join_flight_put(region + X4_OFF_REGION_OBJECTS, 8u, ids, m, &allocated, &changed);
+    if (put > 0) {
+        ++*(changed ? &join_fobj_written : &join_fobj_equal);
+    } else {
+        ++*(put ? &join_fobj_missing : &join_fobj_conflict);
+    }
+}
 static void join_admit_fobj(const join_tables *s, const join_tables *mine) {
     join_fobj_groups = join_fobj_written = join_fobj_equal = join_fobj_missing = join_fobj_conflict =
             join_fobj_inserted = 0;
@@ -149,9 +197,11 @@ static void join_admit_fobj(const join_tables *s, const join_tables *mine) {
         unsigned char *region = join_fobj_region(s, mine, g->region), *field = NULL, *sent = NULL;
         uintptr_t f[2];
         uint32_t n = 0, m = 0;
-        if (!join_fobj_fields(region, f) || f[0] + 8u * (uintptr_t)g->field >= f[1] ||
-            !join_read((void *)(f[0] + 8u * (uintptr_t)g->field), &field, 8) ||
-            join_fobj_list(field, join_fobj_objs, &n, &sent) < 0) {
+        const int waiting = g->field == JOIN_FOBJ_WAITING;
+        if (!join_fobj_fields(region, f) ||
+            (!waiting && (f[0] + 8u * (uintptr_t)g->field >= f[1] ||
+                          !join_read((void *)(f[0] + 8u * (uintptr_t)g->field), &field, 8) ||
+                          join_fobj_list(field, join_fobj_objs, &n, &sent) < 0))) {
             ++join_fobj_missing;
             continue;
         }
@@ -167,6 +217,10 @@ static void join_admit_fobj(const join_tables *s, const join_tables *mine) {
         }
         if (unmapped) {
             ++join_fobj_missing;
+            continue;
+        }
+        if (waiting) {
+            join_fobj_wait(region, m);
             continue;
         }
         if (n) {

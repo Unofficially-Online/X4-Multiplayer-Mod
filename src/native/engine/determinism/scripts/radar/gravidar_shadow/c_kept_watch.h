@@ -24,9 +24,64 @@ static void gshadow_moved(uint64_t id, void *unit) {
     gshadow_leave();
 }
 
+/* The lock of the ID's bucket in X4's registry. */
+static CRITICAL_SECTION *gshadow_id_lock(void *worker, uint64_t id) {
+    return (CRITICAL_SECTION *)((unsigned char *)worker + 0x88 + (id & 0xff) * 0x28);
+}
+/* X4MP_V4_RADAR (Rust perf/v3_scripts/radar): the AI scripts run beside the radar's pass.
+ * A script only reads the unit: the pathing jobs' copy as at the publish, with the unit's own factor. That pass may put
+ * a new unit in a retired one's place at any moment: it does so under the bucket lock, held here (most of the readers do
+ * not hold it) around both looks. A passive unit is a stand-in too, so that no script keeps one that is replaced. */
+static void *gshadow_beside_copy(void *worker, uint64_t id) {
+    CRITICAL_SECTION *lock = gshadow_id_lock(worker, id);
+    EnterCriticalSection(lock);
+    void *unit = gshadow_lookup(worker, id);
+    const float factor = gshadow_beside_factor(gshadow_entry_next(worker, id));
+    if (unit && unit != (void *)gshadow_standin.unit) {
+        void *vt;
+        memcpy(&vt, unit, 8);
+        /* an active one here: no window any more, or no copy (the gate stops) */
+        if (vt != gshadow_active_vt) {
+            gshadow_standin_t *s = gshadow_standin_ready();
+            memcpy(s->unit, &vt, 8);
+            memcpy(s->unit + 8, &id, 8);
+            memset(s->unit + 0x68, 0, 0x18); /* no contacts */
+            unit = s->unit;
+        }
+    }
+    if (unit == (void *)gshadow_standin.unit) {
+        memcpy(gshadow_standin.unit + 0x44, &factor, 4);
+    }
+    LeaveCriticalSection(lock);
+    return unit;
+}
+/* A script may write the unit: the radar's pass is joined first. Some callers hold the ID's bucket lock, which that
+ * pass takes: given back for the wait (nothing was read under it yet), then taken as often as it was held. */
+static void gshadow_beside_wait(void *worker, uint64_t id) {
+    CRITICAL_SECTION *bucket = gshadow_id_lock(worker, id);
+    const LONG held =
+            bucket->OwningThread == (HANDLE)(uintptr_t)GetCurrentThreadId() ? bucket->RecursionCount : 0;
+    for (LONG i = 0; i < held; i++) {
+        LeaveCriticalSection(bucket);
+    }
+    gshadow_beside_join();
+    for (LONG i = 0; i < held; i++) {
+        EnterCriticalSection(bucket);
+    }
+}
+
 /* The lookup's entry jumps here: X4's caller's return address is this function's. */
 static __attribute__((noinline)) void *gshadow_entry_hook(void *worker, uint64_t id) {
     const uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (*(volatile LONG *)&gshadow_open) {
+        const int beside = gshadow_beside(caller);
+        if (beside == 1) {
+            return gshadow_beside_copy(worker, id);
+        }
+        if (beside == 2) {
+            gshadow_beside_wait(worker, id);
+        }
+    }
     void *unit = gshadow_entry_next(worker, id);
     if (*(volatile LONG *)&gshadow_open) {
         gshadow_note(caller, unit);

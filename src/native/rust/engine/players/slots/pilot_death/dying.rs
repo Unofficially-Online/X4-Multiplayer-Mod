@@ -35,13 +35,18 @@ pub fn should_skip_stay(in_suit_now: bool, no_stay: bool) -> bool {
     in_suit_now || no_stay
 }
 
-/// A ship must have been seen before its disappearance or near-zero hull counts as death.
+/// A ship must have been seen before its disappearance or near-zero hull counts as death. A ship X4 takes away
+/// with its hull whole, as a script's destroy order does, is dying from then on: its life byte is no longer 0
+/// while the registry still knows it.
 pub fn dying(slot: *const PilotSlot) -> bool {
     if c_api::pilot_seen(slot) == 0 {
         return false;
     }
     let found = c_api::pilot_found(slot);
     if found.is_null() {
+        return true;
+    }
+    if found.offset(component::LIFECYCLE).read::<u8>().is_some_and(|life| life != 0) {
         return true;
     }
     let hull = found.offset(component::proposed::HULL).read::<f64>();

@@ -59,6 +59,7 @@ typedef int (*pcol_cfn)(lua_State *L);
 typedef uint64_t (*pcol_map_fn)(void *behavior, uint64_t *out, unsigned char *object,
                                 const unsigned char *palette);
 #define PCOL_LUA_TNUMBER 3
+#define PCOL_LUA_TFUNCTION 6
 #define PCOL_LUA_TTABLE 5
 
 /* presentation/ui/hud_boxes.h: the target system's Lua for the boxes of every frame */

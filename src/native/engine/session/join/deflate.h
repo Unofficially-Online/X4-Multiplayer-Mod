@@ -425,6 +425,7 @@ static int gzd_chunk(const unsigned char *in, size_t n, int final, gzd_out *o) {
     uint32_t *head = calloc((size_t)1u << GZD_HASH_BITS, 4), *prev = calloc(GZD_WINDOW, 4);
     uint16_t *sl = malloc(GZD_BLOCK_SYMS * 2u), *sd = malloc(GZD_BLOCK_SYMS * 2u);
     int ok = head && prev && sl && sd, held = 0;
+    const unsigned chain = o->depth ? o->depth : GZD_CHAIN;
     unsigned ns = 0, held_len = 0, held_dist = 0;
     size_t i = 0;
     while (ok && i < n) {
@@ -434,7 +435,7 @@ static int gzd_chunk(const unsigned char *in, size_t n, int final, gzd_out *o) {
                 gzd_insert(in, i, head, prev); /* long enough: no search at i */
             } else {
                 len = gzd_find(in, n, i, head, prev,
-                               held && held_len >= GZD_GOOD ? GZD_CHAIN / 4u : GZD_CHAIN,
+                               held && held_len >= GZD_GOOD ? chain / 4u : chain,
                                held && held_len >= GZD_MIN ? held_len : GZD_MIN - 1u, &dist);
             }
         }

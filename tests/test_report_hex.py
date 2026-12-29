@@ -157,7 +157,8 @@ class Rows(unittest.TestCase):
             whole = json.dumps({'first': row % CODES[2], 'n': 1, 'then': row % HOST})
             self.assertEqual(json.loads(report.Scrubber().apply(whole)), {'first': row % '<code>', 'n': 1, 'then': row % '<code>'})
         invite = f'JOINCODE|X4MP-10.9.8.7-47000-{"a" * 32}\n'
-        self.assertEqual(report.Scrubber().apply(invite), 'JOINCODE|<invite>\n')
+        for cut in (0, 1, 17, 32, 33, 38):                                          # a row cut short keeps nothing of it either
+            self.assertEqual(report.Scrubber().apply(invite[:len(invite) - 1 - cut]), 'JOINCODE|<invite>', cut)
         same = 'JOINCODE|10.9.8.7:47000,fd00::1\nJOINCODE|\nJOINCODE text=\'\'\n'
         self.assertNotIn('10.9.8.7', report.Scrubber().apply(same))
         self.assertEqual(report.Scrubber().apply('JOINCODE|10.9.8.7:47000,10.9.8.6\nJOINCODE|\nJOINCODE|-\n'), 'JOINCODE|lan-1:47000,lan-2\nJOINCODE|\nJOINCODE|-\n')
@@ -188,6 +189,15 @@ class Rows(unittest.TestCase):
                     s = report.Scrubber(keep_usernames=keep)
                     report.learn_file(s, path)
                     self.assertEqual(s.apply(f'x {CODES[2]} {CODES[0]}\n'), 'x <code> <code>\n', told)
+
+    def test_a_short_file_tells_a_written_code_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'launcher.log'
+            path.write_text(f'the game {CODE} is open\n')
+            for keep in (False, True):
+                s = report.Scrubber(keep_usernames=keep)
+                report.learn_file(s, path)
+                self.assertEqual(s.apply(f'x {CODES[2]} {CODES[0]}\n'), 'x <code> <code>\n')
 
     def test_the_resyncs_word_without_its_mark(self):
         """A joiner's X4 tells it so at every Resync (tx-build-resync, 27 Dec: in 174 rows of 186 real reports)."""
@@ -302,6 +312,77 @@ class Spelled(unittest.TestCase):
             out = s.apply(text)
             for word in ('rg M', 'RG-PC', 'Zed', 'evening', 'J\\u00'):
                 self.assertNotIn(word, out)
+class Renames(unittest.TestCase):
+    """Beside the hex: the row of a rename at its step spells the typed name in plain letters, X4's own rows call the ship by it."""
+    START = '[X4LAN] NATIVE_GATE UI_BUILD_APPLIED tick=77 slot=2 what='
+    ENTITY = "* player.entity == component.{0x1035d6L} (name='%s', class=player)"   # X4's own rows name the player's character
+
+    def renamed(self, name):
+        return f'{self.START}SetComponentName(904245,{name})\n'
+
+    def test_a_typed_name_stays_here(self):
+        for typed in (SHIP, 'A (B), C', ') result=error', 'nil', 'x'):
+            for after in ('', ' scope', ' result=error', ' scope result=error'):
+                for end in ('\n', '\r\n', ''):
+                    text = f'{self.START}SetComponentName(904245,{typed}){after}{end}'
+                    self.assertEqual(report.Scrubber().apply(text), f'{self.START}SetComponentName(904245,typed-1){after}{end}')
+                    self.assertEqual(report.Scrubber(keep_usernames=True).apply(text), text)   # names on: as before
+        for typed in ('Val Selton', "D'Arc (2)", 'Bo'):
+            self.assertEqual(report.Scrubber().apply(self.ENTITY % typed + '\n'), self.ENTITY % 'typed-1' + '\n')
+            self.assertEqual(report.Scrubber(keep_usernames=True).apply(self.ENTITY % typed), self.ENTITY % typed)
+            row = '[X4LAN] REPAIR_EVENT name=event_player_repaired_object player=%s suit=null param=ABC-123'
+            self.assertEqual(report.Scrubber().apply(row % typed), row % 'typed-1')
+        npc = "* $NPC == component.{0x1L} (name='Brant Dehaan', class=npc)"
+        self.assertEqual(report.Scrubber().apply(npc), npc)
+        other = f'{self.START}ReserveBuildPlot=1234\n{self.START}SetComponentName skipped=other_slot_ship\n{self.START}SignalObject(1,2)\n'
+        self.assertEqual(report.Scrubber().apply(other), other)
+
+    def test_one_stand_in_through_the_whole_text(self):
+        s = report.Scrubber()
+        text = self.renamed(SHIP) + self.renamed('Miner') + self.renamed('Bo') + self.renamed(SHIP) + self.ENTITY % 'Val Selton' + '\n'
+        self.assertEqual([m for m in re.findall(r'typed-\d+', s.apply(text))], ['typed-1', 'typed-2', 'typed-3', 'typed-1', 'typed-4'])
+        rows = ("child of: component: {0} (ID: 71)", "child of: component: Mercury - {0} (ID: 71)", "x == component.{{0x1L}} (name='{0}', class=ship_s)",
+                'Guidance set to component: 0xdccc9 {0} of size: 9.9', '0xdccc9 {0}')
+        for name, token in ((SHIP, 'typed-1'), ('Miner', 'typed-2'), ('Bo', 'typed-3'), ('Val Selton', 'typed-4')):
+            for row in rows:
+                for end in ('', '\n', '\r\n'):
+                    self.assertEqual(s.apply(row.format(name) + end), row.format(token) + end)
+        self.assertEqual(s.apply(f'{SHIP} came home, Val Selton too: {quote(SHIP)} "{SHIP}"\n'), 'typed-1 came home, typed-4 too: typed-1 "typed-1"\n')
+        log = 'Miner orders: Bo Miner=2 trade=Miner Bravos Prides ship_Val Selton_x 0x1 Minerals\n'    # (a plain word at an object's place alone)
+        self.assertEqual(s.apply(log), log)
+
+    def test_a_players_name_keeps_the_players(self):
+        s = report.Scrubber()
+        s.learn('Quinn of Mars', 2)
+        self.assertEqual(s.apply(self.renamed('Quinn of Mars')), self.renamed('slot-2'))
+        self.assertEqual(s.apply(self.renamed("Quinn of Mars's ship")), self.renamed('typed-1'))
+
+    def test_cleaned_twice_is_cleaned_once(self):
+        once = report.Scrubber().apply(self.renamed('Miner') + self.renamed(SHIP) + self.ENTITY % 'Val Selton')
+        self.assertEqual(report.Scrubber().apply(once), once)
+        later = self.renamed('typed-2') + self.ENTITY % 'slot-2'
+        self.assertEqual(report.Scrubber().apply(later), later)
+
+    def test_names_that_come_one_after_the_other(self):
+        s = report.Scrubber()
+        for k, name in enumerate(('Miner', 'Miner 2', 'Miner 2 b', 'Bo'), 1):
+            self.assertEqual(s.apply(self.renamed(name) + f"0xdccc9 {name} of size, (name='{name}', class=ship_s)\n"),
+                             self.renamed(f'typed-{k}') + f"0xdccc9 typed-{k} of size, (name='typed-{k}', class=ship_s)\n")
+
+    def test_the_later_logs_and_pieces_go_on_with_it(self):
+        first = report.Scrubber()
+        first.apply(self.renamed(SHIP) + self.renamed('Miner'))
+        later = report.seeded(report.Scrubber(), json.loads(json.dumps(report.scrubbed_ips(first))))
+        self.assertEqual(later.apply(f"(name='Miner', class=ship_m)\n{SHIP}\n" + self.renamed('Third One')),
+                         "(name='typed-2', class=ship_m)\ntyped-1\n" + self.renamed('typed-3'))
+
+    def test_a_long_log_tells_them_before_it_is_cleaned(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'x.log'
+            log.write_bytes(('q' * 70 + '\n').encode() * 130000 + self.renamed(SHIP).encode() + (self.ENTITY % 'Val Selton').encode() + b'\r\n' + b'z\n' * 999)
+            s = report.Scrubber()
+            report.learn_file(s, log)
+            self.assertEqual(s.apply(f'{SHIP} and Val Selton'), 'typed-1 and typed-2')
 
 
 class FriendsOfEarlierGames(unittest.TestCase):
@@ -425,6 +506,15 @@ class AGameByAFriendsName(unittest.TestCase):
                     self.assertNotIn('uinnof', out)
                     self.assertTrue(out.endswith(end))
 
+    def test_a_name_too_short_to_be_looked_for_goes_by_the_row(self):
+        for game in ('Bo', 'Q'):
+            for row in self.ROWS:
+                if 'NAME|' in row or 'REPORT|' in row:
+                    continue
+                with self.subTest(game=game, row=row[:60]):
+                    out = report.Scrubber().apply(row.replace('{G}', game) + '\n')
+                    self.assertNotRegex(out, rf'(?<![A-Za-z]){game}(?![A-Za-z])')
+
     def test_a_request_wherever_it_stands(self):
         for before, after in (('12:00:01 ', ' asked for: waiting for X4 to close'), ('12:00:01 netplay: ', ' while a game runs (ignored)'),
                               ("12:00:01 netplay: not a request: '", "'"), ('x --request ', ''), ('[X4LAN] LOBBY REQUEST ', '')):
@@ -489,7 +579,7 @@ class ASteamAccount(unittest.TestCase):
 
     def test_at_its_places(self):
         for place in ("X4\'s Play starts X4 Online for Steam user %s", 'C:\\Steam\\userdata\\%s\\config', '/data/Egosoft/X4/%s/save',
-                      '"C:\\\\Egosoft\\\\X4\\\\%s\\\\x"', 'Egosoft%%5CX4%%5C%s%%5Cx', 'Egosoft%%2FX4%%2F%s', 'userdata%%2F%s%%2Fconfig', 'userdata%%5C%s',
+                      '"C:\\\\Egosoft\\\\X4\\\\%s\\\\x"', 'Egosoft%%5CX4%%5C%s%%5Cx', 'C%%3A%%5CEgosoft%%5CX4%%5C%s', 'z%%2Fuserdata%%2F%s', 'Egosoft%%2FX4%%2F%s', 'userdata%%2F%s%%2Fconfig', 'userdata%%5C%s',
                       'custom start x is not in /home/<user>/.config/EgoSoft/X4/%s/customgamestart.xml', '~/.config/egosoft/x4/%s'):
             for keep in (False, True):
                 for end in ('', '\n', '\r\n'):                                # each alone: a known account goes everywhere
@@ -539,6 +629,47 @@ class ASteamAccount(unittest.TestCase):
                 self.assertEqual(report.this_pc_scrubber(keep_usernames=keep).apply(f'a {self.ACCOUNT} b 234567891\n'), 'a <steamid> b <steamid>\n')
         with mock.patch.object(ownsettings, 'steam_user', side_effect=OSError), mock.patch.object(steamlib, 'user_configs', side_effect=OSError):
             self.assertEqual(report.this_pc_scrubber().apply(f'a {self.ACCOUNT}\n'), f'a {self.ACCOUNT}\n')
+
+
+class AFolderOfHisOwn(unittest.TestCase):
+    """A folder outside the Windows user's own goes by <folder> as far as its words are the player's (0.29.6)."""
+    ROWS = ('netplay: saves folder set to %s (moved 2 save group(s))\n', 'netplay: saves folder not writable (%s): [Errno 13]\n', 'netplay: moving saves to %s failed: x\r\n',
+            'Saves folder set to %s.\n', 'Some saved games could not be moved and are still in %s.')
+
+    def test_the_rows_that_tell_it(self):
+        for folder in ("D:\\Quinn O'Mars\\X4 saves", '/mnt/Quinnofmars/x4', '\\\\QUINNS-NAS\\share (2)'):
+            for row in self.ROWS:
+                with self.subTest(folder=folder, row=row):
+                    self.assertEqual(report.Scrubber().apply(row % folder), row % '<folder>')
+                    self.assertEqual(report.Scrubber(keep_usernames=True).apply(row % folder), row % folder)
+            self.assertEqual(report.Scrubber().apply(f'lobby: the page asks CHANGESAVESDIR|{folder}\n'), 'lobby: the page asks CHANGESAVESDIR|-\n')
+        for text in ('lobby: the page asks CHANGESAVESDIR\n', 'saves folder set to default\n', 'the ship is still in the zone.\n'):
+            self.assertEqual(report.Scrubber().apply(text), text)
+
+    def test_the_players_own_words_of_a_path(self):
+        home = 'C:\\Users\\Quinn'
+        for folder, part in (('D:\\Quinn\\SteamLibrary\\steamapps\\common\\X4 Foundations', 'D:\\Quinn'), ('D:\\Quinn\\X4 saves\\', 'D:\\Quinn\\X4 saves'),
+                             ('/run/media/quinn/Games', '/run/media/quinn'), ('C:\\Users\\Quinn\\saves', 'C:\\Users\\Quinn\\saves'),
+                             ('C:\\Program Files (x86)\\Steam\\steamapps\\common\\X4 Foundations', None), ('C:\\Users\\Quinn', None), ('c:/users/quinn/Games', None), ('D:\\', None)):
+            self.assertEqual(report.own_part(folder, home), part, folder)
+
+    def test_a_known_folder_wherever_it_stands(self):
+        s = report.Scrubber(folders=["D:\\Quinn O'Mars"])
+        for spelled in ("D:\\Quinn O'Mars", "d:/quinn o'mars", json.dumps("D:\\Quinn O'Mars")[1:-1], 'D:%5CQuinn%20O%27Mars'):
+            for after in ('', '\\SteamLibrary\\x', '/x', '"', ')', '\n'):
+                self.assertEqual(s.apply(f'vro ({spelled}{after}'), f'vro (<folder>{after}')
+        other = "AD:\\Quinn O'Mars E:\\Quinn O'Mars D:\\Quinn O'Marsden\n"
+        self.assertEqual(s.apply(other), other)
+        self.assertEqual(report.Scrubber(folders=['/mnt/quinn']).apply('a /mnt/quinn/x4 /mnt/quinns'), 'a <folder>/x4 /mnt/quinns')
+        self.assertEqual(report.Scrubber(folders=['D:\\Quinnofmars'], keep_usernames=True).apply('D:\\Quinnofmars\\x'), 'D:\\Quinnofmars\\x')
+
+    def test_this_pcs_folders_are_known(self):
+        from lockstep.launcher import game
+        with mock.patch.object(game, 'chosen_saves_folder', lambda: Path('D:/Quinnofmars/X4 saves')), mock.patch.object(game, 'chosen_folder', side_effect=OSError), \
+                mock.patch.object(game, 'steam_install', lambda: Path('E:/Marsquinn/SteamLibrary/steamapps/common/X4 Foundations')), \
+                mock.patch.object(game, 'gog_install', lambda: Path('F:/Annofmars/GOG Games/X4 Foundations'), create=True):
+            text = report.this_pc_scrubber().apply('a D:\\Quinnofmars\\X4 saves\\g-1 b E:/Marsquinn/SteamLibrary/steamapps F:\\Annofmars\\GOG Games\n')
+        self.assertEqual(text, 'a <folder>\\g-1 b <folder>/SteamLibrary/steamapps <folder>\\GOG Games\n')
 
 
 class ASaveNamedByHand(unittest.TestCase):
@@ -948,7 +1079,9 @@ class OnlyWhatWentThroughTheCleaner(unittest.TestCase):
         known = {'build': '611', 'base_start': 'x4_start', 'dlcs': {'ego_dlc_mini_01': '1.2'}, 'slots': {'2': {'ship': 'a_macro', 'plots': [
                      {'links': {'GS_Terran2': 'md.a'}, 'sources': [['a', 'b']]}]}}, 'hulls': {'1': 'ab'}, 'saved_game': {'id': 's-1'},
                  'continue': {'mission_keys': [['Find the Lost Ship', 'x']]}, 'cards': {'1': {'start': 'player_7'}}, 'set': ['a=1'],
-                 'n': 3, 'x': None, 'on': True, 'share': 0.1, 'list': [1, 2.5], 'findings': {'removed:md': 2}}
+                 'n': 3, 'x': None, 'on': True, 'share': 0.1, 'list': [1, 2.5], 'findings': {'removed:md': 2},
+                 'own_plots': [{'before': ['$TerranVariant'], 'set': {'$story_hq_boso': 'false'}, 'copy': 'X_P1'}],
+                 'terran_way': {'station': {'macro': 'm', 'owner': 'pioneers', 'plan': 'p', 'sector': 's'}}}
         typed = {'saved_game': {'name': 'Al', 'id': 's-1'}, 'cards': {'1': {'name': 'Blaue Stunde', 'start': 'player_7'}},
                  'continue': {'name': 'Al', 'from': {'file': 'Al-t9.xml.gz', 'sha256': 'ab'}}, 'nobody_knows': 'Blaue Stunde', 'name': 'Al',
                  'slots': {'2': {'pilot': 'Blaue Stunde', 'ship': 'a_macro', 'plots': [{'word': ['Blaue Stunde', 7]}]}},

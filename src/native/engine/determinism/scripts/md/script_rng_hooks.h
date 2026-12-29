@@ -2,7 +2,8 @@
  * Scopes ride on hooks the gate owns already (the interpreter entry, the interrupt run range, the AI event
  * handler) plus two vtable entries swapped here: the MD cue and AI call-stack event handlers.
  * Armed once before load by native_gate_script_rng ('key' in every session). Also mutes one event keyword for
- * a hot joiner (native_gate_join_mute_load_npcs, a join default).
+ * a hot joiner (native_gate_join_mute_load_npcs, a join default), and a load's word to the mods' scripts
+ * (native_gate_join_mute_mod_load, a join default).
  * Limits: key mode refuses the older AI, interrupt and NPC RNGs; the boot scope refuses the boot RNG anchor.
  * History: docs/native/history/script_rng_hooks.md */
 
@@ -14,15 +15,18 @@
  *   script_rng_status(out, capacity)            the SCRIPT_RNG status row
  *   script_rng_cue_event, script_rng_stack_event   called by X4 through the swapped vtable entries
  *   script_rng_event_run(...)                   also md/script_rng_md.h
- *   script_rng_mute_keyword, script_rng_muted   set and read by session/join/join.h */
+ *   script_rng_mute_keyword, script_rng_muted   set and read by session/join/join.h
+ *   script_rng_load                             likewise (c_shared_load.h) */
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua; md/script_rng.h lists the script RNG's).
  *   native_gate_join_mute_load_npcs   hot join default: the joiner's MD does not hear its load's NPC events
+ *   native_gate_join_mute_mod_load    hot join default: a mod's scripts do not hear a joiner's load
  *   Stop 82 (core/gate.c): script_rng_failures. */
 
 /* ---- Hook places ---- */
 
 #include "determinism/scripts/md/script_rng_hooks/types.h"
+#include "determinism/scripts/md/script_rng_hooks/c_shared_load.h"
 
 /* ---- Event handler scopes ---- */
 
@@ -41,17 +45,40 @@ static uintptr_t script_rng_event_run(unsigned source, script_rng_event_fn origi
     return result;
 }
 /* native_gate_join_mute_load_npcs (session/join/join.h): while a hot joiner is between its load and its
- * admission, an MD cue does not hear the event keyword set here. Its check is skipped; the cue stays waiting. */
-static volatile LONG script_rng_mute_keyword;
-static volatile LONG64 script_rng_muted;
+ * admission, an MD cue does not hear the event keyword set here. Its check is skipped; the cue stays waiting.
+ * native_gate_join_mute_mod_load: and a mod's cue hears nothing the load raises (c_shared_load.h).
+ * No cue hears 'player made' for a body our build puts into a room (script_rng_player_made). */
+static struct {
+    volatile LONG keyword;
+    volatile LONG64 count;
+} script_rng_mute;
+#define script_rng_mute_keyword script_rng_mute.keyword
+#define script_rng_muted script_rng_mute.count
 static int script_rng_cue_muted(void *self) {
     const LONG keyword = InterlockedCompareExchange(&script_rng_mute_keyword, 0, 0);
-    uint32_t own = 0;
-    if (!keyword || !self || !x4_script_event_handler_read_event_id_at((unsigned char *)self, &own, 4) ||
-        own != (uint32_t)keyword) {
+    int (*const deaf)(const unsigned char *) = script_rng_load.deaf;
+    const unsigned char *const cue = self;
+    uint32_t own = 0, about = 0;
+    const int made = script_rng_made_now();
+    if ((!keyword && !deaf && !made) || !cue || !x4_script_event_handler_read_event_id_at(cue, &own, 4)) {
         return 0;
     }
-    InterlockedIncrement64(&script_rng_muted);
+    if (made && own == X4_MD_KEYWORD_EVENT_PLAYER_CREATED) {
+        InterlockedIncrement64(&script_rng_load.made_unheard);
+        return 1;
+    }
+    if (keyword && own == (uint32_t)keyword) {
+        InterlockedIncrement64(&script_rng_muted);
+        return 1;
+    }
+    /* another cue's event (signalled, completed) may be one the session had waiting; those of X4's set-up
+     * script are asked for before the check (md_timed_silent) */
+    if (!deaf || !own ||
+        (x4_cue_read_event_object_kind_at(cue, &about, 4) && about == X4_VALUE_SCRIPT_VALUE_TYPE_CUE) ||
+        !deaf(cue)) {
+        return 0;
+    }
+    InterlockedIncrement64(&script_rng_load.unheard);
     return 1;
 }
 /* noinline keeps the TEB read out of the SEH funclet of the scope. */
@@ -192,6 +219,8 @@ refuse:
 /* Open scopes still restore their own words; the ExecState_Run entry is
  * restored with the interrupt hooks (npc_exec_restore). */
 static void script_rng_restore(void) {
+    script_rng_load.deaf = NULL; /* a stop between a joiner's load and its admission */
+    script_rng_load.made = 0;    /* the next load's 'player made' is heard */
     if (!script_rng_armed) {
         return;
     }

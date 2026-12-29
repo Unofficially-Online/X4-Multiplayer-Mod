@@ -21,12 +21,19 @@ extern void x4panim_door(void);
 /* perf/pipe_path (X4MP_V3_SCRIPTS): a player's scope is about to swap words the pathing pass reads; a pass that runs
  * beside the scripts is over after it. */
 extern void x4ppath_scope_begins(void);
+/* A story's teleport and the pass beside the scripts both take leave_control_position's entry: what the first has for it
+ * (NULL: nothing more). 1: the entry is the pass's, which asks it; 0: the caller changes the entry itself. */
+extern int x4ppath_leave_over(void *over);
 #else
 static void x4phud_join_now(void) {
 }
 static __inline void x4panim_door(void) {
 }
 static __inline void x4ppath_scope_begins(void) {
+}
+static __inline int x4ppath_leave_over(void *over) {
+    (void)over;
+    return 0;
 }
 #endif
 /* On the MoveWorker: the UI move that may still run on the helper is finished after this. */

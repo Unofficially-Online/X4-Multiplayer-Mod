@@ -13,8 +13,34 @@ typedef struct {
     unsigned char *bay;
     uint64_t bay_key, aux;
     unsigned depth;
+    int late; /* the bay's key and platform at its first ship: 2 read there, 1 compared, 0 read (or no bay) */
 } mdg_dock_walk;
 static int mdg_dock_tree(mdg_space_walk *w, unsigned char *node, unsigned depth, unsigned char *bay);
+/* X4MP_V3_PROBE part 8: only a docked ship's row names its bay's key and its platform's hash, and most bays
+ * are empty. Both are read when the bay's first ship is met, in the same step of the same resting world. */
+static int mdg_bays_late(void) {
+    return x4_v3_probe(V3_PROBE_BAYS);
+}
+static int (*mdg_bay_way)(void) = mdg_bays_late;
+static void mdg_bay_read(mdg_walk *o, unsigned char *bay, uint64_t *key, uint64_t *platform) {
+    uint64_t runtime = 0;
+    (void)mdg_live(bay, &runtime, NULL);
+    *key = mdg_key(runtime);
+    *platform = mdg_platform(bay);
+    ++o->bays_read;
+}
+static void mdg_bay_late(mdg_dock_walk *d) {
+    uint64_t key = 0, platform = 0;
+    mdg_bay_read(d->w->out, d->bay, &key, &platform);
+    if (d->late == 2) {
+        d->bay_key = key;
+        d->aux = platform;
+        x4_v3_probe_count(V3_PROBE_BAYS, -1);
+    } else {
+        x4_v3_probe_count(V3_PROBE_BAYS, key == d->bay_key && platform == d->aux);
+    }
+    d->late = 0;
+}
 static int mdg_visit_docked(unsigned char *child, void *context) {
     mdg_dock_walk *d = context;
     mdg_space_walk *w = d->w;
@@ -33,6 +59,9 @@ static int mdg_visit_docked(unsigned char *child, void *context) {
         if (!mdg_is_ship(type) || !mdg_live_known(child, &runtime)) {
             return 1;
         }
+        if (d->late) {
+            mdg_bay_late(d);
+        }
         return mdg_ship_row(w, child, runtime, type, d->bay_key, w->flags | MDG_FLAG_DOCKED, d->aux);
     }
     if (d->depth + 1 >= MDG_DOCK_DEPTH || !(type == MDG_BAY || mdg_bay_holder(type)) ||
@@ -46,10 +75,11 @@ static int mdg_visit_docked(unsigned char *child, void *context) {
 static int mdg_dock_tree(mdg_space_walk *w, unsigned char *node, unsigned depth, unsigned char *bay) {
     mdg_dock_walk d = {.w = w, .bay = bay, .depth = depth};
     if (bay) {
-        uint64_t runtime = 0;
-        (void)mdg_live(bay, &runtime, NULL);
-        d.bay_key = mdg_key(runtime);
-        d.aux = mdg_platform(bay);
+        ++w->out->bays;
+        d.late = mdg_bay_way();
+        if (d.late != 2) {
+            mdg_bay_read(w->out, bay, &d.bay_key, &d.aux);
+        }
     }
     if (mdg_children(node, mdg_visit_docked, &d) < 0 && !w->dock_capped) {
         w->dock_capped = 2;
@@ -88,11 +118,12 @@ static int mdg_visit_ship(unsigned char *child, void *context) {
     }
     return 1;
 }
-static void mdg_space(unsigned char *space, uint64_t runtime, unsigned flags) {
-    const unsigned first = mdg.nrows;
-    mdg_space_walk w = {.space = mdg_key(runtime), .flags = flags};
+static void mdg_space(mdg_walk *o, unsigned char *space, uint64_t runtime, unsigned flags) {
+    const unsigned first = o->nrows;
+    mdg_space_walk w = {.out = o, .space = mdg_key(runtime), .flags = flags};
     const int n = mdg_children(space, mdg_visit_ship, &w);
-    mdg.last_children += w.children;
+    o->children += w.children;
+    o->dock_children += w.dock_children;
     /* the space's count: its ships, or its cap's marker (a walk stopped early counts what its order
      * met first) */
     const uint32_t count = n < 0                             ? 0xffffffffu
@@ -102,37 +133,38 @@ static void mdg_space(unsigned char *space, uint64_t runtime, unsigned flags) {
                                    ? 0xfffffffbu - (w.dock_capped - 1u)
                                    : w.ships; /* 0xfffffffb: the docked walk's cap, 0xfffffffa: unreadable */
     if (w.dock_capped) {
-        ++mdg.dock_capped;
+        ++o->dock_capped;
     }
-    mdg.tally += mdg_mix(mdg_mix(flags, w.space), count); /* a sum: free of the spaces' order */
-    if (mdg.overflow || mdg.nblocks >= MDG_SPACES_MAX) {
-        mdg.overflow = 1;
-        mdg.nrows = first;
+    o->tally += mdg_mix(mdg_mix(flags, w.space), count); /* a sum: free of the spaces' order */
+    if (o->overflow || o->nblocks >= MDG_SPACES_MAX) {
+        o->overflow = 1;
+        o->nrows = first;
         return;
     }
-    mdg_block *b = &mdg.blocks[mdg.nblocks];
+    mdg_block *b = &o->blocks[o->nblocks];
     memset(b, 0, sizeof(*b));
     b->key = w.space;
     b->flags = flags;
+    b->walk = (uint32_t)(o - mdg.walks);
     if (count != w.ships) {
         /* all or nothing: a marker row of the counts that do not depend on the container's order */
-        mdg.nrows = first;
-        if (mdg.nrows >= MDG_STEP_ROWS) {
-            mdg.overflow = 1;
+        o->nrows = first;
+        if (o->nrows >= MDG_STEP_ROWS) {
+            o->overflow = 1;
             return;
         }
-        mdg_row *r = &mdg.rows[mdg.nrows++];
+        mdg_row *r = &o->rows[o->nrows++];
         memset(r, 0, sizeof(*r));
         r->space = w.space;
         r->flags = flags | MDG_FLAG_CAPPED | (n < 0 ? MDG_FLAG_UNREAD : 0u);
         r->count = count;
         r->hash = mdg_row_hash(r);
-        ++mdg.capped;
+        ++o->capped;
     }
     b->first = first;
-    b->count = mdg.nrows - first;
+    b->count = o->nrows - first;
     b->hash = mdg_order_block(b);
-    ++mdg.nblocks;
+    ++o->nblocks;
 }
 /* The first space up a slot ship's parent chain (itself excluded). */
 static unsigned char *mdg_space_of(unsigned char *object, uint64_t *runtime) {
@@ -211,21 +243,19 @@ static void mdg_list_build(unsigned char *galaxy, uint64_t tick) {
     qsort(mdg.entries, mdg.nentries, sizeof(*mdg.entries), mdg_entry_order);
 }
 static int mdg_slice_space(unsigned char *child, void *context) {
-    (void)context;
     uint64_t runtime = 0;
     uint32_t type = 0;
     if (!mdg_live(child, &runtime, &type) || !mdg_is_space(type)) {
         return 1;
     }
-    mdg_space(child, runtime, MDG_FLAG_SLICE);
+    mdg_space(context, child, runtime, MDG_FLAG_SLICE);
     return 1;
 }
 static int mdg_watch_space(unsigned char *child, void *context) {
-    (void)context;
     uint64_t runtime = 0;
     uint32_t type = 0;
     if (mdg_live(child, &runtime, &type) && mdg_is_space(type)) {
-        mdg_space(child, runtime, MDG_FLAG_SLICE | MDG_FLAG_WATCH);
+        mdg_space(context, child, runtime, MDG_FLAG_SLICE | MDG_FLAG_WATCH);
     }
     return 1;
 }

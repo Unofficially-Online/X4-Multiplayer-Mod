@@ -15,7 +15,7 @@ mod activities_capture;
 pub mod c_api;
 mod calls_capture;
 mod components_describe;
-mod events_push;
+pub(crate) mod events_push;
 mod frames_run;
 mod handoff;
 mod hooks_install;
@@ -43,6 +43,7 @@ pub(crate) mod ui_scope;
 pub(crate) mod ui_thread;
 
 pub(crate) use events_push::is_live;
+pub(crate) use replays_arm::player_of;
 pub use state::STATE;
 
 /// Pending replay events shared by the queue and the multipart capture paths.

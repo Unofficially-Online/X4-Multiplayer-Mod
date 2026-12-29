@@ -76,13 +76,48 @@ pub fn ask(k: u32, tick: u64) -> bool {
     true
 }
 
+/// X4 kills `killed` (inside the step, on any thread X4 kills on). Is it the ship slot k stands or sits in, and not
+/// its own, the slot goes into a suit where that ship was, as X4 throws its own player out: noted here with the
+/// ship's ID, asked for by the next pass (airlock_pass::pass). Its own ship's end is the death pass's. The ship is
+/// asked for before its rooms, and a ship that was shot has no mark of its end yet at that time; one that lives on
+/// while X4 takes a room of it away is never asked for, and nobody is thrown out.
+pub fn thrown_out(k: u32, killed: Address) {
+    let living = c_api::armed() != 0
+        && c_api::suit() != 0
+        && k >= 2
+        && k <= c_api::slot_count()
+        && c_api::seated(k) != 0
+        && c_api::air_dead(k) == 0
+        && c_api::slot_lost(k) == 0
+        && c_api::slot_out(k) == 0;
+    if !living || c_api::air_ship(k).is_null() {
+        return;
+    }
+    let ship = c_api::air_ship_from(c_api::place_at(k));
+    if ship.is_null() || ship != killed || ship == c_api::air_ship(k) {
+        return;
+    }
+    if let Some(id) = identity(ship) {
+        c_api::air_throw(k, id);
+    }
+}
+
+/// Slot k is on its way out of a ship that was shot down around it.
+pub fn thrown(k: u32) -> bool {
+    c_api::slot_out(k) == 1 && c_api::air_asked(k) != 0
+}
+
 /// A ship needs a nonzero runtime ID even for a comparison by address.
 fn identity(ship: Address) -> Option<u64> {
     ship.offset(component::RUNTIME_ID.offset).read::<u64>().filter(|&id| id != 0)
 }
 
-/// The runtime ID of the ship slot k would go into a suit from: the one it stands in, else its own (pvehk_leaves).
+/// The runtime ID of the ship slot k would go into a suit from: the one it stands in, else its own
+/// (pvehk_leaves); thrown out, the one that was shot down.
 pub fn leaves(k: u32) -> Option<u64> {
+    if thrown(k) {
+        return Some(c_api::air_home(k));
+    }
     let ship = if walking(k) { c_api::air_leaves(k) } else { Address::NULL };
     if ship.is_null() { None } else { identity(ship) }
 }

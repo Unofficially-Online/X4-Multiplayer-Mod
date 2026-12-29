@@ -202,7 +202,7 @@ static void test_nav_octree(void) {
     noct_pops = noct_builds = noct_deferrals = noct_join_builds = noct_free_builds = noct_build_us =
             noct_max_build_us = noct_waited = 0;
     noct_joins = noct_join_passes = noct_join_us = noct_max_join_us = noct_last_pending = noct_max_pending =
-            noct_held_deferred = 0;
+            noct_held_deferred = noct_asks_held = 0;
     noct_held = noct_deferred = noct_busy = noct_closed = noct_joining = 0;
     boot_mode = 1;
     boot_phase = 0;
@@ -362,6 +362,11 @@ static void *test_nd_lookup(test_nd_object *object, uint32_t flag, uint32_t ask)
         InterlockedDecrement(&((test_nd_octree *)out)->refs); /* the consumer lets go */
     }
     return out;
+}
+/* Nothing is asked for. */
+static uint64_t test_nd_pop_none(void *cache, uint8_t *flag) {
+    assert(cache == test_nd_cache && flag);
+    return 0;
 }
 /* The builder thread's view of one pop and build (single-threaded here). */
 static uint8_t test_nd_builder(uint64_t id, uint32_t flag) {
@@ -538,6 +543,29 @@ static void test_nav_octree_deadline(void) {
         assert(test_nd_builder(0xc00, 0) && !test_nd_lookup(&g, 0, 1) && test_nd_requests == before + 1);
         assert(noct_join_with(test_nd_cache, test_nd_build, 195, 1000) && !noct_live && !noct_hidden_count &&
                test_nd_lookup(&g, 0, 0));
+        /* X4 refuses the build of an object just invalidated, and the thread keeps the request: one more request
+         * for that octree does not reach X4 either, until the object is invalidated again. */
+        static test_nd_object h = {NULL, 0xd00};
+        stats.issued = 196;
+        noct_request_with(test_nd_request, test_nd_cache, 0xd00, 0);
+        noct_invalidate_with(test_nd_invalidate, 4, &h);
+        noct_request_with(test_nd_request, test_nd_cache, 0xd00, 0);
+        const unsigned asked = test_nd_requests;
+        assert(!test_nd_builder(0xd00, 0) && noct_deferred && noct_building == 0xd00 * 2 && !noct_asks_held);
+        noct_request_with(test_nd_request, test_nd_cache, 0xd00, 0);
+        assert(test_nd_requests == asked && noct_asks_held == 1); /* the status says how often: asks_held= */
+        noct_invalidate_with(test_nd_invalidate, 4, &h);
+        assert(!noct_building);
+        noct_request_with(test_nd_request, test_nd_cache, 0xd00, 0);
+        assert(test_nd_requests == asked + 1 && noct_asks_held == 1);
+        /* The thread's next one, or none: the mark is gone with the build before. */
+        assert(!test_nd_builder(0xd00, 0) && noct_building == 0xd00 * 2);
+        uint8_t taken = 0;
+        assert(!noct_pop_with(test_nd_pop_none, test_nd_cache, &taken) && !noct_building && !noct_held);
+        test_nd_busy_count = 0;
+        assert(test_nd_builder(0xd00, 0) && !noct_building && !noct_deferred);
+        assert(noct_join_with(test_nd_cache, test_nd_build, 226, 1000) && !noct_live && !noct_hidden_count &&
+               test_nd_lookup(&h, 0, 0));
     }
     /* Stop shows everything; the status names the hitch. */
     stats.issued = 140;
@@ -545,7 +573,7 @@ static void test_nav_octree_deadline(void) {
     assert(test_nd_builder(0x600, 1) && noct_hidden_count == 1);
     char status[1536];
     assert(noct_status(status, sizeof(status)) && strstr(status, "mode=deadline installed=1 ") &&
-           strstr(status, " delay=30 ") && strstr(status, " published=8 ") && strstr(status, " live=1 ") &&
+           strstr(status, " delay=30 ") && strstr(status, " published=9 ") && strstr(status, " live=1 ") &&
            strstr(status, " inline=6 ") && strstr(status, " postponed=2 ") && strstr(status, " stale=2 ") &&
            strstr(status, " max_join_us=") && strstr(status, " hides="));
     noct_open_builds();

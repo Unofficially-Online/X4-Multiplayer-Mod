@@ -810,6 +810,7 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             gate_original_once(original, frame, loading);
             return;
         }
+        join_jobs_once(); /* a job's ship that waits at its shipyard stands on one list on every PC */
         /* Hot join: a joiner's world gets the session's side table and gate state; ticks count on. */
         if (!join_admit_as_move_worker()) {
             finish(JOIN_STOP_REASON);
@@ -927,6 +928,7 @@ static void gate_tick_body(void *frame, unsigned char loading) {
         gate_original_once(original, frame, loading);
         return;
     }
+    areaj_settle(stats.completed); /* what a mining area asked for in this step is there before a save */
     /* Hot join: the join save, side table and package after step T, before its report. Never stops. */
     join_boundary(stats.completed);
     psave_boundary(stats.completed); /* periodic save (native_gate_save_every): never stops */

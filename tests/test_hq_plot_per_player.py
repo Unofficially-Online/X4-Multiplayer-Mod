@@ -58,6 +58,9 @@ PLOT = '''<?xml version="1.0" encoding="utf-8"?>
         <debug_text text="'md.$PersistentCharacters.$BosoTa stays a name in a text'"/>
         <set_value name="$story_hq_boso" exact="gamestart.storystate.story_hq_boso"/>
         <set_value name="$story_hq_dal" exact="gamestart.storystate.story_hq_dal"/>
+        <set_value name="md.Signal_Leaks.Manager.$SuppressSignalLeakGeneration" exact="true"/>
+        <set_value name="$HQPosition" exact="position.[128km, 0m, 198km]"/>
+        <do_if value="not md.Signal_Leaks.Manager.$SuppressSignalLeakGeneration"><signal_cue cue="md.Signal_Leaks.TriggerPopulation"/></do_if>
       </actions>
       <cues>
         <cue name="Initialise">
@@ -87,6 +90,7 @@ PLOT = '''<?xml version="1.0" encoding="utf-8"?>
 '''
 BOSO = 'md.$PersistentCharacters.$BosoTa'
 DAL = 'md.$PersistentCharacters.$DalBusta'
+LEAKS = 'md.Signal_Leaks.Manager.$SuppressSignalLeakGeneration'
 
 
 def game_data(folder):
@@ -128,7 +132,7 @@ class HqCopyTests(unittest.TestCase):
         self.assertEqual((e['id'], e['copy'], e['target'], e['module'], e['faction']),
                          ('hq', 'X4Ep1_Mentor_Subscriptions_P2', 'md/x4lan_plot_hq_p2.xml', 'hq_start', 'x4lan_player2'))
         self.assertEqual((e['set'], e['keep'], e['watch']),
-                         ({'$story_hq_boso': 'true', '$story_hq_dal': 'false'}, [BOSO, DAL], copies.WATCH))
+                         ({'$story_hq_boso': 'true', '$story_hq_dal': 'false'}, [BOSO, DAL, LEAKS], copies.WATCH))
         copies.check_entry(e)
         tree = copy_tree(e, self.root)
         self.assertEqual(tree.get('name'), 'X4Ep1_Mentor_Subscriptions_P2')
@@ -136,6 +140,11 @@ class HqCopyTests(unittest.TestCase):
         sets = {a.get('name'): a.get('exact') for a in start.find('actions') if a.tag == 'set_value'}
         # the slot's start's story states, not the game's (player 1's) start
         self.assertEqual((sets['$story_hq_boso'], sets['$story_hq_dal']), ('true', 'false'))
+        # X4's one switch for the ordinary signal leaks stays as player 1's script has it: the copy turns a word of its own
+        self.assertEqual(sets[LEAKS + '_P2'], 'true')
+        self.assertNotIn(LEAKS, sets)
+        self.assertIn(f'not @{LEAKS}_P2', values(tree))
+        self.assertIn('md.Signal_Leaks.TriggerPopulation', values(tree))   # the script itself is the game's
         # its own mentor in a global of its own; another global and a name inside a text stay as they were
         self.assertEqual(sets['md.$PersistentCharacters.$BosoTa_P2'], '$Mentor')
         self.assertIn('md.$PersistentCharacters.$BosoTa_P2.$cutscenekey', sets)
@@ -207,20 +216,22 @@ class SessionDefaultTests(unittest.TestCase):
         [two] = spec['slots']['2']['plots']
         self.assertEqual((two['id'], two['copy'], two['module'], two['faction'], two['set']['$story_hq_boso']),
                          ('hq', 'X4Ep1_Mentor_Subscriptions_P2', 'hq_start', 'x4lan_player2', 'true'))
-        self.assertNotIn('plots', spec['slots']['3'])   # a start without the headquarters: X4's plot is player 1's alone
+        # a start without the headquarters: its company goes X4's usual way to one, as player 1's does (27 Dec, the owner)
+        self.assertEqual(spec['slots']['3']['plots'][0]['set'], {'$story_hq_boso': 'false', '$story_hq_dal': 'false'})
         self.assertEqual(spec['slots']['4']['plots'][0]['set'], {'$story_hq_boso': 'false', '$story_hq_dal': 'true'})
-        self.assertEqual(list(copies.slot_plots(spec['slots'])), [2, 4])
+        self.assertEqual(list(copies.slot_plots(spec['slots'])), [2, 3, 4])
         lines, _, plots, _ = players.story_config(dict(spec, base_story=[]))
         self.assertEqual(lines, ["X4LAN_CONFIG.native_gate_story = {[2]={false,'X4Ep1_Mentor_Subscriptions_P2.Start'},"
-                                 "[4]={false,'X4Ep1_Mentor_Subscriptions_P4.Start'}}",
+                                 "[3]={false,'X4Ep1_Mentor_Subscriptions_P3.Start'},[4]={false,'X4Ep1_Mentor_Subscriptions_P4.Start'}}",
                                  "X4LAN_CONFIG.native_gate_plot_first = {'X4Ep1_Mentor_Subscriptions'}"])
         md = ET.fromstring(session_start.story_md({}, plots).split('-->', 1)[1])
         begins = {e.get('value'): e.find('signal_cue_instantly').get('cue') for e in md.find('cues/cue/actions') if e.tag == 'do_elseif'}
         self.assertEqual(begins, {'$slot == 102': 'md.X4Ep1_Mentor_Subscriptions_P2.Start',
+                                  '$slot == 103': 'md.X4Ep1_Mentor_Subscriptions_P3.Start',
                                   '$slot == 104': 'md.X4Ep1_Mentor_Subscriptions_P4.Start'})
 
     def test_coop_omit_and_an_asked_plot(self):
-        self.assertFalse(any(s.get('plots') for s in self.spec('coop', {2: 'hq_start'})['slots'].values()))   # one faction, one HQ
+        self.assertFalse(any(s.get('plots') for s in self.spec('coop', {2: 'hq_start'})['slots'].values()))   # this script's shape has no hand-over: test_two_headquarters.py
         self.assertNotIn('plots', self.spec('factions', {2: 'hq_start'}, {2: 'world,hq'})['slots']['2'])
         spec = self.spec('factions', {2: 'hq_start'})
         session_start.add_plots(spec, {2: ['hq_ready']}, self.root)   # asked by name: it takes the default's place
@@ -284,7 +295,7 @@ class ContinueTests(unittest.TestCase):
                                    "[3]={false,'X4Ep1_Mentor_Subscriptions_P3.Start'}}")
 
     def test_the_continue_block_refuses_other_new_plots(self):
-        for bad in ([], [[1, 'X4Ep1_Mentor_Subscriptions_P1']], [[2, 'X4Ep1_Mentor_Subscriptions_P3']], [[2, "A_P2'"]],
+        for bad in ([], [[0, 'X4Ep1_Mentor_Subscriptions_P0']], [[2, 'X4Ep1_Mentor_Subscriptions_P3']], [[2, "A_P2'"]],
                     [[3, 'B_P3'], [2, 'A_P2']], [['2', 'A_P2']], [[2, 'A_P2'], [2, 'A_P2']]):
             with self.subTest(bad=bad), self.assertRaises(milestones.MilestoneError):
                 milestones.check_continue(continued(new_plots=bad)['continue'])

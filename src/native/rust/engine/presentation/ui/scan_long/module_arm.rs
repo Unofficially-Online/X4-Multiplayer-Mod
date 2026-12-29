@@ -21,6 +21,10 @@ fn counts_clear() {
     STATE.cancelled.set(0);
     STATE.refused.set(0);
     STATE.no_resource.set(0);
+    STATE.sound_starts.set(0);
+    STATE.sound_voices.set(0);
+    STATE.sound_stops.set(0);
+    STATE.sound_none.set(0);
     STATE.last_tick.set(0);
     STATE.last_power.set(0.0);
 }

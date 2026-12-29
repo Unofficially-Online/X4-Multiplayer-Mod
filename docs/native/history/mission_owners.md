@@ -273,6 +273,29 @@ ship's turrets never fired in any attack mode. So a frame whose entity is aboard
 ancestor within 4 parent steps; seated and not walking) also runs in slot k's scope. The turrets' own pick is X4's
 native weapon-mode update, outside every script (`turret_assist`).
 
+19 Dec, own companies (`native_gate_company_ai_frames`, off until proven live; ON by default since 27 Dec): in own-companies mode only player 1's
+company is X4's player faction, so every other ship and station of a player 2+ company takes the NPC side of each
+`isplayerowned` / `player.*` test its AI scripts make at run time. By reading, that reaches the restock level
+(interrupt.restock), the player trader (order.trade.*) and the 'auto' attacked response (interrupt.attacked). It does
+NOT reach everything first listed here: an explicit 'flee' response is taken for any owner, and an order's strict
+blacklist comes from the order being an internal one (move.generic's own `isplayerowned` is only in its save patch).
+Whether the engine itself ignores a blacklist of a faction that is not X4's player is not known: the switch-off phase
+of the action test `company_ai` measures it. Now a frame whose entity AND the controllable it serves (the first
+ancestor of X4's class 0x70 within four parent steps: its ship or station) are both owned by slot k's own company
+(the faction slot k's scope puts in, a pool faction x4lan_player<k>) runs in slot k's full scope, as a frame aboard
+slot k's seated ship does. A shared company (coop) is X4's player faction, never a pool one: nothing changes there,
+nor for player 1's ships or an NPC's. The companies are read once a step from the slot table and the ships' owners
+(the same on every client); frames open only on the frame thread, so two owners never share the swap.
+
+27 Dec, the first game with it (md-0296m-gt-own, 11,000 steps, own companies, four ships of player 2 with a mod's orders):
+on, and not one frame was found (`company=1/0/0`), while the neighbour rule, which asks for the ship's owner only, found
+19,376. MEASURED in X4's file: a ship or station keeps its true owner at +0x348 (getter 0x352b10), a person at +0x2c0
+(getter 0x4b76a0), both in virtual slot 708. A ship's scripts run on its pilot, a station's on its manager, and the rule
+read the person's owner at a ship's place. The unit scene had made its pilot like a ship, so it was green. Now the
+object's own getter says where its owner stands (`mpp_true_owner`), and the scene's people are people. The rule for a
+mod's script that hears an event about a pilot (`mpp_mod_slot`, by the event's object or parameter) asks the same
+function and had the same fault.
+
 ## 3 Dec: what a player's own AI scripts show
 
 move.autopilot tells its refusals as notifications ("This ship is docked", "You are not piloting this ship", "Target is
@@ -447,6 +470,14 @@ and claims "once" of single steps below it go: the nearest owner would win over 
 the known path (frames, lists, company, saves, a continue, a late guest). The claim is made by a cue's frame, so at the
 same step on every client. Counted in story=<asked>/<claimed>: a story taken so is claimed without an ask.
 
+A story somebody holds stays theirs: X4LAN_StoryTake takes only what is nobody's. A second step, X4LAN_StoryPass, also
+takes a held one, and only when it fires in a slot's own approach tree. X4 has one headquarters script per game, and a
+company in which one player goes X4's usual way to it and another the Terran way ends in it twice: the way that ends
+first needs the script behind it, whoever accepted the other way's mission. The script's first cue becomes slot k's, the
+former holder's claims below it go, and so do claims "once"; another player's own mission inside it stays that
+player's. A claim beats a script held by name, so it holds after a continue as well. Third number of
+story=<asked>/<claimed>/<passed>. Which script passes to whom, and when, is the patch's rule, not this module's.
+
 Who gets it: a player whose own copy of the story before it has handed over. When player 1 was not given it, that player
 has it at once, else player 1 passing within 3 km of the ship would still take it (the stock step asks player 1, given or
 not). When player 1 was given it too, who comes to the ship first. The check asks as `player`: in a story that is slot k's
@@ -454,6 +485,22 @@ it runs as slot k and so asks no more, without a mark of its own in the save.
 
 The other stories nobody accepts (the Paranid, Split, covert operations, Timelines and welfare ones) can take the same step,
 each with its own rule for when.
+
+The Split war (26 Dec, second story): it begins in a talk. A talk runs in the talker's own scope but opens no place
+tree (a reader's finding), so the gate takes a story's step fired in slot k's scope for k as well (mpp_tree_enter_watch), and
+the two answers that begin the story fire X4LAN_StoryTake themselves, without a relay and without a check that asks every second
+(tools/dev/native_gate_split_story_players.xml). Player 1's answers fire nothing of ours. Left open: Dal calls player 1
+alone; with a company each Dal stands in one headquarters, not in each; a save in the middle of the story is not healed.
+
+The Paranid war (26 Dec, third story) takes the same step the same way (tools/dev/native_gate_paranid_story_players.xml), at the
+three places where a player's own choice begins it, and at none of them once it has begun. Left open: as for the Split war, and
+the story becomes available by the first company's standing alone.
+
+A taken story and a load (26 Dec, found by reading): what brings a story back to its player is a mission that runs (matched by the
+saved table); the Oberth's story has one from its first step to its end, the Split and Paranid wars wait up to an hour without.
+Those two write their slot down in the story and ask for it back when they are nobody's again (X4LAN_StoryKeep, every ten
+seconds, through the player's approach relay). Since 27 Dec every owned part comes back in the first step (below); the ask
+stays for a save made before that list.
 
 ## 26 Dec: 'the player's company' in a payment
 
@@ -479,3 +526,162 @@ payer's frame, else player 2 would pay and player 1 get the ship.
 
 Status: ` pay_word=` at the row's end: the entry is ours, payments in a slot's name, the cents its company got and gave.
 Tests: pay_apply.rs, test_mission_owners.h (constants, a variable, another company, no scope).
+
+## 27 Dec: every owned part comes back in the first step behind a load
+
+Behind every load (a Resync, a continued game) the gate's table is empty, and only the missions of the list were given
+back, at step 32: X4's event to Lua carries objects, numbers and text, and a cue arrives as nil. A Resync of 27 Dec
+(0.29.5's candidate, MEASURED): 32 parts in the save, 29 'unreadable'. Whatever a player's story or a mod's script waits
+for without a mission of the list became player 1's: 'has the player left', 'is the player there' asked player 1.
+
+X4's own call for a variable of an entity (GetNPCBlackboard) uses another conversion, which hands over a cue as its ID
+(READING of both, 9.00). So the save's lists lie on player 1's entity too, and the probe claims each entry in step 1, in
+the list's order. No script of X4 or of ours runs for it, so no script number is taken; a late guest has the table from
+its package and does not read the list.
+
+A first player's static cue comes back as that (`gate.mpp_claim` takes slot + 16; `once=` counts them inside `back=`).
+Tests: test_native_gate_milestones.py, test_native_gate_milestones_probe.py.
+
+## 27 Dec: behind a load a part waits until its player sits (hold.h, hold_apply.rs)
+
+The owner alone is not enough. X4 wakes every waiting cue while it loads, a millisecond after now at the earliest, and
+players 2..8 sit about step 40; a frame of theirs before that ran as nobody's, which is player 1's (`refused=`: 63 in the
+first 20 steps of the same load, MEASURED).
+
+So in a continued world the scheduler's due check (kind 1) or delayed action (kind 2) of a cue whose player does not sit
+yet goes back for the next step, through X4's own Schedule and with the millisecond X4 itself uses at a load. In step 1
+every cue waits, player 1's and nobody's too: the owners are claimed at the end of that step. The hold ends for each
+player when they sit, and for all at the pilots' first step + 8 (`gate.mpp_sched(step)`): a player who does not come has
+their parts run as before. No hold in a new game and for a late guest, whose world has the players in their seats.
+
+What X4 raises itself in those steps (an event's own check, a pending state, a forced cue) does not wait. How many of
+those there were says `refused=` in the missions' row, from step 2 on: frames of an owned part whose player did not sit.
+Without the step's time nothing is put back: an entry in the past would be due again in the same step, for ever.
+
+Schedule is called, not changed: its bytes must be X4's (one SHA-256, npc_provenance's), else no hold.
+
+Status: ` hold=` at the row's end: the last step (0 over or none), entries put back, those of step 1. Tests:
+test_mission_owners.h (test_mission_owner_hold), test_native_gate_milestones_probe.py.
+
+## 27 Dec: behind a load and a late join a waiting step hears its own player (ties.h, ties_apply.rs)
+
+X4 ties a waiting cue to the objects its event conditions name ONCE, when it begins to wait: 'the player did it' and
+`object="player.entity"` to the universe's player of that moment, `object="player.ship"` to that player's ship. A load ties
+every waiting cue of the save anew (0x1120541) while player 1 is the universe's player (READING, 9.00). The owners come back
+behind it, the ties did not: a step of player 2 waited for what player 1 does. What player 2 did went to nobody, since an
+event handed on to player 1's listeners passes a cue somebody owns (pilot_death, shared listeners). X4's shared mission
+steps wait this way for a hacked object, a repaired signal leak, a trade, a claimed plot, a repaired object, a discovery.
+
+Behind a late join only the guest's X4 has loaded, so its steps hung on player 1 and the others' on player 2: the guest's PC
+missed what the others counted.
+
+Now every client ties them anew at one step (`gate.mpp_ties`, native_gate_own_ties): behind a load at the pilots' first step
++ 92, when the players sit and their names are given, and at T + 1 of a late join. For each waiting cue of players 2..8 with
+an event of its own X4's own function runs (0x111e140, called, not changed: its bytes must be X4's), in that player's frame.
+It takes the cue off everything first, so nothing is heard twice. The order is X4's and the same on every PC: scripts by name
+(the map at the MD scheduler), a script's cues by name, a cue, the instances it made, the cues under an instance.
+
+**What the company is told.** X4 tells a research (started, finished, cancelled, unlocked) and a new blueprint to its one
+player. In a shared company that is player 1, so a step of player 2 that waits for one heard it only while it hung on
+player 1, that is behind a load. Tied anew it would have gone deaf. So these five go the way a finished trade goes already
+(pilot_death, deliver: `pvehk_company_types`): in a shared company every other seated player's own steps hear them, each as
+its player. A company each: as before, the notice is told to the player whose company it is.
+
+NOT covered: the first 92 steps behind a load; the ties of nobody's cues (player 1's, as at X4's own load). A step that
+waits for ALL of several events keeps which of them came (+0x1d8); a tie empties that. At a late join it is empty then on
+every PC for players 2..8; for player 1's and nobody's steps it stays empty on the guest's PC alone, as before (one of the
+events before the join, the other behind it: the step goes off on every PC but the guest's; never seen in a game).
+
+Status: ` ties=<passes>/<tied>/<player not here>/<bound met, must be 0>` at the row's end; rows MPP_TIES
+with the time of the pass (`ms=`, each PC's own). Tests:
+test_mission_owners.h (test_mission_owner_ties), test_native_gate_join_probe.py, test_native_gate_milestones_probe.py.
+x4/mission_owners/test_ties.h (test_mission_owner_ties), test_native_gate_join_probe.py, test_native_gate_milestones_probe.py.
+
+## 27 Dec: the mission behind a signal leak belongs to who opened it (x4/mission_owners/leaks.h, leak_latch.rs)
+
+Players wrote (issue #58): player 2 scans a data leak on a station, the contact who offers the mission stands on player
+1's screen. The scan itself was told right, as player 2's (MEASURED in a pair's own log: 40 of 40). What came behind it was
+nobody's (READING): X4's step `Signal_Leak_Unlocked_Finished` only signals the next one, and the contact, their voice and
+the wait for the F key run in later frames of the mission's own copy. The hand-over of player 2's event claims a script's
+first cues alone, never one inside a copy, and nobody's contact is player 1's.
+
+Now the offer above that step belongs to the first player who opens the leak, 1 to 8 alike, exactly as if they had accepted
+it: the same claim of the same cue, made where X4 makes the step's instance, in the scan's own frame (`created_root`). The
+scanner is the player object X4's scan routine runs for at that moment (`pvehk_scanner`), not the open scope: a routine
+that had to run outside its player's scope would else have given the mission to player 1 for good. The
+contact, the voice, F, the briefing and the mission are theirs, a load and a late join keep it, the others' lists no longer
+show it. It is a rule for the one library step of X4 through which all generic missions behind a leak pass, so for all of
+them and for a mod's that use the library; the offer is found in the manager's list, not by a name.
+
+Not by the event alone: X4's reward for a plain data leak hears the same event inside a group shared by many leaks, and a
+claim there would send another player's reward to the first scanner. It lands in the scan's own frame and was right.
+NOT covered: a story with a leak step of its own (it is claimed at its own step, as before); a contact that comes without a
+leak and nobody's (player 1's monitor, whoever presses F has it); steps of the mission that waited before the scan hear
+player 1 until a load ties them anew, as at every accept; X4 keeps no contact's picture in a save, so behind a Resync the
+offer stands in the opener's list alone.
+
+Status: ` leaks=<opened, a mission behind it>/<given to who opened it>/<nobody's and left so, must be 0>` at the row's
+end. Tests: x4/mission_owners/test_leaks.h, test_pilot_death_foot.h (whose scan runs).
+
+## 27 Dec: a mod's background scripts hear an event as the player it concerns (x4/mission_owners/mods.h, mod_events_resolve.rs)
+
+An ordinary mod for traders was played by two players with a company each. The trading part stands in the ships' own
+scripts and is what native_gate_company_ai_frames is for. The rest stands in scripts that listen to the whole galaxy
+(READING: 88 such places in that mod, 21 of them then ask 'is it the player's'): an order given up, a wingman gone, an
+attack, a missile, a loss. In a frame nobody owns 'the player' is player 1, so they passed over player 2's ships, and what
+they pay for came out of player 1's money.
+
+Now an event frame of a mod's script is slot k's (2 to 8) when the event is about a ship or station of slot k's own
+company, or about somebody of its crew: the event's object, else its parameter (a wingman that left is named there). Else
+it is the slot's whose scope is open: their click, or what their ship's own script signals. X4 delivers a signal without a
+delay at once, inside the frame that sends it (READING: SignalObjectsAction `0xbc39c0` -> EventSource::PostEvent
+`0x99a3f0`, whose first way out is the delivery itself), so a mod that hands a payment from a ship's script to a
+background script pays it in the ship's owner's name. What such a frame makes is claimed for the slot as in every notice
+frame, so a step that waits a moment stays theirs.
+
+An event about player 1's company is left as it was, also inside another slot's scope. With one company for everybody the
+first rule finds nobody; the second still says whose click it was. X4's own scripts keep their rules (the notices, the
+shared groups, the stories): only the scripts of the session's mods are on the list. The launcher reads their names from
+the mods' files (src/lockstep/launcher/modscripts.py, native_gate_mod_scripts); no name of a mod stands in our code.
+
+Player 1's own word (27 Dec, second piece). MEASURED in mb-0296m-book: behind a word of player 2 the mod's Lua was asked on
+player 2's PC alone, behind a word of player 1 on both. No scope is open for player 1 (X4's own state is theirs), so what
+their click set off was nobody's, and a page a script opens for player 1 was asked for on player 2's PC too. Player 1's PC
+also says words that are the game's: the answer to a question of nobody's, a clock. So it marks the player's own ones with a
+fourth argument (native_gate_mod_answers_core.lua A.deed; K.said_by_1 at the step they run). X4 only queues a menu's word
+(PostEventDeferred 0x99a720) and hands it out in its event phase, so nothing said around the replay's call would last until
+the scripts run (read by a second reader before any game). The word itself carries it: one byte behind the control's name
+(K.OWN_MARK, 0x7f: a word may wait in a save, and X4 writes a byte below 0x20 as another sign there, READING by the second
+reader; the first form had 0x01). Our own delivery (event_order_word) takes it off before a script hears the name
+(mpp_ui_word_own), whoever hears it, and none is put on before the slots are taken; and until
+that delivery ends a mod's script's frame is slot 1's: what it shows is player 1's, what it makes is claimed, so a step
+that waits stays theirs. It changes no order and no money: slot 1's frame is X4's own state.
+
+What an event hands over (27 Dec). A mod tells itself 'this ship needs that' by a signal on the galaxy, an object that is
+nobody's, with the ship in a table beside it, often a moment later, when no scope is open any more. MEASURED in a game of two
+companies: player 2 sent a pilot to a mod's school from the page; the search for the school came half a second later by such
+a signal, ran as player 1's with player 1's map, and found none where only player 2 knew one. So a frame that is nobody's by
+its object, its parameter and its scope is asked what its three parameters hold, also in a list or a table (one level, at most
+32 values): the slot whose company owns the ships among them and the people aboard those, or, without a ship, the stations (a
+ship acts, the station it trades with may be another player's). A sector somebody owns says nothing. Player 1's ship, two
+companies' ships and more values say nobody, as before. All values are looked at, so their order says nothing.
+
+NOT covered: a script that goes through the ships of 'the player' by a clock of its own, with no event (it finds player 1's
+company's), and an event about slot k's ship heard inside another slot's scope (left as it is, counted in conflicts=).
+
+Status: ` mods=<scripts named>/<frames by the event's object>/<by its parameter>/<by the open scope>/<by what its lists and
+tables hold>` at the row's end, alike on every PC; the first 256 frames have an MPP_NOTICE row; MOD_EVENTS_ARMED in the log's
+beginning, its list= the same on every PC. Switch: native_gate_mod_events (on). Tests: x4/mission_owners/test_mods.h, test_launcher_modscripts.py.
+
+### Room for a mod's page (27 Dec)
+
+Every cue instance that is slot k's by its frame, not by its parents, holds a place in the ownership table. MEASURED in a
+game of two with a mod's settings page: when player 2 opened it, the page's scripts made some 1,300 such instances within
+300 steps and more than 512 of them lived at once. The table (512) refused 282, and nothing else could be claimed in that
+moment either: a mission taken then would have been player 1's. Now 2048 places, and the last 64 are never given to an
+instance made in a frame (mpp_room_for_made), only to missions taken, stories, places and offers. A refused instance runs
+as before the claims existed, as player 1's. Status: `full=` refusals, ` most=` the most claims at once. The table goes to
+a friend who joins as text, at most 49 KB. From 512 claims on, those of gone cues leave at every 64th place, by the count
+alone (a friend who joined does it at the same claim), so the searches stay as short as before once the page is closed. A
+full table looks through itself at every refusal: a page of more than 2,000 parts at once would cost time there, none is
+known.

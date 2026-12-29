@@ -171,6 +171,19 @@ class HostSide(MasterCase):
         self.assertEqual(self.asked(None, [False]), (None, 1))              # a first start: the LAN at once, as before
         self.assertEqual(self.asked({'game_id': 'lan', 'secret': ''}, [False]), (None, 1))   # a LAN game's resync too
 
+    def test_too_many_questions_are_no_answer_and_a_refusal_is(self):
+        job = nethost.HostJob(types.SimpleNamespace(config=netplay.FlowConfig(kit=None, release=RELEASE, rejoin={
+            'game_id': self.old['game_id'], 'secret': self.old['secret'], 'mode': 'direct'}), log=self.logs_here.append,
+            net={'masterclient': masterclient}, state=mock.Mock(), job=None), types.SimpleNamespace(kind='CONTINUE', players=2))
+        with mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 0):
+            for status, answers in ((429, 2), (408, 2), (503, 2), (403, 1)):
+                question = mock.Mock(side_effect=[masterclient.MasterError('no', 'not now', status), {'version': 1}])
+                try:
+                    job.ask_master(mock.Mock(), question)
+                except masterclient.MasterError as error:
+                    self.assertEqual(error.status, 403)
+                self.assertEqual(question.call_count, answers, status)
+
     def test_it_is_not_asked_while_the_save_is_on_its_way(self):
         rejoin, go = {'game_id': self.old['game_id'], 'secret': self.old['secret']}, threading.Event()
         client, pre = self.ahead(upload=go)

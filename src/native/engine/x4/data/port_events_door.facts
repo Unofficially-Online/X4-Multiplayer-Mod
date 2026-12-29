@@ -24,3 +24,6 @@ const entry_size  0x10  status=proposed  -- bytes of one: the ware hidden by the
 class player_controller
 field velocity_cache  0x2e0  status=proposed  -- the time-keyed map of speeds, like transform_cache: get_velocity puts every new answer in, without a lock
 function velocity_cache_clear  0x91ede0  pin=0  status=proposed  -- the clear of such a map, no lock; the traffic, the region yields and the wares' import empty maps of their own with it
+
+class script_action
+const raise_lua_event_action_vtable  0x2c0aef0  status=proposed  -- vtable of Scripts::RaiseLuaEventAction, slot 3 its Execute (0xc20810); its place in 634655 stands in the table already (checked in both images)

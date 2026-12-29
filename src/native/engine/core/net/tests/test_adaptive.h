@@ -902,6 +902,104 @@ static void test_adaptive_close_changes(void) {
     printf("adaptive: a permit lost while two changes of the delay follow each other closely: %u games PASS\n",
            games);
 }
+/* A relay whose words no longer reach the client's old port (gate row 206): it pings that port once
+ * and then only hears it. A report from another port is pinged there, and the permit goes where the pong
+ * came from. After way_back milliseconds (0: never) it reaches the old port again and nothing else. */
+typedef union {
+    struct sockaddr any;
+    struct sockaddr_in in;
+} ad_address;
+typedef struct {
+    ad_address heard_from; /* where the pong came from */
+    unsigned pinged, way_back;
+    char permit[GATE_PERMIT_MAX];
+} ad_deaf_line;
+static DWORD WINAPI ad_deaf_relay(LPVOID the_line) {
+    const ULONGLONG begin = GetTickCount64();
+    ad_deaf_line *line = the_line;
+    ad_send("NGPING|5|" AD_TOKEN "|2|20");
+    line->pinged = 0;
+    while (GetTickCount64() - begin < 12000) {
+        char data[GATE_PERMIT_MAX];
+        ad_address from;
+        int size = sizeof(from);
+        const int count = recvfrom(ad_relay, data, sizeof(data) - 1, 0, &from.any, &size);
+        if (line->way_back && GetTickCount64() - begin >= line->way_back) {
+            ad_send(line->permit);
+            return 1;
+        }
+        if (count <= 0 || from.in.sin_port == ad_client.sin_port || line->way_back) {
+            continue;
+        }
+        data[count] = 0;
+        if (strstr(data, "NGPONG|5|" AD_TOKEN "|2|21|") == data) {
+            const int n = (int)strlen(line->permit);
+            line->heard_from = from;
+            return sendto(ad_relay, line->permit, n, 0, &from.any, size) == n;
+        }
+        if (strstr(data, "NGSTATE|") == data) {
+            static const char ping[] = "NGPING|5|" AD_TOKEN "|2|21";
+            sendto(ad_relay, ping, sizeof(ping) - 1, 0, &from.any, size);
+            ++line->pinged;
+        }
+    }
+    return 0;
+}
+/* The client seals step `tick`'s report, which the wait sends again and again. */
+static void ad_deaf_seal(unsigned tick) {
+    char packet[GATE_STATE_MAX];
+    snprintf(packet, sizeof(packet), "NGSTATE|5|%s|2|%u|x", AD_TOKEN, tick);
+    stats.issued = stats.completed = tick;
+    assert(lookahead_seal(tick, packet, strlen(packet), ""));
+}
+/* It waits for the permit of step 2 and is deaf at first (test_adaptive_socket made the session). */
+static void test_adaptive_deaf_port(void) {
+    const adapt_entry plan = {0, 2, 3};
+    const char *none[] = {"", "", ""};
+    char reply[GATE_PERMIT_MAX], status[640];
+    ad_deaf_line line;
+    timeout_ms = 20000;
+    for (unsigned round = 0; round < 2; round++) { /* a new port is heard; the old one is heard again */
+        while (recv(ad_relay, reply, sizeof(reply), 0) > 0) {
+        }
+        adapt_reset();
+        lookahead_reset();
+        ad_deaf_seal(0);
+        ad_permit_text(line.permit, sizeof(line.permit), 2, 1, 1, 0, 1, &plan, 0, none);
+        ad_send(line.permit); /* the plan, with step 1's gap permit */
+        assert(!adapt_wait(reply, sizeof(reply)) && adapt_epoch == 1);
+        ad_deaf_seal(1);
+        ad_permit_text(line.permit, sizeof(line.permit), 2, 2, 0, 0, 1, &plan, 0, none);
+        line.way_back = round * 4200;
+        const SOCKET before = connection;
+        HANDLE relay = CreateThread(NULL, 0, ad_deaf_relay, &line, 0, NULL);
+        assert(relay);
+        const ULONGLONG begin = GetTickCount64();
+        const unsigned stop = adapt_wait(reply, sizeof(reply));
+        const ULONGLONG waited = GetTickCount64() - begin;
+        DWORD went = 0;
+        assert(WaitForSingleObject(relay, 13000) == WAIT_OBJECT_0);
+        assert(GetExitCodeThread(relay, &went) && went);
+        CloseHandle(relay);
+        assert(!stop && adapt_status(status, sizeof(status)) > 0);
+        ad_address now;
+        int size = sizeof(now);
+        assert(!getsockname(connection, &now.any, &size));
+        if (!round) { /* the new port is the gate's from now on, the old one is closed */
+            assert(waited >= 3000 && waited < 5400 && line.pinged && connection != before);
+            assert(now.in.sin_port == line.heard_from.in.sin_port);
+            assert(strstr(status, " ports=1/1"));
+            ad_client = now.in;
+        } else { /* heard again while the new port speaks: the old one stays the gate's */
+            assert(waited >= 4200 && waited < 5700 && connection == before);
+            assert(now.in.sin_port == ad_client.sin_port && strstr(status, " ports=1/0"));
+        }
+        printf("adaptive: a line deaf in one direction, %s after %llu ms PASS\n",
+               round ? "the old port heard again" : "a new port heard", (unsigned long long)waited);
+    }
+    timeout_ms = 1000;
+    stats.issued = stats.completed = 7;
+}
 static void test_adaptive_socket(void) {
     WSADATA w;
     assert(!WSAStartup(MAKEWORD(2, 2), &w));
@@ -1025,6 +1123,7 @@ static void test_adaptive_socket(void) {
     assert(adapt_frame(packet, strlen(packet), reply, sizeof(reply)) == ADAPT_STOP_QUIET &&
            !strcmp(adapt_why, "quiet_input"));
     blob_proposal[0] = 0;
+    test_adaptive_deaf_port();
     test_adaptive_lost_permit();
     test_adaptive_line_gone();
     test_adaptive_close_changes();
@@ -1390,9 +1489,54 @@ static void test_adaptive_lua(void) {
     char status[512];
     assert(adapt_status(status, sizeof(status)) && strstr(status, "adaptive kmax=2 epoch=0 k=-1"));
 }
+/* A line that loses packets (NGCARRY), slots 1 and 8: the relay's word for this slot alone, 1 to
+ * ADAPT_CARRY_MAX, sets how many older reports a new one takes along, and 1 takes it back; a new session
+ * begins with LOOKAHEAD_REDUNDANT, and a test's 0 stays 0. */
+static void test_adaptive_carry(void) {
+    const unsigned saved_redundant = lookahead_redundant;
+    static const unsigned slots[2] = {1, 8};
+    for (unsigned q = 0; q < 2; q++) {
+        const unsigned slot = slots[q], other = slot == 8 ? 1u : 8u;
+        strcpy(secret, AD_TOKEN);
+        stats.slot = slot;
+        stats.completed = 0;
+        wire_version = 3;
+        wire_clients = 8;
+        wire_adaptive = 1;
+        adapt_kmax = 8;
+        adapt_reset();
+        lookahead_redundant = LOOKAHEAD_REDUNDANT;
+        const struct {
+            unsigned to, value, now;
+        } words[] = {{other, 3, 1}, {slot, 0, 1}, {slot, ADAPT_CARRY_MAX + 1, 1}, {slot, 2, 2}, {slot, 3, 3},
+                     {other, 1, 3}, {slot, 0, 3},  {slot, 1, 1},                  {slot, 3, 3}};
+        for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+            char text[GATE_PERMIT_MAX], status[640];
+            int n = snprintf(text, sizeof(text), "NGCARRY|5|%s|%u|%u", AD_TOKEN, words[i].to, words[i].value);
+            assert(!adapt_datagram(text, n, 0) && lookahead_redundant == words[i].now);
+            char want[32];
+            snprintf(want, sizeof(want), " carry=%u/", words[i].now);
+            assert(adapt_status(status, sizeof(status)) > 0 && strstr(status, want));
+        }
+        char foreign[GATE_PERMIT_MAX];
+        int n = snprintf(foreign, sizeof(foreign), "NGCARRY|5|%s|%u|1", AD_TOKEN, slot);
+        foreign[10] = foreign[10] == '0' ? '1' : '0';
+        assert(!adapt_datagram(foreign, n, 0) && lookahead_redundant == 3); /* another session's */
+        adapt_reset();
+        assert(lookahead_redundant == LOOKAHEAD_REDUNDANT);
+        lookahead_redundant = 0;
+        adapt_reset();
+        assert(!lookahead_redundant);
+    }
+    lookahead_redundant = saved_redundant;
+    stats.completed = 0;
+    printf("adaptive carry: a losing line's older reports, this slot's word only, back to one at a new "
+           "session PASS\n");
+}
 static void test_adaptive(void) {
     test_adaptive_forward();
     test_adaptive_forward_wide();
+    test_adaptive_carry();
     gate_stats saved = stats;
     char saved_secret[sizeof(secret)];
     memcpy(saved_secret, secret, sizeof(secret));

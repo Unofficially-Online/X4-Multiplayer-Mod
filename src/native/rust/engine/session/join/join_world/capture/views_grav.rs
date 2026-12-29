@@ -7,8 +7,8 @@ use x4::{Address, Row};
 use super::super::radar_capture::{self, GRAV_SECTOR_VT, VIEW_POSE, VIEW_SLOTS};
 use super::super::radar_units;
 use super::super::records::{
-    GRAVS_CURSOR, GRAVS_SECTOR, GRAVS_SEEN, GRAVS_UNMAPPED, GravsRecord, VIEWF_INFLIGHT, ViewfRecord,
-    ViewmRecord, ViewpRecord,
+    GRAVS_CURSOR, GRAVS_LISTED, GRAVS_SECTOR, GRAVS_SEEN, GRAVS_UNMAPPED, GravsRecord, VIEWF_INFLIGHT,
+    ViewfRecord, ViewmRecord, ViewpRecord,
 };
 use super::super::views_weapons::{VIEW_ATTENTION, VIEW_FLAGS};
 use super::super::x4_needs::GRAV_BUCKETS;
@@ -375,7 +375,16 @@ pub fn capture_grav(t: Tables) {
     }
     if let Some((index, value)) = c_api::next_cursor() {
         let r = GravsRecord { portable: 0, value, kind: GRAVS_CURSOR, index, flags: 0, reserved: 0 };
-        if !t.push_gravs(&mut cap, &r) {
+        // Behind it the sectors of its round: the joiner's load may list one more.
+        let listed = c_api::round_keys().zip(0..).map(|(portable, index)| GravsRecord {
+            portable,
+            value: 0,
+            kind: GRAVS_LISTED,
+            index,
+            flags: 0,
+            reserved: 0,
+        });
+        if !core::iter::once(r).chain(listed).all(|r| t.push_gravs(&mut cap, &r)) {
             c_api::count_grav_fault();
         }
     }

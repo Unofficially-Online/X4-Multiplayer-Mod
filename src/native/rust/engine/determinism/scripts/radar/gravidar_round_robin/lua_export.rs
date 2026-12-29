@@ -19,7 +19,7 @@ pub fn arm(lua: &mut Lua) -> i32 {
 
 /// The main row participates in the status completion check.
 pub fn status(lua: &mut Lua) -> i32 {
-    lua.push_status_row(c"ai_schedule_status", &mut [0; 1024], |row| {
+    lua.push_status_row(c"ai_schedule_status", &mut [0; 1280], |row| {
         if c_api::accept_ui() == 0 {
             return 0;
         }

@@ -98,6 +98,18 @@ class RejoinInfoTests(unittest.TestCase):
                          'CONTINUE|0|aaaaaaaaaaaaaaaa|Soak|slot=1')
 
 
+    def test_a_host_alone_on_his_own_pc_keeps_his_empty_places_for_the_next_round(self):
+        """27 Dec, txr-line-new: his start ended the server's game and its places (alone_start), his Resync asked for a game
+        of one player, and no save of it could be continued."""
+        job = types.SimpleNamespace(own_slot=lambda: 1, flow=types.SimpleNamespace(session_info={'game_name': 'Soak'}, log=print),
+                                    config=types.SimpleNamespace(port=47000), lan_candidates=lambda: [], net={})
+        start = types.SimpleNamespace(mode='lan', clients=2, token='t', relay=object(), open_slots=(2,), stand_in=())
+        info = nethost.HostJob.rejoin_info(job, start, {'open': (), 'game_id': None, 'secret': 's' * 32, 'code': ''})
+        self.assertEqual((info['open'], info['players'], info['away']), ([2], 2, [2]))
+        self.assertEqual(rejoin.next_round({'rejoin': {'role': 'host', 'save_id': 'a' * 16}}, info),
+                         'CONTINUE|0|aaaaaaaaaaaaaaaa|Soak|slot=1|players=2|open=2')
+
+
 class ContinuedShapeTests(unittest.TestCase):
     """The next round's CONTINUE players=3|open=3 on the restart's save: a slot nobody joined is open again; one a player
     dropped into is a returning player (the save's own)."""

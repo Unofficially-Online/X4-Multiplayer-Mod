@@ -3,9 +3,9 @@
 //! camera's keys, the traffic restart, crash notes, the refusal note, the test seams). The parts not in Rust stay C
 //! (session/join/join/*.h, included through session/join/join_parts.h after the switch; the refusal notes of
 //! keys.h, variadic, in both builds; the Lua methods in session/join/lua/join_kept_lua.h).
+use crate::win_ffi::c_long;
 use core::ffi::c_void;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::crt::CBlock;
 use x4::data::{
     ai_director, ai_script_context, ai_wake_tree, body, cue, event, event_system, image, job_engine,

@@ -59,9 +59,8 @@ fn matches(index: usize, plan: Plan, count: usize) -> bool {
     if plan.n as usize != count {
         return false;
     }
-    let same_rids = table(&c::plan_runtime).with_mut(|saved| {
-        table(&c::now_runtime).with_mut(|now| saved[start..start + count] == now[..count])
-    });
+    let same_rids = table(&c::plan_runtime)
+        .with_mut(|saved| table(&c::now_runtime).with_mut(|now| saved[start..start + count] == now[..count]));
     if !same_rids {
         return false;
     }

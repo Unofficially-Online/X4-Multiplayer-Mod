@@ -75,6 +75,7 @@ enum {
 #define VIEW_POINT_FLOOR 9          /* the lowest level a view point itself evaluates */
 #define VIEW_CLASS_SEARCH_DEPTH 16u /* parents looked at for a zone or a sector */
 #define VIEW_CHAIN_DEPTH 17u        /* parents followed when a chain is recomputed */
+#define VIEW_NEIGHBOURS_MAX 512u    /* neighbouring zones asked at one latch (neighbours.h) */
 
 /* ---- Phantom players (phantoms.h) ---- */
 
@@ -107,6 +108,7 @@ typedef struct {
     x4_component zones[VIEW_MAX];
     uint64_t zone_ids[VIEW_MAX];
     x4_component left[VIEW_MAX]; /* the zone a point left for another sector, or none */
+    x4_component entered[VIEW_MAX]; /* the zone a point came into since the last latch, or none */
 } view_latch_set;
 
 /* ---- The module's state, by concern (each part named declares its variable, view_points_<concern>) ---- */

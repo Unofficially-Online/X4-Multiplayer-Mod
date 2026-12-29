@@ -18,18 +18,24 @@ pub struct PaceState {
     pub slipped: i64,
     /// Whether this step may accrue debt.
     pub debt_on: i32,
-    /// Time left to recover from the last slip, in counter units.
+    /// What the clock is behind real time and will make up, in counter units.
     pub debt: i64,
     /// Time already recovered.
     pub debt_paid: i64,
     /// Steps held until a deadline.
     pub holds: u64,
-    /// Slips that opened a debt.
+    /// Times the clock lost time it shall make up.
     pub debt_made: u64,
-    /// Steps that spent some of their hold on debt.
+    /// Steps that paid some of it back.
     pub debt_steps: u64,
-    /// Further slips that cancelled a pending recovery.
+    /// Times more was lost than it makes up.
     pub debt_dropped: u64,
+    /// How long before its time, less the cushion, a step held its inputs: the least of the present steps.
+    pub lead_low: i64,
+    /// The same of the steps before them.
+    pub lead_before: i64,
+    /// Steps counted for the two.
+    pub lead_steps: u64,
 }
 
 /// The gate's own rate before gate.tick_rate.
@@ -49,6 +55,15 @@ pub const PACE_SPIN_US: i64 = 1000;
 
 /// Maximum late-input slip cushion, in microseconds (scaled as `min(2000, step_us / 6)` at high Hz).
 pub const PACE_SLIP_CUSHION_US: i64 = 2000;
+
+/// What the clock may be behind real time and still make up, in milliseconds.
+pub const PACE_OWED_MS: i64 = 2000;
+
+/// The part of a step paid back at most: one twentieth, 5 %.
+pub const PACE_PAY_PART: i64 = 20;
+
+/// A step pays no more than the inputs of this many steps, and of as many before them, left over.
+pub const PACE_LEAD_STEPS: u64 = 8;
 
 /// Below this wait a pause only yields, in microseconds.
 pub const WAIT_YIELD_US: i64 = 200;

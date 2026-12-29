@@ -22,11 +22,12 @@ NOTE_TAIL = 256 * 1024
 
 PROCESS_EXIT = re.compile(r'EXIT_NOTE what=process_exit exit_code=(\d+) teardown=(\d)')
 LEFT = 'EXIT_NOTE what=left'
-FAULT = re.compile(r'NATIVE_GATE CRASH_FIRST_CHANCE tick=(\d+) code=(?:0x)?([0-9a-fA-F]+) at=(\S+)')
+FAULT = re.compile(r'NATIVE_GATE CRASH_FIRST_CHANCE(_GATE|_OUTSIDE)? tick=(\d+) code=(?:0x)?([0-9a-fA-F]+) at=(\S+)')
 REPORTING = re.compile(r'NATIVE_GATE STEP_HANG tick=(\d+) ms=(\d+) [^\n]*?\b(?:main|frame)=\S*crashrpt\.dll', re.IGNORECASE)
 CRASH = re.compile(r'NATIVE_GATE CRASH (?:.*?\bcode=(?:0x)?([0-9a-fA-F]+))?(?:.*?\bat=(\S+))?')
 TEARDOWN = re.compile(r'NATIVE_GATE TEARDOWN_SAMPLE n=(\d+) ms=(\d+)')
 
+CALLBACK = 0xC000041D   # STATUS_FATAL_USER_CALLBACK_EXCEPTION: Windows ends the program itself; the fault's own code is another
 # NTSTATUS codes an X4 that crashed ends with (the process's exit code is the exception's code).
 EXCEPTIONS = {
     0xC0000005: 'an access violation',
@@ -38,6 +39,7 @@ EXCEPTIONS = {
     0xC0000094: 'an integer division by zero',
     0xE06D7363: 'an uncaught C++ exception',
     0x80000003: 'a breakpoint',
+    CALLBACK: 'a fault inside a call Windows made into it',
 }
 OUTSIDE_ONE = ("Task Manager's or the taskbar's End task, taskkill /F, or another program that ended it")
 OURS = 9   # proctree.end: os.kill(pid, 9) is TerminateProcess(pid, 9) on Windows
@@ -69,17 +71,35 @@ def quit_begun(note):
     return int(n), int(ms)
 
 
+def fault_row(note, step=None):
+    """(step, exception code, place, the row's end in the note) of the fault X4 ended with, by the rows of that step (None:
+    the last one with such a row): the last one in X4 or in the gate, only else the first one outside them. A crash
+    reporter at work raises faults of its own behind X4's, and handles them."""
+    rows = [m for m in FAULT.finditer(note) if step is None or m.group(2) == step]
+    rows = [m for m in rows if m.group(2) == rows[-1].group(2)]
+    ours = [m for m in rows if m.group(1) != '_OUTSIDE']
+    row = ours[-1] if ours else rows[0] if rows else None
+    return row and (int(row.group(2)), int(row.group(3), 16), row.group(4), row.end())
+
+
 def hung_reporter(note):
     """(step, exception code, place, ms) of a fault whose crash reporter never came back: the main or the frame's thread
-    stood inside crashrpt.dll in the very step of X4's last fault, up to the note's last sample of a held step. None
-    otherwise: a step that ended after the samples (STEP_HANG_END) went on."""
-    faults, held = FAULT.findall(note), REPORTING.findall(note)
-    if not faults or not held:
+    stood inside crashrpt.dll in the very step of the fault (in X4, in the gate or in Windows' own code), up to the note's
+    last sample of a held step. None otherwise: a step that ended after the samples (STEP_HANG_END) went on."""
+    held = REPORTING.findall(note)
+    row = fault_row(note, held[-1][0]) if held else None
+    if row is None:
         return None
-    (step, fault, at), (stood, ms) = faults[-1], held[-1]
-    if step != stood or f'NATIVE_GATE STEP_HANG_END tick={step} ' in note[note.rfind('CRASH_FIRST_CHANCE tick='):]:
+    step, fault, at, end = row
+    if f'NATIVE_GATE STEP_HANG_END tick={step} ' in note[end:]:
         return None
-    return int(step), int(fault, 16), at, int(ms)
+    return step, fault, at, int(held[-1][1])
+
+
+def fell(note):
+    """Whether the note of an X4 that still runs tells of its end by a fault: nobody handled it, or X4's own crash
+    reporter stands."""
+    return bool(CRASH.search(note) or hung_reporter(note))
 
 
 def reason(code, note):
@@ -107,8 +127,8 @@ def reason(code, note):
         return (f'X4 crashed: {named} at {at} in step {step}; its own crash reporter was at work for at least '
                 f'{ms // 1000} s, then X4 ended (exit code {f"{code:#x}" if code in EXCEPTIONS else code})')
     if code in EXCEPTIONS:
-        last = FAULT.findall(note)[-1:]   # the note's last fault, when it is the one X4 ended with
-        where = ''.join(f'; its last fault row: at {at} in step {step}' for step, fault, at in last if int(fault, 16) == code)
+        row = fault_row(note)   # the fault X4 ended with
+        where = f'; its last fault row: at {row[2]} in step {row[0]}' if row and code in (row[1], CALLBACK) else ''
         return (f'X4 crashed with {EXCEPTIONS[code]} (exit code {code:#x}); the gate wrote no CRASH row (its filter '
                 f'was not the one that ran, or the end was a fail-fast){where}')
     if exit_row:

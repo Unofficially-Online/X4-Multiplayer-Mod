@@ -3,8 +3,8 @@
 //! the rel32 swap).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Reader, Volatile, cstr_bounded, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Reader, Volatile, cstr_bounded, flag};
 use x4::data::{find_component_action, find_space_in_range_action, scripts};
 use x4::{Address, Row};
 
@@ -40,10 +40,13 @@ pub fn read_words(reader: Reader, at: Address, count: usize) -> bool {
     })
 }
 
-/// lockstep_mix (core/seed_core.h).
+/// lockstep_mix (inline SplitMix64 matching core/seed_core.h).
+#[inline(always)]
 pub fn lockstep_mix(x: u64) -> u64 {
-    lockstep_mix_c(x)
+    x4::lockstep::mix(x)
 }
+
+const _: extern "C" fn(u64) -> u64 = lockstep_mix_c;
 
 /// The key of the running script frame's owner scope; 0 without a frame or owner (script_rng's thread-local
 /// frame).

@@ -124,6 +124,27 @@ static void test_pilot_join_tables(void) {
     assert(pjoin_tables_parse(text) && pjoin_tables_t == 40);
     memset(fake_player + 0x6a00, 0, 0x500);
     pjoin_stock_unpack();
+    {
+        /* A friend's person is in the world for the scripts from the first step, when their ship is. */
+        static unsigned char ship[PFBODY_PLACED + 1];
+        const pfbody_mark_fn mark_was = pfbody_mark;
+        unsigned char *ship_was = pslots[2].ship;
+        const int seated_was = pslots[2].seated;
+        pfbody_mark = test_pfbody_mark;
+        pslots[2].ship = ship;
+        pslots[2].seated = 1;
+        ship[PFBODY_PLACED] = 0;
+        fake_player[PFBODY_PLACED] = 0;
+        pjoin_seat_unpack(2);
+        assert(!fake_player[PFBODY_PLACED]);
+        ship[PFBODY_PLACED] = 1;
+        pjoin_seat_unpack(2);
+        assert(fake_player[PFBODY_PLACED] == 1);
+        pfbody_mark = mark_was;
+        pslots[2].ship = ship_was;
+        pslots[2].seated = seated_was;
+        fake_player[PFBODY_PLACED] = 0;
+    }
     pjoin_seat_unpack(2);
     pjoin_pk_unpack(2);
     {
@@ -460,7 +481,53 @@ static void test_pilot_join_slot_frame(void) {
     memcpy(&pjoin_fr_rx, &rx, sizeof(pjoin_fr_rx));
     pjoin_fr_seen = seen;
 }
+/* A walking controller as a load leaves it (fill 0) or as the session has it: neither body nor floor. */
+#define TEST_PLAYER_MOVES 512u /* the player's own controller, as pjoin_walk_of_player reads it */
+static void test_walker(unsigned char *player, unsigned char *walker, size_t size, unsigned fill) {
+    const uint64_t vtable = (uint64_t)(uintptr_t)X4B(pnat_base, PFOOT_FPC_VTABLE), none = 0;
+    const uint64_t at = (uint64_t)(uintptr_t)walker;
+    for (size_t i = 0; i < size; i++) {
+        walker[i] = fill ? (unsigned char)(fill + i % 113u) : 0;
+    }
+    memcpy(walker, &vtable, 8);
+    memcpy(walker + PJOIN_WALK_BODY, &none, 8);
+    memcpy(walker + PJOIN_WALK_FLOOR, &none, 8);
+    memcpy(player + TEST_PLAYER_MOVES, &at, 8);
+}
+/* At the admission (nobody walks by the module's word yet) player 1 stands where the session has him, to the
+ * last bit, and what is this PC's own stays. No entry, another step, a seat: nothing is written. */
+static void test_walker_early(const char *text, const unsigned char *session, unsigned char *joiner,
+                              unsigned char *player, size_t size) {
+    const char *const state = strstr(text, "v1/t");
+    const size_t chars = strlen(state);
+    const int walks = pfoot_state;
+    const uint64_t none = 0;
+    pfoot_state = PFOOT_SEATED;
+    pjoin_walk_early(40, NULL, 0);
+    pjoin_walk_early(40, state, (size_t)(strstr(state, "|b1=") - state));
+    pjoin_walk_early(41, state, chars);
+    for (size_t i = 8; i < size; i++) {
+        assert(!joiner[i]);
+    }
+    memcpy(player + TEST_PLAYER_MOVES, &none, 8);
+    pjoin_walk_early(40, state, chars);
+    assert(!joiner[pjoin_walk_parts[0][0]]);
+    test_walker(player, joiner, size, 0);
+    pjoin_walk_early(40, state, chars);
+    for (uint32_t i = 8; i < size; i++) {
+        unsigned goes = 0;
+        for (unsigned p = 0; p < PJOIN_WALK_PARTS; p++) {
+            goes |= i >= pjoin_walk_parts[p][0] && i < pjoin_walk_parts[p][1];
+        }
+        assert(joiner[i] == (goes ? session[i] : 0));
+    }
+    pfoot_state = walks;
+    assert(!pjoin_walk_apply(pjoin_walk_controller(&player), pjoin_b1_rx.foot)); /* the pass finds no more */
+}
+#include "x4/tests/input/walker_floor.h"
+#include "x4/tests/input/walker_over.h"
 static void test_pilot_join_hands(char *text, size_t capacity) {
+    static _Alignas(16) unsigned char walker[2][PJOIN_WALK_END + 8u];
     static _Alignas(16) unsigned char ship[0x40], player[2][0x7000], universe[0x400], frame[0x80];
     const unsigned char *const held = frame;
     const pilot_find_fn find = pdeath_find;
@@ -511,6 +578,7 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
     test_target_set(player[0], 0x93624u, heap);
     at = player[0];
     memcpy(universe + VPS_SINGLETON, &at, 8);
+    test_walker(player[0], walker[0], sizeof(walker[0]), 3);
     pnat_controller = (unsigned char *)session;
     pss_armed = 1;
     pss_fn.push_back = test_st_push_back;
@@ -523,6 +591,8 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
            strstr(text, "|tg=0|st=0|fr=0"));
     pstk_scope_slot = 0;
     assert(pjoin_tables_state(text, capacity, 40) > 0 && strstr(text, "|b1=2800000000000000ab2d09"));
+    test_walker_floor(player[0], walker[0], sizeof(walker[0]));
+    test_walker_over(walker[0], sizeof(walker[0]));
     /* the joiner: the load left every one of them otherwise */
     for (unsigned other = 0; other < 2; other++) {
         const uint64_t id = ship_id + other;
@@ -534,6 +604,8 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
         test_st_joiner(base, player[1]);
         at = player[1];
         memcpy(universe + VPS_SINGLETON, &at, 8);
+        test_walker(player[1], walker[1], sizeof(walker[1]), 0);
+        test_walker_early(text, walker[0], walker[1], player[1], sizeof(walker[1]));
         memcpy(ship + 8, &id, 8);
         pnat_controller = (unsigned char *)joiner;
         pjoin_resume_why = "-";
@@ -633,6 +705,14 @@ static void test_pilot_join_modules(void) {
     pdeath_slots[1].respawns = 2;
     pdeath_held[0][5] = 1;
     pdeath_released = 1;
+    pveh_allow_until = 1840; /* player 1 asked for their spacesuit just before T */
+    pveh_aboard_until = 77;
+    pveh_in_suit = 1;
+    const unsigned saved_dropped = pilot_dropped;
+    uint64_t saved_drop_from[PILOT_SLOTS];
+    memcpy(saved_drop_from, pilot_drop_from, sizeof(saved_drop_from));
+    pilot_dropped = 4u; /* player 3 fell out in step 12 */
+    pilot_drop_from[2] = 12;
     hit_stage_tick[44 % HIT_RING] = 44;
     hit_stage_count[44 % HIT_RING] = 1;
     hit_stage_ring[44 % HIT_RING][0].slot = 2;
@@ -653,6 +733,10 @@ static void test_pilot_join_modules(void) {
     memset(pdeath_slots, 0, sizeof(pdeath_slots));
     memset(pdeath_held, 0, sizeof(pdeath_held));
     pdeath_released = 0;
+    pveh_allow_until = pveh_aboard_until = 0;
+    pveh_in_suit = 0;
+    pilot_dropped = 0; /* the first permit names player 3, and player 5 who falls out with it */
+    pilot_drop_note(4u | 16u, 41 - pilot_delay);
     memset(hit_stage_tick, 0, sizeof(hit_stage_tick));
     memset(hit_stage_count, 0, sizeof(hit_stage_count));
     hit_consumed_count = 0;
@@ -667,7 +751,11 @@ static void test_pilot_join_modules(void) {
     assert(uirep_q_alias_count == 1 && uirep_q_aliases[0].ctl == 0x99 && uirep_q_aliases[0].real == 4 &&
            uirep_q_aliases[0].seq == 1 && uirep_q_applied[1] == 1);
     assert(pdeath_slots[1].deaths == 2 && pdeath_slots[1].respawns == 2 && pdeath_held[0][5] == 1 &&
-           pdeath_released == 1);
+           pdeath_released == 1 && pveh_allow_until == 1840 && pveh_aboard_until == 77 && pveh_in_suit == 1);
+    assert(pilot_dropped == (4u | 16u) && pilot_drop_from[2] == 12 && pilot_drop_from[4] == 41 - pilot_delay);
+    assert(!pstk_release_due(3, 41) && pstk_release_due(5, 41));
+    pveh_allow_until = pveh_aboard_until = 0;
+    pveh_in_suit = 0;
     assert(hit_stage_count[44 % HIT_RING] == 2 && hit_stage_ring[44 % HIT_RING][0].slot == 2 &&
            hit_stage_ring[44 % HIT_RING][1].slot == 3 && !hit_stage_count[39 % HIT_RING]);
     assert(hit_consumed_count == 2 && hit_consumed[0] == 0x1111 && hit_consumed[1] == 0x2222);
@@ -688,6 +776,8 @@ static void test_pilot_join_modules(void) {
         join_shape_hold_on = hold;
         hitn_armed = armed;
     }
+    pilot_dropped = saved_dropped;
+    memcpy(pilot_drop_from, saved_drop_from, sizeof(saved_drop_from));
     /* A slot whose ship on the session is not the one this client resolved (a respawn before T): the joiner takes the
      * session's runtime ID when a live object has it, and refuses when none has. */
     {

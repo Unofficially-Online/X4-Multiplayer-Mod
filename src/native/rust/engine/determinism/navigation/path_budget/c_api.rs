@@ -3,8 +3,8 @@
 //! this module asks for (gate.c's frame state, serial pathing's switches, portable math's thread freezer).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, flag, row, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag, row, slice_mut};
 use x4::thread::Handle;
 
 use super::block_arm::arm;

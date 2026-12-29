@@ -166,6 +166,24 @@ static int world_nav_capture(world_nav_reader reader, world_nav_resolver resolve
 
 /* ---- Packing ---- */
 
+/* X4's refresh acts on three things of a bank: a pending entry, a waypoint time over its limit and an arrival
+ * not yet told (path_stamp.h). For a ship without any it leaves only its stamp (the time and the bank), which
+ * nothing but the refresh reads: who asked last where the ship is. A look from one PC's own view asks as
+ * well, so for such a ship the census takes no stamp. A late guest was sent away for one: -1 at the host, the
+ * step's time at the guest. */
+#define WORLD_NAV_WAYPOINT_LIMIT (-0.9999)
+static int world_nav_quiet(const world_nav_snapshot *s) {
+    for (unsigned p = 0; p < 2; p++) {
+        const unsigned char *bank = s->banks[p];
+        double waypoint;
+        memcpy(&waypoint, bank + X4_OFF_PATHING_STATE_APPROACHING_WAYPOINT_TIME, sizeof(waypoint));
+        if (s->pending[p][0] || !(waypoint <= WORLD_NAV_WAYPOINT_LIMIT) ||
+            (bank[X4_OFF_PATHING_STATE_ARRIVED] && !bank[X4_OFF_PATHING_STATE_NOTIFIED])) {
+            return 0;
+        }
+    }
+    return 1;
+}
 /* Explicit fields, never struct padding, into versioned little-endian Windows-local preimages.
  * The legacy schema is implemented separately. */
 static void world_nav_encode(const world_nav_snapshot *s, unsigned char timing[WORLD_NAV_TIMING_BYTES],
@@ -177,6 +195,9 @@ static void world_nav_encode(const world_nav_snapshot *s, unsigned char timing[W
     memcpy(timing, &s->links.attention, 4);
     memcpy(timing + 4, s->nav, 8);
     memcpy(timing + 12, &relation, 4);
+    if (world_nav_quiet(s)) {
+        memset(timing + 4, 0, 12);
+    }
     memcpy(timing + 16, s->nav + 12, 9);
     memcpy(motion, &kind, 4);
     for (unsigned role = 0; role < 2; role++) {

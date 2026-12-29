@@ -12,7 +12,8 @@ use super::types::{
 };
 use super::{
     bodies_apply, bodies_arm, kill_install, kill_resolve, kill_restore, kill_verify, lua_export, marks_set,
-    moves_apply, parent_guard, parks_resolve, pass_apply, patches_install, pins_verify, rooms_apply, status_write,
+    moves_apply, parent_guard, parks_resolve, pass_apply, patches_install, pins_verify, rooms_apply,
+    status_write,
 };
 
 /// The stand-in camera's size under C's name, for the state entry's array length (compared as CAMERA_BYTES).
@@ -233,6 +234,8 @@ x4::c_api! {
     }
     imports {
         fn highway_park(on: c_int) = "hwp_park(on)";
+        fn player_made() = "script_rng_player_made()";
+        fn made_unheard() -> i64 = "script_rng_load.made_unheard";
         fn booth_status(out: *mut c_char, capacity: usize) -> c_int = "pftr_booth_status(out, capacity)";
         fn record_player_of(s: Address) -> Address = "((pslot_slot *)(void *)s)->player";
         fn lift_before(k: c_uint) = "pflift_drive_before(k)";
@@ -271,6 +274,7 @@ x4::c_api! {
         fn start_is_foot(k: c_uint) -> c_int = "pstart[k].kind == PSTART_FOOT";
         fn slot_dead(k: c_uint) -> c_uint = "pilot_slots[k - 1].dead";
         fn death_kill_guard(component: Address) -> c_int = "pdeath_kill_guard(component)";
+        fn death_thrown_out(k: c_uint, killed: Address) = "pvehk_thrown_out(k, killed)";
         fn join_mark(k: c_uint, after: c_int) = "pjoin_mark(k, PJOIN_CONNECT, after)";
         fn join_park_tick() -> u64 = "pjoin_park_tick";
         fn set_join_park_tick(tick: u64) = "(void)(pjoin_park_tick = tick)";

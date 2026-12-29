@@ -10,6 +10,7 @@ static uint64_t noct_pop_with(noct_pop_fn original, void *cache, uint8_t *flag) 
     noct_test_sleep();
     EnterCriticalSection(&noct_lock);
     uint64_t id = original(cache, flag);
+    noct_building = 0; /* the one before is built */
     if (id) {
         noct_held = 1;
         noct_deferred = 0;
@@ -64,8 +65,8 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
     uint64_t us = noct_us(t0, t1, frequency);
     EnterCriticalSection(&noct_lock);
     noct_busy = 0;
-    noct_building = 0;
     if (result) {
+        noct_building = 0;
         noct_held = 0;
         noct_deferred = 0;
         ++noct_builds;
@@ -101,7 +102,7 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
                                                              .joined = (uint8_t)joined,
                                                              .snapshot = (uint8_t)noct_tls_snapshot};
         }
-    } else {
+    } else { /* the thread keeps it and tries again: a request meanwhile (noct_building) would build it twice */
         noct_deferred = 1;
         ++noct_deferrals;
     }
@@ -197,7 +198,8 @@ static void *noct_octree_with(noct_octree_fn original, void *builder) {
     return octree;
 }
 /* MoveWorker (and lookups): a request opens its record before the native request. X4 is not asked for the
- * octree its builder thread is working on: it would build it once more from nothing. */
+ * octree its builder thread is working on, or keeps because X4 refused the build: it would build it once more
+ * from nothing. */
 static void noct_request_with(noct_request_fn original, void *cache, uint64_t id, uint32_t flag) {
     int building = 0;
     if (noct_installed && noct_lock_ready && (noct_deadline() || noct_snapshot)) {
@@ -205,7 +207,9 @@ static void noct_request_with(noct_request_fn original, void *cache, uint64_t id
         if (noct_deadline()) {
             const int later = noct_shape_ask(id * 2 + (flag & 1u)); /* a station: the join sees whether it is another */
             noct_note_request(id, flag);
-            building = later || (id && noct_building == id * 2 + (flag & 1u));
+            building = id && noct_building == id * 2 + (flag & 1u);
+            noct_asks_held += building && noct_deferred;
+            building |= later;
         }
         noct_snap_note(id, flag);
         LeaveCriticalSection(&noct_lock);

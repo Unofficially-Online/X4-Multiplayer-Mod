@@ -1,5 +1,6 @@
 """The hold check after a Resync (resynchold.py; netplay.Flow.arm_resync_hold). Synthetic: no X4, no master."""
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -32,6 +33,23 @@ class HoldAlone(unittest.TestCase):
         h.line(row(660))
         self.assertEqual(self.said, [('held', resynchold.TEXT['held'])])
         self.assertEqual(h.fields()['state'], 'held')
+
+    def test_a_host_alone_is_not_told_that_it_held(self):
+        # 26 Dec, a test game: the friend never came back, the host played alone and read 'held (615 steps equal)'
+        h = resynchold.Hold(True, 1, lambda v, t: self.said.append((v, t)), self.logs.append, alone=True)
+        h.line(row(610))
+        self.assertEqual(self.said, [('alone', resynchold.TEXT['alone'])])
+        self.assertTrue(h.done() and 'nothing compared' in self.logs[-1] and not [r for r in self.logs if 'held (' in r])
+        h.line(row(700))
+        self.assertEqual(len(self.said), 1)
+
+    def test_who_plays_alone(self):
+        def start(slot, clients, **empty):
+            return types.SimpleNamespace(slot=slot, clients=clients, **empty)
+        self.assertTrue(resynchold.nobody_else(start(1, 2, stand_in=(2,))))
+        self.assertTrue(resynchold.nobody_else(start(3, 4, stand_in=(1,), open_slots=(2,), gone_at_start=(4,))))
+        self.assertFalse(resynchold.nobody_else(start(1, 3, stand_in=(2,))))
+        self.assertFalse(resynchold.nobody_else(start(2, 2)))
 
     def test_a_round_that_ends_before_its_first_step_did_not_hold(self):
         # 25 Dec, a player's game: X4's stop rows without a step said 'Resync held' on the page of a game that never ran
@@ -114,6 +132,14 @@ class HoldOnTheFlow(FlowCase):
         self.assertEqual((hold['state'], hold['round']), ('held', 2))
         self.assertIn(resynchold.TEXT['held'], flow.state.view()[2])
         self.assertTrue(any('resync hold: round 2: held' in line for line in self.logs))
+
+    def test_alone_the_page_does_not_say_back_in_sync(self):
+        flow = self.flow()
+        flow.state.stick(resync={'phase': 'back', 'text': 'started'})
+        flow.arm_resync_hold(True, 2, alone=True)
+        flow.client_line(1, row(610))
+        self.assertEqual((self.fields(flow)['resync']['text'], self.fields(flow)['resync_hold']['state']), ('started', 'alone'))
+        self.assertIn(resynchold.TEXT['alone'], flow.state.view()[2])
 
     def test_a_split_on_the_flow_reaches_the_hold(self):
         flow = self.flow()

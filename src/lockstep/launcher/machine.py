@@ -36,6 +36,8 @@ X4_APP = 392160                     # X4: Foundations on Steam (appmanifest_3921
 LOG_HEAD = 4 << 20                  # the X4 log's start: the gate's boot rows (X4_BUILD, DEFAULTS, the first WORKER_LAYOUT)
 LOG_TAIL = 2 << 20                  # ... and its end (the last ADAPTIVE_SCHEDULE)
 SMALL_FILE = 64 * 1024              # inputmap*.xml go in when smaller than this
+X4_INPUTMAP = re.compile(r'(?i)inputmap(?:_\d+)?\.xml')              # as X4 calls them
+INPUTMAP_NAME = re.compile(r'(<inputmap\b[^>]*?\sname=")[^"]*(")')   # a control profile's name
 CONFIG_MAX = 256 * 1024             # a config.xml larger than this is no X4 config
 BARRIER_MAX = 16 << 20              # native-barrier.json is read for its network summary when smaller than this
 MAC = re.compile(r'(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])')
@@ -105,7 +107,7 @@ def run_cpuid(run=subprocess.run, timeout=10):
     """CPUID leaves 0, 1 and 7 from a child Python, or None (not x86-64 Windows, or it failed)."""
     if os.name != 'nt' or platform.machine().lower() not in ('amd64', 'x86_64') or sys.maxsize <= 2 ** 32:
         return None
-    done = run([sys.executable, '-I', '-c', CPUID_SCRIPT], capture_output=True, text=True, timeout=timeout,
+    done = run([sys.executable, '-I', '-c', CPUID_SCRIPT], capture_output=True, text=True, errors='replace', timeout=timeout,
                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if done.returncode != 0:
         return None
@@ -192,7 +194,7 @@ def cpu_facts(run=subprocess.run):
         else:
             cpu['features'] = safe(windows_features)
     else:
-        found = safe(lambda: proc_cpuinfo(Path('/proc/cpuinfo').read_text(errors='replace')), default={})
+        found = safe(lambda: proc_cpuinfo(Path('/proc/cpuinfo').read_text(encoding='utf-8', errors='replace')), default={})
         cpu.update({name: value for name, value in found.items() if value is not None})
     return cpu
 
@@ -228,7 +230,7 @@ def proc_meminfo(text):
 def memory_facts():
     if os.name == 'nt':
         return safe(windows_memory)
-    return safe(lambda: proc_meminfo(Path('/proc/meminfo').read_text(errors='replace')))
+    return safe(lambda: proc_meminfo(Path('/proc/meminfo').read_text(encoding='utf-8', errors='replace')))
 
 
 # ---- GPUs and displays ----
@@ -273,12 +275,12 @@ def linux_gpus(root=Path('/sys/class/drm')):
     found = []
     for card in sorted(root.glob('card[0-9]')) if root.is_dir() else []:
         device = card / 'device'
-        vendor = safe(lambda: (device / 'vendor').read_text().strip())
+        vendor = safe(lambda: (device / 'vendor').read_text(encoding='utf-8').strip())
         driver = safe(lambda: os.path.basename(os.readlink(device / 'driver')))
-        vram = safe(lambda: int((device / 'mem_info_vram_total').read_text().strip()))
-        found.append({'name': safe(lambda: (device / 'product_name').read_text().strip()),
+        vram = safe(lambda: int((device / 'mem_info_vram_total').read_text(encoding='utf-8').strip()))
+        found.append({'name': safe(lambda: (device / 'product_name').read_text(encoding='utf-8').strip()),
                       'vendor': PCI_VENDORS.get(vendor, None), 'driver': driver,
-                      'driver_version': safe(lambda: Path(f'/sys/module/{driver}/version').read_text().strip()) if driver else None,
+                      'driver_version': safe(lambda: Path(f'/sys/module/{driver}/version').read_text(encoding='utf-8').strip()) if driver else None,
                       'vram_mb': round(vram / (1 << 20)) if vram else None})
     return found
 
@@ -360,7 +362,7 @@ def wine_version():
 
 def linux_os():
     pretty = None
-    text = safe(lambda: Path('/etc/os-release').read_text(errors='replace'), default='')
+    text = safe(lambda: Path('/etc/os-release').read_text(encoding='utf-8', errors='replace'), default='')
     for line in text.splitlines():
         if line.startswith('PRETTY_NAME='):
             pretty = line.split('=', 1)[1].strip().strip('"')
@@ -703,9 +705,10 @@ def is_disposable(folder):
     return name.isdigit() and int(name) in profile.ALL_PROFILES
 
 
-def settings_facts(folder):
+def settings_facts(folder, names=False):
     """The session profile's config.xml (its values, the session's own ones apart) and its small inputmap files:
-    ({config, session_config}, [(name, text)])."""
+    ({config, session_config}, [(name, text)]). names: whether a control profile's name, which the player typed, may stay
+    (it stands in the file, and in its name when he copied it); else it goes, and the file is told by a number."""
     from . import ownsettings
     found, files = {}, []
     if folder is None or not Path(folder).is_dir():
@@ -718,12 +721,14 @@ def settings_facts(folder):
             found['config'] = values
             found['session_config'] = {tag: values[tag] for tag in sorted(ownsettings.SESSION_CONFIG) if tag in values}
         files.append(('settings/config.xml', text))
-    for path in sorted(Path(folder).glob('inputmap*.xml'))[:3]:
+    for number, path in enumerate(sorted(Path(folder).glob('inputmap*.xml'))[:3], 1):
         size = safe(lambda: path.stat().st_size, default=SMALL_FILE)
+        name = path.name if names or X4_INPUTMAP.fullmatch(path.name) else f'inputmap-other{number}.xml'
         if size < SMALL_FILE:
-            files.append((f'settings/{path.name}', path.read_text(encoding='utf-8', errors='replace')))
+            text = path.read_text(encoding='utf-8', errors='replace')
+            files.append((f'settings/{name}', text if names else INPUTMAP_NAME.sub(r'\1-\2', text)))
         else:
-            found.setdefault('left_out', []).append(f'{path.name} ({size >> 10} KiB)')
+            found.setdefault('left_out', []).append(f'{name} ({size >> 10} KiB)')
     return found, files
 
 
@@ -821,7 +826,8 @@ def report_files(sources, meta, scrubber=None, now=None):
         folder = disposable_profile(found[-1].group(1)) if found else None
     if folder is not None and not is_disposable(folder):
         folder = None
-    settings, files = safe(settings_facts, folder, default=({}, [])) if folder is not None else ({}, [])
+    names = scrubber is None or scrubber.names or scrubber.keep_usernames
+    settings, files = safe(settings_facts, folder, names, default=({}, [])) if folder is not None else ({}, [])
     machine['settings'] = {**settings, 'files': [name for name, _text in files]}
     if not x4.get('language') and isinstance(settings.get('config'), dict):
         x4['language'] = settings['config'].get('language') or settings['config'].get('lang')

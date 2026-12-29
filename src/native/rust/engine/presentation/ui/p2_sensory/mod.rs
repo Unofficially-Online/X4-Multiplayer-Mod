@@ -5,14 +5,18 @@ use x4::Row;
 mod dispatch;
 mod sites;
 
+use crate::players::camera::pilot_walk_camera::own_shake;
+
 /// Install all verified dual-pinned P2 sensory hooks (fail-closed if any pin mismatches).
 pub fn install() -> bool {
+    own_shake::arm();
     sites::install()
 }
 
 /// Restore every patched site back to X4's original bytes.
 pub fn restore() -> bool {
-    sites::restore()
+    let is_call_back = own_shake::restore();
+    sites::restore() && is_call_back
 }
 
 /// sense=STANDING/REFUSED: the mask of the hooks that stand (255: all) and the refused attempts. Without this
@@ -27,5 +31,6 @@ pub fn status(row: &mut Row<'_>) {
 
 /// Reset per-session local cooldowns and diagnostic counters.
 pub fn reset() {
+    own_shake::reset();
     dispatch::reset();
 }

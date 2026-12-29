@@ -189,17 +189,20 @@ extern "C" fn camera_render(object: Opaque) -> usize {
     }
     let voices = pipe_sound::look();
     let start = os::now_ns();
-    let answer = guard::finally(|| x4_render(0, object), || {
-        walk_stands();
-        let walked = os::now_ns().saturating_sub(start);
-        choice::WALK.took(walked);
-        if beside {
-            BESIDE.fetch_add(1, Relaxed);
-            WALK_NS.fetch_add(walked, Relaxed);
-            ui_thread::drain_if_pending();
-        }
-        pipe_sound::settle(voices);
-    });
+    let answer = guard::finally(
+        || x4_render(0, object),
+        || {
+            walk_stands();
+            let walked = os::now_ns().saturating_sub(start);
+            choice::WALK.took(walked);
+            if beside {
+                BESIDE.fetch_add(1, Relaxed);
+                WALK_NS.fetch_add(walked, Relaxed);
+                ui_thread::drain_if_pending();
+            }
+            pipe_sound::settle(voices);
+        },
+    );
     if beside {
         view_blocks::walked(at);
     }

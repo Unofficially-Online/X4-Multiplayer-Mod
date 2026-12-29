@@ -85,6 +85,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pres_walk_hud), int), "c_
 _Static_assert(_Generic(&(pres_walk_hud), volatile int *: 1, default: 0) == 0, "c_api.rs state pres_walk_hud: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_walk_scopes), volatile int64_t), "c_api.rs state pres_walk_scopes: not the C type");
 _Static_assert(_Generic(&(pres_walk_scopes), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pres_walk_scopes: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pres_covers), volatile int64_t), "c_api.rs state pres_covers: not the C type");
+_Static_assert(_Generic(&(pres_covers), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pres_covers: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_plan_fn), void (*[2])(void *)), "c_api.rs state pres_plan_fn: not the C type");
 _Static_assert(_Generic(&(pres_plan_fn), void (*volatile (*)[2])(void *): 1, default: 0) == 0, "c_api.rs state pres_plan_fn: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_plan_state), int), "c_api.rs state pres_plan_state: not the C type");

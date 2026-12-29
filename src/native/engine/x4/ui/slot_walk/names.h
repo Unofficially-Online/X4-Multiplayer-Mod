@@ -66,6 +66,21 @@ static int slotw_string_read(const slotw_strings *s, uint64_t number, slotw_name
     memcpy(name->text, raw, (size_t)raw[2]);
     return 1;
 }
+/* What stands for the name with this number on every PC, for a late join's package (SHGR): 0 when the name
+ * cannot be read. X4's own "no name" is the empty one. */
+static int slotw_number_key(uint32_t number, uint32_t *key) {
+    slotw_strings s;
+    slotw_name name = {0};
+    if (!slotw_strings_read(&s) || (number != s.none && !slotw_string_read(&s, number, &name))) {
+        return 0;
+    }
+    uint64_t hash = 0xcbf29ce484222325ull;
+    for (uint64_t i = 0; i < name.size; i++) {
+        hash = (hash ^ (unsigned char)name.text[i]) * 0x100000001b3ull;
+    }
+    *key = (uint32_t)(hash ^ hash >> 32);
+    return 1;
+}
 /* A group's name; "" for X4's own "no name". */
 static int slotw_name_read(const slotw_strings *s, uint64_t group, slotw_name *name) {
     memset(name, 0, sizeof(*name));

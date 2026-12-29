@@ -7,7 +7,7 @@ pub const KIND_FFI: u8 = 0;
 pub const KIND_LUA: u8 = 1;
 
 /// How many groups there are (UIGUARD_GROUPS).
-pub const GROUPS: u32 = 14;
+pub const GROUPS: u32 = 16;
 /// Every group's bit (UIGUARD_ALL_GROUPS).
 pub const ALL_GROUPS: u32 = (1 << GROUPS) - 1;
 /// The groups' names in their bit order, as the rows print them (C's uiguard_group_names).
@@ -26,7 +26,13 @@ pub const GROUP_NAMES: [&str; GROUPS as usize] = [
     "session",
     "cheat",
     "editor",
+    "mods",
+    "reads",
 ];
+/// The group of the deeds no road of ours shares and no page of X4's calls: refused by who calls (UIGUARD_G_MODS).
+pub const GROUP_MODS: u32 = 14;
+/// The group of X4's readers a family claims: they change nothing and are never refused (UIGUARD_G_READS).
+pub const GROUP_READS: u32 = 15;
 
 /// A refused call answers 0 (UIGUARD_RET_ZERO).
 pub const RET_ZERO: u8 = 0;

@@ -72,10 +72,13 @@ fn put(at: Address, n: usize, changed: &mut bool) -> Result<bool, VectorError> {
 }
 
 /// The scheduler can be absent, willing to take the cursor, or unable to verify its frame and list.
-fn set_cursor(cursor: u64, count: u64) -> Option<bool> {
+fn set_cursor(cursor: u64, count: u64, listed: u32) -> Option<bool> {
     let w = api::radar_worker_c();
     if api::radar_armed_c() == 0 || api::radar_admitted_c() == 0 || w.is_null() || api::radar_slot_c() == 0 {
         return None;
+    }
+    if api::radar_leave_out_c(listed) == 0 {
+        return Some(false);
     }
     let lock = w.offset(READY_LOCK);
     let (mut now, mut n) = (0, 0);
@@ -311,11 +314,21 @@ fn deadlines(s: Tables, mine: Tables, rows: &mut u32) {
     }
 }
 
+/// The sectors of the session's round, by key, into the radar's output scratch: how many.
+fn listed(s: Tables) -> u32 {
+    let mut n = 0;
+    for r in s.radar_sources().iter().filter(|r| r.kind == GRAVS_LISTED).take(GRAV_CONTACTS_MAX as usize) {
+        n += 1;
+        api::radar_output(n)[n - 1] = r.portable;
+    }
+    n as u32
+}
+
 /// Keep status 2 for a missing record or an unarmed scheduler. A refused cursor contributes a shape error.
 fn cursors(s: Tables, rows: &mut u32) {
     api::gravs_cursor_c(2);
     for r in s.radar_sources().iter().filter(|r| r.kind == GRAVS_CURSOR) {
-        match set_cursor(r.value, u64::from(r.index)) {
+        match set_cursor(r.value, u64::from(r.index), listed(s)) {
             Some(true) => api::gravs_cursor_c(1),
             None => api::gravs_cursor_c(2),
             Some(false) => {

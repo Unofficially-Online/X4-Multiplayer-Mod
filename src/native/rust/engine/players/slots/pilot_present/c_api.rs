@@ -176,6 +176,7 @@ x4::c_api! {
         pres_targets: Volatile<i64> = STATE.counts.targets;
         pres_walk_hud: c_int = STATE.lifecycle.walk_hud;
         pres_walk_scopes: Volatile<i64> = STATE.counts.walk_scopes;
+        pres_covers: Volatile<i64> = STATE.counts.covers;
         pres_plan_fn: [Option<extern "C" fn(*mut c_void)>; 2] = STATE.plan.handlers;
         pres_plan_state: c_int = STATE.plan.state;
         pres_plan_first: c_int = STATE.plan.first;

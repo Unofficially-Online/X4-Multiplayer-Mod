@@ -70,12 +70,12 @@ reads, with a brief pause, and follows the pass's end within microseconds.
 A zone's traffic members are in the join save as ships, but only the session's traffic object drives them (its member
 tree); on the joiner they loaded as ships of nothing: their motion differed from T+1 and the session's restart at T+2
 removed them where the joiner kept them, so the world digest parted for good. So around the save every client keeps
-mass traffic off: from T-6 to T+2 (`MT_QUIET_BEFORE`, `MT_QUIET_AFTER`) the traffic pass is held (as the stride
-holds it) and Zone::Move switches every network with an object off with X4's own switch-off (traffic_rows'
-`tq_check`), which removes the members its own way. The save
-then holds no traffic members and every traffic object is off on both sides; after T+2 X4 switches traffic on again,
-from the same world on every client. Present clients set the window at the save tick (`gate.traffic_quiet_at T`, at
-least 30 ticks ahead), the joiner at its admission (its tick base). Traffic near the players goes for about 0.3 s at a join.
+mass traffic off: from T-6 to T+2 (`MT_QUIET_BEFORE`, `MT_QUIET_AFTER`) the traffic pass
+is held (as the stride holds it) and Zone::Move switches every network with an object off with X4's own switch-off
+(traffic_rows' `tq_check`), which removes the members its own way. The save then holds no traffic members and every
+traffic object is off on both sides; after the window X4 switches traffic on again, from the same world on every
+client. Present clients set the window at the save tick (`gate.traffic_quiet_at T`, at least 30 ticks ahead), the
+joiner at its admission (its tick base). Traffic near the players goes for about 0.5 s at a join.
 
 ## 3 Dec: held passes and the world's teardown
 
@@ -147,6 +147,42 @@ the byte was held (the byte 1 again or the thread not parked at the next join) i
 frames' release is no longer held, and the join takes what it finds, as at the first join. Code that asked the byte
 whether a pass can run (the region camera's installs) asks `mt_pass_idle`: the byte set, or held here in a frame
 where the stride had left it set, so those installs keep their ticks.
+
+## 27 Dec: a late guest's traffic is made of the same things
+
+The window above takes every picture away, and behind it X4 switches the traffic on again on every PC. It did not
+switch on the same traffic. In three test games a guest came in beside stations and stood still; 3 to 47 seconds
+behind the join the worlds parted, first in the shared random numbers, then in small ships that only one PC had.
+
+A zone's network holds groups: a job's ships or a station's drones, so many of them, from a time to a time. At the
+switch-on X4 (`0x8aacb0`) puts the groups in use behind the waiting ones and throws dice for each, in that order
+(`0x8a4d80`), and it does not ask whether a group is over. The host's groups and a guest's differed in five ways:
+
+- a save leaves out the groups of jobs (writer `0x8a4540`), so a guest's X4 makes them anew at the load, and the host
+  keeps those he has, old ones that are over among them. Those throw dice too;
+- their order: the host's comes from what was made and taken up over hours of play, a guest's from the load;
+- when they begin: X4 gives a job's new groups "always" in a zone that had none and "now" in one that had some;
+- the network's own begin: "always" when a load makes it, "now" when something large arrived in the zone;
+- after such an arrival the traffic of before runs out beside the new one. A save keeps that network without groups.
+
+Behind the first common step, T+1, every PC now does the same for every zone and highway
+(`determinism/attention/network_groups`, Rust; pins off = nothing is done), while all traffic is off:
+
+- X4 makes the groups of the zone's jobs anew (`0x82d930`, as its job engine calls it when jobs change, `0xf0b870`);
+  the host's own marks for that, the engine's (+0x38) and the zone's, are done with;
+- a zone's traffic that runs out ends now, by X4's own function (`0x8bb3c0`), and X4 lets it go in its next pass;
+- X4's own question decides which groups are over (`0x8a34b0`), and X4's own delete takes them. All others wait to be
+  taken up, in one order: by what they are, then by how far they are. Groups of jobs and the networks themselves have
+  always run.
+
+The game need not run for this: a guest who joins a paused game has the same traffic, too. The groups of stations and
+of trades are in the save; they are only put in order. None of this draws a random number.
+
+Numbers, in the status row: `join_groups=STEP/MODE,zones:N,...` (names in the file's `NAMES`). `join_groups_names`,
+`join_groups_states` and `join_groups_others` are sums over all zones and must be alike on every PC; `over` or `moved`
+above 0 at the host says that there was something to cure. For tests `X4MP_JOIN_GROUPS`: 0 off, 1 cure, 2 rows only
+(the red twin), 3 both. The rows are `JOIN_GROUPS`, one per network behind T+1, and `JOIN_LAUNCH`, one per switch-on
+in the 200 steps behind the join, with the groups and the dice.
 
 ## The stop
 

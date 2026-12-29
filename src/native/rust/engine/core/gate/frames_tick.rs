@@ -47,6 +47,8 @@ const BOOT_ADMIT: &[Step] = &[
     Step::Stop(c_api::boot_hold_admit_refused_c, 86),
     // Gravidar idle after the boot drain: active units back to their constructor times.
     Step::StopBy(c_api::gdl_admit_refused_c, c_api::gdl_stop_reason_c),
+    // A job's ship that waits at its shipyard stands on one list on every PC, whoever loaded.
+    Step::Call(c_api::join_jobs_once_c),
     // Hot join: a joiner's world gets the session's side table and gate state; ticks count on.
     Step::StopBy(join_admit_refused, c_api::join_stop_reason_c),
 ];
@@ -66,6 +68,8 @@ const STEP_JOINS: &[Step] = &[
     Step::StopBy(c_api::rid_frame_refused_c, c_api::rid_stop_reason_c),
     // The simulation camera's sites, at the first join after its stand-in is set.
     Step::StopBy(c_api::rc_join_refused_c, c_api::rc_stop_reason_c),
+    // What a mining area asked for in this step is there before a save.
+    Step::Call(c_api::areaj_settle_c),
     // Hot join: the join save, side table and package after step T, before its report. Never stops.
     Step::Call(c_api::join_boundary_c),
     // periodic save (native_gate_save_every): never stops
@@ -81,9 +85,8 @@ extern "C" fn snapshot_stop_due() -> i32 {
     )
 }
 
-/// The joiner's admission, with the MoveWorker's thread identity (that thread waits). It takes objects down as X4's
-/// step does, and X4's destructors take a listener or a source out of the lists for that thread alone: on the main
-/// thread the dead one stayed, and the object's next event called it.
+/// The joiner's admission, as the MoveWorker, which waits: X4's destructors take a listener or a source out of the
+/// lists for that thread alone. On the main thread the dead one stayed, and the object's next event called it.
 extern "C" fn join_admit_refused() -> i32 {
     as_move_worker(|| c_api::join_admit_refused_c())
 }

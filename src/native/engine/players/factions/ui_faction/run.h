@@ -24,9 +24,20 @@ static void *uifac_entry_of(unsigned claim) {
     }
     return X4B(pnat_base, uiguard_tab[uifac_guard_of[claim]].rva);
 }
-/* A rule ID of a record: a token becomes X4's ID; a positive ID must name a rule of `faction`.
+/* The player slot whose company `owner` is; 0: no player's. */
+static unsigned uifac_company_of(uintptr_t owner) {
+    for (unsigned slot = 1; owner && slot <= pilot_slot_count && slot <= PILOT_SLOTS; slot++) {
+        if ((uintptr_t)uitrade_slot_faction(slot) == owner) {
+            return slot;
+        }
+    }
+    return 0;
+}
+/* A rule ID of a record: a token becomes X4's ID; a positive ID must name a rule of `faction`. `holder`
+ * given: another player's company's will do, and it becomes that player's slot. X4's pages offer a company
+ * its own rules alone; a mod that knows one player keeps one list for all.
  * 1, 0 and why (skip), -1 and why (stop). */
-static int uifac_rule_ok(unsigned kind, int32_t *id, void *faction, const char **why) {
+static int uifac_rule_ok(unsigned kind, int32_t *id, void *faction, unsigned *holder, const char **why) {
     int32_t v = *id;
     if (uifac_is_token(v)) {
         int32_t real = 0;
@@ -56,8 +67,13 @@ static int uifac_rule_ok(unsigned kind, int32_t *id, void *faction, const char *
         return 0;
     }
     if (owner != faction) {
-        *why = "not_owner";
-        return 0;
+        const unsigned whose = holder ? uifac_company_of((uintptr_t)owner) : 0;
+        if (!whose) {
+            *why = "not_owner";
+            return 0;
+        }
+        InterlockedIncrement64(&uifac_rules.friends);
+        *holder = whose;
     }
     return 1;
 }
@@ -140,7 +156,10 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
             skip = "not_owner";
         }
     }
-    /* Rule IDs: a token becomes X4's ID, a named rule must be the slot faction's; a create's is X4's. */
+    /* Rule IDs: a token becomes X4's ID, a named rule must be the slot faction's; a create's is X4's. Another
+     * player's company's may be given to a ship of one's own and be brought up to date, in its owner's scope:
+     * X4 builds what the list lets through by whose it is. It is not removed and is nobody else's default. */
+    unsigned scope_of = slot;
     for (unsigned i = 0; !skip && c->spec[i] && i < UIFAC_ARGS; i++) {
         int32_t *id = NULL, arg = 0;
         switch (c->spec[i]) {
@@ -168,7 +187,9 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
             continue;
         }
         const char *why = NULL;
-        int ok = uifac_rule_ok(c->kind, id, faction, &why);
+        const int named = c->spec[i] == 'r'; /* by its number alone */
+        unsigned holder = slot;
+        int ok = uifac_rule_ok(c->kind, id, faction, named && c->subject < 0 ? NULL : &holder, &why);
         if (ok < 0) {
             status_row row = status_begin(what, capacity);
             status_separate(&row);
@@ -179,8 +200,10 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
         if (!ok) {
             skip = why;
         }
-        if (c->spec[i] == 'r') {
+        if (named) {
             a[i] = (uint64_t)(int64_t)arg;
+        } else {
+            scope_of = holder;
         }
     }
     if (skip) {
@@ -195,7 +218,7 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
         status_text(&row, "skipped", skip);
         return 0;
     }
-    int scope = uitrade_scope_enter(slot);
+    int scope = uitrade_scope_enter(scope_of);
     if (scope < 0) {
         if (c->pred == UIFAC_PRED_TOKEN && x->token) {
             uifac_map_put(c->kind, x->token, 0);

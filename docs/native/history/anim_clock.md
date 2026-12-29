@@ -168,6 +168,30 @@ once, and its answer is not kept in the sequence's cache, whoever samples: which
 difference to the simulation's next sample. The one change: a state queued later in the same step by an event is gone
 on to at the next sample of that step, not of the step after, on every client alike.
 
+## 28 Dec 2026: a ship's undocking, heard of a step apart
+
+Two games of the same scene (a busy save, player 1 on a big station; r6-sj-dock-0296f4-t1, sj-dock-0296f5) parted in
+the floor plans alone: a small ship at its dock undocked, and its plan was asked for in step 2,945 on one client and
+2,944 on the other, 3,082 and 3,081 in the second game. Everything before was alike, and so was the step the event was
+served in (2,868; 3,017). Reading: the undocking posts a TriggerAnimationEvent and waits with a CockpitStateListener
+(0x7dd430). The event's state is put behind what the running state has left, and only when everything queued is over
+does it begin at once (0x1165930); the listener's AnimationTickedEvent is posted for the end of all of it (0x1169a90,
+0x1165dd0). A ship at its dock is in a state that goes on to itself. Nobody waits on it and a ship's units are not
+held, so on the client that draws the ship the pictures repeat that state, and at the event an iteration is running;
+on the other it was over long ago. The listener's answer differs by the rest of that iteration, here less than one
+step, and the new floor plan (0x116e230 -> 0x75b440) is asked for a step apart.
+
+Holding ships' units too would stop what a client sees of them. So the catch-up of 5 Dec is on again, for exactly this:
+before a due TriggerAnimationEvent is delivered, every client samples each event-driven unit of its owner at the game
+time (X4MP_ANIM_CATCH_UP=0: not). The clock makes every iteration begin where the one before ended, so a client that
+drew the ship and one that did not come to the same start, the same state and the same registrations. Owners whose
+units are held (weapons, bays, production modules) are left out: they are alike already.
+
+The self-loop fast-forward now knows the ship's case: other transitions of the state may have triggers (they only
+register the unit's face, which a state that repeats itself keeps), a listener may wait for another state than the one
+repeated, and of a queue of several stages only the last repeats: X4's own sample takes the queue to its end first.
+ANIM_CLOCK catchups= counts the events, caught= the units, forwarded= and skipped= what was not walked through.
+
 ## Pins, failures, Linux
 
 The arming refuses unless the sample function with its original site bytes, the control unit's slot 6, the set-state

@@ -100,7 +100,7 @@ def rebuild_args(overlay, out, first):
     recorded = Path(f'{overlay}.build.json')
     if not recorded.is_file():
         raise SystemExit(f'{recorded} missing: rebuild {overlay} with tools/build_soak_overlay.py first')
-    argv = json.loads(recorded.read_text())['argv']
+    argv = json.loads(recorded.read_text(encoding='utf-8'))['argv']
     given = {argv[i + 1].split('=', 1)[0] for i, a in enumerate(argv[:-1]) if a == '--set'}
     given |= {a.split('=', 2)[1] for a in argv if a.startswith('--set=')}
     extra = [x for s in diagnostic_sets(first) if s.split('=', 1)[0] not in given for x in ('--set', s)]
@@ -117,7 +117,7 @@ def rows(path, prefix, fields):
     """{tick: Counter(row)} of one row family in a client log."""
     out = collections.defaultdict(collections.Counter)
     marker = f'NATIVE_GATE {prefix} '
-    with open(path, errors='replace') as f:
+    with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
             at = line.find(marker)
             if at < 0:
@@ -151,7 +151,7 @@ def report(run_dir, first):
     logs = [run_dir / 'client1/engine-output.log', run_dir / 'client2/engine-output.log']
     lo, hi = window(first)
     lines = [f'triage of {run_dir.name}: windows around the split at {first}; window {lo}..{hi}']
-    summary = json.loads((run_dir / 'summary.json').read_text())
+    summary = json.loads((run_dir / 'summary.json').read_text(encoding='utf-8'))
     lines.append(f"rerun: {summary.get('outcome')}, first digest mismatch {summary.get('first_digest_mismatch')}")
     lines.append('')
     status = tool('census_first_status.py', run_dir).splitlines()
@@ -176,7 +176,7 @@ def report(run_dir, first):
     census = run_dir / 'census-world.json'
     tool('census_world.py', run_dir, '--out', census, '--limit', 20)
     if census.is_file():
-        world = json.loads(census.read_text()).get('world', {})
+        world = json.loads(census.read_text(encoding='utf-8')).get('world', {})
         lines.append(f"world census: {world.get('diverged_objects', 0)} diverged objects")
         for root in world.get('roots', [])[:10]:
             seeds = ', '.join(f"{s['saved_id']} {s.get('type', '')} {'/'.join(s.get('domains', []))}" for s in root['seeds'][:4])
@@ -189,7 +189,7 @@ def rerun(overlay, snapshot, out, first, steam_fix, log):
     if not out.exists():
         log(f'building {out.name}')
         built = subprocess.run([sys.executable, str(ROOT / 'tools/build_soak_overlay.py'), *rebuild_args(overlay, out, first)],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, errors='replace')
         if built.returncode:
             raise SystemExit((built.stderr or built.stdout).strip().splitlines()[-1])
     result = session.run(session.Options(clients=2, overlay=out, snapshot=snapshot, ticks=pages(first)[1] + 60, observe=True,
@@ -199,7 +199,7 @@ def rerun(overlay, snapshot, out, first, steam_fix, log):
 
 def rerun_first(run):
     summary = run / 'summary.json'
-    return json.loads(summary.read_text()).get('first_digest_mismatch') if summary.is_file() else None
+    return json.loads(summary.read_text(encoding='utf-8')).get('first_digest_mismatch') if summary.is_file() else None
 
 
 def triage(run_dir, steam_fix=False, log=print):
@@ -207,7 +207,7 @@ def triage(run_dir, steam_fix=False, log=print):
     come earlier in the rerun, before its windows (seed 2222222: 100,200, the rerun 92,400); then one more
     rerun is windowed at the rerun's own split and reported too."""
     run_dir = Path(run_dir)
-    summary = json.loads((run_dir / 'summary.json').read_text())
+    summary = json.loads((run_dir / 'summary.json').read_text(encoding='utf-8'))
     first = summary.get('first_digest_mismatch')
     if not first:
         raise SystemExit(f'{run_dir}: no digest mismatch to triage ({summary.get("outcome")})')
@@ -222,6 +222,6 @@ def triage(run_dir, steam_fix=False, log=print):
         log(f'the rerun parted at {earlier}, before its window: a second rerun windowed there')
         second = rerun(overlay, snapshot, ROOT / '.local/overlays' / f'triage-{run_dir.name}-2', earlier, steam_fix, log)
         text += '\n' + report(second, earlier)
-    (run_dir.parent / f'{run_dir.name}-triage.txt').write_text(text)
+    (run_dir.parent / f'{run_dir.name}-triage.txt').write_text(text, encoding='utf-8')
     log(text)
     return text

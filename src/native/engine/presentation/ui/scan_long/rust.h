@@ -32,6 +32,14 @@ uint64_t *x4scl_state_scl_refused(void);
 #define scl_refused (*x4scl_state_scl_refused())
 uint64_t *x4scl_state_scl_no_resource(void);
 #define scl_no_resource (*x4scl_state_scl_no_resource())
+uint64_t *x4scl_state_scl_sound_starts(void);
+#define scl_sound_starts (*x4scl_state_scl_sound_starts())
+uint64_t *x4scl_state_scl_sound_voices(void);
+#define scl_sound_voices (*x4scl_state_scl_sound_voices())
+uint64_t *x4scl_state_scl_sound_stops(void);
+#define scl_sound_stops (*x4scl_state_scl_sound_stops())
+uint64_t *x4scl_state_scl_sound_none(void);
+#define scl_sound_none (*x4scl_state_scl_sound_none())
 uint64_t *x4scl_state_scl_last_tick(void);
 #define scl_last_tick (*x4scl_state_scl_last_tick())
 float *x4scl_state_scl_last_power(void);

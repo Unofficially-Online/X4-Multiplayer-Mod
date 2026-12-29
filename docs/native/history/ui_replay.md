@@ -239,3 +239,73 @@ Until then an ID that named another object stopped the session (`ui_ref_mismatch
 sees when the clicked object has ended before the click is carried out, while at the sender nothing has the ID any more: gone
 on every PC now, counted in `strangers=`. An object that only one PC has is the step's check to find. A game known out of
 sync refuses the whole section as before.
+
+## A mod's calls before the window opens (27 Dec)
+
+MEASURED in md-0296m-gt: a mod refreshes its blacklist in the game's first step and again at step 37, before the players'
+window opens (step 40). The three calls were refused (`faction_part:not_live`) on the PC that answers for all, and again
+behind the Resync; the mod took them as done and remembered what it had written. Nothing was lost in that game (the list was
+the same); with a new sector in it the mod would find it missing later and take it for a sector the player took out
+(READING). Its words to the scripts wait for the window since the options of mods, so its calls do too now: while the
+answering PC's Lua hears a script's event (`gate.ui_replay_mute(-1)`, native_gate_mod_answers_core.lua) the push queues what
+comes before the window, and no section is taken before it opens (`uirep_early`). A player's own call before the window is
+refused as before. Order: the calls stand in the queue before the words that wait in the mods' line. Test: test_ui_replay.h.
+
+## A mod's next word waits for its last change (27 Dec)
+
+READING; the game that is to show it red first is md-0296m2-gt-fleet. A mod that keeps a list of X4's (a blacklist) reads it,
+adds, writes it back, remembers what it wrote, and takes for "the player took it out" what it does not find at its next word.
+On one PC the write is done when the call returns. In a session it runs with this PC's orders some steps later, so of two words in
+one moment the second reads the list from before the first and drops what the first put in. Now the push also counts what is
+called while a mod's Lua hears a script's event (`gate.ui_replay_mute` gives the count; words to the scripts,
+UIREP_OP_LUA_GLOBAL, are not counted). Behind such a change the answering PC sends a mark in the mods' own line (control `w`), and a
+word of a name that ever made such a change waits until the mark has run. The PCs that only listen know the change by the calls
+taken from them and wait for the same mark: their copy of the mod remembers too, and answers for its own player. Every word that
+comes while one waits goes behind it, whatever its name (share-audit): a mod's 'item, item, done' stays in that order. Of nobody's
+word the host's PC sends the mark also when its own copy changed nothing (the listener's may have remembered something else and
+wait for it). After 120 steps without the mark the wait is given up (MOD_CHANGE_GIVEN_UP), and a listener
+waits for that name no more until a mark of that player comes (searches): a change only its own copy makes is never marked. Counters in MOD_ANSWERS_STATE:
+`waited=`, `deepest=` (the longest queue), `given_up=`.
+Limits: a word that waits reads its notebook later, so a script that writes a newer value there in between is heard with that
+one; two players' mods that write one list in the same moment still overwrite each other, as two people would; a mod that
+answers from inside another mod's answer ends the outer one's count. Tests: test_native_gate_mod_answers.py, test_ui_replay.h.
+
+## A list one player had made anew (27 Dec)
+
+READING; to be shown by the third sector of md-*-gt-fleet. A mod's word for one player reaches that player's Lua alone, so in one
+company the other PCs' copies kept the number of the list that was there before, and the mod's next word, which is nobody's and
+which the host's PC answers, was about the old list. Now a word whose answer made a rule is said to the others too, behind that
+rule's create (`M.tape`, kind 4 of the long events): the word, its argument, what the answering Lua read in the notebook behind it
+and the number of the first rule. Their Lua hears it muted, reads the notebook from what came with it (it is empty by then), and
+its creates are told the answerer's numbers (`gate.ui_replay_mute(slot, first)`). A word that made no rule stays its player's; own
+companies stay as they are. The first form sent a digest of the word instead: share-audit and searches found that a ship's number
+differs from PC to PC, that the notebook was empty by then, and that what the mod said a frame later went out twice.
+Counters in MOD_ANSWERS_STATE: `followed=`, `unfollowed=` (the line was full, or the word cannot travel), `loose=`.
+Limits: what such a word makes the mod do beside its answer happens on the other PCs too (a menu it opens, a sound, its own
+settings file); a change the mod makes by itself a frame later is not muted there: counted for a second and said
+(MOD_CHANGE_LOOSE), as the same hole stands open for nobody's words; between the player's click and its mark (some ten steps) a
+word that is nobody's is still about the old list; X4 writes its own number into the info it fills, not the stand-in.
+Tests: test_native_gate_mod_answers.py, tokens_resolve.rs.
+
+## Whose list a muted create is (27 Dec)
+
+A mod's answer that another PC gives is run here too, its calls taken. A create in it answers the number it has on the
+answering PC, so that this PC's copy of the mod goes on with the same list. ui_faction (Rust) asked the Rust half of
+this module for the answerer; a kit builds the C half, whose mute never reached it, so every such create got a number of
+this PC's own that nothing ever maps. Found by a game: player 2 had a mod's list made anew, player 1's PC then read "no
+such list", took the sectors for removed and made a third one. Now asked through C (uirep_answerer, uirep_take_made),
+which both halves have. A test of one half alone cannot see this: test_ui_faction.h makes the create under a mute.
+
+## 28 Dec 2026: the timeline's voiced articles
+
+Found by reading: the encyclopedia's timeline page starts an article's film and voice itself (StartCutscene,
+StartVoiceSequence2) on the PC where it is open. The film was off already (the previews). The voice is a line of the world's
+ship computer, and MD hears its end (event_speak_finished). X4's Envoy story (story_unbihexium, in every ordinary game with
+that pack) waits behind the data vault for the film's start or the first line's end, so it went on on the reader's PC alone.
+
+Now the page's start finds no voice (the entry's voice is empty for the length of X4's own update) and the article is a
+signal of its reader, `x4lan_article` on the galaxy (K.SLOT_SIGNALS): MD `Article` speaks title and text on every PC at the
+same step as the reader's line, so the reader alone hears it; `stop` when the page closes or another article is picked. The
+story's own ear is replaced (native_gate_envoy_article.xml): it hears the signal of the player it belongs to (param3).
+StopVoiceSequence, which the page and the options menu call on one PC, finds no sequence to stop. Not covered: an article a
+mod adds has no voice in a session.

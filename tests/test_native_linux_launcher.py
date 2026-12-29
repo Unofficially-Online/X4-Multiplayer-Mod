@@ -273,6 +273,14 @@ class NativeLaunchAndNumaTests(unittest.TestCase):
         env2 = linuxplat.native_environment(setup, base=env, environ=caller_env)
         self.assertEqual(env2['LD_PRELOAD'], env['LD_PRELOAD'])
 
+        # X4MP_BIG_PAGES=1 puts its library in front of the others
+        big = self.tmp / 'kit/native/libx4mp_big_pages.so'
+        big.write_bytes(make_elf64(e_type=linuxplat.ELF_ET_DYN))
+        asked = {'X4MP_BIG_PAGES': '1', 'X4ONLINE_BIG_PAGES_SO': str(big)}
+        env3 = linuxplat.native_environment(setup, base=base_env | asked, environ=caller_env)
+        front = '' if ':' in str(big) else f'{big}:'   # a Windows drive's colon: the launcher leaves such a path out
+        self.assertEqual(env3['LD_PRELOAD'], f'{front}{math_so}:/usr/lib/libgamemodeauto.so.0')
+
     def test_session_client_command_uses_elf64_name_in_native_mode(self):
         view = self.tmp / 'view'
         with mock.patch.dict(os.environ, {'X4ONLINE_PLATFORM': 'linux-native'}):

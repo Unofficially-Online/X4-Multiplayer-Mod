@@ -10,8 +10,8 @@
      the station's and runs outside every player's scope, where `player` is player 1: a player 2..N's own ship was never
      preferred, and it holds its player as its pilot only inside that player's scope, so that player's inventory was
      never searched (only the cargo). Five sites: the choice, and the four searches that decide the watchdog's next step
-     (observe the offender, raise the alarm); the voice lines the stock script has for the player's ship stay player 1's
-     (presentation, open).
+     (observe the offender, raise the alarm); the drone's words to the ship it searches (eight places, ten lines)
+     go to the player who flies it (X4LAN_For, native_gate_player_interaction.xml).
      Here the ship any player controls is also "the ship the player flies", and that player is also the ship's pilot for
      the search ($X4LAN_Pilots on every player's entity, kept by the player groups at the same ticks on every client).
      Player 1's ship passes by the stock clauses; without the gate nothing sets the table and every line is the stock
@@ -22,4 +22,43 @@
  <replace sel="/aiscript/attention[@min='nearby']//do_elseif[@value='@$target.pilot.inventory.illegalto.{$homebase.zone.policefaction} or @$target.cargo.illegalto.{$homebase.zone.policefaction}'][set_value/@name='$viewaborttime']/@value">@$target.pilot.inventory.illegalto.{$homebase.zone.policefaction} or @player.entity.$X4LAN_Pilots.{$target}.inventory.illegalto.{$homebase.zone.policefaction} or @$target.cargo.illegalto.{$homebase.zone.policefaction}</replace>
  <replace sel="/aiscript/attention[@min='nearby']//do_elseif[@value='@$target.pilot.inventory.illegalto.{$homebase.zone.policefaction} or @$target.cargo.illegalto.{$homebase.zone.policefaction}'][add_to_group]/@value">@$target.pilot.inventory.illegalto.{$homebase.zone.policefaction} or @player.entity.$X4LAN_Pilots.{$target}.inventory.illegalto.{$homebase.zone.policefaction} or @$target.cargo.illegalto.{$homebase.zone.policefaction}</replace>
  <replace sel="/aiscript/attention[@min='visible']//do_elseif[@value='@$target.pilot.inventory.illegalto.{$homebase.zone.policefaction} or @$target.cargo.illegalto.{$homebase.zone.policefaction}']/@value">@$target.pilot.inventory.illegalto.{$homebase.zone.policefaction} or @player.entity.$X4LAN_Pilots.{$target}.inventory.illegalto.{$homebase.zone.policefaction} or @$target.cargo.illegalto.{$homebase.zone.policefaction}</replace>
+ <add sel="/aiscript/attention[@min='nearby']//do_while//do_if[@value='$target'][@exact='player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']//do_elseif[set_value/@name='$viewaborttime']/do_if[@value='$target'][@exact='player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']//do_elseif[add_to_group]/do_if[@value='$target'][@exact='player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']//do_else[debug_text]/do_if[@value='$target'][@exact='player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='visible']//do_elseif[add_to_group]/do_if[@value='$target'][@exact='player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='visible']//do_else[debug_text]/do_if[@value='$target'][@exact='player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']/actions/do_if[@value='$target'][@exact='player.occupiedship'][.//set_value/@name='$speakline']/do_if/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']/actions/do_if[@value='$target'][@exact='player.occupiedship'][.//set_value/@name='$speakline']/do_elseif/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']/actions/do_if[@value='$target'][@exact='player.occupiedship'][.//param/@value='11302']/do_if/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="/aiscript/attention[@min='nearby']/actions/do_if[@value='$target'][@exact='player.occupiedship'][.//param/@value='11302']/do_elseif/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <replace sel="/aiscript/attention[@min='nearby']//do_elseif[set_value/@name='$viewaborttime']/do_if[@value='$target'][@exact='player.occupiedship']/do_if[@value='player.isinconversation']/@value">player.isinconversation and $target == player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='nearby']//do_while//do_if[@value='$target'][@exact='player.occupiedship']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='nearby']//do_elseif[set_value/@name='$viewaborttime']/do_if[@value='$target'][@exact='player.occupiedship']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='nearby']//do_elseif[add_to_group]/do_if[@value='$target'][@exact='player.occupiedship']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='nearby']//do_else[debug_text]/do_if[@value='$target'][@exact='player.occupiedship']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='visible']//do_elseif[add_to_group]/do_if[@value='$target'][@exact='player.occupiedship']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='visible']//do_else[debug_text]/do_if[@value='$target'][@exact='player.occupiedship']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='nearby']/actions/do_if[@value='$target'][@exact='player.occupiedship'][.//set_value/@name='$speakline']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
+ <replace sel="/aiscript/attention[@min='nearby']/actions/do_if[@value='$target'][@exact='player.occupiedship'][.//param/@value='11302']/@exact">if @player.entity.$X4LAN_Pilots.{$target} then $target else player.occupiedship</replace>
 </diff>

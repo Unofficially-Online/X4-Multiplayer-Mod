@@ -1,0 +1,13 @@
+# What the look at a region asks (perf/regions_due): the code it was read from.
+
+class positional
+pin move_body  0x748130  len=0x656  -- U::Positional::Move after its first 16 bytes (other modules hook those): what a region's Move begins with
+
+class component
+pin children_begin  0x314fa0  len=0x40  -- the first live child of a list: none when the list's count is 0
+
+class region
+pin attention_reaches  0x369950  len=0x7  -- slot 688: the attention is 3 or more
+pin no_people  0xb38c0  len=0x3  -- slot 897: a region is nothing one walks on
+pin field_no_turn  0x963b0  len=0x3  -- the turn (slot 8) of a field that has none
+pin influence_turn  0xee4bf0  len=0x6d  -- the turn (slot 8) of an influence field, up to its look at the clock

@@ -16,9 +16,9 @@ use x4::guard::{self, Filter};
 use x4::{Address, Ordering, image, net, perf_hooks};
 
 use super::super::agent::{FIXTURE_SLOTS, fixture_agents};
-use crate::perf::pipe_far;
 use super::c_api;
 use super::state::STATE;
+use crate::perf::pipe_far;
 
 /// X4's `NavigationAgent::UpdateFormationState(agent, time)` (`0x140e954d0` / `0xe953b0`).
 pub type UpdateFormationStateFn = extern "C" fn(*mut c_void, f64);
@@ -123,9 +123,8 @@ pub(super) fn verify_update_formation_bytes(
         return None;
     }
     // +0xe37..+0xe46: test al, al; je +0x15; test bl, bl; je +0x11; movaps xmm1, xmm9; mov rcx, r13; call rel32
-    const EXPECTED_MID: [u8; 16] = [
-        0x84, 0xc0, 0x74, 0x15, 0x84, 0xdb, 0x74, 0x11, 0x41, 0x0f, 0x28, 0xc9, 0x49, 0x8b, 0xcd, 0xe8,
-    ];
+    const EXPECTED_MID: [u8; 16] =
+        [0x84, 0xc0, 0x74, 0x15, 0x84, 0xdb, 0x74, 0x11, 0x41, 0x0f, 0x28, 0xc9, 0x49, 0x8b, 0xcd, 0xe8];
     if window[8..24] != EXPECTED_MID || window[28] != 0xe9 {
         return None;
     }
@@ -701,7 +700,14 @@ mod tests {
         }
 
         /// Populate bucket `bucket_idx`, entry `entry` (`0..3`) in a mock registry block.
-        fn put_entry(block: &mut [u8], bucket_idx: usize, entry: usize, obj: usize, generation: u16, nibble: u32) {
+        fn put_entry(
+            block: &mut [u8],
+            bucket_idx: usize,
+            entry: usize,
+            obj: usize,
+            generation: u16,
+            nibble: u32,
+        ) {
             let base = bucket_idx * 0x20;
             block[base + entry * 8..base + entry * 8 + 8].copy_from_slice(&obj.to_le_bytes());
             let gen_off = base + universe_id_map_bucket::proposed::GENERATIONS + entry * 2;
@@ -974,14 +980,12 @@ mod tests {
             // Exact boundary exp == time passes; exp == NaN passes.
             h.bind();
             let mut cache = ContextCache::new();
-            h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8]
-                .copy_from_slice(&100.0f64.to_le_bytes());
+            h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8].copy_from_slice(&100.0f64.to_le_bytes());
             assert_eq!(
                 try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
                 FastCheapOutcome::HitSolo
             );
-            h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8]
-                .copy_from_slice(&f64::NAN.to_le_bytes());
+            h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8].copy_from_slice(&f64::NAN.to_le_bytes());
             assert_eq!(
                 try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
                 FastCheapOutcome::HitSolo
@@ -1143,7 +1147,8 @@ mod tests {
 
         // Also test only high byte of c29 non-zero -> must stay untouched!
         h.write_u16(ctx.write_state_off + STATE_PAIR_C29_OFF, 0x0100);
-        expected[w + STATE_PAIR_C29_OFF..w + STATE_PAIR_C29_OFF + 2].copy_from_slice(&0x0100u16.to_le_bytes());
+        expected[w + STATE_PAIR_C29_OFF..w + STATE_PAIR_C29_OFF + 2]
+            .copy_from_slice(&0x0100u16.to_le_bytes());
         assert_eq!(
             try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
             FastCheapOutcome::HitSolo
@@ -1186,7 +1191,11 @@ mod tests {
             let wf = u64::from_le_bytes(h.agent[0xe70..0xe78].try_into().unwrap());
             assert_eq!(wf, 0xfeed_face_cafe_beef);
             // State bank writes must also have applied.
-            let status = u32::from_le_bytes(h.agent[ctx.write_state_off + STATE_STATUS_OFF..ctx.write_state_off + STATE_STATUS_OFF + 4].try_into().unwrap());
+            let status = u32::from_le_bytes(
+                h.agent[ctx.write_state_off + STATE_STATUS_OFF..ctx.write_state_off + STATE_STATUS_OFF + 4]
+                    .try_into()
+                    .unwrap(),
+            );
             assert_eq!(status, 3);
         }
     }

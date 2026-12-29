@@ -128,6 +128,29 @@ WALL_WAIT_MAX_S = 120.0
 WALL_MADE = 0.97              # of the steps a second the session made at the wall
 WALL_EASY = 0.62
 WALL_FORGET_S = 120.0         # this long without a wall: the next one waits WALL_WAIT_S again
+# Whole rates (24 Dec, on by default in the 120 Hz mode; X4MP_RATE_FINE=0: the rungs above). Measured in four two-player games:
+# the rungs of 5 with 12 % asked for the next one left the slower PC asleep for 9 to 15 % of every step (22.4 ms of work
+# played at 38 Hz: 3.2 ms of hold a step), and one slow moment took the rate down for 500 to 1,500 steps. The pace hold's due
+# times add up (gate_pace_deadline), so a slow step is made up by the next ones: the rate must fit the mean of the work, not
+# its peaks. The load is the mean of the last FINE_WINDOW looks near their median, with the picture a PC draws inside a step where it
+# draws one (frame_us: the gate leaves that out of its report); over FINE_KEEP of the time the rate goes to
+# the whole Hz that fits at FINE_FIT; with room it climbs half the way there, so work a lower rate hides (the wall above) shows
+# at a rate one or two Hz too high and not at five.
+RATE_FINE_SWITCH = 'X4MP_RATE_FINE'
+FINE_KEEP = 0.985
+FINE_HITCH_US = 250000        # GATE_PACE_CATCHUP_MS: a step longer than this is not made up but dropped, so it is no load
+FINE_FIT = 0.97
+FINE_WINDOW = 6
+FINE_NEAR = (0.8, 1.35)       # of the last three's median: looks outside belong to another scene or to one slow moment
+FINE_DOWN_LOOKS = 3
+FINE_UP_LOOKS = 2             # with two Hz of room and more; FINE_ONE_LOOKS for a single Hz
+FINE_ONE_LOOKS = 6
+FINE_MUCH = 1.1               # less room than this waits FINE_CALM_S after the last change: a load that swings does not swing the rate
+FINE_CALM_S = 5.0
+FINE_HELD = 0.97              # no climb while the session makes less than this of its rate
+FINE_BACK = 1.05              # the load before a slow moment, with this much on top: its rate is taken again in one step
+FINE_WALL_WAIT_S = 15.0
+FINE_WALL_NEAR = (0.95, 1.05) # of the load seen just before the step up that did not hold: outside it is another scene, no wall
 NO_FRAME_RESERVE_HZ = 45
 KMAX_BASE = 8
 KMAX_60HZ = 12
@@ -142,6 +165,12 @@ def rate_60hz_enabled(environ=None):
     """True when opt-in 60 Hz Cadence Mode (X4LS_RATE_60HZ=1) is enabled in the environment (default OFF)."""
     env = os.environ if environ is None else environ
     return env.get(RATE_60HZ_ENV) == '1'
+
+
+def rate_fine_enabled(environ=None):
+    """Whole rates and the mean load instead of the rungs (FINE_KEEP above): on unless X4MP_RATE_FINE=0."""
+    env = os.environ if environ is None else environ
+    return env.get(RATE_FINE_SWITCH) != '0'
 
 
 def rate_120hz_enabled(environ=None):
@@ -390,14 +419,15 @@ class RatePolicy:
     """When and where the rate moves (module docstring). Pure: fed loads and the session's progress, asked for a decision."""
     def __init__(self, lo, hi, keep=_UNSET, up=_UNSET, interval=INTERVAL_S, down_settle=_UNSET, up_settle=_UNSET,
                  settle_s=_UNSET, step_down=STEP_DOWN, step_up=STEP_UP, behind=BEHIND, up_wait=UP_WAIT_S, floor=FLOOR_HZ,
-                 frames=FRAMES, gentle=_UNSET, rate_60hz=None, warmup_epochs=_UNSET, rate_120hz=None):
+                 frames=FRAMES, gentle=_UNSET, rate_60hz=None, warmup_epochs=_UNSET, rate_120hz=None, fine=False):
         self.rate_120hz = (rate_120hz_enabled() or hi > 60) if rate_120hz is None else bool(rate_120hz)
         # 120 Hz mode reuses the freeze-resistant 60 Hz cadence rules with LADDER_120HZ & UP_SETTLE_120HZ.
         self.rate_60hz = True if self.rate_120hz else (rate_60hz_enabled() if rate_60hz is None else bool(rate_60hz))
+        self.fine = bool(fine) and self.rate_120hz
         if keep is _UNSET:
-            keep = KEEP_60HZ if self.rate_60hz else KEEP
+            keep = FINE_KEEP if self.fine else KEEP_60HZ if self.rate_60hz else KEEP
         if up is _UNSET:
-            up = HEADROOM_60HZ if self.rate_60hz else UP
+            up = FINE_FIT if self.fine else HEADROOM_60HZ if self.rate_60hz else UP
         if down_settle is _UNSET:
             down_settle = rate_down_settle() if self.rate_60hz else DOWN_SETTLE
         if up_settle is _UNSET:
@@ -441,12 +471,17 @@ class RatePolicy:
         self.wall_hz = None                   # the rate that did not hold (WALL_WAIT_S above), None: no wall
         self.wall_until = float('-inf')
         self.wall_wait = WALL_WAIT_S/2
+        self.looks = {}                       # slot -> its load at the last FINE_WINDOW looks (whole rates)
+        self.climbed_from = None              # the slowest PC's load just before the last step up
+        self.fitted = self.back = None        # (rate, load) that fitted at the last look; the same before the last step down
+        self.wall_seen = None                 # the same of the step up that made the wall
 
     def reset_warmup(self, epochs=None):
         """Re-arm the post-load startup grace window (e.g., after a resync or save reload)."""
         if self.rate_60hz:
             self.warmup_remaining = self.warmup_epochs if epochs is None else max(0, int(epochs))
             self.busy_history.clear()
+            self.looks.clear()
             self.down_runs = self.behind_runs = self.rebound_runs = 0
             self.prev_within_budget = True
 
@@ -505,7 +540,9 @@ class RatePolicy:
             self.down_runs = self.up_runs = self.behind_runs = 0
             return None
         rates = [h for h in sorted(rates or TICK_RATES_120HZ) if self.lo <= h <= self.hi]
-        if self.rate_120hz:
+        if self.fine and not self.frames:
+            pass
+        elif self.rate_120hz:
             ladder = [h for h in ladder_120hz_rates(self.lo, self.hi) if h in rates]
             if ladder:
                 rates = ladder
@@ -515,9 +552,17 @@ class RatePolicy:
                 rates = ladder
         rows = self.rows(now, hz, slots)
         slot, share = self.slowest(rows, hz) if rows else (None, None)
-        walled = self.walled(now, hz, rows)
+        fine = self.fine and not self.frames
+        if fine and rows:
+            for s, r in rows.items():
+                work = r['busy_us'] if r['max_us'] < FINE_HITCH_US else r['step_us']
+                self.looks.setdefault(s, []).append(work+min(r['frame_us'], FRAME_MAX_US))
+                del self.looks[s][:-FINE_WINDOW]
+        mean = {s: self.mean_load(s) for s in rows} if fine and rows else None
+        most = self.most_fine(now, hz, mean) if fine else self.wall_hz-1 if self.walled(now, hz, rows) else None
+        walled = most is not None
         if walled:
-            rates = [h for h in rates if h < self.wall_hz]
+            rates = [h for h in rates if h <= most]
         net = math.inf if net_max_hz is None else net_max_hz
         room = [h for h in rates if h <= hz or (h <= net and self.fits(rows, h, self.room_frames(h), self.up))] if rows else []
         best = max(room, default=hz)
@@ -536,6 +581,8 @@ class RatePolicy:
                      'measured_hz': round(measured_hz, 2) if measured_hz is not None else None,
                      'frames': self.frames, 'gentle': int(self.gentle)}
         below = [h for h in rates if h < hz]
+        if fine:
+            return self.decide_fine(now, hz, rows, mean, below, [h for h in above if h <= net], behind, measured_hz)
         if self.rate_60hz:
             in_warmup = self.warmup_remaining > 0
             transient_freeze = False
@@ -659,6 +706,69 @@ class RatePolicy:
         self.last['why'] = 'up'
         return self.chosen(now, target)
 
+    def mean_load(self, slot):
+        """A PC's work a step: the mean of its last looks near their median (one slow moment or the scene before do not count)."""
+        looks = self.looks[slot]
+        mid = rolling_median(looks[-3:])
+        near = [v for v in looks if FINE_NEAR[0]*mid <= v <= FINE_NEAR[1]*mid]
+        return sum(near)/len(near) if near else mid
+
+    def decide_fine(self, now, hz, rows, mean, below, above, behind, measured_hz):
+        """decide() with whole rates (FINE_KEEP): from the mean load of the slowest PC."""
+        if self.warmup_remaining > 0:
+            self.warmup_remaining -= 1
+            self.looks.clear()
+            self.down_runs = self.up_runs = self.behind_runs = 0
+            return None
+        load = max(mean.values()) if mean else None
+        share = load*hz/1e6 if load else None
+        self.last['steady_busy_ms'] = round(load/1000, 2) if load else None
+        self.down_runs = self.down_runs+1 if load and share > self.keep else 0
+        self.behind_runs = self.behind_runs+1 if behind and load is None else 0
+        if load and self.down_runs == 0:
+            self.fitted = (hz, load)
+        if below and (self.down_runs >= FINE_DOWN_LOOKS or self.behind_runs > self.down_settle):
+            heavy = self.down_runs > 0
+            most = self.up*1e6/load if heavy else measured_hz
+            want = max((h for h in below if h <= max(most, hz*(1-self.step_down))), default=below[0])
+            if heavy and self.climbed_from and now-self.last_up <= FLIP_S:      # it did not hold: work the lower rate hid, or another scene
+                self.wall_wait = FINE_WALL_WAIT_S if now-self.wall_until > WALL_FORGET_S else min(WALL_WAIT_MAX_S, 2*self.wall_wait)
+                self.wall_hz, self.wall_until, self.wall_seen = hz, now+self.wall_wait, self.climbed_from
+                self.looks.clear()                                    # the next looks alone say how the lower rate looks
+                self.fitted = None
+            self.back = self.fitted if self.fitted and self.fitted[0] == hz else None
+            self.climbed_from = None
+            self.last['why'] = 'down' if heavy else 'behind'
+            return self.chosen(now, want)
+        held = measured_hz is None or measured_hz >= FINE_HELD*hz
+        room = [h for h in above if load and load*h/1e6 <= self.up]
+        if behind or not held or not room or self.last_down_why == 'behind' and now-self.last_down < self.up_wait:
+            self.up_runs = 0
+            return None
+        self.up_runs += 1
+        if self.up_runs < (FINE_UP_LOOKS if room[-1] >= hz+2 else FINE_ONE_LOOKS):
+            return None
+        if room[-1] < FINE_MUCH*hz and now-max(self.last_up, self.last_down) < FINE_CALM_S:
+            return None
+        most = max(hz+2, hz+(room[-1]-hz+1)//2)
+        if self.back and load <= FINE_BACK*self.back[1]:              # a slow moment is over: straight back
+            most = max(most, self.back[0])
+        self.climbed_from = load
+        self.last['why'] = 'up'
+        return self.chosen(now, max((h for h in room if h <= most), default=room[0]))     # under the floor only rates over it are left
+
+    def most_fine(self, now, hz, mean):
+        """The highest rate the wall lets through (None: any), with whole rates: under the wall while it stands, the wall itself when
+        its time is over. It counts only while the load looks as it did just before the step up that did not hold."""
+        if self.wall_hz is None or hz >= self.wall_hz:
+            self.wall_hz = None
+            return None
+        fresh = now-self.last_down < FINE_WINDOW*self.interval
+        if (mean and self.wall_seen and not fresh
+                and not FINE_WALL_NEAR[0]*self.wall_seen <= max(mean.values()) <= FINE_WALL_NEAR[1]*self.wall_seen):
+            return None
+        return self.wall_hz if now >= self.wall_until else self.wall_hz-1
+
     def walled(self, now, hz, rows):
         """Whether the wall stands: no rate from it up is chosen now."""
         if self.wall_hz is None:
@@ -705,7 +815,7 @@ class RatePolicy:
                 'down_settle': self.down_settle, 'up_settle': self.up_settle, 'settle_s': self.settle_s, 'step_down': self.step_down,
                 'step_up': self.step_up, 'up_wait_s': self.up_wait, 'frames': self.frames, 'gentle': self.gentle,
                 **({'rate_60hz': True, 'warmup_epochs': self.warmup_epochs, 'rebound_hz': self.rebound_hz, 'wall_hz': self.wall_hz} if self.rate_60hz else {}),
-                **({'rate_120hz': True} if self.rate_120hz else {}),
+                **({'rate_120hz': True} if self.rate_120hz else {}), **({'fine': True} if self.fine else {}),
                 'loads_seen': self.loads_seen, 'last': self.last,
                 'loads': {s: dict(v, at=round(v['at'], 3)) for s, v in sorted(self.loads.items())}}
 

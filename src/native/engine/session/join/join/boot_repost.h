@@ -20,6 +20,14 @@ static uint32_t join_bootev_session_dropped;
  * session's EVQT names its NPC (PAYLOAD records); the others are destroyed unheard. A saver without PAYLOAD
  * records leaves the repost as it was. Status npc_mute=on:skipped:dropped. */
 #define JOIN_NPC_CREATED_KEYWORD 1455
+/* native_gate_join_mute_mod_load: a load tells the scripts that a game was loaded and that the player was
+ * made. The guest alone loads, so what a mod does then (its tables made anew, its records moved, steps that
+ * wait) would be in their copy alone, and the worlds part. With the option the scripts of the session's mods
+ * hear no event from the package's load to the admission but another cue's, and of those not the signal X4's
+ * set-up script then gives (its Start, on X4's list of waiting steps, which runs once before the admission:
+ * md/script_rng_hooks/c_shared_load.h). Not by the event's name: 'game loaded' waits in the boot hold,
+ * 'player made' comes past it. Their copy goes on as the save stands, like the others'. X4's own scripts hear
+ * all. Status mod_load=on:cues' events not heard:cues that did not hear the signal. */
 #ifndef X4MP_RUST_JOIN /* the part's C; Rust: src/native/rust/engine */
 static int join_mute_load_npcs_on;
 static uint32_t join_npc_dropped;

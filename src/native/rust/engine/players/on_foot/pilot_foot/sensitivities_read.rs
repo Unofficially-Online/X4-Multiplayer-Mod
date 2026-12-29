@@ -7,11 +7,12 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use x4::Address;
 use x4::data::{input, input_sensitivity_map, input_sensitivity_node};
 
-use super::{input_object, read_pointer};
 use super::types::SENSITIVITY_STEPS;
+use super::{input_object, read_pointer};
 
 /// The two ranges on foot: turn, look up and down.
-const FP_SENS_RANGES: [i32; 2] = [input::proposed::RANGE_FP_YAW as i32, input::proposed::RANGE_FP_PITCH as i32];
+const FP_SENS_RANGES: [i32; 2] =
+    [input::proposed::RANGE_FP_YAW as i32, input::proposed::RANGE_FP_PITCH as i32];
 /// Whether the player's own value of each is kept.
 static FP_SENS_SAVED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// The player's own values, as bits.

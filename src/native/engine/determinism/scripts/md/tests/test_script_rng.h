@@ -81,6 +81,8 @@ static void test_sr_reset(void) {
 }
 static void test_sr_exec(void *exec) {
     (void)exec;
+    test_sr_seen[7] =
+            strcmp(script_rng_frame_name(script_rng_current), "Other.Cue1") ? 0 : script_rng_current->state;
     test_sr_seen[0] = *test_sr_word;
     test_sr_draw(test_sr_draws);
 }
@@ -93,6 +95,9 @@ static void test_sr_child(void *exec) {
     test_sr_seen[3] = *test_sr_word;
     test_sr_draw(test_sr_child_draws);
 }
+/* What the stand-in for a handler answers; and test_sr_draws' value for test_sr_nested: no draw of its own,
+ * a handler of A runs inside it. */
+enum { TEST_SR_RANGE_SAID = 0x51, TEST_SR_HANDLER_INSIDE = 1000 };
 static uintptr_t test_sr_range(void *exec, void *program, uint64_t begin, uint64_t end, unsigned char mode) {
     (void)exec;
     (void)program;
@@ -101,7 +106,7 @@ static uintptr_t test_sr_range(void *exec, void *program, uint64_t begin, uint64
     (void)mode;
     test_sr_seen[4] = *test_sr_word;
     test_sr_draw(1);
-    return 0x51;
+    return TEST_SR_RANGE_SAID;
 }
 static void test_sr_event(void *context) {
     (void)context;
@@ -110,17 +115,24 @@ static void test_sr_event(void *context) {
 }
 static uintptr_t test_sr_handler(void *self, void *a, void *b, void *c) {
     (void)a;
-    (void)b;
     (void)c;
     assert(self);
     test_sr_seen[6] = *test_sr_word;
     test_sr_draw(4);
+    if (b) { /* the cue's own action, as X4 runs it: a frame inside the event's */
+        npc_exec_entry(test_sr_exec, b, test_sr_word, 0);
+    }
     return 0x77;
 }
 /* A: 2 draws, child B (5, restored), own range (same: 1), unknown C event
  * (nested unkeyed: 3), own call-stack event (same: 4), then 1 more draw. */
 static void test_sr_nested(void *exec) {
     (void)exec;
+    if (test_sr_draws == TEST_SR_HANDLER_INSIDE) {
+        assert(interrupt_observe(test_sr_range, test_sr_word, test_sr_a.exec, test_sr_a.program, 0, 3, 1,
+                                 0) == TEST_SR_RANGE_SAID);
+        return;
+    }
     test_sr_seen[0] = *test_sr_word;
     test_sr_draw(2);
     test_sr_seen[1] = *test_sr_word;
@@ -128,7 +140,7 @@ static void test_sr_nested(void *exec) {
     test_sr_seen[2] = *test_sr_word;
     assert(test_sr_seen[2] == test_sr_seen[1]);
     assert(interrupt_observe(test_sr_range, test_sr_word, test_sr_a.exec, test_sr_a.program, 0, 3, 1, 0) ==
-           0x51);
+           TEST_SR_RANGE_SAID);
     interrupt_event_observe(test_sr_event, test_sr_word, test_sr_c.context, 0);
     assert(script_rng_event_run(SR_STACK, test_sr_handler, test_sr_word, test_sr_a.callstack, NULL, NULL,
                                 NULL) == 0x77);
@@ -275,25 +287,38 @@ static void test_script_rng(void) {
         npc_exec_entry(test_sr_nested, test_sr_a.exec, &word, 0);
         uint64_t keyset = script_rng_now.keyset, drawset = script_rng_now.drawset,
                  draws = script_rng_now.draws, exit_a = script_rng_ring[1].exit;
-        /* Desync-only recording: the outer AI execution that drew, no child or empty execution.
-         * Same caller word, script words, draw count and digest as the unfiltered trace. */
+        /* Desync-only recording: A's own handler that drew and the outer AI execution, no child or empty
+         * execution. Same caller word, script words, draw count and digest as the unfiltered trace. */
         test_sr_reset();
         script_rng_rows = 0;
         script_rng_draw_ring = 1;
         word = 0x0123456789abcdefULL;
         npc_exec_entry(test_sr_nested, test_sr_a.exec, &word, 0);
-        assert(word == 0x0123456789abcdefULL && script_rng_cursor == 1 && script_rng_ring[0].seed == k9 &&
-               script_rng_ring[0].exit == exit_a && script_rng_ring[0].owner == 0xa1 &&
-               script_rng_ring[0].detail == 4 && script_rng_ring[0].draws == 11 &&
+        assert(script_rng_ring[0].source == SR_RANGE && script_rng_ring[0].state == SR_SAME &&
+               script_rng_ring[0].owner == 0xa1 && script_rng_ring[0].detail == 3 &&
+               script_rng_ring[0].draws == 1 && !strcmp(script_rng_ring[0].name, "move.idle"));
+        assert(word == 0x0123456789abcdefULL && script_rng_cursor == 2 && script_rng_ring[1].seed == k9 &&
+               script_rng_ring[1].exit == exit_a && script_rng_ring[1].owner == script_rng_ring[0].owner &&
+               script_rng_ring[1].detail == 4 && script_rng_ring[1].draws == 11 &&
                script_rng_now.draws == draws && script_rng_now.keyset == keyset &&
                script_rng_now.drawset == drawset);
         {
             unsigned save_draws = test_sr_draws;
             test_sr_draws = 0;
             npc_exec_entry(test_sr_exec, test_sr_a.exec, &word, 0);
-            assert(script_rng_cursor == 1 && script_rng_now.draws == draws);
+            assert(script_rng_cursor == 2 && script_rng_now.draws == draws);
+            /* A handler that drew is kept, in another script's run (which drew nothing) and on its own. */
+            test_sr_draws = TEST_SR_HANDLER_INSIDE;
+            npc_exec_entry(test_sr_nested, test_sr_b.exec, &word, 0);
             test_sr_draws = save_draws;
         }
+        assert(script_rng_cursor == 3 && script_rng_ring[2].source == SR_RANGE &&
+               script_rng_ring[2].state == SR_CHILD && script_rng_ring[2].owner == 0xa1 &&
+               script_rng_ring[2].draws == 1);
+        assert(interrupt_observe(test_sr_range, &word, test_sr_a.exec, test_sr_a.program, 0, 3, 1, 0) ==
+               TEST_SR_RANGE_SAID);
+        assert(script_rng_cursor == 4 && script_rng_ring[3].source == SR_RANGE &&
+               script_rng_ring[3].state == SR_OUTER && script_rng_ring[3].draws == 1);
         script_rng_draw_ring = 0;
         test_sr_reset();
         script_rng_options = SCRIPT_RNG_OPT_TRACE;
@@ -500,6 +525,10 @@ static void test_script_rng(void) {
            script_rng_key(SR_CUE, 12, md_owner,
                           script_rng_stream(SCRIPT_RNG_MD_SCRIPT, SR_CUE, SCRIPT_RNG_MD, 0), 2,
                           lockstep_mix((0x633ULL << 32) ^ lockstep_mix(0))));
+    /* Its action's own frame, in a game (no trace rows): the cue's name, not an empty one. */
+    assert(!(script_rng_options & SCRIPT_RNG_OPT_TRACE));
+    script_rng_event_run(SR_CUE, test_sr_handler, &word, test_sr_cue.cue, NULL, test_sr_cue.exec, NULL);
+    assert(test_sr_seen[7] == SR_SAME && !strcmp(script_rng_frame_name(NULL), ""));
     /* Call-stack event resolves its owning AI context. */
     *(uint32_t *)(test_sr_a.callstack + 0x18) = 0x506;
     script_rng_event_run(SR_STACK, test_sr_handler, &word, test_sr_a.callstack, NULL, NULL, NULL);

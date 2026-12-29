@@ -305,9 +305,7 @@ static int pfslot_reseat(unsigned k) {
         return pfslot_fail("slot_reseat_seat");
     }
     pvehk_changed(k, left_object, left_room); /* MD: its player in that ship's cockpit now */
-    if (!docked) {
-        pvehk_control(k, 1); /* ...at its controls (a docked one: at the undock, pfslot_undocked) */
-    }
+    pvehk_control(k, 1); /* ...at its controls, docked or not, as X4 says it */
     InterlockedIncrement64(&f->sat);
     InterlockedIncrement64(&pfslot_reseats);
     return 1;

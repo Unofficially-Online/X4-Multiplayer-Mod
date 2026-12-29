@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X4's order Police halts, scans and warns every player's own ship as it does player 1's (native_gate_player_groups, a
+     session default: this patch ships with md/setup.xml's, tools/dev/native_gate_player_groups.xml).
+
+     The order (aiscripts/order.move.recon.xml) asks for "the ship the player flies" at nine places: a scan of 10 seconds,
+     "Stand by for a scan", "You are free to go", "We've detected contraband" with two minutes to drop it, "You are now
+     being targeted". An order runs outside every player's scope, where that is player 1's ship: a player 2..N got a scan
+     of 30 seconds without a word, was attacked at once when their hold held contraband, and their own pockets were
+     never searched. Here the ship any player controls is "the ship the player flies", that player is its pilot
+     for the search and is the one it holds ($haltedby on their person), and the words go to them (the parameter
+     X4LAN_For of player.interaction, native_gate_player_interaction.xml).
+     Player 1's ship passes by the stock clauses; without the gate nothing sets the table and every line is the stock one.
+     No blocking action is added, so X4 finds its place in the script of a save made without this patch. Our own clauses
+     only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <add sel="//do_if[@value='$localtarget == player.occupiedship'][set_value/@name='player.entity.$haltedby']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$localtarget}"/>
+ </add>
+ <add sel="//do_if[@value='$locreport?']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$localtarget}"/>
+ </add>
+ <add sel="//do_if[@value='($localtarget == player.occupiedship) and not this.mayattack.{$localtarget} and $illegalfound?']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$localtarget}"/>
+ </add>
+ <add sel="//do_if[@value='($localtarget == player.occupiedship) and not this.mayattack.{$localtarget} and $illegalfound?']/do_if/do_else/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$localtarget}"/>
+ </add>
+ <add sel="//do_if[@value='$localtarget == player.occupiedship'][do_any/set_value/@name='$locline']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$localtarget}"/>
+ </add>
+ <add sel="//do_if[@value='$localtarget and $localtarget == player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$localtarget}"/>
+ </add>
+ <replace sel="//do_if[@value='$localtarget == player.occupiedship'][set_value/@name='player.entity.$haltedby']/set_value[@name='player.entity.$haltedby']">
+  <do_if value="@player.entity.$X4LAN_Pilots.{$localtarget}"><set_value name="player.entity.$X4LAN_Pilots.{$localtarget}.$haltedby" exact="this.assignedcontrolled"/></do_if>
+ </replace>
+ <add sel="//do_if[@value='$localtarget == player.occupiedship'][do_if/@value='@player.entity.$X4LAN_Pilots.{$localtarget}']/do_if[@value='@player.entity.$X4LAN_Pilots.{$localtarget}']" pos="after">
+  <do_else><set_value name="player.entity.$haltedby" exact="this.assignedcontrolled"/></do_else>
+ </add>
+ <add sel="//do_if[@value='$localtarget == player.occupiedship and @player.entity.$haltedby == this.assignedcontrolled']" pos="after">
+  <do_if value="@player.entity.$X4LAN_Pilots.{$localtarget}.$haltedby == this.assignedcontrolled"><remove_value name="player.entity.$X4LAN_Pilots.{$localtarget}.$haltedby"/></do_if>
+ </add>
+ <!-- On one line: a line break in a replaced attribute stays one, X4 refuses it, and the police find no ship at all. -->
+ <replace sel="//set_value[@name='$isvalid'][contains(@exact,'$locobject.isunit')]/@exact">$locobject.isclass.defensible and (not @$locobject.pilot.$haltedby or (@$locobject.pilot.$haltedby == this.assignedcontrolled)) and (not @player.entity.$X4LAN_Pilots.{$locobject}.$haltedby or (@player.entity.$X4LAN_Pilots.{$locobject}.$haltedby == this.assignedcontrolled)) and (not $cleared.{$locobject}?) and not @$locobject.isunit</replace>
+ <add sel="//do_if[@value='$localtarget == player.occupiedship and $attacker != player.occupiedship']" pos="after">
+  <do_if value="@player.entity.$X4LAN_Pilots.{$localtarget} and @player.entity.$X4LAN_Pilots.{$localtarget} != player.entity and @player.entity.$X4LAN_Pilots.{$localtarget} != @player.entity.$X4LAN_Pilots.{$attacker}"><signal_objects object="player.galaxy" param="'x4lan_talk'" param2="table[$player = player.entity.$X4LAN_Pilots.{$localtarget}, $npc = this, $page = this.page, $line = 11204, $uitext = '', $convparam = null, $duration = 10s, $cutscene = 'ShowPilot', $caption = '', $interactive = false]"/></do_if>
+ </add>
+ <replace sel="//do_elseif[@value='$localtarget == player.occupiedship'][set_value/@name='$time_scandone']/@value">$localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}</replace>
+ <replace sel="//do_if[@value='$localtarget == player.occupiedship'][do_if/@value='@player.entity.$X4LAN_Pilots.{$localtarget}']/@value">$localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}</replace>
+ <replace sel="//do_if[@value=&quot;event.name != 'event_object_changed_zone' or $localtarget.sector == this.sector or $localtarget == player.occupiedship&quot;]/@value">event.name != 'event_object_changed_zone' or $localtarget.sector == this.sector or $localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}</replace>
+ <replace sel="//do_if[@value='$localtarget == player.occupiedship'][set_value/@name='$locreport']/@value">$localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}</replace>
+ <replace sel="//do_elseif[@value='$localtarget == player.occupiedship'][signal_objects/@param=&quot;'police_scannoncompliance_player'&quot;]/@value">$localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}</replace>
+ <replace sel="//do_if[@value='$localtarget == player.occupiedship'][do_any/set_value/@name='$locline']/@value">$localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}</replace>
+ <replace sel="//do_if[@value='$localtarget and $localtarget == player.occupiedship']/@value">$localtarget and ($localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget})</replace>
+ <replace sel="//do_if[@value='$illegalcargofound? or (not $police_onlycargo? and @$localtarget.pilot.inventory.illegalto.{this.zone.policefaction})']/@value">$illegalcargofound? or (not $police_onlycargo? and (@$localtarget.pilot.inventory.illegalto.{this.zone.policefaction} or @player.entity.$X4LAN_Pilots.{$localtarget}.inventory.illegalto.{this.zone.policefaction}))</replace>
+ <replace sel="//do_if[@value='($localtarget == player.occupiedship) and not this.mayattack.{$localtarget} and $illegalfound?']//check_all[check_value/@value='not $police_onlycargo?']/check_value[@value='not @$localtarget.pilot.inventory.illegalto.{this.zone.policefaction}']/@value">not @$localtarget.pilot.inventory.illegalto.{this.zone.policefaction} and not @player.entity.$X4LAN_Pilots.{$localtarget}.inventory.illegalto.{this.zone.policefaction}</replace>
+ <replace sel="//do_if[@value='($localtarget == player.occupiedship) and not this.mayattack.{$localtarget} and $illegalfound?']//do_if[@value='@$localtarget.cargo.illegalto.{this.zone.policefaction} or (not $police_onlycargo? and @$localtarget.pilot.inventory.illegalto.{this.zone.policefaction})']/@value">@$localtarget.cargo.illegalto.{this.zone.policefaction} or (not $police_onlycargo? and (@$localtarget.pilot.inventory.illegalto.{this.zone.policefaction} or @player.entity.$X4LAN_Pilots.{$localtarget}.inventory.illegalto.{this.zone.policefaction}))</replace>
+ <replace sel="//do_if[@value='($localtarget == player.occupiedship) and not this.mayattack.{$localtarget} and $illegalfound?']/do_if/do_if[@value=&quot;@$response == 'comply'&quot;]/wait/interrupt/conditions/event_conversation_finished">
+  <check_any><event_conversation_finished actor="this"/><event_object_signalled object="this" param="'x4lan_talk'" param2="'stopped'"/></check_any>
+ </replace>
+ <replace sel="//do_if[@value='($localtarget == player.occupiedship) and not this.mayattack.{$localtarget} and $illegalfound?']/@value">($localtarget == player.occupiedship or @player.entity.$X4LAN_Pilots.{$localtarget}) and not this.mayattack.{$localtarget} and $illegalfound?</replace>
+</diff>

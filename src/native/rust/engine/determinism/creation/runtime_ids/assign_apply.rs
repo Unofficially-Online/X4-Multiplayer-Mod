@@ -22,17 +22,20 @@ pub fn assign(object: Opaque, caller: Address) -> u64 {
     }
     let mut cue_buf = [0u8; CUE];
     let mut cue_len = 0usize;
-    if sealed && (names_read::is_cue(frames) || names_read::is_ai(frames)) {
-        let mut cue = [0 as c_char; CUE];
-        if names_read::is_cue(frames) {
-            names_read::cue_name(&mut cue);
-        } else {
-            names_read::ai_name(&mut cue);
-        }
-        if cue[0] != 0 {
-            cue_len = cue.iter().position(|&c| c == 0).unwrap_or(CUE);
-            for (dst, &src) in cue_buf[..cue_len].iter_mut().zip(&cue[..cue_len]) {
-                *dst = src as u8;
+    if sealed {
+        let is_cue = names_read::is_cue(frames);
+        if is_cue || names_read::is_ai(frames) {
+            let mut cue = [0 as c_char; CUE];
+            if is_cue {
+                names_read::cue_name(&mut cue);
+            } else {
+                names_read::ai_name(&mut cue);
+            }
+            if cue[0] != 0 {
+                cue_len = cue.iter().position(|&c| c == 0).unwrap_or(CUE);
+                for (dst, &src) in cue_buf[..cue_len].iter_mut().zip(&cue[..cue_len]) {
+                    *dst = src as u8;
+                }
             }
         }
     }

@@ -516,7 +516,8 @@ def scan(save, objects, refs, look=None):
         for i in sorted(wanted - {None}):
             md.take(i, s, children, hits, tokens=tokens, holders=holders)
 
-    for name in ('$X4LAN_Owners', '$X4LAN_OwnerSlots'):   # the owner table's lists
+    # the owner table's lists, and those of a repoint that still waits for a player (native_gate_player_refs.unfinished)
+    for name in ['$X4LAN_Owners', '$X4LAN_OwnerSlots', *sorted(name for name in s.md_vars if name.startswith('$X4LAN_Ref'))]:
         ident = (s.md_vars.get(name) or (None, None))[1]
         for i, (kind, text, _) in enumerate(pools):
             at = text.find(b'\n<ref id="' + ident.encode() + b'"') if ident and kind == b'list' else -1

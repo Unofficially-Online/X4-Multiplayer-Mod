@@ -118,5 +118,6 @@ static int fsc_status(char *out, size_t capacity) {
     status_append_u64(&row, FSC_SUM(fine_checked));
     status_append_text(&row, ",would_skip:");
     status_append_u64(&row, FSC_SUM(fine_would_skip));
+    status_u64(&row, "flat", fsc_flats);
     return status_end(&row);
 }

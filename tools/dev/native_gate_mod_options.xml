@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The options of ordinary mods in a session, the simulation's half (config native_gate_mod_options; Lua:
+     native_gate_mod_options_core.lua). Share: at one step on every client one player's notebook gets the table another one holds
+     under that name: the table itself, no copy, so a change a script makes in any player's name is there for all.
+     A figure that sits nowhere yet (a late guest's at its first steps) has a notebook but is not in the tree: '.exists' is
+     false there and the guest's scripts read no option for the whole game. So the type is asked: null once the figure is gone.
+     Set: what a player changed in a menu written in Lua, name by name, in that same table (Lua's 'speed' is '$speed' here). -->
+<mdscript name="X4LAN_ModOptions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Share" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_ModOptions'" control="'Share'"/></conditions>
+   <actions>
+    <set_value name="$from" exact="event.param3.$from"/>
+    <set_value name="$to" exact="event.param3.$to"/>
+    <set_value name="$key" exact="event.param3.$key"/>
+    <do_if value="typeof @$from == datatype.component and typeof @$to == datatype.component and typeof $key == datatype.string and $from.{$key}?">
+     <set_value name="$to.{$key}" exact="$from.{$key}"/>
+    </do_if>
+    <debug_text text="'[X4LAN] MOD_OPTIONS_SHARED key=%s entries=%s time=%s'.[$key, @$to.{$key}.keys.count, player.age]"/>
+   </actions>
+  </cue>
+  <cue name="Set" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_ModOptions'" control="'Set'"/></conditions>
+   <actions>
+    <set_value name="$from" exact="event.param3.$from"/>
+    <set_value name="$key" exact="event.param3.$key"/>
+    <set_value name="$done" exact="0"/>
+    <do_if value="typeof @$from == datatype.component and typeof $key == datatype.string and $from.{$key}?">
+     <do_for_each name="$change" in="event.param3.$list">
+      <do_if value="$change.$whole?">
+       <set_value name="$from.{$key}" exact="$change.$v"/>
+      </do_if>
+      <do_else>
+       <set_value name="$at" exact="$from.{$key}"/>
+       <do_for_each name="$name" in="$change.$p" counter="$i">
+        <set_value name="$own" exact="'$' + $name"/>
+        <do_if value="$i lt $change.$p.count">
+         <do_if value="typeof @$at.{$own} != datatype.table">
+          <set_value name="$at.{$own}" exact="table[]"/>
+         </do_if>
+         <set_value name="$at" exact="$at.{$own}"/>
+        </do_if>
+        <do_elseif value="$change.$v?">
+         <set_value name="$at.{$own}" exact="$change.$v"/>
+        </do_elseif>
+        <do_elseif value="$at.{$own}?">
+         <remove_value name="$at.{$own}"/>
+        </do_elseif>
+       </do_for_each>
+      </do_else>
+      <set_value name="$done" operation="add"/>
+     </do_for_each>
+    </do_if>
+    <debug_text text="'[X4LAN] MOD_OPTIONS_SET key=%s changes=%s time=%s'.[$key, $done, player.age]"/>
+   </actions>
+  </cue>
+ </cues>
+</mdscript>

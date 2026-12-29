@@ -163,7 +163,8 @@ pub(super) fn pack_quat(q: [f32; 4]) -> u32 {
         }
         let clamped = (val / INV_SQRT2).clamp(-1.0, 1.0);
         let scaled = clamped * (QUAT_QUANT_MAX as f32);
-        let rounded = if scaled >= 0.0 { to_i32_c(f64::from(scaled + 0.5)) } else { to_i32_c(f64::from(scaled - 0.5)) };
+        let rounded =
+            if scaled >= 0.0 { to_i32_c(f64::from(scaled + 0.5)) } else { to_i32_c(f64::from(scaled - 0.5)) };
         let biased = (rounded.clamp(-QUAT_QUANT_MAX, QUAT_QUANT_MAX) + QUAT_QUANT_MAX) as u32;
         packed |= (biased & 0x3ff) << shift;
         shift = shift.saturating_sub(10);

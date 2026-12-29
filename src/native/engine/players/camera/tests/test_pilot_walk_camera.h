@@ -614,6 +614,19 @@ static void test_pilot_walk_camera_image(const char *path) {
         memcpy(&rel, bytes + 3, 4);
         assert(X4REL(0xd65238u, rel) == PWCAM_SHAKE_VTABLE);
     }
+    /* the hit jolt (made at 0xd7a63e): its class, the chain's pose every link class shares in slot 6, its own pose
+     * in slot 49 (which fpc_base swaps) and slot 54, over */
+    TEST_PWCAM_CLASS(0x140000000ULL + x4_rva(0x2bae460u), ".?AVTranslationCameraMovementController@U@@");
+    {
+        uint64_t v;
+        assert(test_pnat_file_bytes(f, sections, count, 0x2bae460u, 55 * 8, bytes));
+        memcpy(&v, bytes + 8 * PWCAM_POSE_SLOT, 8);
+        assert(v == 0x140000000ULL + x4_rva(PWCAM_POSE_FN));
+        memcpy(&v, bytes + 8 * 49, 8);
+        assert(v == 0x140000000ULL + x4_rva(0x989a10u));
+        memcpy(&v, bytes + 8 * PWCAM_FINISHED_SLOT, 8);
+        assert(v == 0x140000000ULL + x4_rva(0x977ce0u));
+    }
     /* class 0xc and class 7: the classes 7176f0 and d89840 take off (IsOfClass: bt imm64 with the class) */
     {
         uint64_t mask;

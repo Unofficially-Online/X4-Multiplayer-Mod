@@ -11,7 +11,7 @@ pub struct State {
     pub armed: Cell<c_int>,
     /// 1 while the jump is in X4's code.
     pub patched: Cell<c_int>,
-    /// 1 once a reload was asked for in the live window.
+    /// 1 once a reload was asked for during the session.
     pub held: Cell<c_int>,
     /// Leave for the start menu at the stop.
     pub leave: Cell<c_int>,

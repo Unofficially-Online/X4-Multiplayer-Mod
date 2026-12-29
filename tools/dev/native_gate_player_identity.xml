@@ -17,6 +17,43 @@
     <set_value name="$isPool" exact="table[]"/>
    </actions>
   </cue>
+  <!-- No mission, signal leak or black marketeer of X4's on a player's own station (27 Dec 2026). X4 keeps four lists of
+       the factions whose stations get none; the player's faction leads each. The players' companies were in none, so X4
+       took player 2's station for one of its own: a generic mission was offered there in the company's name, no person
+       could be made for it ("No suitable NPCGenerator found with ... factions=(that company)", seven games of the
+       0296m5 kit), and the dead mission held one of the sector's seven places. The lists are saved with the game.
+       At the session's beginning, before the first mission; the cue below does it once for a save of an older version. -->
+  <library name="CompaniesHostNothing" purpose="include_actions">
+   <actions>
+    <set_value name="$hosts" exact="0"/>
+    <do_all exact="16" counter="$i">
+     <set_value name="$f" exact="@State.$byId.{'$x4lan_player' + $i}"/>
+     <do_if value="typeof $f == datatype.faction">
+      <do_if value="typeof @md.GenericMissions.Manager.$DefaultExcludedOfferFactions == datatype.list and not md.GenericMissions.Manager.$DefaultExcludedOfferFactions.indexof.{$f}">
+       <append_to_list name="md.GenericMissions.Manager.$DefaultExcludedOfferFactions" exact="$f"/>
+       <set_value name="$hosts" operation="add"/>
+      </do_if>
+      <do_if value="typeof @md.Signal_Leaks.Manager.$ExcludedLeakFactions == datatype.list and not md.Signal_Leaks.Manager.$ExcludedLeakFactions.indexof.{$f}">
+       <append_to_list name="md.Signal_Leaks.Manager.$ExcludedLeakFactions" exact="$f"/>
+       <set_value name="$hosts" operation="add"/>
+      </do_if>
+      <do_if value="typeof @md.Signal_Leaks.Manager.$ExcludedMissionFactions == datatype.list and not md.Signal_Leaks.Manager.$ExcludedMissionFactions.indexof.{$f}">
+       <append_to_list name="md.Signal_Leaks.Manager.$ExcludedMissionFactions" exact="$f"/>
+       <set_value name="$hosts" operation="add"/>
+      </do_if>
+      <do_if value="typeof @md.NPC_ShadyGuy.GameStarted.$MatchOwnerList == datatype.list and not md.NPC_ShadyGuy.GameStarted.$MatchOwnerList.indexof.{$f}">
+       <append_to_list name="md.NPC_ShadyGuy.GameStarted.$MatchOwnerList" exact="$f"/>
+       <set_value name="$hosts" operation="add"/>
+      </do_if>
+     </do_if>
+    </do_all>
+    <debug_text text="'[X4LAN] COMPANIES_HOST_NOTHING added=%s time=%s'.[$hosts, player.age]"/>
+   </actions>
+  </library>
+  <cue name="CompaniesHostNothingOnce" checkinterval="5s">
+   <conditions><check_value value="State.$ready"/></conditions>
+   <actions><include_actions ref="CompaniesHostNothing"/></actions>
+  </cue>
   <cue name="Step" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_PlayerIdentity'" control="'Step'"/></conditions>
    <actions>
@@ -48,6 +85,7 @@
      </do_if>
      <do_else>
       <set_value name="State.$ready" exact="true"/>
+      <include_actions ref="CompaniesHostNothing"/>
       <set_value name="$result" exact="'applied'"/>
      </do_else>
     </do_elseif>
@@ -93,9 +131,10 @@
       <!-- The free licences the slot faction's standings hold now (price 0, canholdlicence; a second pass for a
            precursor the first gave), toward every NPC faction: a continued session has no kits, and a game saved
            before the start licences (rk24: the Terran cadet's slot without outercore_access, no Terran story offer)
-           gets them here; a new session's start standings come after this step and give theirs in 'reputation'. -->
+           gets them here; a new session's start standings come after this step and give theirs in 'reputation'. A slot
+           with standings of its own (own=1) has none set yet: each of its 'reputation' steps gives that faction's. -->
       <set_value name="$licences" exact="0"/>
-      <do_all exact="2">
+      <do_all exact="if $a.$own == 1 then 0 else 2">
        <do_all exact="lookup.faction.count" counter="$i">
         <set_value name="$o" exact="lookup.faction.{$i}"/>
         <do_if value="$o != faction.player and $o != $f and not @State.$isPool.{'$' + $o.id}">
@@ -393,9 +432,15 @@
      <!-- factions only: slot k's faction toward one NPC faction, both directions (after the mirror). -->
      <set_value name="$f" exact="@State.$byId.{'$' + $a.$faction}"/>
      <set_value name="$o" exact="@State.$byId.{'$' + $a.$other}"/>
-     <do_if value="typeof $f != datatype.faction or not @State.$isPool.{'$' + $a.$faction} or typeof $o != datatype.faction or @State.$isPool.{'$' + $a.$other} or $o == faction.player">
-      <set_value name="$result" exact="'refused_faction_invalid'"/>
+     <!-- a row of X4's own list for every new player (own=1), of a faction this game lacks or whose standings are locked:
+          nothing to set, as X4 sets none -->
+     <do_if value="$a.$own == 1 and typeof $f == datatype.faction and (typeof $o != datatype.faction or $o.isrelationlocked)">
+      <set_value name="$detail" exact="'left=%s'.[if typeof $o == datatype.faction then 'locked' else 'absent']"/>
+      <set_value name="$result" exact="'unchanged'"/>
      </do_if>
+     <do_elseif value="typeof $f != datatype.faction or not @State.$isPool.{'$' + $a.$faction} or typeof $o != datatype.faction or @State.$isPool.{'$' + $a.$other} or $o == faction.player">
+      <set_value name="$result" exact="'refused_faction_invalid'"/>
+     </do_elseif>
      <do_elseif value="$a.$value lt -1 or $a.$value gt 1">
       <set_value name="$result" exact="'refused_relation_invalid'"/>
      </do_elseif>

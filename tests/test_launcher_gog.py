@@ -55,8 +55,7 @@ class Case(unittest.TestCase):
         for patch in (mock.patch.multiple(game, BUILDS=BUILDS, PLAYED=BUILDS[1], PLAYED_FILES=BUILDS[1:],
                                           EXE_SIZES=frozenset(b['size'] for b in BUILDS), LOCAL=self.local),
                       mock.patch.dict(game._READ, clear=True), mock.patch.dict(game.VERIFIED, clear=True),
-                      mock.patch.object(shop, 'gog_paths', lambda: list(self.listed)),
-                      mock.patch.dict(os.environ, {game.GOG_LINUX: '1'})):   # (the tests run on Linux, too)
+                      mock.patch.object(shop, 'gog_paths', lambda: list(self.listed))):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -211,11 +210,21 @@ class Find(Case):
                     if 'steam.status' in calls:
                         self.assertLess(calls['game.install_of'], calls['steam.status'], f'{name} {function.name}')
 
-    def test_on_linux_it_is_said(self):
+    def test_on_linux_it_is_played_and_nobody_is_sent_to_gog_galaxy(self):
         x4 = self.gog_x4()
         with mock.patch.object(game, 'os', types.SimpleNamespace(name='posix', environ={}, path=os.path)):
-            self.assertIn('on Windows only', game.refusal(x4 / 'X4.exe', BUILDS[2]))
-            self.assertIsNone(game.refusal(x4 / 'X4.exe', BUILDS[1]))
+            self.assertIsNone(game.refusal(x4 / 'X4.exe', BUILDS[2]))
+        steams = [steam for steam, _gog in shop.WORDS]
+        for name, said in (('Heroic', 'Heroic'), ('', 'Heroic or Lutris')):
+            with self.subTest(said), mock.patch.object(shop, 'program', lambda name=name: name), \
+                    mock.patch.object(shop, 'WORDS', shop.linux_words()):
+                old = game.refusal(self.gog_x4(OLD) / 'X4.exe', {**BUILDS[0], 'shop': 'gog'})
+                self.assertIn(f'please update X4 in {said}, then', old)
+                self.assertIn(said, shop.said('update X4 in GOG Galaxy'))
+                for text in (old, *(shop.words(steam, shop.GOG) for steam in steams)):
+                    self.assertNotIn('Galaxy', text)
+                    self.assertNotIn('Verify / Repair', text)
+        self.assertEqual(shop.said('update X4 in GOG Galaxy'), 'update X4 in GOG Galaxy')    # Windows: as it was
 
     def test_gogs_list_of_installed_games(self):
         class Key:
@@ -308,11 +317,16 @@ class Words(Case):
         self.assertIn('shop = ' + lobby.lua_string('gog'), text)
         self.assertIn('install them in GOG Galaxy, then join again.', text)
 
-    def test_a_mod_of_the_workshop_is_had_from_the_host(self):
+    def test_a_mod_of_the_workshop_is_had_from_its_author(self):
         from lockstep.launcher import mods
         line = shop.words(mods.missing_line({'folder': 'ws_1', 'name': 'A mod', 'workshop': '123', 'version': '1'}), shop.GOG)
-        self.assertIn('ask the host for the mod\'s folder', line)
-        self.assertNotIn('press Get', line)
+        self.assertIn("Look whether the mod's author offers it somewhere else too, for example on Nexus Mods", line)
+        self.assertTrue(line.endswith("put it into X4's extensions folder, then join again."), line)
+        hint = shop.words('version 2' + mods.update_hint({'workshop': '123'}), shop.GOG)
+        self.assertIn("offers the host's version somewhere else too", hint)
+        for text in (line, hint):   # other people's mods are not handed round
+            self.assertNotIn('ask the host', text)
+            self.assertNotIn("Get this game's mods", text)
 
 
 class Around(Case):

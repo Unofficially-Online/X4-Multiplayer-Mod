@@ -10,9 +10,9 @@
 //! goes through the join's reader. Kept C, reached by import: the switches and every counter (the JOIN status
 //! row reads them by name), the boot event hold's warps (session/join), the event queue's header,
 //! join_poke, join_object.
+use crate::win_ffi::c_long;
 use x4::Address;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::image;
 
 use super::c_api::{self, Tables};

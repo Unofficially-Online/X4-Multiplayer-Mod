@@ -138,6 +138,51 @@ static unsigned join_launchers_shooting(void) {
     return 0;
 }
 
+/* The first player (1..) of `who` (bit k-1) who is dead, without a ship or on the way into a suit after this
+ * step, 0 none: what a joiner refuses (players/slots/pilot_join_modules.h, death_at_T). */
+static unsigned join_player_dead(unsigned who) {
+    for (unsigned i = 0; i < PILOT_SLOTS; i++) {
+        const pdeath_slot *d = &pdeath_slots[i];
+        if (!(who >> i & 1u)) {
+            continue;
+        }
+        if ((pdeath_dead >> i & 1u) || d->state != PDEATH_ALIVE || d->lost || d->in_suit || d->suit_tick) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+/* The first player of `who` whose legs no package carries after this step, 0 none: players 2..8 on foot or at
+ * a post of another ship, player 1 between the seat and the floor. What a joiner refuses (foot_at_T). */
+static unsigned join_player_on_foot(unsigned who) {
+    if ((who & 1u) && pfoot_armed && pfoot_state == PFOOT_LEAVING) {
+        return 1;
+    }
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        if ((who >> (k - 1) & 1u) && ((pfslot_armed && pfslots[k].walking) || pslots[k].aboard)) {
+            return k;
+        }
+    }
+    return 0;
+}
+/* Somebody a joiner would refuse: 1, and `why`. *gone: nobody plays them any more, so they stay as they are
+ * and waiting is no use. */
+static int join_player_away(uint64_t t, char *why, size_t cap, int *gone) {
+    const unsigned played = pilot_slots_played(t);
+    for (int left = 1; left >= 0; left--) {
+        const unsigned who = left ? ~played : played, dead = join_player_dead(who);
+        const unsigned foot = dead ? 0 : join_player_on_foot(who);
+        if (dead || foot) {
+            *gone = left;
+            snprintf(why, cap, "%s%s:%u", left ? "gone_" : "", dead ? "player_dead" : "on_foot",
+                     dead ? dead : foot);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* After step T (main thread, the MoveWorker joined): save, capture, start the package's writer; later
  * boundaries take the writer's result, hold the shapes and restore what the load publishes late. Never stops
  * the session. */
@@ -151,6 +196,15 @@ extern void x4v3r_joined(uint64_t step); /* perf/v3_register */
 #else /* a C build has no register */
 static void x4v3r_joined(uint64_t step) {
     (void)step;
+}
+#endif
+/* Behind the first common step of a join, on every PC: all small traffic is made of the same groups. */
+#ifdef X4_RUST_BRIDGE
+extern void x4netg_begin(uint64_t completed, double now); /* determinism/attention/network_groups */
+#else /* a C build leaves them as they are */
+static void x4netg_begin(uint64_t completed, double now) {
+    (void)completed;
+    (void)now;
 }
 #endif
 /* A session client after T: the models' octrees the joiner can not make alike are taken out on every PC
@@ -183,6 +237,13 @@ static void join_even_row(const char *name, int32_t (*text)(char *, uint32_t), u
 }
 static void join_even_rows(uint64_t completed, int joiner) {
     join_even_row("JOIN_NUMBERS", x4own_join_text, completed, joiner);
+    join_even_row("JOIN_VISION", x4vis_join_text, completed, joiner);
+}
+/* Behind the first step after the save's, on every PC: who sees what once more (vision_even.rs); whether X4
+ * made player 1's walking body in it (players/slots/pilot_join_modules/walk.h). */
+static void join_vision_again(uint64_t completed, int joiner) {
+    pjoin_walk_again(completed);
+    x4vis_join_even(completed);
     join_even_row("JOIN_VISION", x4vis_join_text, completed, joiner);
 }
 static void join_models_forget(uint64_t completed) {
@@ -247,6 +308,7 @@ static void join_boundary(uint64_t completed) {
             join_avoidance_forget(completed);
             join_models_forget(completed); /* before the package names the octrees */
             join_effects_forget(completed);
+            join_money_forget(completed);
             join_parts_order(completed);
             join_steer_in_rows(completed);
             QueryPerformanceCounter(&to);
@@ -267,17 +329,24 @@ static void join_boundary(uint64_t completed) {
         join_pairs_rows(completed);
         join_steer_in_rows(completed);
         join_shape_reset(completed);
+        x4netg_begin(completed, stats.game);
+        join_vision_again(completed, 1);
         join_look_begin(completed);
+        join_trade_begin(completed);
     } else if (join_shape_at && completed == join_shape_at + 1) {
         join_contacts_show(completed);
         join_moved_rows(completed);
         join_pairs_rows(completed);
         join_steer_in_rows(completed);
         join_shape_reset(completed);
+        x4netg_begin(completed, stats.game);
+        join_vision_again(completed, 0);
         join_look_begin(completed);
+        join_trade_begin(completed);
         join_shape_at = 0;
     }
     join_look_rows(completed); /* X4MP_JOIN_LOOK: the steps after T+1 as well (look.h) */
+    join_trade_rows(completed, stats.game); /* X4MP_JOIN_TRADE: offers and reservations (trade_look.h) */
     join_t1_probe(completed, stats.game); /* both sides: the linear models after step T+1 */
     if (join_rx.based && join_rx.admitted) {
         join_shgr_late(completed); /* the joiner: SHGR's groups made since the admission */
@@ -393,6 +462,18 @@ static void join_boundary(uint64_t completed) {
             return;
         }
     }
+    /* Somebody is dead or on foot, which no package carries: the save waits for the new ship or the seat
+     * instead of a joiner that loads it all and refuses. One who left like that never sits again. */
+    {
+        char why[48];
+        int gone = 0;
+        if (join_player_away(completed, why, sizeof(why), &gone)) {
+            join_question_asks = 0; /* the reasons below keep all their asks */
+            join_tables_free(&t);
+            join_fail_cap(gone ? JOIN_WHY_UNSUPPORTED : JOIN_WHY_BUSY, why);
+            return;
+        }
+    }
     /* Player 1 on foot stands on a floor still, which the package can not say (pilot_join_modules/walk.h). */
     if (pjoin_walk_stands()) {
         join_question_asks = 0; /* the reasons below keep all their asks */
@@ -437,6 +518,15 @@ static void join_boundary(uint64_t completed) {
     {
         char why[48];
         if (join_mesh_pending(why, sizeof(why)) && join_busy_alike(completed, why)) {
+            join_tables_free(&t);
+            join_fail_cap(JOIN_WHY_BUSY, why);
+            return;
+        }
+    }
+    /* another sector's physics cannot be named yet (x4/join/scenes.h): asked again later */
+    {
+        char why[48];
+        if (join_scenes_pending(completed, why, sizeof(why))) {
             join_tables_free(&t);
             join_fail_cap(JOIN_WHY_BUSY, why);
             return;
@@ -581,6 +671,19 @@ static void join_boundary(uint64_t completed) {
         snprintf(why, sizeof(why), "world:%s", join_fault);
         join_tables_free(&t);
         join_fail_cap(JOIN_WHY_CAPTURE, why);
+        return;
+    }
+    join_capture_spoken(&t);
+    join_capture_speakers(&t);
+    join_pickups_saved(&t);
+    join_turns_saved(&t);
+    join_fuses_saved(&t, stats.game);
+    join_clips_saved(&t);
+    join_rows_note("JOIN_ROWS_SAVED", 0);
+    join_cells_saved(&t);
+    if (!join_scenes_saved(&t)) {
+        join_tables_free(&t);
+        join_fail_cap(JOIN_WHY_CAPTURE, "scenes_anchor");
         return;
     }
     join_dq_start(completed, &t);

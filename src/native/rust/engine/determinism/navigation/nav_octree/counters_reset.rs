@@ -38,6 +38,7 @@ fn worker() {
     c::build_total.set(0);
     c::pop_total.set(0);
     c::held_deferred_total.set(0);
+    c::asks_held_total.set(0);
     c::set_max_pending(0);
     c::set_last_pending(0);
     c::set_max_join_us(0);

@@ -7,7 +7,7 @@ use x4::data::cue;
 use super::c_api::{self, sample_u64};
 use super::owners_find;
 use super::state::{STATE, count};
-use super::types::{DEPTH, OWNERS, SLOT_ONCE, SLOTS_U32};
+use super::types::{DEPTH, OWNERS, OWNERS_KEPT, OWNERS_SWEEP, SLOT_MASK, SLOT_ONCE, SLOTS_U32};
 
 /// Count the claims with SLOT_ONCE again (mpp_once_recount).
 pub fn recount_once() {
@@ -55,7 +55,12 @@ pub fn claim_id(k: u32, cue_id: u64) -> bool {
         count(&STATE.counts.claims);
         return true;
     }
-    if STATE.count.get() as usize >= OWNERS && prune() == 0 {
+    // A search walks every row, so what a big page left behind goes again. By the count alone: a friend who joined has
+    // the same rows and does it at the same claim.
+    if n >= OWNERS_SWEEP && n.is_multiple_of(64) {
+        prune();
+    }
+    if STATE.count.get() as usize >= OWNERS {
         count(&STATE.counts.full);
         return false;
     }
@@ -65,6 +70,7 @@ pub fn claim_id(k: u32, cue_id: u64) -> bool {
     claim.slot = k;
     STATE.owners.set_at(at, claim);
     STATE.count.bump();
+    STATE.counts.most.fetch_max(i64::from(STATE.count.get()), x4::Ordering::SeqCst);
     count(&STATE.counts.claims);
     if k & SLOT_ONCE != 0 {
         STATE.once_count.bump();
@@ -72,10 +78,22 @@ pub fn claim_id(k: u32, cue_id: u64) -> bool {
     true
 }
 
-/// A replayed accept: slot k claims the offer cue with this runtime ID; false when the cue is gone here or the
-/// table is full (mpp_claim).
+/// Room for a part a script makes in a frame of its owner. A mod's page makes many hundreds at once (player
+/// 2's settings page: over 512, 27 Dec): they never take the table's last places, so a mission taken in that
+/// moment still finds one (mpp_room_for_made).
+pub fn room_for_made() -> bool {
+    let room = || (STATE.count.get() as usize) < OWNERS - OWNERS_KEPT;
+    if STATE.generating.get() != 0 || room() || (prune() != 0 && room()) {
+        return true;
+    }
+    count(&STATE.counts.full);
+    false
+}
+
+/// A replayed accept: slot k claims the offer cue with this runtime ID (k may carry SLOT_ONCE); false when the cue is
+/// gone here or the table is full (mpp_claim).
 pub fn claim(k: u32, cue_id: u64) -> bool {
-    if c_api::armed() == 0 || !(1..=SLOTS_U32).contains(&k) {
+    if c_api::armed() == 0 || !(1..=SLOTS_U32).contains(&(k & !SLOT_ONCE)) {
         return false;
     }
     if c_api::mission_cue(cue_id).is_null() {
@@ -116,10 +134,12 @@ fn root_of(cue_at: Address) -> Address {
     Address::NULL
 }
 
-/// A stock story nobody owns is slot k's from now on, whole, as if it had accepted its offer: the first cue above
-/// this step is claimed for good. The claims "once" of single steps below it go: the nearest owner would win
-/// (mpp_claim_story).
+/// A stock story is slot k's from now on, whole, as if it had accepted its offer: the first cue above this
+/// step is claimed for good (mpp_claim_story).
 pub fn claim_story(k: u32, step: Address) -> bool {
+    // The claims "once" of single steps below it go, and so do those of the slot that held the story
+    // (STORY_PASS): the nearest owner would win. Another slot's own claim below it stays.
+    let held = owners_find::slot_of(step);
     let root = root_of(step);
     let id = if root.is_null() { 0 } else { sample_u64(root.offset(cue::ID)).unwrap_or(0) };
     if id == 0 || !claim_id(k, id) {
@@ -128,8 +148,10 @@ pub fn claim_story(k: u32, step: Address) -> bool {
     let mut kept = 0usize;
     for i in 0..STATE.count.get() as usize {
         let claim = STATE.owners.at(i);
-        let once = if claim.slot & SLOT_ONCE != 0 { cue_of(claim.cue) } else { Address::NULL };
-        if once.is_null() || root_of(once) != root {
+        let goes =
+            claim.cue != id && (claim.slot & SLOT_ONCE != 0 || (held != 0 && claim.slot & SLOT_MASK == held));
+        let below = if goes { cue_of(claim.cue) } else { Address::NULL };
+        if below.is_null() || root_of(below) != root {
             STATE.owners.set_at(kept, claim);
             kept += 1;
         }

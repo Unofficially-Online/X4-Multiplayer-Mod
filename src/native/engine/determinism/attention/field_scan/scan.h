@@ -3,7 +3,8 @@
 /* ---- The scan and the hand-back ---- */
 
 /* Certainly outside every capsule: by the grid for many capsules; for a few, the draws' intervals first, then
- * the distance to the capsule's axis. */
+ * the flat ends (a point before or past them is outside whatever its distance), then the distance to the
+ * capsule's axis. */
 static inline int fsc_outside(const fsc_ctx_t *c, uint32_t u1, uint32_t u2, uint32_t u3) {
     if (c->gridded) {
         return !((c->grid[u1 >> (32u - FSC_GRID_BITS)][u2 >> (32u - FSC_GRID_BITS)] >>
@@ -15,6 +16,11 @@ static inline int fsc_outside(const fsc_ctx_t *c, uint32_t u1, uint32_t u2, uint
         const fsc_group_t *const g = &c->group[h->group];
         if (u1 < h->lo[0] || u1 > h->hi[0] || u2 < h->lo[1] || u2 > h->hi[1] || u3 < h->lo[2] ||
             u3 > h->hi[2]) {
+            continue;
+        }
+        const double t =
+                h->along[0] + (double)u1 * h->along[1] + (double)u2 * h->along[2] + (double)u3 * h->along[3];
+        if (t < h->ends[0] || t > h->ends[1]) {
             continue;
         }
         const double f1 = (double)u1 * (1.0 / 2147483648.0), f2 = (double)u2 * (1.0 / 2147483648.0),
@@ -36,6 +42,33 @@ static inline int fsc_outside(const fsc_ctx_t *c, uint32_t u1, uint32_t u2, uint
     }
     return 1;
 }
+/* fsc_scan for a fill of one shape: two draws and the flat ends tell most candidates apart, the third draw
+ * is made only for the rest. A ring as flat as Saturn's (195,000 km wide, 2 km thick) that lies aslant in its
+ * cells has 178 million candidates of which one in a thousand is in it. */
+static uint32_t fsc_scan_flat(const fsc_ctx_t *c, uint32_t k, uint32_t count, uint64_t *state) {
+    const fsc_shape_t *const h = &c->shape[0];
+    const uint32_t lo = c->lo0[0], hi = c->hi0[0];
+    /* What draw 3 can still add, either way, and a hair for the sums' own rounding. */
+    const double last = h->along[3] * 4294967296.0, hair = 1e-9 * h->dd,
+                 low = h->ends[0] - (last > 0 ? last : 0) - hair,
+                 high = h->ends[1] - (last < 0 ? last : 0) + hair;
+    uint64_t s = *state;
+    uint32_t j = k + 1u;
+    for (; j < count; j++) {
+        const uint64_t next = fsc_step(s), l1 = fsc_step(next);
+        const uint32_t u1 = (uint32_t)l1;
+        if (u1 >= lo && u1 <= hi) {
+            const uint64_t l2 = fsc_step(l1);
+            const double t = h->along[0] + (double)u1 * h->along[1] + (double)(uint32_t)l2 * h->along[2];
+            if (!(t < low || t > high) && !fsc_outside(c, u1, (uint32_t)l2, (uint32_t)fsc_step(l2))) {
+                break;
+            }
+        }
+        s = next;
+    }
+    *state = s;
+    return j;
+}
 /* From candidate k with chain state *state: the first later candidate that is not certainly outside (or
  * count). On return *state is the chain state of the candidate before it, as X4's loop holds it there. */
 static uint32_t fsc_scan(const fsc_ctx_t *c, uint32_t k, uint32_t count, uint64_t *state) {
@@ -56,6 +89,9 @@ static uint32_t fsc_scan(const fsc_ctx_t *c, uint32_t k, uint32_t count, uint64_
         }
         *state = s;
         return j;
+    }
+    if (c->shapes == 1u) {
+        return fsc_scan_flat(c, k, count, state);
     }
     for (; j < count; j++) {
         const uint64_t next = fsc_step(s), l1 = fsc_step(next);

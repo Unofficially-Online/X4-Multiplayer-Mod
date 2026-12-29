@@ -71,13 +71,13 @@ pub fn pilot_join_slotk_quats(lua: &mut Lua) -> i32 {
 }
 
 /// gate.pilot_join_slotk_words(mask): the slot-1-only word groups a joiner's slot k takes as well (1..63;
-/// experiment, before the first tick); the mask, 0 refused.
+/// experiment, before the first tick; later the mask it has only); the mask, 0 refused.
 pub fn pilot_join_slotk_words(lua: &mut Lua) -> i32 {
     let m = lua.number(1);
     if c_api::accept_ui() == 0
-        || c_api::issued() != 0
         || !(1.0..=63.0).contains(&m)
         || f64::from(to_u32_c(m)) != m
+        || (c_api::issued() != 0 && c_api::slotk_mask() != to_u32_c(m))
     {
         lua.push_number(0.0);
         return 1;

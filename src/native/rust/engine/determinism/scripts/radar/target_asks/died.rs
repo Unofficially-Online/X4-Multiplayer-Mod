@@ -14,14 +14,21 @@ fn number(object: Address) -> Option<u64> {
     object.offset(component::RUNTIME_ID.offset).read::<u64>()
 }
 
+/// Whether `object` is a large ship, or a large ship's wreck.
+pub(super) fn is_large(object: Address) -> bool {
+    if object.is_null() {
+        return false;
+    }
+    let slot = object.load_plain::<Address>().offset(CLASS * size_of::<usize>()).load_plain::<Address>();
+    slot.as_c_fn::<extern "C" fn(Address) -> u32>().is_some_and(|class| LARGE.contains(&class(object)))
+}
+
 /// Before X4 lets `ship` die: its number; None: it is no large one, or no step runs.
 pub(crate) fn before(ship: Address) -> Option<u64> {
-    if ship.is_null() || !super::in_step() {
+    if !super::in_step() {
         return None;
     }
-    let slot = ship.load_plain::<Address>().offset(CLASS * size_of::<usize>()).load_plain::<Address>();
-    let class = slot.as_c_fn::<extern "C" fn(Address) -> u32>()?;
-    LARGE.contains(&class(ship)).then(|| number(ship))?
+    is_large(ship).then(|| number(ship))?
 }
 
 /// Behind it: the row, when the ship is still there.

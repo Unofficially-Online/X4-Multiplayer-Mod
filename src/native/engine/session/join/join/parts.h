@@ -216,7 +216,7 @@ static void join_parts_order(uint64_t tick) {
     }
     join_parts_tick = tick;
     join_parts_told = 0;
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s), **list = NULL;
         uint64_t slots = 0;
         if (!system || !join_read(system + 0x10, &slots, 8) || slots > 0x800000u ||

@@ -46,7 +46,8 @@ typedef struct {
  * a game whose thread never comes back, not one whose PC is slow for a moment: with 5 s for the pathing pass and 1 s for the radar's a stand
  * of 5 s ended the game for everybody (25 Dec, reason 23), and the first 300 steps had this bound already. The others wait four times as long
  * for a player whose game says that a step of it runs (NGBUSY, the relay's --stall-busy-ms: 120 s); the pass's wait has two halves and the
- * radar's comes behind it, so three of these must stay below that. */
+ * radar's comes behind it, so three of these must stay below that. The radar's wait goes on past this while
+ * X4's thread still works, up to 90 s from the step's start (scripts/radar/gravidar/still_working.h). */
 #define STEP_PASS_WAIT_MS 30000u
 #define STEP_WAIT_MS(normal) ((normal) > STEP_PASS_WAIT_MS ? (unsigned)(normal) : STEP_PASS_WAIT_MS)
 #ifndef X4MP_RUST_GATE /* C's record; Rust: the shell's typedef (#[c_typedef], core/gate c_api.rs) */

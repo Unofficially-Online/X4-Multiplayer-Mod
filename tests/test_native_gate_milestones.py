@@ -156,6 +156,22 @@ class WatchTests(unittest.TestCase):
         self.assertEqual([e.get('name') for e in ask.findall('actions/raise_lua_event')],
                          ["'X4LAN_Saves.Request'", "'X4LAN_Saves.RequestTime'"])   # the request, then its game time
         self.assertEqual(cues['Owner2'].find('conditions/event_object_signalled').get('param'), "'x4lan_owner_2'")
+        # the owners once more on player 1's own person, by its place in the players' list: `player.entity` is another
+        # player's while a client shows its own. Lua reads each cue with its ID there (the probe's M.give_back)
+        first = 'if @global.$X4LAN_Players.{1}.exists then global.$X4LAN_Players.{1} else player.entity'
+        reset = cues['OwnersReset'].findall('actions/set_value')
+        self.assertEqual([(v.get('name'), v.get('exact')) for v in reset],
+                         [('md.$X4LAN_Owners', '[]'), ('md.$X4LAN_OwnerSlots', '[]'), ('$player1', first),
+                          ('$player1.$X4LAN_OwnersBack', '[]'), ('$player1.$X4LAN_OwnersBackSlots', '[]')])
+        for k in (1, 2):
+            known = cues[f'Owner{k}'].findall('actions/do_if')[1]
+            self.assertEqual((known.get('value'), known.find('set_value').attrib), ('event.param2', {'name': '$player1', 'exact': first}))
+            back = known.find('do_if')
+            self.assertEqual(back.get('value'), '$player1.$X4LAN_OwnersBack? and $player1.$X4LAN_OwnersBackSlots?')
+            # both lists grow together: entry i of one is the slot of entry i of the other
+            self.assertEqual([(a.tag, a.get('name'), a.get('exact')) for a in back],
+                             [('append_to_list', '$player1.$X4LAN_OwnersBack', 'event.param2'),
+                              ('append_to_list', '$player1.$X4LAN_OwnersBackSlots', f'if event.param3 == 1 then {k + 16} else {k}')])
         dump = cues['OwnersDump'].find('actions')
         # the story roots only say their state (their scripts are their slot's by name); the saved table is sent, a cue
         # as its text (X4 gives a cue to Lua as nil), then the count

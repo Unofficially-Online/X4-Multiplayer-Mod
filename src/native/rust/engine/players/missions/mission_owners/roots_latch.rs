@@ -6,6 +6,7 @@ use x4::data::cue;
 
 use super::c_api;
 use super::claims_set;
+use super::leak_latch;
 use super::owners_find::{owner_of, slot_of};
 use super::state::{STATE, count};
 use super::types::SLOTS_U32;
@@ -31,6 +32,7 @@ pub fn created_root(made: Address) {
         }
         return;
     }
+    leak_latch::opened(made);
     // Slot 1's own work: a frame of a cue slot 1 owns, outside every scope.
     let k = if scope != 0 {
         scope
@@ -49,7 +51,7 @@ pub fn created_root(made: Address) {
     let Some(id) = made.offset(cue::ID).read::<u64>() else {
         return;
     };
-    if id != 0 && owner_of(id) == 0 && claims_set::claim_id(k, id) {
+    if id != 0 && owner_of(id) == 0 && claims_set::room_for_made() && claims_set::claim_id(k, id) {
         count(&STATE.counts.generated);
         if STATE.notice_depth.get() != 0 && STATE.notice_open.get() == k {
             count(&STATE.counts.notice_claims);

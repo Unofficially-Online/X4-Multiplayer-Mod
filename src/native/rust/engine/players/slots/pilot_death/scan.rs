@@ -24,6 +24,7 @@ pub fn run(player: Address, flag: u8) {
     let native: extern "C" fn(Address, u8) = target.as_c_fn().expect("scan");
     let before = scan_log::take(player);
     let k = slot(player);
+    c_api::scanner_set(scan_log::label(player));
     if k == 0 {
         native(player, flag);
         probe_take(player);
@@ -36,6 +37,7 @@ pub fn run(player: Address, flag: u8) {
         probe_take(player);
         c_api::scope_leave(k);
     }
+    c_api::scanner_set(0);
     scan_log::after(player, &before);
 }
 

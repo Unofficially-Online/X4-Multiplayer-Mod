@@ -16,6 +16,8 @@
 #include "session/join/join_world/agent.h"
 #include "session/join/join_world/pathing.h"
 #endif
+#include "x4/join/shot_growth.h" /* its code in the C build only */
+#include "x4/join/picked_up.h"   /* the same */
 #ifndef X4MP_RUST_JOIN_WORLD
 #include "session/join/join_world/solver.h"
 #endif
@@ -48,8 +50,17 @@
 #endif
 #include "session/join/join_world/capture/deferred_events.h"
 #include "session/join/join_world/capture/plans.h"
+#include "session/join/join_world/capture/spoken.h"
+#include "session/join/join_world/capture/speakers.h"
+#include "x4/join/turret_turns.h" /* its code in the C build only */
+#include "x4/join/fuses.h"        /* the same */
+#include "x4/join/next_clip.h"    /* the same */
+#include "x4/join/part_rows.h"    /* the same */
+#include "x4/join/scenes.h"       /* the same */
+#include "x4/join/stay.h"         /* the same */
 #ifndef X4MP_RUST_JOIN_WORLD
 #include "session/join/join_world/capture/containers_2.h"
+#include "x4/join/rock_cells.h"
 #include "session/join/join_world/capture/dock_doors.h"
 #include "session/join/join_world/capture/ship_state.h"
 #include "session/join/join_world/capture/views_grav.h"
@@ -81,4 +92,5 @@
 #include "session/join/join_world/admit/anit.h"
 #include "session/join/join_world/admit/views.h"
 #include "session/join/join_world/motion_back.h" /* both builds: the views' motion after T+1 and T+2 */
+#include "session/join/join_world/lines.h" /* both builds: UNDK with the numbers in the lines of the docks */
 #include "session/join/join_world/admit/world.h"

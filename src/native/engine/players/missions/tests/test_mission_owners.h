@@ -50,7 +50,7 @@ static void *test_mpp_find(void *map, uint64_t id, unsigned flags) {
     (void)flags;
     return id == test_mpp_live_id ? test_mpp_live : NULL;
 }
-/* The mission's faction (C3): slot k's faction while its outermost mission scope is open, X4's own again behind it. */
+/* The mission's faction (C3): slot k's faction while its outermost mission scope is open, X4's behind it. */
 static void *test_mpp_cell_value, *test_mpp_factions[PILOT_SLOTS + 1];
 static void *volatile *test_mpp_cell(void) {
     return (void *volatile *)&test_mpp_cell_value;
@@ -58,16 +58,56 @@ static void *volatile *test_mpp_cell(void) {
 static void *test_mpp_faction_of(unsigned k) {
     return k <= PILOT_SLOTS ? test_mpp_factions[k] : NULL;
 }
+/* Own companies' AI frames: X4's ships and stations of that test. */
+static const unsigned char *test_company_controllables[4];
+static int test_company_ship(const unsigned char *component) {
+    for (unsigned i = 0; component && i < 4; i++) {
+        if (component == test_company_controllables[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* A faction whose id is `id` (std::string, short: FPRES_F_ID, its size and its capacity behind it). */
+static void test_company_faction(unsigned char *faction, const char *id) {
+    const uint64_t n = strlen(id), capacity = 15;
+    memset(faction, 0, 64);
+    memcpy(faction + FPRES_F_ID, id, n);
+    memcpy(faction + FPRES_F_ID + 16, &n, 8);
+    memcpy(faction + FPRES_F_ID + 24, &capacity, 8);
+}
+/* X4's getters of a true owner as they stand in the game: a ship's or station's, a person's, any other. */
+static const uint64_t test_company_getter[3] = {0xc300000348818b48ull, 0xc3000002c0818b48ull, 0};
+/* An object of getter `kind` owned by `owner` under `parent`; at the other kind's place stands no faction. */
+static void test_company_put(unsigned char *object, unsigned kind, const unsigned char *owner,
+                             const unsigned char *parent) {
+    static const void *vtables[3][X4_SLOT_COMPONENT_OWNER + 1u];
+    const uintptr_t v = (uintptr_t)vtables[kind], o = (uintptr_t)owner, p = (uintptr_t)parent, none = 1;
+    vtables[kind][X4_SLOT_COMPONENT_OWNER] = &test_company_getter[kind];
+    memcpy(object, &v, 8);
+    memcpy(object + X4_OFF_OBJECT_TRUE_OWNER, kind == 1 ? &none : &o, 8);
+    memcpy(object + X4_OFF_ENTITY_OWNER, kind == 0 ? &none : &o, 8);
+    memcpy(object + MPP_AI_PARENT, &p, 8);
+}
+static void test_company_object(unsigned char *object, const unsigned char *owner,
+                                const unsigned char *parent) {
+    test_company_put(object, 0, owner, parent);
+}
+/* A pilot, a manager, a marine. */
+static void test_company_person(unsigned char *person, const unsigned char *owner,
+                                const unsigned char *parent) {
+    test_company_put(person, 1, owner, parent);
+}
 /* X4's pay action from `payer` to `receiver` (a tag and what it holds each), every other byte 0xa5. */
-static void test_mpp_pay_action(unsigned char *action, uint32_t payer_tag, const void *payer, uint32_t receiver_tag,
-                                const void *receiver) {
+static void test_mpp_pay_action(unsigned char *action, uint32_t payer_tag, const void *payer,
+                                uint32_t receiver_tag, const void *receiver) {
     memset(action, 0xa5, MPP_PAY_ACTION_BYTES);
     memcpy(action + MPP_PAY_PAYER, &payer_tag, 4);
     memcpy(action + MPP_PAY_PAYER + 8, &payer, 8);
     memcpy(action + MPP_PAY_RECEIVER, &receiver_tag, 4);
     memcpy(action + MPP_PAY_RECEIVER + 8, &receiver, 8);
 }
-/* A script's payment: 1 when the open scope renames a constant payer or receiver, and then what the copy says. */
+/* A script's payment: 1 when the open scope renames a constant payer or receiver, then the copy's words. */
 static int test_mpp_pay(uint32_t payer_tag, const void *payer, uint32_t receiver_tag, const void *receiver,
                         const void *payer_then, const void *receiver_then) {
     _Alignas(16) unsigned char action[MPP_PAY_ACTION_BYTES], named[MPP_PAY_ACTION_BYTES],
@@ -105,7 +145,8 @@ static void test_mission_faction(void) {
     {
         const uint32_t company = MPP_FACTION_VALUE_TAG, expression = 0x5b;
         const void *one = &player_faction, *two = &pool2, *third = &other;
-        assert(test_mpp_pay(company, third, company, one, third, two)); /* the constant receiver is the slot's */
+        assert(test_mpp_pay(company, third, company, one, third,
+                            two)); /* the constant receiver is the slot's */
         assert(test_mpp_pay(company, one, company, third, two, third)); /* ...and the constant payer */
         assert(!test_mpp_pay(company, third, company, &pool3, NULL, NULL)); /* another company's constant */
         assert(!test_mpp_pay(company, third, expression, one, NULL, NULL)); /* read from a variable: stays */
@@ -193,7 +234,14 @@ static void test_mission_owners(void) {
     const uint64_t hash = mpp_owners_hash();
     assert(mpp_claim_id(2, 0x1615a0) && mpp_owners_hash() != hash);
     for (unsigned i = mpp_count; i < MPP_OWNERS; i++) {
-        assert(mpp_claim_id(2, 0x900000 + i));
+        /* a script's made parts leave the last places to missions taken; an offer being made may have them */
+        const int made = i < MPP_OWNERS - MPP_OWNERS_KEPT;
+        assert(mpp_room_for_made() == made && mpp_full == !made);
+        mpp_generating = 2;
+        assert(mpp_room_for_made() && mpp_full == !made);
+        mpp_generating = 0;
+        mpp_full = 0;
+        assert(mpp_claim_id(2, 0x900000 + i) && mpp_most >= (long long)i + 1);
     }
     assert(!mpp_claim_id(2, 0x7fffff) && mpp_full == 1 && mpp_count == MPP_OWNERS);
     /* the frame rule (no live slot here: the scope itself is the pilot slots' own tested code) */
@@ -239,7 +287,7 @@ static void test_mission_owners(void) {
         mpp_frames = 3;
     }
     assert(!mpp_frame_enter(notcue) && mpp_frames == 3);
-    /* AI frames of a slot's own entities: the player itself, a child of it (the ship computer); others as they were */
+    /* AI frames of a slot's own entities: the player, a child of it (the ship computer); others as before */
     {
         _Alignas(16) static unsigned char contexts[4][0x200], entities[2][0x100], players[2][0x100];
         const uintptr_t avt = (uintptr_t)X4P(SCRIPT_RNG_AI_VT), cvt = (uintptr_t)X4P(SCRIPT_RNG_CUE_VT);
@@ -283,7 +331,7 @@ static void test_mission_owners(void) {
         mpp_armed = 1; /* not armed */
         {
             const unsigned depth = mpp_depth;
-            /* inside its scope: not an owned frame, but what it shows is slot 2's (3 Dec: player 1's autopilot notices) */
+            /* inside its scope: no owned frame, but what it shows is slot 2's (player 1's autopilot) */
             pstk_scope_slot = 2;
             assert(!mpp_show_slot());
             {
@@ -303,7 +351,7 @@ static void test_mission_owners(void) {
                    !pstk_scope_slot && mpp_depth == depth);
         }
         assert(!mpp_ai_frame_enter((uintptr_t)contexts[2]) && mpp_ai_frames == 3); /* slot 1's computer */
-        /* ...with X4's own player known: slot 1's own AI frame shows on client 1 only (no scope; not a slot 2..N frame) */
+        /* ...with X4's own player known: slot 1's own AI frame shows on client 1 only (no scope) */
         pslot_p1 = players[1];
         {
             unsigned c = mpp_ai_frame_enter((uintptr_t)contexts[2]);
@@ -419,7 +467,8 @@ static void test_mission_owners(void) {
                 pslots[3].walking = 1;
                 assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 3 && mpp_ai_scrapped == 1);
                 pslots[2].walk_room = rooms[2];
-                assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 2 && mpp_ai_scrapped == 2); /* both: one after the other */
+                assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 2 &&
+                       mpp_ai_scrapped == 2); /* both: one after the other */
                 pslots[2].walk_room = elsewhere;
                 assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 3);
                 pslots[3].seated = 0;
@@ -427,7 +476,8 @@ static void test_mission_owners(void) {
                 pslots[3].seated = 1;
                 v = (uintptr_t)scripts[1];
                 memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
-                assert(!mpp_ai_slot_of((uintptr_t)ctx[2]) && mpp_ai_scrapped == 3); /* another script of that ship */
+                assert(!mpp_ai_slot_of((uintptr_t)ctx[2]) &&
+                       mpp_ai_scrapped == 3); /* another script of that ship */
                 v = 0;
                 memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
                 for (unsigned i = 0; i < 3; i++) {
@@ -469,6 +519,146 @@ static void test_mission_owners(void) {
             pslots[3].seated = seated3;
             pslots[3].walking = walking3;
             mpp_ai_aboard = 0;
+        }
+        /* own companies (native_gate_company_ai_frames): a frame whose entity and the ship or station it serves (the
+           first ship or station within MPP_AI_ABOARD_DEPTH parent steps) belong to slot 2's own company (a pool
+           faction) is slot 2's, and inside its scope X4's player faction is that company; a shared company (every
+           slot's is X4's player faction: coop), player 1's ship, an NPC's, slot 2's crew aboard an NPC's ship, a
+           controllable too deep, the switch off: as before. The slot seated in the ship still wins. */
+        {
+            _Alignas(16) static unsigned char fshared[64], fc2[64], fnpc[64], obj[16][1024], cctx[6][512],
+                    p3[256];
+            unsigned char *const ship2 = obj[0], *const room2 = obj[1], *const pilot2 = obj[2],
+                                 *const station2 = obj[3], *const manager2 = obj[4], *const npcship = obj[5],
+                                 *const marine2 = obj[6], *const ship1 = obj[7], *const crew1 = obj[8];
+            void *(*const of_was)(unsigned) = mpp_faction_of;
+            void *volatile *(*const cell_was)(void) = mpp_faction_cell;
+            int (*const ship_was)(const unsigned char *) = mpp_cmd_ship_test;
+            unsigned char *const player3 = pslots[3].player, *const seat3 = pslots[3].ship;
+            const int seated3 = pslots[3].seated, walking3 = pslots[3].walking;
+            const uint64_t issued_was = stats.issued;
+            test_company_faction(fshared, "player");
+            test_company_faction(fc2, "x4lan_player2");
+            test_company_faction(fnpc, "argon");
+            test_company_object(ship2, fc2, NULL);
+            test_company_object(room2, fc2, ship2);
+            test_company_person(pilot2, fc2, room2); /* its pilot, in a room of the ship */
+            test_company_object(station2, fc2, NULL);
+            test_company_person(manager2, fc2, station2); /* its station's manager */
+            test_company_object(npcship, fnpc, NULL);
+            test_company_person(marine2, fc2, npcship); /* slot 2's marine aboard an NPC's ship */
+            test_company_object(ship1, fshared, NULL);
+            test_company_person(crew1, fshared, ship1); /* player 1's ship's pilot */
+            test_company_object(obj[9], fc2, obj[10]); /* six steps below slot 2's ship: too deep */
+            for (unsigned i = 10; i < 14; i++) {
+                test_company_object(obj[i], fc2, obj[i + 1]);
+            }
+            test_company_object(obj[14], fc2, ship2);
+            const unsigned char *const entities[6] = {pilot2, manager2, marine2, crew1, obj[9], ship2};
+            for (unsigned i = 0; i < 6; i++) {
+                const uintptr_t e = (uintptr_t)entities[i];
+                memcpy(cctx[i], &avt, 8);
+                memcpy(cctx[i] + MPP_AI_ENTITY, &e, 8);
+            }
+            test_company_controllables[0] = ship2;
+            test_company_controllables[1] = station2;
+            test_company_controllables[2] = npcship;
+            test_company_controllables[3] = ship1;
+            mpp_cmd_ship_test = test_company_ship;
+            memset(test_mpp_factions, 0, sizeof(test_mpp_factions));
+            test_mpp_factions[1] = fshared;
+            test_mpp_factions[2] = fc2;
+            mpp_faction_of = test_mpp_faction_of;
+            mpp_faction_cell = test_mpp_cell;
+            test_mpp_cell_value = fshared;
+            mpp_ai_company = mpp_ai_company_thread = 0;
+            assert(pslots[2].player && !pslots[3].player);
+            /* switched off (the default): nothing read */
+            assert(!mpp_ai_slot_of((uintptr_t)cctx[0]) && !mpp_ai_company);
+            mpp_ai_company_on = 1;
+            stats.issued = issued_was + 1; /* the companies are read once a step */
+            assert(mpp_ai_slot_of((uintptr_t)cctx[0]) == 2 && mpp_ai_slot_of((uintptr_t)cctx[1]) == 2 &&
+                   mpp_ai_company == 2);
+            assert(mpp_ai_slot_of((uintptr_t)cctx[5]) == 2 && mpp_ai_company == 3); /* the ship itself */
+            test_company_put(pilot2, 2, fc2, room2); /* a class whose getter is another: nobody's */
+            assert(!mpp_ai_slot_of((uintptr_t)cctx[0]) && mpp_ai_company == 3);
+            test_company_person(pilot2, fc2, room2);
+            assert(!mpp_ai_slot_of((uintptr_t)cctx[2]) && !mpp_ai_slot_of((uintptr_t)cctx[3]) &&
+                   !mpp_ai_slot_of((uintptr_t)cctx[4]) && mpp_ai_company == 3);
+            /* the frame: inside slot 2's scope X4's player faction is slot 2's company, X4's own behind it */
+            {
+                mpp_ai_frames = mpp_ai_entered = mpp_ai_inside = mpp_ai_conflicts = mpp_ai_refused = 0;
+                pstk_scope_slot = 2;
+                const unsigned c = mpp_ai_frame_enter((uintptr_t)cctx[0]);
+                assert((c & MPP_FRAME_FACTION) && (c & MPP_FRAME_AI_SHOW) &&
+                       ((c >> MPP_FRAME_AI_SHOW_SHIFT) & 0xfu) == 2 && !(c & 0xffu) && mpp_ai_inside == 1);
+                assert(test_mpp_cell_value == (void *)fc2 && mpp_show_slot() == 2);
+                mpp_frame_leave(c);
+                assert(test_mpp_cell_value == (void *)fshared && !mpp_show_slot());
+                pstk_scope_slot = 3;
+                assert(!mpp_ai_frame_enter((uintptr_t)cctx[1]) && mpp_ai_conflicts == 1 &&
+                       test_mpp_cell_value == (void *)fshared); /* inside another slot's scope: as it is */
+                pstk_scope_slot = 0;
+                /* no store: refused, counted */
+                assert(!pslots[2].length && !mpp_ai_frame_enter((uintptr_t)cctx[1]) && mpp_ai_refused == 1 &&
+                       !pstk_scope_slot && test_mpp_cell_value == (void *)fshared);
+                /* player 1's: not counted; the three above were found by company */
+                assert(!mpp_ai_frame_enter((uintptr_t)cctx[3]) && mpp_ai_frames == 3 && mpp_ai_company == 6);
+            }
+            /* slot 3 seated in slot 2's ship: the seat wins */
+            pslots[3].player = p3;
+            pslots[3].ship = ship2;
+            pslots[3].seated = 1;
+            pslots[3].walking = 0;
+            assert(mpp_ai_slot_of((uintptr_t)cctx[0]) == 3 && mpp_ai_company == 6 && mpp_ai_aboard == 1);
+            mpp_ai_aboard = 0;
+            pslots[3].player = player3;
+            pslots[3].ship = seat3;
+            pslots[3].seated = seated3;
+            pslots[3].walking = walking3;
+            /* read once a step: a change shows at the next step */
+            test_mpp_factions[2] = fshared;
+            assert(mpp_ai_slot_of((uintptr_t)cctx[0]) == 2);
+            stats.issued = issued_was + 2;
+            /* a shared company (coop): slot 2's company is X4's player faction: nothing is slot 2's */
+            assert(!mpp_ai_slot_of((uintptr_t)cctx[0]) && !mpp_ai_slot_of((uintptr_t)cctx[1]));
+            test_company_object(ship2, fshared, NULL);
+            test_company_object(room2, fshared, ship2);
+            test_company_person(pilot2, fshared, room2);
+            stats.issued = issued_was + 3;
+            assert(!mpp_ai_slot_of((uintptr_t)cctx[0]) && mpp_ai_company == 7);
+            test_mpp_factions[2] = NULL; /* no faction for slot 2 yet */
+            stats.issued = issued_was + 4;
+            assert(!mpp_ai_slot_of((uintptr_t)cctx[1]) && mpp_ai_company == 7);
+            /* on another thread the companies' table is neither read nor written: as before, counted */
+            test_mpp_factions[2] = fc2;
+            stats.issued = issued_was + 5;
+            {
+                const DWORD t = ui_thread;
+                ui_thread = t + 1;
+                assert(!mpp_ai_slot_of((uintptr_t)cctx[1]) && mpp_ai_company == 7 &&
+                       mpp_ai_company_thread == 1);
+                ui_thread = t;
+                /* not written there: the frame thread reads the table itself in the same step (no faction
+                 * by now) */
+                test_mpp_factions[2] = NULL;
+                assert(!mpp_ai_slot_of((uintptr_t)cctx[1]) && mpp_ai_company == 7);
+                test_mpp_factions[2] = fc2;
+                stats.issued = issued_was + 6;
+                assert(mpp_ai_slot_of((uintptr_t)cctx[1]) == 2 && mpp_ai_company == 8 &&
+                       mpp_ai_company_thread == 1);
+            }
+            mpp_ai_company_on = 0;
+            stats.issued = issued_was;
+            mpp_cmd_ship_test = ship_was;
+            mpp_faction_of = of_was;
+            mpp_faction_cell = cell_was;
+            memset(test_company_controllables, 0, sizeof(test_company_controllables));
+            {
+                char text[1024];
+                assert(mpp_status(text, sizeof(text)) > 0 && strstr(text, " company=0/8/1 "));
+            }
+            mpp_ai_company = mpp_ai_company_thread = 0;
         }
         pslots[2].length = length;
         pslots[2].player = NULL;
@@ -1604,8 +1794,10 @@ static void test_mission_owners(void) {
         for (unsigned i = mpp_count; i < MPP_OWNERS; i++) {
             assert(mpp_claim_id(3, 0x990000 + i));
         }
-        assert(mpp_claim_id(4, 0x88802) && mpp_count == 2 && mpp_pruned == MPP_OWNERS - 1 && !mpp_full &&
-               mpp_owner_of(0x88801) == 2 && mpp_owner_of(0x88802) == 4);
+        /* the gone ones left each time the 512th place was full, the one that lives stayed */
+        assert(mpp_claim_id(4, 0x88802) && mpp_count <= MPP_OWNERS_SWEEP && mpp_pruned >= MPP_OWNERS_SWEEP &&
+               mpp_pruned % (MPP_OWNERS_SWEEP - 1) == 0 && mpp_count + mpp_pruned == MPP_OWNERS + 1);
+        assert(!mpp_full && mpp_owner_of(0x88801) == 2 && mpp_owner_of(0x88802) == 4);
         memcpy(X4P(UIREP_MAP), &kept, 8);
         pnat_base = base;
         uirep_fn = fns_was;
@@ -1849,7 +2041,7 @@ static void test_mission_owners(void) {
                 pstk_scope_slot = 0;
                 memset(sibling, 0, sizeof(sibling));
             }
-            /* waits again: nobody's again (mpp_once_check at its next frame), and its script is shown to nobody */
+            /* waits again: nobody's (mpp_once_check at its next frame), its script is shown to nobody */
             state = MPP_STATE_WAITING;
             memcpy(foreign + MPP_CUE_STATE, &state, 4);
             c = mpp_frame_enter(foreign);
@@ -1859,10 +2051,12 @@ static void test_mission_owners(void) {
             /* our step in a stock story nobody owns (MPP_STORY_STEP), fired by slot 2's relay: the whole story is slot 2's
              * for good, its other chapters too; a claim "once" of a single step below it goes, one outside it stays */
             {
-                static unsigned char story[4][0x200]; /* the first cue, our step, a chapter, a cue of another script */
+                static unsigned char
+                        story[4][0x200]; /* the first cue, our step, a chapter, a cue of another script */
                 const uint64_t ids[4] = {0x6670001, 0x6670002, 0x6670003, 0x6670004};
                 const char *const step = MPP_STORY_STEP;
-                const LONG64 stories = mpp_story_claimed, trees = mpp_tree_claims, frames_was = mpp_first_tree_frames;
+                const LONG64 stories = mpp_story_claimed, trees = mpp_tree_claims,
+                             frames_was = mpp_first_tree_frames;
                 uint64_t n = strlen(step), room = 15;
                 assert(n <= room);
                 for (unsigned i = 0; i < 4; i++) {
@@ -1876,7 +2070,7 @@ static void test_mission_owners(void) {
                     memcpy(story[i] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
                 }
                 memcpy(story[1] + CUE_PATH_NAME, step, n);
-                memcpy(story[1] + CUE_PATH_NAME + 0x10, &n, 8);
+                memcpy(story[1] + CUE_PATH_NAME + 16, &n, 8);
                 memcpy(story[1] + CUE_PATH_NAME + 0x18, &room, 8);
                 tmo_story = story;
                 mpp_claim_cue = tmo_story_cue;
@@ -1894,8 +2088,8 @@ static void test_mission_owners(void) {
                 mpp_frame_leave(c);
                 assert(mpp_owner_of(ids[0]) == 2 && !mpp_owner_of(ids[1]) && !mpp_owner_of(ids[2]) &&
                        mpp_owner_of(ids[3]) == 4 && mpp_count == 2 && mpp_once_count == 1);
-                assert(mpp_slot_of(story[0]) == 2 && mpp_slot_of(story[1]) == 2 && mpp_slot_of(story[2]) == 2 &&
-                       mpp_slot_of(story[3]) == 4);
+                assert(mpp_slot_of(story[0]) == 2 && mpp_slot_of(story[1]) == 2 &&
+                       mpp_slot_of(story[2]) == 2 && mpp_slot_of(story[3]) == 4);
                 assert(mpp_story_claimed == stories + 1 && mpp_tree_claims == trees && !mpp_shown_count);
                 /* the step waits again: the story stays slot 2's */
                 memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
@@ -1907,6 +2101,113 @@ static void test_mission_owners(void) {
                 mpp_frame_leave(mpp_frame_enter(story[1]));
                 mpp_frame_leave(c);
                 assert(!mpp_count && mpp_story_claimed == stories + 1);
+                /* a talk: slot 2's own scope, no tree open. Our step fired there: the whole story is slot
+                 * 2's at once, before the talk's next line; another waiting cue of the story fired there
+                 * is nobody's as before */
+                pstk_scope_slot = 2;
+                for (unsigned i = 2; i >= 1; i--) {
+                    const unsigned said = mpp_frame_enter(story[i]);
+                    assert(!mpp_tree_slot && (said & MPP_FRAME_WATCH ? 1u : 2u) == i);
+                    memcpy(story[i] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_COMPLETE}, 4);
+                    mpp_frame_leave(said);
+                    assert(mpp_tree_top == 0 && mpp_owner_of(ids[0]) == (i == 1 ? 2u : 0u));
+                }
+                assert(mpp_story_claimed == stories + 2 && mpp_tree_claims == trees && mpp_count == 1 &&
+                       mpp_slot_of(story[2]) == 2 && !mpp_shown_count);
+                /* the same outside every scope: nobody's */
+                pstk_scope_slot = 0;
+                mpp_count = mpp_once_count = 0;
+                memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                c = mpp_frame_enter(story[1]);
+                assert(!(c & MPP_FRAME_WATCH));
+                memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_COMPLETE}, 4);
+                mpp_frame_leave(c);
+                assert(!mpp_count && mpp_story_claimed == stories + 2);
+                /* what the talk took is put back for the step that passes a story on */
+                mpp_story_claimed = stories + 1;
+                for (unsigned i = 1; i <= 2; ++i) {
+                    memcpy(story[i] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                }
+                /* a story player 1 holds (its first cue, and a chapter by a claim of its own): this step
+                 * does not take it... */
+                const LONG64 passes = mpp_story_passed;
+                assert(mpp_claim_id(1, ids[0]) && mpp_claim_id(1, ids[2]) &&
+                       mpp_claim_id(4 | MPP_SLOT_ONCE, ids[3]));
+                c = mpp_frame_enter(cue);
+                {
+                    const unsigned inner = mpp_frame_enter(story[1]);
+                    assert((inner & MPP_FRAME_OWNED1) && !(inner & MPP_FRAME_WATCH));
+                    memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_COMPLETE}, 4);
+                    mpp_frame_leave(inner);
+                }
+                mpp_frame_leave(c);
+                assert(mpp_slot_of(story[0]) == 1 && mpp_slot_of(story[2]) == 1 && mpp_count == 3 &&
+                       mpp_story_claimed == stories + 1 && mpp_story_passed == passes);
+                /* ...the step that passes a held story on does, in a slot's approach tree: whole, its
+                 * chapters too */
+                const char *const pass = MPP_STORY_PASS;
+                n = strlen(pass);
+                assert(n <= room);
+                memset(story[1] + CUE_PATH_NAME, 0, 16);
+                memcpy(story[1] + CUE_PATH_NAME, pass, n);
+                memcpy(story[1] + CUE_PATH_NAME + 16, &n, 8);
+                memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                /* outside a tree, and in a tree that is no slot's own relay: refused */
+                assert(!(mpp_frame_enter(story[1]) & MPP_FRAME_WATCH) && mpp_depth1 == 1);
+                mpp_frame_leave(MPP_FRAME_OWNED1);
+                c = mpp_frame_enter(cue);
+                mpp_tree_first = 0;
+                {
+                    const unsigned inner = mpp_frame_enter(story[1]);
+                    assert(!(inner & MPP_FRAME_WATCH));
+                    mpp_frame_leave(inner);
+                }
+                mpp_tree_first = 1;
+                {
+                    const unsigned inner = mpp_frame_enter(story[1]);
+                    assert((inner & MPP_FRAME_WATCH) &&
+                           (inner & MPP_FRAME_OWNED1)); /* still player 1's frame */
+                    memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_COMPLETE}, 4);
+                    mpp_frame_leave(inner);
+                }
+                mpp_frame_leave(c);
+                assert(mpp_slot_of(story[0]) == 2 && mpp_slot_of(story[1]) == 2 &&
+                       mpp_slot_of(story[2]) == 2 && mpp_slot_of(story[3]) == 4 && mpp_count == 2 &&
+                       mpp_once_count == 1);
+                assert(mpp_story_passed == passes + 1 && mpp_story_claimed == stories + 1 &&
+                       mpp_tree_claims == trees && !mpp_depth1 && !mpp_tree_slot);
+                /* another player's own claim inside it stays that player's; a step that did not fire
+                 * passes nothing */
+                mpp_count = mpp_once_count = 0;
+                memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                assert(mpp_claim_id(1, ids[0]) && mpp_claim_id(4, ids[2]));
+                c = mpp_frame_enter(cue);
+                mpp_frame_leave(mpp_frame_enter(story[1]));
+                assert(mpp_slot_of(story[0]) == 1 && mpp_story_passed == passes + 1);
+                {
+                    const unsigned inner = mpp_frame_enter(story[1]);
+                    memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_ACTIVE}, 4);
+                    mpp_frame_leave(inner);
+                }
+                mpp_frame_leave(c);
+                assert(mpp_slot_of(story[0]) == 2 && mpp_slot_of(story[2]) == 4 && mpp_count == 2 &&
+                       mpp_story_passed == passes + 2);
+                /* fired by a player's own work (a talk's scope, no relay): it gives nothing, held or not */
+                for (unsigned held = 0; held < 2; ++held) {
+                    mpp_count = mpp_once_count = 0;
+                    assert(!held || mpp_claim_id(1, ids[0]));
+                    memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                    pstk_scope_slot = 3;
+                    const unsigned inner = mpp_frame_enter(story[1]);
+                    assert(!(inner & MPP_FRAME_WATCH));
+                    memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_COMPLETE}, 4);
+                    mpp_frame_leave(inner);
+                    pstk_scope_slot = 0;
+                    assert(mpp_count == held && mpp_slot_of(story[0]) == held &&
+                           mpp_story_passed == passes + 2 && mpp_story_claimed == stories + 1);
+                }
+                mpp_count = mpp_once_count = 0;
+                mpp_story_passed = passes;
                 mpp_story_claimed = stories;
                 mpp_first_tree_frames = frames_was;
                 mpp_claim_cue = NULL;
@@ -2449,7 +2750,7 @@ static void test_mission_owner_switch(void) {
     assert(!mpp_frame_enter(m8) && pstk_scope_slot == 3 && mpp_refused == 1 && test_pswitch_n == 3 &&
            test_pswitch_log[2] == 0x13);
     test_pswitch_refuse_enter = 0;
-    /* no player of slot 8, the switch off, off the frame thread: nothing left, a conflict (slot 1's: as it is) */
+    /* no player of slot 8, the switch off, off the frame thread: nothing left, a conflict (slot 1: as is) */
     test_pswitch_n = 0;
     pslots[8].player = NULL;
     assert(!mpp_frame_enter(m8) && pstk_scope_slot == 3 && !test_pswitch_n && mpp_conflicts == 1);
@@ -2546,6 +2847,10 @@ static void test_mission_owner_switch(void) {
     mpp_switched = mpp_switch_refused = mpp_switch_back_fails = mpp_conflicts = mpp_refused = mpp_entered = 0;
     printf("missions per player: an owned cue's frame in another slot's scope runs in its owner's (slot 1 and 8; refusals as before) PASS\n");
 }
+#include "x4/mission_owners/test_hold.h"
+#include "x4/mission_owners/test_ties.h"
+#include "x4/mission_owners/test_leaks.h"
+#include "x4/mission_owners/test_mods.h"
 /* The pinned image: the instance constructor's head and its two calls without a parent (the root instances). */
 static void test_mission_owners_native_image(const char *path) {
     unsigned char *prior = image;
@@ -2584,9 +2889,14 @@ static void test_mission_owners_native_image(const char *path) {
         memcpy(&rel, const_site + 1, 4);
         assert(X4REL(MPP_FACTION_CONST_SITE + 5u, rel) == MPP_FACTION_CONST_TARGET);
     }
+    /* X4's Schedule, which the hold behind a load calls. */
+    assert(mpp_hold_set(48) && mpp_hold_until == 48);
+    mpp_hold_until = 0;
+    test_mission_owner_tie_call();
     /* The pay action's Execute: its payer at +0x28, its receiver at +0x38, each a company by its tag. */
     {
-        static const unsigned char payer[4] = {0x4c, 0x8d, 0x69, 0x28}, receiver[4] = {0x4d, 0x8d, 0x7e, 0x38};
+        static const unsigned char payer[4] = {0x4c, 0x8d, 0x69, 0x28},
+                                   receiver[4] = {0x4d, 0x8d, 0x7e, 0x38};
         static const unsigned char tag[4] = {0x83, 0x7d, 0xd0, 0x49};
         assert(!memcmp(X4P(0xc0250cu), payer, 4) && !memcmp(X4P(0xc0258cu), receiver, 4) &&
                !memcmp(X4P(0xc02607u), tag, 4));

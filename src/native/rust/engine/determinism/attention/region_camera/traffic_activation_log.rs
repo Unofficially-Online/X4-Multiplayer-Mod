@@ -36,6 +36,9 @@ pub fn activate(which: u32, traffic: Address) {
     stub_count(stub);
     let before = if traffic.is_null() { 0 } else { active_byte(traffic) };
     call_native_activate(stub, traffic);
+    if before == 0 && !traffic.is_null() && active_byte(traffic) != 0 {
+        crate::determinism::attention::network_groups::launched(traffic);
+    }
     if pick_rows_ticks() != 0 && !traffic.is_null() {
         let two = i32::from(object_two(traffic, object::R12_TRAFFIC));
         let after = active_byte(traffic);

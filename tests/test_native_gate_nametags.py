@@ -306,6 +306,12 @@ class CoreProjectionAndLayoutTests(unittest.TestCase):
         self.assertEqual(self.K.format_distance(24600), '25 km')
         self.assertIsNone(self.K.format_distance(-5))
 
+        # 24 letters, not bytes, and the number behind a name X4 has no letters for stays
+        far = '\u73a9' * 20
+        self.assertEqual(self.K.clean_name(far + ' (player 2)', 2), far + ' (player 2)')
+        self.assertEqual(self.K.clean_name('\u73a9' * 30 + ' (player 2)', 2), '\u73a9' * 24 + ' (player 2)')
+        self.assertEqual(self.K.clean_name('x' * 30, 2), 'x' * 24)
+
         # Standing nearby on foot (< 50 m): crisp name only (no distance clutter)
         plain, colored = self.K.format_label(
             self.lua.eval('{slot=2, name="Nightowl", dist_m=8, on_foot=true}'),

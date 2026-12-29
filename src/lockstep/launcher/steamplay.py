@@ -40,7 +40,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steamlib, wineplat
+from . import console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steam, steamlib, steamwhy, wineplat
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW
@@ -129,7 +129,7 @@ def remove_menu(install, identity=PLAYTEST):
     ours, stays)."""
     target = Path(install) / 'extensions' / identity.menu_id
     content = target / 'content.xml'
-    if content.is_file() and f'id="{identity.menu_id}"' in content.read_text(errors='replace'):
+    if content.is_file() and f'id="{identity.menu_id}"' in content.read_text(encoding='utf-8', errors='replace'):
         shutil.rmtree(target)
         return True
     return False
@@ -341,7 +341,8 @@ class Helper:
         """X4 in the disposable profile with the join already chosen, as PLAY.cmd would start it; its exit code. With an
         open slot: x4ls join --server-file, the hot join of the game that runs on the server."""
         base = [str(self.python()), 'repo/tools/x4ls.py']
-        check = subprocess.run([*base, 'doctor'], cwd=self.kit, capture_output=True, text=True, errors='replace', creationflags=HIDDEN)
+        check = subprocess.run([*base, 'doctor'], cwd=self.kit, capture_output=True, text=True, encoding='utf-8',
+                               errors='replace', creationflags=HIDDEN)
         if check.returncode:
             return check.returncode, (check.stdout + check.stderr).strip()
         out = self.log_file.with_name('helper-lobby.log')
@@ -565,7 +566,8 @@ def second(kit, snapshot=None, extra=()):
     base = [str(kit_python(kit)), 'repo/tools/x4ls.py']
     progress.stage_step(stage, 'checking', 'Steam running and signed in, X4 found, the installed files complete.')
     t_second = time.monotonic()
-    check = subprocess.run([*base, 'doctor'], cwd=kit, capture_output=True, text=True, errors='replace', creationflags=HIDDEN)
+    check = subprocess.run([*base, 'doctor'], cwd=kit, capture_output=True, text=True, encoding='utf-8',
+                               errors='replace', creationflags=HIDDEN)
     out = kit / 'repo' / '.local' / f'second-{os.getpid()}.log'
     out.parent.mkdir(parents=True, exist_ok=True)
     if check.returncode:
@@ -576,6 +578,9 @@ def second(kit, snapshot=None, extra=()):
             out.write_text(output + '\n', encoding='utf-8')
         except OSError:
             pass
+        for line in output.splitlines():   # a report takes helper.log along, not this start's own file
+            if line.startswith(('Steam:', 'no X4 started:')):
+                play_log(kit)(line)
         if not progress.stage_failed(stage, progress.plain_reason(output), output, title='X4 cannot be started for '
                                      'multiplayer.', log_path=out):
             say('X4 cannot be started for multiplayer:\n\n' + output[-1200:], error=True, title=identity.title)
@@ -749,8 +754,8 @@ def game_refusal(kit, locate=None):
         except OSError as error:   # the start of X4 says it again (game.verify_exe)
             why = f'X4 Online could not read {exe} ({error.strerror or error}).' if source == 'chosen' else None
         if why:
-            update = ('In GOG Galaxy: X4: Foundations, the settings button beside Play, Manage installation. Check for '
-                      'updates, then Verify / Repair; beta channels off.' if shop.HERE == shop.GOG else
+            update = (shop.said('In GOG Galaxy: X4: Foundations, the settings button beside Play, Manage installation. Check for '
+                                'updates, then Verify / Repair; beta channels off.') if shop.HERE == shop.GOG else
                       'In Steam: right-click X4: Foundations, Properties. Updates: let Steam finish them. Betas: choose none.')
             return ('This X4 cannot play with X4 Online yet.', [why, f'X4 Online uses X4 from {folder}.'],
                     [update,
@@ -1020,6 +1025,7 @@ def remove_lanes(lanes, log=print, clients=None):
             removed.append(view)
         except (SystemExit, OSError) as error:
             log(f'uninstall: {view} stays: {error}')
+    game.empty_held(lanes)
     try:
         lanes.rmdir()
     except OSError:
@@ -1451,6 +1457,16 @@ class HelperBackend(netplay.Backend):
         # MPPROFILE: the page's 'Restart in the multiplayer profile' (no game; start_lobby without a request)
         return request.kind in ('HOST', 'CONTINUE', 'MPPROFILE') or request.joins
 
+    def start_refusal(self):
+        """Why an X4 of X4 Online could not start now, or None. Asked before anything is made and before the X4 Steam
+        started is closed (28 Dec: a player's was closed for one that stood at 'Steam client is required')."""
+        if not self.helper.install:   # a test's helper: nothing of this PC is read
+            return None
+        why = steam.closed_to_us()
+        if why:
+            self.helper.log(f'no X4 started: {steamwhy.row(steamwhy.tried(steamwhy.facts))}')
+        return why
+
     def handover_job(self, request):
         if request.kind == 'HOST':
             return HostHandOver
@@ -1721,6 +1737,7 @@ class ContinueHandOver(netplay.Job):
         self.show('preparing', f"Getting the saved game {saved['game_name'] or saved['label']} ready...",
                   progress={'what': 'session', 'done': 0.0})
         self.step('making the continued session from the save')
+        self.request = nethost.places_again(saved, self.request)
         try:
             players = int(getattr(self.request, 'players', 0) or 0) or saved['players']   # more: new players (add-player)
             plan = nethost.continue_plan(saved, self.request, *self.can_open(saved)) if players != saved['players'] else None
@@ -1744,7 +1761,9 @@ class ContinueHandOver(netplay.Job):
         if slot != 1:
             return False, 'host'
         master, _note = self.flow.master()
-        return (True, '') if master is not None else (False, 'lan')
+        if master is None:
+            return False, 'lan'
+        return (False, 'server') if nethost.server_takes_nobody_late(self.flow) else (True, '')
 
 
 class JoinHandOver(netjoin.JoinJob):
@@ -1987,7 +2006,7 @@ class NetHelper:
         restarted X4's page says 'Restarted into the multiplayer profile for <game>' (--restarted, self.restarted_game)."""
         game = getattr(self, 'restarted_game', '')
         base = [str(kit_python(self.kit_dir)), 'repo/tools/x4ls.py']
-        check = subprocess.run([*base, 'doctor'], cwd=self.kit_dir, capture_output=True, text=True, errors='replace',
+        check = subprocess.run([*base, 'doctor'], cwd=self.kit_dir, capture_output=True, text=True, encoding='utf-8', errors='replace',
                                creationflags=HIDDEN)
         if check.returncode:
             return check.returncode, (check.stdout + check.stderr).strip()

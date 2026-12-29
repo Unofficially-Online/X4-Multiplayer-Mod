@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A ship of a player's own company waits at a yard for its refit as player 1's ships do (issue 61).
+
+     A ship with the order Equip (aiscripts/order.build.equip.xml) looks after its order at the yard every 10 to 12 minutes
+     while it is queued, and every 5 to 7 while it is worked on. X4 gives the order up at the first look at which nothing
+     has happened, unless the ship is its one player faction's: a queued one is thrown out, and then nobody gets their
+     money back. A ship of a player 2..N belongs to x4lan_player<k>. Here such a ship waits, too. Every other ship reads
+     the stock line.
+     Our own clause only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_while[@value='$wait?']/do_if[@value='$wait?']/do_elseif[@value='$wait? and not this.isplayerowned']/@value">$wait? and not this.isplayerowned and not @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@this.ship.trueowner.id}</replace>
+</diff>

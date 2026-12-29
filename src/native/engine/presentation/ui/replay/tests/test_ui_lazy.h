@@ -1345,6 +1345,7 @@ static void test_ui_lazy_native_image(const char *path) {
     assert(ul_state(UL_CARGO) < 0);
     X4P(0x41a910 + 0x40)[0] ^= 1;
     assert(ul_state(UL_CARGO) == 0);
+    test_join_reserved_hooked(); /* x4/tests/join/test_behind_join.h: the question behind the hook */
     ul_page = saved_page;
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior;

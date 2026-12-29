@@ -5,7 +5,8 @@ gets X4's default window, graphics, sound and controls. Each start of a player p
 the Steam helper runs) copies them in from the player's own profile:
 
 - config.xml: every element but SESSION_CONFIG (resolution, window mode, display, vsync, frame limit, graphics, UI
-  scale, FOV, gamma, volumes, subtitles, mouse steering style, ...). Then FORCED on top.
+  scale, FOV, gamma, volumes, subtitles, mouse steering style, ...). Then FORCED on top, and a frame limit below the
+  highest step rate raised to it (lift_frame_limit).
 - inputmap*.xml (key, mouse and joystick bindings, inverted axes, sensitivities, dead zone): copied
   byte for byte but the SESSION_PARAMS lines.
 
@@ -160,6 +161,14 @@ MULTIPLAYER_ONLY = frozenset({'stopshipinmenu'})
 # or the player stands, so the line, the computer's busy state and the MD instances its end makes were on one PC only:
 # rid split at tick 16095 on 9 Dec, the gate answers the option off as well, lockstep_speech_local.h).
 FORCED = {'autosave': 'false', 'uisafemode': 'false', 'speaktargetname': 'false'}
+# X4's own frame limit sleeps on the main thread, inside the step (0xfa2ba0): one player's limit holds the steps of all.
+# Measured 27 Dec, two players on one PC: a limit of 30 at one of them gave both 18 to 21 steps/s, without it 45 to 56. So a
+# lower limit is raised to the highest step rate; not switched off, for the menu and the loading screens have no steps
+# that pace their pictures. The own X4's limit stays as it is. X4LS_KEEP_FRAME_LIMIT=1 takes the player's own number over.
+FRAME_LIMIT_LEAST = 120
+# With frame generation X4 counts the made pictures into the limit and divides it (0xfa2ba0): by 2 with FSR's, by 2 to 4
+# with NVIDIA's. So a limit of 120 would hold the steps at 60 or at 30: {setting: the most pictures a drawn one becomes}.
+FRAMES_MADE = {'fsr3g': 2, 'dlssg': 4}
 # The launcher base's window settings (profile.config_xml: a test client's windowed 1280x720, no antialiasing, no vsync,
 # the mouse not confined). A player's import leaves them out: a setting the own config.xml lacks then has X4's default,
 # as in the player's own X4. Live 3 Dec 2026 (0.25.2): a player's own config said fullscreen and no resolution (X4's
@@ -432,10 +441,11 @@ def keep_without_own(folder, kept=None, extra=()):
     record = {'written': None, 'own': NO_OWN, 'files': {}, 'session_params': sorted(SESSION_PARAMS),
               'session_config': sorted(SESSION_CONFIG)}
     text, tags = without_own_config((folder / CONFIG).read_text(encoding='utf-8'), kept.get(CONFIG))
-    (folder / CONFIG).write_text(profile.with_settings(text, extra), encoding='utf-8')
+    text, lifted = lift_frame_limit(profile.with_settings(text, extra))
+    (folder / CONFIG).write_text(text, encoding='utf-8')
     record['carried'] = tags
     record['files'][CONFIG] = 'multiplayer profile' if tags else "X4's defaults"
-    notes = [f'{CONFIG} ({len(tags)} settings, {record["files"][CONFIG]})']
+    notes = [f'{CONFIG} ({len(tags)} settings, {record["files"][CONFIG]})'] + ([lifted] if lifted else [])
     for name, data in sorted(kept.items()):
         if name == CONFIG:
             continue
@@ -555,6 +565,25 @@ def notice_build(build=None):
         return int(str(build).split('-')[-1]) >= PRIVACY_BUILD
     except ValueError:
         return False
+
+
+def lift_frame_limit(text):
+    """(config.xml text with X4's frame limit raised to FRAME_LIMIT_LEAST (times FRAMES_MADE) when it is on and lower, the note
+    for the launcher log or None)."""
+    from . import profile
+    found = config_values(text.encode('utf-8'))
+    if (found.get('frameratelimit') or '').lower() not in ('true', '1') or os.environ.get('X4LS_KEEP_FRAME_LIMIT', '').strip() == '1':
+        return text, None
+    try:
+        limit = int(float(found.get('frameratetarget') or 0)) or 60   # X4: 0 = 60
+    except ValueError:
+        limit = 60
+    least = FRAME_LIMIT_LEAST * max([made for tag, made in FRAMES_MADE.items()
+                                     if (found.get(tag) or 'off').lower() not in ('off', 'false', 'none', '0')] or [1])
+    if limit >= least:
+        return text, None
+    return (profile.with_settings(text, [('frameratetarget', str(least))]),
+            f"X4's frame limit {limit} raised to {least} (it would hold every player's steps)")
 
 
 def config_values(data):
@@ -802,10 +831,13 @@ def apply(folder, own, kept=None, extra=(), build=None):
                               + ('multiplayer profile' if tags else "X4's defaults"))
                 record['carried'] = carried
                 text = profile.with_settings(text, [(tag, o['value']) for tag, o in sorted(overrides.items())])
-                (folder / CONFIG).write_text(profile.with_settings(text, extra), encoding='utf-8')
+                text, lifted = lift_frame_limit(profile.with_settings(text, extra))
+                (folder / CONFIG).write_text(text, encoding='utf-8')
                 if overrides:
                     source += f', {len(overrides)} changed in multiplayer'
                 notes.append(f'{CONFIG} ({len(tags)} settings, {source})')
+                if lifted:
+                    notes.append(lifted)
             else:
                 source, data = inputmap_for(name, sources, kept, kept_maps, changed_maps.get(name), changed_params.get(name),
                                             bind_record, param_record, dropped_maps, record)

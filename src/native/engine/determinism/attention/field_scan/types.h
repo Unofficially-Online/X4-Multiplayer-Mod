@@ -61,6 +61,9 @@ typedef struct {
     /* Per draw: the u32 values outside which the candidate is certainly outside this capsule. */
     uint32_t lo[3], hi[3];
     unsigned group;
+    /* A candidate's (x - a) . d: at draws 0, 0, 0, then per unit of the u32 draws 1, 2, 3 (from the anchor);
+     * the least and the greatest of it between the shape's flat ends, each moved out by its margin. */
+    double along[4], ends[2];
 } fsc_shape_t;
 typedef struct {
     /* A position p of the region (X4's argument to the density) in this group's space: m p + b. */

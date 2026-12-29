@@ -25,8 +25,8 @@ const CLEAR_HEAD: [u8; 8] = [0x48, 0x8b, 0xd8, 0x48, 0x85, 0xc0, 0x75, 0x0e];
 const MOV_RCX_RBX: [u8; 3] = [0x48, 0x89, 0xd9];
 /// `mov rdx,r13`: the element, the set block's second argument.
 const MOV_RDX_R13: [u8; 3] = [0x4c, 0x89, 0xea];
-/// `call rax`.
-const CALL_RAX: [u8; 2] = [0xff, 0xd0];
+/// `call rax; nop`: a jmp right behind the call reads as a function's end in Wine's unwinder (x4/unwind.h).
+const CALL_RAX: [u8; 3] = [0xff, 0xd0, 0x90];
 /// A stride's bytes.
 const STRIDE_BYTES: usize = STRIDE as usize;
 /// How far from the image's middle the page is searched (C's 0x70000000).

@@ -12,8 +12,8 @@ use super::transforms_compose::{
     walk_obj_compose,
 };
 use super::types::{
-    CHAIN_FRAMES, CHAIN_LOOK, Call, MATRIX, Matrix, Outcome, SITE_AVOID, SITE_CALLS, SITE_DOCK, SITE_FORMATION,
-    SITE_TARGET_POINT, SITE_WALK, SiteTarget,
+    CHAIN_FRAMES, CHAIN_LOOK, Call, MATRIX, Matrix, Outcome, SITE_AVOID, SITE_CALLS, SITE_DOCK,
+    SITE_FORMATION, SITE_TARGET_POINT, SITE_WALK, SiteTarget,
 };
 use crate::perf::pipe_path::reads_probe::{self, Kept, Now};
 
@@ -81,7 +81,11 @@ pub fn call_resolve(call: &Call, context: &Context) -> Address {
             result: call.out.load_plain::<Matrix>(),
         });
     }
-    if call.site >= SITE_DOCK && call.site < SITE_AVOID && STATE.rows.dock_rows.is_set() && !call.out.is_null() {
+    if call.site >= SITE_DOCK
+        && call.site < SITE_AVOID
+        && STATE.rows.dock_rows.is_set()
+        && !call.out.is_null()
+    {
         let out = call.out.load_plain::<Matrix>();
         dock_row_write(call.site, call.a, call.b, &out, context.class, outcome);
     }
@@ -94,13 +98,8 @@ pub fn call_resolve(call: &Call, context: &Context) -> Address {
 /// A kept call of the pass composed once more, as the pass composes it (the frame thread at the pass's join).
 pub(crate) fn read_again(kept: &Kept) -> Now {
     let mut out = kept.input;
-    let call = Call {
-        site: kept.site,
-        a: kept.a,
-        out: Address::new(out.as_mut_ptr() as usize),
-        b: kept.b,
-        flag: 0,
-    };
+    let call =
+        Call { site: kept.site, a: kept.a, out: Address::new(out.as_mut_ptr() as usize), b: kept.b, flag: 0 };
     let is_frame = SITE_CALLS[kept.site as usize].target == SiteTarget::Frame;
     let context = Context {
         class: c_api::pass_class(),
@@ -180,7 +179,13 @@ pub fn call_from_x4_part_pose(site: u32, comp: Address, part: Address) -> Addres
 }
 
 /// Sites 24..25 (`walk_next_obj`, `walk_next_obj_2`: `0xe8a170`, `0xe8a365 -> 0xf231e0`) hook body.
-pub fn call_from_x4_walk_obj(site: u32, comp: Address, out: Address, inc_self: u8, stop_at: Address) -> Address {
+pub fn call_from_x4_walk_obj(
+    site: u32,
+    comp: Address,
+    out: Address,
+    inc_self: u8,
+    stop_at: Address,
+) -> Address {
     let test_tls = STATE.tests.tls.get();
     let tls = if test_tls.is_null() { x4::tls::x4_block() } else { test_tls };
     let manager = x4::image::load_global(&pathing_manager::global::INSTANCE);

@@ -112,13 +112,66 @@ class RelayScriptTests(unittest.TestCase):
         at = probe.index("gate.mpp_first('X4LAN_SlotP'..k,k)")
         block = probe[probe.rindex('if cfg.native_gate_missions_per_player==true and gate.mpp_first then', 0, at):at]
         self.assertIn('for k=1,8 do', block)
-        self.assertLess(at, probe.index("if gate.mpp_sched then log('MPP_SCHED"))   # with the other names, before the arm ends
+        self.assertLess(at, probe.index("log('MPP_SCHED sites="))   # with the other names, before the arm ends
 
     def test_the_gate_holds_every_name(self):
         text = module(ENGINE / 'players/missions/mission_owners.h')
         first = int(re.search(r'#define MPP_FIRST (\d+)u', text).group(1))
         plot_copies, cover, relays = 2 * 8, len(defaults.COVER_SLOTS), len(defaults.SLOT_RELAYS)
         self.assertGreaterEqual(first, plot_copies + cover + relays)
+
+
+class HullLineTests(unittest.TestCase):
+    """"Hull damaged." is the line of the player whose ship it is (27 Dec: player 1's computer said it for player 2's ship)."""
+
+    def setUp(self):
+        root = ET.parse(PATCH).getroot()
+        here = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerShipDamage']/cues"
+        self.stock_check = [r for r in root.findall('replace') if r.get('sel').startswith(here)]
+        self.cues = {c.get('name'): c for a in root.findall('add') if a.get('sel') == here for c in a}
+
+    def test_the_stock_cue_keeps_player_1s_ship_and_a_game_without_a_session(self):
+        self.assertEqual(len(self.stock_check), 1)
+        was = re.search(r"check_value\[@value='([^']+)'\]/@value$", self.stock_check[0].get('sel')).group(1)
+        self.assertEqual(self.stock_check[0].text, was + ' and (not @global.$X4LAN_Players.count or @global.$X4LAN_Players.{1}.container == event.object)')
+
+    def test_every_other_player_aboard_has_a_worst_hit_and_two_seconds_of_their_own(self):
+        hears = self.cues['X4LAN_ShipHullDamaged']
+        self.assertEqual({e.get('group') for e in hears.find('conditions/check_any')}, {'global.$PlayerContainerGroup'})
+        self.assertIn('global.$X4LAN_Companies', hears.findall('conditions/check_value')[1].get('value'))   # own companies: a slot's own ship
+        each = hears.find('actions/do_if[@value="$Level"]/do_all')
+        self.assertEqual(each.get('exact'), 'global.$X4LAN_Players.count')
+        asked = each.find('do_if').get('value')
+        for part in ('$I gt 1', '@$P.container == event.object', 'player.age ge $P.$X4LAN_HullNext'):
+            self.assertIn(part, asked)
+        worse, first = each.find('do_if')
+        self.assertEqual(worse.find('set_value').get('exact'), '[$P.$X4LAN_HullLevel, $Level].max')
+        self.assertEqual([c.tag for c in first], ['set_value', 'signal_cue_instantly'])                      # one line on its way, not one a hit
+
+    def test_the_line_goes_through_that_players_relay_and_frees_the_next(self):
+        say = self.cues['X4LAN_ShipHullSay']
+        self.assertEqual(say.find('delay').get('exact'), '200ms')
+        steps = say.find('actions/do_if')
+        self.assertEqual(steps.findall('set_value')[1].get('exact'), '[event.param, X4LAN_ShipHullSpeak, event.param.$X4LAN_HullLevel, $X4LAN_Relay]')
+        self.assertEqual(steps.find('include_actions').get('ref'), 'X4LAN_SlotRelay')
+        self.assertEqual((steps[-2].get('name'), steps[-2].get('exact')), ('event.param.$X4LAN_HullNext', 'player.age + 2s'))
+        self.assertEqual((steps[-1].tag, steps[-1].get('name')), ('remove_value', 'event.param.$X4LAN_HullLevel'))
+
+    def test_the_lines_are_the_stock_ones(self):
+        mine = {c.get('value'): c.find('speak') for c in self.cues['X4LAN_ShipHullSpeak'].find('actions')}
+        self.assertEqual({v: (s.get('line'), s.get('priority')) for v, s in mine.items()},
+                         {'event.param == 2': ('55', '20'), 'event.param == 3': ('56', '30'), 'event.param == 4': ('52', '40')})
+
+    @unittest.skipUnless(STOCK and etree is not None, SKIP_STOCK)
+    def test_the_numbers_are_the_stock_ones(self):
+        damage = patched().xpath("/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerShipDamage']/cues")[0]
+        stock, mine = (damage.xpath(f"cue[@name='{n}']")[0] for n in ('PlayerShipHullDamaged', 'X4LAN_ShipHullDamaged'))
+        percent = lambda cue: [c.get('value') for c in cue.xpath('.//*[contains(@value,"hullpercentage")]')]
+        self.assertEqual(percent(mine), percent(stock))
+        self.assertEqual([(e.tag, e.get('group')) for e in mine.find('conditions/check_any')], [(e.tag, e.get('group')) for e in stock.find('conditions/check_any')])
+        said = {(s.get('line'), s.get('priority')) for s in damage.xpath("cue[@name='PlayerShipDamageFeedback']//speak")}
+        self.assertEqual(said - {('50', '10')}, {(s.get('line'), s.get('priority')) for s in damage.xpath("cue[@name='X4LAN_ShipHullSpeak']//speak")})   # 50: X4 never says it
+        self.assertEqual(damage.xpath("cue[@name='PlayerShipDamageFeedback']/delay")[0].get('exact'), damage.xpath("cue[@name='X4LAN_ShipHullSay']/delay")[0].get('exact'))
 
 
 @unittest.skipUnless(STOCK and etree is not None, SKIP_STOCK)

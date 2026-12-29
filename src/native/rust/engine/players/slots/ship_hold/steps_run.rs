@@ -237,7 +237,9 @@ fn settle(from: u32, now: u64, deal: &Deal) -> &'static str {
         return "gone";
     };
     // what this PC's copy did since the last step first
-    if let Some(hold) = world::hold_of(ship).filter(|_| own_ship::whose(ship.runtime_id().unwrap_or(0)) == from) {
+    if let Some(hold) =
+        world::hold_of(ship).filter(|_| own_ship::whose(ship.runtime_id().unwrap_or(0)) == from)
+    {
         follow(from, 0, now, ship, &hold);
     }
     let what = with_orders(ship, deal.ship, |orders| {

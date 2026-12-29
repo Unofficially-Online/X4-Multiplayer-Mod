@@ -467,24 +467,27 @@ static void join_bullet_flight(const join_bullet_rec *a, join_bullet_rec *b) {
                 {JOIN_BULLET_SCALE, 0x60, 8},
                 {JOIN_BULLET_SCALE, 0x80, 12}};
     const uint32_t shape = JOIN_BULLET_NO_MOTION | JOIN_BULLET_BEAM;
-    const int beam = a->motion_kind == JOIN_BULLET_SCALE;
-    unsigned char *motion = NULL;
+    const int grows = a->motion_kind == JOIN_BULLET_SCALE, beam = a->flags & JOIN_BULLET_BEAM;
+    unsigned char *motion = NULL, *inner = NULL;
     uint64_t runtime;
     int wrote = 0;
-    if ((a->flags & b->flags & JOIN_BULLET_NO_MOTION) ||
-        (beam && !((a->flags | b->flags) & JOIN_BULLET_BEAM))) {
-        return; /* neither has one; a beam that does not sweep */
+    if (a->flags & b->flags & JOIN_BULLET_NO_MOTION) {
+        return; /* neither has one */
     }
     memcpy(&runtime, b->bullet + 8, 8);
     unsigned char *object = join_object(runtime);
     if (a->motion_kind != b->motion_kind || ((a->flags ^ b->flags) & shape) || !object ||
         !join_read(object + JOIN_CONTROLLER, &motion, 8) || !motion ||
-        (beam && (!join_read(motion + JOIN_BULLET_INNER, &motion, 8) || !motion))) {
+        (grows && !join_read(motion + JOIN_BULLET_INNER, &inner, 8)) || (beam && !inner)) {
         ++join_bul_flight_missing;
         return;
     }
+    if (grows) {
+        wrote = join_bullet_growth(a, b, motion, inner);
+        motion = inner;
+    }
     for (unsigned i = 0; i < sizeof(part) / sizeof(part[0]); i++) {
-        if (part[i].kind == a->motion_kind) {
+        if (part[i].kind == a->motion_kind && (!grows || beam)) {
             wrote |= join_poke((uintptr_t)(motion + part[i].at), a->motion + part[i].at, part[i].bytes);
             memcpy(b->motion + part[i].at, a->motion + part[i].at, part[i].bytes);
         }

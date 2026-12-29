@@ -19,8 +19,9 @@ static void test_tp_walk_make(void) {
     test_tp_walk_jump(code, 0x47, 0x100);
     /* movaps xmm12,[rsp]; add rsp,16; pop r15; ret */
     memcpy(code + 0x60, "\x44\x0f\x28\x24\x24\x48\x83\xc4\x10\x41\x5f\xc3", 12);
-    assert(x4_traffic_start_bytes(code + 0x80, &tp_render_state.only, code + 0x20, code + 0x40) == 66);
-    assert(x4_traffic_end_bytes(code + 0x100, &tp_render_state.only, &tp_render_state.kept, code + 0x60) == 77);
+    assert(x4_traffic_start_bytes(code + 0x80, &tp_render_state.only, code + 0x20, code + 0x40) == 69);
+    assert(x4_traffic_end_bytes(code + 0x100, &tp_render_state.only, &tp_render_state.kept,
+                                &tp_render_state.own, code + 0x60) == 94);
     FlushInstructionCache(GetCurrentProcess(), code, 4096);
     test_tp_walk = (test_tp_walk_fn)(void *)code;
 }
@@ -44,6 +45,14 @@ static void test_tp_meet_traffic(void *network, void *zone, void *view) {
     test_tp_walk(pass ? 7.0 : 6.5, object, &seen);
     *(pass ? &test_tp_meeting.pass_starts : &test_tp_meeting.render_starts) += seen != 0 && seen < 6.0;
 }
+/* The pass's update with a stub that does not know the pass. */
+static void test_tp_refuse_traffic(void *network, void *zone, void *view) {
+    (void)zone;
+    (void)view;
+    double seen = 0;
+    tp_render_state.only = 1;
+    test_tp_walk(9.0, *(unsigned char **)((unsigned char *)network + 0x40), &seen);
+}
 static DWORD WINAPI test_tp_meet_render(void *unused) {
     (void)unused;
     tp_render(test_tp_meeting.network, test_rc_zone, NULL);
@@ -53,7 +62,7 @@ static void test_tp_meet(unsigned char *network, unsigned char *object) {
     const LONG64 zones = tp_zones, calls = tp_calls, renders = tp_render_state.calls,
                  held = tp_render_state.held, stubs = rc_stub_calls[TP_RENDER_CALL],
                  checks = rc_stub_calls[TQ_CHECK_CALL];
-    const DWORD only = tp_render_state.only;
+    const LONG64 only = tp_render_state.only;
     const int still = tp_still;
     const tp_traffic_fn native = tp_traffic_native;
     tp_traffic_native = test_tp_meet_traffic;
@@ -66,7 +75,7 @@ static void test_tp_meet(unsigned char *network, unsigned char *object) {
         memcpy(object + X4_OFF_MASS_TRAFFIC_OBJECT_LAST_UPDATE_TIME, &time, 8);
         tp_still = mode;
         tp_render_state.only = 1;
-        tp_render_state.kept = tp_render_state.met = 0;
+        tp_render_state.kept = tp_render_state.own = tp_render_state.refused = tp_render_state.met = 0;
         test_tp_meeting.pass_starts = test_tp_meeting.render_starts = 0;
         HANDLE thread = CreateThread(NULL, 0, test_tp_meet_render, NULL, 0, NULL);
         assert(thread && WaitForSingleObject(test_tp_meeting.in, 20000) == WAIT_OBJECT_0);
@@ -79,6 +88,7 @@ static void test_tp_meet(unsigned char *network, unsigned char *object) {
          * the pass starts the window, whatever the render pass does meanwhile, and its time stays. */
         assert(test_tp_meeting.pass_starts == (mode ? 1 : 0) && time == (mode ? 7.0 : 5.0));
         assert(!test_tp_meeting.render_starts && tp_render_state.kept == 1 && !tp_render_state.inside);
+        assert(tp_render_state.own == 1 && !tp_render_state.refused); /* the pass's one write */
     }
     /* No pass in 'view' (only 0): both stubs are X4's own code. */
     double time = 5.0, seen = 0;
@@ -86,7 +96,19 @@ static void test_tp_meet(unsigned char *network, unsigned char *object) {
     tp_render_state.only = 0;
     test_tp_walk(7.0, object, &seen);
     memcpy(&time, object + X4_OFF_MASS_TRAFFIC_OBJECT_LAST_UPDATE_TIME, 8);
-    assert(seen == 5.0 && time == 7.0 && tp_render_state.kept == 1);
+    assert(seen == 5.0 && time == 7.0 && tp_render_state.kept == 1 && tp_render_state.own == 2);
+    /* The mark decides, not the thread: one out of reach above this frame and one below it are strangers. */
+    const LONG64 strangers[] = {(LONG64)(uintptr_t)&time + 2 * X4_TRAFFIC_STACK_SPAN,
+                                (LONG64)(uintptr_t)&time - X4_TRAFFIC_STACK_SPAN};
+    for (unsigned k = 0; k < 2; k++) {
+        tp_render_state.only = strangers[k];
+        test_tp_walk(8.0, object, &seen);
+        memcpy(&time, object + X4_OFF_MASS_TRAFFIC_OBJECT_LAST_UPDATE_TIME, 8);
+        assert(seen == 0 && time == 7.0 && tp_render_state.kept == (LONG64)k + 2 && tp_render_state.own == 2);
+    }
+    /* A pass whose own write is kept back, as on a Mac until 0.29.5.4, is counted. */
+    tp_traffic_native = test_tp_refuse_traffic;
+    assert(tq_check(network, test_rc_zone) == 1 && tp_render_state.refused == 1 && tp_render_state.own == 2);
     CloseHandle(test_tp_meeting.in);
     CloseHandle(test_tp_meeting.out);
     VirtualFree((void *)test_tp_walk, 0, MEM_RELEASE);
@@ -95,7 +117,7 @@ static void test_tp_meet(unsigned char *network, unsigned char *object) {
     tp_calls = calls;
     tp_render_state.calls = renders;
     tp_render_state.held = held;
-    tp_render_state.kept = tp_render_state.met = 0;
+    tp_render_state.kept = tp_render_state.own = tp_render_state.refused = tp_render_state.met = 0;
     tp_render_state.only = only;
     tp_still = still;
     rc_stub_calls[TP_RENDER_CALL] = stubs;
@@ -151,21 +173,20 @@ static void test_tp_render(unsigned char *network, unsigned char *object) {
 static void test_tp_hook_code(void) {
     unsigned char code[128];
     void *word;
-    assert(tp_hook_stub_bytes(code) == 88 && !memcmp(code, "\x41\x0f\x28\xd4\x48\x8b\xd6\x49\xbb", 9));
+    assert(tp_hook_stub_bytes(code) == 90 && !memcmp(code, "\x41\x0f\x28\xd4\x48\x8b\xd6\x49\xbb", 9));
     memcpy(&word, code + 9, 8);
     assert(word == &tp_render_state.skip);
     assert(code[17] == 0x49 && code[18] == 0xba);
     memcpy(&word, code + 19, 8);
     assert(word == &tp_render_state.only);
-    assert(!memcmp(code + 27, "\x45\x8b\x1b\x45\x8b\x12\x65\x44\x3b\x1c\x25\x48\0\0\0\x74\x1e",
-                   17)); /* je skip (74) */
-    assert(!memcmp(code + 44, "\x45\x85\xd2\x74\x0b\x65\x44\x3b\x14\x25\x48\0\0\0\x75\x0e",
-                   16)); /* je call (60), jne skip */
-    assert(!memcmp(code + 60, "\xff\x25\0\0\0\0", 6) && !memcmp(code + 74, "\xff\x25\0\0\0\0", 6));
-    assert(44 + 0x1e == 74 && 49 + 0x0b == 60 && 60 + 0x0e == 74);
-    memcpy(&word, code + 66, 8);
+    assert(!memcmp(code + 27, "\x4d\x8b\x1b\x4c\x2b\xdc\x49\x81\xfb\0\0\1\0\x72\x22", 15)); /* jb skip (76) */
+    assert(!memcmp(code + 42, "\x4d\x8b\x12\x4d\x85\xd2\x74\x0c", 8)); /* je call (62) */
+    assert(!memcmp(code + 50, "\x4c\x2b\xd4\x49\x81\xfa\0\0\1\0\x73\x0e", 12)); /* jae skip */
+    assert(!memcmp(code + 62, "\xff\x25\0\0\0\0", 6) && !memcmp(code + 76, "\xff\x25\0\0\0\0", 6));
+    assert(42 + 0x22 == 76 && 50 + 0x0c == 62 && 62 + 0x0e == 76);
+    memcpy(&word, code + 68, 8);
     assert(word == X4P(TP_HOOK_CALL));
-    memcpy(&word, code + 80, 8);
+    memcpy(&word, code + 82, 8);
     assert(word == X4P(TP_HOOK_AFTER));
 }
 /* members.h: the running sum over the members of a network. Two PCs hold the same members at other addresses and in

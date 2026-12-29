@@ -3,10 +3,10 @@
 //! callee-saved registers and its stack position, `escape` goes back there. X4's frames between hold no lock and no
 //! owned memory at our sites (READ: Weapon::Move, the decision); no guard frame of ours stands between them.
 use x4::Cell;
-use x4::register::Register;
-use x4::tls::ThreadLocal;
 use x4::hook::Code;
 use x4::patch::{self, CodePage, UnwindOp};
+use x4::register::Register;
+use x4::tls::ThreadLocal;
 use x4::{Address, image};
 
 /// The page: both stubs, then the jumps of the re-routed sites.
@@ -29,7 +29,8 @@ const DONE_AT: usize = 105;
 
 /// `enter`: 8 pushes, 0xc8 bytes (0x20 home, xmm6..15, the stack word's address), call r9.
 const ENTER_CODE: [u8; 210] = [
-    0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, // push rbp rbx rsi rdi r12..r15
+    0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+    0x57, // push rbp rbx rsi rdi r12..r15
     0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00, // sub rsp, 0xc8
     0x0f, 0x29, 0x74, 0x24, 0x20, // movaps [rsp+0x20], xmm6
     0x0f, 0x29, 0x7c, 0x24, 0x30, // xmm7

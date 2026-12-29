@@ -209,7 +209,9 @@ mod linux_freeze {
     /// One zero-heap pass over `/proc/self/task`: signal each un-frozen sibling thread with SIGUSR2.
     fn pass(frozen: &Frozen, pid: c_int, me: u32) -> Option<usize> {
         // SAFETY: read-only directory open on /proc/self/task with O_CLOEXEC.
-        let fd = unsafe { libc::open(c"/proc/self/task".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        let fd = unsafe {
+            libc::open(c"/proc/self/task".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        };
         if fd < 0 {
             return None;
         }
@@ -218,7 +220,8 @@ mod linux_freeze {
         let mut failed = false;
         loop {
             // SAFETY: stack buffer passed to Linux getdents64 syscall.
-            let got = unsafe { libc::syscall(libc::SYS_GETDENTS64, fd, buffer.as_mut_ptr(), size_of_val(&buffer)) };
+            let got =
+                unsafe { libc::syscall(libc::SYS_GETDENTS64, fd, buffer.as_mut_ptr(), size_of_val(&buffer)) };
             if got <= 0 {
                 break;
             }

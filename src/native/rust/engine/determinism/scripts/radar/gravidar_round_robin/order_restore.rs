@@ -3,7 +3,7 @@ use x4::data::gravidar;
 use x4::{Address, os, thread};
 
 use super::c_api as c;
-use super::order_apply::{place, snapshot};
+use super::order_apply::{place, set_end, snapshot};
 use super::state::{add, stage, table};
 use super::types::STRIDE;
 use super::x4_needs::{list_lock, ready_lock};
@@ -30,6 +30,9 @@ fn restore_locked(worker: Address) -> Option<()> {
         place(begin, index, table(&c::perm).at(index) as usize);
     }
     priority.store_plain(c::priority_native.get());
+    if c::left.get() != 0 {
+        set_end(worker, bounds[0] + count * STRIDE);
+    }
     c::permuted.set(0);
     add(&c::order_restores, 1);
     Some(())

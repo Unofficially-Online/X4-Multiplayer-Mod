@@ -2,10 +2,10 @@
 use core::ffi::c_void;
 
 use x4::Address;
-use x4::data::gravidar;
+use x4::data::{gravidar, std_vector};
 
 use super::c_api as c;
-use super::cursor_read::list;
+use super::cursor_read::{list, round};
 use super::keys_resolve::{PlanError, plan};
 use super::state::{add, hash_word, stage, table};
 use super::types::{BASIS, CAPACITY, ORDER, STRIDE};
@@ -23,7 +23,13 @@ pub fn place(begin: Address, from: usize, to: usize) {
     c::place(begin.offset(to * STRIDE), from);
 }
 
-/// Save the original vector and its priority along with the identities actually written to the list.
+/// Where X4's vector ends.
+pub fn set_end(worker: Address, end: usize) {
+    worker.offset(gravidar::SECTOR_LIST).offset(std_vector::proposed::END).store_plain(end);
+}
+
+/// Save the original vector and its priority along with the identities actually written to the list. For the pass
+/// a late joiner's list ends before the entries that are left out.
 fn apply_locked(worker: Address) -> Result<(), PlanError> {
     let (bounds, count) = list(worker, CAPACITY).ok_or(PlanError::Unreadable)?;
     let priority = worker.offset(gravidar::PLAYER_SECTOR_INDEX);
@@ -35,6 +41,7 @@ fn apply_locked(worker: Address) -> Result<(), PlanError> {
     let mut hash = BASIS;
     let perm = table(&c::perm);
     let keys = table(&c::keys);
+    let kept = round(count) as usize;
     snapshot(begin, count);
     for new in 0..count {
         let old = perm.at(new) as usize;
@@ -44,16 +51,24 @@ fn apply_locked(worker: Address) -> Result<(), PlanError> {
         if native < count as u64 && old as u64 == native {
             portable = new as u64;
         }
-        hash = hash_word(hash, keys.at(old));
+        if new < kept {
+            hash = hash_word(hash, keys.at(old));
+        }
+    }
+    let mut end = bounds[1];
+    if c::left.get() != 0 {
+        end = bounds[0] + kept * STRIDE;
+        set_end(worker, end);
+        add(&c::left_passes, 1);
     }
     priority.store_plain(portable);
     table(&c::order_bounds).set_at(0, bounds[0]);
-    table(&c::order_bounds).set_at(1, bounds[1]);
+    table(&c::order_bounds).set_at(1, end);
     c::order_count.set(count as u32);
     c::priority_native.set(native);
     c::priority_portable.set(portable);
     add(&c::order_moved, moved);
-    let key = if portable < count as u64 { keys.at(perm.at(portable as usize) as usize) } else { u64::MAX };
+    let key = if portable < kept as u64 { keys.at(perm.at(portable as usize) as usize) } else { u64::MAX };
     c::order_hash.set(hash_word(hash, key));
     c::permuted.set(1);
     add(&c::orders, 1);

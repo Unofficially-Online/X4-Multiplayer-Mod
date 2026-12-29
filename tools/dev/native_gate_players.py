@@ -104,7 +104,7 @@ UI_REPLAY_FILES = (('ui/native_gate_ui_replay_core.lua',) + session_defaults.BOT
 UI_REPLAY_FAMILIES = ('travel', 'target', 'orders', 'autopilot', 'dock', 'weapons', 'missiles', 'queue', 'events', 'flight', 'trade', 'missions', 'build',
                       'assets', 'conversation', 'faction', 'inventory')
 UI_GUARD_GROUPS = ('flight', 'orders', 'fleet', 'trade', 'faction', 'assets', 'build', 'conflict', 'missions', 'events', 'conversation',
-                   'session', 'cheat', 'editor')   # presentation/ui/replay/ui_guard.h
+                   'session', 'cheat', 'editor', 'mods', 'reads')   # presentation/ui/replay/ui_guard.h
 UI_REPLAY_FLIGHT = ('autopilot', 'dock', 'weapons')
 # The scripted run without people, per client, ticks relative to the window start: the J key's record and the FFI
 # entry for travel, target and match speed; slot 1 as well, it takes the same path through its own functions.
@@ -782,7 +782,8 @@ def story_config(session):
     # A session's start stories (native_gate_session_start.py story_files): slot k's start script runs for slot k.
     stories = session_start.story_slots((session or {}).get('slots'))
     # ...and its own copies of stock plots (native_gate_plot_copies.py): {[k]={<story or false>, '<Copy>.<Cue>', ...}}.
-    plots = session_start.plot_copies.slot_plots((session or {}).get('slots'))
+    # ...player 1's own too in one shared company ([1]={false,'<Copy>.<Cue>'}; plot_copies.all_plots).
+    plots = session_start.plot_copies.all_plots(session)
     ready = session_start.plot_copies.first_plots(session)
     if ready:   # player 1's plots begun with their result: the story MD's PlotReady, signalled once by the probe
         lines.append('X4LAN_CONFIG.native_gate_plot_ready = {' + ','.join(str(j) for j in range(1, len(ready) + 1)) + '}')
@@ -816,9 +817,14 @@ def story_config(session):
     # module="<base start>" and the plots that continue it), also when no slot plays a copy of it: nobody's, its
     # calls, lines and hints were every player's (showcase take of 26 Nov: player 1's Envoy calls on both clients).
     base = set(session_start.session_base_story(session)) if session else set()
-    first = sorted(({e['script'] for entries in plots.values() for e in entries} | base) - {s['script'] for s in stories.values()})
-    if len(first) > 8:   # players/missions/mission_owners.h MPP_FIRST: the probe would stop the session at its start
-        raise ValueError(f'{len(first)} stock scripts run as copies ({", ".join(first)}); the gate keeps 8')
+    # Not X4's script of a plot whose copies hand it their result (plot_copies.share_way, one shared company): it is nobody's
+    # until one of them does. Player 1's own copy is his by name, as theirs are by their begin.
+    first = sorted(({e['script'] for entries in plots.values() for e in entries if not e.get('shares')} | base |
+                    {e['copy'] for e in plots.get(1, ())}) - {s['script'] for s in stories.values()})
+    # players/missions/mission_owners.h MPP_FIRST (128: 41 relays and cover scripts, 7 x 5 copies of a continued game, these):
+    # the probe would stop the session at its start.
+    if len(first) > 32:
+        raise ValueError(f'{len(first)} stock scripts run as copies ({", ".join(first)}); the gate keeps 32')
     if first:
         lines.append('X4LAN_CONFIG.native_gate_plot_first = {' + ','.join(f"'{name}'" for name in first) + '}')
     return lines, stories, plots, ready
@@ -829,12 +835,12 @@ def build_overlay(args):
     if out.exists():
         raise ValueError(f'{out} exists; refusing to overwrite')
     config = base/'ui/config.lua.append'
-    files = (base/'ui.xml.files').read_text().split()
+    files = (base/'ui.xml.files').read_text(encoding='utf-8').split()
     if 'ui/native_gate_probe.lua' not in files or not config.is_file() or not ((base/'native/x4lan_gate_64.dll').is_file() or (base/'native/libx4lan_gate_64.so').is_file()):
         raise ValueError('base is not a native gate overlay (probe, config or gate library missing)')
     lines, plan, orders = config_block(args)
     story_lines, stories, plots, ready = story_config(getattr(args, 'session_data', None))
-    lines += story_lines
+    lines += story_lines + session_start.left_out_config(getattr(args, 'session_data', None))
     # Story milestones (tools/dev/native_gate_milestones.py): the listener MD of a session's stories and, unless
     # --milestone-saves off, a save of the world at each; a continued session's restore (native_gate_continue).
     milestone_session = getattr(args, 'session_data', None)
@@ -842,7 +848,7 @@ def build_overlay(args):
     if milestone_session:   # every session overlay: its saves (milestones, a person's, the periodic ones) can be continued
         lines += (milestones.config_lines(milestone_rows, args.milestone_saves == 'on') + milestones.continue_lines(milestone_session)
                   + milestones.owned_lines(milestone_session) + session_start.late_config_lines(milestone_session))
-    stripped = strip_own(config.read_text())
+    stripped = strip_own(config.read_text(encoding='utf-8'))
     # A session base (native_gate_test, slot, port, token) runs the session defaults (native_gate_defaults.lua): its checks
     # read the effective base, and the overlay writes only the lines that differ from the defaults.
     effective_base, report = session_defaults.effective(stripped)
@@ -902,7 +908,7 @@ def build_overlay(args):
         return shutil.copy2(src, dst)
 
     shutil.copytree(base, out, ignore=shutil.ignore_patterns(*ignore), copy_function=_copy_base_entry)
-    session_start.write_story_files(out, stories, plots, ready)
+    session_start.write_story_files(out, stories, plots, ready, session_start.terran_way(getattr(args, 'session_data', None)))
     if milestone_session:
         (out/milestones.MD_FILE).parent.mkdir(parents=True, exist_ok=True)
         (out/milestones.MD_FILE).write_text(milestones.milestones_md(milestone_rows, milestones.story_roots(milestone_session),
@@ -980,15 +986,15 @@ def build_overlay(args):
         # A test session (native_gate_test_missions = true): the test missions' MD and script ops (tools/dev/test_missions.py)
         if test_missions.wanted(args.set):
             order = test_missions.ship(out, order)
-    (out/'ui.xml.files').write_text('\n'.join(order) + '\n')
-    (out/'ui/config.lua.append').write_text(text)
-    (out/'player-identity-plan.json').write_text(json.dumps(plan, indent=1, sort_keys=True) + '\n')
+    (out/'ui.xml.files').write_text('\n'.join(order) + '\n', encoding='utf-8')
+    (out/'ui/config.lua.append').write_text(text, encoding='utf-8')
+    (out/'player-identity-plan.json').write_text(json.dumps(plan, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     if world:
-        (out/'session.json').write_text(json.dumps(world, indent=1, sort_keys=True) + '\n')
+        (out/'session.json').write_text(json.dumps(world, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     if not getattr(args, 'no_manifest', False):
         manifest = {str(f.relative_to(out)).replace('\\', '/'): hashlib.sha256(f.read_bytes()).hexdigest()
                     for f in sorted(out.rglob('*')) if f.is_file()}
-        (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     return out, plan
 
 
@@ -1099,7 +1105,7 @@ def build_parser():
     common.add_argument('--setup-tick', type=int, default=20)
     common.add_argument('--milestone-saves', choices=('on', 'off'), default='on',
                         help="with --session: every client saves the world at each story milestone (tools/dev/native_gate_milestones.py); "
-                             'off: the milestones are only logged (a session with Linux clients or open slots)')
+                             'off: the milestones are only logged (a session with Linux clients)')
     common.add_argument('--orders', choices=('demo', 'none'), help='scripted ownership check over the input wire, also with --source wire (default: demo for script)')
     common.add_argument('--no-block-orders', dest='block_orders', action='store_false', default=None,
                         help='wire sessions: leave the stock order/travel menus active (they act on one client only)')

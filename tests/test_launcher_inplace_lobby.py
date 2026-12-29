@@ -691,6 +691,7 @@ class InPlace(unittest.TestCase):
         self.game.played = 1
         order = []
         self.game.trim = lambda: order.append('trim') or True
+        self.game.no_game = lambda: order.append('no_game')
         opts = mock.Mock(show=True, player_closes=True)
         result = {'outcome': 'played', 'to_page': True}
         thread = self.menu_reached_later()
@@ -701,7 +702,7 @@ class InPlace(unittest.TestCase):
         thread.join()
         self.assertIs(netlobby.HANDED[0], self.game)
         self.assertTrue(self.game.again)
-        self.assertEqual(order, ['trim', 'ram_check'])
+        self.assertEqual(order, ['trim', 'ram_check', 'no_game'])
         self.assertEqual((self.game.target / 'lobby' / 'state.lua').read_text(), netlobby.TO_PAGE_STATE)
         flow.state.stick.assert_not_called()
         # next_round_options preserves inplace log & clears rejoin without starting progress popup
@@ -1032,7 +1033,8 @@ class TakeFallsBack(unittest.TestCase):
         def install(overlay, seed):
             raise error
         game = mock.Mock(lock=threading.RLock(), proc=Proc(), target=Path('t'), leave=(), log=lines.append,
-                         install_in_place=install, mods_key='')   # started without mods (mods.py), as the game
+                         install_in_place=install, mods_key='',   # started without mods (mods.py), as the game
+                         profile_id=45870)   # take_refusal asks this profile's mod options
         game.refusal.return_value = None
         game.leave_out.return_value = ()
         game.take_refusal = lambda form: netlobby.LobbyGame.take_refusal(game, form)

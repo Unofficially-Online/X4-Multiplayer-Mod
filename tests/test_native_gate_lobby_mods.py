@@ -84,6 +84,29 @@ class NativeForm(views.Views):
         self.mod_buttons(drawn)[-1].handlers.onClick()                          # off: it leaves the short list
         self.assertEqual(self.requests(g)[-1], 'MOD|after_the_fall|off')
 
+    def test_what_came_along_with_a_mod_is_said(self):
+        lua, g = self.start()
+        shown = state(FIFTY)
+        self.assertFalse([t for t in self.show(lua, g, shown).texts() if t.startswith('Also on')])
+        lua, g = self.start()
+        drawn = self.show(lua, g, views.state_of({'name': 'mods', 'phase': 'idle', 'lines': ['Ready.'], 'host_mods': FIFTY,
+                                                  'host_mods_note': ['Also on, Trader needs it: The API', 'Trader can also use X (off)']}, stamp=1))
+        self.clean(g)
+        self.assertIn('Also on, Trader needs it: The API', drawn.texts())
+        self.assertIn('Trader can also use X (off)', drawn.texts())
+
+    def test_a_mod_that_stays_off_shows_off_at_once(self):
+        lua, g = self.start()
+        g.X4LAN_LOBBY.now = lua.eval('function() return 100 end')
+        self.show(lua, g, state(FIFTY, stamp=1))
+        folder = next(row['folder'] for row in FIFTY if not row['on'])
+        g.X4LAN_LOBBY.mods_send(folder, True)
+        on = lua.eval('function(folder) for _, e in ipairs(X4LAN_LOBBY.mods_list()) do if e.folder == folder then return e.on end end end')
+        self.assertTrue(on(folder))                                # the click shows at once
+        self.show(lua, g, views.state_of({'name': 'mods', 'phase': 'idle', 'lines': ['Ready.'], 'host_mods': FIFTY,
+                                          'host_mods_note': ['It stays off. It needs X, which this PC does not have']}, stamp=2))
+        self.assertFalse(on(folder))                               # the launcher said no: not 4 seconds later
+
     def test_stale_state_poll_does_not_snap_back_pending_mod_toggle(self):
         lua, g = self.start()
         g.clock = 10.0

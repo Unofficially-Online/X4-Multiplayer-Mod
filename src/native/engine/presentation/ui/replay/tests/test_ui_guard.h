@@ -56,6 +56,64 @@ static const char *test_uiguard_lua_string(void *L, int index, size_t *length) {
     }
     return s;
 }
+/* Lua's stack for the page that calls: the files' names, from the caller outwards. */
+static const char *const *test_uiguard_sources;
+static int test_uiguard_getstack(void *L, int level, uiguard_debug *record) {
+    (void)L;
+    for (int i = 0; i <= level; i++) {
+        if (!test_uiguard_sources[i]) {
+            return 0;
+        }
+    }
+    record->words[0] = test_uiguard_sources[level];
+    return 1;
+}
+static int test_uiguard_getinfo(void *L, const char *what, uiguard_debug *record) {
+    (void)L;
+    assert(!strcmp(what, "S"));
+    record->words[UIGUARD_DEBUG_SOURCE] = record->words[0];
+    return 1;
+}
+/* A stack that is no longer where Lua's mark of it stands. */
+static int test_uiguard_getstack_old(void *L, int level, uiguard_debug *record) {
+    record->words[0] = *(const char *const *)(uintptr_t)(16 + level); /* a fault */
+    return L != NULL;
+}
+static int test_uiguard_named(const char *const *sources, const char *name) {
+    char out[UIGUARD_ARGS_TEXT];
+    test_uiguard_sources = sources;
+    uiguard_page_name(&test_uiguard_sources, out);
+    return !strcmp(out, name);
+}
+#define TUG_NAMED(name, ...) assert(test_uiguard_named((const char *const[]){__VA_ARGS__, NULL}, name))
+/* The page that calls, as in Rust (ui_guard/caller_find.rs). */
+static void test_ui_guard_caller(void) {
+    uiguard_pages.getstack = test_uiguard_getstack;
+    uiguard_pages.getinfo = test_uiguard_getinfo;
+    TUG_NAMED("a_mod/menu.lua", "=[C]", "extensions/a_mod/ui/addons/x/menu.lua");
+    TUG_NAMED("a_mod/page.lua", "@.\\extensions\\a_mod\\ui\\page.lua", "extensions/other/ui/b.lua");
+    TUG_NAMED("a?mod?1?2/ui.xpl", "@./Extensions/a mod,1:2/ui.xpl");
+    /* a mod's page in the place of one of X4's */
+    TUG_NAMED("ego_menu/menu_interactmenu.xpl", "ui/addons/ego_menu/menu_interactmenu.xpl");
+    /* a text run as Lua is its caller's */
+    TUG_NAMED("a_mod/c.lua", "local a=1\nreturn a -- extensions/no/b.lua", "return 1",
+              "extensions/a_mod/c.lua");
+    /* a long name is cut */
+    TUG_NAMED("a23456789b23456789c23456789d23456789/f.lua",
+              "extensions/a23456789b23456789c23456789d23456789e23456789/f.lua");
+    /* X4's page calls a mod's function back: the mod is named where it can be, else the page that called
+     * it */
+    TUG_NAMED("a_mod/b.lua", "=[C]", "@P:\\SVN\\temp\\menu_map.lua", "extensions/a_mod/b.lua");
+    TUG_NAMED("x4/menu_map.lua", "=[C]", "menu.lua", "@P:\\SVN\\temp\\menu_map.lua");
+    TUG_NAMED("-", "=[C]", "=?");
+    TUG_NAMED("-", "menu.lua");
+    uiguard_pages.getstack = test_uiguard_getstack_old;
+    TUG_NAMED("-", "extensions/a_mod/b.lua");
+    assert(!crash_note_guard_depth);
+    uiguard_pages.getstack = NULL;
+    TUG_NAMED("-", "extensions/a_mod/b.lua");
+    uiguard_pages.getinfo = NULL;
+}
 static unsigned char *test_uiguard_region;
 static DWORD WINAPI test_uiguard_thread(LPVOID unused) {
     (void)unused;
@@ -85,6 +143,7 @@ static void test_uiguard_entry(unsigned i, const char *name, unsigned rva, const
     e->sha = test_uiguard_shas[i];
 }
 static void test_ui_guard(void) {
+    test_ui_guard_caller();
     unsigned char *saved_base = pnat_base, *saved_image = image;
     DWORD saved_ui = ui_thread;
     uint64_t saved_issued = stats.issued, saved_stop = pilot_stop;
@@ -368,14 +427,16 @@ static void test_ui_guard(void) {
         test_uiguard_entry(1, "SignalObject", 0x1c00, c, 5 + sizeof(body), 5, UIGUARD_RET_ZERO, 0, 0, -1, 0,
                            0, UIGUARD_G_EVENTS);
         test_uiguard_entries[0].kind = test_uiguard_entries[1].kind = UIGUARD_LUA;
-        uiguard_count = 2;
+        test_uiguard_entry(2, "SetCommander", 0x1d00, c, 5 + sizeof(body), 5, UIGUARD_RET_ZERO, 0, 0, -1, 0,
+                           0, UIGUARD_G_MODS);
+        uiguard_count = 3;
         uiguard_pins_checked = 0;
         assert(uiguard_pins());
         uiguard_armed = 0;
         assert(uiguard_arm_using(UIGUARD_ALL_GROUPS) && uiguard_args_kind[0] == UIGUARD_ARGS_UI_EVENT &&
                uiguard_args_kind[1] == UIGUARD_ARGS_SIGNAL);
         uiguard_lua_string = test_uiguard_lua_string;
-        assert(uiguard_pass(60) && uiguard_installed_count() == 2);
+        assert(uiguard_pass(60) && uiguard_installed_count() == 3);
         tug_lua_fn ev_fn = (tug_lua_fn)(void *)(region + 0x1b00),
                    sig_fn = (tug_lua_fn)(void *)(region + 0x1c00);
         tug_lua_stack top = {{"TopLevelMenu", "", NULL}}, map = {{"MapMenu", "selection,ship:1", NULL}},
@@ -394,12 +455,33 @@ static void test_ui_guard(void) {
         assert(ev_fn(&map) == 1 && sig_fn(&sig) == 1 &&
                uiguard_refused == 5); /* outside the local phases: X4's own */
         char text[1024];
-        assert(uiguard_refusals_text(text, sizeof(text)) &&
-               !strcmp(text,
-                       "70:AddUITriggeredEvent:events:ui_only:TopLevelMenu/,"
-                       "70:AddUITriggeredEvent:events:refused:MapMenu/selection?ship?1,70:SignalObject:events:refused:accept,"
-                       "70:AddUITriggeredEvent:events:refused:TopLevelMenu/menu_close,70:AddUITriggeredEvent:events:refused:TopLevelMenu/,"
-                       "70:AddUITriggeredEvent:events:refused:-"));
+        { /* a deed no road of ours shares: refused where a page runs, one row however often, the simulation's passes */
+            tug_lua_fn mods_fn = (tug_lua_fn)(void *)(region + 0x1d00);
+            char kept[1024];
+            assert(mods_fn(NULL) == 1 && !uiguard_refused_by[2] && uiguard_refusals_text(kept, sizeof(kept)));
+            uirep_ui_depth = 1;
+            static const char *const page[] = {"=[C]", "extensions/a_mod/ui/page.lua", NULL};
+            test_uiguard_sources = page;
+            uiguard_lua = &test_uiguard_sources;
+            uiguard_pages.getstack = test_uiguard_getstack;
+            uiguard_pages.getinfo = test_uiguard_getinfo;
+            assert(!mods_fn(NULL) && !mods_fn(NULL) && uiguard_refused_by[2] == 2 && uiguard_refused == 7);
+            uiguard_lua = NULL;
+            uiguard_pages.getstack = NULL;
+            uiguard_pages.getinfo = NULL;
+            uirep_ui_depth = 0;
+            assert(uiguard_refusals_text(text, sizeof(text)) &&
+                   !strcmp(text, "70:SetCommander:mods:refused:a_mod/page.lua"));
+            uiguard_refused -= 2;
+            uiguard_refused_by[2] = 0;
+            memcpy(text, kept, sizeof(text));
+        }
+        assert(!strcmp(
+                text,
+                "70:AddUITriggeredEvent:events:ui_only:TopLevelMenu/,"
+                "70:AddUITriggeredEvent:events:refused:MapMenu/selection?ship?1,70:SignalObject:events:refused:accept,"
+                "70:AddUITriggeredEvent:events:refused:TopLevelMenu/menu_close,70:AddUITriggeredEvent:events:refused:TopLevelMenu/,"
+                "70:AddUITriggeredEvent:events:refused:-"));
         assert(uiguard_status(text, sizeof(text)) && strstr(text, "allowed=1 refused=5") &&
                strstr(text, "by=AddUITriggeredEvent:4,SignalObject:1"));
         uiguard_restore();
@@ -856,9 +938,17 @@ static void test_ui_guard_native_image(const char *path) {
     uiguard_installed = 0;
     uiguard_region = NULL;
     memset(uiguard_on, 0, sizeof(uiguard_on));
-    assert(uiguard_install() && uiguard_intact() && uiguard_installed_count() == UIGUARD_ENTRIES);
+    unsigned reads = 0; /* X4's readers of a rule: put in only where a family claims them, none does here */
+    for (unsigned i = 0; i < UIGUARD_ENTRIES; i++) {
+        reads += uiguard_table[i].group == UIGUARD_G_READS;
+    }
+    assert(uiguard_install() && uiguard_intact() && uiguard_installed_count() == UIGUARD_ENTRIES - reads);
     for (unsigned i = 0; i < UIGUARD_ENTRIES; i++) {
         int32_t rel = 0;
+        if (uiguard_table[i].group == UIGUARD_G_READS) {
+            assert(!uiguard_on[i] && !memcmp(X4P(uiguard_table[i].rva), UIGUARD_BYTES(&uiguard_table[i]), 5));
+            continue;
+        }
         memcpy(&rel, X4P(uiguard_table[i].rva) + 1, 4);
         assert(X4P(uiguard_table[i].rva)[0] == 0xe9 &&
                X4P(uiguard_table[i].rva) + 5 + rel == uiguard_stride(i) + UIGUARD_STUB &&

@@ -274,7 +274,7 @@ static void view_latch_player(view_latch_set *set) {
 }
 
 /* Each point's zone, and the zone it left when it is the same point in another sector than at the last latch
- * (and that zone still lives). 1 when a point or its zone differs from the last latch. */
+ * (and that zone still lives), and the zone it came into. 1 when a point or its zone differs from the last latch. */
 static int view_latch_zones(view_latch_set *set) {
     int changed = 0;
     for (unsigned i = 0; i < set->count; i++) {
@@ -296,6 +296,7 @@ static int view_latch_zones(view_latch_set *set) {
         }
         if (!x4_same(set->points[i], view_points[i]) ||
             !x4_same(set->zones[i], view_points_latched.previous_zone[i])) {
+            set->entered[i] = set->zones[i];
             changed = 1;
         }
     }
@@ -328,7 +329,8 @@ static void view_latch_store(const view_latch_set *set, int changed) {
 
 /* Recompute the chains a changed set touches: the sectors the points left (after the scenes' table), the live
  * player object at the first latch when slots are masked (it answered before), the former points that still
- * live, and the new points. */
+ * live, and the new points; then the neighbours of the zones points came into (of every point's zone when the
+ * refresh was owed). */
 static void view_latch_refresh(uint64_t tick, const view_latch_set *set, int first, unsigned owed) {
     if (view_before_refresh) {
         view_before_refresh(tick);
@@ -364,6 +366,7 @@ static void view_latch_refresh(uint64_t tick, const view_latch_set *set, int fir
         }
     }
 #endif
+    view_refresh_neighbours(owed ? set->zones : set->entered, set->count);
 }
 
 /* The phantom players: latch their ships, then recompute the chains of the ships they left and are on now. */
@@ -383,6 +386,7 @@ static void view_latch_phantoms(uint64_t tick, int refresh) {
     for (unsigned i = 0; i < view_points_phantom_set.count; i++) {
         view_refresh_chain(view_points_phantom_set.points[i]);
     }
+    view_refresh_neighbours(view_points_phantoms.zone, view_points_phantom_set.count);
 }
 
 /* Latch this tick's view points. refresh 0 (session/join/join_passes.h: a joiner's latch at its admission, main
@@ -396,6 +400,7 @@ static int view_frame_latch(uint64_t tick, int refresh) {
     memset(set.zones, 0, sizeof(set.zones));
     memset(set.zone_ids, 0, sizeof(set.zone_ids));
     memset(set.left, 0, sizeof(set.left));
+    memset(set.entered, 0, sizeof(set.entered));
     set.count = 0;
     set.source = 0;
     set.suits = 0;

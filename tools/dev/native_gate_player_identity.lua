@@ -100,7 +100,7 @@ end
 -- MD event arguments: flat values only; runtime IDs stay in this process (Lua IDs for MD).
 local function md_args(step,found)
  local a={ordinal=step.ordinal,ordname=tostring(step.ordinal),step=step.step,head=step.head,mode=P.mode,faction=step.faction or '',
-  name=step.name or '',short=step.short or '',mirror=step.mirror or 0,source=step.source or '',
+  name=step.name or '',short=step.short or '',mirror=step.mirror or 0,own=step.own or 0,source=step.source or '',
   occupiedpool=step.occupiedpool or 0,fa=step.fa or '',fb=step.fb or '',value=step.value or 0,
   slotname=tostring(step.slot),macro='',seed=0,x=0,y=0,z=0,yaw=0,hassector=0,sectormacro='',
   -- per-player start steps (kit, wallet, reputation, blueprint, research, known_sector, known)

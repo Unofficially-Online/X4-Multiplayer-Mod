@@ -39,6 +39,11 @@ pub fn export(name: &CStr) -> Option<crate::Address> {
 pub struct LuaState(*mut c_void);
 
 impl LuaState {
+    /// The first argument of a Lua C function, as a hook's saved registers hold it.
+    pub fn from_address(at: crate::Address) -> Self {
+        Self(at.value() as *mut c_void)
+    }
+
     /// True when the raw `lua_State *` pointer is null (e.g. C unit tests invoking `lua_poll(NULL)`).
     pub fn is_null(self) -> bool {
         self.0.is_null()

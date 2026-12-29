@@ -53,6 +53,13 @@ impl<const SIZE: usize> CodePage<SIZE> {
         NonNull::new(page).map(Self)
     }
 
+    /// The page given back to the system, for a test on a private copy of the image: no jump leads to it any more and
+    /// nobody runs on it. A running game keeps its pages.
+    pub fn free(self) {
+        // SAFETY: the page is an allocation of its own (`near`), and the caller's contract above.
+        unsafe { os::VirtualFree(self.0.as_ptr().cast(), 0, os::MEM_RELEASE) };
+    }
+
     /// `near` as the modules that anchor at the image stand-in their tests may redirect: the search starts at
     /// `base` + the running build's RVA of `rva900` (C's `X4B(pnat_base, rva)`, player_settings' and own_throttle's
     /// searches) and its probes stop before `span` (0x70000000 for those two, 0x60000000 for cover_slots and

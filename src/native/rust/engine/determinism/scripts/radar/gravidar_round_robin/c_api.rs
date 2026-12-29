@@ -8,8 +8,8 @@ use x4::{Address, CText};
 
 use super::types::{CAPACITY, CURSOR, ENTRIES, HOLD, ORDER, WORDS};
 use super::{
-    cursor_read, frame_sample, lua_export, order_apply, order_restore, schedule_arm, status_write,
-    worker_bind,
+    cursor_read, frame_sample, lua_export, order_apply, order_leave, order_restore, schedule_arm,
+    status_write, worker_bind,
 };
 
 /// Size of the stack snapshot in bytes.
@@ -20,8 +20,14 @@ fn list(worker: Address, out: *mut u64) -> c_int {
     let Some((_, count)) = cursor_read::list(worker, ENTRIES) else {
         return 0;
     };
-    Address::new(out as usize).store_plain(count as u64);
+    Address::new(out as usize).store_plain(cursor_read::round(count));
     1
+}
+
+/// The session's keys as the join's scratch holds them.
+fn leave_out(session: *const u64, n: c_uint) -> c_int {
+    let session = Address::new(session as usize);
+    flag(order_leave::leave_out(n as usize, |i| session.offset(i * 8).load_plain::<u64>()))
 }
 
 /// The frame scan leaves the entry untouched on a missing, ambiguous or out-of-bounds match.
@@ -66,6 +72,7 @@ x4::c_api! {
                                  reset: u8) -> c_int =
             flag(order_apply::publish_with(native.expect("Gravidar publish"), worker, reset));
         fn ai_sched_publish(worker: *mut c_void, reset: u8) = order_apply::publish(worker, reset);
+        fn ai_sched_leave_out(session: *const u64, n: c_uint) -> c_int = leave_out(session, n);
         fn ai_sched_settle() -> c_int = flag(order_restore::settle());
         fn ai_sched_restore() = order_restore::restore();
         fn ai_sched_arm(mask: c_uint) -> c_int = flag(schedule_arm::arm(mask));
@@ -116,6 +123,9 @@ x4::c_api! {
         permuted: c_int = "ai_sched_permuted";
         schedule_mask: c_uint = "ai_sched_mask";
         order_count: c_uint = "ai_sched_order_count";
+        left: c_uint = "ai_sched_left";
+        left_passes: u64 = "ai_sched_left_passes";
+        left_out: [u8; 4096] = "ai_sched_left_out";
         binds: u64 = "ai_sched_binds";
         boot_checks: u64 = "ai_sched_boot_checks";
         boot_busy: u64 = "ai_sched_boot_busy";

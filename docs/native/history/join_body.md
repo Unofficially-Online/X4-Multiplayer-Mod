@@ -41,3 +41,21 @@ Calling the maker at the admission made nothing (its test or the scene was not t
 names the object, and the ID allocator routes those two IDs when X4 makes the bodies
 (`determinism/creation/runtime_ids.h`, `rid_body_route`). The body's state is then X4's own from the object's
 transform, not the session's, and it is still counted missing.
+
+## A ship that touches without being pushed (27 Dec 2026)
+
+A friend joined a busy game (late-dockseat-0296m9, joined at 2,342) while a medium ship lay against a large one. In
+his first step his X4 pushed the medium ship away by 1.26 m/s and noted the two as stuck in each other; at the host
+the same two touched, step after step, and nothing pushed.
+
+X4's docking script (`order.dock.xml`, on the dock path) switches a ship's answer to touches off
+(`disable_collision_response`) and on again when it has landed; `move.undock.xml` does so for a ship out of a launch
+tube, and boarding pods, claiming spacesuits and collecting drones have it off for good. The action (`0xbf8090`) sets
+one bit, Jolt's sensor bit, in the byte `+0x79` of the ship's first body (`0xbf780`; `0xbf820` clears it). The save
+does not hold it and the script has passed the line, so a loaded ship is solid again. A touch of a sensor stays in
+Jolt's list of touches, with no push and no island: this is why every row of touches looked alike.
+
+The record's `flags` word carries X4's three flag bytes from `+0x38` on. The fourth byte is X4's padding, whatever lies
+there; the saver now puts the body's sensor bit in it (`JOIN_BODY_SENSOR`), and the admission writes the bit where the
+joiner's body has it otherwise (status `body_sensor=`, world row `sensor=1`). No reader of a package looked at that
+word, so the package keeps its version.

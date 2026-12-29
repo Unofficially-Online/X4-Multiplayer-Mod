@@ -22,8 +22,9 @@ static void tp_render(void *network, void *zone, void *view) {
         tp_update(network, zone, view);
         return;
     }
-    InterlockedIncrement64(&tp_render_state.calls);
+    /* In this order: for the pass no render call is about when `inside` is empty and `calls` stands still. */
     void *const outer = InterlockedExchangePointer(&tp_render_state.inside, network);
+    InterlockedIncrement64(&tp_render_state.calls);
     if (tp_still) {
         tp_update(network, zone, view);
         tp_render_end(outer);

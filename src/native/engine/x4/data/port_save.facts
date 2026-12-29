@@ -1,0 +1,26 @@
+# Facts of the save on several threads (x4/save_lanes/): what X4's own save calls and what our threads call of it.
+# Every function here is pinned whole: with other bytes the save stays X4's own.
+
+area save_writer -- the text of a save, from the world to the signed and packed file
+function write_universe  0x8de190  status=proposed  -- the universe element with all below it: (universe, text writer), 1 written
+function write_object  0x8e6570  status=proposed  -- one object with all below it: (universe, object, text writer), 1 written
+function write_children  0x8e6b00  status=proposed  -- an object's own words, then its two containers of children by write_object
+function write_waiting_ships  0x830bb0  status=proposed  -- a zone's traffic: every network's waiting ships are let go, then its rows
+function release_waiting_ships  0x8bd190  status=proposed  -- a traffic network: the ships that wait in it go on
+function write_element  0x12419c0  status=proposed  -- an element's begin, words or end into the queue of the text's job
+function create_element_writer  0x1240f60  status=proposed  -- an element writer over a text writer, with or without a job of its own
+function destroy_element_writer  0x1241d40  status=proposed  -- its end
+function open_element_writer  0xa51170  status=proposed  -- names the element writer's class: the address of its vtable stands in it
+function create_output_buffer  0x1303da0  status=proposed  -- libxml2's output buffer
+function create_text_writer  0x12e1fd0  status=proposed  -- libxml2's text writer over an output buffer
+function flush_output_buffer  0x13054d0  status=proposed  -- libxml2's flush of an output buffer
+function open_output  0x123fad0  status=proposed  -- the record of a file being written; it starts the job that signs, packs and writes
+function run_writer_job  0x12408f0  status=proposed  -- that job
+function open_job_file  0x12407c0  status=proposed  -- the job's file is opened: 1 open
+function close_job_file  0x1240e70  status=proposed  -- the job's file is closed
+function write_text  0x1240b30  status=proposed  -- text signed, packed and written; its last piece is kept back as the tail
+function end_text  0x1240c20  status=proposed  -- the signature into the tail, the tail signed, packed and written
+function write_packed  0x12d3490  status=proposed  -- zlib's gz_write
+function sign_piece  0x14d8b10  status=proposed  -- a piece of text into the signature
+function clear_script_values  0xcbdc30  status=proposed  -- the table of script values is emptied, on both ways out of the save
+function remove_file  0x14cc360  status=proposed  -- a file of the game's or the player's folder is removed: (files, name, 1 the player's, ms to try)

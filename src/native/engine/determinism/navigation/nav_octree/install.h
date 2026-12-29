@@ -198,7 +198,7 @@ static void noct_reset_counters(void) {
     noct_pops = noct_builds = noct_deferrals = noct_join_builds = noct_free_builds = noct_build_us =
             noct_max_build_us = noct_waited = 0;
     noct_joins = noct_join_passes = noct_join_us = noct_max_join_us = noct_last_pending = noct_max_pending =
-            noct_held_deferred = 0;
+            noct_held_deferred = noct_asks_held = 0;
     noct_view_asks = 0;
     noct_requested = noct_published = noct_hides = noct_rerequests = noct_invalidations = noct_stale =
             noct_unrecorded = noct_inline = 0;

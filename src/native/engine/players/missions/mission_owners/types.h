@@ -2,7 +2,9 @@
 
 /* ---- The ownership table ---- */
 
-#define MPP_OWNERS 512u
+#define MPP_OWNERS 2048u
+#define MPP_OWNERS_SWEEP 512u /* from here on the claims of gone cues leave at every 64th place */
+#define MPP_OWNERS_KEPT 64u /* its last places: for missions taken, never for a script's made parts */
 #define MPP_DEPTH 24u /* parents from a frame's cue up to its owner (JOIN_CUE_DEPTH is 64 for any tree) */
 #define MPP_CUE_PARENT 0x158u /* the parent cue (JOIN_CUE_PARENT) */
 #define MPP_CUE_ROOT 0x170u /* an instance's root instance (JOIN_CUE_ROOT; a static cue: 0) */
@@ -18,9 +20,14 @@ typedef struct {
 
 /* ---- Scripts owned by name (gate.mpp_first) ---- */
 
-/* plot copies (two a player), the cover lines (7), the players' relays (8), Timelines (8), approaches (7) */
-#define MPP_FIRST 64u
+/* plot copies (up to five a player with a company each: 35), the cover lines (7), the players' relays (8),
+ * Timelines (8), approaches (8), research (8 and 2), the stock scripts the copies leave to player 1 */
+#define MPP_FIRST 128u
 #define MPP_FIRST_SEEN 1024u
+/* The scripts of the session's mods (gate.mpp_mod_script), and those asked for by their address. */
+#define MPP_MODS 2048u
+#define MPP_MOD_SEEN 4096u
+#define MPP_MOD_ROWS 256u /* the first so many of their frames have an MPP_NOTICE row */
 #define mpp_first_add_slot(script, k) mpp_first_add_slot_tree((script), (k), 0)
 #define mpp_first_add(script) mpp_first_add_slot((script), 1u) /* player 1's own (the tests name it so) */
 
@@ -47,7 +54,8 @@ typedef struct {
 /* ---- A place event's first player (players/slots/pilot_death.h pvehk_place) ---- */
 
 #define MPP_CUE_STATE 0x180u /* JOIN_CUE_STATE: 1 waiting, 2 active, 3 complete */
-#define MPP_CUE_WANTED X4_OFF_CUE_TARGET_STATE /* the state X4 gives it next; as the state while nothing is due */
+/* the state X4 gives it next; as the state while nothing is due */
+#define MPP_CUE_WANTED X4_OFF_CUE_TARGET_STATE
 #define MPP_STATE_DISABLED 0u
 #define MPP_STATE_WAITING 1u
 #define MPP_STATE_ACTIVE 2u
@@ -58,6 +66,12 @@ typedef struct {
 /* The step our patches add to a stock story nobody owns: fired in a slot's approach tree, the whole story is that
  * slot's. */
 #define MPP_STORY_STEP "X4LAN_StoryTake"
+/* ...and the step that also takes a story somebody holds: the whole script passes to that slot (two ways
+ * to one headquarters in one company: the way that ends first has the script behind it). */
+#define MPP_STORY_PASS "X4LAN_StoryPass"
+/* X4's one step that tells an offer that its leak was opened: GenericMissions.Signal_Leak_Offer's, copied
+ * into every generic mission's script. */
+#define MPP_LEAK_STEP "Signal_Leak_Unlocked_Finished"
 
 /* ---- Place trees: what a place event starts, and the scripts shown to a slot ---- */
 
@@ -90,6 +104,11 @@ typedef void *(*mpp_create_fn)(void *self, void *model, void *parent);
 #define MPP_SCHED_BRANCH_BACK 0x112203cu
 #define MPP_SCHED_LOOP 0x1121fd3u /* where every kind's case jumps when it is done */
 #define MPP_SCHED_ACTIONS 0x111c5f0u /* MD::Cue_RunActions(cue) */
+/* The hold behind a load (hold.h): the steps in which every cue waits; X4's own millisecond at a load
+ * (Cue_ResumeAfterLoad); the longest hold the probe may ask. */
+#define MPP_HOLD_FIRST 1u
+#define MPP_HOLD_NEXT 0.001
+#define MPP_HOLD_MAX 600u
 /* MissionManager::RemoveMission's call of U::Mission::NotifyRemoved (posts the HUD banner + sound). */
 #define MPP_REMOVE_NOTIFY_SITE 0x113c4a9u /* call 0x1141700 after mov rcx, rdi (48 8b cf) */
 #define MPP_REMOVE_NOTIFY 0x1141700u /* U::Mission::NotifyRemoved(mission, kind, text, is_active) */
@@ -110,7 +129,7 @@ typedef void (*mpp_remove_notify_fn)(void *mission, uint32_t kind, void *text, u
 #define MPP_PAY_ENTRY 0x2c0bd58u
 #define MPP_PAY_EXECUTE 0xc024d0u
 #define MPP_PAY_ACTION_BYTES 0x78u /* payer, receiver, sum (16 bytes each), result (32) end here */
-#define MPP_PAY_PAYER 0x28u        /* a value: its tag, at +8 what it holds */
+#define MPP_PAY_PAYER 0x28u /* a value: its tag, at +8 what it holds */
 #define MPP_PAY_RECEIVER 0x38u
 typedef void (*mpp_value_copy_fn)(void *out, void *src);
 
@@ -157,15 +176,18 @@ typedef void (*mpp_value_copy_fn)(void *out, void *src);
 
 /* ---- AI frames of a slot's own entities (native_gate_missions_per_player_ai_frames) ---- */
 
-#define MPP_AI_ENTITY 0x120u /* AI::AIScriptContext: the entity that runs the script */
-#define MPP_AI_PARENT 0x70u /* a component's parent */
+#define MPP_AI_ENTITY X4_OFF_AI_SCRIPT_CONTEXT_ENTITY /* AI::AIScriptContext: the entity that runs the script */
+#define MPP_AI_PARENT X4_OFF_COMPONENT_PARENT /* a component's parent */
 #define MPP_AI_ABOARD_DEPTH 4u /* entity -> its post's room or the ship itself -> ... -> the ship */
+/* X4's getter of a true owner, virtual slot X4_SLOT_COMPONENT_OWNER, is one load: mov rax, [rcx + place]; ret. */
+#define MPP_OWNER_GETTER(place) (0xc300000000818b48ull | (uint64_t)(place) << 24)
 
 /* ---- The active mission per slot ---- */
 
 #define MPP_MGR_ACTIVE 0x78u
 #define MPP_MGR_ACTIVE_INDEX 0x80u
 #define MPP_MISSIONS_MAX 4096u
+#define MPP_OFFERS_MAX 4096u
 #define MPP_MGR_ACTIVE_NEXT 0x88u /* u32: the number the next mission to become active gets */
 #define MPP_MISSION_ACTIVE_NUMBER 0x580u /* u32 in the mission: that number, 0 none */
 #define MPP_ORDER_MAX 512u /* more missions than this: the numbers are left alone (counted) */

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
@@ -151,16 +152,32 @@ class LateSlotTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 new_start_arg(bad)
 
-    def test_a_start_that_begins_docked_or_on_foot_is_refused(self):
-        with self.assertRaises(milestone.ContinueError) as caught:
-            milestone.add_late(session_dict(2), 3, 'station_start', self.catalog, log=lambda *_: None)
-        self.assertIn('new players cannot start with station_start', str(caught.exception))
+    def test_a_start_without_a_spot_in_space_has_x4_find_one(self):
+        """A start docked in a station, and one that names a sector alone (as After the Fall's three do): X4's own search for a
+        free place, for each new player its own. Until 28 Dec both were refused, and the page left them out without a word."""
+        with tempfile.TemporaryDirectory() as d:
+            sector_alone = catalog_in(d, 'sector="cluster_91_sector002_macro"/>')
+            for catalog, start, place in ((self.catalog, 'station_start', 'zone'), (sector_alone, 'beta_start', 'sector')):
+                with self.subTest(start=start):
+                    session = milestone.add_late(session_dict(2), 4, start, catalog, log=lambda *_: None)
+                    hulls = [session['slots'][k]['hull'] for k in ('3', '4')]
+                    self.assertTrue(all(hull['near'] and bool(hull['zone']) == (place == 'zone') for hull in hulls), hulls)
+                    root = ET.fromstring(session_start.late_hulls_md(session).split('\n', 2)[2])
+                    ships = root.findall('.//create_ship')
+                    self.assertEqual([(len(s.findall('safepos')), len(s.findall('position'))) for s in ships], [(1, 0)] * 2)
+                    self.assertEqual({(s.find('safepos').get('min'), s.find('safepos').get('max')) for s in ships}, {('3km', '8km')})
         with self.assertRaises(milestone.ContinueError):
             milestone.add_late(session_dict(2), 3, 'no_such_start', self.catalog, log=lambda *_: None)
 
+    def test_a_late_ship_stands_beside_the_others_or_where_x4_finds_a_place(self):
+        spot = {'x': 10.4, 'y': -3, 'z': 7}
+        self.assertEqual(milestone.late_place(spot, 0), {'x': 10, 'y': -3, 'z': 7})
+        self.assertEqual(milestone.late_place(spot, 2), {'x': 610, 'y': -3, 'z': 7})
+        self.assertEqual(milestone.late_place(dict(spot, near=True), 2), {'x': 10, 'y': -3, 'z': 7, 'near': True})
+
 
 class OfferedStartTests(unittest.TestCase):
-    """The Continue page leaves out what the continue refuses: the start table's new_why is late_slots' own answer."""
+    """The Continue page greys what the continue refuses: the start table's new_why is late_slots' own answer."""
 
     def answers(self, catalog, mode):
         """({start: the table's new_why}, {start: add_late's refusal, a new player given that start by its name})."""
@@ -177,7 +194,7 @@ class OfferedStartTests(unittest.TestCase):
 
     def test_the_table_says_what_the_continue_would_say(self):
         with tempfile.TemporaryDirectory() as d:
-            # beta_start names a sector and no place in it, as X4's custom starts do: hosted, but its slots' ships search a place
+            # beta_start names a sector and no place in it, as X4's custom starts and most mods' do: X4 finds the place
             catalog = catalog_in(d, 'sector="cluster_91_sector002_macro"/>')
             proven = hoststarts.HOST_PROVEN_STARTS | {'beta_start'}
             with mock.patch.object(hoststarts, 'HOST_PROVEN_STARTS', proven):
@@ -186,16 +203,18 @@ class OfferedStartTests(unittest.TestCase):
                         said, refused = self.answers(catalog, mode)
                         self.assertEqual(said, refused)
                         self.assertGreater(len(said), 2)
-                        self.assertEqual([sid for sid, why in said.items() if why], ['beta_start'])
-                        self.assertIn('begins docked or on foot', said['beta_start'])
+                        self.assertEqual({sid: why for sid, why in said.items() if why}, {})
+                        self.assertIn('beta_start', said)
+                with mock.patch.object(session_start, 'build_spec', side_effect=session_start.SessionError('no ship of its own')):
+                    self.assertIn('no ship of its own', hoststarts.new_player_refusal(catalog, 'beta_start'))
 
     @unittest.skipUnless(GAMEDATA, 'needs X4LAN_GAMEDATA (the unpacked game data of X4 9.00, read only)')
-    def test_the_stock_custom_starts_are_not_for_new_players(self):
+    def test_the_stock_custom_starts_are_for_new_players_too(self):
         said, refused = self.answers(gamestarts.Catalog(GAMEDATA, GAMEDATA), 'coop')
         self.assertEqual(said, refused)
         self.assertIsNone(said[BASE])
         for start in ('custom_budgeted', 'custom_creative'):   # a sector without a place in it
-            self.assertIn('begins docked or on foot', said[start])
+            self.assertIsNone(said[start])
 
 
 class HullsMdTests(unittest.TestCase):
@@ -208,7 +227,7 @@ class HullsMdTests(unittest.TestCase):
             ships = root.findall('.//create_ship')
             self.assertEqual([s.get('macro') for s in ships], ['macro.ship_tst_s_fighter_01_a_macro'] * 2)
             self.assertEqual([s.get('seed') for s in ships], ['5103', '5104'])
-            self.assertFalse(root.findall('.//safepos'))   # no search: it draws randomness
+            self.assertFalse(root.findall('.//safepos'))   # the start names the spot: no search
             self.assertFalse(root.findall('.//pilot'))
             events = [e.get('name') for e in root.iter('raise_lua_event')]
             self.assertEqual(events, ["'X4LAN_LateHulls.Ship3'", "'X4LAN_LateHulls.Ship4'", "'X4LAN_LateHulls.Ready'"])
@@ -227,13 +246,12 @@ class HullsMdTests(unittest.TestCase):
             self.assertIsNone(session_start.late_hulls_md(session_dict(2)))
             self.assertEqual(session_start.late_config_lines(session_dict(2)), [])
 
-    def test_a_late_slot_that_lost_its_hull_or_searches_a_place_is_refused(self):
+    def test_a_late_slot_that_lost_its_hull_is_refused_and_one_without_a_spot_searches_one(self):
         with tempfile.TemporaryDirectory() as d:
             session = milestone.add_late(session_dict(2), 3, 'alpha_start', catalog_in(d), log=lambda *_: None)
             near = json.loads(json.dumps(session))
             near['slots']['3']['hull']['near'] = True
-            with self.assertRaises(session_start.SessionError):
-                session_start.late_hulls_md(near)
+            self.assertIn('<safepos', session_start.late_hulls_md(near))
             bare = json.loads(json.dumps(session))
             del bare['slots']['3']['hull']
             with self.assertRaises(session_start.SessionError):
@@ -293,7 +311,7 @@ class PrepareTests(unittest.TestCase):
         return result, calls, json.loads((self.root / out / 'session.json').read_text())
 
     def test_a_two_player_save_continued_by_three(self):
-        _, _, plain = self.continued('plain')
+        _, _, plain = self.continued('plain', catalog=self.catalog)   # one game's data for both, also where X4's own is at hand
         result, calls, three = self.continued('three', players=3, catalog=self.catalog)
         self.assertEqual(result['outcome'], 'ready')
         # the save the session loads is the very same file: nothing of the old players moves
@@ -523,6 +541,54 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(milestone.left_out_slots(rows, {'open': [3, 4]}), [3, 4])
         self.assertEqual(milestone.left_out_slots(rows, {'open': [4]}), [4])
         self.assertEqual(milestone.left_out_slots(rows, {'open': []}), [])
+
+    def test_open_slots_of_a_game_that_stopped_at_its_first_step_are_open_again(self):
+        """27 Dec: a host alone with open slots; the game stopped at step 0 and was restarted. An open slot gets its ship at
+        tick 12, so the save's rows had neither ship nor player: they counted as players who were away, the restart's
+        players=N|open=2..N opened none of them (continue_plan: new players' slots only) and the host started alone."""
+        from lockstep.launcher import nethost, netplay
+        empty = lambda: {'player': None, 'ship': None, 'walking': False, 'inventory': None, 'research': [], 'chat': None}   # noqa: E731
+        rows = {'1': dict(empty(), player='00000000000d8d96', chat='Ann'), **{str(k): empty() for k in range(2, 9)}}
+        sidecar = {'session': {'players': 8}, 'recipe': {'open': list(range(2, 9))}, 'slots': rows, 'tick': 0}
+        self.assertEqual((milestone.left_out_slots(sidecar), milestone.played_players(sidecar)), (list(range(2, 9)), 1))
+        again = netplay.parse_request('CONTINUE|1|0123456789abcdef|x|slot=1|players=8|open=2,3,4,5,6,7,8')
+        plan = nethost.continue_plan({'players': milestone.played_players(sidecar)}, again)
+        self.assertEqual((plan['players'], plan['open']), (8, tuple(range(2, 9))))
+        # somebody sat there: a name, a body or things of its own say so, and it is that player's slot as before
+        for part in ({'chat': 'Ben'}, {'player': '00000000001604aa'}, {'walking': True}, {'inventory': [{'ware': 'w', 'amount': 1}]}):
+            with self.subTest(part=part):
+                rows['8'] = dict(empty(), **part)
+                self.assertEqual(milestone.left_out_slots(sidecar), [])
+        rows['8'] = empty()
+        # one who played the game before and did not come back is waited for, ship or not (issue #9)
+        block = {'slots': {'8': {'inventory': []}}, 'fresh': [2, 3, 4, 5, 6, 7]}
+        self.assertEqual(milestone.left_out_slots(dict(sidecar, session={'players': 8, 'continue': block})), [])
+        del rows['8']   # no row at all says nothing: as before
+        self.assertEqual(milestone.left_out_slots(sidecar), [])
+
+    def test_an_open_slot_without_a_ship_yet_begins_as_a_new_players(self):
+        """The same save's session: the open slot is 'fresh' (its story and its kit wait for its handover) and gets its
+        start's ship; one that was a new player's in the session that saved is new again, once."""
+        _, _, three = self.continued('three', players=3, open=(3,), catalog=self.catalog)
+        rows = {'1': {'player': '0000000000069539', 'ship': '0000000000069534'},
+                '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'inventory': []},
+                '3': {'player': None, 'ship': None, 'inventory': None, 'chat': None}}
+        sidecar = {'name': tm.NAME, 'tick': 0, 'sha256': 'c' * 64, 'file': 'x.xml.gz', 'slots': rows}
+        components = {'000000000003ce11': {'class': 'ship_s', 'macro': 'ship_ter_s_fighter_01_a_macro', 'owner': 'player',
+                                           'zone': 'z', 'sector': 'cluster_23_sector001_macro'}}
+        header = {'player': {'ship': '0000000000069534', 'macro': 'ship_arg_s_scout_01_a_macro', 'sector': 's'}}
+        save = self.root / 'three/session-save.xml.gz'
+        again, _ = milestone.continue_session(sidecar, three, save, header, {}, components, opened=[3])
+        self.assertEqual(again['continue']['late'], [3])   # a new player's before: new again, not also 'fresh'
+        self.assertNotIn('fresh', again['continue'])
+        first = json.loads(json.dumps(three))   # a new game's open slot: no 'late' word of its own
+        first['slots']['3'].pop('late', None)
+        hull = {'macro': 'ship_tst_s_scout_01_a_macro', 'sector': 'cluster_93_sector001_macro'}
+        again, _ = milestone.continue_session(sidecar, first, save, header, {}, components, opened=[3],
+                                              replacement_hull=lambda k, slot: dict(hull))
+        self.assertEqual((again['continue']['fresh'], again['late_slots']), ([3], [3]))
+        self.assertEqual(again['slots']['3']['kit'], first['slots']['3']['kit'])
+        milestones.check_continue(again['continue'])
 
     def test_a_three_player_save_continued_again_takes_a_fourth(self):
         """2 -> 3 -> (a save) -> 4: the third is an ordinary slot by then, the fourth the one new player."""
@@ -929,14 +995,32 @@ class ContinueOpenHostTests(tn.FlowCase):
         self.wait_phase(host, 'hosting')
         self.assertEqual(asked, [(4, {4: 'x4ep1_gamestart_terran1'}, (4,))])
         created = master.called('create_game')[-1][2]
-        self.assertEqual((created['open_slots'], created['want']), ((4,), 'relay'))
+        self.assertEqual((created['open_slots'], created['want'], created['direct']), ((4,), 'auto', None))   # not reached: its relay
         lines = ' '.join(host.state.lines)
         self.assertIn('Not here yet: player 2 (Tobi), back with the code; new player 3 before the start and new player 4 '
                       'while the game runs: anyone new, with the code.', lines)
-        self.assertIn('Start waits for every returning player', lines)   # the relay cannot park one beside drop-in places
-        self.assertFalse(self.fields(host).get('can_start'))
+        self.assertIn('Start plays without them: their own places stay open', lines)   # the relay cannot park one beside
+        self.assertTrue(self.fields(host).get('can_start'))                            # drop-in places: they are open too
         info = {row['slot']: row for row in self.fields(host)['slot_info']}
         self.assertEqual((info[4]['start'], info[4]['open'], info[2]['last']), ('x4ep1_gamestart_terran1', True, 'Tobi'))
+
+    def test_a_server_that_takes_nobody_late_gets_the_new_players_at_the_start(self):
+        """It refused each of them at the join (netplay.late_over_old_server): 26 Dec."""
+        master = tn.fakes.FakeMaster()
+        master.lane_bytes = 0
+        host, save_id = self.continuing('ana', tn.fakes.network(master, tn.fakes.FakeNat(reachable=False)), 'Ana', 1)
+        files = continued_files(self.root / 'host-old-server', 3, [3])
+        asked = []
+
+        def made(saved, progress, cancelled, players=None, new_start=None, open_slots=()):
+            asked.append(open_slots)
+            return files
+        host.backend.continue_session = made
+        host.request(f'CONTINUE|0|{save_id}||players=3|open=3')
+        self.wait_phase(host, 'hosting')
+        self.assertEqual(asked, [()])
+        self.assertIn('Everyone joins at the start', self.fields(host)['notice']['text'])
+        self.assertIn('new player 3 before the start: anyone new, with the code.', ' '.join(host.state.lines))
 
     def test_player_2_as_host_gets_the_new_players_at_the_start_and_is_told_why(self):
         master = tn.fakes.FakeMaster()
@@ -982,9 +1066,247 @@ class ReturningDropInTests(tn.FlowCase):
         self.assertIn('1 drop-in slot', ' '.join(host.state.lines))
         self.assertTrue(self.fields(host).get('can_start'), host.state.lines)   # the host alone is the common load
         host.request('START')
-        start = host.take_start(timeout=10)
+        start = host.take_start(timeout=self.WAIT_S)
         self.assertIsNotNone(start, host.state.lines)
         self.assertEqual((start.mode, start.open_slots, start.stand_in), ('lan', (2,), ()))   # not parked: open
+
+    def hosting(self, name, net, request, refuse=False, players=2, names=None, url=None):
+        """Ana hosts her game with a drop-in place nobody chose (a new game's empty one); what the sessions were asked with."""
+        host, save_id = self.continuing(name, net, 'Ana', 1, players=players, names=names)
+        asked, made_files = [], []
+
+        def made(saved, progress, cancelled, players=None, new_start=None, open_slots=()):
+            asked.append((players, open_slots))
+            if refuse and len(asked) > 1:
+                raise tn.netkit.KitError('no game data')
+            made_files.append(tn.fakes.make_session(self.root / f'{name}-{len(asked)}', players or saved['players'], save=b'SAVE-%d' % len(asked), open_slots=open_slots))
+            return made_files[-1]
+        host.backend.continue_session = made
+        if url:
+            host.config.master_url = url
+        host.request(request.format(save_id))
+        self.wait_phase(host, 'hosting')
+        return host, asked, made_files
+
+    def starts_without(self, net, by_itself):
+        # 25 Dec (reading): two of three places taken, one player gone, the host presses Resync: Start and the 90 s both waited
+        # for that player for good
+        host, asked, files = self.hosting('two', net, 'CONTINUE|0|{}||players=3|open=3')
+        self.assertTrue(self.fields(host).get('can_start'), host.state.lines)
+        self.assertIn('Start plays without them: their own places stay open', ' '.join(host.state.lines))
+        if by_itself:
+            host.config.start_after = 1
+        else:
+            host.request('START')
+        start = host.take_start(timeout=self.WAIT_S)
+        self.assertIsNotNone(start, (host.state.lines, host.logs[-6:]))
+        self.assertEqual(asked, [(3, (3,)), (3, (2, 3))])
+        self.assertEqual((start.open_slots, start.stand_in, start.overlay), ((2, 3), (), files[1].overlay))
+        self.assertTrue(any('starts without player(s) 2: ' in line for line in host.logs), host.logs[-8:])
+        self.assertFalse([line for line in host.logs if 'Tobi' in line])   # the log goes into reports; the page names him
+
+    def test_a_game_with_an_open_place_starts_without_a_missing_player_by_the_hosts_start(self):
+        self.starts_without(tn.fakes.network(tn.fakes.FakeMaster(), tn.fakes.FakeNat(reachable=False)), False)
+
+    def test_a_game_with_an_open_place_starts_without_a_missing_player_by_itself(self):
+        self.starts_without(tn.fakes.network(tn.fakes.FakeMaster(), tn.fakes.FakeNat(reachable=False)), True)
+
+    def test_a_game_with_an_open_place_on_this_pcs_relay_starts_by_the_hosts_start(self):
+        self.starts_without(tn.fakes.network(tn.fakes.FakeMaster(reachable=False)), False)
+
+    def test_a_game_with_an_open_place_on_this_pcs_relay_starts_by_itself(self):
+        self.starts_without(tn.fakes.network(tn.fakes.FakeMaster(reachable=False)), True)
+
+    def test_a_host_whose_line_changes_its_address_plays_alone_and_is_not_told_that_they_come_later(self):
+        from lockstep.launcher import nethost
+        net = tn.fakes.network(tn.fakes.FakeMaster(), tn.fakes.FakeNat(reachable=False))
+        with mock.patch.object(nethost.HostJob, 'line_beside', lambda job, master: lambda: True):
+            host, asked, _ = self.hosting('line', net, 'CONTINUE|0|{}||players=3|open=3')
+            self.assertTrue(tn.fakes.wait_for(lambda: nethost.OPEN_STAYS_EMPTY in host.state.lines, self.WAIT_S), host.state.lines)
+            host.request('START')
+            start = host.take_start(timeout=self.WAIT_S)
+        self.assertIsNotNone(start, (host.state.lines, host.logs[-6:]))
+        self.assertEqual((asked, start.mode, start.open_slots, start.stand_in), ([(3, (3,)), (3, (2, 3))], 'lan', (2, 3), ()))
+        self.assertFalse([line for line in host.logs if 'open while it runs' in line])
+
+    def test_a_server_that_brings_nobody_into_a_running_game_is_said_before_the_start(self):
+        from lockstep.launcher import nethost
+        shown = {'continued': True, 'open': (3,), 'code': 'K7Q-X3F', 'public': False, 'players_max': 3, 'network': {'mode': 'relay'}, 'names': {}}
+        rows = [{'slot': 1, 'ready': True, 'host': True}]
+        for late, words in ((False, nethost.OPEN_NOT_LATER), (True, nethost.OPEN_COMES_LATER), (None, nethost.OPEN_COMES_LATER)):
+            with self.subTest(late):
+                self.assertEqual(nethost.continued_open_lines({**shown, 'late_joins': late}, rows, False)[-1], words)
+        for words in (nethost.OPEN_NOT_LATER, nethost.OPEN_STAYS_EMPTY, nethost.OPEN_COMES_LATER, nethost.LINE_CHOSEN_OPEN):
+            self.assertLessEqual(len(words), tn.netplay.LINE_MAX_CHARS)
+
+    def test_with_friends_here_and_such_a_line_no_place_is_opened(self):
+        from lockstep.launcher import nethost
+        job = mock.Mock(own_slot=lambda: 1, saved=object())
+        game = {'continued': True, 'open': (4,), 'line_changes': True}
+        ask = lambda **more: nethost.HostJob.places_to_open(job, {**game, **more}, [2], True, [{'slot': 3}])   # noqa: E731
+        self.assertEqual((ask(), ask(line_changes=False)), ((), (2,)))   # the server's relay would not hear this host's X4
+        rows = [{'slot': 1, 'ready': True, 'host': True}, {'slot': 3, 'ready': True, 'host': False}]
+        shown = {**game, 'code': 'K7Q-X3F', 'public': False, 'players_max': 4, 'network': {'mode': 'relay'}, 'names': {}}
+        self.assertIn(nethost.LINE_CHOSEN_OPEN, nethost.continued_open_lines(shown, rows, False))
+
+    def test_who_is_there_fetches_the_session_with_the_open_places(self):
+        master = tn.fakes.FakeMaster()
+        host, asked, files = self.hosting('three', tn.fakes.network(master, tn.fakes.FakeNat(reachable=False)),
+                                          'CONTINUE|0|{}||players=4|open=4', players=3, names={'1': 'Ana', '2': 'Tobi', '3': 'Mia'})
+        joiner = self.flow('mia', tn.fakes.network(master))
+        joiner.backend.chat_name = lambda: 'Mia'
+        joiner.request('JOINCODE|k7qx3fna')
+        self.assertTrue(tn.fakes.wait_for(lambda: self.fields(host).get('can_start') is True   # Mia is there, ready: the host may start before
+                                          and [row.get('ready') for row in self.fields(host)['players']] == [True, True],
+                                          self.WAIT_S), host.state.lines)
+        host.request('START')
+        mine, theirs = host.take_start(timeout=self.WAIT_S), joiner.take_start(timeout=self.WAIT_S)
+        self.assertIsNotNone(mine, (host.state.lines, host.logs[-6:]))
+        self.assertIsNotNone(theirs, (joiner.state.lines, joiner.logs[-6:]))
+        self.assertEqual((asked, mine.open_slots, mine.stand_in, theirs.slot), ([(4, (4,)), (4, (2, 4))], (2, 4), (), 3))
+
+    def test_a_session_made_again_while_it_is_fetched_is_fetched_again(self):
+        from lockstep.launcher import netjoin, netkit
+        fetch, waited = netjoin.JoinJob.fetched_session, []
+
+        def slow(job, master, game, files):
+            if not waited:   # his first fetch begins with the list from before, and ends when the new session is there
+                waited.append(tn.fakes.wait_for(lambda: self.game_files() not in ('', files[netkit.RECIPE]['sha256']), self.WAIT_S))
+            return fetch(job, master, game, files)
+        with mock.patch.object(netjoin.JoinJob, 'fetched_session', slow):
+            self.test_a_returning_player_who_comes_while_their_place_is_opened_loads_the_continued_game_with_everybody()
+        self.assertEqual(waited, [True])
+
+    def test_who_comes_while_the_game_is_made_again_for_a_friends_own_start_fetches_that_one(self):
+        # Tobi brings a start of his own: at the host's Start the session is made again with it, and Mia fetches the old one meanwhile
+        import test_launcher_drop_in_places as places
+        from lockstep.launcher import customstarts, nethost, netjoin, netkit
+        url = places.DropInPlaces.server(self, late=True)
+        net = lambda: places.DropInPlaces.net(self)   # noqa: E731
+        host, asked, files = self.hosting('own', net(), 'CONTINUE|0|{}||players=3', players=3, names={'1': 'Ana', '2': 'Tobi', '3': 'Mia'}, url=url)
+        game, code = next(iter(self.master.games.values())), self.fields(host)['code']
+        began, go, waited, fetch = threading.Event(), threading.Event(), [], netjoin.JoinJob.fetched_session
+
+        def again(saved, progress, cancelled, slot_starts=None, **_):
+            began.set()
+            go.wait(self.WAIT_S)
+            asked.append(slot_starts)
+            files.append(tn.fakes.make_session(self.root / 'own-start', 3, save=b'SAVE-OWN'))
+            return files[-1]
+
+        def slow(job, master, listed_game, listed):
+            if job.flow.backend.chat_name() == 'Mia' and not waited:
+                old = listed[netkit.RECIPE]['sha256']
+                go.set()
+                waited.append(tn.fakes.wait_for(lambda: self.game_files() not in ('', old), self.WAIT_S))
+            return fetch(job, master, listed_game, listed)
+        pick = customstarts.pick_card('eod_lostfish')
+        with mock.patch.object(nethost.HostJob, 'pick_allowed', lambda job: {'eod_lostfish': 'Lost fish'}), \
+                mock.patch.object(netjoin.JoinJob, 'own_card', lambda job: pick if job.flow.backend.chat_name() == 'Tobi' else None), \
+                mock.patch.object(netjoin.JoinJob, 'fetched_session', slow):
+            flows = {}
+            for name in ('Tobi', 'Mia'):
+                flows[name] = flow = self.flow(name.lower(), net(), master_url=url)
+                flow.backend.chat_name = lambda name=name: name
+                if name == 'Mia':
+                    host.backend.continue_session = again
+                    host.request('START')
+                    self.assertTrue(began.wait(self.WAIT_S), host.logs[-8:])
+                flow.request('JOINCODE|' + code)
+                if name == 'Tobi':
+                    self.assertTrue(tn.fakes.wait_for(lambda: 2 in game.players and game.players[2].ready and self.fields(host).get('can_start'),
+                                                      self.WAIT_S), (flow.logs[-6:], host.logs[-6:]))
+            starts = [flow.take_start(timeout=self.WAIT_S) for flow in (host, flows['Tobi'], flows['Mia'])]
+        why = '\n'.join(['', *(f'{n}: {line}' for n, flow in enumerate((host, *flows.values()), 1) for line in (*flow.state.lines, *flow.logs[-14:]))])
+        self.assertNotIn(None, starts, why)
+        self.assertEqual((asked[1:], waited), ([{2: 'eod_lostfish'}], [True]), why)
+        self.assertEqual(([one.slot for one in starts[1:]], starts[0].stand_in), ([2, 3], ()), why)
+        self.assertEqual(sum('the host made the session again while it was fetched here' in line for line in flows['Mia'].logs), 1, why)
+
+    def game_files(self):
+        from lockstep.launcher import netkit
+        stored = next(iter(self.master.games.values())).files.get(netkit.RECIPE)
+        return stored.sha256 if stored is not None else ''
+
+    def test_a_returning_player_who_comes_while_their_place_is_opened_loads_the_continued_game_with_everybody(self):
+        # the real server starts no game that names a place somebody sits on, and a new game must never be made of it
+        import test_launcher_drop_in_places as places
+        url = places.DropInPlaces.server(self, late=True)
+        net = lambda: places.DropInPlaces.net(self)   # noqa: E731
+        host, asked, _ = self.hosting('behind', net(), 'CONTINUE|0|{}||players=3|open=3', url=url)
+        host.backend.host_session = mock.Mock(side_effect=AssertionError('a new game'))
+        made, began, go = host.backend.continue_session, threading.Event(), threading.Event()
+
+        def slow(*args, **kw):
+            began.set()
+            go.wait(self.WAIT_S)
+            return made(*args, **kw)
+        host.backend.continue_session = slow
+        code = self.fields(host)['code']
+        host.request('START')
+        self.assertTrue(began.wait(self.WAIT_S), host.logs[-8:])
+        back = self.flow('tobi', net(), master_url=url)
+        back.backend.chat_name = lambda: 'Tobi'
+        back.request('JOINCODE|' + code)
+        game = next(iter(self.master.games.values()))
+        self.assertTrue(tn.fakes.wait_for(lambda: len(game.players) == 2, self.WAIT_S), back.logs[-6:])
+        go.set()
+        mine, theirs = host.take_start(timeout=self.WAIT_S), back.take_start(timeout=self.WAIT_S)
+        why = '\n'.join(['', *(f'{who}: {line}' for who, flow in (('host', host), ('back', back)) for line in (*flow.state.lines, *flow.logs[-14:]))])
+        self.assertIsNotNone(mine, why)
+        self.assertIsNotNone(theirs, why)
+        self.assertEqual(asked, [(3, (3,)), (3, (2, 3)), (3, (3,))])
+        self.assertEqual((mine.open_slots, mine.stand_in, theirs.slot, getattr(theirs, 'late', False), game.open_slots),
+                         ((3,), (), 2, False, (3,)))
+
+    def test_somebody_on_the_place_the_host_chose_does_not_hold_the_start_up(self):
+        import test_launcher_drop_in_places as places
+        from lockstep.launcher import nethost
+        url = places.DropInPlaces.server(self, late=True)
+        host, asked, _ = self.hosting('chosen', places.DropInPlaces.net(self), 'CONTINUE|0|{}||players=3|open=3', url=url)
+        game = next(iter(self.master.games.values()))
+        flows = {}
+        for slot, name in ((2, 'Tobi'), (3, 'Mia')):   # everybody is back, so the new player gets the place for later
+            flows[slot] = flow = self.flow(name.lower(), places.DropInPlaces.net(self), master_url=url)
+            flow.backend.chat_name = lambda name=name: name
+            flow.request('JOINCODE|' + self.fields(host)['code'])
+            self.assertTrue(tn.fakes.wait_for(lambda: slot in game.players and game.players[slot].ready, self.WAIT_S), (flow.state.lines, flow.logs[-6:]))
+            self.assertTrue(tn.fakes.wait_for(lambda: nethost.OPEN_COMES_LATER not in host.state.lines, self.WAIT_S), host.state.lines)
+        flows[2].request('LEAVE')
+        self.assertTrue(tn.fakes.wait_for(lambda: sorted(game.players) == [1, 3], self.WAIT_S), flows[2].logs[-6:])
+        self.assertTrue(tn.fakes.wait_for(lambda: nethost.OPEN_COMES_LATER in host.state.lines, self.WAIT_S), host.state.lines)
+        host.request('START')
+        start = host.take_start(timeout=self.WAIT_S)
+        self.assertIsNotNone(start, (host.state.lines, host.logs[-10:]))
+        self.assertEqual((asked, start.open_slots, game.open_slots), ([(3, (3,)), (3, (2, 3))], (2, 3), (2, 3)))
+
+    def test_places_that_cannot_be_opened_are_waited_for_as_before(self):
+        host, asked, _ = self.hosting('refused', tn.fakes.network(tn.fakes.FakeMaster(reachable=False)), 'CONTINUE|0|{}||players=3|open=3',
+                                      refuse=True)
+        host.request('START')
+        self.assertTrue(tn.fakes.wait_for(lambda: 'Start waits for every returning player' in ' '.join(host.state.lines), self.WAIT_S), host.state.lines)
+        self.assertFalse(self.fields(host).get('can_start'))
+        self.assertEqual(asked, [(3, (3,)), (3, (2, 3))])   # tried once
+        self.assertIsNone(host.take_start(timeout=1))
+
+    def test_a_save_only_its_host_played_goes_on_with_its_places_open(self):
+        """27 Dec: a game of 3 places nobody came to was asked for as a game of 1 player, which no session takes (2..8)."""
+        host, save_id = self.continuing('eva', tn.fakes.network(tn.fakes.FakeMaster(reachable=False)), 'Ana', 1, players=3, names={'1': 'Ana'})
+        sidecar = next((self.root / 'eva').rglob('mine-t9000.json'))
+        data = json.loads(sidecar.read_text())
+        data['recipe']['open'] = [2, 3]
+        data['slots'] = {'1': {'player': '01', 'ship': '02'}, **{k: {'player': None, 'ship': f'0{k}'} for k in '23'}}
+        sidecar.write_text(json.dumps(data))
+        files, asked = tn.fakes.make_session(self.root / 'alone', 3, open_slots=(2, 3)), []
+
+        def made(saved, progress, cancelled, players=None, new_start=None, open_slots=()):
+            asked.append((saved['players'], players, open_slots))
+            return files
+        host.backend.continue_session = made
+        host.request(f'CONTINUE|0|{save_id}|')
+        self.wait_phase(host, 'hosting')
+        self.assertEqual(asked, [(1, 3, (2, 3))])
+        self.assertTrue(self.fields(host).get('can_start'), host.state.lines)
 
     def test_x4ls_host_continue_opens_a_returning_players_slot(self):
         from lockstep.launcher import netcli
@@ -1019,8 +1341,15 @@ class JoinerSideTests(unittest.TestCase):
         with tm.mock.patch.object(tn.netplay, 'DROP_IN_JOINS', True):
             line, hint = netjoin.joined_full_line(started)
         self.assertEqual(line, 'This game is running and takes no new players.')
+        # A player who left this game meets the same refusal (25 Dec): the hint names what brings them back
+        self.assertIn('Ask the host to press Resync, then join again', hint)
+        self.assertIn('own place back', hint)
         full = tm.mock.Mock(code='full', status=409)
         self.assertIn('Every place in this game is taken', netjoin.joined_full_line(full)[0])
+        # both say the host's way, in the words of the Continue page; behind it, where somebody may have left, the Resync
+        self.assertEqual(netjoin.joined_full_line(full)[1], netjoin.MORE_PLAYERS_WAY)
+        self.assertTrue(hint.endswith(' For somebody new: ' + netjoin.MORE_PLAYERS_WAY), hint)
+        self.assertIn('choose more under Players', hint)
         self.assertIsNone(netjoin.joined_full_line(tm.mock.Mock(code='forbidden', status=403)))
 
     def test_a_new_player_on_a_returning_players_place_waits_for_a_new_place(self):

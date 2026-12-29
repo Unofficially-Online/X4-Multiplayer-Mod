@@ -47,7 +47,11 @@ asks for each mission of the list (an ID it knows: x4lan_owners_match, param2 th
 number) and the MD answers with the slot whose saved cue that is, or the nearest saved ancestor's (OwnersMatch:
 X4LAN_Milestones.Match '<ask>:<slot>', slot 0 none), and the probe claims the mission for that slot (3 Dec: the two
 0.25.2 continues of the user's game restored 0 of 300 and 0 of 123 saved claims; every mission a player 2..N had taken
-from the shared scripts was nobody's after the load). The session's own stories need no
+from the shared scripts was nobody's after the load). X4's event to Lua is what loses the ID: its own call for a variable of the player's entity (GetNPCBlackboard)
+hands Lua a list with every cue's ID in it. So the same owners also lie on player 1's entity (BACK: $X4LAN_OwnersBack,
+with their slots in $X4LAN_OwnersBackSlots, a first player's static cue as its slot + 16), and the probe gives every one
+back in the first step behind a load (M.give_back), a mission of the list or not. A save without them (made before this)
+is continued the way described above. The session's own stories need no
 snapshot: each script of slot k's (its plot copies, a stock
 script it claimed) is slot k's by name before the first tick (owned_lines: native_gate_plot_owned, the gate's
 mpp_first_add_slot), as the claim of its root cue made every cue of it; also from a periodic save or an older build's
@@ -83,6 +87,9 @@ OWNERS_END = 'X4LAN_Milestones.OwnersEnd'
 MATCH = 'X4LAN_Milestones.Match'         # param '<ask>:<slot>' (slot 0: no owner saved)
 SIGNAL_RESET, SIGNAL_OWNER, SIGNAL_DUMP = 'x4lan_owners_reset', 'x4lan_owner_', 'x4lan_owners_dump'
 SIGNAL_MATCH = 'x4lan_owners_match'      # param2 a cue (by its runtime ID from Lua), param3 the ask's number
+# The owners once more, on player 1's entity, where Lua can read a cue with its ID (see the module text)
+BACK = ('$X4LAN_OwnersBack', '$X4LAN_OwnersBackSlots')
+PLAYER1 = 'if @global.$X4LAN_Players.{1}.exists then global.$X4LAN_Players.{1} else player.entity'
 MATCH_DEPTH = 24                         # parents walked up (the gate's MPP_DEPTH: a frame's cue up to its owner)
 SAVE_SCREEN, SAVE_CONTROL = 'X4LAN_Saves', 'Request'   # a person's save: the UI event the asking client raises as a click
 SAVE_REQUEST, SAVE_TIME = 'X4LAN_Saves.Request', 'X4LAN_Saves.RequestTime'
@@ -304,6 +311,9 @@ def milestones_md(rows, roots=(), players=MAX_SLOTS):
     actions = ET.SubElement(reset, 'actions')
     ET.SubElement(actions, 'set_value', {'name': 'md.$X4LAN_Owners', 'exact': '[]'})
     ET.SubElement(actions, 'set_value', {'name': 'md.$X4LAN_OwnerSlots', 'exact': '[]'})
+    ET.SubElement(actions, 'set_value', {'name': '$player1', 'exact': PLAYER1})
+    for name in BACK:
+        ET.SubElement(actions, 'set_value', {'name': f'$player1.{name}', 'exact': '[]'})
     for k in range(1, int(players) + 1):
         own = ET.SubElement(cues, 'cue', {'name': f'Owner{k}', 'instantiate': 'true'})
         ET.SubElement(ET.SubElement(own, 'conditions'), 'event_object_signalled',
@@ -315,6 +325,11 @@ def milestones_md(rows, roots=(), players=MAX_SLOTS):
         known = ET.SubElement(actions, 'do_if', {'value': 'event.param2'})   # a cue that is gone arrives as null
         ET.SubElement(known, 'append_to_list', {'name': 'md.$X4LAN_Owners', 'exact': 'event.param2'})
         ET.SubElement(known, 'append_to_list', {'name': 'md.$X4LAN_OwnerSlots', 'exact': str(k)})
+        ET.SubElement(known, 'set_value', {'name': '$player1', 'exact': PLAYER1})
+        back = ET.SubElement(known, 'do_if', {'value': ' and '.join(f'$player1.{name}?' for name in BACK)})
+        ET.SubElement(back, 'append_to_list', {'name': f'$player1.{BACK[0]}', 'exact': 'event.param2'})
+        # event.param3: 1 for a first player's static cue (MPP_SLOT_ONCE), which is theirs only until it waits again
+        ET.SubElement(back, 'append_to_list', {'name': f'$player1.{BACK[1]}', 'exact': f'if event.param3 == 1 then {k + 16} else {k}'})
     # A person's save (the probe's ticklog.save_request): the asking client's UI event, run on every client at its apply
     # tick by the UI replay's events family; the probe makes the save tick from the time (two events, in this order).
     ask = ET.SubElement(cues, 'cue', {'name': 'SaveRequest', 'instantiate': 'true'})
@@ -439,6 +454,12 @@ def check_continue(block):
             wares = slot.get(part) or []
             if not isinstance(wares, list) or len(wares) > CONTINUE_WARES or not all(isinstance(w, str) and WARE.fullmatch(w) for w in wares)                     or len(set(wares)) != len(wares):
                 raise MilestoneError(f'continue: slot {k}: {part}')
+        if slot.get('memory') is not None:   # what scripts kept on its person: the names reach the generated MD
+            import native_gate_player_refs as player_refs
+            try:
+                player_refs.check_memory(slot['memory'])
+            except player_refs.RefsError as error:
+                raise MilestoneError(f'continue: slot {k}: {error}') from None
     late = block.get('late')   # new or custom-start-replaced players of this session (milestone.py): no row, no hull saved
     if late is not None and not (isinstance(late, list) and late and late == sorted(set(late)) and all(
             type(k) is int and 1 <= k <= MAX_SLOTS for k in late) and not set(map(str, late)) & set(slots)):
@@ -447,9 +468,9 @@ def check_continue(block):
     if fresh is not None and not (isinstance(fresh, list) and fresh and fresh == sorted(set(fresh)) and all(
             type(k) is int and 2 <= k <= MAX_SLOTS and str(k) in slots for k in fresh)):
         raise MilestoneError('continue: fresh')
-    new_plots = block.get('new_plots')   # [slot, copy] of plot copies a slot that played before begins in this session
+    new_plots = block.get('new_plots')   # [slot, copy] of plot copies a slot that played before begins in this session (1: one shared company)
     if new_plots is not None and not (isinstance(new_plots, list) and new_plots and all(
-            isinstance(p, list) and len(p) == 2 and type(p[0]) is int and 2 <= p[0] <= MAX_SLOTS and isinstance(p[1], str)
+            isinstance(p, list) and len(p) == 2 and type(p[0]) is int and 1 <= p[0] <= MAX_SLOTS and isinstance(p[1], str)
             and NAME.fullmatch(p[1]) and p[1].endswith(f'_P{p[0]}') for p in new_plots) and new_plots == sorted(new_plots)
             and len({p[1] for p in new_plots}) == len(new_plots)):
         raise MilestoneError('continue: new_plots')

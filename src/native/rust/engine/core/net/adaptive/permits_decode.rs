@@ -4,8 +4,8 @@
 use crate::core::net::wire::PERMIT_MAX;
 
 use super::c_api::{
-    STOP_AHEAD, STOP_CONFLICT, STOP_RATE_REFUSED, clients, decode_decimal, join_unsealed_ok, mark_permit_time,
-    own_slot, permit_blobs, rate_field, rate_note, replay_on, report_blob, report_holds,
+    STOP_AHEAD, STOP_CONFLICT, STOP_RATE_REFUSED, clients, decode_decimal, join_unsealed_ok,
+    mark_permit_time, own_slot, permit_blobs, rate_field, rate_note, replay_on, report_blob, report_holds,
 };
 use super::copies_resolve::{confirm, copy_row, text_of};
 use super::entries_set::{adopt, refuse};
@@ -13,8 +13,8 @@ use super::heads_encode::{encode_head, usable};
 use super::schedule_resolve::entry;
 use super::state::STATE;
 use super::types::{
-    ENTRIES, EPOCH_MAX, Entry, HEAD_BYTES, KMAX_MAX, PILOT_MAX, PREFIX_BYTES, RING, RateEntry,
-    STOP_DROPPED, STOP_FORWARD, STOP_OWN_PROPOSAL, STOP_PLAN,
+    ENTRIES, EPOCH_MAX, Entry, HEAD_BYTES, KMAX_MAX, PILOT_MAX, PREFIX_BYTES, RING, RateEntry, STOP_DROPPED,
+    STOP_FORWARD, STOP_OWN_PROPOSAL, STOP_PLAN,
 };
 
 /// The own proposal a permit's own slot is checked against.

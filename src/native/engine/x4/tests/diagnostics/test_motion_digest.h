@@ -285,6 +285,142 @@ static void test_motion_digest_docked(const unsigned *slots, const unsigned *shi
            strstr(text, " aux="));
     tmd_test_far_platform();
 }
+/* X4MP_V3_PROBE part 8: the old way (0), both (1) and the new one (2) give the same text and rows, with a ship in the
+ * bay and without one; the new way reads no empty bay's platform. */
+static int tmd_bays_way;
+static int tmd_bay_way(void) {
+    return tmd_bays_way;
+}
+static void tmd_test_late_bays(const unsigned *slots, const unsigned *ships) {
+    int (*prior)(void) = mdg_bay_way;
+    char want[2][96] = {{0}}, part[96], rows[2][8192] = {{0}}, text[8192];
+    tmd_slots_only(slots, ships, 2);
+    mdg_bay_way = tmd_bay_way;
+    for (tmd_bays_way = 0; tmd_bays_way < 3; tmd_bays_way++) {
+        for (unsigned empty = 0; empty < 2; empty++) {
+            tmd_reset();
+            tmd_world(1);
+            tmd_platform(1.0f);
+            if (empty) { /* P2 flies in zone 2 */
+                void *zone = tmd_object[TMD_Z2];
+                memcpy(tmd_object[TMD_P2] + 0x70, &zone, 8);
+                tmd_parent_of[TMD_P2] = TMD_Z2;
+                tmd_link(1);
+            }
+            const uint64_t bays = mdg.bays, read = mdg.bays_read;
+            tmd_part(70, part);
+            assert(mdg_rows_text(70, 70, 70, 70, 70, 70, text, sizeof(text)) > 0);
+            assert(mdg.last_docked == !empty && mdg.bays == bays + 1);
+            assert(mdg.bays_read - read == (empty ? tmd_bays_way != 2 : tmd_bays_way == 1 ? 2u : 1u));
+            if (!tmd_bays_way) {
+                strcpy(want[empty], part);
+                strcpy(rows[empty], text);
+            }
+            assert(!strcmp(want[empty], part) && !strcmp(rows[empty], text));
+        }
+        assert(strcmp(want[0], want[1]));
+    }
+    mdg_bay_way = prior;
+    memset(tmd_object[TMD_BAY] + MDG_PLATFORM, 0, 8);
+}
+/* X4MP_V3_PROBE part 16: whoever walks which of the step's spaces, and whoever is last, the part, the ring's
+ * rows and the counts are those of one thread. Step 64 reads the slice's first entry, 70 none. */
+static int tmd_pieces_way(void) {
+    return 1;
+}
+typedef struct {
+    char part[96], rows[16384];
+    unsigned near_rows, slice, spaces, children, docked;
+    uint64_t bays;
+} tmd_piece_result;
+static void tmd_piece_world(void) {
+    tmd_reset();
+    tmd_world(1);
+    tmd_platform(1.0f);
+}
+static void tmd_piece_take(uint64_t tick, uint64_t bays, tmd_piece_result *r) {
+    assert(mdg_rows_text(tick, tick, tick, tick, tick, tick, r->rows, sizeof(r->rows)) > 0);
+    r->near_rows = mdg.last_near;
+    r->slice = mdg.last_slice;
+    r->spaces = mdg.last_spaces;
+    r->children = mdg.last_children;
+    r->docked = mdg.last_docked;
+    r->bays = mdg.bays - bays;
+}
+static void tmd_piece_same(const tmd_piece_result *a, const tmd_piece_result *b) {
+    assert(!strcmp(a->part, b->part) && !strcmp(a->rows, b->rows));
+    assert(a->near_rows == b->near_rows && a->slice == b->slice && a->spaces == b->spaces);
+    assert(a->children == b->children && a->docked == b->docked && a->bays == b->bays);
+}
+static DWORD WINAPI tmd_piece_thread(void *walk) {
+    mdg_pieces_run((unsigned)(uintptr_t)walk);
+    return 0;
+}
+static void tmd_test_pieces(const unsigned *slots, const unsigned *ships) {
+    int (*prior)(void) = mdg_pieces_way;
+    const int armed = mdg.armed;
+    const unsigned beside = mdg_beside;
+    static tmd_piece_result want, got;
+    tmd_slots_only(slots, ships, 2);
+    mdg_pieces_way = tmd_pieces_way;
+    mdg.armed = 1;
+    for (uint64_t tick = 64; tick <= 70; tick += 6) {
+        tmd_piece_world();
+        uint64_t bays = mdg.bays;
+        tmd_part(tick, want.part);
+        tmd_piece_take(tick, bays, &want);
+        assert(want.near_rows == 6 && want.docked == 1 && want.bays == 1 &&
+               (want.slice != 0) == (tick == 64));
+        mdg_beside = 2;
+        /* shared among three walks in nine ways, the last piece first */
+        for (unsigned turn = 0; turn < 9; turn++) {
+            tmd_piece_world();
+            bays = mdg.bays;
+            assert(mdg_pieces_make(tick) && mdg.ntasks == (tick == 64 ? 3u : 2u));
+            for (unsigned i = mdg.ntasks; i-- > 0;) {
+                mdg_task_run(&mdg.walks[(turn / (i ? 3 : 1) + i) % MDG_WALKS], &mdg.tasks[i]);
+            }
+            assert(mdg_finish(tick, got.part, sizeof(got.part)) > 0);
+            tmd_piece_take(tick, bays, &got);
+            tmd_piece_same(&want, &got);
+        }
+        /* three threads at once */
+        for (unsigned turn = 0; turn < 100; turn++) {
+            tmd_piece_world();
+            bays = mdg.bays;
+            mdg_lane.tick = tick;
+            mdg_lane.n = 0;
+            assert(mdg_pieces_make(tick));
+            HANDLE two[2];
+            for (unsigned i = 0; i < 2; i++) {
+                two[i] = CreateThread(NULL, 0, tmd_piece_thread, (void *)(uintptr_t)i, 0, NULL);
+                assert(two[i]);
+            }
+            mdg_pieces_run(2);
+            for (unsigned i = 0; i < 2; i++) {
+                assert(WaitForSingleObject(two[i], INFINITE) == WAIT_OBJECT_0 && CloseHandle(two[i]));
+            }
+            mdg_lane.tick = 0;
+            assert(mdg_lane.n > 0 && !mdg_lane.left);
+            strcpy(got.part, mdg_lane.text);
+            tmd_piece_take(tick, bays, &got);
+            tmd_piece_same(&want, &got);
+        }
+        /* and through the lane's own door; the Rust lanes have no leave in a test: made at its place */
+        tmd_piece_world();
+        bays = mdg.bays;
+        (void)mdg_lane_start(tick);
+        assert(mdg_lane_frame(tick, got.part, sizeof(got.part)) > 0 && !mdg_lane.tick);
+        tmd_piece_take(tick, bays, &got);
+        tmd_piece_same(&want, &got);
+        mdg_beside = beside;
+    }
+    mdg_pieces_way = prior;
+    mdg_lane.pieces = 0;
+    mdg.armed = armed;
+    memset(tmd_object[TMD_BAY] + MDG_PLATFORM, 0, 8);
+    printf("motion digest walked in pieces by three threads: the same part, rows and counts PASS\n");
+}
 /* Ship A hangs on a tug (determinism/flight/solver_init/tow_state.h); it flew in the step `flew`. */
 static void tmd_towed(double flew, float heading, float spin) {
     unsigned char *c = tmd_ctrl[TMD_A];
@@ -334,7 +470,7 @@ static void tmd_index_rows(void) {
     for (unsigned test = 0; test < sizeof(sizes) / sizeof(*sizes); test++) {
         const unsigned n = sizes[test];
         for (unsigned shape = 0; shape < 4; shape++) {
-            const mdg_block block = {17, 0, MDG_STEP_ROWS - n, n, MDG_FLAG_NEAR};
+            const mdg_block block = {17, 0, MDG_STEP_ROWS - n, n, MDG_FLAG_NEAR, 0};
             for (unsigned i = 0; i < n; i++) {
                 random = random * 6364136223846793005ULL + 1;
                 input[i] = (mdg_row){.key = shape == 0   ? n - i
@@ -355,7 +491,7 @@ static void tmd_index_rows(void) {
             }
             for (unsigned mode = 0; mode < 3; mode++) {
                 mdg.index = mode;
-                memcpy(mdg.rows + block.first, input, n * sizeof(*input));
+                memcpy(mdg.walks[0].rows + block.first, input, n * sizeof(*input));
                 assert(mdg_order_block(&block) == hash);
                 const uint64_t start = MDG_RING_ROWS - n / 2;
                 mdg.ring_written = start;
@@ -367,7 +503,7 @@ static void tmd_index_rows(void) {
             }
         }
     }
-    assert(mdg.index_ties && mdg.index_rows && !mdg.index_mismatch);
+    assert(mdg.walks[0].index_ties && mdg.walks[0].index_rows && !mdg.walks[0].index_mismatch);
 }
 static void tmd_index_frames(void) {
     const unsigned prior = mdg.index;
@@ -677,6 +813,8 @@ static void test_motion_digest(void) {
     tmd_test_join(s12, p12);
 
     test_motion_digest_docked(s12, p12);
+    tmd_test_late_bays(s12, p12);
+    tmd_test_pieces(s12, p12);
     test_motion_digest_towed(s12, p12);
     tmd_test_watch();
     tmd_slots_only(s12, p12, 2);

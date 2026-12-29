@@ -101,7 +101,8 @@ pub(crate) fn step_begin() {
         x4::crypto::sha256_block_mode(if live != 0 { mode(HASH) } else { 0 });
         x4::guard_small::live(live != 0);
         let lane = |on: bool, at: usize| u32::from(live != 0 && on) << at;
-        ahead::allow(lane(mode(MOTION) != 0, ahead::MOTION) | lane(mode(CENSUS) == 2, ahead::CENSUS));
+        let motion = lane(mode(MOTION) != 0, ahead::MOTION) | lane(mode(MOTION) == 2, ahead::MOTION_TWO);
+        ahead::allow(motion | lane(mode(CENSUS) == 2, ahead::CENSUS));
     }
 }
 
@@ -119,7 +120,12 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("pchk_hash_blocks", blocks).u64("pchk_hash_differ", differ);
     row.u64("pchk_reads_compared", compared).u64("pchk_reads_differ", reads_differ);
     row.u64("pchk_read_faults", faults);
-    for (name, at) in [("pchk_motion", ahead::MOTION), ("pchk_census", ahead::CENSUS)] {
+    let lanes = [
+        ("pchk_motion", ahead::MOTION),
+        ("pchk_census", ahead::CENSUS),
+        ("pchk_motion_two", ahead::MOTION_TWO),
+    ];
+    for (name, at) in lanes {
         // beside, taken back, us worked, us waited, differing
         let [beside, taken, worked, waited, differ] = ahead::counts(at);
         row.u64(name, beside);

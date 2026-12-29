@@ -7,6 +7,8 @@ use x4::{Address, AtomicI32, Cell};
 pub const SITES: usize = 3;
 /// Index of the area job's site, the one whose job is deferred (C's &areaj_sites[0]).
 pub const AREA_SITE: usize = 0;
+/// Index of the probe's site, whose scans' numbers are worked out beside the step (perf/probe_helpers).
+pub const PROBE_SITE: usize = 2;
 /// The lockstep seed domain of the jobs' keys, "X4LAREAJ" (C's AREAJ_DOMAIN).
 pub const DOMAIN: u64 = 0x5834_4c41_5245_414a;
 /// A request's post is made this many ticks later (C's AREAJ_DEFER_TICKS).

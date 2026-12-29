@@ -1,14 +1,15 @@
 //! The module's reset at the region camera's arming and restore (C's fsc_reset).
 use core::sync::atomic::Ordering::Relaxed;
 
-use super::c_api;
 use super::state::STATE;
 use super::types::mode;
+use super::{c_api, geometry_compute};
 
 /// Mode off, no fault, the contexts and their heap lists freed and zeroed, every counter zero (C's fsc_reset;
 /// C's chained assignments store right to left).
 pub fn arm_reset() {
     STATE.mode.set(mode::OFF);
+    geometry_compute::ends_read();
     STATE.fault.store(0, Relaxed);
     for odd in &STATE.odd {
         odd.store(0, Relaxed);
@@ -29,6 +30,7 @@ pub fn arm_reset() {
         &STATE.no_geometry,
         &STATE.no_negative,
         &STATE.no_class,
+        &STATE.flats,
         &STATE.grids,
         &STATE.built,
     ] {

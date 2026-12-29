@@ -15,8 +15,8 @@ use x4::data::{component, player, space_suit};
 use x4::guard::{Filter, catch};
 use x4::{Address, Ordering, image};
 
-use super::callbacks::CALLBACKS;
 use super::c_api::{self, EjectFn};
+use super::callbacks::CALLBACKS;
 use super::dying;
 use super::state::STATE;
 
@@ -120,7 +120,8 @@ pub fn kill_guard(component: Address) -> bool {
         return false;
     }
     let base = c_api::native_base();
-    let suit_vt = (!base.is_null()).then(|| image::address_in(base, space_suit::global::SPACESUIT_VTABLE.rva));
+    let suit_vt =
+        (!base.is_null()).then(|| image::address_in(base, space_suit::global::SPACESUIT_VTABLE.rva));
     let mut found = false;
     let mut in_suit = dying::in_active_suit(1);
     let mut cur = p1;

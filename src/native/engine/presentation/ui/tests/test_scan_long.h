@@ -17,6 +17,114 @@ static void test_scl_send(void *player) {
     memcpy(&test_scl_sent_power, (unsigned char *)player + SCL_POWER, 4);
     ((unsigned char *)player)[SCL_CHARGING] = 0;
 }
+/* The charge's sound: a ship with or without a scanner of its own, X4's look-ups and its voice in the player. */
+static unsigned char test_scl_ship[16], test_scl_scanner[16], test_scl_macro[16], test_scl_defaults[0x200],
+        test_scl_holder[0x1900];
+static void *test_scl_objects[2] = {NULL, test_scl_ship};
+static int test_scl_has_scanner;
+static unsigned test_scl_sounds, test_scl_ends;
+static void *test_scl_sound_player, *test_scl_sound_what;
+static void *test_scl_ship_scanner(void *ship) {
+    assert(ship == (void *)test_scl_ship);
+    return test_scl_has_scanner ? test_scl_scanner : NULL;
+}
+static void *test_scl_equipment_macro(void *equipment) {
+    assert(equipment == (void *)test_scl_scanner);
+    return test_scl_macro;
+}
+static void *test_scl_scanner_defaults(void *macro) {
+    assert(macro == (test_scl_has_scanner ? (void *)test_scl_macro : (void *)(test_scl_holder + SCL_DEFAULT_SCANNER)));
+    return test_scl_defaults;
+}
+static void test_scl_sound_start(void *player, void *sound) {
+    const int voice = 7;
+    ++test_scl_sounds;
+    test_scl_sound_player = player;
+    test_scl_sound_what = sound;
+    memcpy((unsigned char *)player + SCL_VOICE, &voice, 4);
+}
+static void test_scl_sound_stop(void *player) {
+    ++test_scl_ends;
+    memset((unsigned char *)player + SCL_VOICE, 0, 4);
+}
+static void test_scl_hold(unsigned k, uint64_t tick, int on);
+static void test_scl_mode(unsigned char *player, int activity) {
+    memcpy(player + SCL_ACTIVITY, &activity, 4);
+}
+/* 28 Dec, a player of 0.29.5.4: no sound while the scan charges. X4's charge start begins it; ours stands in for that. */
+static void test_scan_long_sound(void) {
+    const unsigned slot_was = stats.slot;
+    const uint64_t cancelled_was = scl_cancelled;
+    unsigned char holder_was[8];
+    void *p = test_scl_holder, *begin = test_scl_objects, *end = test_scl_objects + 2;
+    memcpy(holder_was, X4P(SCL_DEFAULTS), 8);
+    memcpy(X4P(SCL_DEFAULTS), &p, 8);
+    memcpy(test_scl_p1 + 0x308, &begin, 8);
+    memcpy(test_scl_p1 + 0x310, &end, 8);
+    memcpy(test_scl_p2 + 0x308, &begin, 8);
+    memcpy(test_scl_p2 + 0x310, &end, 8);
+    for (unsigned k = 1; k <= 2; k++) {
+        test_scl_hold(k, 500, 0);
+        assert(scl_frame_slot(k, 2000.0));
+    }
+    test_scl_mode(test_scl_p1, SCL_SCAN);
+    test_scl_mode(test_scl_p2, SCL_SCAN);
+    scl_sound_starts = scl_sound_voices = scl_sound_stops = scl_sound_none = 0;
+    test_scl_sounds = test_scl_ends = 0;
+    stats.slot = 2;
+    /* X4's code is not the one read: a charge without a sound, as before. */
+    assert(!scl_fn.sound_start);
+    test_scl_hold(2, 501, 1);
+    assert(scl_frame_slot(2, 2001.0) && scl_slots[1].charging && !test_scl_sounds);
+    test_scl_hold(2, 502, 0);
+    assert(scl_frame_slot(2, 2002.0) && !scl_slots[1].charging);
+    scl_fn.scanner = test_scl_ship_scanner;
+    scl_fn.equipment_macro = test_scl_equipment_macro;
+    scl_fn.defaults = test_scl_scanner_defaults;
+    scl_fn.sound_start = test_scl_sound_start;
+    scl_fn.sound_stop = test_scl_sound_stop;
+    /* Player 2 charges: heard on their PC, once, with their ship's own scanner; a send ends it by X4's own code. */
+    test_scl_has_scanner = 1;
+    test_scl_hold(2, 511, 1);
+    assert(scl_frame_slot(2, 2011.0) && test_scl_sounds == 1 && test_scl_sound_player == (void *)test_scl_p2 &&
+           test_scl_sound_what == (void *)(test_scl_defaults + SCL_SOUND));
+    test_scl_hold(2, 512, 1);
+    assert(scl_frame_slot(2, 2011.5) && test_scl_sounds == 1 && scl_sound_voices == 1);
+    test_scl_hold(2, 513, 0);
+    assert(scl_frame_slot(2, 2012.0) && !test_scl_ends);
+    test_scl_sound_stop(test_scl_p2); /* what X4's send does with the voice */
+    /* Player 1's charge at the same PC: looked up as everywhere, not heard. */
+    test_scl_hold(1, 521, 1);
+    assert(scl_frame_slot(1, 2021.0) && scl_slots[0].charging && test_scl_sounds == 1);
+    test_scl_hold(1, 522, 0);
+    assert(scl_frame_slot(1, 2022.0));
+    /* A ship without a scanner of its own has X4's default sound; the mode left: the voice ends. */
+    test_scl_has_scanner = 0;
+    test_scl_ends = 0;
+    test_scl_hold(2, 531, 1);
+    assert(scl_frame_slot(2, 2031.0) && test_scl_sounds == 2);
+    test_scl_mode(test_scl_p2, 0);
+    test_scl_hold(2, 532, 1);
+    assert(scl_frame_slot(2, 2032.0) && scl_cancelled == cancelled_was + 1 && test_scl_ends == 1 && scl_sound_stops == 1);
+    /* The same on player 1's PC with their charge; no ship: counted, silent. */
+    stats.slot = 1;
+    test_scl_hold(1, 541, 1);
+    assert(scl_frame_slot(1, 2041.0) && test_scl_sounds == 3 && test_scl_sound_player == (void *)test_scl_p1);
+    test_scl_hold(1, 542, 0);
+    assert(scl_frame_slot(1, 2042.0));
+    memcpy(test_scl_p1 + 0x310, &begin, 8);
+    test_scl_hold(1, 551, 1);
+    assert(scl_frame_slot(1, 2051.0) && scl_slots[0].charging && test_scl_sounds == 3 && scl_sound_none == 1);
+    {
+        char status[640];
+        assert(scl_status(status, sizeof(status)) > 0 && strstr(status, " sound=3/3/1/1"));
+    }
+    test_scl_hold(1, 552, 0);
+    assert(scl_frame_slot(1, 2052.0));
+    memcpy(X4P(SCL_DEFAULTS), holder_was, 8);
+    stats.slot = slot_was;
+    printf("scan long: the charge is heard by the player who charges, on their PC alone PASS\n");
+}
 static double test_scl_offset_value;
 static double test_scl_offset(void) {
     return test_scl_offset_value;
@@ -102,6 +210,9 @@ static void test_scan_long(void) {
     assert(scl_arm() && scl_armed && scl_arm());
     scl_fn.can = test_scl_can;
     scl_fn.send = test_scl_send;
+    scl_fn.scanner = scl_fn.equipment_macro = scl_fn.defaults = NULL; /* the sound: test_scan_long_sound */
+    scl_fn.sound_start = NULL;
+    scl_fn.sound_stop = NULL;
     /* The mode for slots 2..N: the toggle is replayed, the activity is valid, X4's test decides. */
     assert(pstk_verdict_slot(PSTK_ACTION, 0x131, 2) == PSTK_REPLAY &&
            pstk_verdict_slot(PSTK_ACTION, 0xe1, 2) == PSTK_REFUSE);
@@ -404,11 +515,11 @@ static void test_scan_long(void) {
         }
         scl_delay_test = -1.0;
     }
+    test_scan_long_sound();
     scl_stop();
     assert(!scl_armed && pstk_verdict_slot(PSTK_ACTION, 0x131, 2) == PSTK_REFUSE &&
            !uirep_activity_valid(2, 2, 0));
-    scl_fn.can = NULL;
-    scl_fn.send = NULL;
+    memset(&scl_fn, 0, sizeof(scl_fn));
     scl_why = "-";
     scl_pins_checked = pins_was;
     pstk_fire_tick[0] = tick_was[0];
@@ -440,6 +551,18 @@ static void test_scan_long_native_image(const char *path) {
     scl_pins_checked = 0;
     assert(scl_pins());
     {
+        /* the charge's sound: X4's own charge start calls the same four functions, and its send ends the voice */
+        static const struct {
+            uint32_t site, target;
+        } call[] = {{0x731b63u, 0x354020u}, {0x731b75u, 0x8fa5c0u}, {0x731b92u, 0x7ae550u}, {0x731ba1u, 0x731730u},
+                    {0x731c6fu, 0x7317e0u}};
+        for (unsigned i = 0; i < sizeof(call) / sizeof(call[0]); i++) {
+            int32_t rel = 0;
+            memcpy(&rel, X4P(call[i].site) + 1, 4);
+            assert(X4P(call[i].site)[0] == 0xe8 && X4REL(call[i].site + 5u, rel) == call[i].target);
+        }
+    }
+    {
         const unsigned char *at =
                 X4P(0x71c8de); /* state 0x19's branch: the test, activity 2, then start or send */
         int32_t rel = 0;
@@ -447,6 +570,22 @@ static void test_scan_long_native_image(const char *path) {
         assert(at[0x72] == 0xe8 && X4REL(0x71c950u + 5u, rel) == 0x731a50u);
         memcpy(&rel, at + 0x79 + 1, 4);
         assert(at[0x79] == 0xe8 && X4REL(0x71c957u + 5u, rel) == SCL_SEND);
+    }
+    {
+        /* whose a find is (scan_long/finds.rs): the scan's three posts of a ping, what a ping meets, the memory */
+        static const x4_function *const read[] = {
+                &x4_pin_player_lrs_ping_post_1_block, &x4_pin_player_lrs_ping_post_2_block, &x4_fn_player_lrs_ping_zone,
+                &x4_pin_player_lrs_ping_met,          &x4_pin_player_lrs_remember,          &x4_fn_player_lrs_memory_add,
+                &x4_pin_long_range_scan_ping_event_get_type};
+        static const x4_site *const calls[] = {&x4_site_player_lrs_ping_post_1, &x4_site_player_lrs_ping_post_2,
+                                               &x4_site_player_lrs_ping_post_3, &x4_site_player_lrs_ping_met_call};
+        static unsigned char copy[0x800];
+        assert(x4_require(read, sizeof(read) / sizeof(read[0]), copy, sizeof(copy)));
+        for (unsigned i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+            int32_t rel = 0;
+            memcpy(&rel, X4P(calls[i]->rva) + 1, 4);
+            assert(X4P(calls[i]->rva)[0] == 0xe8 && X4REL(calls[i]->rva + 5u, rel) == calls[i]->target);
+        }
     }
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

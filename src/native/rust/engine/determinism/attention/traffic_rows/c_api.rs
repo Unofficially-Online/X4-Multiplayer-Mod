@@ -1,7 +1,7 @@
 //! Hooks called by the region camera, join package entry points and C-owned test and pass state.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::{Address, Row, image, mem};
 
 use super::types::{self, Event, Kept, Note, Record};
@@ -365,14 +365,17 @@ x4::c_api! {
         fn filtered(k: c_uint) -> i64 = "tp_filter[k]";
         fn count_zones() = "InterlockedIncrement64(&tp_zones)";
         fn count_calls() = "InterlockedIncrement64(&tp_calls)";
-        fn set_hook_thread(thread: c_ulong) = "tp_render_state.skip = thread";
-        fn set_hook_only(thread: c_ulong) = "tp_render_state.only = thread";
-        fn clear_render() = "tp_render_state.calls = tp_render_state.held = tp_render_state.full = tp_render_state.kept = tp_render_state.met = 0";
+        fn set_hook_skip(mark: i64) = "tp_render_state.skip = mark";
+        fn set_hook_only(mark: i64) = "tp_render_state.only = mark";
+        fn clear_render() = "tp_render_state.calls = tp_render_state.held = tp_render_state.full = tp_render_state.kept = tp_render_state.own = tp_render_state.refused = tp_render_state.met = 0";
         fn enter_render(network: Address) -> Address = "InterlockedExchangePointer(&tp_render_state.inside, network)";
         fn render_inside() -> Address = "tp_render_state.inside";
         fn count_met() = "InterlockedIncrement64(&tp_render_state.met)";
         fn render_met() -> i64 = "tp_render_state.met";
         fn render_kept() -> i64 = "tp_render_state.kept";
+        fn render_own() -> i64 = "tp_render_state.own";
+        fn render_refused() -> i64 = "tp_render_state.refused";
+        fn add_refused(count: i64) = "InterlockedExchangeAdd64(&tp_render_state.refused, count)";
         fn render_calls() -> i64 = "tp_render_state.calls";
         fn render_held() -> i64 = "tp_render_state.held";
         fn render_full() -> i64 = "tp_render_state.full";

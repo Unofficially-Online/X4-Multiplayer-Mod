@@ -232,14 +232,15 @@ static void join_evq_census(double now, uint32_t *sources, uint32_t *events, uin
 #define JOIN_EVQT_POST 0x99a3f0u /* U::EventSource::PostEvent(source, event, double time, char immediate) */
 #define JOIN_EVQT_REMOVE 0x99a870u /* (source, int type, double before; -1: all) */
 #define JOIN_EVQT_MAX 400000u
-/* The classes the joiner rebuilds: posted at a time of their own, without a payload but the last one's. A load
+/* The classes the joiner rebuilds: posted at a time of their own, without a payload but the turret event's. A load
  * schedules its own of the first four: it posts a KillCheckEvent to each wreck an hour after its own time while
- * the save keeps the earlier ones, so a joiner's wreck would have one more. The last one is in no save. */
+ * the save keeps the earlier ones, so a joiner's wreck would have one more. The turret's is in no save, and a
+ * gun's cooling down is worked out anew from what the load made of its heat (capture/gun_load.h). */
 /* in Rust: session/join/join_world/events_capture.rs */
 static const uint32_t join_evqt_rebuilt[] = {
         0x2baf650u /* UpdateEngineParametersEvent 0x20f */, 0x2ac1710u /* UpdateBuildEvent 0x20d */,
         0x2ac17b8u /* UpdateTradeOffersEvent 0x215 */, 0x2a36518u /* KillCheckEvent 0xec */,
-        0x2ba69f8u /* TurretDeactivatedEvent 0x1ff */};
+        0x2ba69f8u /* TurretDeactivatedEvent 0x1ff */, 0x2b8a4f0u /* CooldownFinishedEvent */};
 /* A resource area's KillCheckEvent has a source that is no object; the save holds it whole and both loads
  * keep it, so the joiner's is left. A source is an object when its runtime ID looks up to itself. */
 #define JOIN_EVQT_KILLCHECK 0x2a36518u
@@ -324,14 +325,14 @@ static int join_evqt_cmp(const void *a, const void *b) {
 #define JOIN_ANIT_DOOR_VT 0x2c7ca08u       /* U::Animation::DockDoorStateListener */
 #define JOIN_ANIT_ACTIVATION_VT 0x2c7b820u /* U::Animation::CockpitActivationStateListener */
 #define JOIN_ANIT_DOOR_FLAG 0x28u
-/* native_gate_join_fence_ticks (default off): a type-19 source can have one fence listener but several
- * pending ticks. The capture marks (index bit 8) only a first tick whose event key matches the sole fence
- * listener; the old pairing stays for every other tick. The admission (admit/anit.h) then restores that first
- * tick alone where the later ticks have no listener on an empty bay. */
+/* native_gate_join_fence_ticks (a session default): a type-19 source can have one fence listener but
+ * several pending ticks. The capture marks (index bit 8) only a first tick whose event key matches the sole
+ * fence listener; the old pairing stays for every other tick. The admission (admit/anit.h) then restores that
+ * first tick alone where the later ticks have no listener on an empty bay. */
 #define JOIN_ANIT_MATCHED_FENCE 0x100u
-/* native_gate_join_storage_ticks (default off): a ship storage or retrieval listener on a bay waits for the
- * same tick as a fence; the capture names it beside the tick by its state key, the admission restores it alone
- * (or after a verified first fence) on an empty bay (admit/anit.h). */
+/* native_gate_join_storage_ticks (a session default): a ship storage or retrieval listener on a bay waits
+ * for the same tick as a fence; the capture names it beside the tick by its state key, the admission restores
+ * it alone (or after a verified first fence) on an empty bay (admit/anit.h). */
 #define JOIN_ANIT_STORE_VT 0x2c7dbe8u
 #define JOIN_ANIT_RETRIEVE_VT 0x2c7edd0u
 /* in Rust: session/join/join_world/state.rs */

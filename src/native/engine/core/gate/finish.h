@@ -137,8 +137,18 @@ static void finish(unsigned reason) {
     join_bootev_restore();
     join_pcf_restore();
     join_crowd_restore();
+    if (!mnode_restore()) {
+        stats.restored = 0; /* the asteroid's question about the pilot */
+    }
+    if (!libq_restore()) {
+        stats.restored = 0; /* the calls of the two library adds */
+    }
+    join_load_release();
     if (!shs_restore()) {
-        stats.restored = 0; /* the shield's getter and the generators' four places */
+        stats.restored = 0; /* the shield's and the boost energy's getters, the generators' four places */
+    }
+    if (!wback_restore()) {
+        stats.restored = 0; /* the walk behind the physics step */
     }
     join_fmt_restore();
     join_parse_restore();

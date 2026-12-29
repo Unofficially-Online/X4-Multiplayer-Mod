@@ -202,3 +202,46 @@ once more that a company's radars see; X4 adds a faction to the set only when it
 
 The row JOIN_VISION stands behind the save's step on every PC: `state` is to be 1, the rest alike on all PCs, and from then
 on `sources`, `seen` and `credited` of the COMPANY_VISION rows are alike, too.
+
+## The same once more behind the first step (27 Dec 2026)
+
+Seven late joins into a busy save, all with JOIN_VISION alike on both PCs: the joining PC's first COMPANY_VISION row says
+sources 57,24 or 58,24, the others' 55,22, and it stays so. The rows begin with the step after the save's, so the joining
+PC noted those few in that one step, by an owner update, and no other PC did. Their radars are not active, or the emptying
+would have found them on every PC. A source without a radar counts all the same: what comes into sight in its sector is
+credited to its company. The remembered offers (`known=`) parted 47 to 482 steps later, in a seventh game at once, and in
+one game a trader chose differently at 10,240 and the round ended at 10,533.
+
+Which of X4's calls it is was not found: `make_spaces_known` runs at a change of owner and when a player's parent changes.
+So the cure does not ask. From the emptying behind the save's step on no owner update notes a source, on no PC, through
+the next step; behind that one both tables are emptied and filled from X4's radars once more. X4's own answer to the owner
+update is as ever. If the second time does not come, the hold ends with that step by itself.
+
+The row JOIN_VISION stands twice now on every PC. In the second `held` is how many sources that PC did not note in the step
+between and `first` the key of the first. What changed its owner in that step counts on every PC; what is more on the
+joining one is what X4 asked after there alone.
+
+## Seen is what the own radars reach, not what lies in the own sector (28 Dec 2026)
+
+A player of 0.29.5.4 with a company of his own saw things near a war that he should not see. The live-view test
+(`fpres_live`) had two answers for a thing that is not the company's: "a radar of ours reported it in the last three
+seconds", and, for all the rest, "X4's shared answer says live and something of ours is in the same sector". X4's shared
+answer is every company's: so one satellite, or one ship, anywhere in a sector showed there all that the other company's
+ships saw, two hundred kilometres away or not. It had nothing to do with being allied.
+
+The second answer was put in on 19 December, when only one of the two paths of the radar's update kept what it had seen.
+Both keep it since then. X4 makes a thing live in one place only, when a radar with a range reaches it at the scan of the
+sector (`0x10b4100`), and the same pass enters it in that radar's list of contacts, from which our stamps come. A thing
+without a radar unit of its own has no range (`AI::GravidarUnit`, slot 5) and makes nothing live. So the stamps say all
+that X4 would say to a player alone, and nothing else is asked now.
+
+Two things X4 shows without a radar's list, for a radar never lists itself: a thing whose radar X4 lends to the player
+(diplomacy's access request), seen while the company is its source, and the ship the player is in, whoever owns it. What
+that ship's radar reaches is not shown to a player of another company aboard: a source has one company here.
+
+What stands beside them: a thing that is part of another (a module, a ship in a dock) is seen with it, when X4 says live;
+what is no part of a sector (a sector, a cluster) keeps the old rule, and so does everything once the table of seen things
+was full, because then a missing stamp says nothing (`full`; the list of what is still to be made known has a counter of
+its own, `known_full`, and changes nothing here). `view_other` in the COMPANY_VISION row counts how often X4 said live
+and the company had not seen it. Presentation only: outside a player's picture X4's shared answer stays, and what becomes
+known to a company (`fpres_credit`) is as before.

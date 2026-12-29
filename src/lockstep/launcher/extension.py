@@ -10,12 +10,13 @@ x4lan_net DLL for live inputs) plus generated content.xml/ui.xml/config.lua.
 """
 import hashlib
 import json
+import locale
 import os
 import re
 from pathlib import Path
 import shutil
 
-from . import hostswitches
+from . import hostswitches, modoptions, modscripts
 
 EXTENSION_ID = 'x4_lan_lab'
 BASE = Path(__file__).resolve().parents[1] / 'base'  # sha256.lua, player faction data, x4lan_net DLL
@@ -73,7 +74,7 @@ def verify_overlay(overlay):
     manifest_path = overlay / 'x4lane-manifest.json'
     if not manifest_path.is_file():
         raise SystemExit(f'{overlay} has no x4lane-manifest.json; not a built overlay')
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     actual = {str(p.relative_to(overlay)).replace('\\', '/'): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in overlay.rglob('*') if p.is_file() and p.name != 'x4lane-manifest.json'}
     manifest = {k.replace('\\', '/'): v for k, v in manifest.items()}
@@ -88,8 +89,9 @@ def verify_overlay(overlay):
 
 # X4 keeps a savedvariable of storage userdata in the profile's uidata.xml across its starts: the chat name a player chose
 # with /name (tools/dev/native_gate_chat.lua, X4LAN_CHAT_SAVED). The launcher's test profiles are disposable; a release
-# keeps its multiplayer profile.
-SAVED_VARIABLES = ('X4LAN_CHAT_SAVED',)
+# keeps its multiplayer profile. X4LAN_MOD_SHARED: the saved tables of mods that the game made its own in this session
+# (tools/dev/native_gate_mod_options_core.lua), read by modoptions.carry.
+SAVED_VARIABLES = ('X4LAN_CHAT_SAVED', 'X4LAN_MOD_SHARED')
 
 
 def ui_xml(files):
@@ -99,17 +101,29 @@ def ui_xml(files):
             f'    <dependency name="ego_detailmonitor" />\n{rows}{saved}  </environment>\n</addon>\n')
 
 
+def overlay_config(overlay):
+    """The overlay's config block (ui/config.lua.append). A session kept by 0.29.5.4 or before was written in the PC's own
+    code page: it is read as that when it is no UTF-8, so that an update keeps every session."""
+    data = (Path(overlay) / 'ui/config.lua.append').read_bytes()
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        text = data.decode(locale.getpreferredencoding(False), 'replace')
+    return text.replace('\r\n', '\n')
+
+
 def config_text(overlay, slot, port, token, clients, profile_id=None, config_tail=''):
     """ui/config.lua of client `slot`: the overlay's config.lua.append with its placeholders filled, the game's simulation
     switches (hostswitches.config_lines), then config_tail."""
-    config = (Path(overlay) / 'ui/config.lua.append').read_text()
+    config = overlay_config(overlay)
     for placeholder, value in zip(PLACEHOLDERS, (str(port), token, f'p{slot}', str(clients))):
         config = config.replace(placeholder, value)
     if '@X4LANE_' in config:
         raise SystemExit('overlay config has an unknown @X4LANE_ placeholder')
     if profile_id is not None:
         config = re.sub(r'(X4LAN_CONFIG\.test_profile = )"\d+"', rf'\g<1>"{profile_id}"', config)
-    return 'X4LAN_CONFIG = {enabled = false}\n' + config + hostswitches.config_lines() + config_tail
+    return ('X4LAN_CONFIG = {enabled = false}\n' + config + hostswitches.config_lines() + modoptions.config_line() + modscripts.config_line()
+            + config_tail)
 
 
 def plot_copies(overlay, target, game, cache=None):
@@ -202,7 +216,7 @@ def compose(overlay, extensions, slot, port, token, clients, extra=None, config_
     shutil.copytree(overlay, target, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('x4lane-manifest.json', 'ui.xml.files', 'config.lua.append'))
     stage_native_gate_so(target)
-    files = [line.strip() for line in (overlay / 'ui.xml.files').read_text().splitlines() if line.strip()]
+    files = [line.strip() for line in (overlay / 'ui.xml.files').read_text(encoding='utf-8').splitlines() if line.strip()]
     missing = [name for name in files if not (target / name).is_file()]
     if missing:
         raise SystemExit(f'overlay lists missing ui files: {missing}')
@@ -213,6 +227,6 @@ def compose(overlay, extensions, slot, port, token, clients, extra=None, config_
         shutil.copyfile(source, target / name)
     after_dlcs = (overlay / STORY_MD).is_file() or (overlay / CHAINS_MD).is_file()
     (target / 'content.xml').write_text(content_text(after_dlcs), encoding='utf-8')   # its header says so (a mod's id may not be ASCII)
-    (target / 'ui.xml').write_text(ui_xml([*BASE_UI, *(extra or {}), *files]))
-    (target / 'ui/config.lua').write_text(config)
+    (target / 'ui.xml').write_text(ui_xml([*BASE_UI, *(extra or {}), *files]), encoding='utf-8')
+    (target / 'ui/config.lua').write_text(config, encoding='utf-8')
     return target

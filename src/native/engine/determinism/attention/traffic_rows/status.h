@@ -69,6 +69,10 @@ static void tp_status_zones(status_row *row) {
     status_append_i64(row, tp_render_state.kept);
     status_append_text(row, "/");
     status_append_i64(row, tp_render_state.met);
+    status_append_text(row, ",own:");
+    status_append_i64(row, tp_render_state.own);
+    status_append_text(row, "/");
+    status_append_i64(row, tp_render_state.refused);
     status_append_text(row, ",quiet:");
     status_append_u64(row, mt_quiet_from);
     status_append_text(row, "-");

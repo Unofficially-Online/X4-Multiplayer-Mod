@@ -18,6 +18,7 @@ import re
 import stat
 import struct
 import time
+import uuid
 import zlib
 
 from . import linuxplat, shop, wineplat
@@ -35,7 +36,6 @@ EXE_SIZES = frozenset(b['size'] for b in BUILDS)
 PLAYED = max((b for b in BUILDS if shop.of_build(b) == shop.STEAM), key=lambda b: b['number'])
 PLAYED_FILES = tuple(b for b in BUILDS if b['number'] == PLAYED['number'])
 APP_ID = '392160'
-GOG_LINUX = 'X4LS_GOG_LINUX'   # =1: a test of GOG's X4 under Proton; players have it on Windows only so far
 MARKER = '.x4ls-view'
 
 
@@ -314,8 +314,6 @@ def refusal(exe, build):
     files are checked there. An X4.exe no row names is said as it was found (found_text)."""
     name = shop.of_build(build) or shop.by_place(Path(exe).parent)
     if build is not None and build['number'] == PLAYED['number']:
-        if name == shop.GOG and os.name != 'nt' and os.environ.get(GOG_LINUX) != '1':
-            return ('X4 from GOG is played on Windows only in this version of X4 Online: on Linux please use X4 from Steam.')
         return None
     if build is not None:
         old, found = build['number'] < PLAYED['number'], ''
@@ -325,11 +323,11 @@ def refusal(exe, build):
         old = None if made is None or not dates or min(dates) <= made <= max(dates) else made < min(dates)
         found = found_text(exe, name) + ' '
     if old:
-        where = 'GOG Galaxy' if name == shop.GOG else 'Steam'
+        where = shop.manager() if name == shop.GOG else 'Steam'
         return (f"This PC's X4 is an older version: please update X4 in {where}, then try again. " + found
                 + supported_text())
     if old is None:
-        update = ('update X4 in GOG Galaxy or verify its files there (Manage installation, Verify / Repair)'
+        update = (shop.said('update X4 in GOG Galaxy or verify its files there (Manage installation, Verify / Repair)')
                   if name == shop.GOG else 'let Steam update X4 or verify its files')
         return (f"This PC's X4 is a version X4 Online does not know: please {update}, then try again. " + found
                 + supported_text())
@@ -491,12 +489,13 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
     `view` goes first (clear_view_path)."""
     game, view = Path(game).resolve(), Path(view)
     clear_view_path(view, log)
+    empty_held(view.parent)
     if os.path.lexists(view):
         raise SystemExit(NOT_A_VIEW.format(view=view))
     if os.path.splitdrive(str(game))[0].lower() != os.path.splitdrive(str(view.resolve()))[0].lower():
         raise SystemExit(f'views must be on the game drive ({os.path.splitdrive(str(game))[0]}) for hard links')
     view.mkdir(parents=True)
-    (view / MARKER).write_text(str(game) + '\n')
+    (view / MARKER).write_text(str(game) + '\n', encoding='utf-8', errors='backslashreplace')   # a folder of any name
     for entry in game.iterdir():
         if entry.name == 'extensions':
             continue
@@ -508,7 +507,7 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
             except PermissionError as error:   # Windows' error 5: no right; 32, 33: a file another program holds
                 code = getattr(error, 'winerror', None)
                 if code in (32, 33):
-                    raise SystemExit(IN_USE.format(game=game, shop='GOG Galaxy' if shop.HERE == shop.GOG else 'Steam')) from None
+                    raise SystemExit(IN_USE.format(game=game, shop=shop.manager() if shop.HERE == shop.GOG else 'Steam')) from None
                 if code in (5, None):
                     raise SystemExit(NO_RIGHT.format(game=game)) from None
                 raise
@@ -704,6 +703,45 @@ def dlc_mismatch(save_rows, installed):
     return missing, extra, other
 
 
+# DLCs taken into an older game, once (26 Dec 2026, a player's question: 'can our running game get the Hyperion and Envoy
+# packs?'). X4 can do it, its load makes what the DLC brings, but not alike on two PCs (leave_out_for, 4 Dec). So ONE X4 does
+# it: x4ls continue --add-dlc writes this file beside the session's save, that session is played by player 1's PC alone, the
+# other places empty (session.run refuses more), and saves; every player continues from THAT save, whose own header names the
+# DLCs then, so nothing is made at a load any more. The older save stays as it is: it was only read.
+ADD_FILE = 'dlc-add.json'
+ADDABLE = ('ego_dlc_mini_01', 'ego_dlc_mini_02')   # the others bring sectors, stories and starts, and no game has shown one in an old world
+ADD_ALONE = ('This game takes new DLC in: only one X4 may play it, the other places stay empty. Save it, then everybody '
+             'continues from the new save.')
+
+
+def added_dlcs(save):
+    """The DLC ids the session of `save` takes in (ADD_FILE beside it), sorted; () for every other session."""
+    if not save:
+        return ()
+    try:
+        data = json.loads(Path(save).with_name(ADD_FILE).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return ()
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'{Path(save).with_name(ADD_FILE)} cannot be read ({error}): continue the older save again') from None
+    names = data.get('dlcs') if isinstance(data, dict) else None
+    if not isinstance(names, list) or not names or not all(isinstance(name, str) and name.startswith(DLC_PREFIX) for name in names):
+        raise SystemExit(f'{Path(save).with_name(ADD_FILE)} names no DLC: continue the older save again')
+    return tuple(sorted(set(names)))
+
+
+def add_refusal(save, names):
+    """Why the DLCs `names` cannot be taken into the world of `save` (None: they can, as far as the save says)."""
+    others = sorted(set(names) - set(ADDABLE))
+    if others or not names:
+        return f'{dlc_names(others) or "nothing"} cannot be added to a game, only {dlc_names(ADDABLE)}'
+    used = save_dlcs(save)
+    if used is None:
+        return f'{Path(save).name} does not say which DLC it was made with'
+    there = sorted(set(names) & set(used))
+    return f'{Path(save).name} has {dlc_names(there)} already' if there else None
+
+
 def leave_out_for(save, game, log=print):
     """The installed official DLCs the clients of a session from `save` leave out of their views (create_view's
     leave_out): the ones the save was not made with. X4 adds a DLC's content to a save that lacks it while it loads, and
@@ -712,9 +750,17 @@ def leave_out_for(save, game, log=print):
     Paranid station under construction there had 47, 39 or 27 of its modules' turrets and shields at the first step,
     so the clients were apart from tick 1. Left out, every client loads the save as it was made. SystemExit when the
     save uses an official DLC this PC does not run (X4 would drop what that DLC brought: another world too). () when
-    the file is no X4 save or names no DLCs."""
-    used = save_dlcs(save) if save else None
-    return leave_out_used(used, game, Path(save).name if save else '', log)
+    the file is no X4 save or names no DLCs. A session that takes DLCs in (added_dlcs) runs them too."""
+    used, name = save_dlcs(save) if save else None, Path(save).name if save else ''
+    added = added_dlcs(save)
+    if added:
+        installed = installed_dlcs(game)
+        if used is None or set(added) - set(installed):
+            raise SystemExit(f'{name}: {dlc_names(added)} cannot be taken in: '
+                             + ('the save names no DLC' if used is None else 'this PC does not run all of them'))
+        log(f'{name}: this X4 takes {dlc_names(added)} into the world, alone: save it, then everybody continues from the new save')
+        used = {**used, **{dlc: installed[dlc] for dlc in added}}
+    return leave_out_used(used, game, name, log)
 
 
 def leave_out_used(used, game, name, log=print):
@@ -760,14 +806,53 @@ def _unlink_link(entry):
         os.unlink(entry)
 
 
-def _remove_owned(path):
+HELD = '.held'   # beside the views: files of removed views that another view's X4 still has loaded (_set_aside)
+
+
+def _set_aside(view):
+    """What _remove_owned does with a file Windows will not delete. All views link the files of one X4, so while an X4 of
+    another view runs (x4ls server beside the own game, a second window), its loaded libraries cannot be deleted here either,
+    28 Dec: the launcher of the second one fell over it at its game's end. Such a file may be renamed: it goes to HELD, which
+    the next removal and the next new view empty. False: no other X4 runs, so an X4 of this view may be the reason, and the
+    view stays."""
+    others = []
+
+    def aside(entry):
+        if not others:
+            running = x4_executables()
+            others.append(bool(running) and not view_holders(view, running))
+        if others[0]:
+            held = view.parent / HELD
+            held.mkdir(exist_ok=True)
+            os.replace(entry, held / uuid.uuid4().hex)
+        return others[0]
+    return aside
+
+
+def empty_held(lanes):
+    """Delete what no X4 has loaded any more of the files set aside in this folder of views."""
+    held = Path(lanes) / HELD
+    if is_link_or_reparse(held) or not held.is_dir():
+        return
+    for entry in held.iterdir():
+        try:
+            os.unlink(entry)
+        except OSError:
+            pass
+    try:
+        held.rmdir()
+    except OSError:
+        pass
+
+
+def _remove_owned(path, aside=None):
     """Delete a folder the launcher created; links inside are unlinked, never entered. The view's marker goes last, so what is
     left of a view when a file in it cannot be deleted (an X4 that still holds it) is a view and can be removed later."""
     for entry in sorted(path.iterdir(), key=lambda e: e.name == MARKER):
         if is_link_or_reparse(entry):
             _unlink_link(entry)
         elif entry.is_dir():
-            _remove_owned(entry)
+            _remove_owned(entry, aside)
         else:
             try:
                 os.unlink(entry)
@@ -776,7 +861,11 @@ def _remove_owned(path):
                     os.chmod(entry, stat.S_IWRITE)
                 except OSError:
                     pass
-                os.unlink(entry)
+                try:
+                    os.unlink(entry)
+                except PermissionError:
+                    if aside is None or not aside(entry):
+                        raise
     os.rmdir(path)
 
 
@@ -834,8 +923,9 @@ def remove_view(view):
     if not (view / MARKER).is_file():
         raise SystemExit(f'{view} is not an x4ls view; refusing to delete')
     kept = (view / MARKER).read_bytes()
+    empty_held(view.parent)
     try:
-        _remove_owned(view)
+        _remove_owned(view, _set_aside(view))
     except OSError:
         if view.is_dir() and not (view / MARKER).exists():   # only the folder itself is held (an X4's working folder)
             (view / MARKER).write_bytes(kept)

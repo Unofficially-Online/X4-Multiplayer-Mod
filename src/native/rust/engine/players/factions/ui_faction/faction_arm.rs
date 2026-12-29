@@ -5,6 +5,7 @@ use x4::{CText, Row};
 use super::c_api::{self, FAMILY_FACTION, GUARD_ENTRIES_MAX, GUARD_KIND_FFI};
 use super::claims::COUNT as CLAIM_COUNT;
 use super::pins_verify::pins;
+use super::reads_resolve;
 use super::state::STATE;
 use super::types::{Mapping, RX_IDLE};
 
@@ -65,6 +66,7 @@ pub fn arm_using() -> bool {
         }
         STATE.claim_at.set_at(guard as usize, Some(c as u8));
     }
+    reads_resolve::claim();
     for x in &STATE.rx {
         x.state.set(RX_IDLE);
         x.seq.set(0);
@@ -81,6 +83,7 @@ pub fn arm_using() -> bool {
     STATE.map_next.set(0);
     STATE.seq.set(0);
     STATE.token_seq.set(0);
+    STATE.guess.set((0, 0, 0));
     STATE.hash.set(0);
     STATE.ring_head.set(0);
     STATE.ring_tail.set(0);

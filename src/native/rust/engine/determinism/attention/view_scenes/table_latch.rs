@@ -61,6 +61,23 @@ pub fn entry_free(entry: &Entry, tick: u64) -> i32 {
     if scene_empty(entry.scene.get()) { 2 } else { 0 }
 }
 
+/// The scene for `sector`: the one that still rests from it, for what stands there is in it and does not ask
+/// again (3); else the first that is free (B first) and how (C's vsc_first_free).
+pub fn first_free(sector: Address, tick: u64) -> Option<(&'static Entry, i32)> {
+    if STATE.spare_on.is_set()
+        && !sector.is_null()
+        && let Some(entry) = STATE.entries.iter().find(|entry| {
+            !entry.scene.get().is_null()
+                && entry.sector.get().is_null()
+                && entry.released.get() != 0
+                && entry.left.get() == sector
+        })
+    {
+        return Some((entry, 3));
+    }
+    STATE.entries.iter().map(|entry| (entry, entry_free(entry, tick))).find(|&(_, free)| free != 0)
+}
+
 /// Give `entry` to view point `view` (at `point`) for `sector`: the sector is published last (C's assignment with
 /// MemoryBarrier).
 pub fn entry_assign(entry: &Entry, point: Address, view: u32, sector: Address) {
@@ -193,6 +210,7 @@ pub fn table_latch(tick: u64, home: Address) {
     // Nobody in it any more: back to the pool once empty, after the grace at the latest.
     for entry in &STATE.entries {
         if !entry.sector.get().is_null() && entry.point.get().is_null() {
+            entry.left.set(entry.sector.get());
             entry.sector.set(Address::NULL);
             entry.released.set(tick);
             STATE.releases.bump();
@@ -204,8 +222,7 @@ pub fn table_latch(tick: u64, home: Address) {
         if sectors[i].is_null() || sector_held(sectors[i]) {
             continue;
         }
-        let found =
-            STATE.entries.iter().map(|entry| (entry, entry_free(entry, tick))).find(|&(_, free)| free != 0);
+        let found = first_free(sectors[i], tick).or_else(|| scenes_arm::scene_grow().map(|entry| (entry, 0)));
         let Some((entry, free)) = found else {
             STATE.blocked_now.bump();
             continue;
@@ -213,11 +230,18 @@ pub fn table_latch(tick: u64, home: Address) {
         if free == 2 {
             STATE.early.bump();
         }
+        if free == 3 {
+            STATE.returns.bump();
+        }
         entry_assign(entry, points[i], i as u32, sectors[i]);
         STATE.assigns.bump();
     }
     if STATE.blocked_now.get() != 0 {
         STATE.blocked_ticks.bump();
+    }
+    // One stays free for who arrives inside a step (scene_resolve::lazy_scene).
+    if first_free(Address::NULL, tick).is_none() {
+        let _ = scenes_arm::scene_grow();
     }
     views_forget();
     for (i, &sector) in own.iter().enumerate().take(count) {

@@ -378,7 +378,7 @@ class SameX4Capture(unittest.TestCase):
                                                     config=netlobby.SimpleNamespace(rejoin=None), log=lambda *a: None,
                                                     lobby_news=lambda *a: None, check_local_desync=lambda: None)
                 job.cancelled, job.command = netlobby.threading.Event(), lambda: None
-                job.load_share = lambda *a: netlobby.SimpleNamespace(tick=lambda players: None)
+                job.load_share = lambda *a: netlobby.SimpleNamespace(tick=lambda players: None, host_gone=None)
 
                 def show(phase, *lines, **fields):
                     shown.append((phase, started.is_set()))
@@ -392,7 +392,7 @@ class SameX4Capture(unittest.TestCase):
                         started.set()
                     elif len(shown) == 7:
                         over.set()
-                job.show, job.sleep = show, sleep
+                job.show, job.sleep, job.open_the_room = show, sleep, lambda *a: None   # (no waiting room here)
                 rows = [netlobby.SimpleNamespace(poll=lambda: None, rows=lambda: [])] if kind is nethost.HostJob else []
                 job.in_session(start, {'network': {'mode': 'lan'}, 'players': []}, *rows)
                 self.assertEqual(shown, [('session', True)] * 2 + [('loading', False)] * 3 + [('session', True)] * 2)

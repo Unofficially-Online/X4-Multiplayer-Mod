@@ -29,7 +29,7 @@ const WHY_ARRIVED: usize = FAST_CHEAP_GUARDS + 1;
 /// A formation event waits, or the last one is still in the bank.
 const WHY_EVENT: usize = FAST_CHEAP_GUARDS + 2;
 /// The ship's place in the formation bank is not the known one.
-const WHY_PLACE: usize = FAST_CHEAP_GUARDS + 3;
+pub(crate) const WHY_PLACE: usize = FAST_CHEAP_GUARDS + 3;
 /// The ship's place moves with the time.
 const WHY_MOVING: usize = FAST_CHEAP_GUARDS + 4;
 /// The ship's place was forgotten for another ship's (`memo`): nothing says that it changed.

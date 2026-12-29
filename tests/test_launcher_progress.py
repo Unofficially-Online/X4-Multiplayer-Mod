@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tools' / 'dev'))
-from lockstep.launcher import netlobby, progress, progresswin, rejoin  # noqa: E402
+from lockstep.launcher import loadtime, netlobby, progress, progresswin, rejoin  # noqa: E402
 
 # A feed's begin() starts its real ticker thread, which writes '<file>.new' and replaces the file once a second. Left
 # running, it raced the temp folder's removal (Windows: WinError 145, the folder not empty: a flake under the full
@@ -92,17 +92,18 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual((t.state, t.fraction()), ('done', 1.0))
         self.assertTrue(all(state == 'in' for state in t.players.values()))
 
-    def test_time_fills_a_step_only_up_to_its_next_real_event(self):
+    def test_a_step_that_says_how_far_it_is_corrects_what_is_expected_of_it(self):
         clock = Clock()
-        t = progress.Tracker('restart_join', clock=clock)
-        t.enter('loading')
-        clock.now += 1000
-        stuck = t.fraction()
-        t.floor('loading', 0.45, cap=0.72)                   # the first pass seen
-        clock.now += 1000
-        self.assertGreater(t.fraction(), stuck)
-        before = sum(t.expected(s) for s in t.order[:t.current]) / sum(t.expected(s) for s in t.order)
-        self.assertAlmostEqual(t.fraction(), before + (1 - before) * 0.72, places=3)
+        t = progress.Tracker('join', clock=clock)
+        clock.now += 10
+        self.assertAlmostEqual(t.here(clock.now), progress.FIRST_S['joining'] - 10)
+        t.floor('joining', 0.5)                               # half the download after 10 s of 14
+        self.assertAlmostEqual(t.here(clock.now), 0.5 * 14 + 0.5 * 20 - 10)
+        clock.now += 10
+        t.floor('joining', 1.0)
+        clock.now += 300                                      # far over: it never expects nothing
+        self.assertGreater(t.here(clock.now), 30)
+        self.assertLess(t.fraction(), 0.98)
 
     def test_a_restart_shows_from_the_session_end_and_a_slow_step_says_so(self):
         clock = Clock()
@@ -114,7 +115,7 @@ class TrackerTests(unittest.TestCase):
         snap = t.snapshot()
         self.assertEqual(snap['note'], '')
         self.assertEqual(snap['left'], progress.left_text(t.left_s()))
-        clock.now += progress.STEPS['preparing'][1] * 2
+        clock.now += t.expected('preparing') * 1.5 + 16
         snap = t.snapshot()
         self.assertEqual(snap['note'], progress.STEPS['preparing'][2])
         self.assertEqual(snap['left'], 'Taking longer than usual')
@@ -235,7 +236,7 @@ class FeedTests(unittest.TestCase):
         f.event('round', host=False)
         f.phase('joining', ['Looking up ABCD-EFGH...'], {})
         self.assertEqual(f.tracker.step, 'host_wait')
-        f.phase('joining', ['Restarting after the desync: waiting for the host to open the continued game...'], {})
+        f.phase('joining', ['The game restarts: waiting for the host to open the continued game...'], {})
         self.assertEqual(f.tracker.step, 'host_wait')
         f.phase('joining', ['Joining the game...'], {})
         self.assertEqual(f.tracker.step, 'joining')
@@ -257,7 +258,7 @@ class FeedTests(unittest.TestCase):
         f = self.feed
         f.rejoin('join', {'phase': 'restarting'}, {'slot': 2})
         f.event('round', host=False)
-        f.phase('joining', ['Restarting after the desync: waiting for the host to open the continued game...'], {})
+        f.phase('joining', ['The game restarts: waiting for the host to open the continued game...'], {})
         f.phase('joining', ['Joining the game...'], {})
         self.assertEqual(f.tracker.step, 'joining')
         line = "Waiting for the host's save: the host is still uploading the game..."
@@ -368,12 +369,12 @@ class LoadWaitTests(unittest.TestCase):
 
     def test_the_expected_load_grows_with_the_save_and_the_players(self):
         t = progress.Tracker('continue', players=2, own_slot=1)
-        self.assertEqual(t.expected('loading'), progress.STEPS['loading'][1])
-        t.save_mb = 73.4
-        self.assertAlmostEqual(t.expected('loading'), 105 * 73.4 / 47.0, places=3)
+        self.assertEqual(t.expected('loading'), sum(loadtime.usual(part) for part in loadtime.PARTS))
+        self.assertEqual(t.patience('loading'), progress.STEPS['loading'][1])
         t = progress.Tracker('continue', players=3, own_slot=1, save_mb=73.4)
-        self.assertAlmostEqual(t.expected('loading'), 105 * 73.4 / 47.0 * 1.15, places=3)
-        self.assertEqual(t.expected('players'), progress.STEPS['players'][1])   # people, not the save
+        self.assertEqual(t.expected('loading'), sum(loadtime.usual(part, 73.4) for part in loadtime.PARTS))
+        self.assertAlmostEqual(t.patience('loading'), 105 * 73.4 / 47.0 * 1.15, places=3)   # before it is called stuck
+        self.assertEqual(t.expected('players'), 0)                               # people: no part of the bar
 
     def test_a_load_three_times_as_long_as_expected_never_claims_the_end(self):
         f, c = self.feed, self.clock
@@ -389,7 +390,7 @@ class LoadWaitTests(unittest.TestCase):
         for now, snap in seen:
             self.assertLess(snap['fraction'], 0.99)
             if end - now >= (end - start) / 3:
-                self.assertLess(snap['fraction'], 0.90, now - start)   # a third of the real time ahead: headroom
+                self.assertLess(snap['fraction'], 0.95, now - start)   # nobody says how far they are: it slows down
         snap = seen[-1][1]
         self.assertEqual(snap['detail'], 'Your game is loaded. Still loading: Player 2 (Ben), Player 3 (Cy).')
         self.assertRegex(snap['left'], r'^Waiting for 2 of 3 players to finish loading \(\d+:\d\d\)$')
@@ -432,9 +433,7 @@ class LoadWaitTests(unittest.TestCase):
         snap = self.written()
         self.assertFalse(f.tracker.own_loaded())
         self.assertNotIn('Waiting for', snap['left'])
-        self.assertLess(snap['fraction'], (sum(f.tracker.expected(s) for s in f.tracker.order[:3])
-                                           + progress.OWN_LOADED * f.tracker.expected('loading'))
-                        / sum(f.tracker.expected(s) for s in f.tracker.order))
+        self.assertLess(snap['fraction'], 0.95)
 
     def test_a_joiner_hears_who_still_loads_from_the_hosts_board(self):
         t = progress.Tracker('join', players=3, own_slot=2, names={'3': 'Cy'})
@@ -452,20 +451,310 @@ class LoadWaitTests(unittest.TestCase):
         f, c = self.feed, self.clock
         self.to_the_load(f, c)
         f.relay_line('NATIVE_GATE STALL slot=3 tick=0 waited_ms=1000 at=x')
-        c.go(150, f)
-        took = c.now - f.tracker.entered['loading']
+        c.go(150, f)                                                     # 150 s for another PC: not this one's time
         f.relay_line('NATIVE_GATE STALL_END slot=3 tick=0 at=x')
+        f.client_line(1, '[X4LAN] NATIVE_GATE HUD_BOXES tick=1 armed=1')
         f.relay_line('NATIVE_GATE tick=60 failure=none done=False')
         self.assertEqual(f.tracker.state, 'done')
-        c.go(600)
-        f.begin('continue', THREE)
-        self.assertAlmostEqual(f.tracker.expected('loading'), took, delta=1.0)
-        self.assertEqual(f.tracker.save_mb, 73.4)                       # the session's save, before its row comes again
-        other = feed_in(self.tmp.name, c)                               # the launcher started again: from its file
-        other.begin('continue', THREE)
-        self.assertAlmostEqual(other.tracker.expected('loading'), took, delta=1.0)
-        other.tracker.save_mb = 73.4 * 2                                # a save twice as large: twice as long
-        self.assertAlmostEqual(other.tracker.expected('loading'), 2 * took, delta=2.0)
+        c.go(14 * 86400)                                                 # two weeks later, the launcher started again
+        for feed in (f, feed_in(self.tmp.name, c)):
+            feed.begin('continue', THREE)
+            t = feed.tracker
+            self.assertEqual({part: round(s) for part, s in t.load_times().items() if part != 'prep'},
+                             {'menu': 13, 'read': 10, 'build': 45})
+            self.assertEqual(t.save_mb, 73.4)                           # the session's save, before its row comes again
+            self.assertEqual(t.expected('preparing'), 60)
+            t.save_mb = 25.0                                             # a smaller save: only what grows with it
+            self.assertEqual(round(t.load_times()['menu']), 13)
+            self.assertLess(t.load_times()['build'], 28)
+            f.tracker.close()
+
+
+class TrueBarTests(unittest.TestCase):
+    """28 Dec (the owner: "seems the loading bar isnt that accurate"): the bar is the time gone / (that + the time still
+    expected). It never goes back, never leaps, never says 99 %, waits for people without moving, and goes on over a whole
+    Resync."""
+
+    def setUp(self):
+        self.tmp = TempFolder()
+        self.clock = Clock()
+        self.log = []
+        self.feed = progress.Feed(Path(self.tmp.name) / 'progress-1.json', log=self.log.append, launch=False, clock=self.clock)
+        self.seen = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def go(self, seconds):
+        for _ in range(seconds):
+            self.clock.now += 1
+            self.feed.tick()
+            self.seen.append((self.clock.now, self.feed.tracker.fraction()))
+
+    def load(self, menu=15, read=12, build=28, prep=6, k=1):
+        f = self.feed
+        self.go(menu)
+        f.client_line(k, "[Init   ] 0.00 Loading saved game 'save_009', first pass")
+        self.go(read)
+        f.client_line(k, "[Init   ] 3021.03 Loading saved game 'save_009', second pass")
+        self.go(build)
+        f.client_line(k, '[X4LAN] NATIVE_GATE HUD_BOXES tick=1 armed=1')
+        self.go(prep)
+        f.client_line(k, '[X4LAN] NATIVE_GATE HUD_BOXES tick=60 armed=1')
+        self.assertEqual(f.tracker.state, 'done')
+
+    def smooth(self):
+        shown = [value for _, value in self.seen]
+        for before, after in zip(shown, shown[1:]):
+            self.assertGreaterEqual(after, before)
+            self.assertLessEqual(after - before, loadtime.LEAP + 1e-9)
+        self.assertLessEqual(max(shown), loadtime.TOP)
+
+    def beside(self, since, end):
+        """The points the bar lay beside the truth, on average."""
+        rows = [abs(shown - (now - since) / (end - since)) * 100 for now, shown in self.seen if since < now < end]
+        return sum(rows) / len(rows)
+
+    def a_game(self, prepare=14, people=0, **parts):
+        f = self.feed
+        self.seen = []
+        began = self.clock.now
+        f.begin('continue', {'names': {'1': 'Ana', '2': 'Ben'}, 'players': 2, 'slot': 1})
+        f.phase('preparing', ['Preparing the game'], {})
+        self.go(prepare)
+        f.phase('hosting', ['Hosting'], {'slot': 1, 'players': ROWS_BOTH})
+        self.go(people)
+        f.phase('loading', ['Starting the game'], {'load_in': 3})
+        self.go(3)
+        self.load(**parts)
+        return began
+
+    def test_a_second_load_is_told_to_a_few_points_and_the_log_says_so(self):
+        slow = dict(prepare=30, menu=30, read=25, build=70, prep=12)    # a PC far slower than the middle one
+        began = self.a_game(**slow)
+        self.smooth()
+        first = self.beside(began, self.clock.now)
+        self.assertLess(first, 20)
+        self.clock.now += 3 * 86400
+        began = self.a_game(**slow)
+        self.smooth()
+        second = self.beside(began, self.clock.now)
+        self.assertLess(second, 3)
+        self.assertRegex(self.log[-1], r'^progress: this load: menu 30 s, read 25 s, build 70 s, prep 12 s; the bar lay '
+                                       r'[0-2]\.\d points beside the true time, \d+ at most$')
+        self.assertRegex(self.log[-2], r'^progress: measured preparing 30 s, loading 140 s$')
+
+    def test_the_wait_for_people_moves_nothing(self):
+        self.a_game(people=0)
+        without = [round(value, 6) for _, value in self.seen]
+        (Path(self.tmp.name) / progress.TIMES_FILE).unlink()
+        self.clock.now += 100
+        self.a_game(people=600)
+        self.smooth()
+        stands = [value for _, value in self.seen[60:614]]
+        self.assertEqual(min(stands), max(stands))
+        self.assertAlmostEqual(self.seen[-1][1], without[-1], delta=0.03)
+
+    def test_the_time_until_the_start_is_not_told_as_the_time_left(self):
+        f = self.feed
+        f.begin('host')
+        f.phase('hosting', ['Hosting'], {'slot': 1, 'players': ROWS_BOTH})
+        self.assertEqual(f.snapshot()['left'], 'About 60 seconds to load after the start')
+
+    def resync(self, text):
+        """The host's Resync from the press to the next round's load, with what the page and X4 go on saying meanwhile."""
+        f = self.feed
+        f.rejoin('host', {'phase': 'saving'}, HOST_INFO)
+        for tick in range(1385, 1395):                  # the game still runs: the page's phase and X4's rows of the old round
+            f.phase('session', ['You are player 1 of 2, the host.'], {'players': ROWS_BOTH, 'slot': 1})
+            f.client_line(1, f'[X4LAN] NATIVE_GATE HUD_BOXES tick={tick} armed=1')
+            f.relay_line(f'NATIVE_GATE tick={tick} failure=none done=False')
+            self.go(1)
+        self.assertEqual((f.tracker.state, f.tracker.step, f.snapshot()['show']), ('active', 'saving', False))
+        f.rejoin('host', {'phase': 'restarting', 'text': text}, HOST_INFO)
+        for _ in range(20):
+            f.phase('session', ['You are player 1 of 2, the host.'], {'players': ROWS_BOTH, 'slot': 1})
+            f.client_line(1, '[X4LAN] NATIVE_GATE HUD_BOXES tick=1395 armed=1')
+            self.go(1)
+        self.assertEqual((f.tracker.state, f.tracker.step, f.snapshot()['show']), ('active', 'closing', True))
+        return f
+
+    def test_a_resync_is_one_wait_from_its_save_to_the_game(self):
+        """Until 28 Dec the old round's page made its wait 'loading' and the old game's steps 'back in the game': the window
+        was gone until the next round's, and a load of 1 to 13 s was learned (29 of 232 in players' logs)."""
+        text = 'The game is saved: it restarts for everyone now, X4 stays open.'
+        f = self.resync(text)
+        snap = f.snapshot()
+        self.assertEqual((snap['title'], snap['short']), (progress.TITLE_AGAIN, progress.SHORT_AGAIN))
+        self.assertEqual((snap['sub'], snap['starts'], snap['step_label']),
+                         (progress.STAYS_SUB, '', "X4 goes back to its menu"))
+        wait, first = f.tracker, f.wait_id
+        f.event('round', host=True)
+        with mock.patch.object(progress, 'FEED', f):
+            progress.request('CONTINUE|0|5c1f7e277f53cf57|Friday|slot=1')
+        self.go(3)
+        f.phase('hosting', ['Hosting'], {'slot': 1, 'players': ROWS_BOTH})
+        self.go(4)
+        f.phase('loading', ['Starting the game'], {'load_in': 3})
+        self.go(3)
+        self.load()
+        self.assertIs(f.tracker, wait)
+        self.assertEqual(f.wait_id, first)
+        self.smooth()
+        memory = loadtime.Memory(f.times_path)
+        self.assertEqual([load['parts']['menu'] for load in memory.loads], [15.0])
+        self.assertEqual(memory.step('restart_host.stays.closing', self.clock.now), 20.0)
+
+    def test_a_desync_still_says_out_of_sync(self):
+        snap = self.resync('Out of sync. The game is saved: it restarts for everyone now, X4 closes and comes back.').snapshot()
+        self.assertEqual((snap['title'], snap['short'], snap['step_label']),
+                         (progress.TITLE_RESTART, progress.SHORT_OUT, 'Closing X4'))
+        self.assertEqual(progresswin.short_title(snap), progress.SHORT_OUT)
+
+    def test_a_wait_that_saw_no_load_teaches_nothing(self):
+        f = self.feed
+        f.begin('join', {'players': 2, 'slot': 2})
+        f.phase('session', ['You are player 2 of 2.'], {'slot': 2})
+        self.go(2)
+        f.client_line(2, '[X4LAN] NATIVE_GATE HUD_BOXES tick=1385 armed=1')   # the game runs already
+        self.assertEqual(f.tracker.state, 'done')
+        self.assertFalse(f.times_path.exists())
+
+    def test_a_join_into_a_running_game_expects_its_save_first_and_keeps_its_own_times(self):
+        f = self.feed
+        self.a_game()
+        for menu in (80, 80):
+            self.seen = []
+            self.clock.now += 1000
+            began = self.clock.now
+            f.begin('join', {'players': 2, 'slot': 2})
+            f.phase('joining', ['Joining the game...'], {})
+            self.go(5)
+            f.phase('loading', ['Joining the running game'], {'late': True, 'slot': 2})
+            self.assertEqual(f.tracker.details['loading'], progress.LATE_LOADING)
+            self.load(menu=menu, k=2)
+            self.smooth()
+        self.assertLess(self.beside(began, self.clock.now), 3)
+        memory = loadtime.Memory(f.times_path)
+        self.assertEqual(round(memory.times(self.clock.now)['menu']), 15)
+        self.assertEqual(round(memory.times(self.clock.now, late=True)['menu']), 80)
+
+    def test_a_new_game_and_an_x4_that_never_answers(self):
+        f = self.feed
+        f.begin('host', {'players': 2, 'slot': 1})
+        f.phase('preparing', ['Getting the session ready...'], {'progress': {'what': 'session', 'done': 0.0}})
+        for tenth in range(1, 10):                       # a session made from nothing: three minutes
+            self.go(18)
+            f.phase('preparing', ['Getting the session ready...'], {'progress': {'what': 'session', 'done': tenth / 10}})
+        f.phase('hosting', ['Hosting'], {'slot': 1, 'players': ROWS_BOTH})
+        f.phase('loading', ['Starting the game'], {'load_in': 3})
+        self.go(1500)
+        self.smooth()
+        self.assertTrue(f.snapshot()['stuck'])
+
+    def test_the_slowest_player_is_the_bar(self):
+        t = progress.Tracker('continue', clock=self.clock, players=3, own_slot=1)
+        t.enter('loading')
+        self.clock.now += 40
+        t.load_part('build')
+        own = t.rest(self.clock.now)
+        rows = [{'slot': 1, 'you': True, 'state': 'loading', 'left': own}, {'slot': 2, 'state': 'ready', 'left': 0.0},
+                {'slot': 3, 'state': 'loading', 'left': 200.0}]
+        t.board(rows)
+        self.assertAlmostEqual(t.rest(self.clock.now), 200.0)
+        self.clock.now += 10
+        self.assertAlmostEqual(t.rest(self.clock.now), 190.0)     # no news meanwhile
+        t.board([dict(rows[0], state='ready', left=0.0), rows[1], dict(rows[2], left=170.0)])
+        self.assertAlmostEqual(t.rest(self.clock.now), 170.0)
+        self.assertEqual(t.snapshot()['rest'], 'About 3 minutes left')
+        t.board([dict(rows[0], state='ready', left=0.0), rows[1], dict(rows[2], state='ready', left=0.0)])
+        self.assertLess(t.rest(self.clock.now), 3)
+
+    def test_the_bar_never_goes_down_when_the_one_waited_for_changes(self):
+        t = progress.Tracker('continue', clock=self.clock, players=3, own_slot=1)
+        t.enter('loading')
+        lefts, shown = {2: 60.0, 3: 50.0}, []
+        for second in range(120):
+            self.clock.now += 1
+            lefts = {slot: max(1.0, left - 1) for slot, left in lefts.items()}
+            if second == 30:
+                lefts[3] = 150.0       # its pass takes longer than its PC knew: it is the slowest now, by far
+            if second == 70:
+                lefts[2] = 140.0       # ... and now the other one
+            t.board([{'slot': 1, 'you': True, 'state': 'ready', 'left': 0.0},
+                     *({'slot': slot, 'state': 'loading', 'left': left} for slot, left in lefts.items())])
+            shown.append(t.fraction())
+        self.assertEqual(shown, sorted(shown))
+        self.assertGreater(shown[-1], shown[29])
+
+    def test_the_window_stays_until_x4_itself_says_that_the_session_ended_in_the_load(self):
+        f = self.feed
+        f.begin('join', {'players': 2, 'slot': 2})
+        f.phase('loading', ['Joining the game'], {'load_in': 1})
+        self.go(30)
+        f.client_line(2, "[Init   ] 0.00 Loading saved game 'save_009', first pass")
+        f.client_line(2, "[Init   ] 3021.03 Loading saved game 'save_009', second pass")
+        row = '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p2 cause=%s reason=%s tick=0 text=x'
+        for line in ('[X4LAN] NATIVE_GATE ERROR REFUSED code=10', row % ('resync', 0)):
+            f.client_line(2, line)
+            self.go(600)
+            self.assertEqual((f.tracker.state, f.snapshot()['show']), ('active', True))
+        f.client_line(2, row % ('stop', 7))
+        self.assertEqual((f.tracker.state, f.snapshot()['show']), ('closed', False))
+        self.assertFalse(f.times_path.exists())                      # nothing learned from it
+
+    def test_no_time_is_promised_for_a_player_whose_launcher_is_silent(self):
+        t = progress.Tracker('continue', clock=self.clock, players=3, own_slot=1)
+        t.enter('loading')
+
+        def rows(state, left):
+            t.board([{'slot': 1, 'you': True, 'state': 'ready', 'left': 0.0}, {'slot': 2, 'state': 'ready', 'left': 0.0},
+                     {'slot': 3, 'state': state, 'left': left}])
+            return t.snapshot()
+        for second in range(30):
+            self.clock.now += 1
+            snap = rows('loading', 70.0 - second)
+        self.assertEqual(snap['rest'], 'About 40 seconds left')
+        for _ in range(60):
+            self.clock.now += 1
+            silent = rows('silent', 41.0)
+        self.assertEqual((silent['rest'], silent['fraction']), (progress.NO_WORD, snap['fraction']))
+        self.assertTrue(progresswin.status_line(dict(silent, loads={'rows': []})).startswith(progress.NO_WORD))
+        self.clock.now += 1
+        snap = rows('loading', 20.0)                                 # it speaks again
+        self.assertEqual(snap['rest'], 'About 20 seconds left')
+        self.assertGreater(snap['fraction'], silent['fraction'])
+        rows('silent', 20.0)
+        t.drop(3)                                                    # the relay goes on without it
+        self.assertNotEqual(t.snapshot()['rest'], progress.NO_WORD)
+
+    def test_a_slow_friend_whose_launcher_says_his_rest_keeps_the_time_left(self):
+        """28 Dec, one PC of two on one processor: for the last minute of every load the other PC's window said 'Taking
+        longer than usual', measured by its own usual load, over a bar that was right to a few points."""
+        t = progress.Tracker('restart_host', clock=self.clock, players=2, own_slot=1)
+        t.enter('loading')
+        long = t.expected('loading') * 1.5 + 15
+
+        def after(seconds, left, state='loading'):
+            self.clock.now += seconds
+            t.board([{'slot': 1, 'you': True, 'state': 'ready', 'left': 0.0}, {'slot': 2, 'state': state, 'left': left}])
+            return t.snapshot()
+        snap = after(long + 5, 40.0)
+        self.assertTrue(t.slow())
+        self.assertEqual(snap['rest'], 'About 40 seconds left')
+        self.assertIn('Waiting for 1 of 2 players', snap['left'])
+        self.assertIn('still loading the save', snap['note'])                  # what it waits for stays said
+        self.clock.now += 60                                                   # its word is over and no new one came
+        self.assertEqual(t.snapshot()['rest'], 'Taking longer than usual')
+        self.assertEqual(after(1, 30.0, 'silent')['rest'], progress.NO_WORD)
+        self.assertEqual(after(1, 0.0, 'ready')['rest'], 'Taking longer than usual')   # everybody has loaded, and no game
+
+    def test_this_pcs_own_slow_load_says_so_as_before(self):
+        t = progress.Tracker('restart_host', clock=self.clock, players=2, own_slot=1)
+        t.enter('loading')
+        self.clock.now += t.expected('loading') * 1.5 + 20
+        t.board([{'slot': 1, 'you': True, 'state': 'loading', 'left': 30.0}, {'slot': 2, 'state': 'loading', 'left': 1.0}])
+        self.assertEqual(t.snapshot()['rest'], 'Taking longer than usual')
 
 
 class LogFormatTests(unittest.TestCase):
@@ -532,6 +821,33 @@ class WindowDecisionTests(unittest.TestCase):
         self.assertEqual(self.app(self.snap(), x4=123).decide(), (True, True, False))
         self.assertEqual(self.app(self.snap(state='done')).decide(), (False, False, True))
         self.assertEqual(self.app(self.snap(state='closed')).decide(), (False, False, True))
+
+    def test_a_ready_players_bar_is_drawn_full_at_once(self):
+        """28 Dec: '98 %' beside 'Ready' while the bar still moved there; the others' bars move as before."""
+        rows = [{'slot': 1, 'state': 'loading', 'share': 0.9}, {'slot': 2, 'state': 'ready', 'share': 1.0},
+                {'slot': 3, 'state': 'unknown', 'share': None}]
+        app = self.app(self.snap(loads={'rows': rows}))
+        app.rows_shown = {1: 0.8, 2: 0.98}
+        self.assertEqual([row['share'] for row in app.drawn()['loads']['rows']], [0.8, 1.0, None])
+
+    def test_a_window_that_appears_is_painted_before_it_is_on_a_screen(self):
+        """28 Dec: the banner's first picture was black: Windows gives a window that appears a black surface, and its picture
+        came only with the message loop's next round."""
+        app = self.app(self.snap(), x4=123)
+        app.hwnd, app.drag, app.visible, app.iconic, app.compact, app.size = 7, None, False, False, False, (900, 500)
+        app.mini = mock.Mock(minimized=False, progress=mock.Mock(return_value=False))
+        app.read, app.place = mock.Mock(), mock.Mock(return_value=(0, 0, 1000, 170))
+        win = progresswin.user32
+        win.IsIconic.return_value = 0
+        done = []
+        win.MoveWindow.side_effect = lambda hwnd, x, y, w, h, again: done.append(('away', x, y, w, h))
+        win.UpdateWindow.side_effect = lambda hwnd: done.append(('painted', app.size, app.compact))
+        app.stack = lambda first, *place: done.append(('on its place', *place))
+        app.update()
+        self.assertEqual(done, [('away', -32000, -32000, 1000, 170), ('painted', (1000, 170), True),
+                                ('on its place', 0, 0, 1000, 170)])
+        app.update()   # it stands there already: never away again
+        self.assertEqual(done[3:], [('on its place', 0, 0, 1000, 170)])
 
     def test_a_first_games_wait_steps_aside_for_x4(self):
         self.assertEqual(self.app(self.snap(kind='host'), x4=123).decide(), (False, False, False))

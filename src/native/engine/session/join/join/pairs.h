@@ -208,7 +208,7 @@ static void join_pairs_rows(uint64_t tick) {
     if (!join_shape_hold_on) {
         return;
     }
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s);
         if (system) {
             join_pair_scene(tick, system);
@@ -307,7 +307,7 @@ static void join_pilot_rows(uint64_t tick, unsigned long long key, unsigned char
 }
 /* `each` for the PlayerController of every player's ship, found from the bodies of the scenes. */
 static void join_pilots_each(uint64_t tick, void (*each)(uint64_t, unsigned long long, unsigned char *)) {
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s);
         uint64_t slots = 0;
         if (!system || !join_read(system + 0x10, &slots, 8) || slots > JOIN_PAIR_PLACE) {

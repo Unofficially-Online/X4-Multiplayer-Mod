@@ -19,13 +19,20 @@ pub mod known {
 /// What a walk over the camera's chain found (pwcam_seated_chain).
 #[derive(Clone, Copy)]
 pub enum Chain {
-    /// Every link is a UI anchor, head or shake link.
+    /// Every link is a UI anchor, head, shake or hit jolt link.
     Seated {
-        /// A shaking link is on it.
+        /// An effect's link (a shake or a hit jolt) is on it.
         shake: bool,
+        /// A hit jolt is on it.
+        jolt: bool,
         /// More than LINKS_BOUND links (or a loop), all of those classes.
         longer: bool,
     },
-    /// A link of another class (its vtable as read, possibly part-read; NULL when the next pointer was unreadable).
-    Other(Address),
+    /// A link of another class.
+    Other {
+        /// Its vtable as read, possibly part-read; NULL when the next pointer was unreadable.
+        vtable: Address,
+        /// The first link behind the effects' links the chain starts with; None: it starts with another link.
+        behind_effects: Option<Address>,
+    },
 }

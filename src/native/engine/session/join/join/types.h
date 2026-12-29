@@ -220,10 +220,33 @@ typedef struct {
     uint32_t nadapt;
     join_plan_rec *plans;
     uint32_t nplans;
+    join_spoken_rec *spoken;
+    uint32_t nspoken;
+    join_speaker_rec *speakers;
+    uint32_t nspeakers;
+    join_pickup_rec *pickups;
+    uint32_t npickups;
+    join_turn_rec *turns;
+    uint32_t nturns;
+    join_fuse_rec *fuses;
+    uint32_t nfuses;
+    join_clip_rec *clips;
+    uint32_t nclips;
+    uint64_t *rows;
+    uint32_t nrows;
+    uint64_t *scenes;
+    uint32_t nscenes;
+    uint64_t *cells;
+    uint32_t ncells;
     unsigned char save_sha[32];
     uint64_t save_bytes;
     uint32_t flags, version;
 } join_tables;
+/* Where a reader of CELLS stands (package_read.h, x4/join/rock_cells.h). */
+typedef struct {
+    const uint64_t *w;
+    uint32_t n, at;
+} join_cells_cursor;
 
 /* ---- The engine ---- */
 

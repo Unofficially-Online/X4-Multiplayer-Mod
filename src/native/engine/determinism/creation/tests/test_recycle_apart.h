@@ -185,7 +185,7 @@ static void test_rrc_apart_in_a_joins_save(void) {
     test_apart_use(c);
     assert(rrc_arm(&c->r, 1));
     c->r.round = 1u;
-    rrc_join_open(&c->r, save);
+    rrc_join_open(&c->r, 2u, save);
     assert(rrc_frame(&c->r, c->p.map, save));
     test_apart_client *j = test_apart_join(c);
     assert(!j->r.apart);

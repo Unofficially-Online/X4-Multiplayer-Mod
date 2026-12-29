@@ -262,6 +262,7 @@ class MeshClient:
         self.fwd_runs = 0
         self.fwd_checked = 0
         self.window = relay.LOOKAHEAD_MAX
+        self.carry = 1                     # older reports a new one takes along (NGCARRY)
 
         # Extension 3 P2P state (paths_punch.rs / directs_read.rs)
         self.p2p_told = False
@@ -545,9 +546,10 @@ class MeshClient:
         for old in [t for t in self.sent if t < c - keep_back]:
             del self.sent[old]
         self.sim.client_egress(self, self.report_port, self.home_pop_addr, packet, now)
-        # Redundant copy of previous report (lookahead/reports_write.rs send_new: redundant=1)
-        if c > 0 and (c - 1) in self.sent:
-            self.sim.client_egress(self, self.report_port, self.home_pop_addr, self.sent[c - 1][0], now)
+        # Copies of the reports before it (lookahead/reports_write.rs send_new: redundant, 1 unless the relay said more)
+        for older in range(c - 1, max(-1, c - 1 - self.carry), -1):
+            if older in self.sent:
+                self.sim.client_egress(self, self.report_port, self.home_pop_addr, self.sent[older][0], now)
         self._send_p2p_copies(c, blob, now)
         if c == 0:
             self.send_hellos(now)
@@ -585,6 +587,9 @@ class MeshClient:
             return self.fail(kind)
         if kind == 'NGFWDW':
             self.window = max(self.window, min(int(f[4]), adaptive.FORWARD_MAX))
+            return
+        if kind == 'NGCARRY':
+            self.carry = max(1, min(int(f[4]), adaptive.LineLoss.CARRY))
             return
         if kind == 'NGP2PADDR':
             self._receive_p2p_addr(f)

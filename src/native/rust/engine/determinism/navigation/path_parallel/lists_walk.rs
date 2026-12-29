@@ -9,8 +9,8 @@ use x4::mem::prefetch;
 use x4::{Address, Cell, Ordering, gate, lockstep, os};
 
 use super::c_api;
-use super::groups_run::spin;
 use super::keyed_turns::period;
+use super::sleep;
 use super::state::{STATE, stage_set};
 use super::tables_make::{TOKEN_AUX, token_index, us};
 use super::types::{KIND1_KEPT, List, MAX_BATCHES, MAX_TASKS, TRAVEL_DOMAIN, Task};
@@ -252,7 +252,10 @@ fn rounds(cursors: &mut [BatchCursor; MAX_BATCHES], mut active_len: usize) -> bo
                 cheap,
                 mapped: 0,
             });
-            if cheap == 0 && (cursors[a].kind == 0 || i > KIND1_KEPT) && u64::from(i) >= n_full.wrapping_sub(1) {
+            if cheap == 0
+                && (cursors[a].kind == 0 || i > KIND1_KEPT)
+                && u64::from(i) >= n_full.wrapping_sub(1)
+            {
                 cursors[a].cheap = 1;
                 let b = usize::from(batch);
                 let mut j = STATE.jobs.at(b);
@@ -353,10 +356,7 @@ pub fn finish_parallel_walk(t: Address, q0: i64) -> bool {
     let aux = &TOKEN_AUX[idx];
     let _ = help_walk_lists(t);
     let total = aux.walk_total.load(Ordering::Relaxed);
-    let mut spins = 0u32;
-    while aux.walk_done.load(Ordering::Acquire) < total {
-        spin(&mut spins);
-    }
+    sleep::joined(|| aux.walk_done.load(Ordering::Acquire) >= total);
     let ok = aux.walk_ok.load(Ordering::Acquire) != 0;
     aux.walk_ready.store(0, Ordering::Release);
     if !ok {
@@ -492,12 +492,14 @@ mod tests {
             for _ in 0..8 {
                 let cv = &cursor_vec;
                 let ni = &next_idx;
-                s.spawn(move || loop {
-                    let b = ni.fetch_add(1, StdOrd::Relaxed);
-                    if b >= cv.len() {
-                        break;
+                s.spawn(move || {
+                    loop {
+                        let b = ni.fetch_add(1, StdOrd::Relaxed);
+                        if b >= cv.len() {
+                            break;
+                        }
+                        assert!(walk_single_batch_keyed(Address::new(tasks_raw), cv[b]));
                     }
-                    assert!(walk_single_batch_keyed(Address::new(tasks_raw), cv[b]));
                 });
             }
         });

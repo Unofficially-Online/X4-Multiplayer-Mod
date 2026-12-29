@@ -4,12 +4,16 @@
 //! game time ('sim'; in 'sim' the greeting test's view word test also reads the live byte), 'observe'
 //! compares both. On in every session (native_gate_body_pose = 'sim'; native_gate_body_pose_refs: pathing's
 //! two reference view word tests read the live connected byte too). Stop reason 181. Diagnostics: BODY_POSE
-//! rows. dodge.rs only counts: neighbours X4 leaves out of a ship's list because of this PC's drawing copy.
+//! rows. dodge.rs keeps dead neighbours out of a ship's list on every PC, and counts where this PC's drawing copy
+//! and the live byte disagree there.
 //! History: docs/native/history/body_pose.md
 mod c_api;
 mod calls_resolve;
 mod departures;
 mod dodge;
+mod dodge_check;
+mod dodge_drawn;
+mod dodge_hold;
 mod lua_export;
 mod original_view_write;
 mod rows_write;

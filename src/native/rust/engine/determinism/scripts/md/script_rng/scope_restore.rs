@@ -10,7 +10,7 @@ use super::keys_compute::steps;
 use super::memory_read::read_word;
 use super::self_time_count::{count_spent, tsc};
 use super::state::STATE;
-use super::tallies_count::{count_keyed, count_row, count_unkeyed};
+use super::tallies_count::{count_keyed, count_row, count_unkeyed, draw_entry};
 use super::types::*;
 
 /// Leave frame `f` (at `at`) entered with `entered`; always restores the caller's word of a seeded frame, also when
@@ -48,9 +48,15 @@ pub fn restore_scope(f: &Frame, at: Opaque, entered: bool, rng: Address, abnorma
         count_keyed(f, exit);
     } else if f.state.get() == STATE_UNKEYED && f.why.get() != WHY_MASKED && options & OPTION_NATURAL != 0 {
         count_unkeyed(f, exit);
-    } else if f.state.get() == STATE_SAME && STATE.rows.get() != 0 && options & OPTION_TRACE != 0 {
-        // Evidence only, outside every tally.
-        count_row(f, exit, steps(f.seed.get(), exit));
+    } else if f.state.get() == STATE_SAME {
+        // Evidence only, outside every tally; its draws are counted out only where a row may be kept.
+        let trace = STATE.rows.get() != 0 && options & OPTION_TRACE != 0;
+        if trace || (STATE.draw_ring.get() != 0 && f.source.get() == SOURCE_RANGE) {
+            let draws = steps(f.seed.get(), exit);
+            if trace || draw_entry(draws, SOURCE_RANGE, STATE_SAME, f.id.kind.get()) {
+                count_row(f, exit, draws);
+            }
+        }
     }
     count_spent(start);
 }

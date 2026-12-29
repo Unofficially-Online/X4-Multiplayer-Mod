@@ -220,7 +220,8 @@ static int animc_weapon_class(uint32_t vt) {
     return 0;
 }
 /* The owners 'events' holds: a weapon, a docking bay, a production module. The catch-up did not reach every
- * unit of a bay, so bays and production modules stay held and the catch-up is off. */
+ * unit of a bay, so bays and production modules stay held; other owners are caught up before a due
+ * TriggerAnimationEvent (c_kept_catch_up.h). */
 static int animc_held_class(uint32_t vt) {
     return animc_weapon_class(vt) || vt == ANIMC_DOCK_VT || vt == ANIMC_PRODUCTION_VT;
 }

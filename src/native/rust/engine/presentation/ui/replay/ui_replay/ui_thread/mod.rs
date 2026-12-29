@@ -502,7 +502,16 @@ pub(crate) fn picture(object: usize, hook: Address, ready: bool, render: impl Fn
 
 /// The native batch exercises the production fence decision and clipped timing without a game.
 pub(crate) fn selftest() -> bool {
-    let job = Pending { object: 1, tick: 42, early: false, delay_ui: None, next: false, shared: false, start: 0, sent: 0 };
+    let job = Pending {
+        object: 1,
+        tick: 42,
+        early: false,
+        delay_ui: None,
+        next: false,
+        shared: false,
+        start: 0,
+        sent: 0,
+    };
     timing::selftest()
         && worker::selftest()
         && x4_needs::selftest()

@@ -117,10 +117,13 @@ pub fn check() -> bool {
 }
 
 /// gate.conversation_ends(1): after gate.conversation_owner(1), before the first tick, on the UI thread
-/// (cvo_ends_arm).
+/// (cvo_ends_arm). Later: yes when it is on, and what it has noted stays (scripts that start again).
 pub fn ends_arm() -> bool {
-    if STATE.armed.get() == 0 || c_api::issued() != 0 || os::thread_id() != c_api::ui_thread() {
+    if STATE.armed.get() == 0 || os::thread_id() != c_api::ui_thread() {
         return false;
+    }
+    if c_api::issued() != 0 {
+        return STATE.ends_on.get() != 0;
     }
     STATE.ended.set(0);
     clear(&STATE.ended_dispatches);

@@ -310,3 +310,24 @@ call of AssignNewID with the route ui (28 `NotifyOn*`, three cockpit animation l
 list in the load too, every time; what is freed goes back to that list by its number. So the shared numbers of a load go
 down by the same few on every PC: all players of a session need the same version, as ever. `RUNTIME_IDS_UI_ELEMENTS ...
 load_calls=N` counts them, above 0 on every PC; N may differ between the PCs, that is the point.
+
+## 2026-12-27: a friend joins while another player leaves (rows of recycling)
+
+A round that decides which freed slots everybody takes again waits for the players who play. While a joiner catches up his
+slot is silent and his world lacks what the save left out, so no round freezes from his save until his handover. That hold
+was one for all joins, and any ABORT ended it. In a server game (MEASURED: joined 9,033, player 2 crashed at 9,253 and was
+let go at 9,409) five rounds ran beside the silent joiner; three thousand steps later his own first freed slots came up,
+3,298 of them against the session's 4,369, both PCs took their own list, and the next number they gave parted them at
+12,280. Now each joining slot holds for itself (`join_open` is a bit a slot, `gate.traffic_quiet_at(T, slot)` opens it) and
+only its own HANDOVER or ABORT ends it. In the row `RUNTIME_IDS_RECYCLE`, `join=` stays above 0 until the last joiner plays.
+
+## 2026-12-28: the cockpit radar in the load (`load_maps=`)
+
+Two players of the released version parted at step 1, and again behind the Resync: one had X4's cockpit radar switched off
+(options, `disableradar`), the other had it on. The world was alike; only the next shared number was one apart. The cockpit's
+monitor script asks for the radar's picture (`SetRadarRenderTarget2` `0xb0abb0`), whose map of space is made at the first ask
+(`0x773090` > `0x7bba40` > the component factory > `0xe189d0`), already in the load; with the radar off it never asks. In
+play that maker was the UI's by the table; before the seal the table's bodies are not asked, so the map took a shared number.
+
+Now an allocation under that constructor takes the ui list in the load too. The constructor a save uses (`0xe186c0`) runs on
+every PC alike and stays shared. `RUNTIME_IDS_UI_ELEMENTS ... load_maps=N` counts them: 0 on a PC with the radar off.

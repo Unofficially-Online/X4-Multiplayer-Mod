@@ -63,6 +63,13 @@ def distinct(names):
     return out
 
 
+def drawn(name, slot):
+    """A player's name as a text on the page says it: with "(player K)" behind it when X4 has no letter of it. X4's font in
+    an English game has U+0021 to U+0491 (Latin, Greek, Cyrillic) and draws '?' for the rest, so two such names look alike
+    (native_gate_chat_core.lua K.look and S.shown). The name itself is kept, sent and logged as it is."""
+    return name if any(0x21 <= ord(ch) <= 0x491 for ch in name) else f'{name} (player {slot})'
+
+
 def without_suffix(name):
     """"Name (2)" -> "Name" (the slot match of a continued game: a name shown with distinct()'s suffix is the same
     player's)."""

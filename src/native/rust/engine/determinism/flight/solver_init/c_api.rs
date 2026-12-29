@@ -4,8 +4,8 @@
 //! and RtlAddFunctionTable.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, flag, put, row, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag, put, row, slice_mut};
 use x4::data::memory::function::ALLOCATE;
 use x4::data::motion_solver::proposed::SIZE as SOLVER_SIZE;
 use x4::data::motion_solver::proposed::function::CONSTRUCT;
@@ -43,6 +43,11 @@ pub fn site(i: usize) -> Site {
 /// The ownership check is due this tick (C's SINIT_OWNED_DUE: the gate's check turn; 1 in a test program).
 pub fn owned_due() -> bool {
     owned_due_c() != 0
+}
+
+/// C's srow_done over the status row: the length to push, 0 for none.
+pub fn status_done(out: &mut [u8], answer: i32) -> i32 {
+    status_done_c(out.as_mut_ptr().cast::<c_char>(), out.len(), answer)
 }
 
 /// This PC's slot (C's stats.slot).
@@ -146,6 +151,8 @@ x4::c_api! {
     imports {
         fn owned_due_c() -> c_int = "SINIT_OWNED_DUE";
         fn session_slot_c() -> u32 = "stats.slot";
+        fn status_done_c(out: *mut c_char, capacity: usize, answer: c_int) -> c_int =
+            "srow_done(\"solver_init_status\", out, capacity, answer)";
         fn view_cas_bytes(rva: c_uint, expected: *const u8, value: *const u8, n: c_uint) -> c_int =
             "view_cas_bytes(rva, expected, value, n)";
         fn add_function_table(entry: *mut u32, base: u64) -> c_int =

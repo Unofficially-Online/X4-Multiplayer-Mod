@@ -108,6 +108,7 @@ static void join_admit_nmesh(void) {
                                           s->gate.tick + JOIN_NMESH_CATCHUP);
     if (join_nmesh_adopted) {
         join_mesh_requests_forget(s->gate.tick);
+        join_mesh_requests_ask(s->gate.tick, &s->nmesh[2].v, s->nnmesh - 2u);
     }
 }
 /* NOCT (determinism/navigation/nav_octree.h noct_join_export, noct_join_adopt). Status
@@ -458,6 +459,13 @@ static void join_admit_mpp(void) {
     }
 }
 
+/* Where player 1 walks at T (the package's Lua line pilot_state, its entry b1), for the same reason. */
+static void join_admit_walker(void) {
+    size_t n = 0;
+    const char *line = join_lua_line("pilot_state", &n);
+    pjoin_walk_early(join_rx.t.gate.tick, line, n);
+}
+
 /* ---- The admission ---- */
 
 /* At the admission (boot phase 3, main thread): clocks, AI, MD, allocator, tick base. 0 stops (strict). */
@@ -476,6 +484,7 @@ static int join_admit(void) {
     }
     InterlockedExchange(&script_rng_mute_keyword,
                         0); /* native_gate_join_mute_load_npcs: MD hears NPC events again */
+    script_rng_load.deaf = NULL; /* native_gate_join_mute_mod_load: the next load is everybody's */
     InterlockedExchange(&wfire_hold,
                         0); /* native_gate_join_hold_fire: the weapons shoot again, from T+1 on */
     InterlockedExchange(&bullet_hold,
@@ -535,10 +544,12 @@ static int join_admit(void) {
     if (!join_admit_rid() || !join_admit_world()) {
         return 0;
     }
+    join_load_admit(join_rx.t.gate.tick);      /* every level is the session's: signs, regions */
     join_contacts_forget(join_rx.t.gate.tick); /* the touching bodies, as the session after T */
     join_crowd_out(join_rx.t.gate.tick);       /* the rooms' crowds, as the session after T */
     join_admit_cid();
     join_admit_unpaused();
+    join_admit_spoken(&join_rx.t); /* the lines that are spoken, by the session's clock */
     join_admit_nmesh();
     join_admit_flight_generations();
     join_bootev_repost(); /* the events of T the boot passes kept (native_gate_join_hold_boot_events) */
@@ -547,6 +558,7 @@ static int join_admit(void) {
         return join_fail_rx(JOIN_WHY_CAPTURE, "pilot_absent");
     }
     join_admit_mpp(); /* the missions-per-player table, before step T+1's claims */
+    join_admit_walker(); /* player 1 on foot, before step T+1's scripts */
 #ifdef LOCKSTEP_ADAPTIVE
     if (wire_adaptive) {
         if (join_rx.t.nadapt != 1 ||
@@ -566,9 +578,12 @@ static int join_admit(void) {
     if (join_admit_passes && !join_admit_passes(join_rx.t.gate.tick)) {
         return join_fail_rx(JOIN_WHY_CAPTURE, "passes");
     }
+    join_scenes_clocks(&join_rx.t);          /* the other sectors' physics take step T+1 too */
+    join_cells_ran(&join_rx.t);              /* the rocks around the players, read only */
     join_pilots_rows(join_rx.t.gate.tick); /* read only, for the log */
     join_avoidance_forget(join_rx.t.gate.tick); /* the players' ships, as the session after T */
     join_effects_forget(join_rx.t.gate.tick);   /* the effects that may come, as the session after T */
+    join_money_forget(join_rx.t.gate.tick);     /* what the needs cost, as the session after T */
     join_parts_order(join_rx.t.gate.tick);      /* the parts of every shape, as the session after T */
     join_steer_in_rows(join_rx.t.gate.tick);    /* read only, for the log */
     {
@@ -577,6 +592,7 @@ static int join_admit(void) {
     } /* PORD */
     /* The join's quiet traffic (determinism/physics/mass_traffic.h): the joiner's first frames T+1, T+2 as
      * the session's; its first frame's traffic kick is held here. */
+    (void)mnode_hold(join_rx.t.gate.tick); /* and its asteroids', x4/physics/mining_nodes.h */
     if (mt_quiet_at(join_rx.t.gate.tick, join_rx.t.gate.tick) && mt_quiet(join_rx.t.gate.tick + 1) &&
         !mt_traffic.held) {
         mt_hold(&mt_traffic);

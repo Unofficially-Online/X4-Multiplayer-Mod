@@ -69,6 +69,7 @@ pub fn arm(tick: u64, folder: CText, drop: u64, raw: i32, level: i32) -> i32 {
     {
         return 0;
     }
+    c_api::scripts_due(tick); // the scripts' work of the save, also where the save itself fails
     let mut wide = [0u16; PATH_UNITS];
     if folder.is_null() || c_api::join_wide(folder, &mut wide, PATH_UNITS - FOLDER_ROOM) == 0 {
         return 0;

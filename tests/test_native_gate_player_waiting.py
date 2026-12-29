@@ -69,6 +69,28 @@ class FormTests(unittest.TestCase):
             self.assertEqual(order[1:3], ('$object', 'true'))
             self.assertEqual(order[3]['releasesignal'], PROCEED)
 
+    def test_a_pilot_waits_once_for_each_time_its_player_gets_up(self):
+        """The time the seat was left stands for a minute: an order that ends in it must not bring the next wait (d0146e).
+        Behind each of the two orders the pilot notes which getting up that was, and the question leaves that one out."""
+        body = tree(WAITING)
+        note = ('this.$x4lan_waited', 'global.$X4LAN_LeftTimes.{$x4lan_left}')
+        for parent in body.iter():
+            steps = list(parent)
+            for order, then in zip(steps, steps[1:] + [None]):
+                if order.tag == 'create_order':
+                    self.assertIsNotNone(then, 'nothing behind the order')
+                    self.assertEqual((then.tag, then.get('name'), then.get('exact')), ('set_value', *note))
+        self.assertEqual(sum(e.get('name') == note[0] for e in body.iter('set_value')), len(orders(body)))
+        minute, = [e for e in body.iter('do_if') if '1min' in (e.get('value') or '')]
+        first, waited = minute
+        # only a getting up later than the one it waited for, and of two players' the latest: the note is one time
+        self.assertEqual((first.tag, first.get('value')),
+                         ('do_if', 'not this.$x4lan_waited? or this.$x4lan_waited lt global.$X4LAN_LeftTimes.{$x4lan_i}'))
+        latest, = first
+        self.assertEqual(latest.get('value'), 'not $x4lan_left or global.$X4LAN_LeftTimes.{$x4lan_left} lt global.$X4LAN_LeftTimes.{$x4lan_i}')
+        self.assertEqual([(e.tag, e.get('name')) for e in latest], [('set_value', '$x4lan_left')])
+        self.assertEqual((waited.tag, [e.tag for e in waited]), ('do_elseif', ['debug_text']))
+
     def test_the_lists_are_kept_in_every_players_name_but_player_ones(self):
         cues = {e.get('name'): e for e in tree(GROUPS)[0]}
         made = {e.get('name') for e in cues['X4LAN_PlayerLists'].iter('set_value')}

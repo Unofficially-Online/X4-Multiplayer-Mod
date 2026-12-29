@@ -117,7 +117,8 @@ mod tests {
             let other_bank = 1 - bank;
             ctrl[navigation_controller::REFRESHED_BANK..navigation_controller::REFRESHED_BANK + 4]
                 .copy_from_slice(&other_bank.to_le_bytes());
-            ctrl[navigation_controller::proposed::REFRESH_TIME..navigation_controller::proposed::REFRESH_TIME + 8]
+            ctrl[navigation_controller::proposed::REFRESH_TIME
+                ..navigation_controller::proposed::REFRESH_TIME + 8]
                 .copy_from_slice(&10.0f64.to_le_bytes());
             assert_eq!(kind_of_with_ptrs(c, 10.0, bank, st, en, limit).byte(), Kind::Stale.byte());
             assert_eq!(
@@ -126,12 +127,14 @@ mod tests {
             );
 
             // 3. Plain (now > held, pending == 0, eta <= limit, not unnotified arrived).
-            ctrl[navigation_controller::proposed::REFRESH_TIME..navigation_controller::proposed::REFRESH_TIME + 8]
+            ctrl[navigation_controller::proposed::REFRESH_TIME
+                ..navigation_controller::proposed::REFRESH_TIME + 8]
                 .copy_from_slice(&9.0f64.to_le_bytes());
             let sb = bank as usize * pathing_state::BANK_SIZE as usize;
             let eb = bank as usize * ENTRY_BYTES;
             entries[eb..eb + 8].copy_from_slice(&0u64.to_le_bytes());
-            states[sb + pathing_state::APPROACHING_WAYPOINT_TIME..sb + pathing_state::APPROACHING_WAYPOINT_TIME + 8]
+            states[sb + pathing_state::APPROACHING_WAYPOINT_TIME
+                ..sb + pathing_state::APPROACHING_WAYPOINT_TIME + 8]
                 .copy_from_slice(&(-1.0f64).to_le_bytes());
             states[sb + pathing_state::ARRIVED] = 0;
             states[sb + pathing_state::NOTIFIED.offset] = 0;

@@ -131,9 +131,9 @@ static void test_anim_clock_contexts(void) {
     pnat_base = sb;
     puts("animation clock contexts: render, camera and cache builds held; a player's presentation, UI, view and dispatch not; with the present switch the render pass inside a presentation scope PASS");
 }
-/* The catch-up before a due event (a docking bay's or a production module's event-driven SequenceControlUnits sampled at the
- * game time in the simulation; not in what a client draws, not other owners, not units of quiet definitions or other control
- * units) and the keyed pick (the thread's word seeded by site, owner key, sequence index and game time for the call, put back
+/* The catch-up before a due TriggerAnimationEvent (the owner's event-driven SequenceControlUnits sampled at the game time in
+ * the simulation; not before another event, not in what a client draws, not the owners whose units are held, not units of
+ * quiet definitions or other control units) and the keyed pick (the thread's word seeded by site, owner key, sequence index and game time for the call, put back
  * after; no key: native). No X4 code runs. */
 static uint32_t test_animc_class_of(const void *object) {
     return object ? *(const uint32_t *)object : 0;
@@ -145,6 +145,12 @@ static void test_animc_sample(void *sequence, double t) {
     ++test_animc_samples;
     test_animc_sampled = sequence;
     test_animc_sample_t = t;
+}
+/* A waiting listener's state (ANIMC_LISTENER_STATE_SLOT). */
+static uint64_t test_animc_want;
+static const uint64_t *test_animc_wanted(void *listener) {
+    (void)listener;
+    return &test_animc_want;
 }
 static uint64_t test_animc_word;
 static uint64_t *test_animc_word_fn(void) {
@@ -235,35 +241,46 @@ static void test_anim_clock_catch_up(void) {
     void *vp = vec;
     memcpy(source + ANIMC_SEQUENCES, &vp, 8);
     animc_catchups = animc_caught = 0;
-    *(uint32_t *)source = ANIMC_DOCK_VT;
-    animc_catch_up(source);
+    const uintptr_t svt = animc_trigger_vt;
+    static uintptr_t trigger[2] = {0x77770, 0}, other[2] = {0x77778, 0};
+    animc_trigger_vt = trigger[0];
+    *(uint32_t *)source = 0x2b7feb8u; /* a ship */
+    animc_catch_up(source, trigger);
     assert(animc_catchups == 1 && animc_caught == 1 && test_animc_samples == 1 &&
            test_animc_sampled == seqs + ANIMC_SEQUENCE && test_animc_sample_t == 250.25);
-    *(uint32_t *)source = ANIMC_PRODUCTION_VT;
-    animc_catch_up(source);
-    assert(animc_caught == 2 && test_animc_samples == 2);
+    animc_catch_up(source, other);
+    animc_catch_up(source, NULL);
+    animc_catch_up(NULL, trigger);
+    assert(animc_catchups == 1 && test_animc_samples == 1); /* another event, none, no owner */
     *(uint32_t *)source = 0x2b26a78u;
-    animc_catch_up(source);
-    assert(animc_catchups == 2 && test_animc_samples == 2); /* a room: not */
+    animc_catch_up(source, trigger);
+    assert(animc_catchups == 2 && test_animc_samples == 2); /* a room */
     *(uint32_t *)source = ANIMC_DOCK_VT;
+    animc_catch_up(source, trigger);
+    *(uint32_t *)source = ANIMC_PRODUCTION_VT;
+    animc_catch_up(source, trigger);
+    *(uint32_t *)source = animc_weapon_vt[1];
+    animc_catch_up(source, trigger);
+    assert(animc_catchups == 2 && test_animc_samples == 2); /* held in what a client draws: not */
+    *(uint32_t *)source = 0x2b7feb8u;
     test_local = 1;
-    animc_catch_up(source);
+    animc_catch_up(source, trigger);
     assert(test_animc_samples == 2);
     test_local = 0; /* drawn */
     animc_local_rule = 1;
-    animc_catch_up(source);
+    animc_catch_up(source, trigger);
     assert(test_animc_samples == 2);
     animc_local_rule = 3; /* rule 'any' */
     stats.issued = 0;
-    animc_catch_up(source);
+    animc_catch_up(source, trigger);
     assert(test_animc_samples == 2);
     stats.issued = 7; /* before the first tick */
     test_animc_have_time = 0;
-    animc_catch_up(source);
+    animc_catch_up(source, trigger);
     assert(test_animc_samples == 2);
     test_animc_have_time = 1;
     vec[1] = seqs + sizeof(seqs) - 1;
-    animc_catch_up(source);
+    animc_catch_up(source, trigger);
     assert(test_animc_samples == 2);
     vec[1] = seqs + sizeof(seqs); /* torn vector */
     /* a part's animation set ([animations+0x30], 0x40 bytes, on at +0x30 bit 0): its two vectors (+0, +0x18) too; off: not */
@@ -279,13 +296,14 @@ static void test_anim_clock_catch_up(void) {
         set[0x30] = 1;
         vec[6] = set;
         vec[7] = set + ANIMC_SET; /* +0x30 / +0x38 of the animations */
-        animc_catch_up(source);
+        animc_catch_up(source, trigger);
         assert(test_animc_samples == 4 && test_animc_sampled == pseq); /* own sequence, then the set's */
         set[0x30] = 0;
-        animc_catch_up(source);
+        animc_catch_up(source, trigger);
         assert(test_animc_samples == 5 && test_animc_sampled == seqs + ANIMC_SEQUENCE);
         vec[6] = vec[7] = NULL;
     }
+    animc_trigger_vt = svt;
     /* the pick: keyed by site, owner key, index and time; the word back after; no key or local class: native */
     {
         static unsigned char owner[0x210];
@@ -331,23 +349,27 @@ static void test_anim_clock_catch_up(void) {
         test_animc_owner = NULL;
     }
     /* the self-loop fast-forward: the start moved by the sample's own additions to the iteration t falls in; not for another
-     * next state, waiting listeners, a drawing pick, or one step */
+     * next state, a listener that waits for the state itself, a drawing pick, a queue of two stages, or one step */
     {
-        static __declspec(align(16)) unsigned char fu[0x60], fst[0x40], ftr[0x90], fseq[ANIMC_SEQUENCE],
+        static __declspec(align(16)) unsigned char fu[0x60], fst[0x40], ftrs[0x120], fseq[ANIMC_SEQUENCE],
                 stg0[0xb0], stg1[0xb0];
+        /* a ship's docked state: first the transition its undocking triggers, then the one back to itself */
+        unsigned char *const ftr = ftrs + 0x90;
         memset(fu, 0, sizeof(fu));
         memset(fst, 0, sizeof(fst));
-        memset(ftr, 0, sizeof(ftr));
+        memset(ftrs, 0, sizeof(ftrs));
+        memcpy(ftrs + 0x58, &tb, 8);
+        memcpy(ftrs + 0x60, &te, 8);
         memset(fseq, 0, sizeof(fseq));
-        const float l0 = 0.5f, l1 = 0.25f;
+        const float l0 = 0.75f, l1 = 0.25f;
         memcpy(stg0 + 0xa0, &l0, 4);
         memcpy(stg1 + 0xa0, &l1, 4);
-        void *cp = fst, *f1 = ftr, *f2 = ftr + 0x90;
+        void *cp = fst, *f1 = ftrs, *f2 = ftrs + sizeof(ftrs);
         memcpy(fu + 0x28, &cp, 8);
         memcpy(fu + ANIMC_UNIT_NEXT, &cp, 8);
         memcpy(fst + 0x30, &f1, 8);
         memcpy(fst + 0x38, &f2, 8);
-        const int64_t cnt = 2, inl = 4;
+        const int64_t cnt = 1, two = 2, inl = 4;
         const double st = 10.0;
         memcpy(fseq + 8, &st, 8);
         memcpy(fseq + 0x38, &cnt, 8);
@@ -358,7 +380,6 @@ static void test_anim_clock_catch_up(void) {
         double expect = st;
         for (int k = 0; k < 4; k++) {
             expect = (double)l0 + expect;
-            expect = (double)l1 + expect;
         }
         animc_forwarded = animc_loops_skipped = 0;
         animc_fast_forward(fseq, fu, 13.0);
@@ -374,13 +395,31 @@ static void test_anim_clock_catch_up(void) {
         animc_fast_forward(fseq, fu, 13.0);
         assert(animc_forwarded == 1);
         memcpy(fu + ANIMC_UNIT_NEXT, &cp, 8);
+        /* a listener for another state (the undocking's end) does not hinder it, one for the state itself does */
         static void *waiter[1];
-        void *wb2 = &waiter[0], *we2 = &waiter[1];
+        static void *listener_vt[ANIMC_LISTENER_STATE_SLOT / 8u + 1u];
+        listener_vt[ANIMC_LISTENER_STATE_SLOT / 8u] = (void *)test_animc_wanted;
+        void *listener = listener_vt, *wb2 = &waiter[0], *we2 = &waiter[1];
+        waiter[0] = &listener;
         memcpy(fu + ANIMC_UNIT_WAIT_BEGIN, &wb2, 8);
         memcpy(fu + ANIMC_UNIT_WAIT_END, &we2, 8);
+        *(uint64_t *)fst = test_animc_want = 0x81acd;
         animc_fast_forward(fseq, fu, 13.0);
         assert(animc_forwarded == 1);
+        test_animc_want = 0xa2a89;
+        animc_fast_forward(fseq, fu, 13.0);
+        assert(animc_forwarded == 2);
+        memcpy(fseq + 8, &st, 8);
+        animc_forwarded = 1;
         memset(fu + ANIMC_UNIT_WAIT_BEGIN, 0, 16);
+        /* two stages queued (the docking's, then this state's): they play once, X4's own sample first */
+        memcpy(fseq + 0x38, &two, 8);
+        animc_fast_forward(fseq, fu, 13.0);
+        assert(animc_forwarded == 1);
+        animc_queued_t queued = {0};
+        assert(animc_queued(fseq, &queued) && queued.count == 2 && queued.start == st &&
+               queued.end == 11.0 && queued.last == l1);
+        memcpy(fseq + 0x38, &cnt, 8);
         const int32_t weighted[2] = {4, 3};
         memcpy(ftr + 0x40, weighted, 8);
         animc_fast_forward(fseq, fu, 13.0);
@@ -409,7 +448,7 @@ static void test_anim_clock_catch_up(void) {
     animc_local_rule = sr;
     stats.issued = sis;
     animc_catchups = animc_caught = animc_picks = animc_picks_local = 0;
-    puts("animation clock catch-up: a bay's and a production module's event-driven units sampled at the game time before a due event, in the simulation only; keyed next-state picks, the word back after PASS");
+    puts("animation clock catch-up: an owner's event-driven units sampled at the game time before a due TriggerAnimationEvent, in the simulation only, held classes not; keyed next-state picks, the word back after PASS");
 }
 static double test_animc_game(void) {
     return test_animc_game_time;

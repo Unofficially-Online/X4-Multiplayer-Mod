@@ -120,7 +120,12 @@ static void mt_sample(mt_pass *p, uint64_t elapsed_ms) {
     if (!t) {
         return;
     }
+    if (!cprot_try_enter()) { /* another thread halts them all: no look (code_protect.h) */
+        CloseHandle(t);
+        return;
+    }
     if (SuspendThread(t) == (DWORD)-1) {
+        cprot_leave();
         CloseHandle(t);
         return;
     }
@@ -146,6 +151,7 @@ static void mt_sample(mt_pass *p, uint64_t elapsed_ms) {
         }
     }
     ResumeThread(t);
+    cprot_leave();
     CloseHandle(t);
     ++p->stalls;
     if (elapsed_ms >= p->stall_ms) {

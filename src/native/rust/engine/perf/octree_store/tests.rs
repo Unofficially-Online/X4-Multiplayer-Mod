@@ -263,7 +263,7 @@ fn a_late_helper_finds_no_slot() {
 /// which has threads of its own.
 #[test]
 fn the_end_leaves_nothing() {
-    super::MODE.store(super::ON, Relaxed);
+    assert_eq!(super::mode(), super::ON); // with nothing set
     let gone = || (0..500).any(|_| super::RUNNING.load(Relaxed) == 0 || (x4::thread::sleep(10), false).1);
     let hull = geometry(5, *b"hull____");
     let entries = [entry(&hull, 1.0)];

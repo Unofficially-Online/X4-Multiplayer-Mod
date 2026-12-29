@@ -388,5 +388,8 @@ fn runtime_4096_cache_eliminates_thrashing_on_hot_battle_working_set() {
         }
     }
     assert!(new_hits > old_hits + 400, "old_hits={old_hits} new_hits={new_hits}");
-    assert!(new_hits * 100 / keys_n >= 92, "expected >=92% hit rate on 4096-entry cache, got {new_hits}/{keys_n}");
+    assert!(
+        new_hits * 100 / keys_n >= 92,
+        "expected >=92% hit rate on 4096-entry cache, got {new_hits}/{keys_n}"
+    );
 }

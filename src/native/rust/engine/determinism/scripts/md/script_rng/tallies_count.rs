@@ -5,6 +5,7 @@ use x4::gate;
 use x4::lockstep::mix;
 
 use super::keys_compute::steps;
+use super::owners_resolve::fill_ai_name;
 use super::state::STATE;
 use super::types::*;
 
@@ -42,11 +43,8 @@ fn wake_keys(t: &Tally, wakes: u64, ai: u64) -> (u64, u64) {
         h = mix(h ^ ((u64::from(t.src.at(i as usize)) << 8) | u64::from(i)));
     }
     let exec_outer = t.exec_outer.get();
-    let ai = if exec_outer != 0 {
-        mix(ai ^ mix(tick ^ t.exec_keyset.get()) ^ u64::from(exec_outer))
-    } else {
-        ai
-    };
+    let ai =
+        if exec_outer != 0 { mix(ai ^ mix(tick ^ t.exec_keyset.get()) ^ u64::from(exec_outer)) } else { ai };
     (mix(wakes ^ mix(h ^ t.keyset.get())), ai)
 }
 
@@ -100,7 +98,12 @@ fn a_shifted_ai_wake_changes_both_digests_after_counts_reconverge() {
 /// Open the tally of `tick` (and of the boot phase) unless it is open: the old one becomes the last, the ordinal
 /// table a new epoch (a wrapped epoch clears it).
 pub fn count_tick(tick: u64) {
-    let phase = gate::boot_phase() as u32;
+    count_tick_phase(tick, gate::boot_phase() as u32);
+}
+
+/// `count_tick` with the boot phase already read by the caller.
+#[inline]
+pub fn count_tick_phase(tick: u64, phase: u32) {
     if STATE.now.open.get() != 0 && STATE.now.tick.get() == tick && STATE.now.phase.get() == phase {
         return;
     }
@@ -110,7 +113,7 @@ pub fn count_tick(tick: u64) {
     }
     STATE.now.clear();
     STATE.now.tick.set(tick);
-    STATE.now.phase.set(gate::boot_phase() as u32);
+    STATE.now.phase.set(phase);
     STATE.now.open.set(1);
     STATE.epoch.set(STATE.epoch.get().wrapping_add(1));
     if STATE.epoch.get() == 0 {
@@ -124,9 +127,10 @@ pub fn count_tick(tick: u64) {
     }
 }
 
-/// Write one census row of frame `f` at the next cursor.
+/// Write one census row of frame `f` at the next cursor (frame-thread writer).
 pub fn count_row(f: &Frame, exit: u64, draws: u32) {
-    let index = STATE.cursor.fetch_add(1, Ordering::SeqCst);
+    let index = STATE.cursor.load(Ordering::Relaxed);
+    STATE.cursor.store(index.wrapping_add(1), Ordering::Release);
     let row = &STATE.ring[(index as u64 % RING_ROWS as u64) as usize];
     row.tick.set(f.tick.get());
     row.owner.set(f.id.owner.get());
@@ -153,19 +157,30 @@ pub fn count_row(f: &Frame, exit: u64, draws: u32) {
     row.range_end.set(f.range_end.get());
 }
 
-/// The desync ring retains outer AI runs that consumed random words.
-fn draw_entry(draws: u32, source: u32, state: u32, kind: u32) -> bool {
-    draws != 0 && source == SOURCE_EXEC && state == STATE_OUTER && kind == KIND_AI
+/// The desync ring keeps the AI entries that consumed random words: outer runs, and a script's interrupt handlers
+/// wherever they ran, inside their own script's run too: a handler that only one PC runs is what most unlike draws
+/// behind a late join came from.
+pub fn draw_entry(draws: u32, source: u32, state: u32, kind: u32) -> bool {
+    draws != 0
+        && kind == KIND_AI
+        && ((source == SOURCE_EXEC && state == STATE_OUTER)
+            || (source == SOURCE_RANGE && matches!(state, STATE_OUTER | STATE_CHILD | STATE_SAME)))
 }
 
-/// Include only outer AI runs which consumed at least one draw.
+/// Include only outer AI runs and interrupt handlers which consumed at least one draw.
 #[test]
-fn draw_ring_excludes_nested_scopes_and_empty_runs() {
+fn draw_ring_keeps_outer_runs_and_handlers_that_drew() {
     assert!(draw_entry(11, SOURCE_EXEC, STATE_OUTER, KIND_AI));
     assert!(!draw_entry(0, SOURCE_EXEC, STATE_OUTER, KIND_AI));
     assert!(!draw_entry(5, SOURCE_EXEC, STATE_CHILD, KIND_AI));
     assert!(!draw_entry(5, SOURCE_EVENT, STATE_OUTER, KIND_AI));
     assert!(!draw_entry(5, SOURCE_EXEC, STATE_OUTER, KIND_MD));
+    assert!(draw_entry(2, SOURCE_RANGE, STATE_OUTER, KIND_AI));
+    assert!(draw_entry(2, SOURCE_RANGE, STATE_CHILD, KIND_AI));
+    assert!(!draw_entry(0, SOURCE_RANGE, STATE_OUTER, KIND_AI));
+    assert!(draw_entry(2, SOURCE_RANGE, STATE_SAME, KIND_AI));
+    assert!(!draw_entry(2, SOURCE_RANGE, STATE_NESTED_UNKEYED, KIND_AI));
+    assert!(!draw_entry(2, SOURCE_RANGE, STATE_OUTER, KIND_MD));
 }
 
 /// Tally a keyed scope that owned its stream: its kind, its draws and its key; a row when rows are on.
@@ -194,13 +209,14 @@ pub fn count_keyed(f: &Frame, exit: u64) {
         STATE.now.exec_keyset.set(STATE.now.exec_keyset.get().wrapping_add(mixed_key));
     }
     STATE.now.drawset.set(
-        STATE
-            .now
-            .drawset
-            .get()
-            .wrapping_add(mix(key ^ u64::from(draws).wrapping_mul(0x9e37_79b9_7f4a_7c15))),
+        STATE.now.drawset.get().wrapping_add(mix(key ^ u64::from(draws).wrapping_mul(0x9e37_79b9_7f4a_7c15))),
     );
-    if STATE.rows.get() != 0 || (STATE.draw_ring.get() != 0 && draw_entry(draws, source, state, f.id.kind.get())) {
+    if STATE.rows.get() != 0
+        || (STATE.draw_ring.get() != 0 && draw_entry(draws, source, state, f.id.kind.get()))
+    {
+        if f.id.kind.get() == KIND_AI && f.id.name.at(0) == 0 {
+            fill_ai_name(&f.id);
+        }
         count_row(f, exit, draws);
     }
 }

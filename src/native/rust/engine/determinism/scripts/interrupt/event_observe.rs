@@ -3,11 +3,12 @@
 use x4::c::Opaque;
 use x4::data::ai_script_context;
 use x4::guard::{self, Flow};
-use x4::{Address, Cell, image, tls};
+use x4::{Address, Cell, image, script_cuts, tls};
 
 use super::c_api;
 use super::sample_begin::{sample_begin, sample_end, unwind_fault};
-use super::types::{EventFn, FRAME_BYTES, FrameScope, KIND_EVENT, PilotScope};
+use super::state::STATE;
+use super::types::{EventFn, FRAME_BYTES, FrameScope, KIND_EVENT, OPTION_NPC_DIAG, PilotScope};
 
 /// X4's event delivery to `context` entered from `back` (C's interrupt_event: X4's handler itself, the thread's
 /// RNG word).
@@ -22,6 +23,33 @@ pub extern "C" fn event_body(context: Opaque, back: Address) {
 pub fn event_observe(original: EventFn, rng: Address, context: Opaque, caller: usize) {
     let frame = FrameScope(Cell::new([0; FRAME_BYTES]));
     let scoped = c_api::event_scope_enter(&frame, context, rng);
+    // Normal play without NPC diag or fixture seeding: pilot_begin returns 0 and sample_begin returns None,
+    // so collapse both SEH frames into one and skip PilotScope / observer FFI entirely.
+    if c_api::boot_options() & OPTION_NPC_DIAG == 0
+        && c_api::gate_play_mode() != 0
+        && STATE.seeded.get() == 0
+        && script_cuts::taken(script_cuts::INTERRUPT)
+    {
+        guard::finally_flow(
+            || {
+                original(context);
+                Flow::Done(())
+            },
+            |abnormal| {
+                if abnormal {
+                    unwind_fault(None, true);
+                }
+                if scoped != 0 {
+                    c_api::scope_leave(&frame, scoped, rng, abnormal);
+                }
+            },
+        );
+        return;
+    }
+    if scoped == 0 && script_cuts::on(script_cuts::INTERRUPT) {
+        event_observe_native(original, rng, context, caller);
+        return;
+    }
     guard::finally_flow(
         || {
             event_observe_native(original, rng, context, caller);

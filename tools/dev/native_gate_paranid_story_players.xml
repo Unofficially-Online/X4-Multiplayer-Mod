@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Paranid war belongs to the player who takes it up (a session default: this patch ships with md/setup.xml's player
+     groups, tools/dev/native_gate_player_groups.xml, which name the players). As the Split war's
+     (tools/dev/native_gate_split_story_players.xml), where the way is told in full.
+
+     The story is one script per game and nobody accepts an offer in it, so it was nobody's, and nobody's steps ask player 1:
+     player 2 had the mission in the list, flew there, and nothing happened.
+
+     It begins by a player's own choice in a talk with Dal, in one of three places, and there our step X4LAN_StoryTake fires
+     first when a player 2..N chooses: his offer is accepted (the call's talk, or the same talk at the headquarters); the same
+     offer accepted later from his menu at the headquarters; the short cut at the headquarters for who is already trusted by
+     both sides, which begins chapter 1 at once. The whole script is that player's from then on.
+     Never taken: a story that has begun. Once the first mission runs, both offers fire nothing of ours; the short cut asks
+     whether chapter 1 still waits. A player 1 who answered Dal's call and is asked to come has begun it (chapter 1 stands
+     then), so the talk that ends chapter 1 takes nothing, whoever holds it.
+     Player 1's own talk, and a game without the gate: nothing here runs, the story is as X4 has it.
+     The step fires once: whoever takes the story first has it, and keeps it after giving its first mission up; an answer given
+     after that takes nothing and writes nothing down.
+     By the short cut a player 2..N may begin chapter 1 though player 1 did the first mission's work: who begins the war has it.
+     Behind a load (a Resync, a late guest, a continued game) X4 gives no script its player back; a mission that runs is matched
+     and brings the story with it, but this story also waits without one. So the slot is written down in the story itself
+     ($X4LAN_StorySlot, in the save), and X4LAN_StoryKeep asks every ten seconds, as the story's own player: only when the story
+     is nobody's again it signals our step through that player's approach relay, as the Oberth's does
+     (tools/dev/native_gate_hq_story_players.xml). A player who is not in the game: the story waits for them as nobody's.
+     Open: Dal calls player 1 alone; the story becomes available by the first company's standing with the Paranid; with a
+     company each Dal stands in one headquarters, not in each; a save in the middle of the story is not healed. Needs the
+     cures for scenes that move a player.
+     Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues">
+  <cue name="X4LAN_StoryTake">
+   <conditions><event_cue_signalled/></conditions>
+  </cue>
+  <cue name="X4LAN_StoryKeep" instantiate="true" checkinterval="10s">
+   <conditions>
+    <check_value value="$X4LAN_StorySlot? and global.$X4LAN_Players? and global.$X4LAN_Players.count ge $X4LAN_StorySlot"/>
+    <check_value value="player.entity == global.$X4LAN_Players.{1}" comment="nobody's again: asked as player 1"/>
+    <check_value value="@global.$X4LAN_Players.{$X4LAN_StorySlot}.exists"/>
+   </conditions>
+   <actions><reset_cue cue="X4LAN_StoryTake"/></actions>
+   <delay exact="1s"/>
+   <actions>
+    <do_if value="player.entity == global.$X4LAN_Players.{1}">
+     <set_value name="$X4LAN_Answer" exact="table[]"/>
+     <set_value name="$X4LAN_Ask" exact="[global.$X4LAN_Players.{$X4LAN_StorySlot}, X4LAN_StoryTake, player.galaxy, $X4LAN_Answer]"/>
+     <do_if value="$X4LAN_StorySlot == 2"><signal_cue_instantly cue="md.X4LAN_ApproachP2.Fire" param="$X4LAN_Ask"/></do_if>
+     <do_elseif value="$X4LAN_StorySlot == 3"><signal_cue_instantly cue="md.X4LAN_ApproachP3.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_StorySlot == 4"><signal_cue_instantly cue="md.X4LAN_ApproachP4.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_StorySlot == 5"><signal_cue_instantly cue="md.X4LAN_ApproachP5.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_StorySlot == 6"><signal_cue_instantly cue="md.X4LAN_ApproachP6.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_StorySlot == 7"><signal_cue_instantly cue="md.X4LAN_ApproachP7.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_StorySlot == 8"><signal_cue_instantly cue="md.X4LAN_ApproachP8.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <debug_text text="'[X4LAN] STORY_KEPT story=Story_Paranid slot=%s fired=%s time=%s'.[$X4LAN_StorySlot, @$X4LAN_Answer.$done, player.age]"/>
+     <remove_value name="$X4LAN_Ask"/>
+     <remove_value name="$X4LAN_Answer"/>
+    </do_if>
+   </actions>
+  </cue>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch0_Prerequisites']/cues/cue[@name='Prerequisites_Trigger_Dal_Conversation']/cues/cue[@name='Prerequisites_Dal_Conversation_Section_Accept']/actions" pos="prepend">
+  <do_if value="(@global.$X4LAN_Players.indexof.{player.entity} gt 1) and not @$PrerequisitesMissionRunning and (X4LAN_StoryTake.state == cuestate.waiting)">
+   <signal_cue_instantly cue="X4LAN_StoryTake"/>
+   <set_value name="$X4LAN_StorySlot" exact="global.$X4LAN_Players.indexof.{player.entity}"/>
+   <debug_text text="'[X4LAN] STORY_TAKEN story=Story_Paranid slot=%s player=%s by=offer time=%s'.[global.$X4LAN_Players.indexof.{player.entity}, player.entity, player.age]"/>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch0_Prerequisites']/cues/cue[@name='Prerequisites_Dal_HQ_Conversation_Main_Menu']/cues/cue[@name='Dal_HQ_Conversation_Mission_Offer_Display_Briefing']/actions/do_if[@value=&quot;event.param2 == 'accept'&quot;]" pos="prepend">
+  <do_if value="(@global.$X4LAN_Players.indexof.{player.entity} gt 1) and not @$PrerequisitesMissionRunning and (X4LAN_StoryTake.state == cuestate.waiting)">
+   <signal_cue_instantly cue="X4LAN_StoryTake"/>
+   <set_value name="$X4LAN_StorySlot" exact="global.$X4LAN_Players.indexof.{player.entity}"/>
+   <debug_text text="'[X4LAN] STORY_TAKEN story=Story_Paranid slot=%s player=%s by=headquarters time=%s'.[global.$X4LAN_Players.indexof.{player.entity}, player.entity, player.age]"/>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch0_Prerequisites']/cues/cue[@name='Prerequisites_Trigger_Dal_Call_Parent']/cues/cue[@name='Prerequisites_Trigger_Dal_Call_HQ_Skip_Conversation']/actions" pos="prepend">
+  <do_if value="(@global.$X4LAN_Players.indexof.{player.entity} gt 1) and (Ch1_Intro.state == cuestate.waiting) and (X4LAN_StoryTake.state == cuestate.waiting)">
+   <signal_cue_instantly cue="X4LAN_StoryTake"/>
+   <set_value name="$X4LAN_StorySlot" exact="global.$X4LAN_Players.indexof.{player.entity}"/>
+   <debug_text text="'[X4LAN] STORY_TAKEN story=Story_Paranid slot=%s player=%s by=shortcut time=%s'.[global.$X4LAN_Players.indexof.{player.entity}, player.entity, player.age]"/>
+  </do_if>
+ </add>
+</diff>

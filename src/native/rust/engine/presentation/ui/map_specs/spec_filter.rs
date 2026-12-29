@@ -8,6 +8,7 @@ use x4::data::component;
 use super::c_api;
 use super::state::STATE;
 use super::types::{MODE_OBSERVE, MODE_OFF, WANT_RECENT_TICKS, WANTS};
+use crate::determinism::scripts::radar::target_asks::orders;
 
 /// A component's class among the two the map asks for: sector, highway, else 0 (C: mspec_class).
 pub fn class(object: Address) -> u32 {
@@ -95,12 +96,13 @@ pub fn decide(kind: u32) -> bool {
 
 /// AddCacheSpecification's entry (X4 jumps here, any thread): refused, or X4's own (C: mspec_add).
 pub fn add(object: Address, kind: u32, flags: Address, truncation: u32, interval: f64) {
+    let flags_value = if flags.is_null() { 0 } else { flags.load_plain::<u32>() };
     if !decide(kind) {
-        let flags_value = if flags.is_null() { 0 } else { flags.load_plain::<u32>() };
         note(object, flags_value, truncation);
         return;
     }
     let original = STATE.original_test.get().unwrap_or_else(c_api::trampoline);
     crate::presentation::render::cache_prefetch::cache_verify::adding(object);
+    orders::ordered(object, kind, flags_value, c_api::view_scope);
     c_api::call_original(original, object, kind, flags, truncation, interval);
 }

@@ -12,3 +12,5 @@ mod state;
 mod status_write;
 mod types;
 mod watch_run;
+
+pub(crate) use search_count::counts;

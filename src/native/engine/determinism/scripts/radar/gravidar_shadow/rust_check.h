@@ -82,6 +82,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_leave), void (voi
 _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_fail), void (void)), "c_api.rs function gshadow_fail: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_window_open), void (void)), "c_api.rs function gshadow_window_open: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_window_close), void (void)), "c_api.rs function gshadow_window_close: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_beside), int (size_t caller)), "c_api.rs function gshadow_beside: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_beside_join), void (void)), "c_api.rs function gshadow_beside_join: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_beside_factor), float (const void *unit)), "c_api.rs function gshadow_beside_factor: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_note), void (size_t caller, const void *unit)), "c_api.rs function gshadow_note: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_code), void (uint8_t *out)), "c_api.rs function gshadow_code: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gshadow_sites_state), int (void)), "c_api.rs function gshadow_sites_state: not the C prototype");

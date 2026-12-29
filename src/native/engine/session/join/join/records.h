@@ -521,7 +521,8 @@ enum {
     JOIN_GRAVS_PENDING = 0u,
     JOIN_GRAVS_CURRENT = 1u,
     JOIN_GRAVS_SECTOR = 2u,
-    JOIN_GRAVS_CURSOR = 3u
+    JOIN_GRAVS_CURSOR = 3u,
+    JOIN_GRAVS_LISTED = 4u /* behind the cursor: the key of one sector of its round (ai_sched_leave_out) */
 };
 enum {
     JOIN_GRAVS_UNMAPPED = 1u,
@@ -705,7 +706,10 @@ typedef struct {
  * 0. And with JOIN_ATTK_LOAD what a
  * gun's next shot waits for: method JOIN_GUN_LOAD_CTL with a controller, times[0] since when it aims, times[1]
  * since when it charges, times[2] how far its aim is (float) and, in the high half, the shots left in its
- * magazine; attacker 0, without a controller only the latter. Sorted by portable ID, then
+ * magazine; attacker 0, without a controller only the latter. And with JOIN_ATTK_HEAT how hot a gun is:
+ * times[0] since when (double), times[1] until when it is too hot (double, -1 it is not), times[2] its heat
+ * (int) and, from bit 32 on, two bytes: it fires, and X4's own mark beside that; method and attacker 0.
+ * Sorted by portable ID, then
  * pad (of JOIN_ATTK_NOTICED there may be one row for each player: then attacker); not in the portable digest. */
 #define JOIN_ATTK_EVASION 1u
 #define JOIN_ATTK_TARGET 2u
@@ -714,6 +718,9 @@ typedef struct {
 #define JOIN_ATTK_BARREL 5u
 #define JOIN_ATTK_MISSILES 6u
 #define JOIN_ATTK_LOAD 7u
+#define JOIN_ATTK_HEAT 8u /* these rows go in the text part (package_write.h), not in the section */
+#define JOIN_TEXT_HEAT "c_heat"
+#define JOIN_GUN_HEAT_BITS 0x101ffffffffull /* what times[2] of such a row may hold */
 #define JOIN_GUN_LOAD_CTL 1u
 #define JOIN_GUN_LOAD_CHARGED 2u
 #define JOIN_GUN_BARRELS 64u /* a barrel's number is below this */
@@ -756,7 +763,8 @@ typedef struct {
 typedef struct {
     uint64_t portable;
 } join_gone_rec;
-/* BODY: a destructible's physics body (session/join/join_body.h); pad 1 when the body moves. */
+/* BODY: a destructible's physics body (session/join/join_body.h); flags: X4's three and JOIN_BODY_SENSOR; pad 1
+ * when the body moves. */
 typedef struct {
     uint64_t portable;
     uint32_t which, flags;
@@ -905,7 +913,9 @@ typedef struct {
     double travel_time;
     uint32_t travel_factor, pad;
 } join_engr_rec;
-/* SHGR: the shield recharge groups a container keeps for its docked ships: value and changed time. */
+/* SHGR: the shield recharge groups a container keeps for its docked ships: value and changed time.
+ * key stands for the group's name (slotw_number_key); pad has a flag, and in the bytes above it the
+ * name's number on the session's PC. */
 typedef struct {
     uint64_t container, ship;
     uint32_t key, pad;
@@ -967,7 +977,9 @@ typedef struct {
     uint64_t owner, script, source;
     uint32_t kind, index, flags, reserved;
 } join_srcs_rec;
-/* FOBJ: a region field's spawned-object list, in order. Sorted by (region, field, index). */
+/* FOBJ: a region field's spawned-object list, in order; as field JOIN_FOBJ_WAITING the region's own list of
+ * objects that left their field. Sorted by (region, field, index). */
+#define JOIN_FOBJ_WAITING UINT32_MAX
 typedef struct {
     uint64_t region, object;
     uint32_t field, index, flags, reserved;
@@ -1159,6 +1171,120 @@ typedef struct {
     float place[12];
 } join_plan_rec;
 _Static_assert(sizeof(join_plan_rec) == 72, "join PLANS record layout");
+/* SPOKEN (records in the text part; native_gate_join_spoken, default on): the lines that are spoken at T
+ * (join_world/capture/spoken.h). One record a speaker: the line's start on the unpaused clock, its length, when its
+ * timer looks next (game time; 0: it stands in no timer), as bits; X4's state of it; which line of how many; the three
+ * bytes about its event at a time of its own. By portable ID, each once. Not in the portable digest. */
+#define JOIN_TEXT_SPOKEN "c_spoken"
+#define JOIN_SPOKEN_LINES_MAX 65536u
+typedef struct {
+    uint64_t portable, start, length, due;
+    uint32_t state, index, lines, event;
+} join_spoken_rec;
+_Static_assert(sizeof(join_spoken_rec) == 48, "join SPOKEN record layout");
+/* SPEAKERS (records in the text part; native_gate_join_speakers, default on): the notes of whose the spoken lines are
+ * (join_world/capture/speakers.h, presentation/ui/speech_local.h). One record a noted speaker, by its place in the
+ * table, and a last one, `at` = JOIN_SPEAKERS_MAX, whose `owner` is where the next note goes when every place is taken.
+ * lives: the speaker is in the world at T. Not in the portable digest. */
+#define JOIN_TEXT_SPEAKERS "c_speakers"
+#define JOIN_SPEAKERS_MAX 24u
+typedef struct {
+    uint64_t portable;
+    uint32_t at, owner, kind, voice, lives, zero;
+} join_speaker_rec;
+_Static_assert(sizeof(join_speaker_rec) == 32, "join SPEAKERS record layout");
+/* PICKUPS (records in the text part): the things on their way at T to the ship that picks them up
+ * (x4/join/picked_up.h). One record a thing: when that began (game time, as bits), the seconds of its glide
+ * and of its stop, thirteen vectors of three floats (place and turn where it began, where its stop ended and
+ * beside the ship in the end, four each, and its spin at the start); glides: the stop is over. By portable
+ * ID, each once. Not in the portable digest. */
+#define JOIN_TEXT_PICKUPS "c_pickups"
+#define JOIN_PICKUP_VECTORS 13u
+typedef struct {
+    uint64_t portable, began;
+    float span[2], vector[JOIN_PICKUP_VECTORS][3];
+    uint32_t glides;
+} join_pickup_rec;
+_Static_assert(sizeof(join_pickup_rec) == 184, "join PICKUPS record layout");
+/* TURNS (records in the text part): at T the place in the row of its turrets of every ship and station that
+ * takes more than a step for a round of them, or stands elsewhere than at the first (x4/join/turret_turns.h):
+ * the place, how many turrets, and a sum over their portable IDs in the row's order. By portable ID, each
+ * once. Not in the portable digest. */
+#define JOIN_TEXT_TURNS "c_turret_turns"
+#define JOIN_TURN_MOST 4096u /* our bound */
+typedef struct {
+    uint64_t portable, order;
+    uint32_t turn, turrets;
+} join_turn_rec;
+_Static_assert(sizeof(join_turn_rec) == 24, "join TURNS record layout");
+/* FUSES (records in the text part): every missile and bomb that asked just before T whether it is to
+ * explode, and when (x4/join/fuses.h). By portable ID, each once. Not in the portable digest. */
+#define JOIN_TEXT_FUSES "c_fuses"
+typedef struct {
+    uint64_t portable;
+    double asked;
+} join_fuse_rec;
+_Static_assert(sizeof(join_fuse_rec) == 16, "join FUSES record layout");
+/* CLIPS (records in the text part): every person at T for whom an animation waits behind the running one
+ * (x4/join/next_clip.h): the row of clips they are in, the one that waits, the clip in it to begin with, by
+ * their places among the character's, and X4's four marks on how it begins. By portable ID, each once. Not in
+ * the portable digest. */
+#define JOIN_TEXT_CLIPS "c_next_clips"
+#define JOIN_CLIP_MOST 65536u /* our bound */
+typedef struct {
+    uint64_t portable;
+    uint32_t now, next, entry;
+    unsigned char how[4];
+} join_clip_rec;
+_Static_assert(sizeof(join_clip_rec) == 24, "join CLIPS record layout");
+/* ROWS (words in the text part): the rows of a ship's, station's or space's parts that do not stand by
+ * ascending portable ID (x4/join/part_rows.h): whose; the row's kind, depth, number of parts and a sum over
+ * their IDs; then in the session's order each part's place among them by ascending ID, four to a word.
+ * Without parts the row is left as it is; JOIN_ROWS_FULL: no room for this ship and all behind it. By ship
+ * and place, each once. Not in the portable digest. */
+#define JOIN_TEXT_ROWS "c_part_rows"
+#define JOIN_ROWS_MOST 16384u    /* our bound, the parts of one row */
+#define JOIN_ROWS_WORDS 1048576u /* our bound: 16 MB of text; a native Linux joiner takes 32 MB in all */
+#define JOIN_ROWS_PLACE(kind, depth) ((uint64_t)(kind) << 56u | (uint64_t)(depth) << 48u)
+#define JOIN_ROWS_FULL JOIN_ROWS_PLACE(255u, 255u)
+#define JOIN_ROWS_PARTS(word) ((uint32_t)((word) >> 32u) & 65535u)
+/* SCENES (words in the text part): the physics scenes at T (x4/join/scenes.h): scene A, then the view scenes'
+ * table, five words each: the portable ID of its sector (A: only while it is pinned), of its anchor's zone,
+ * since when it waits to be empty, 1 for a scene that is there at all (the table grows), and the sector it
+ * was left by, which gets the same scene again; then two for each view point: the place in the table that
+ * held its sector at the latch of T, plus one, and its portable ID. All or none. Not in the portable
+ * digest. */
+#define JOIN_TEXT_SCENES "c_scenes"
+#define JOIN_SCENES_EACH 5u
+#define JOIN_SCENES_PLACES (1u + VSC_ENTRIES)
+#define JOIN_SCENES_WORDS (JOIN_SCENES_PLACES * JOIN_SCENES_EACH + 2u * VIEW_MAX)
+/* CELLS (words in the text part): the stores of rocks around the players as they stand at T
+ * (x4/join/rock_cells.h). Three counts: stores, cells, sectors. A store: its view point's slot, flags and
+ * number of levels (JOIN_CELLS_STORE), the portable ID of the cluster it is for; then its levels: the key,
+ * the number of entries, a word for each entry's place in the grid. A cell with content,
+ * in the order of X4's list: the store's place here, the level's, the entry's (JOIN_CELLS_AT) and its number
+ * of fields, its zone; then its fields: the region, the field's place there with the number of rocks and
+ * whether it still waits for its resource areas, and the rocks, X4's record as it is but for the area: its
+ * sector's place among the names, from 1, and its own there. Last the sectors' names. All or none. Not in the
+ * portable digest. */
+#define JOIN_TEXT_CELLS "c_rock_cells"
+#define JOIN_CELLS_WORDS 1048576u /* our bound, as ROWS */
+#define JOIN_CELLS_LEVELS 16u     /* our bounds: a store's levels, a level's entries, cells, sectors */
+#define JOIN_CELLS_ENTRIES 65536u
+#define JOIN_CELLS_MOST 65536u
+#define JOIN_CELLS_SECTORS 64u
+#define JOIN_CELLS_STORE(slot, flags, levels) \
+    ((uint64_t)(slot) | (uint64_t)(flags) << 8u | (uint64_t)(levels) << 32u)
+#define JOIN_CELLS_AT(store, level, entry, fields) \
+    ((uint64_t)(store) | (uint64_t)(level) << 8u | (uint64_t)(entry) << 16u | (uint64_t)(fields) << 40u)
+#define JOIN_CELLS_AT_STORE(at) ((uint32_t)(at) & 255u)
+#define JOIN_CELLS_AT_LEVEL(at) ((uint32_t)(at) >> 8u & 255u)
+#define JOIN_CELLS_AT_ENTRY(at) ((uint32_t)((uint64_t)(at) << 24u >> 40u))
+#define JOIN_CELLS_AT_FIELDS(at) ((uint32_t)((uint64_t)(at) >> 40u))
+#define JOIN_CELLS_WAITS (1ull << 63u)
+#define JOIN_CELLS_ROCK 17u      /* words of a rock */
+#define JOIN_CELLS_ROCK_TIME 12u /* double: when it was put there */
+#define JOIN_CELLS_ROCK_AREA 14u
 
 /* PCSV: every PlayerController's own motion solver, in SOLVER's record. */
 /* OMGS: each steering ship's two omega-switched controllers, by (portable ID, which). */

@@ -431,6 +431,7 @@ x4::c_api! {
         fn stats_active() -> c_int = "stats.active";
         fn stats_issued() -> u64 = "stats.issued";
         fn ui_thread() -> u32 = "ui_thread";
+        fn makes_here() -> c_int = "step_makes_here()";
         fn boot_phase() -> c_int = "boot_phase";
         fn boot_mode() -> c_int = "boot_mode";
         fn accept_ui() -> c_int = "accept_ui()";

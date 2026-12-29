@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An NPC's word to a player 2..N (native_gate_player_interaction.xml, X4's player.interaction for that player): the AI script
+     sends 'x4lan_talk' with [$player, $npc, $page, $line, $uitext, $convparam, $duration, $cutscene, $caption, $interactive];
+     Talk is signalled through that player's relay (md.X4LAN_SlotP<k>), so its instance is slot k's: the picture on the target
+     monitor, the line, the click and the talk with its menus are that player's, on their client. The speaker hears
+     'started' when the picture stands, 'stopped' when there is nothing to answer any more: another talk, no picture, a
+     player who left or whose ship is lost (Gone), ten minutes (Old). X4 has one conversation for the world: one of the
+     player's own takes the call from them, as X4 has it (TALK_BUSY); another player's does not, they see and hear the
+     call, and a click is answered once that conversation is over (Of: global.$X4LAN_TalkOf, the person of the player 2..N whose
+     conversation it is, told by the step at every change of the owner, however the talk began; none: player 1's). Every wait of the speaker's ends by it. What the player chooses comes to the AI script from X4's own talk events. -->
+<mdscript name="X4LAN_Talk" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Hear" instantiate="true" namespace="this">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_talk'"/>
+    <check_value value="typeof event.param2 == datatype.table and @event.param2.$npc.exists"/>
+   </conditions>
+   <delay exact="1ms"/>
+   <actions>
+    <set_value name="$X4LAN_Relay" exact="table[$done = false]"/>
+    <do_if value="@event.param2.$player.exists">
+     <set_value name="$X4LAN_Use" exact="[event.param2.$player, md.X4LAN_Talk.Talk, event.param2, $X4LAN_Relay]"/>
+     <include_actions ref="md.Notifications.X4LAN_SlotRelay"/>
+    </do_if>
+    <debug_text text="'[X4LAN] TALK_RELAY player=%s npc=%s line=%s interactive=%s relayed=%s time=%s'.[@event.param2.$player, event.param2.$npc.knownname, event.param2.$line, event.param2.$interactive, $X4LAN_Relay.$done, player.age]"/>
+    <do_if value="not $X4LAN_Relay.$done">
+     <signal_objects object="event.param2.$npc" param="'x4lan_talk'" param2="'stopped'"/>
+    </do_if>
+   </actions>
+  </cue>
+  <cue name="Of" instantiate="true" namespace="this">
+   <conditions><event_object_signalled object="player.galaxy" param="'x4lan_talk_of'"/></conditions>
+   <actions>
+    <do_if value="event.param2 gt 1"><set_value name="global.$X4LAN_TalkOf" exact="player.entity"/></do_if>
+    <do_else><set_value name="global.$X4LAN_TalkOf" exact="null"/></do_else>
+   </actions>
+  </cue>
+  <cue name="Talk" instantiate="true" namespace="this">
+   <conditions><event_cue_signalled/></conditions>
+   <actions>
+    <set_value name="$T" exact="event.param"/>
+    <set_value name="$Npc" exact="$T.$npc"/>
+    <set_value name="$Cut" exact="null"/>
+    <set_value name="$At" exact="player.age"/>
+    <set_value name="$Ship" exact="@$T.$player.ship"/>
+    <do_if value="player.isinconversation and @global.$X4LAN_TalkOf == player.entity">
+     <debug_text text="'[X4LAN] TALK_BUSY player=%s npc=%s time=%s'.[player.entity, $Npc.knownname, player.age]"/>
+    </do_if>
+    <do_elseif value="$T.$interactive">
+     <play_cutscene result="$Cut" key="$T.$cutscene" targetmonitor="true" timeout="$T.$duration + 100ms" caption="$T.$caption" sound="notification_conversationstart">
+      <interaction text="$T.$uitext" param="$Npc" param2="$T.$convparam"/>
+      <param name="npcref" object="$Npc"/>
+     </play_cutscene>
+    </do_elseif>
+    <do_else>
+     <play_cutscene result="$Cut" key="$T.$cutscene" targetmonitor="true" timeout="[$T.$duration, [@$T.$line.count, 1].max * 4s].min + 100ms" caption="$T.$caption" sound="notification_conversationstart">
+      <param name="npcref" object="$Npc"/>
+     </play_cutscene>
+    </do_else>
+    <do_if value="not $Cut">
+     <signal_objects object="$Npc" param="'x4lan_talk'" param2="'stopped'"/>
+     <cancel_cue cue="this"/>
+    </do_if>
+   </actions>
+   <cues>
+    <cue name="Started">
+     <conditions><event_cutscene_started cutscene="$Cut"/></conditions>
+     <delay exact="1ms"/>
+     <actions>
+      <speak actor="$Npc" page="$T.$page" line="$T.$line" priority="98"/>
+      <signal_objects object="$Npc" param="'x4lan_talk'" param2="'started'"/>
+     </actions>
+    </cue>
+    <cue name="Clicked">
+     <conditions><event_player_interaction param="$Npc"/><check_value value="$T.$interactive"/></conditions>
+     <actions>
+      <cancel_cue cue="Stopped"/>
+      <stop_cutscene cutscene="$Cut"/>
+      <start_conversation actor="$Npc" conversation="InteractiveEventContinued" convparam="$T.$convparam"/>
+      <debug_text text="'[X4LAN] TALK_CLICKED player=%s npc=%s about=%s time=%s'.[player.entity, $Npc.knownname, $T.$convparam, player.age]"/>
+     </actions>
+     <cues>
+      <cue name="Menu">
+       <conditions><event_conversation_next_section actor="$Npc" section="g_interactionmenu"/></conditions>
+       <actions>
+        <debug_text text="'[X4LAN] TALK_MENU player=%s npc=%s menu=%s time=%s'.[player.entity, $Npc.knownname, event.param2.{2}, player.age]"/>
+        <do_if value="event.param2.{2} == 'MapMenu'"><open_conversation_menu menu="MapMenu" param="@event.param2.{3}" param2="@event.param2.{4}"/></do_if>
+        <do_elseif value="event.param2.{2} == 'PlayerInfoMenu'"><open_conversation_menu menu="PlayerInfoMenu" param="@event.param2.{3}" param2="@event.param2.{4}"/></do_elseif>
+        <do_elseif value="event.param2.{2} == 'ShipConfigurationMenu'"><open_conversation_menu menu="ShipConfigurationMenu" param="@event.param2.{3}" param2="@event.param2.{4}"/></do_elseif>
+       </actions>
+      </cue>
+      <cue name="Ended">
+       <conditions><event_conversation_finished actor="$Npc"/></conditions>
+       <delay exact="1s"/>
+       <actions><cancel_cue cue="Talk"/></actions>
+      </cue>
+     </cues>
+    </cue>
+    <cue name="Old" checkinterval="10s">
+     <conditions><check_age value="$At" min="10min"/></conditions>
+     <actions><signal_objects object="$Npc" param="'x4lan_talk'" param2="'stopped'"/><cancel_cue cue="Talk"/></actions>
+    </cue>
+    <cue name="Gone" checkinterval="1s">
+     <conditions><check_value value="not @$T.$player.exists or not @global.$X4LAN_Players.indexof.{$T.$player} or ($Ship and not @$Ship.isoperational)"/></conditions>
+     <actions>
+      <debug_text text="'[X4LAN] TALK_GONE npc=%s about=%s time=%s'.[$Npc.knownname, $T.$convparam, player.age]"/>
+      <signal_objects object="$Npc" param="'x4lan_talk'" param2="'stopped'"/>
+      <cancel_cue cue="Talk"/>
+     </actions>
+    </cue>
+    <cue name="Stopped">
+     <conditions><event_cutscene_stopped cutscene="$Cut"/></conditions>
+     <actions>
+      <signal_objects object="$Npc" param="'x4lan_talk'" param2="'stopped'" chance="if $T.$interactive then 100 else 0"/>
+      <cancel_cue cue="Talk"/>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+ </cues>
+</mdscript>

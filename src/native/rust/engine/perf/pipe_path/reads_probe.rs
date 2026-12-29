@@ -13,7 +13,9 @@ use core::sync::atomic::{
     Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 
-use x4::data::{component, navigation_agent, navigation_controller, pathing_agent, pathing_state, thread_state};
+use x4::data::{
+    component, navigation_agent, navigation_controller, pathing_agent, pathing_state, thread_state,
+};
 use x4::{Address, Row, gate, guard, image, tls};
 
 use crate::determinism::navigation::path_parallel::writes_probe;
@@ -42,7 +44,8 @@ static TAKEN: AtomicU32 = AtomicU32::new(0);
 /// The kept calls.
 static KEPT: [[AtomicU64; WORDS]; CALLS] = [const { [const { AtomicU64::new(0) }; WORDS] }; CALLS];
 /// The differing calls, a ring.
-static LAST: [[AtomicU64; SHOWN_WORDS]; SHOWN] = [const { [const { AtomicU64::new(0) }; SHOWN_WORDS] }; SHOWN];
+static LAST: [[AtomicU64; SHOWN_WORDS]; SHOWN] =
+    [const { [const { AtomicU64::new(0) }; SHOWN_WORDS] }; SHOWN];
 /// Written to the ring so far.
 static LAST_AT: AtomicU64 = AtomicU64::new(0);
 /// Counts: kept, same, other parents, another pose, no composed answer, past the ring.

@@ -230,11 +230,16 @@ static __attribute__((unused)) int trate_join_adopt(uint64_t epoch, uint64_t sta
     if (!start) {
         return 0;
     }
+    trate_pending = trate_fresh = 0;
+    /* A change on its way: hz is step T's rate, not the one it brings. Every permit up to its step carries it
+     * whole, and it is taken from there as the others took it. */
+    if (pending) {
+        trate_epoch = epoch - 1;
+        return 1;
+    }
     trate_entry e = {epoch, start, hz};
     trate_ring[epoch % TRATE_RING] = e;
     trate_epoch = epoch;
-    trate_pending = pending ? 1 : 0;
-    trate_fresh = 0;
     return 1;
 }
 

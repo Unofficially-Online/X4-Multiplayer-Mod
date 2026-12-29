@@ -21,9 +21,9 @@ use super::super::c_api::{self, call_float_state, call_target, issued_tick, stub
 use super::super::state::{RandFn, STATE};
 use super::super::transform_get::IDENTITY;
 use super::super::types::{
-    AREA_ACTIVATE_CALL, AREA_OBJ_PROB_CALL, AREA_OBJ_PROB_DOMAIN, AREA_OBJ_YIELD_DOMAIN,
-    AREA_REC_PROB_CALL, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN, AreaActivateFn, AreaTransformFn,
-    FILL_AREA_CALL, FILL_AREA_DOMAIN, FILL_REFRESH_CALL, FILL_YIELD_CALL, FILL_YIELD_DOMAIN, YieldCtx,
+    AREA_ACTIVATE_CALL, AREA_OBJ_PROB_CALL, AREA_OBJ_PROB_DOMAIN, AREA_OBJ_YIELD_DOMAIN, AREA_REC_PROB_CALL,
+    AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN, AreaActivateFn, AreaTransformFn, FILL_AREA_CALL,
+    FILL_AREA_DOMAIN, FILL_REFRESH_CALL, FILL_YIELD_CALL, FILL_YIELD_DOMAIN, YieldCtx,
 };
 use super::field_fill_calls::FillCalls;
 
@@ -163,7 +163,8 @@ pub fn area_activate_tls(
         next.cell_pos = aabb_addr.offset(0x10).load_plain::<[u32; 3]>();
     }
     c_api::YIELD_CTX.set(next);
-    let saved_rng = if tls.is_null() { None } else { Some(tls.offset(thread_state::RNG_STATE).load_plain::<u64>()) };
+    let saved_rng =
+        if tls.is_null() { None } else { Some(tls.offset(thread_state::RNG_STATE).load_plain::<u64>()) };
     guard::finally(
         || native(field, area, list_ptr, cell, aabb),
         || {
@@ -192,14 +193,8 @@ pub fn area_rec_prob(state: *mut c_void, range: f32, node: Opaque, area: Opaque)
         return native(state, range);
     }
     let rec_pos = Address::new(node.value()).offset(0x10).load_plain::<[u32; 3]>();
-    let value = item_prob_with_ctx(
-        &mut ctx,
-        native,
-        range,
-        rec_pos,
-        AREA_REC_PROB_DOMAIN,
-        AREA_REC_YIELD_DOMAIN,
-    );
+    let value =
+        item_prob_with_ctx(&mut ctx, native, range, rec_pos, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN);
     c_api::YIELD_CTX.set(ctx);
     value
 }
@@ -228,14 +223,8 @@ pub fn area_obj_prob(state: *mut c_void, range: f32, node: Opaque, area: Opaque)
     let mut posrot = AlignedPosRot(IDENTITY);
     transform(obj, posrot.0.as_mut_ptr(), Opaque::of_value(ctx.area_sector as usize), 0);
     let obj_pos = [posrot.0[0].to_bits(), posrot.0[1].to_bits(), posrot.0[2].to_bits()];
-    let value = item_prob_with_ctx(
-        &mut ctx,
-        native,
-        range,
-        obj_pos,
-        AREA_OBJ_PROB_DOMAIN,
-        AREA_OBJ_YIELD_DOMAIN,
-    );
+    let value =
+        item_prob_with_ctx(&mut ctx, native, range, obj_pos, AREA_OBJ_PROB_DOMAIN, AREA_OBJ_YIELD_DOMAIN);
     c_api::YIELD_CTX.set(ctx);
     value
 }
@@ -297,18 +286,46 @@ mod tests {
 
         // Order A then B
         let mut ctx1 = ctx_template;
-        let pa1 = item_prob_with_ctx(&mut ctx1, fake_float, 1.0, pos_a, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN);
+        let pa1 = item_prob_with_ctx(
+            &mut ctx1,
+            fake_float,
+            1.0,
+            pos_a,
+            AREA_REC_PROB_DOMAIN,
+            AREA_REC_YIELD_DOMAIN,
+        );
         let prob_word_a = LAST_WORD.load(Ordering::SeqCst);
         let ya1 = yield_float_with_ctx(&mut ctx1, fake_float, (&mut dummy_tls as *mut u64).cast(), 0.5);
         let yield_word_a = LAST_WORD.load(Ordering::SeqCst);
-        let pb1 = item_prob_with_ctx(&mut ctx1, fake_float, 1.0, pos_b, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN);
+        let pb1 = item_prob_with_ctx(
+            &mut ctx1,
+            fake_float,
+            1.0,
+            pos_b,
+            AREA_REC_PROB_DOMAIN,
+            AREA_REC_YIELD_DOMAIN,
+        );
         let yb1 = yield_float_with_ctx(&mut ctx1, fake_float, (&mut dummy_tls as *mut u64).cast(), 0.5);
 
         // Reversed order B then A
         let mut ctx2 = ctx_template;
-        let pb2 = item_prob_with_ctx(&mut ctx2, fake_float, 1.0, pos_b, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN);
+        let pb2 = item_prob_with_ctx(
+            &mut ctx2,
+            fake_float,
+            1.0,
+            pos_b,
+            AREA_REC_PROB_DOMAIN,
+            AREA_REC_YIELD_DOMAIN,
+        );
         let yb2 = yield_float_with_ctx(&mut ctx2, fake_float, (&mut dummy_tls as *mut u64).cast(), 0.5);
-        let pa2 = item_prob_with_ctx(&mut ctx2, fake_float, 1.0, pos_a, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN);
+        let pa2 = item_prob_with_ctx(
+            &mut ctx2,
+            fake_float,
+            1.0,
+            pos_a,
+            AREA_REC_PROB_DOMAIN,
+            AREA_REC_YIELD_DOMAIN,
+        );
         let ya2 = yield_float_with_ctx(&mut ctx2, fake_float, (&mut dummy_tls as *mut u64).cast(), 0.5);
 
         assert_eq!(pa1.to_bits(), pa2.to_bits());

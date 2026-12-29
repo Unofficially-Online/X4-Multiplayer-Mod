@@ -7,9 +7,15 @@
 //! So each answer to `cansee` in a step is kept in memory (`ring`), and so is each large ship's death with its mark
 //! as a wreck. Nothing goes to the log while the game is in step: a desync writes one line with the counts and
 //! the answers around its first unlike step. `isclass` needs no hook: its answer is that mark.
+//! Who had a ship's place written that a radar goes by is `orders`; up to which step both PCs were alike, `marks`. What the
+//! radars were told is summed where they ask for it (`navigation/copy_counts/radar`).
 //! History: docs/native/history/target_asks.md
+mod callers;
 pub(crate) mod died;
+mod marks;
+pub(crate) mod orders;
 mod ring;
+mod rows;
 mod told;
 
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -57,7 +63,6 @@ type SectorOf = extern "C" fn(Address, Address, u8) -> usize;
 type IsBelow = extern "C" fn(Address, Address, u8, Address, u8) -> usize;
 /// `SEES`: the radar, the asker, the target, whether what the target hangs on counts.
 type Sees = extern "C" fn(Address, Address, Address, u8) -> u8;
-
 /// Our jumps' bytes.
 const PAGE: usize = 4096;
 /// Room for the row.
@@ -138,6 +143,8 @@ pub(crate) fn step_begin() {
     match ARMED.load(Relaxed) {
         0 => {
             told::forget();
+            orders::forget();
+            marks::forget();
             let is_taken = codes().into_iter().enumerate().all(|(n, code)| take(n, code));
             if !is_taken {
                 put_back();
@@ -147,6 +154,8 @@ pub(crate) fn step_begin() {
         1 if !SITES.iter().all(Site::owned) => ARMED.store(2, Relaxed),
         _ => {}
     }
+    orders::step_begin();
+    marks::step_begin(); // behind it: the orders of the steps before are in their sum
 }
 
 /// X4's call number `n` goes to `code` through a jump of ours.
@@ -174,20 +183,29 @@ pub(crate) fn restore() -> bool {
     ARMED.swap(0, Relaxed) == 0 || put_back()
 }
 
-/// `gate.created_identities_status(3)`, asked at a desync and at the stop: `ta_armed` 1 ours, 2 refused; then the
-/// counts of `told`. With a second number from 1 to `ta_rows=`: that answer; nil: it is no longer kept.
+/// `gate.created_identities_status(3)`, asked at a desync and at the stop: `ta_armed` 1 ours, 2 refused; then the counts
+/// of `told` and `orders`. With a second number from 1 on a row, nil when there is none or it is no longer kept.
 pub(crate) fn lua_status(lua: &mut Lua) -> i32 {
     let mut out = [0u8; STATUS_BYTES];
     let wanted = lua.number(2);
     if wanted >= 1.0 {
+        let list = lua.number(3);
+        let write = if list == 1.0 {
+            orders::write
+        } else if list == 2.0 {
+            marks::write
+        } else {
+            ring::write
+        };
         lua.push_status_row(c"target_asks_row", &mut out, |row| {
-            if ring::write(to_u64_c(wanted), row) { row.end() } else { 0 }
+            if write(to_u64_c(wanted), row) { row.end() } else { 0 }
         });
         return 1;
     }
     lua.push_status_text(c"target_asks_status", &mut out, |row| {
         row.uint("ta_armed", ARMED.load(Relaxed));
         told::fields(row);
+        orders::fields(row);
         row.end()
     });
     1

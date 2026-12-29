@@ -9,7 +9,7 @@ use x4::c::Opaque;
 use x4::data::{component, job_thread_manager, pathing_batch_job, ship, thread_state, universe};
 use x4::{Address, Cell, Row, gate, guard, image, lockstep, os, thread, tls};
 
-use super::{bullets, events, later};
+use super::{bullets, events, later, sites, stations};
 use crate::determinism::physics::body_pose::dock_leaving;
 use crate::determinism::random::move_rng::c_api::world_identity_key;
 use crate::perf::{pipe_path, pose_guard, walk_root::Move};
@@ -41,17 +41,28 @@ const PLAYERS: usize = 8;
 /// Every player's chain.
 const PINS: usize = PIN_DEPTH * PLAYERS;
 
-/// One listed ship.
+/// Whose Move an item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum What {
+    /// Ship::Move.
+    Ship,
+    /// A station's or a building storage's (`stations`).
+    Station,
+}
+
+/// One listed ship (or station).
 #[derive(Clone, Copy)]
 struct Ship {
     /// The component.
     object: usize,
     /// Its portable ID (never 0: a ship without one moves in the walk).
     id: u64,
+    /// Which Move.
+    what: What,
 }
 
 /// The walk's ships, written by the frame thread before the batch opens.
-static SHIPS: Cell<[Ship; CAP]> = Cell::new([Ship { object: 0, id: 0 }; CAP]);
+static SHIPS: Cell<[Ship; CAP]> = Cell::new([Ship { object: 0, id: 0, what: What::Ship }; CAP]);
 /// How many.
 static COUNT: Cell<u32> = Cell::new(0);
 /// The frame thread is in the galaxy's walk and lists ships.
@@ -304,22 +315,22 @@ fn pins() -> [usize; PINS] {
 
 /// The ship hooks' question on the frame thread, for a ship that is no fixture: true when the ship is listed for the
 /// batch and the hook returns.
-pub(crate) fn collect(ship: Opaque) -> bool {
+pub(crate) fn collect(ship: Opaque, what: What) -> bool {
     if !COLLECT.load(Relaxed) {
         return false;
     }
     if !later::timed() {
-        return list(ship.value());
+        return list(ship.value(), what);
     }
     let start = os::now_ns();
-    let listed = list(ship.value());
+    let listed = list(ship.value(), what);
     LIST_NS.fetch_add(os::now_ns().saturating_sub(start) * later::TIMED_EVERY, Relaxed);
     listed
 }
 
 /// The open walk's list takes `object`, unless a player is aboard, it is leaving a dock (body_pose keeps the dock's
 /// speed limit for it, on the frame thread only) or it has no portable ID.
-fn list(object: usize) -> bool {
+fn list(object: usize, what: What) -> bool {
     if PINNED.get().contains(&object) {
         KEPT.fetch_add(1, Relaxed);
         return false;
@@ -339,7 +350,7 @@ fn list(object: usize) -> bool {
         OVER.fetch_add(1, Relaxed);
         return false;
     }
-    SHIPS.set_at(n as usize, Ship { object, id });
+    SHIPS.set_at(n as usize, Ship { object, id, what });
     COUNT.set(n + 1);
     true
 }
@@ -360,6 +371,7 @@ pub(super) fn walk(galaxy: Opaque, original: Move) {
     COLLECT.store(true, Relaxed);
     guard::finally(|| original(galaxy), || COLLECT.store(false, Relaxed));
     WALK_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    sites::forget_turned();
     // The walk's number counts empty walks too: which ships are listed may differ between clients far apart.
     let tick = gate::tick();
     let (last, round) = ROUND.get();
@@ -377,6 +389,7 @@ pub(super) fn walk(galaxy: Opaque, original: Move) {
     }
     CONTEXT.set(Context::read(at));
     guard::finally(|| run(count), join);
+    sites::forget_turned();
     let joined = os::now_ns();
     super::super::fight_guns::soon();
     let mut done = joined;
@@ -477,7 +490,10 @@ pub(super) fn on_own_words(body: impl FnOnce()) {
 fn move_ship(ship: Ship) {
     on_own_words(|| {
         tls::set_random_word(word(ship.id, MOVES));
-        ship::function::MOVE.as_c_fn::<Move>()(Opaque::of_value(ship.object));
+        match ship.what {
+            What::Ship => ship::function::MOVE.as_c_fn::<Move>()(Opaque::of_value(ship.object)),
+            What::Station => stations::run(Opaque::of_value(ship.object)),
+        }
     });
 }
 

@@ -54,7 +54,8 @@ class NoTasklistNoPowerShell(unittest.TestCase):
             return [row for name in sorted(names) for row in ROWS.get(name, [])]
         for _ in self.everywhere():
             with mock.patch.object(wineplat, 'processes', processes), \
-                    mock.patch.object(steam, 'registered_pid', return_value=7):
+                    mock.patch.object(steam, 'registered_pid', return_value=7), \
+                    mock.patch.object(steam, 'reach', return_value=steam.YES):
                 self.assertEqual(steam.steam_pids(), [7])
                 self.assertEqual(steam.status(), (True, 'Steam pid 7 is registered.'))
                 self.assertTrue(steamlib.steam_running())
@@ -126,11 +127,12 @@ class Asked(unittest.TestCase):
         with self.answer('', 1):
             self.assertIsNone(steam.steam_pids())
 
-    def test_a_missing_registration_is_no_error(self):
-        for error in (FileNotFoundError(2, 'no key'), ValueError('text')):
+    def test_a_registration_that_cannot_be_read_is_no_error(self):
+        # denied or odd: X4 is asked. No entry at all (28 Dec): X4's own library reads the same one and would find no Steam
+        for error, goes in ((PermissionError(13, 'denied'), True), (ValueError('text'), True), (FileNotFoundError(2, 'no key'), False)):
             with mock.patch.object(steam, 'steam_pids', return_value=[5]), \
                     mock.patch.object(steam, 'registered_pid', side_effect=error):
-                self.assertTrue(steam.status()[0])
+                self.assertEqual(steam.status()[0], goes)
         with mock.patch.object(steam, 'steam_pids', return_value=[5]), mock.patch.object(steam, 'registered_pid', return_value=0):
             self.assertFalse(steam.status()[0])   # as before: that X4 would stop with "Steam client is required"
 

@@ -45,6 +45,12 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(lost, [])
 
 
+OURS = ['X4LAN_PassKeep', 'X4LAN_StoryTake', 'X4LAN_HandOverLate', 'X4LAN_Sleep', 'X4LAN_Arrival', 'X4LAN_HolderTold', 'X4LAN_Ears',
+        'X4LAN_EarsJoin', 'X4LAN_OwnStation']   # the middle three: test_two_headquarters.py
+OWN_ROOM = f'not {PLOT}.Start.$X4LAN_Copies? or (@{PLOT}.Start.$HQ.exists and @event.param.container == {PLOT}.Start.$HQ)'   # what a research is asked in two stations
+OFFICE = "/mdscript/cues/cue[@name='Start']/cues/cue[@name='Manage_PlayerOffice_Room']/actions/create_dynamic_interior"
+
+
 class UsualWayTests(unittest.TestCase):
     def setUp(self):
         self.diff = ET.parse(USUAL).getroot()
@@ -56,12 +62,14 @@ class UsualWayTests(unittest.TestCase):
         ship = ('Start', 'Phase_Terranborn', 'Phase_Terranborn_Intro_Conv_Start',
                 'Phase_Terranborn_Ownership_Speak_2', 'Phase_Terranborn_On_Ship')
         path = '/mdscript' + ''.join(f"/cues/cue[@name='{name}']" for name in ship) + '/conditions'
-        self.assertEqual([(e.tag, e.get('sel'), e.get('pos')) for e in self.diff],
-                         [('add', "/mdscript/cues/cue[@name='Start']/cues", None), ('add', path, None)])
-        self.assertEqual([(e.tag, e.attrib) for e in self.diff[1]], [('check_value', {'value': (
+        rooms = [e for e in self.diff if len(e) == 1 and e[0].get('value') == OWN_ROOM]   # two stations: test_two_headquarters.py
+        self.assertEqual(len(rooms), 17)
+        self.assertEqual([(e.tag, e.get('sel'), e.get('pos')) for e in self.diff if e not in rooms],
+                         [('add', "/mdscript/cues/cue[@name='Start']/cues", None), ('add', OFFICE, None), ('add', path, None)])
+        self.assertEqual([(e.tag, e.attrib) for e in self.diff[-1]], [('check_value', {'value': (
             'not $X4LAN_HolderSlot? or not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) '
             'or global.$X4LAN_PlayerSlots? or player.entity == @global.$X4LAN_Players.{$X4LAN_HolderSlot}')})])
-        self.assertEqual([c.get('name') for c in self.diff[0]], ['X4LAN_PassKeep', 'X4LAN_StoryTake', 'X4LAN_HandOverLate', 'X4LAN_Ears', 'X4LAN_EarsJoin'])
+        self.assertEqual([c.get('name') for c in self.diff[0]], OURS)
 
     def test_as_long_as_the_script_is_somebody_elses_the_flyers_own_relay_is_asked(self):
         keep = cue(self.diff, 'X4LAN_PassKeep')
@@ -283,6 +291,15 @@ class EarsTests(unittest.TestCase):
             self.assertIsNone(cue(self.diff, name).get('instantiate'))
         self.assertEqual(renewed(self.diff, 'X4LAN_EarsJoin'), renewed(self.diff, 'X4LAN_Ears'))
 
+    def test_the_own_station_is_asked_again_on_every_pc_when_a_guest_has_come(self):
+        own = cue(self.diff, 'X4LAN_OwnStation')
+        self.assertEqual([c.get('value') for c in own.find('conditions')][1], '@$HQ.exists and not @player.entity.$X4LAN_HQ.exists')
+        self.assertEqual([(e.get('name'), e.get('exact')) for e in own.find('actions').findall('set_value')], [('player.entity.$X4LAN_HQ', '$HQ')])
+        self.assertNotIn('X4LAN_OwnStation', [e.get('cue') for e in own.find('actions').iter('reset_cue')])
+        last = cue(self.diff, 'X4LAN_EarsJoin').find('actions')[-1]
+        self.assertEqual((last.get('value'), [(e.tag, e.get('name')) for e in last]),
+                         ('player.entity.$X4LAN_HQ?', [('remove_value', 'player.entity.$X4LAN_HQ')]))
+
     def test_only_a_step_that_waits_and_never_itself(self):
         for name in ('X4LAN_Ears', 'X4LAN_EarsJoin'):
             one = cue(self.diff, name)
@@ -308,7 +325,7 @@ class EarsTests(unittest.TestCase):
 
 class TerranWayTests(unittest.TestCase):
     def setUp(self):
-        _, self.note, self.last = ET.parse(TERRAN).getroot()
+        self.note, self.last = ET.parse(TERRAN).getroot()[-2:]   # before them: how the story begins (test_terran_way.py)
 
     def test_the_flyer_is_noted_when_the_last_cue_begins(self):
         self.assertTrue(self.note.get('sel').endswith("/cue[@name='Ch3_HQ_Warping']/actions[1]"))
@@ -317,9 +334,22 @@ class TerranWayTests(unittest.TestCase):
         self.assertEqual(count.get('value'), 'global.$X4LAN_Players?')
         self.assertEqual(count.find('do_all/do_if').get('value'), '@global.$X4LAN_Players.{$X4LAN_I} == player.entity')
 
-    def test_the_last_line_leaves_the_station_with_that_note_or_is_x4s_own(self):
+    def test_the_last_line_gives_the_station_to_the_players_own_copy_first(self):
+        # every player gets a headquarters of their own, also in one shared company (native_gate_plot_copies.py)
+        picks = [(e.get('value'), e.find('set_value').get('exact')) for e in self.last
+                 if e.tag in ('do_if', 'do_elseif') and e.get('value').startswith('$X4LAN_K ==')]
+        self.assertEqual(picks, [(f'$X4LAN_K == {k}', f'@{PLOT}_P{k}.Phase_Terranborn') for k in (1, *SLOTS)])   # 1: a friend holds the script itself
+        # the copies go by the player's number, the note by the place in the list
+        number = self.last.find("do_if[@value='$X4LAN_K and global.$X4LAN_PlayerSlots?']/set_value")
+        self.assertEqual((number.get('name'), number.get('exact')), ('$X4LAN_K', '(global.$X4LAN_PlayerSlots.{$X4LAN_K})i'))
+        own = self.last.find("do_if[@value='$X4LAN_Next and $X4LAN_Next.state == cuestate.waiting']")
+        self.assertEqual([(e.tag, e.get('cue'), e.get('param')) for e in own],
+                         [('signal_cue_instantly', '$X4LAN_Next', '$HandoverTable')])
+        self.assertLess(list(self.last).index(own), list(self.last).index(self.last.findall('do_elseif')[-1]))
+
+    def test_without_a_copy_the_last_line_leaves_the_station_with_that_note_or_is_x4s_own(self):
         self.assertTrue(self.last.get('sel').endswith("/cue[@name='Ch3_HQ_Warping']/actions[10]/signal_cue_instantly"))
-        noted, own = self.last.find('do_if'), self.last.find('do_else')
+        noted, own = self.last.findall('do_elseif')[-1], self.last.find('do_else')
         self.assertEqual(noted.get('value'), f'$X4LAN_Flyer? and $X4LAN_Flyer ge 2 and not global.$X4LAN_PlayerSlots? and '
                                              f'@{PLOT}.X4LAN_HandOverLate.state == cuestate.waiting')
         self.assertEqual({e.get('name'): e.get('exact') for e in noted},
@@ -338,12 +368,21 @@ class ApplyTests(unittest.TestCase):
         before = [ET.tostring(e) for e in cue(root, 'Start').find('cues')]
         self.assertEqual([c.tag for c in cue(root, 'Phase_Terranborn_On_Ship').find('conditions')], ['check_value'])
         gamestarts.apply_diff(root, ET.parse(USUAL).getroot(), USUAL.name)
+        (office,) = cue(root, 'Manage_PlayerOffice_Room').iter('create_dynamic_interior')   # a copy's station has its office already
+        self.assertEqual(office.attrib.pop('chance'), 'if @$OfficeRoom.exists then 0 else 100')
+        told = {c.get('name'): c.find('conditions') for c in root.iter('cue') if c.find('conditions') is not None
+                and any(e.tag.startswith('event_player_production_') for e in c.find('conditions').iter())}
+        self.assertGreater(len(told), 15)
+        for name, waits in told.items():   # every step that hears a research, and no other, asks last whose station it is
+            self.assertEqual(waits[-1].get('value'), OWN_ROOM, name)
+            waits.remove(waits[-1])
+        self.assertNotIn(OWN_ROOM, [e.get('value') for e in root.iter()])
         ship = cue(root, 'Phase_Terranborn_On_Ship').find('conditions')
         self.assertEqual(len(ship), 2)   # X4's own check first, ours behind it: both must hold
         ship.remove(ship[1])
         after = list(cue(root, 'Start').find('cues'))
         self.assertEqual([ET.tostring(e) for e in after[:len(before)]], before)
-        self.assertEqual([c.get('name') for c in after[len(before):]], ['X4LAN_PassKeep', 'X4LAN_StoryTake', 'X4LAN_HandOverLate', 'X4LAN_Ears', 'X4LAN_EarsJoin'])
+        self.assertEqual([c.get('name') for c in after[len(before):]], OURS)
 
     def test_every_step_that_waits_for_the_player_is_on_a_list(self):
         root = ET.parse(Path(GAMEDATA) / TARGET).getroot()
@@ -379,7 +418,7 @@ class ApplyTests(unittest.TestCase):
         gamestarts.apply_diff(root, ET.parse(TERRAN).getroot(), TERRAN.name)
         actions = cue(root, 'Ch3_HQ_Warping').findall('actions')
         self.assertEqual(actions[0].findall('set_value')[-1].get('name'), '$X4LAN_Flyer')
-        self.assertEqual([e.tag for e in actions[9]][-4:], ['debug_text', 'do_if', 'do_else', 'remove_value'])
+        self.assertEqual([e.tag for e in actions[9]][-7:], ['do_if', 'do_if', 'do_elseif', 'do_else'] + ['remove_value'] * 3)
         self.assertEqual(len([e for e in root.iter() if e.get('cue') == f'{PLOT}.Phase_Terranborn']), 1)
 
 

@@ -218,9 +218,13 @@ static int jadmit_dispatch(uint64_t t) {
     }
     return !jpass_armed || jpass_admit(t);
 }
-/* gate.join_passes_admit(1): a joiner, before its admission (the probe, with native_gate_join_passes_admit). */
+/* gate.join_passes_admit(1): a joiner, before its admission (the probe, with native_gate_join_passes_admit).
+ * Behind the first step: yes when it is armed, for scripts that start again. */
 static int jpass_arm(void) {
-    if (stats.issued || jpass_done) {
+    if (stats.issued) {
+        return jpass_armed;
+    }
+    if (jpass_done) {
         return 0;
     }
     jpass_armed = 1;

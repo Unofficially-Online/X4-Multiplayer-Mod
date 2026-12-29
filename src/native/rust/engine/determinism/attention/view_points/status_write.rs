@@ -160,6 +160,7 @@ pub fn status_write(row: &mut Row<'_>) {
             row.keep_whole_or_clear(mark, 0);
         }
         super::kept_end::status_write(row);
+        super::neighbours::status_write(row);
     }
 }
 

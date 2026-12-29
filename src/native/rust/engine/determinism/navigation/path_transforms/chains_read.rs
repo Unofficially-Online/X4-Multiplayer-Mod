@@ -110,9 +110,7 @@ pub fn ref_read(component_at: Address) -> PortableRef {
 /// None when unreadable or NULL vtable/entry or the call faults.
 pub fn is_class(link: Address, class: u32) -> Option<bool> {
     let is_class = link.component()?.is_class_fn()?;
-    guard::catch(Filter::Any, || c_api::is_class_call(is_class, link, class))
-        .ok()
-        .map(|answer| answer != 0)
+    guard::catch(Filter::Any, || c_api::is_class_call(is_class, link, class)).ok().map(|answer| answer != 0)
 }
 
 /// Whether `link` is of class "object" (`0x49`).

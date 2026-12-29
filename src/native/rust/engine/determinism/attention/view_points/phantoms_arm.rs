@@ -5,6 +5,7 @@ use x4::Component;
 
 use super::c_api;
 use super::chains_refresh::{chain_refresh, zone_find};
+use super::neighbours::neighbours_refresh;
 use super::state::STATE;
 use super::types::*;
 
@@ -153,4 +154,6 @@ pub fn phantoms_latch(tick: u64, refresh: bool) {
     for index in 0..STATE.phantom_ships.count.get() as usize {
         chain_refresh(STATE.phantom_ships.ships.at(index));
     }
+    let count = STATE.phantom_ships.count.get() as usize;
+    neighbours_refresh(&STATE.phantoms.zones.load()[..count]);
 }

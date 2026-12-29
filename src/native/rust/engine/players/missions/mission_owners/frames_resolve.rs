@@ -6,12 +6,13 @@ use x4::{Address, CText};
 use super::ai_frames_resolve::show_leave;
 use super::c_api;
 use super::faction_apply::{faction_enter, faction_leave};
+use super::mod_events_resolve::mod_slot;
 use super::notice_rows_write;
 use super::notices_resolve::{camera_shown, notice_enter, notice_leave, notice_slot};
 use super::order_apply;
 use super::owners_find::{is_cue_at, slot_of};
 use super::place_latch::once_check;
-use super::place_resolve::place_denied;
+use super::place_resolve::{place_denied, story_pass};
 use super::scripts_find::script_first;
 use super::slot1_active_apply::{a1_enter, a1_enter_cue, a1_leave};
 use super::state::{STATE, count};
@@ -22,7 +23,7 @@ use super::trees_latch::{enter_watch, leave_watch, shown_of};
 use super::types::{
     FRAME_A1, FRAME_AI_SHOW, FRAME_AI_SHOW_SHIFT, FRAME_ENTERED, FRAME_FACTION, FRAME_GEN1, FRAME_NOTICE,
     FRAME_ORDER, FRAME_OUTER_SHIFT, FRAME_OWNED, FRAME_OWNED1, FRAME_PRES, FRAME_SHOWN, FRAME_SLOT_BITS,
-    FRAME_SWITCH, FRAME_SWITCH_A1, FRAME_TREE, FRAME_WATCH, GEN1_PREFIX, SLOTS_U32,
+    FRAME_SWITCH, FRAME_SWITCH_A1, FRAME_TREE, FRAME_WATCH, GEN1_PREFIX, MOD_ROWS, SLOTS_U32,
 };
 
 /// The generic missions manager's own generation outside every scope and every slot's generation: player 1's
@@ -139,6 +140,18 @@ fn enter_owner(cue_at: Address) -> u32 {
         tree = FRAME_TREE;
         count(&STATE.counts.place1_frames);
     }
+    // An event about a player's own company, in a player's scope or behind player 1's own word, in a mod's script.
+    // Inside a place tree the tree's own rule stands: what it makes fire is watched and claimed for its slot.
+    if k == 0 && tree == 0 && STATE.tree_slot.get() == 0 && STATE.mod_count.get() != 0 {
+        k = mod_slot(cue_at);
+        if k != 0 {
+            notice = FRAME_NOTICE;
+            if STATE.mod_rows.get() < MOD_ROWS {
+                STATE.mod_rows.bump();
+                notice_rows_write::log_row(cue_at, k);
+            }
+        }
+    }
     // A slot's own tree script (slot 1's too): what it makes fire is that player's, as with a place event.
     let mut first_tree = 0;
     if k >= 1 && tree == 0 && scope == 0 && STATE.tree_slot.get() == 0 && STATE.first_trees.get() != 0 {
@@ -159,10 +172,12 @@ fn enter_owner(cue_at: Address) -> u32 {
     }
     // The place tree's bits ride every answer: the leave closes what the enter opened.
     let mut extra = tree;
-    // Watched: a nobody's frame inside the tree, and player 1's root (a forwarded root: place_fired).
-    if STATE.tree_slot.get() != 0
-        && (k == 0 || (tree != 0 && STATE.place_slot.get() == 0))
-        && enter_watch(cue_at)
+    // Watched: a nobody's frame inside the tree, player 1's root (a forwarded root: place_fired), and in a slot's
+    // approach tree the step that passes a held story on; without a tree a story's step inside a slot's own scope.
+    if (k == 0
+        || (tree != 0 && STATE.place_slot.get() == 0)
+        || (STATE.tree_slot.get() != 0 && STATE.tree_first.get() != 0 && story_pass(cue_at)))
+        && enter_watch(cue_at, scope)
     {
         extra |= FRAME_WATCH;
     }

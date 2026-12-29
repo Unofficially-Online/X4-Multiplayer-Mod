@@ -109,6 +109,7 @@ static void noct_status_builds(status_row *row) {
     status_u64(row, "last_pending", noct_last_pending);
     status_u64(row, "max_pending", noct_max_pending);
     status_u64(row, "held_deferred", noct_held_deferred);
+    status_u64(row, "asks_held", noct_asks_held);
 }
 /* The records and hides, the inline builds, the assigned and agreed indexes, the looks. */
 static void noct_status_records(status_row *row) {

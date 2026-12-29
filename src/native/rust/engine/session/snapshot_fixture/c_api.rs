@@ -2,9 +2,9 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::CStr;
 
+use crate::win_ffi::c_ulong;
 use x4::c::void as c_void;
 use x4::c::*;
-use crate::win_ffi::c_ulong;
 use x4::{Address, CText, Row, mem};
 
 use super::types::{self, ACTORS};

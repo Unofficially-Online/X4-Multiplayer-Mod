@@ -233,6 +233,9 @@ right.
   turned off in this version while we fix them" (also at the end of the summary line); Players offers 2..8; HOST
   and CONTINUE carry no drop-in slots. Joining a game before it starts is unchanged. `drop_in = true` turns it all
   back on (x4ls host --drop-in, the test rigs' path, never went through the page).
+  **Since 0.29.6 every late friend comes in by a common load** (docs/NETPLAY.md, "A friend who joins a running game"): the
+  form's places, the list's rows and their tips say that the game reloads for everybody. The choice "Joining" and the words
+  "the others play on" are drawn only where the state names a `join_way`, which it does not until 0.30.
 - **Steam** (zero-restart, `state.steam_play`, the config's `lobby.single`): a STEAM section at the bottom of the right
   column. "Steam's Play starts X4 Online" as an On/Off button with a centred, coloured label, as X4's own On/Off
   options (`STEAMPLAY|1` / `STEAMPLAY|0`); with `pending` a line "Takes effect once Steam is closed." and, in a
@@ -607,8 +610,10 @@ two behaviours of its own: Try again (the last HOST or join request sent again) 
 - **More players for a saved game** (add-player, 9 Dec; open right under the selected game's checkpoint, not behind Save
   options, which holds **Play as** alone): a line of the save's players by slot
   with who last played each ("Player 1: Ana (you) · Player 2: Ben · Player 3: new"), **Players** (the save's count up to
-  8), and with more players **New players start** (the game's own start or any Host form start, but never one the
-  continue would refuse, `host_starts` rows' `new_why`; the first offer is always one that works), with two or more new
+  8), and with more players **New players start** (the game's own start or any Host form start; the first offer is
+  always one that works; every start the continue would refuse, `host_starts` rows' `new_why`, and every other one a new
+  player cannot have stand greyed behind them, the reason as the tip: `ADD.greyed`; they are the starts of the mods and
+  packs the save was made with, `save_starts`, which the page asks for once a save with `SAVESTARTS|<save id>`), with two or more new
   players a **Player K starts** dropdown each ("Same as above" by default), and **New players join**: "At the start, with
   everyone" (the default) or "While the game runs". The latter follows the Host form's drop-in switch (`lobby.drop_in`):
   greyed at "At the start" with the same tip while drop-in joins are off. Continue then adds `|players=N[|start=ID]
@@ -617,5 +622,5 @@ two behaviours of its own: Try again (the last HOST or join request sent again) 
 - **Save** (the in-session page, between Players and Connection, when the probe has `ticklog.save_status`): a name box
   and **Save game**, the status line under it ("Saving the game on every player's PC...", "Saved (name).", "The game
   could not be saved; try again in a moment."), and **Autosave** as a dropdown (Off, every 5/10/15/30/60 minutes) that
-  changes it for every player. A game that cannot save says "Saving is off in this game (a Linux PC or drop-in
-  slots)." instead. Without X4's frame: two button rows (Save; Autosave: Change, cycling 10, 15, 30, 60, off).
+  changes it for every player. A game that cannot save says "Saving is off in this game (a Linux PC)."
+  instead. Without X4's frame: two button rows (Save; Autosave: Change, cycling 10, 15, 30, 60, off).

@@ -291,9 +291,12 @@ static uint64_t join_jobs_find(uintptr_t state) {
  * the waiting one. */
 #define JOIN_JOBS_ACTIVE 0x18u
 #define JOIN_JOBS_WAITING 0x30u
+static int join_jobs_list(unsigned char *state, unsigned field, uintptr_t v[2]) {
+    return join_read(state + field, v, 16) && v[1] >= v[0] && !((v[1] - v[0]) % 8u);
+}
 static uint32_t join_jobs_ships(unsigned char *state, unsigned field) {
     uintptr_t v[2] = {0, 0};
-    if (!join_read(state + field, v, 16) || v[1] < v[0] || (v[1] - v[0]) % 8u) {
+    if (!join_jobs_list(state, field, v)) {
         return 0xffffu;
     }
     const uintptr_t n = (v[1] - v[0]) / 8u;
@@ -409,9 +412,61 @@ static void join_admit_jobg(const join_tables *s) {
  * The first 16 differences show as rows jobs side=joiner ... own= session=. */
 static int join_jobw_on;
 static uint64_t join_jobw_written;
+/* The runtime ID of the ship behind an entry of a job's waiting list (it holds ships, the active one IDs). */
+static uint64_t join_jobs_waiting_id(uintptr_t at) {
+    unsigned char *ship = NULL;
+    uint64_t runtime = 0;
+    return join_read((void *)at, &ship, 8) && ship && join_read(ship + 8, &runtime, 8) ? runtime : 0;
+}
+/* A job's ship is on one of its two lists: waiting until its shipyard is done with it, then active. A load
+ * puts every finished ship on the active one, and one that is finished and still waiting stands on both: its
+ * job has a ship more and is full one ship too early (step 8,497: seven ships ordered by the host alone).
+ * When it leaves, X4 puts it on the active one again without looking, for good. So what waits comes off the
+ * active list behind every load, on every PC; the others keep their order. */
+static uint32_t join_jobs_once_one(unsigned char *state) {
+    uintptr_t wait[2] = {0, 0}, act[2] = {0, 0};
+    uint64_t *ids = NULL;
+    uint32_t taken = 0;
+    if (!join_jobs_list(state, JOIN_JOBS_WAITING, wait) || !join_jobs_list(state, JOIN_JOBS_ACTIVE, act) ||
+        !join_read(state + JOIN_JOBS_ACTIVE, &ids, 8)) {
+        return 0;
+    }
+    size_t n = (act[1] - act[0]) / 8u;
+    for (uintptr_t at = wait[0]; at < wait[1]; at += 8) {
+        const uint64_t runtime = join_jobs_waiting_id(at);
+        size_t k = 0;
+        while (runtime && k < n && ids[k] != runtime) {
+            ++k;
+        }
+        if (runtime && k < n) {
+            --n;
+            memmove(ids + k, ids + k + 1, (n - k) * 8u);
+            ++taken;
+        }
+    }
+    if (taken) {
+        act[1] = act[0] + n * 8u;
+        memcpy(state + JOIN_JOBS_ACTIVE + 8u, &act[1], 8);
+    }
+    return taken;
+}
+/* Every PC, when its load is over, before its first step or its admission. Status job_ships=jobs:ships that
+ * stood twice:in so many jobs. */
+static void join_jobs_once(void) {
+    join_jobs_admit_ctx x = {NULL, 0, 0};
+    join_jobs_walk(join_jobs_admit_one, &x);
+    memset(join_rx.job_ships, 0, sizeof(join_rx.job_ships));
+    join_rx.job_ships[0] = x.n;
+    for (uint32_t k = 0; k < x.n; k++) {
+        const uint32_t taken = join_jobs_once_one(x.v[k].state);
+        join_rx.job_ships[1] += taken;
+        join_rx.job_ships[2] += taken != 0;
+    }
+    free(x.v);
+}
 static void join_admit_jobs(const join_tables *s) {
     join_jobs_admit_ctx x = {NULL, 0, 0};
-    unsigned rows = 0, shown = 0;
+    unsigned rows = 0, ship_rows = 0, shown = 0;
     join_jobs_walk(join_jobs_admit_one, &x);
     join_jobw_written = 0;
     for (uint32_t i = 0; i < s->njobs; i++) {
@@ -460,16 +515,15 @@ static void join_admit_jobs(const join_tables *s) {
             if (join_read(state + JOIN_JOBS_WAITING, v, 16)) {
                 for (uintptr_t at = v[0];
                      at < v[1] && at < v[0] + 64u && n >= 0 && n < (int)sizeof(ships) - 20; at += 8) {
-                    unsigned char *ship = NULL;
-                    uint64_t runtime = 0;
+                    const uint64_t runtime = join_jobs_waiting_id(at);
                     unsigned klass = 0;
-                    if (join_read((void *)at, &ship, 8) && ship && join_read(ship + 8, &runtime, 8)) {
+                    if (runtime) {
                         n += snprintf(ships + n, sizeof(ships) - (size_t)n, "%s%llx", n ? "," : "",
                                       (unsigned long long)world_identity_key(runtime, &klass));
                     }
                 }
             }
-            join_world_row(&rows,
+            join_world_row(&ship_rows,
                            "jobs side=joiner hash=%016llx index=%u active=%u/%u waiting=%u/%u ships=%s",
                            (unsigned long long)s->jobs[i].hash, s->jobs[i].index, active, s->jobs[i].active,
                            waiting, s->jobs[i].waiting, ships[0] ? ships : "-");

@@ -148,6 +148,33 @@ class ResyncNetTest(unittest.TestCase):
         third.ports_and_probe(object(), *PORTS)
         self.assertEqual(nat.probes, 2)
 
+    def test_a_server_that_was_started_again_reaches_this_pc_anew(self):
+        """26 Dec: the lobby server restarted under a running game. It had forgotten that the host's ports are open, the launcher
+        had not asked again, and the Resync's next round of a direct game ran over the server's relay (a test game, 25 Dec)."""
+        nat = CountingNat()
+        first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)
+        first.ports_and_probe(object(), *PORTS)
+        self.assertFalse(first.net_keep.probe_old())
+        first.server_forgot()
+        end(first)
+        second = job(nat, rejoin=REJOIN, result=RESYNC_RESULT, info=RESYNC_INFO)
+        reach = second.ports_and_probe(object(), *PORTS)[1]
+        self.assertEqual((len(nat.mappings), nat.probes), (1, 2))
+        self.assertTrue(reach['tcp'] and reach['udp'])
+        end(second)   # and the round behind it takes that answer
+        job(nat, rejoin=REJOIN).ports_and_probe(object(), *PORTS)
+        self.assertEqual(nat.probes, 2)
+
+    def test_a_forgotten_game_of_a_pc_nobody_reaches_asks_nothing(self):
+        nat = CountingNat()
+        first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)
+        first.ports_and_probe(object(), *PORTS)
+        first.net_keep.reach = {'tcp': False, 'udp': False}
+        first.server_forgot()
+        self.assertFalse(first.net_keep.probe_old())
+        bare = job(nat)   # and a round without a kept set-up has nothing to note
+        bare.server_forgot()
+
     def test_a_probe_the_server_still_believes_is_kept(self):
         nat = CountingNat()
         self.rounds_an_hour_apart(nat, netkeep.PROBE_FRESH_S - 1)

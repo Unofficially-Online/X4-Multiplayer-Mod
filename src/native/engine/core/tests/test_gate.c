@@ -104,6 +104,7 @@
 #include "determinism/navigation/tests/test_path_stamp.h"
 #include "determinism/scripts/radar/tests/test_gravidar_overlap.h"
 #include "determinism/scripts/radar/tests/test_gravidar_players.h"
+#include "determinism/scripts/radar/tests/test_gravidar_still_working.h"
 #include "determinism/scripts/radar/tests/test_gravidar_shadow.h" /* after the image mapper (determinism/float/tests/test_portable_math.h) */
 #include "determinism/float/tests/test_exact_reciprocal.h"
 #include "determinism/float/tests/test_area_range.h"
@@ -176,8 +177,12 @@
 #include "players/slots/tests/test_pilot_fire.h"
 #include "players/slots/tests/test_pilot_attack.h"
 #include "players/slots/tests/test_virtual_players.h"
+#include "session/join/tests/test_load_hold.h"
+#include "x4/tests/navigation/test_dock_line.h"
 #include "session/join/tests/test_join.h"
+#include "determinism/scripts/npc/tests/test_speak_order.h"
 #include "session/join/tests/test_deflate.h"
+#include "x4/save_lanes/test_line.h"
 #include "session/tests/test_periodic_save.h"
 #include "players/factions/tests/test_research_owner.h"
 #include "session/tests/test_world_nav_hash.h"
@@ -203,27 +208,21 @@ static HANDLE test_gravidar_thread;
 static DWORD WINAPI test_gravidar_publish(LPVOID worker) {
     unsigned char *w = worker;
     Sleep(20);
-    EnterCriticalSection((CRITICAL_SECTION *)(w + 0x6960));
-    w[0x6988] = 1;
-    LeaveCriticalSection((CRITICAL_SECTION *)(w + 0x6960));
+    test_gov_ready(w, 1);
     return 0;
 }
 /* A pass that ends 1.2 s after its publish: a busy save's first pass after the load. */
 static DWORD WINAPI test_gravidar_publish_late(LPVOID worker) {
     unsigned char *w = worker;
     Sleep(1200);
-    EnterCriticalSection((CRITICAL_SECTION *)(w + 0x6960));
-    w[0x6988] = 1;
-    LeaveCriticalSection((CRITICAL_SECTION *)(w + 0x6960));
+    test_gov_ready(w, 1);
     return 0;
 }
 static void test_gravidar_original(void *worker, unsigned char reset) {
     assert(!reset && gravidar_in_frame);
     ++test_calls;
     unsigned char *w = worker;
-    EnterCriticalSection((CRITICAL_SECTION *)(w + 0x6960));
-    w[0x6988] = 0;
-    LeaveCriticalSection((CRITICAL_SECTION *)(w + 0x6960));
+    test_gov_ready(w, 0);
     test_gravidar_thread = CreateThread(NULL, 0, test_gravidar_publish, w, 0, NULL);
     assert(test_gravidar_thread);
 }
@@ -1345,6 +1344,9 @@ static void test_actor_registry_roles(void) {
 #include "determinism/random/tests/test_swarm_seed.h"
 #include "x4/tests/loading/test_slot_walk.h"
 #include "x4/tests/scripts/test_region_spawn.h"
+#include "x4/tests/scripts/test_library_quiet.h"
+#include "x4/tests/physics/test_mining_nodes.h"
+#include "x4/tests/physics/test_write_back.h"
 #include "determinism/random/tests/test_frame_word.h"
 #include "x4/tests/test_fpc_seat.h"
 #include "x4/ui/tests/test_ui_plan_events.h"
@@ -1417,6 +1419,7 @@ static void test_actor_registry_roles(void) {
 #include "presentation/ui/tests/test_ship_open.h"
 #include "presentation/ui/tests/test_hud_boxes.h"
 #include "presentation/ui/replay/tests/test_conversation_owner.h"
+#include "presentation/ui/replay/tests/test_conversation_gone.h"
 #include "players/on_foot/tests/test_pilot_foot_doors.h" /* after the image mapper (determinism/float/tests/test_portable_math.h) */
 #include "players/on_foot/tests/test_pilot_foot_people.h"
 #include "players/slots/tests/test_pilot_teleport.h" /* after the image mapper and the slots' fixtures */
@@ -1624,6 +1627,9 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         test_slot_walk_native_image(argv[1]);
     }
     if (argc == 2) {
+        test_library_quiet_native_image(argv[1]);
+        test_mining_nodes_native_image(argv[1]);
+        test_write_back_native_image(argv[1]);
         test_fpc_seat_native_image(argv[1]);
         test_fpc_external_native_image(argv[1]);
         test_ui_plan_events_native_image(argv[1]);
@@ -1819,6 +1825,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     }
     if (argc == 2) {
         test_unwind_native_image(argv[1]);
+        test_save_lanes_native_image(argv[1]);
     }
     x4_build =
             0; /* the synthetic tests below build 9.00's layout; the image tests select the image's build (test_wq_build_enter) */
@@ -1873,6 +1880,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_path_parallel();
     test_path_stamp();
     test_gravidar_overlap();
+    test_gravidar_still_working();
     test_gravidar_shadow();
     test_gravidar_players();
     test_gravidar_turn();
@@ -1903,7 +1911,9 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_world_created();
     test_world_dead_zone();
     test_deflate();
+    test_save_lanes();
     test_join();
+    test_speak_order();
     test_periodic_save();
     test_research_owner();
     test_world_nav_hash();
@@ -2038,8 +2048,22 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_fpc_external();
     test_ui_plan_events();
     test_ui_codes();
+#ifdef X4_RUST_BRIDGE
+    {
+        /* Whose a script is: every question of these tests asked both ways, and the answers alike. */
+        uint64_t before[2], behind[2];
+        x4_test_script_cuts(SCRIPT_CUT_OWNERS, &before);
+        test_mission_owners();
+        x4_test_script_cuts(0, &behind);
+        assert(behind[0] > before[0] + 20 && behind[1] == before[1]);
+    }
+#else
     test_mission_owners();
+#endif
     test_mission_owner_switch();
+    test_mission_owner_hold();
+    test_mission_owner_leaks();
+    test_mission_owner_mods();
     test_mission_waypoint();
     test_offer_discovery();
     test_md_presentation();
@@ -2090,6 +2114,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_ship_open();
     test_hud_boxes();
     test_conversation_owner();
+    test_conversation_gone();
     test_conversation_cancel();
     test_conversation_cancel_input();
     test_pilot_aim();
@@ -2112,6 +2137,8 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_userdata();
     test_ui_compslot();
     test_ui_reload_hold();
+    test_ui_reload_starts_again();
+    test_ui_reload_wait();
     test_ui_reload_leave();
     test_loadout_order();
     test_order_canon();
@@ -2268,8 +2295,8 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     {
         uint64_t saved_issued = stats.issued;
         stats.issued = 5000;
-        assert(STEP_WAIT_MS(1000) == 30000u && STEP_WAIT_MS(5000) == 30000u && STEP_WAIT_MS(60000) == 60000u &&
-               3u * STEP_PASS_WAIT_MS < 120000u);
+        assert(STEP_WAIT_MS(1000) == 30000u && STEP_WAIT_MS(5000) == 30000u &&
+               STEP_WAIT_MS(60000) == 60000u && 3u * STEP_PASS_WAIT_MS < 120000u);
         *(uint32_t *)(radar_worker + 0x40) = 2;
         radar_worker[0x6988] = 0;
         gravidar_timeouts = 0;
@@ -3577,7 +3604,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         ui_thread = keep;
     }
     /* Break-up RNG: in an admitted step on the UI thread an asteroid's break-up draws from a word made of the step
-     * and its runtime ID, whatever the calling thread's word was (two clients' words differ: the miner desync), and
+     * and its portable ID, whatever the calling thread's word was (two clients' words differ: the miner desync), and
      * the caller's word is back afterwards; outside admitted steps it runs on the caller's word, as X4. */
     {
         const uint64_t issued = stats.issued;
@@ -3604,6 +3631,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         stats.issued = 10314;
         brk_run(test_brk_original, asteroid, NULL, 1, 1, 1, 0, 0);
         assert(test_brk_seen != a);
+        test_brk_portable(asteroid, runtime, other, runtime2);
         const LONG64 keyed = brk_keyed, others = brk_other;
         boot_phase = 2; /* not an admitted step: X4's own word */
         test_brk_word_value = 0x3333;

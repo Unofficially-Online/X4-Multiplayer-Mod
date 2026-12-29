@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import extension, game, mods, netjoin, netkit, netplay, profile, workshop  # noqa: E402
+from lockstep.launcher import dlcs, extension, game, hoststarts, mods, netjoin, netkit, netplay, profile, workshop  # noqa: E402
 
 
 def write(path, text):
@@ -538,6 +538,98 @@ class InPlaceTest(Fixture):
         game.install_in_place.assert_not_called()
 
 
+class NeedsTest(Fixture):
+    """A mod that needs another one (content.xml <dependency>): X4 loads neither it nor its scripts without that one."""
+    def setUp(self):
+        super().setUp()
+        ext = self.install / 'extensions'
+
+        def mod(folder, ext_id, name, version='100', needs=''):
+            extension_folder(ext / folder, ext_id, name, version)
+            path = ext / folder / 'content.xml'
+            path.write_text(path.read_text().replace('</content>', '\n<dependency version="900"/>\n' + needs + '</content>'))
+        mod('api', 'ws_2042', 'The API', '195')
+        mod('helper', 'ws_3715', 'Helper', '110', '<dependency id="ws_2042" optional="false" name="The API" version="193"/>')
+        mod('trader', 'trader_id', 'Trader', '9', '<dependency id="ws_3715" name="Helper"/><dependency optional="true" id="sitemod" name="Site Mod"/>')
+        mod('newer', 'newer', 'Newer', '1', '<!-- <dependency id="gone" name="Gone"/> --><dependency id="ws_2042" name="The API" version="196"/>')
+        mod('lonely', 'lonely', 'Lonely', '1', '<dependency id="nowhere" name="Nowhere Lib"/>')
+        mod('dlc', 'dlc', 'Needs a DLC', '1', '<dependency id="ego_dlc_split" optional="false" name="Split Vendetta"/>'
+            '<dependency id="ego_dlc_boron" optional="false" name="Kingdom End"/>')
+        self.local = mods.installed(self.install)
+        self.dlcs = game.installed_dlcs(self.install)
+
+    def choice(self, names, folder, on):
+        return mods.choice(names, folder, on, self.local, self.dlcs)
+
+    def test_what_a_mod_needs_comes_with_it_at_any_depth(self):
+        self.assertEqual(self.choice(['sitemod'], 'helper', True), (['sitemod', 'helper', 'api'], ['Also on, Helper needs it: The API']))
+        names, lines = self.choice([], 'trader', True)
+        self.assertEqual(names, ['trader', 'helper', 'api'])
+        self.assertEqual(lines, ['Also on, Trader needs it: Helper', 'Also on, Trader needs it: The API', 'Trader can also use Site Mod (off)'])
+        self.assertEqual(self.choice(['api'], 'helper', True), (['api', 'helper'], []))
+        self.assertEqual(self.choice(['ws_2042'], 'helper', True), (['api', 'helper'], []))   # chosen by its Workshop item
+
+    def test_what_needs_a_mod_goes_with_it(self):
+        names, lines = self.choice(['trader', 'helper', 'api', 'sitemod'], 'api', False)
+        self.assertEqual(names, ['sitemod'])
+        self.assertEqual(lines, ['Also off, it needs The API: Helper', 'Also off, it needs The API: Trader'])
+        self.assertEqual(self.choice(['trader', 'sitemod', 'helper', 'api'], 'sitemod', False), (['trader', 'helper', 'api'], []))   # only of use
+        # what came along stays: it may have been the host's own choice too; the line says so, unless another mod needs it
+        self.assertEqual(self.choice(['helper', 'api'], 'helper', False), (['api'], ['Still on: The API']))
+        self.assertEqual(self.choice(['trader', 'helper', 'api'], 'trader', False), (['helper', 'api'], ['Still on: Helper']))
+
+    def test_a_mod_whose_need_is_not_here_stays_off_and_says_why(self):
+        self.assertEqual(self.choice(['sitemod'], 'lonely', True),
+                         (['sitemod'], ['Lonely stays off. It needs Nowhere Lib, which this PC does not have']))
+        self.assertEqual(self.choice([], 'newer', True), ([], ['Newer stays off. It needs The API version 196, this PC has 195']))
+        self.assertEqual(self.choice([], 'dlc', True), ([], ['Needs a DLC stays off. It needs Split Vendetta, which this PC does not have']))
+        # one that is on already without its need (an older choice) does not stop another mod
+        self.assertEqual(self.choice(['lonely'], 'api', True), (['lonely', 'api'], []))
+
+    def test_never_more_mods_than_a_game_takes(self):
+        full = [f'm{n}' for n in range(31)]
+        self.assertEqual(self.choice(full, 'helper', True), (full, ['Helper stays off: a game takes 32 mods at most.']))
+        self.assertEqual(self.choice(full, 'api', True), (full + ['api'], []))
+
+    def test_two_mods_that_replace_the_same_file_of_x4(self):
+        ext = self.install / 'extensions'
+        for name, files in (('menus', ['ui/a b.xpl', 'ui/map.xpl']), ('menus2', ['UI/Map.xpl']), ('other', ['ui/other.xpl'])):
+            extension_folder(ext / name, name, name.title())
+            write(ext / name / 'subst_01.cat', ''.join(f'{f} 4 1700000000 {"0" * 32}\n' for f in files))
+        self.local = mods.installed(self.install)
+        said = 'Only one of these two can work, they replace the same 1 file of X4: Menus / Menus2'
+        self.assertEqual(self.choice(['menus'], 'menus2', True), (['menus', 'menus2'], [said]))
+        self.assertEqual(self.choice(['menus', 'menus2'], 'other', True)[1], [said])   # for as long as both are on
+        self.assertEqual(self.choice(['menus', 'menus2'], 'menus', False), (['menus2'], []))
+        self.assertLess(len(said) + 70, netplay.LINE_MAX_CHARS)
+
+    def test_two_mods_that_need_each_other(self):
+        for a, b in (('left', 'right'), ('right', 'left')):
+            folder = extension_folder(self.install / 'extensions' / a, a, a.title())
+            text = (folder / 'content.xml').read_text()
+            (folder / 'content.xml').write_text(text.replace('</content>', f'<dependency id="{b}" name="{b.title()}"/></content>'))
+        self.local = mods.installed(self.install)
+        self.assertEqual(self.choice([], 'left', True)[0], ['left', 'right'])
+        self.assertEqual(self.choice(['left', 'right'], 'left', False)[0], [])
+
+    def test_the_click_keeps_both_and_tells_the_page(self):
+        flow = netplay.Flow.__new__(netplay.Flow)
+        said, kept = [], []
+        flow.state, flow.log = netplay.State(), said.append
+        flow.backend = mock.Mock()
+        flow.backend.x4_install.return_value = self.install
+        flow.chosen_mods = lambda: ['sitemod']
+        flow.set_host_mods = kept.append
+        flow.toggle_host_mod('helper', True)
+        self.assertEqual(kept, [['sitemod', 'helper', 'api']])
+        self.assertEqual(flow.state.view()[3]['host_mods_note'], ['Also on, Helper needs it: The API'])
+        flow.toggle_host_mod('api', True)
+        self.assertNotIn('host_mods_note', flow.state.view()[3])   # the last click's word only
+        flow.backend.x4_install.return_value = None                 # no X4 found: the choice alone, as before
+        flow.toggle_host_mod('helper', True)
+        self.assertEqual(kept[-1], ['sitemod', 'helper'])
+
+
 class FlowModsTest(Fixture):
     def flow(self):
         flow = netplay.Flow.__new__(netplay.Flow)
@@ -626,6 +718,10 @@ class FlowModsTest(Fixture):
                 mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)):
             record = flow.activate_host_mods()
         self.assertEqual([m['folder'] for m in record], ['ws_3306781107'])
+        with mock.patch.object(mods, 'chosen', lambda local=None: ['ws_3306781107']), \
+                mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)), \
+                mock.patch.object(game, 'installed_dlcs', side_effect=OSError('Steam is at work there')):
+            self.assertEqual(len(flow.activate_host_mods()), 1)   # a row of the log is no reason not to start
         with mock.patch.object(mods, 'chosen', lambda local=None: []):
             self.assertEqual(flow.activate_host_mods(), [])
         self.assertEqual(mods.active(), [])
@@ -659,6 +755,92 @@ class FlowModsTest(Fixture):
             worker.join(5)
             self.assertFalse(worker.is_alive())
         return flow, lines, reads
+
+    def save_starts(self, saved, ticked=(), read=None):
+        """What the page is told of the starts of this save's own mods (SAVESTARTS), with these mods ticked on the Host form."""
+        flow, read_as = self.flow(), []
+
+        def rows(mode):
+            read_as.append((mode, [m['folder'] for m in mods.active()], dlcs.off()))
+            return hoststarts.Table([{'id': 'eod_x', 'label': 'X', 'story': False}], {'lesson': 'a tutorial'}, {'lesson': 'L'}, ['lesson'])
+        flow.config = mock.Mock(base_start='')
+        flow.backend.host_starts.side_effect = read or rows
+        flow.backend.installed_dlcs.return_value = {}
+        flow.save_starts_asked, flow.save_starts_read = 'a' * 16, {}
+        flow.saved_game = lambda save_id: saved
+        cache = mods.HashCache(None)
+        local = mods.installed(self.install)
+        mods.activate([mods.with_hash(local[name], cache) for name in ticked])
+        with mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)):
+            flow._read_save_starts('a' * 16)
+            flow._read_save_starts('a' * 16)                    # shown again: not read again
+            flow._read_save_starts('b' * 16)                    # another save was asked for meanwhile: nothing said
+        self.assertEqual([m['folder'] for m in mods.active()], list(ticked))   # the Host form's stay as they are
+        return flow.state.view()[3].get('save_starts'), read_as
+
+    def test_the_starts_for_a_saved_games_new_players_are_its_own_mods(self):
+        made_with = mods.record([mods.with_hash(mods.installed(self.install)['ws_3306781107'], mods.HashCache(None))])
+        saved = {'mods': made_with, 'mode': 'factions'}
+        own = {'save': 'a' * 16, 'starts': [{'id': 'eod_x', 'label': 'X', 'story': False}],
+               'greyed': [{'id': 'lesson', 'label': 'L', 'why': 'a tutorial'}]}
+        for ticked in ((), ('sitemod',)):
+            with self.subTest(ticked=ticked):
+                self.assertEqual(self.save_starts(saved, ticked), (own, [('factions', ['ws_3306781107'], ())]))
+        self.assertEqual(self.save_starts(saved, ('ws_3306781107',)), ({'save': 'a' * 16, 'same': True}, []))
+        self.assertEqual(self.save_starts({'mods': []}, ('sitemod',)), (own, [('coop', [], ())]))   # a save without mods
+        gone = [dict(made_with[0], folder='ws_1', id='ws_1', workshop='1', name='Gone')]
+        shown, read_as = self.save_starts({'mods': gone})
+        self.assertEqual((set(shown), read_as), ({'save', 'why'}, []))
+        self.assertIn('Gone', shown['why'])
+        shown, _ = self.save_starts(saved, read=OSError('no catalogs'))
+        self.assertIn('no catalogs', shown['why'])
+        self.assertIn('not on this PC', self.save_starts(None)[0]['why'])
+
+    def test_a_save_asked_for_is_answered_at_once_and_two_read_beside_each_other(self):
+        flow, go_on, seen = self.flow(), threading.Event(), []
+        flow.config = mock.Mock(base_start='')
+        flow.save_starts_read, flow.backend.installed_dlcs.return_value = {}, {}
+        made_with = mods.record([mods.with_hash(mods.installed(self.install)['sitemod'], mods.HashCache(None))])
+        flow.saved_game = lambda save_id: {'mods': made_with, 'mode': 'coop' if save_id[0] == 'a' else 'factions'}
+
+        def rows(mode):
+            if mode == 'coop':
+                go_on.wait(5)
+            seen.append(mode)
+            return hoststarts.Table([{'id': 'x_' + mode, 'label': 'X', 'story': False}], {}, {}, [])
+        flow.backend.host_starts.side_effect = rows
+        with mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)):
+            flow.show_save_starts('a' * 16)
+            self.assertEqual(flow.state.view()[3]['save_starts'], {'save': 'a' * 16, 'reading': True})
+            slow = next(t for t in threading.enumerate() if t.name == 'netplay-save-starts')
+            flow.show_save_starts('b' * 16)
+            for thread in [t for t in threading.enumerate() if t.name == 'netplay-save-starts' and t is not slow]:
+                thread.join(5)
+            self.assertEqual(flow.state.view()[3]['save_starts']['starts'][0]['id'], 'x_factions')
+            flow.save_starts_asked = 'a' * 16                    # and back to the first, whose list comes only now
+            go_on.set()
+            slow.join(5)
+        self.assertEqual(flow.state.view()[3]['save_starts']['starts'][0]['id'], 'x_coop')
+        self.assertEqual(seen, ['factions', 'coop'])
+
+    def test_only_the_reading_thread_sees_the_other_mods(self):
+        entry = mods.with_hash(mods.installed(self.install)['sitemod'], mods.HashCache(None))
+        seen = []
+        with mods.reading_as([entry], ('ego_dlc_boron',)):
+            self.assertEqual(([m['folder'] for m in mods.active()], dlcs.off(), mods.borrowed()), (['sitemod'], ('ego_dlc_boron',), True))
+            other = threading.Thread(target=lambda: seen.append((mods.active(), dlcs.off())))
+            other.start()
+            other.join(5)
+            with mods.reading_as([]):
+                self.assertEqual((mods.active(), dlcs.off()), ([], ()))
+            self.assertEqual(dlcs.off(), ('ego_dlc_boron',))
+        self.assertEqual((seen, mods.active(), dlcs.off()), ([([], ())], [], ()))
+
+    def test_the_request_for_a_saves_starts(self):
+        request = netplay.parse_request('SAVESTARTS|' + '0a' * 8)
+        self.assertEqual((request.kind, request.text, netplay.request_text(request)), ('SAVESTARTS', '0a' * 8, 'SAVESTARTS|' + '0a' * 8))
+        for bad in ('SAVESTARTS|', 'SAVESTARTS|../x', 'SAVESTARTS|' + '0A' * 8):
+            self.assertIsNone(netplay.parse_request(bad))
 
     def test_a_continued_game_keeps_the_mods_of_its_save(self):
         cache = mods.HashCache(None)

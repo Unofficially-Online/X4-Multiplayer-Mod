@@ -2400,6 +2400,14 @@ static void test_region_camera(void) {
         /* Alignment: the first refresh per object key sets the due time (+0x28) to the thread's game time, then the native
          * refresh with the same arguments; later calls and objects without a key keep their due times. */
         memset((void *)rc_shape_keys, 0, sizeof(rc_shape_keys));
+#ifdef X4MP_RUST_SHAPE
+        /* perf/shape_due.rs only looks: its question leaves a new key new, so the first refresh still aligns it. */
+        int x4shape_c_align_known_c(uint64_t);
+        assert(!x4shape_c_align_known_c(0x123));
+        assert(rc_shape_key_first(0x123) == 1 && x4shape_c_align_known_c(0x123) == 1);
+        assert(!x4shape_c_align_known_c(0x124) && rc_shape_key_first(0x124) == 1);
+        memset((void *)rc_shape_keys, 0, sizeof(rc_shape_keys));
+#endif
         assert(rc_shape_key_first(0x123) == 1 && rc_shape_key_first(0x123) == 0);
         memset((void *)rc_shape_keys, 0, sizeof(rc_shape_keys));
         *(uint64_t *)(test_rcp_part_b + 8) = 0x5ca73; /* key 0x176a99 */
@@ -5034,9 +5042,13 @@ static int test_tp_calls, test_tp_places, test_tp_filters, test_tp_draws, test_t
 static DWORD test_tp_inside;
 static void *test_tp_view;
 static struct {
-    DWORD skip, only;
+    LONG64 skip, only;
     double time;
 } test_tp_hook;
+/* The mark is on this thread's stack, below the caller's local and near enough for the stubs. */
+static int test_tp_marked(LONG64 mark, const void *local) {
+    return mark && (uintptr_t)local - (uintptr_t)mark < X4_TRAFFIC_STACK_SPAN;
+}
 static void test_tp_traffic(void *network, void *zone, void *view) {
     (void)zone;
     ++test_tp_calls;
@@ -5306,13 +5318,13 @@ static void test_rc_traffic_pass(void) {
     memcpy(object + 0xe8, &before, 8);
     rc_shape_sectors[1] = test_rc_zone;
     assert(tq_check(network, test_rc_zone) == 1 && test_tp_calls == 6 &&
-           test_tp_hook.skip == GetCurrentThreadId() && !tp_render_state.skip);
+           test_tp_marked(test_tp_hook.skip, &after) && !tp_render_state.skip);
     assert(!test_tp_hook.only && !tp_render_state.only);
     memcpy(&after, object + 0xe8, 8);
     assert(after == 5.0);
     tp_mode = TP_VIEW;
     assert(tq_check(network, test_rc_zone) == 1 && test_tp_calls == 7 && !test_tp_hook.skip);
-    assert(test_tp_hook.only == GetCurrentThreadId() && tp_render_state.only == 1);
+    assert(test_tp_marked(test_tp_hook.only, &after) && tp_render_state.only == 1);
     memcpy(&after, object + 0xe8, 8);
     assert(after == 99.0);
     test_tp_render(network, object);
@@ -5403,7 +5415,7 @@ static void test_rc_traffic_pass(void) {
     assert(strstr(
             status,
             "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,turned:0/0/0/0/0@0,filter:1/1/2,draw_skip:2,relative:1,grown:0,near:6/4,"));
-    assert(strstr(status, ",render:2/1/0,still:2/0/0,quiet:"));
+    assert(strstr(status, ",render:2/1/0,still:2/0/0,own:0/0,quiet:"));
     test_tp_members();
     test_tp_lanes();
     tp_reset();

@@ -105,7 +105,96 @@ static DWORD WINAPI test_gsh_writer(void *arg) {
     return 0;
 }
 typedef unsigned (*test_gsh_caller_fn)(void *node, void *worker, void *object);
+/* X4MP_V4_RADAR: whoever waits for the radar's pass at the lookup may hold the ID's bucket lock, which that pass takes.
+ * After the wait it is held as often as before, by the same thread, and one that was free stays free. */
+static DWORD WINAPI test_gsh_takes(void *lock) {
+    if (!TryEnterCriticalSection((CRITICAL_SECTION *)lock)) {
+        return 0;
+    }
+    LeaveCriticalSection((CRITICAL_SECTION *)lock);
+    return 1;
+}
+static int test_gsh_free_for_others(CRITICAL_SECTION *lock) {
+    DWORD taken = 0;
+    HANDLE other = CreateThread(NULL, 0, test_gsh_takes, lock, 0, NULL);
+    assert(other && WaitForSingleObject(other, 5000) == WAIT_OBJECT_0 && GetExitCodeThread(other, &taken));
+    CloseHandle(other);
+    return taken == 1;
+}
+static void test_gsh_beside_wait(void) {
+    static _Alignas(16) unsigned char worker[0x88 + 0x100 * 0x28];
+    const uint64_t id = 0x1234f7; /* bucket 0xf7 */
+    CRITICAL_SECTION *bucket = (CRITICAL_SECTION *)(worker + 0x88 + 0xf7 * 0x28);
+    InitializeCriticalSection(bucket);
+    for (LONG held = 0; held < 4; held++) {
+        for (LONG i = 0; i < held; i++) {
+            EnterCriticalSection(bucket);
+        }
+        gshadow_beside_wait(worker, id);
+        assert(test_gsh_free_for_others(bucket) == (held == 0));
+        assert(bucket->RecursionCount == held);
+        for (LONG i = 0; i < held; i++) {
+            LeaveCriticalSection(bucket);
+        }
+        assert(test_gsh_free_for_others(bucket));
+    }
+    DeleteCriticalSection(bucket);
+    puts("Gravidar shadow: the bucket lock of a lookup that waits for the radar verified");
+}
+/* X4MP_V4_RADAR: what a script gets for an ID in an open window (the table is the caller's): an active unit's copy, a
+ * passive one's stand-in, never the unit itself, both with the unit's own factor; none as none. X4's registry is asked
+ * under the ID's bucket lock only, and the lock is free behind it. */
+static CRITICAL_SECTION *test_gsh_id_lock;
+static void *test_gsh_lookup_locked(void *worker, uint64_t id) {
+    assert(test_gsh_id_lock->OwningThread == (HANDLE)(uintptr_t)GetCurrentThreadId());
+    return test_gsh_lookup(worker, id);
+}
+static const unsigned char *test_gsh_beside_answer(void *worker, uint64_t id) {
+    test_gsh_id_lock = gshadow_id_lock(worker, id);
+    InitializeCriticalSection(test_gsh_id_lock);
+    const unsigned char *got = gshadow_beside_copy(worker, id);
+    assert(test_gsh_free_for_others(test_gsh_id_lock));
+    DeleteCriticalSection(test_gsh_id_lock);
+    return got;
+}
+static float test_gsh_factor(const unsigned char *unit) {
+    float factor;
+    memcpy(&factor, unit + 0x44, 4);
+    return factor;
+}
+static void test_gsh_beside_copy(test_gsh_unit_t *active, test_gsh_unit_t *passive) {
+    static _Alignas(16) unsigned char worker[0x88 + 0x100 * 0x28];
+    test_gsh_unit_t *const units[2] = {active, passive};
+    const float factors[2] = {0.5f, 0.25f};
+    gshadow_original = gshadow_entry_next = test_gsh_lookup_locked;
+    gshadow_window_open();
+    for (unsigned i = 0; i < 2; i++) {
+        const uint32_t retired = 1, whole = 0;
+        uint64_t id, got_id;
+        memcpy(&id, units[i]->b + 8, 8);
+        memcpy(units[i]->b + 0x44, &factors[i], 4);
+        const unsigned char *got = test_gsh_beside_answer(worker, id);
+        memcpy(&got_id, got + 8, 8);
+        assert(got != units[i]->b && !memcmp(got, units[i]->b, 8) && got_id == id);
+        assert(test_gsh_factor(got) == gshadow_beside_factor(units[i]->b));
+        const size_t vectors = 0x18; /* as many contacts as the unit */
+        uint64_t mine[3], its[3];
+        memcpy(mine, got + 0x68, vectors);
+        memcpy(its, units[i]->b + 0x68, vectors);
+        assert(mine[1] - mine[0] == its[1] - its[0]);
+        /* one the radar's pass will replace answers as the new one does, before that too */
+        memcpy(units[i]->b + 0x5c, &retired, 4);
+        assert(test_gsh_factor(test_gsh_beside_answer(worker, id)) == 1.0f);
+        memcpy(units[i]->b + 0x5c, &whole, 4);
+    }
+    assert(!test_gsh_beside_answer(worker, 5));
+    gshadow_window_close();
+    gshadow_original = gshadow_entry_next = test_gsh_lookup;
+    puts("Gravidar shadow: a script's copy under the ID's lock verified");
+}
+
 static void test_gravidar_shadow(void) {
+    test_gsh_beside_wait();
     const LONG64 saved_failures = gravidar_failures;
     void *const vt = X4P(GSHADOW_ACTIVE_VT), *const passive_vt = X4P(0x2c67660);
     gshadow_table = VirtualAlloc(NULL, GSHADOW_BUCKETS * sizeof(gshadow_bucket), MEM_RESERVE | MEM_COMMIT,
@@ -228,6 +317,7 @@ static void test_gravidar_shadow(void) {
     assert(gshadow_status(status, sizeof(status)) &&
            strstr(status, " foreign=2 foreign_active=1 census_full=0 ") && strstr(status, " callers=") &&
            !strstr(status, " callers=-"));
+    test_gsh_beside_copy(&a, &c);
     /* The verify (after the Gravidar join): a copy on read only whose unit is unchanged is verified; one written after the
      * window's close (marked) is left out; one changed by a writer the hooks miss is counted, with its ID. */
     {

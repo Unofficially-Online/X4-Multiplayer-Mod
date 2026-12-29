@@ -119,6 +119,8 @@ pub(crate) fn write(row: &mut Row<'_>) {
     append_whole(row, OPTIONAL_ROOM_GUARD, super::own_trim::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_cuts::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_probe::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::script_cuts::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::regions_due::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_far::lists::helped_fields);
 }
 
@@ -128,7 +130,11 @@ pub(crate) fn write(row: &mut Row<'_>) {
 pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
     row.text("pe", "on");
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_hud::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::trade_search::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_sound::fields);
+    if super::particles_beside::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::particles_beside::fields);
+    }
     append_whole(row, OPTIONAL_ROOM_GUARD, super::font_guard::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::space_guard::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
@@ -137,6 +143,15 @@ pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
     }
     if super::v3_faction_picture::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_faction_picture::fields);
+    }
+    if super::v4_menu::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::v4_menu::fields);
+    }
+    if super::shape_due::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::shape_due::fields);
+    }
+    if super::lane_ways::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::lane_ways::fields);
     }
     if super::own_ui::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
@@ -180,6 +195,10 @@ pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
     }
     if super::octree_store::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::octree_store::fields);
+    }
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::job_wake::fields);
+    if super::probe_helpers::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::probe_helpers::fields);
     }
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::zones::fields);
 }

@@ -5,9 +5,9 @@
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::mem::{offset_of, size_of};
 
+use crate::win_ffi::c_long;
 use x4::Address;
 use x4::c::{Volatile, flag, refer, row_part, slice_mut};
-use crate::win_ffi::c_long;
 use x4::data::navigation_agent::proposed::MOTION_SOLVER;
 use x4::data::navigation_agent::site::UPDATE_FLIGHT_CALL_SOLVE;
 use x4::data::navigation_controller::AGENT;

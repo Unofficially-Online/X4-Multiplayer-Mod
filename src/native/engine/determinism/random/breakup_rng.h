@@ -3,9 +3,9 @@
  * X4's Asteroid and MiningNode slot 960 (the break-up) give each piece a share of the parent's wares with
  * Random::U64 / Random::U32, and place the pieces with FloatRange draws, all from the calling thread's word.
  * That word is moved per client (the UI frame draws from it too), so one picked-up piece could fill a miner's
- * hold by a different amount per client: its mass and the AI script's cargo check parted (the miner desync,
- * 19 Dec). Here both slots run X4's original on a word seeded from the step and the parent's runtime ID, and
- * the caller's word is put back. Admitted steps on the simulation (UI) thread only; anything else runs as X4.
+ * hold by a different amount per client: its mass and the AI script's cargo check parted (the miner desync).
+ * Here both slots run X4's original on a word seeded from the step and the parent's portable ID (a late
+ * joiner has other runtime IDs); the caller's word is put back. Admitted steps on the UI thread only, else as X4.
  * On in every session: installed at the first admitted step when both slots hold X4's originals; nothing to
  * switch. C only in both builds (no Rust twin). Counters in gate.poll (breakup_*), a BREAKUP_RNG_STOP row. */
 
@@ -32,10 +32,11 @@ static unsigned brk_owned; /* 1 Asteroid, 2 MiningNode */
 static volatile LONG64 brk_keyed, brk_other, brk_failures;
 static uint64_t brk_lost;
 
-/* The word of a keyed break-up: the step and the parent's runtime ID (equal on every client: the runtime-ID
- * digest part). */
+/* The word of a keyed break-up: the step and the parent's portable ID; without one its runtime ID. */
 static uint64_t brk_seed(uint64_t tick, uint64_t runtime) {
-    return lockstep_mix(lockstep_mix(BRK_DOMAIN ^ tick) ^ runtime);
+    unsigned klass;
+    const uint64_t key = world_identity_key(runtime, &klass);
+    return lockstep_mix(lockstep_mix(BRK_DOMAIN ^ tick) ^ (key ? key : runtime));
 }
 
 /* The calling thread's random word (NULL without a thread state). */

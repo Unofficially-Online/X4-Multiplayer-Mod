@@ -337,6 +337,11 @@ static void flight_update_body(void *self, void *slot, float dt, double time, un
 static void ptf_gate_note(const unsigned char *model, double time,
                           unsigned char cheap); /* determinism/navigation/path_transforms.h: dock gate rows */
 #include "determinism/flight/flight/c_shared.h"
+#ifdef X4_RUST_BRIDGE
+/* A ship without a way to its dock keeps X4's pause (Rust's flight/dock_pause.rs). kept: 4 words. */
+extern int32_t x4dockp_before(const unsigned char *model, uint64_t *kept);
+extern void x4dockp_after(const unsigned char *model, uint64_t *kept, double time);
+#endif
 static void flight_update(void *self, void *slot, float dt, double time, unsigned char cheap,
                           unsigned char player) {
     void *const outer_model = flight_current_model, *const outer_slot = flight_current_slot;
@@ -347,6 +352,10 @@ static void flight_update(void *self, void *slot, float dt, double time, unsigne
     if (stats.active && boot_phase == 3) {
         ptf_gate_note((const unsigned char *)self, time, cheap);
     }
+#ifdef X4_RUST_BRIDGE
+    uint64_t asks[4];
+    const int is_kept = stats.active && boot_phase == 3 && x4dockp_before(self, asks);
+#endif
     flight_current_model = self;
     flight_current_slot = slot;
     __try {
@@ -355,6 +364,11 @@ static void flight_update(void *self, void *slot, float dt, double time, unsigne
         flight_current_model = outer_model;
         flight_current_slot = outer_slot;
     }
+#ifdef X4_RUST_BRIDGE
+    if (is_kept) {
+        x4dockp_after(self, asks, time);
+    }
+#endif
     if (observer) {
         observer(self, slot, 1, cheap);
     }

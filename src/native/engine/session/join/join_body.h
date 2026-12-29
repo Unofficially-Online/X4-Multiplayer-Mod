@@ -1,8 +1,8 @@
 /* Join body: the session's physics bodies of destructible objects, written onto a joiner's bodies.
  * A body the joiner's load made sits where the object was at the load, not where the session moved it.
- * The saver records each body's pose, motion and step transforms; the joiner writes those that differ.
+ * The saver records each body's pose, motion, step transforms and sensor bit; the joiner writes what differs.
  * Turn on: always with a hot join (package version 13). native_gate_join_body_make is a join default.
- * Limits: a body the joiner lacks keeps X4's own state.
+ * Limits: a body the joiner lacks keeps X4's own state, its sensor bit too.
  * History: docs/native/history/join_body.md */
 
 #ifndef X4MP_RUST_JOIN_BODY /* the C module; Rust: src/native/rust/engine */
@@ -23,8 +23,8 @@
 
 /* Switches and status (join defaults: tools/dev/native_gate_join_overlays.py JOIN_DEFAULT_ON).
  *   native_gate_join_body_make   on with joinable slots: name a missing body's object for the ID allocator
- *   Status: the JOIN status fields body=written:equal:pose:motion:record:missing:shape, body_cap= and
- *   body_make= (session/join/join.h). */
+ *   Status: the JOIN status fields body=written:equal:pose:motion:record:missing:shape, body_cap=,
+ *   body_sensor= (sensor bits written) and body_make= (session/join/join.h). */
 
 #include "session/join/join_body/types.h"
 #include "session/join/join_body/c_shared.h"
@@ -33,7 +33,7 @@
 
 /* The admission's counts. */
 static uint64_t join_body_written, join_body_equal, join_body_pose, join_body_motion, join_body_record,
-        join_body_missing, join_body_shape;
+        join_body_missing, join_body_shape, join_body_sensor;
 static uint32_t join_body_cap; /* records the saver captured */
 
 /* ---- Finding a body ---- */
@@ -69,14 +69,18 @@ static int join_body_locate(unsigned char *object, unsigned which, unsigned char
 
 /* One record: the pose, the first motion bytes (not the process-local indices after them), the transforms. */
 static int join_body_read(unsigned char *object, unsigned which, uint64_t portable, join_body_rec *out) {
-    unsigned char *record, *body, *motion;
+    unsigned char *record, *body, *motion, kind;
     if (!join_body_locate(object, which, &record, &body, &motion)) {
         return 0;
     }
     memset(out, 0, sizeof(*out));
     out->portable = portable;
     out->which = which;
-    if (!join_read(record + 0x38, &out->flags, 4) || !join_read(body, out->pose, 32) ||
+    if (!join_read(record + 0x38, &out->flags, 4) || !join_read(body + X4_OFF_JOLT_BODY_FLAGS, &kind, 1)) {
+        return 0;
+    }
+    out->flags = (out->flags & (JOIN_BODY_SENSOR - 1u)) | (kind & 1u) * JOIN_BODY_SENSOR;
+    if (!join_read(body, out->pose, 32) ||
         !join_read(record + 0x40, out->pre, 32) || !join_read(record + 0x60, out->delta, 32)) {
         return 0;
     }
@@ -132,6 +136,17 @@ static void join_body_make(unsigned char *object) {
 
 /* ---- Joiner ---- */
 
+/* A ship that docks touches others without an answer (order.dock.xml: disable_collision_response): Jolt's sensor
+ * bit, in no save. 1: `body` had it otherwise than the session's. */
+static int join_body_touch(unsigned char *body, uint32_t own, uint32_t session) {
+    if (!((own ^ session) & JOIN_BODY_SENSOR)) {
+        return 0;
+    }
+    body[X4_OFF_JOLT_BODY_FLAGS] ^= 1u;
+    ++join_body_sensor;
+    return 1;
+}
+
 /* Admission: the session's body states on the joiner's bodies. */
 static void join_admit_body(const join_tables *s, const join_tables *mine) {
     unsigned rows = 0;
@@ -161,7 +176,7 @@ static void join_admit_body(const join_tables *s, const join_tables *mine) {
             ++join_body_missing;
             continue;
         }
-        int changed = 0;
+        int changed = join_body_touch(body, own.flags, r->flags);
         if (memcmp(own.pose, r->pose, 32)) {
             memcpy(body, r->pose, 32);
             ++join_body_pose;
@@ -181,10 +196,12 @@ static void join_admit_body(const join_tables *s, const join_tables *mine) {
         if (changed) {
             ++join_body_written;
             join_world_row(&rows,
-                           "body side=joiner id=%016llx which=%u why=written pose=%d motion=%d record=%d",
+                           "body side=joiner id=%016llx which=%u why=written pose=%d motion=%d record=%d "
+                           "sensor=%d",
                            (unsigned long long)r->portable, r->which, memcmp(own.pose, r->pose, 32) != 0,
                            motion && memcmp(own.motion, r->motion, JOIN_BODY_MOTION_BYTES),
-                           memcmp(own.pre, r->pre, 32) || memcmp(own.delta, r->delta, 32));
+                           memcmp(own.pre, r->pre, 32) || memcmp(own.delta, r->delta, 32),
+                           ((own.flags ^ r->flags) & JOIN_BODY_SENSOR) != 0);
         } else {
             ++join_body_equal;
         }

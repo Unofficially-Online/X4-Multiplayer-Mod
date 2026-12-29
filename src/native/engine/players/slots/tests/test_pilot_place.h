@@ -1014,6 +1014,7 @@ static void test_pilot_scan_tables(void) {
  * signal handler stores event.object as the check reads it; installed and taken back on a copy of the image. */
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
 uint32_t x4perf_pipe_events_image_test(int on);
+uint32_t x4perf_fight_move_image_test(int on);
 #endif
 static void test_shared_kinds_native_image(const char *path) {
     unsigned char *const prior = image, *const base = pnat_base, *const page = pslot_page;
@@ -1055,6 +1056,30 @@ static void test_shared_kinds_native_image(const char *path) {
             const unsigned out = x4perf_pipe_events_image_test(0);
             assert(posts && at_once && kinds && !foreign && !out);
             puts("MD's events of players 2..N beside our event queues: poster armed, 16 jumps in and out PASS");
+        }
+        /* The ships' helpers (perf/fight_move) stand in the entries of an attack, a gun's Move and the making of a
+         * component: who compares those whole after the first step finds X4's bytes, and a foreign byte beside ours. */
+        {
+            static const struct {
+                unsigned rva, size;
+                const char *sha;
+            } under[] = {{0x51ff10u, 0x262u, "0bfb19c54e1ced3b5b4bb7ad3de337a7fc8768973700ebeefe816b8734d1a223"},
+                         {0x8132d0u, 5713u, "0b79f8f9b390ea52241a6c13375953a9f07f0603febc82958d4213fdea7fe80f"},
+                         {0x8e0250u, 10656u, "9b7b76642404e75a04ada6f4178e68447c6e7b60f7ed4078428db1ad0d1804c5"}};
+            const unsigned in = x4perf_fight_move_image_test(1);
+            if (in) {
+                printf("fight move on the image: check %u FAILED\n", in);
+            }
+            assert(!in);
+            for (unsigned i = 0; i < sizeof(under) / sizeof(*under); i++) {
+                unsigned char *const entry = X4P(under[i].rva);
+                assert(entry[0] == 0xe9 && hash_ok(entry, under[i].size, under[i].sha));
+                entry[under[i].size - 1] ^= 1;
+                assert(!hash_ok(entry, under[i].size, under[i].sha));
+                entry[under[i].size - 1] ^= 1;
+            }
+            assert(!x4perf_fight_move_image_test(0));
+            puts("Pins over the ships' entries beside our jumps: X4's bytes seen, a foreign byte refused PASS");
         }
 #endif
         pvehk_events_on = deferred;

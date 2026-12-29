@@ -18,6 +18,18 @@
      frames, briefing and list entry are player k's, on client k only. The stock scan then leaves player 1's objects to
      the relay while slot 1's relay answers (global.$X4LAN_UpkeepP1); otherwise it checks them as before. One row per
      company whose count of missions changed. Every client runs this at the same ticks (MD in lockstep).
+
+     Who has a company of his own: the pool faction is active (the identity's step 'faction' makes it so). An account alone
+     says nothing, all sixteen have one: in one shared company the missions were player 1's alone (28 Dec 2026).
+     The stock scan begins 5 s into a new game, before the session's save: a mission it made there belonged to nobody, and
+     player 1's factory or ship stood in every company's list. So player 1's objects wait until the players are named and
+     the first round here has said who has a company; a shared company goes on with the stock scan then, and so does, after
+     its first minute, a game that never names its players. The rounds go on for a host who is ALONE too (open places, or
+     his friend left): his missions are his own from the first one on, so whoever joins later does not find them in his list.
+     A ship one of the players FLIES needs no pilot, whoever he is: X4's check passes over player.occupiedship alone, player
+     1's in the stock scan, so in one shared company the ship under player 2 stood in both lists as one without a captain
+     (28 Dec 2026).
+     NOT cured: a mission nobody owns that stands in a save already; X4 makes none anew for an object that has one.
      Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
 <diff>
  <replace sel="/mdscript/cues/cue[@name='Find_Start']/cues/cue[@name='Find_Start_Wait']/cues/cue[@name='Find_Select_Cluster']/cues/cue[@name='Find_Objects']/cues/cue[@name='Find_Objects_Wait']/cues/cue[@name='Find_Check_Object']/actions/do_all/include_actions[@ref='CheckObject']/@ref">X4LAN_CheckObject</replace>
@@ -25,14 +37,30 @@
  <add sel="/mdscript/cues">
   <library name="X4LAN_CheckObject">
    <actions>
-    <do_if value="not (@global.$X4LAN_UpkeepP1 and @$Object.trueowner == faction.player)">
-     <include_actions ref="CheckObject"/>
+    <do_if value="@$Object.trueowner != faction.player or (if global.$X4LAN_UpkeepP1? then not global.$X4LAN_UpkeepP1 else player.age ge 60s)">
+     <include_actions ref="X4LAN_FlownShips"/>
+     <do_if value="not $X4LAN_Flown.indexof.{$Object}">
+      <include_actions ref="CheckObject"/>
+     </do_if>
+    </do_if>
+   </actions>
+  </library>
+  <!-- $X4LAN_Flown: what the players steer now, every player's (as native_gate_player_groups.xml asks it). -->
+  <library name="X4LAN_FlownShips">
+   <actions>
+    <set_value name="$X4LAN_Flown" exact="[]"/>
+    <do_if value="global.$X4LAN_Players?">
+     <do_all exact="global.$X4LAN_Players.count" counter="$X4LAN_W">
+      <do_if value="@global.$X4LAN_Players.{$X4LAN_W}.controlled">
+       <append_to_list name="$X4LAN_Flown" exact="global.$X4LAN_Players.{$X4LAN_W}.controlled"/>
+      </do_if>
+     </do_all>
     </do_if>
    </actions>
   </library>
   <cue name="X4LAN_UpkeepOwned" instantiate="true" checkinterval="20s">
    <conditions>
-    <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.count ge 2"/>
+    <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.count ge 1"/>
    </conditions>
    <actions>
     <do_if value="not global.$X4LAN_UpkeepFactions?">
@@ -49,7 +77,7 @@
     <set_value name="$X4LAN_Own" exact="false"/>
     <do_all exact="7" counter="$X4LAN_I">
      <set_value name="$X4LAN_F" exact="@global.$X4LAN_UpkeepFactions.{$X4LAN_I + 1}"/>
-     <do_if value="typeof $X4LAN_F == datatype.faction and $X4LAN_F.hasownaccount">
+     <do_if value="typeof $X4LAN_F == datatype.faction and $X4LAN_F.isactive and $X4LAN_F.hasownaccount">
       <set_value name="$X4LAN_Own" exact="true"/>
      </do_if>
     </do_all>
@@ -58,7 +86,7 @@
      <do_all exact="[global.$X4LAN_Players.count, 8].min" counter="$X4LAN_K">
       <set_value name="$X4LAN_F" exact="if $X4LAN_K == 1 then faction.player else @global.$X4LAN_UpkeepFactions.{$X4LAN_K}"/>
       <set_value name="$X4LAN_E" exact="global.$X4LAN_Players.{$X4LAN_K}"/>
-      <do_if value="typeof $X4LAN_F == datatype.faction and ($X4LAN_K == 1 or $X4LAN_F.hasownaccount) and @$X4LAN_E.exists">
+      <do_if value="typeof $X4LAN_F == datatype.faction and ($X4LAN_K == 1 or ($X4LAN_F.isactive and $X4LAN_F.hasownaccount)) and @$X4LAN_E.exists">
        <find_ship_by_true_owner name="$X4LAN_Objects" faction="$X4LAN_F" unit="false" space="player.galaxy" multiple="true"/>
        <find_station_by_true_owner name="$X4LAN_Objects" faction="$X4LAN_F" space="player.galaxy" checkoperational="false" multiple="true" append="true">
         <match state="componentstate.wreck" negate="true"/>
@@ -93,9 +121,12 @@
     <set_value name="$X4LAN_K" exact="event.param.{3}"/>
     <set_value name="$DebugChance" exact="0"/>
     <set_value name="$ResourceProbeTable" exact="table[]"/>
+    <include_actions ref="X4LAN_FlownShips"/>
     <do_all exact="$X4LAN_List.count" counter="$X4LAN_I">
      <set_value name="$Object" exact="$X4LAN_List.{$X4LAN_I}"/>
-     <include_actions ref="CheckObject"/>
+     <do_if value="not $X4LAN_Flown.indexof.{$Object}">
+      <include_actions ref="CheckObject"/>
+     </do_if>
     </do_all>
     <!-- the company's upkeep missions now: the object's own (md.$ObjectUpkeepMissions) and its managers' -->
     <set_value name="$X4LAN_Ids" exact="[]"/>

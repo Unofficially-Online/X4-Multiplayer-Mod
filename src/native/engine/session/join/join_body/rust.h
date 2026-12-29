@@ -29,6 +29,8 @@ uint64_t *x4jbd_state_join_body_missing(void);
 #define join_body_missing (*x4jbd_state_join_body_missing())
 uint64_t *x4jbd_state_join_body_shape(void);
 #define join_body_shape (*x4jbd_state_join_body_shape())
+uint64_t *x4jbd_state_join_body_sensor(void);
+#define join_body_sensor (*x4jbd_state_join_body_sensor())
 uint32_t *x4jbd_state_join_body_cap(void);
 #define join_body_cap (*x4jbd_state_join_body_cap())
 int *x4jbd_state_join_body_make_on(void);
@@ -57,6 +59,10 @@ static inline int join_body_sort(join_tables *t) {
 void x4jbd_join_body_make(unsigned char *object);
 static inline void join_body_make(unsigned char *object) {
     x4jbd_join_body_make(object);
+}
+int x4jbd_join_body_touch(unsigned char *body, uint32_t own, uint32_t session);
+static inline int join_body_touch(unsigned char *body, uint32_t own, uint32_t session) {
+    return x4jbd_join_body_touch(body, own, session);
 }
 void x4jbd_join_admit_body(const join_tables *s, const join_tables *mine);
 static inline void join_admit_body(const join_tables *s, const join_tables *mine) {

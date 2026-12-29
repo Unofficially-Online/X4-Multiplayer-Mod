@@ -119,12 +119,7 @@ fn player_here(sector_key: u64, attention: i32) -> bool {
 }
 
 /// Compute a deterministic staggered OOS wake time (`>= orig_wake_s`) from portable `(sector_key, entity_key)`.
-pub fn compute_staggered_wake(
-    orig_wake_s: f64,
-    step_dt_s: f64,
-    sector_key: u64,
-    entity_key: u64,
-) -> f64 {
+pub fn compute_staggered_wake(orig_wake_s: f64, step_dt_s: f64, sector_key: u64, entity_key: u64) -> f64 {
     let window = OOS_WAKE_WINDOW;
     if sector_key == 0
         || entity_key == 0

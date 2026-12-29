@@ -131,7 +131,10 @@ static unsigned swatch_walk(CONTEXT *c, uintptr_t lo, uintptr_t hi, uintptr_t *p
     }
     return n;
 }
-/* One thread's stack as text into out (",>"-joined frames); 0 chars when it could not be taken. */
+/* One thread's stack as text into out (",>"-joined frames); 0 chars when it could not be taken.
+ * "halting": another thread halts them all to write X4's code (or a page's right is being changed). The look is left
+ * out: halted by each other in the same moment, the step's thread and this one stood for good, and X4 with them (two
+ * games stood in step 1 behind a load, where every hook goes in anew; X4LS_STAND_MS or a short threshold looks there). */
 static int swatch_stack(swatch_thread *t, char *out, size_t capacity) {
     if (!capacity) {
         return 0;
@@ -143,7 +146,11 @@ static int swatch_stack(swatch_thread *t, char *out, size_t capacity) {
     if (t->id == GetCurrentThreadId()) {
         return snprintf(out, capacity, "self"); /* never suspend the watch itself */
     }
+    if (!cprot_try_enter()) {
+        return snprintf(out, capacity, "halting");
+    }
     if (SuspendThread(t->handle) == (DWORD)-1) {
+        cprot_leave();
         InterlockedIncrement64(&swatch_failed);
         return snprintf(out, capacity, "unsuspended");
     }
@@ -151,6 +158,7 @@ static int swatch_stack(swatch_thread *t, char *out, size_t capacity) {
     swatch_context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
     const BOOL got = GetThreadContext(t->handle, &swatch_context);
     ResumeThread(t->handle);
+    cprot_leave();
     if (!got) {
         InterlockedIncrement64(&swatch_failed);
         return snprintf(out, capacity, "nocontext");

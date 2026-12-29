@@ -3,8 +3,8 @@
 //! the pass point's publish and the hold's end).
 use core::ffi::{c_char, c_void};
 
-use x4::c::{Opaque, Volatile, Word, c_int, c_uint, flag, refer, refer_slice, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Opaque, Volatile, Word, c_int, c_uint, flag, refer, refer_slice, slice_mut};
 use x4::data::{active_gravidar_unit, gravidar, move_worker};
 use x4::{Address, Row};
 
@@ -132,6 +132,12 @@ pub fn shadow_verify(worker: Address) {
 /// gravidar_players' scan tail of the overlap row into `out`; negative on a failure.
 pub fn scan_status(out: &mut [u8]) -> c_int {
     scan_status_c(out.as_mut_ptr().cast::<c_char>(), out.len())
+}
+
+/// The overlap row's tail once a step waited on for a radar thread that still worked, into `out`; negative on a
+/// failure.
+pub fn work_status(out: &mut [u8]) -> c_int {
+    work_status_c(out.as_mut_ptr().cast::<c_char>(), out.len())
 }
 
 /// gravidar_players: the joined pass is done.
@@ -340,6 +346,7 @@ x4::c_api! {
         fn shadow_status_c(out: *mut c_char, capacity: usize) -> c_int = "gshadow_status(out, capacity)";
         fn shadow_verify_c(worker: Address) = "gshadow_verify(worker)";
         fn scan_status_c(out: *mut c_char, capacity: usize) -> c_int = "gscan_status(out, capacity)";
+        fn work_status_c(out: *mut c_char, capacity: usize) -> c_int = "gravidar_work_status(out, capacity)";
         fn players_done_c() = "gplay_done()";
         fn players_restore_c() = "gplay_restore()";
         fn post_note_c(unit: Opaque, result: Opaque, saved: u64, klass: c_uint) =

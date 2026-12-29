@@ -31,6 +31,12 @@ game, a hot join) spawns only what that identity has no copy of and watches its 
 Two players with the same identity in one session (the same chat name): the second gets its own records under
 $d<slot><epoch> (epoch: the session's token digest), never the first one's.
 
+Two copies in one place: every entitled player has its own, and all of them were asked for at X4's one place, so X4 put
+them 25 m to 1.3 km apart (players, 24 Dec: 'two abandoned Xenon H in one spot'). Slot k's stands (k-1) * APART beside it.
+A session begun from a single-player save: X4's own script made its ship there before the session came (its cue is
+complete; so it is after a custom start with the Timelines story done), and keeps its claim and its reward. Slot 1's record takes that reward over as X4's
+('x4', nothing made and nothing watched), once in a game, so a ship already made or claimed never comes twice.
+
 The data below names X4's macros, sectors, wares and text ids, nothing of Egosoft's script text. Generated into every
 overlay (ship(out)); the tests read it.
 """
@@ -43,6 +49,13 @@ KEYS = ('protect_object', 'dragonfyre', 'race_1', 'race_2', 'race_3', 'escort_1'
         'khaak_boss_battle', 'presidents_end_1', 'm0_boss_battle', 'hub_a6s4')
 FACTIONS = 16           # x4lan_player1..16 (src/lockstep/base/libraries/factions.xml); 0 is the player faction
 PAINT_MODS = 5          # what X4 puts into the player's inventory on a claim
+APART = 4000            # m between two slots' copies of one reward, along the sector's x axis
+# X4's own cues that make these rewards in single player: complete only where X4 made them (its conditions read the
+# player's profile, which no session gives it).
+STOCK_SHIPS, STOCK_CACHE = 'md.Story_Research_Abandoned_Ships', 'md.Setup_DLC_Timelines.Khaak_Boss_Battle_Reward'
+STOCK = dict(cutlass='Cutlass_Setup', odachi='Odachi_Setup', sapporo='Sapporo_Setup', elite_sport='Elite_Sport_Setup',
+             kestrel_sport='Kestrel_Sport_Setup', theseus_sport='Theseus_Sport_Setup', xenon_f='XenonF_Setup',
+             xenon_b='XenonB_Setup', xenon_h='XenonH_Setup')
 
 # The ships (story_research_abandoned_ships.xml, X4 9.00): id, rating key, sector macro, X4's place (m), ship macro,
 # loadout ('level' with the loadout faction and level, or 'ref' with a named loadout), paint mod, limited blueprint key,
@@ -146,7 +159,8 @@ def research_open(k):
     owner's 19 Dec request (research rewards of a Timelines ship): before this, a slot without a copy never had its
     research open here, and its claimed ship's research never showed in its list."""
     own = f'@md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch'
-    return (f'({own}.state == cuestate.complete or (not {own} and '
+    # (one shared company in which every player has a copy: research is the one of X4's own script, plot_copies.share_way)
+    return (f'({own}.state == cuestate.complete or ((not {own} or @md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies) and '
             'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete))')
 
 
@@ -275,10 +289,36 @@ def shared_md():
 """ + FOOTER
 
 
-def ship_spawn(s):
+def stock_cue(reward_id):
+    """X4's own cue that makes this reward in single player."""
+    return STOCK_CACHE if reward_id == CACHE['id'] else f'{STOCK_SHIPS}.{STOCK[reward_id]}'
+
+
+def stock_kept(k):
+    """Actions of P1.Begin, before its copies: a reward X4's own script has made in this game stays X4's (a session begun
+    from a single-player save). The first slot 1 record takes it over, as made, claimed and researched."""
+    if k != 1:
+        return ''
+    state = 'md.X4LAN_Timelines.State.$Stock'
+    rows = [f'      <do_if value="not {state}?"><set_value name="{state}" exact="table[]"/></do_if>']
+    for reward in [s['id'] for s in SHIPS] + [CACHE['id']]:
+        rows.append(f"""      <do_if value="@{stock_cue(reward)}.state == cuestate.complete and not {state}.{{{rid(reward)}}}?">
+       <set_value name="{state}.{{{rid(reward)}}}" exact="$Id"/>
+       <do_if value="not $Rec.$ships.{{{rid(reward)}}}?">
+        <set_value name="$Rec.$ships.{{{rid(reward)}}}" exact="'x4'"/>
+        <set_value name="$Rec.$claimed.{{{rid(reward)}}}" exact="player.age"/>
+        <set_value name="$Rec.$researched.{{{rid(reward)}}}" exact="player.age"/>
+{row(f"TIMELINES_KEPT slot={k} id=%s reward={reward} by=x4 time=%s", '$Id, player.age', 8)}
+       </do_if>
+      </do_if>""")
+    return '\n'.join(rows) + '\n'
+
+
+def ship_spawn(s, k):
     """Actions of P<k>.Begin that make slot k's copy of ship s, once per identity (X4's Create_Abandoned_Ship: ownerless,
     without a pilot, its paint, a safe position near X4's place, a random yaw and roll, held at 33..66 % hull)."""
     x, y, z = s['pos']
+    x += (k - 1) * APART
     if s['loadout'][0] == 'ref':
         loadout = f'<loadout ref="\'{s["loadout"][1]}\'"/>'
     else:
@@ -317,9 +357,10 @@ def ship_spawn(s):
       </do_if>"""
 
 
-def cache_spawn(c):
+def cache_spawn(c, k):
     """The Khaak battle's cache for slot k (X4's Khaak_Boss_Battle_Reward: a wreck and a held lockbox with its wares)."""
     x, y, z = c['pos']
+    x += (k - 1) * APART
     cargo = '\n'.join(f'         <add_cargo object="$Box" ware="ware.{w}" exact="{n}"/>' for w, n in c['cargo'])
     return f"""      <do_if value="{rating(c['key'])} ge 1 and not $Rec.$ships.{{{rid(c['id'])}}}?">
        <find_sector name="$Sector" macro="macro.{c['sector']}"/>
@@ -344,13 +385,19 @@ def cache_spawn(c):
 
 
 def claim_actions():
-    """P<k>.Claimed: the claimed reward's own actions (one branch per ship)."""
+    """P<k>.Claimed: the claimed reward's own actions (one branch per ship). The mail 'Ship database transferred' belongs
+    to a ship that opens a research, as in X4: a Xenon ship's claim says nothing."""
     rows = []
     for s in SHIPS:
         limited = f'\n          <set_userdata name="\'{s["limited"]}\'" value="1" signed="true"/>' if s['limited'] else ''
         research = f'\n          <signal_cue_instantly cue="Research" param="$Reward"/>' if s['research'] else ''
+        mail = f"""
+          <substitute_text text="$Text" source="{TEXT_CLAIM}">
+           <replace string="'$RESEARCH$'" with="event.object.name"/>
+          </substitute_text>
+          <show_notification text="[{TEXT_CLAIM_TITLE}, $Text]" sound="notification_generic"/>""" if s['research'] else ''
         rows.append(f"""         <do_if value="$Reward == {rid(s['id'])}">{limited}
-          <add_inventory entity="player.entity" ware="ware.{s['paint']}" exact="{PAINT_MODS}"/>{research}
+          <add_inventory entity="player.entity" ware="ware.{s['paint']}" exact="{PAINT_MODS}"/>{research}{mail}
          </do_if>""")
     return '\n'.join(rows)
 
@@ -382,7 +429,7 @@ def slot_md(k):
     """md/x4lan_timelines_p<k>.xml: player k's copies, their claims and rewards. Every frame of it is slot k's (the probe
     names the script with gate.mpp_first('X4LAN_TimelinesP<k>', k) before the first tick)."""
     release = '\n'.join(f'      <signal_cue_instantly cue="md.X4LAN_TimelinesP{j}.Release" param="$Id"/>' for j in SLOTS if j != k)
-    spawns = '\n'.join(ship_spawn(s) for s in SHIPS) + '\n' + cache_spawn(CACHE)
+    spawns = stock_kept(k) + '\n'.join(ship_spawn(s, k) for s in SHIPS) + '\n' + cache_spawn(CACHE, k)
     # Player k's faction's headquarters research: the shared one (coop, and player 1's in factions mode), else player k's
     # own (research_open: its own copy of the headquarters plot, or the game's research when it has none).
     hq = 'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete and Begin.$Faction == faction.player'
@@ -464,10 +511,6 @@ def slot_md(k):
           <param name="RequesterCue" value="Slot"/>
          </run_actions>
 {claim_actions()}
-         <substitute_text text="$Text" source="{TEXT_CLAIM}">
-          <replace string="'$RESEARCH$'" with="event.object.name"/>
-         </substitute_text>
-         <show_notification text="[{TEXT_CLAIM_TITLE}, $Text]" sound="notification_generic"/>
 {row(f'TIMELINES_CLAIM slot={k} id=%s reward=%s ship=%s owner=%s player=%s time=%s', '$Id, $Reward, event.object.idcode, event.object.owner, player.entity, player.age', 9)}
         </do_if>
        </actions>

@@ -71,6 +71,14 @@ pub struct State {
     pub refused: Cell<u64>,
     /// Presses without the scan's resource.
     pub no_resource: Cell<u64>,
+    /// Charge sounds started here (this client's own charges).
+    pub sound_starts: Cell<u64>,
+    /// Of those, the ones X4 gave a voice.
+    pub sound_voices: Cell<u64>,
+    /// Charge sounds ended with a cancelled charge.
+    pub sound_stops: Cell<u64>,
+    /// Charges whose ship named no sound.
+    pub sound_none: Cell<u64>,
     /// The tick of the last start or send.
     pub last_tick: Cell<u64>,
     /// The last send's power.
@@ -98,6 +106,10 @@ pub static STATE: State = State {
     cancelled: Cell::new(0),
     refused: Cell::new(0),
     no_resource: Cell::new(0),
+    sound_starts: Cell::new(0),
+    sound_voices: Cell::new(0),
+    sound_stops: Cell::new(0),
+    sound_none: Cell::new(0),
     last_tick: Cell::new(0),
     last_power: Cell::new(0.0),
     offset_test: Cell::new(None),

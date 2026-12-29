@@ -80,4 +80,5 @@ pub fn status(row: &mut Row) {
     row.key("camera").append_int(STATE.parent_installed.raw());
     row.append_text("/").append_i64(n(&STATE.camera_guarded));
     row.append_text("/").append_i64(n(&STATE.camera_reverted));
+    row.i64("made_unheard", c_api::made_unheard());
 }

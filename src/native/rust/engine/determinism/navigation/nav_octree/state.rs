@@ -12,8 +12,8 @@ use x4::{Address, AtomicI32, AtomicI64, CText, Cell};
 use super::types::{
     Candidate, DEFAULT_DELAY, DUE_MAX, Fresh, GATE_CLIENTS_MAX, Hidden, Invalidation, Lookup, NEVER,
     NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS, NOCT_LEAVE_COUNTS,
-    NOCT_LOOK_FRAME, NOCT_LOOK_RING,
-    NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, Order, PIN_BYTES, Record, Report, Shown, Snapshot,
+    NOCT_LOOK_FRAME, NOCT_LOOK_RING, NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, Order, PIN_BYTES,
+    Record, Report, Shown, Snapshot,
 };
 
 /// The size of X4's octree builder (the snapshot's scratch builder).
@@ -242,6 +242,8 @@ pub struct Builds {
     pub max_pending: Cell<u64>,
     /// Seen by C as `noct_held_deferred`.
     pub held_deferred: Cell<u64>,
+    /// Seen by C as `noct_asks_held`.
+    pub asks_held: Cell<u64>,
 }
 
 /// The rows' counters (interlocked) and the frame's lookup rows (under the lock).
@@ -482,6 +484,7 @@ pub static SHARED: Shared = Shared {
         last_pending: Cell::new(0),
         max_pending: Cell::new(0),
         held_deferred: Cell::new(0),
+        asks_held: Cell::new(0),
     },
     rows: Rows {
         rows: AtomicI64::new(0),

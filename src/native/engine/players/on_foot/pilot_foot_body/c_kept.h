@@ -12,10 +12,13 @@ __attribute__((used, noinline)) static int pfbody_kill_query(unsigned char *comp
         return 1;
     }
     unsigned mask = pfbody_mask;
-    /* The room a walking slot went to is being killed: its pointer home (no pose change: that room goes). */
+    /* A walking slot: another ship than its own that dies around it throws it out (asked for the ship
+     * itself, before its rooms); the room it went to is being killed: its pointer home (no pose change). */
     for (unsigned k = 2; component && k <= PILOT_SLOTS; k++) {
         if (pslots[k].walk_room == component) {
             pfbody_walk_home(k, 0);
+        } else if (pslots[k].walk_room) {
+            pvehk_thrown_out(k, component);
         }
     }
     if (!mask || !component) {

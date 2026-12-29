@@ -95,7 +95,9 @@ fn ours() -> Address {
 pub(super) fn restore() -> bool {
     for (i, &entry) in ENTRIES.iter().enumerate() {
         let bit = 1 << i;
-        if TAKEN.get() & bit != 0 && patch::swap_entry(image::address(entry), ours(), image::address(FUNCTION)) {
+        if TAKEN.get() & bit != 0
+            && patch::swap_entry(image::address(entry), ours(), image::address(FUNCTION))
+        {
             TAKEN.set(TAKEN.get() & !bit);
         }
     }

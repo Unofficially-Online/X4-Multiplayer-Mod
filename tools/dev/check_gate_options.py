@@ -203,6 +203,7 @@ PROBE_OPTIONS = {
     'native_gate_ui_codes': (('true',), (), None),   # presentation/ui/replay/ui_codes.h
     'native_gate_zone_pending': (('true',), (), None),
     'native_gate_shield_settle': (('true',), (), None),   # x4/physics/shield_settle.h
+    'native_gate_write_back_order': (('true',), ('native_gate_world_identities',), None),   # x4/physics/write_back.h
     'native_gate_anark_watch': (('true',), (), None),
     'native_gate_anim_listeners': (('true', 'scopes'), (), None),
     'native_gate_undock_screen': (('true',), (), None),
@@ -267,6 +268,8 @@ PROBE_REQUIRES_ALL = {
     'native_gate_offer_monitor': (('true',), ('native_gate_md_media',)),   # players/missions/ui_missions/capture.h: the offer's interaction
     'native_gate_shared_chains': (('true',), ('native_gate_shared_listeners', 'native_gate_missions_per_player')),   # players/slots/pilot_death.h chains
     'native_gate_shared_groups': (('true',), ('native_gate_missions_per_player',)),   # players/missions/mission_owners.h groups
+    'native_gate_mod_events': (('true',), ('native_gate_missions_per_player',)),   # x4/mission_owners/mods.h
+    'native_gate_company_ai_frames': (('true',), ('native_gate_missions_per_player_ai_frames',)),   # players/missions/mission_owners/ai.h
     'native_gate_conversation_ends': (('true',), ('native_gate_conversation_slots',)),   # presentation/ui/replay/conversation_owner.h ends
     'native_gate_shared_kinds': (('true',), ('native_gate_shared_listeners',)),   # players/slots/pilot_death.h pvehk_now
     'native_gate_faction_notices': (('true',), ('native_gate_shared_listeners',)),   # players/factions/faction_notices.h
@@ -752,7 +755,7 @@ def pilot_foot_slots_rules(config_text, enabled):
 UI_REPLAY_FAMILIES = ('travel', 'target', 'orders', 'autopilot', 'dock', 'weapons', 'missiles', 'queue', 'events', 'flight', 'trade', 'missions', 'build',
                       'assets', 'conversation', 'faction', 'inventory')
 UI_GUARD_GROUPS = ('flight', 'orders', 'fleet', 'trade', 'faction', 'assets', 'build', 'conflict', 'missions', 'events', 'conversation',
-                   'session', 'cheat', 'editor')   # presentation/ui/replay/ui_guard.h, in its order
+                   'session', 'cheat', 'editor', 'mods', 'reads')   # presentation/ui/replay/ui_guard.h, in its order
 
 
 def ui_replay_rules(config_text, enabled):
@@ -1642,7 +1645,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('config', type=Path, help='config.lua or config.lua.append')
     args = p.parse_args(argv)
-    options, failures, report = check_report(args.config.read_text())
+    options, failures, report = check_report(args.config.read_text(encoding='utf-8'))
     print(f'options={options}')
     if report and report.get('bare'):
         print('DEFAULTS_OFF native_gate_defaults = false: the bare config is checked')

@@ -175,9 +175,9 @@ struct BusyGroup {
 }
 
 /// Canonical resting entries and busy groups collected during one `update` pass on the frame thread.
-static P1_REST: [Cell<RestTruth>; BOUND] = [const {
-    Cell::new(RestTruth { component: Address::NULL, record: Address::NULL, group: 0, state: 0 })
-}; BOUND];
+static P1_REST: [Cell<RestTruth>; BOUND] =
+    [const { Cell::new(RestTruth { component: Address::NULL, record: Address::NULL, group: 0, state: 0 }) };
+        BOUND];
 /// The groups that are not at rest.
 static P1_BUSY: [Cell<BusyGroup>; BOUND] =
     [const { Cell::new(BusyGroup { component: Address::NULL, group: 0 }) }; BOUND];
@@ -256,9 +256,7 @@ pub fn update(player: Address) -> u32 {
         let mut p1_valid = false;
         if !p1.is_null() {
             if !walk(p1, Address::NULL, |list, component, entry| {
-                if list == 1
-                    && !entry.offset(8).read::<Address>().is_some_and(|b| b.is_null())
-                {
+                if list == 1 && !entry.offset(8).read::<Address>().is_some_and(|b| b.is_null()) {
                     return;
                 }
                 let Some(head) = entry.read::<[i32; 8]>() else {
@@ -270,8 +268,7 @@ pub fn update(player: Address) -> u32 {
                 let group = group_none
                     .and_then(|_| record.offset(GROUP).read::<i32>())
                     .unwrap_or(group_none.unwrap_or(0));
-                let (state, queued, count, lock) =
-                    (head[4], head[5], head[6], head[7].to_ne_bytes()[0]);
+                let (state, queued, count, lock) = (head[4], head[5], head[6], head[7].to_ne_bytes()[0]);
                 if matches!(state, 2 | 4) && queued == 0 && count == 0 && lock == 0 {
                     if p1_count < BOUND {
                         P1_REST[p1_count].set(RestTruth { component, record, group, state });
@@ -293,11 +290,8 @@ pub fn update(player: Address) -> u32 {
         let table = TruthTable { rest: &P1_REST[..p1_count], busy: &P1_BUSY[..busy_count], group_none };
         let truth = p1_valid.then_some(&table);
         if !walk(player, Address::NULL, |list, component, entry| {
-            let boxed = if list == 0 {
-                Some(false)
-            } else {
-                entry.offset(8).read::<Address>().map(|b| !b.is_null())
-            };
+            let boxed =
+                if list == 0 { Some(false) } else { entry.offset(8).read::<Address>().map(|b| !b.is_null()) };
             match boxed {
                 Some(false) => rested += settle_with_truth(entry, component, truth),
                 Some(true) if c_api::door_rest_on() != 0 => door_rest(entry),

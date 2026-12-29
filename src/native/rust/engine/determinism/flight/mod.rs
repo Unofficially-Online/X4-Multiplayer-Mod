@@ -3,11 +3,13 @@
 
 // Modules (one line each, sorted).
 pub mod dock;
+pub(crate) mod dock_pause;
 pub mod dock_store;
 #[allow(clippy::module_inception)] // the folder's own module (flight.h)
 pub mod flight;
 pub mod near_solver;
 pub mod own_solver;
+pub(crate) mod place_boxes;
 pub mod solver_init;
 pub mod solver_init_sites;
 pub mod spline;

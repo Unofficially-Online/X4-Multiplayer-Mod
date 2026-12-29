@@ -47,7 +47,7 @@ static int pres_status(char *out, size_t capacity) {
     int n = snprintf(
             out, capacity,
             " present=%s present_why=%s present_slot=%u scopes=%lld ui=%lld render=%lld local=%lld refills=%lld picks=%lld skipped=%lld "
-            "refused=%lld/%lld/%s targets=%lld/%llx faults=%lld camera_mode=%d asks=%llx/%llx/%llx hud=%d/%lld rng_moved=%lld walk_hud=%d/%lld plan=%d/%lld/%lld/%lld/%lld clicks=%lld foot=%lld/%lld",
+            "refused=%lld/%lld/%s targets=%lld/%llx faults=%lld camera_mode=%d asks=%llx/%llx/%llx hud=%d/%lld rng_moved=%lld walk_hud=%d/%lld covers=%lld plan=%d/%lld/%lld/%lld/%lld clicks=%lld foot=%lld/%lld",
             pres_stage, pres_why, pres_slot, (long long)pres_scopes, (long long)pres_ui,
             (long long)pres_render, (long long)pres_local, (long long)pres_refills, (long long)pres_picks,
             (long long)pres_skipped, (long long)pres_refused, (long long)pres_refused_player,
@@ -55,7 +55,7 @@ static int pres_status(char *out, size_t capacity) {
             (long long)pres_faults, mode, (unsigned long long)pres_asked_ship,
             (unsigned long long)pres_asked_controlled, (unsigned long long)pres_asked_zone, pres_hud,
             (long long)pres_anchor_moves, (long long)pres_rng_moved, pres_walk_hud,
-            (long long)pres_walk_scopes, pres_plan_state, (long long)pres_plan_changes,
+            (long long)pres_walk_scopes, (long long)pres_covers, pres_plan_state, (long long)pres_plan_changes,
             (long long)pres_plan_faults, (long long)pres_plan_unreadable, (long long)pres_plan_kicks,
             (long long)pres_clicks, (long long)pres_foot_scopes, (long long)pres_foot_moved);
     if (n <= 0 || (size_t)n >= capacity) {

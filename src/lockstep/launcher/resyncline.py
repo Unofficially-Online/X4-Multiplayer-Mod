@@ -13,6 +13,7 @@ TICK_S = 2.0   # the line's seconds are written again this often during one long
 
 HOST_SAVING = 'The host is saving the game'
 HOST_MAKING = 'The host is making the continued game'
+HOST_FAILED = 'The host could not open the continued game'
 HOST_SENDING = 'The host is sending the game'
 YOU_SENDING = 'Sending the game to the other players'
 YOU_PACKING = 'Packing the game for the other players'

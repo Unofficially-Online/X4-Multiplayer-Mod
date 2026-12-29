@@ -23,6 +23,8 @@ pub fn reset() {
     c::cam_last_motion.set(0);
     c::walk_motion.set(0);
     c::walk_last_valid.set(0);
+    c::shaken.set(0);
+    c::walk_shaken.set(0);
 }
 
 /// Validate the complete bank before publishing any of its identifying fields.
@@ -77,6 +79,7 @@ fn anchor_motion(cam: &Camera, anchor: Address) {
     c::cam_last.set(current);
     c::cam_last_anchor.set(anchor);
     c::cam_last_valid.set(1);
+    c::shaken.set(c::shake_sampled());
 }
 
 /// Measure room-relative motion only across matching keys and anchors.
@@ -117,8 +120,15 @@ fn view_angles(rotation: &[f64; 9]) -> (f64, f64) {
 fn walk_sample(anchor: Address, count: usize) {
     c::walk_motion.set(0);
     let active = count >= 3 && (c::walk_on.get() != 0 || c::prediction() != 0) && walking();
+    let shaken = active && c::shaken.get() != 0;
+    c::walk_shaken.set(i32::from(shaken));
     let (room, current, landed) = if active {
-        (c::key(2), pose::decode(&c::raw(2)), c::landing())
+        let mut current = pose::decode(&c::raw(2));
+        if shaken {
+            c::shake_off(&mut current);
+        }
+        c::walk_rest.set(current);
+        (c::key(2), current, c::landing())
     } else {
         (Address::NULL, pose::IDENTITY, 0)
     };

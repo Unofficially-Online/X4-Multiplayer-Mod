@@ -92,6 +92,8 @@ pub fn status(row: &mut Row<'_>, capacity: usize) -> i32 {
         .append_i64(value(&c.class_refused))
         .append_text(" persons=")
         .append_i64(value(&c.persons))
+        .append_text(" no_angle=")
+        .append_i64(value(&c.no_angle))
         .append_text(" turn=")
         .append_i64(value(&c.via_answers))
         .append_text("/")

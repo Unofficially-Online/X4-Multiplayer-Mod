@@ -346,6 +346,7 @@ x4::c_api! {
         fn body_back_clear() = "memset(pfbody_back, 0, sizeof(pfbody_back))";
         fn set_body_stage(stage: CText) = "(void)(pfbody_stage = stage)";
         fn body_kill_install() -> c_int = "pfbody_kill_install()";
+        fn body_place_seat(k: c_uint) = "pfbody_place_seat(k)";
         fn pctl_offset(i: c_uint) -> u16 = "pjoin_pctl_offsets[i]";
         fn m5_put(out: *mut c_char, capacity: usize, n: c_int, t: u64) -> c_int = "pjoin_m5_put(out, capacity, n, t)";
         fn m5_reset() = "pjoin_m5_reset()";

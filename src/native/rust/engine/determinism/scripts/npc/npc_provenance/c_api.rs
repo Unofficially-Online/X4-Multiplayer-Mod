@@ -6,9 +6,9 @@
 //! reads are imports.
 use core::ffi::c_char;
 
+use crate::win_ffi::c_ulong;
 use x4::Address;
 use x4::c::{Opaque, c_int, c_uint, flag, get, put};
-use crate::win_ffi::c_ulong;
 
 use super::cues_read;
 use super::frames_scope;

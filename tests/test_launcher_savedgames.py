@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -179,6 +180,23 @@ class SavedGamesTests(unittest.TestCase):
         self.assertEqual(kinds, [('periodic', 1800), ('periodic', 2400), ('periodic', 3000), ('player', 100)])
         self.assertIn('2 older autosave(s) deleted', log[0])
 
+    def test_a_name_is_known_again_as_the_game_wrote_it(self):
+        """The game leaves some characters out of a name, so the save has it without them (soak, 27 Dec: a player with
+        a parenthesis waited for the host's Allow at every Continue)."""
+        for typed, saved in (('Ben (north)', 'Ben north'), ('Ben: the *best*', 'Ben the best'), ('[ABC] Ben', 'ABC Ben'), ('Ben ( ) K', 'Ben K'),
+                             ('<Ben>', 'Ben'), ('Ben (north) (2)', 'Ben north')):
+            self.assertEqual(savedgames.name_key(typed), savedgames.name_key(saved), typed)
+        self.assertNotEqual(savedgames.name_key('Ben (north)'), savedgames.name_key('Ben'))
+        self.assertIsNone(savedgames.name_key('()'))
+        players = [{'slot': 1, 'host': True, 'name': 'Ana'}, {'slot': 2, 'name': 'Ben (north)'}]
+        self.assertEqual(nethost.takeover_rows(players, {2: 'Ben north'}, set()), [])
+        self.assertEqual(savedgames.own_slot({'names': {1: 'Ana', 2: 'Ben north'}, 'players': 2}, 'Ben (north)'), (2, 'name'))
+
+    def test_the_characters_left_out_are_the_games(self):
+        core = (Path(__file__).resolve().parents[1] / 'tools/dev/native_gate_chat_core.lua').read_text(encoding='utf-8')
+        listed = re.search(r'local NAME_OUT=\{([^\n]*)\}\n', core).group(1)
+        self.assertEqual({int(code, 16) for code in re.findall(r'\[(0x[0-9a-f]+)\]=true', listed)}, set(savedgames.NOT_IN_GAME_NAMES))
+
     def test_name_keys_ignore_case_and_spaces_and_name_no_one(self):
         self.assertEqual(savedgames.name_key(' Tobi '), savedgames.name_key('tobi'))
         self.assertNotEqual(savedgames.name_key('Tobi'), savedgames.name_key('Ana'))
@@ -211,6 +229,11 @@ class SavedGamesTests(unittest.TestCase):
         self.assertIn('cannot join once it runs', note)
         self.assertTrue(savedgames.match_note({1: 'Ana', 2: 'Tobi'}, 'Ana', 2).startswith('You play player 1 (Ana): '))
         self.assertTrue(savedgames.match_note({1: 'Ana', 2: 'Tobi'}, 'Tobi', 2).startswith('You play player 2 (Tobi): '))
+        # the page counts the slots by the commas between the names
+        self.assertEqual(savedgames.players_text({'names': {1: 'Smith, Ann', 2: ',', 4: 'Tobi'}, 'players': 4}),
+                         'Smith Ann, Player 2, Player 3, Tobi')
+        far = {1: 'Ana', 2: '\u73a9\u5bb6', 3: '\u041e\u043b\u044f', 4: 'Tobi\U0001f680'}   # X4 draws no letter of player 2's name
+        self.assertIn('\u73a9\u5bb6 (player 2), \u041e\u043b\u044f, Tobi\U0001f680 join', savedgames.match_note(far, 'Ana', 4))
         self.assertTrue(savedgames.match_note({}, '', 3, 3).startswith('You play player 3: your own ship and missions, where you '
                                                                        'were. Player 1, Player 2 join in the lobby'))
         from lockstep.launcher import saves
@@ -535,7 +558,7 @@ class FlowTests(unittest.TestCase):
 
         flow = netplay.Flow.__new__(netplay.Flow)
         flow.backend, flow.state, flow.log = Backend(), netplay.State(), lambda *_: None
-        flow.job = None   # not the flow's job: its page lines are not shown
+        flow.job, flow.config = None, netplay.FlowConfig(kit=None, release='r')   # not the flow's job: its page lines are not shown
         older_id = hashlib.sha256(older.read_bytes()).hexdigest()[:16]
         job = nethost.HostJob(flow, netplay.parse_request(f'CONTINUE|0|{older_id}|'))
         job.progress = lambda *_: None

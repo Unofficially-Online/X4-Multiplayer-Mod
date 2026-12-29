@@ -3,8 +3,8 @@
 //! replay's state, the probe frame, pilot_stock_view's compare-and-swap, the pins, Lua's tolstring.
 use core::ffi::{c_char, c_int, c_uint};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::state::CText;
 use x4::{Address, Row};
 

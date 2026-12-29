@@ -149,13 +149,30 @@ function M.busy_other(view)
   return slot, slot and sync.busy[slot]
 end
 
+-- Player slot's name in a sentence: as the chat draws it (view.shown), else as told.
+function M.name_in(view, slot, none)
+  return tostring(view.shown and view.shown[slot] or view.names and view.names[slot] or ((none or 'Player ') .. slot))
+end
+
+-- The first `bytes` bytes of a text, a letter of several bytes whole or not at all: X4 stops drawing at half a letter.
+function M.cut(text, bytes)
+  text = tostring(text)
+  while bytes > 0 and bytes < #text and text:byte(bytes + 1) >= 0x80 and text:byte(bytes + 1) < 0xC0 do
+    bytes = bytes - 1
+  end
+  return text:sub(1, bytes)
+end
+
 function M.busy_text(view)
+  if view.sync and view.sync.own_line and view.sync.age <= M.STALE_S then
+    return 'your internet connection is down: waiting for it'
+  end
   local slot, seconds = M.busy_other(view)
   if not slot then
     return nil
   end
   return string.format('waiting for %s: its game is busy (%d s)',
-    tostring(view.names and view.names[slot] or ('Player ' .. slot)):sub(1, 24), seconds or 0)
+    M.name_in(view, slot), seconds or 0)
 end
 
 -- What sets the step rate now, in words; nil without the dynamic step rate.
@@ -168,7 +185,7 @@ function M.rate_text(view)
   if rate.why == 'a' and rate.slot == view.slot then
     text = '   as fast as this PC can'
   elseif rate.why == 'a' and rate.slot > 0 then
-    text = '   as fast as ' .. tostring(view.names and view.names[rate.slot] or ('player ' .. rate.slot)):sub(1, 24) .. "'s PC can"
+    text = '   as fast as ' .. M.name_in(view, rate.slot, 'player ') .. "'s PC can"
   elseif rate.why == 'b' then
     text = '   as fast as the connection allows'
   elseif rate.why == 'c' then
@@ -214,6 +231,7 @@ function M.parse(text)
     mismatches = tonumber(f[2]) or 0, first = tonumber(f[3]), diverged = f[4] == '1', digests = pairs_of(f[5]), rtt = rtt,
     k = tonumber(f[7]), pilot = tonumber(f[8]), held = f[9] and M.shares(f[9]) or nil, rate = M.rate_of(f[10]),
     busy = M.busy_of(f[14] or (#f < 13 and f[11]) or ''),
+    own_line = view:match('|c,%d+,[1-8,]+$') ~= nil,   -- the relay's word to the host alone: this PC's own line is down
     split = f[13] and s1 and {start = tonumber(s1), last = tonumber(s2)} or nil, net = numbers(f[12]), step_ms = numbers(f[13])}
 end
 
@@ -426,7 +444,7 @@ function M.lines(view)
     local name = type(view.names) == 'table' and view.names[slot] or ('Player ' .. slot)
     local numbers, slows = M.player_numbers(view, slot)
     out[#out + 1] = {label = slot == 1 and 'Players' or '', slot = slot,
-      text = (string.format('%d %-16s %s', slot, tostring(name):sub(1, 16), numbers):gsub('%s+$', ''))}
+      text = (string.format('%d %-16s %s', slot, M.cut(name, 16), numbers):gsub('%s+$', ''))}
     if slows then
       out[#out + 1] = {label = '', text = '  ' .. slows, color = 'text_warning'}
     end
@@ -546,16 +564,18 @@ function M.read()
   view.target = M.hz_now()
   view.uptime = t - (M.started_at or t)
   view.release = M.release
-  local names = {}
+  local names, shown = {}, {}
   local chat = X4LAN_CHAT
   for slot = 1, tonumber(M.clients) or 0 do
     local ok, name = false, nil
     if type(chat) == 'table' and type(chat.section) == 'table' and type(chat.section.name_of) == 'function' then
       ok, name = pcall(chat.section.name_of, slot)
+      local oks, drawn = pcall(chat.section.shown or chat.section.name_of, slot)
+      shown[slot] = oks and type(drawn) == 'string' and drawn or nil
     end
     names[slot] = ok and type(name) == 'string' and name or ('Player ' .. slot)
   end
-  view.names = names
+  view.names, view.shown = names, shown
   local okn, network = false, nil
   if type(M.network) == 'function' then
     okn, network = pcall(M.network)
@@ -802,7 +822,7 @@ function M.perf_verdict(view)
     if slot == view.slot then
       return 'this PC is the slowest: the others wait for it', 'text_warning'
     end
-    return 'waiting for ' .. tostring(view.names and view.names[slot] or ('Player ' .. slot)):sub(1, 24), 'text_warning'
+    return 'waiting for ' .. M.name_in(view, slot), 'text_warning'
   end
   if now.busy > now.slot then
     return string.format('this PC needs %.0f ms a step, full speed allows %.0f', now.busy, now.slot), 'text_warning'
@@ -840,7 +860,7 @@ function M.box_lines(view)
     local held = fresh and sync.held and sync.held[slot]
     local numbers, slows = M.player_numbers(view, slot)
     local name = type(view.names) == 'table' and view.names[slot] or ('Player ' .. slot)
-    row(slot == 1 and 'Players' or '', (string.format('%d %-12s %s%s', slot, tostring(name):sub(1, 12), numbers,
+    row(slot == 1 and 'Players' or '', (string.format('%d %-12s %s%s', slot, M.cut(name, 12), numbers,
       held and string.format('   waited for it %d%%', math.floor(held + 0.5)) or ''):gsub('%s+$', '')), nil, slot)
     if slows then
       row('', '  ' .. slows, 'text_warning')
@@ -1843,7 +1863,7 @@ local function stall_draw(elapsed, kind, serial, x, y, age, step)
       local line = 'Waiting for the session'
       if target then
         local chat = X4LAN_CHAT and X4LAN_CHAT.section
-        local name = chat and chat.name_of and chat.name_of(target)
+        local name = chat and chat.name_of and (chat.shown or chat.name_of)(target)
         if type(name) ~= 'string' or name == '' then name = 'Player ' .. target end
         line = 'Waiting for ' .. name .. ' (busy)'
       end

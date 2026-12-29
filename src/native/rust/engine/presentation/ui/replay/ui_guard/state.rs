@@ -5,6 +5,7 @@
 use core::ffi::c_char;
 
 use x4::c::Opaque;
+use x4::lua::LuaState;
 use x4::state::CText;
 use x4::{Address, AtomicI64, AtomicU64, Cell};
 
@@ -61,6 +62,8 @@ pub struct State {
     pub claim_why: Cell<CText>,
     /// lua_tolstring, set at the arming: the rows' Lua arguments (uiguard_lua_string).
     pub lua_string: Cell<Option<LuaStringFn>>,
+    /// X4's Lua, as the arming was called from it: whose stack names the page that calls an export.
+    pub lua: Cell<Option<LuaState>>,
     /// Why a claim's handler refused this call, empty none; written by the handlers (uiguard_detail).
     pub detail: Cell<[c_char; ARGS_TEXT]>,
     /// The refusals waiting for the probe's log (uiguard_ring).
@@ -107,6 +110,7 @@ pub static STATE: State = State {
     claim_by: Cell::new([None; MAX]),
     claim_why: Cell::new(CText::of(c"-")),
     lua_string: Cell::new(None),
+    lua: Cell::new(None),
     detail: Cell::new([0; ARGS_TEXT]),
     ring: Cell::new([NO_REFUSAL; RING as usize]),
     ring_head: Cell::new(0),

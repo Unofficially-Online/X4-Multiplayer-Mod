@@ -1,8 +1,8 @@
 //! What the C unit sees of the runtime IDs while C code still reads them (tools/dev/rust_shell.py), and what they
 //! ask of C: the gate's state, the identities, the created hook, the joiner's lists, guidance local, and the kept
 //! C parts (the frame registers of c_kept.h, Remove's patch of c_kept_patch.h).
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::data::{ai_script, ai_script_context, component, destructible, id_registry, md_cue, memory};
 use x4::data::{script_event_handler, ui_element, universe_id};
 use x4::thunk::Slot;
@@ -158,6 +158,7 @@ x4::c_api! {
         rid_ui_elements_on: c_int = STATE.ui_elements_on;
         rid_ui_element_allocs: Volatile<i64> = STATE.ui_element_allocs;
         rid_load_ui_calls: Volatile<i64> = STATE.load_ui_calls;
+        rid_load_maps: Volatile<i64> = STATE.load_maps;
         rid_ui_element_misses: Volatile<i64> = STATE.ui_element_misses;
         rid_setatt_object: Option<extern "C" fn() -> Opaque> = STATE.setatt_object;
         rid_body_pending_n: Volatile<c_long> = STATE.body_pending_n;

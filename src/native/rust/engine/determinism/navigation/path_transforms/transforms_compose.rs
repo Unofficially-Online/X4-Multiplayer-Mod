@@ -6,16 +6,16 @@ use x4::data::{class_id, component, pathing_manager, thread_state};
 use x4::guard::{self, Filter};
 use x4::{Address, AtomicI64, Ordering, gate};
 
-use super::c_api::{
-    self, CommonAncestorFn, ContainsFn, FrameFn, GtrFn, HierFn, PartPoseFn, WalkObjFn,
+use super::c_api::{self, CommonAncestorFn, ContainsFn, FrameFn, GtrFn, HierFn, PartPoseFn, WalkObjFn};
+use super::chains_read::{
+    Chain, ChainObject, chain_read, is_ancestor, is_class, overlaid, published_differs,
 };
-use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, is_class, overlaid, published_differs};
 use super::rows_write::{CallRow, call_row_write};
 use super::state::{STATE, stage_set};
 use super::types::{
-    CLASS_SECTOR, Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Motion, Outcome, PART_STATIC_POSE_OFF, REFCOUNT_OFF,
-    REFSTATE_OFF, SITE_AVOID, SITE_DOCK, SITE_ROUTE, SITE_TARGET_POINT, SITE_WALK_END_VEL, SITE_WALK_VEL,
-    SPACE_BOX_OFF,
+    CLASS_SECTOR, Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Motion, Outcome, PART_STATIC_POSE_OFF,
+    REFCOUNT_OFF, REFSTATE_OFF, SITE_AVOID, SITE_DOCK, SITE_ROUTE, SITE_TARGET_POINT, SITE_WALK_END_VEL,
+    SITE_WALK_VEL, SPACE_BOX_OFF,
 };
 use crate::perf::picture::tripwire;
 use crate::presentation::render::render_display;
@@ -290,10 +290,7 @@ fn dock_compose(
             None
         };
     let parent_a = if vel_in.is_some() {
-        call.a
-            .offset(component::PARENT.offset)
-            .read::<Address>()
-            .filter(|p| !p.is_null() && *p != to)
+        call.a.offset(component::PARENT.offset).read::<Address>().filter(|p| !p.is_null() && *p != to)
     } else {
         None
     };
@@ -328,9 +325,12 @@ fn dock_compose(
     out
 }
 
-
 /// The first common live ancestor of a and b within DEPTH links each, NULL none, reading parents via `parent_of`.
-fn common_ancestor_with(a: Address, b: Address, mut parent_of: impl FnMut(Address) -> Option<Address>) -> Address {
+fn common_ancestor_with(
+    a: Address,
+    b: Address,
+    mut parent_of: impl FnMut(Address) -> Option<Address>,
+) -> Address {
     let mut above = [Address::NULL; DEPTH];
     let mut n = 0;
     let mut link = a;
@@ -453,10 +453,7 @@ fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -
             None
         };
     let parent_a = if vel_in.is_some() && call.a != c {
-        call.a
-            .offset(component::PARENT.offset)
-            .read::<Address>()
-            .filter(|p| !p.is_null() && *p != c)
+        call.a.offset(component::PARENT.offset).read::<Address>().filter(|p| !p.is_null() && *p != c)
     } else {
         None
     };
@@ -514,7 +511,6 @@ fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -
     out
 }
 
-
 /// The chain from `x` to the common ancestor `c` (C's `!c ? 0 : x == c ? 1 : ptf_chain(x, c, ..)`).
 fn chain_to(x: Address, c: Address) -> (Chain, ChainObject) {
     if c.is_null() {
@@ -564,10 +560,7 @@ fn sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Add
     let vel_addr = frame_vel(context);
     let vel_in = if STATE.mode.get() != Mode::OBSERVE { vel_nonzero(vel_addr) } else { None };
     let parent_a = if vel_in.is_some() && call.a != c {
-        call.a
-            .offset(component::PARENT.offset)
-            .read::<Address>()
-            .filter(|p| !p.is_null() && *p != c)
+        call.a.offset(component::PARENT.offset).read::<Address>().filter(|p| !p.is_null() && *p != c)
     } else {
         None
     };
@@ -743,10 +736,7 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
         moved.0 = vel.load_plain::<[f32; 8]>();
     }
     let parent_a = if vel_in.is_some() {
-        call.a
-            .offset(component::PARENT.offset)
-            .read::<Address>()
-            .filter(|p| !p.is_null() && *p != call.b)
+        call.a.offset(component::PARENT.offset).read::<Address>().filter(|p| !p.is_null() && *p != call.b)
     } else {
         None
     };
@@ -904,13 +894,17 @@ pub fn space_box_compose(
 }
 
 /// Whether `part_pose` (`0x74c545 -> 0x74ccb0`) should return deterministic static `part + 0xf0`.
-fn part_pose_should_divert(mode: Mode, nested: bool, is_pass: bool, tls_present: bool, view: Option<u32>) -> bool {
+fn part_pose_should_divert(
+    mode: Mode,
+    nested: bool,
+    is_pass: bool,
+    tls_present: bool,
+    view: Option<u32>,
+) -> bool {
     if mode == Mode::OBSERVE {
         return false;
     }
-    nested
-        || (is_pass && view == Some(0))
-        || (mode == Mode::ALL_OUTSIDE && (!tls_present || view == Some(0)))
+    nested || (is_pass && view == Some(0)) || (mode == Mode::ALL_OUTSIDE && (!tls_present || view == Some(0)))
 }
 
 /// Site 23 (`part_pose`: `0x74c545 -> 0x74ccb0`): return deterministic static `part + 0xf0` instead of the
@@ -1101,16 +1095,16 @@ mod tests {
     use x4::Address;
 
     use super::{
-        Context, DockSiblingWalk, NativeFn, common_ancestor_live_with, dock_sibling_walk_with, inv_rotate_vel,
-        native, part_pose_should_divert, resolve_target_b_with, rotate_vel, sibling_matrix, space_box_local,
-        walk_obj_with,
+        Context, DockSiblingWalk, NativeFn, common_ancestor_live_with, dock_sibling_walk_with,
+        inv_rotate_vel, native, part_pose_should_divert, resolve_target_b_with, rotate_vel, sibling_matrix,
+        space_box_local, walk_obj_with,
     };
     use crate::determinism::navigation::path_transforms::chains_read::{Chain, ChainObject};
     use crate::determinism::navigation::path_transforms::types::{
         AVOID_WALK_PATCHES, AVOID_WALKS, COMMON_ANCESTOR_RVA, Call, IDENTITY, Matrix, Mode, PAGE_BYTES,
-        PART_POSE_RVA, SITE_AVOID, SITE_CALLS, SITE_COMMON_ANCESTOR, SITE_DOCK, SITE_FORMATION, SITE_PART_POSE,
-        SITE_ROUTE, SITE_SPACE_BOX, SITE_TARGET_POINT, SITE_WALK_END_VEL, SITE_WALK_OBJ, SITE_WALK_VEL, SITES,
-        SPACE_BOX_RVA, STUBS_BYTES, SiteTarget, WALK_OBJ_RVA,
+        PART_POSE_RVA, SITE_AVOID, SITE_CALLS, SITE_COMMON_ANCESTOR, SITE_DOCK, SITE_FORMATION,
+        SITE_PART_POSE, SITE_ROUTE, SITE_SPACE_BOX, SITE_TARGET_POINT, SITE_WALK_END_VEL, SITE_WALK_OBJ,
+        SITE_WALK_VEL, SITES, SPACE_BOX_RVA, STUBS_BYTES, SiteTarget, WALK_OBJ_RVA,
     };
 
     /// All 29 redirected sites have valid indexing, expected call targets, unique names, non-overlapping 5-byte
@@ -1244,7 +1238,10 @@ mod tests {
         assert_eq!(walk_obj_with(ship, true, Address::NULL, parent_of, is_obj), Some(ship));
         assert_eq!(walk_obj_with(ship, false, Address::NULL, parent_of, is_obj), Some(Address::NULL));
         assert_eq!(walk_obj_with(part, true, ship, parent_of, is_obj), Some(Address::NULL));
-        assert_eq!(walk_obj_with(Address::NULL, false, Address::NULL, parent_of, is_obj), Some(Address::NULL));
+        assert_eq!(
+            walk_obj_with(Address::NULL, false, Address::NULL, parent_of, is_obj),
+            Some(Address::NULL)
+        );
 
         assert_eq!(
             common_ancestor_live_with(part, zone_b, true, true, Address::NULL, parent_of),
@@ -1258,10 +1255,7 @@ mod tests {
             common_ancestor_live_with(ship, ship, false, false, Address::NULL, parent_of),
             Some(zone_a)
         );
-        assert_eq!(
-            common_ancestor_live_with(part, ship, true, true, Address::NULL, parent_of),
-            Some(ship)
-        );
+        assert_eq!(common_ancestor_live_with(part, ship, true, true, Address::NULL, parent_of), Some(ship));
         assert_eq!(
             common_ancestor_live_with(part, ship, true, false, Address::NULL, parent_of),
             Some(zone_a)
@@ -1296,10 +1290,7 @@ mod tests {
         let sector = Address::new(0x1000);
 
         // Non-null b is returned unchanged without consulting parent_of.
-        assert_eq!(
-            resolve_target_b_with(14, ship, zone, |_| panic!("parent_of not needed")),
-            Some(zone)
-        );
+        assert_eq!(resolve_target_b_with(14, ship, zone, |_| panic!("parent_of not needed")), Some(zone));
         // Non-dock site with b == NULL stays None (TRIVIAL).
         assert_eq!(resolve_target_b_with(0, ship, Address::NULL, |_| Some(zone)), None);
         // big_fight (14) and chase (15) with b == NULL resolve to a's live parent.
@@ -1334,13 +1325,8 @@ mod tests {
         /// Unused GetTransformRelativeTo placeholder for test `Context`.
         extern "C" fn unused_gtr(_: *mut c_void, _: *mut f32, _: f64, _: *mut c_void, _: u8) {}
 
-        let call = Call {
-            site: 15,
-            a: Address::new(0x1110),
-            out: Address::new(0x2220),
-            b: Address::NULL,
-            flag: 0,
-        };
+        let call =
+            Call { site: 15, a: Address::new(0x1110), out: Address::new(0x2220), b: Address::NULL, flag: 0 };
         let ctx = Context {
             class: 0,
             tls: Address::NULL,

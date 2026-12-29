@@ -3,8 +3,8 @@
 //! call, the Jolt entry's answer, the Lua methods, and the C this module asks for (accept_ui).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, flag, row_length, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag, row_length, slice_mut};
 use x4::data::job_thread_manager::global::INSTANCE as JOB_THREAD_MANAGER;
 use x4::data::job_thread_manager::proposed::WORKERS;
 use x4::data::path_batch::proposed::function::{CONSTRUCT_LIST, DESTROY_RANGE, VECTOR_RESERVE};

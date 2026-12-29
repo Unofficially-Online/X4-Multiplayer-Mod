@@ -41,7 +41,7 @@ static void join_moved_rows(uint64_t tick) {
     if (!join_shape_hold_on) {
         return;
     }
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s), **list = NULL;
         uint64_t slots = 0;
         if (!system || !join_read(system + 0x10, &slots, 8) || slots > 0x800000u ||

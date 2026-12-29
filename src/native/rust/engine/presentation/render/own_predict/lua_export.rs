@@ -90,7 +90,8 @@ pub fn own_predict_feel(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.own_predict_frame(tick): one step; the per-tick row, or nil and a reason (lua_own_predict_frame).
+/// gate.own_predict_frame(tick[, 0]): one step; the per-tick row, or nil and a reason (lua_own_predict_frame). With 0
+/// the row is not made (nobody writes it at this step): 1.
 pub fn own_predict_frame(lua: &mut Lua) -> i32 {
     let tick = lua.number(1);
     let mut out = [0u8; FRAME_BYTES];
@@ -103,6 +104,10 @@ pub fn own_predict_frame(lua: &mut Lua) -> i32 {
         && (1.0..TICK_LIMIT).contains(&tick)
         && frames_compute::frame(to_u64_c(tick), &mut why)
     {
+        if lua.text(2).is_some_and(|rowless| rowless == b"0") {
+            lua.push_flag(true);
+            return 1;
+        }
         n = c_api::row_into(out.as_mut_ptr().cast::<c_char>(), FRAME_BYTES);
     }
     if n != 0 {

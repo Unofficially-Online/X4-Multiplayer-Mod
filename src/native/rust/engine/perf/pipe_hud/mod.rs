@@ -3,7 +3,8 @@
 //! `1` = the new order alone (the probe's step first, X4's UI move after it, both on the MoveWorker); `2` = the UI move on
 //! the helper (`ui_replay::ui_thread`'s worker and rendezvous); it is waited for before slot 10, which draws the UI.
 //! `3` = on the helper inside slot 10, beside the walk of the player's camera (`cameras.rs`); `4` = as 3 in the steps where
-//! that saves more than the picture window, which such a step keeps shut (`choice.rs`), else the base's way.
+//! that saves more than the picture window, which such a step keeps shut (`choice.rs`), else the base's way; and only while
+//! this PC's player sits (`seat.rs`): on foot, and for a while after, every step goes as with `1`.
 //!
 //! What it adds to `X4MP_UI_THREAD=5`, which waited 2.2 ms a step for a helper that also ran our probe:
 //! - The probe's step (the lockstep work: it writes the world) runs on the MoveWorker, before the hand-over, once a step
@@ -15,6 +16,9 @@
 //!   `X4MP_PIPE_HUD_CORES=pres` puts it on the presentation's.
 pub(crate) mod cameras;
 pub(crate) mod choice;
+mod foot_way;
+mod outlines;
+mod seat;
 pub(crate) mod sound;
 pub(crate) mod view_blocks;
 pub(crate) mod view_switch;
@@ -98,9 +102,11 @@ pub(crate) fn beside_slots() -> bool {
     mode() == HELPER
 }
 
-/// This step's UI move leaves the MoveWorker's order (`X4MP_AB`'s off half and mode 1 keep it).
+/// This step's UI move leaves the MoveWorker's order (`X4MP_AB`'s off half and mode 1 keep it, mode 4 also while the player
+/// does not sit). Asked once a step, behind our own step.
 pub(crate) fn lends() -> bool {
-    mode() >= HELPER && ab::on(ab::Change::PipeHud) && (mode() >= CAMERA || sound::ordered())
+    let seated = mode() != CHOICE || seat::settled();
+    seated && mode() >= HELPER && ab::on(ab::Change::PipeHud) && (mode() >= CAMERA || sound::ordered())
 }
 
 /// The picture window may not open now. Its job keeps X4's player's own view and eye aside, shows its slot's and puts
@@ -108,8 +114,7 @@ pub(crate) fn lends() -> bool {
 /// that slot's ship in the simulation. In a step whose UI move waits for slot 10 this thread draws.
 pub(crate) fn holds_picture() -> bool {
     cameras::waits()
-        || (ui_thread::pending_here()
-            && crate::presentation::render::render_rng::early::presenting_other())
+        || (ui_thread::pending_here() && crate::presentation::render::render_rng::early::presenting_other())
 }
 
 /// Put the calling helper on its cores.
@@ -211,6 +216,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     }
     cameras::fields(row);
     choice::fields(row);
+    seat::fields(row);
     view_blocks::fields(row);
     view_switch::fields(row);
 }

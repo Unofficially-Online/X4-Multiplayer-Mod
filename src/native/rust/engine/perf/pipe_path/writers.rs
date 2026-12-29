@@ -23,6 +23,8 @@
 //!    calls (pilot_travel), a warp of the ship under its own hand, and five actions (weapon_writes.rs). Whatever is
 //!    missed shows in v3s_words_open. Not proven: that no script opens a scope while X4 holds a lock the pass needs. The
 //!    PCs would not part; the wait's limit would end the session (stop 242).
+//! 7. Beside the scripts alone: an object's state changed (whole, a wreck, being built; state_writes.rs), and its place
+//!    relative to its parent, or what moves it there (place_writes.rs).
 //!
 //! X4MP_PIPE_PATH=3 (stand.rs) adds three: Move's own call in the frame update, the first after the events, where the
 //! standing pass goes on; and an agent made, right before that takes the pathing manager's lock for writing. An agent
@@ -35,8 +37,9 @@
 //! pipe_zone_asks the temp zones asked while the pass was due (their waits are in pipe_moved_waits);
 //! pipe_weapons the script actions on a ship's weapons while the pass was due (weapon_writes.rs);
 //! pipe_scopes the players' scopes opened while the scripts' pass was due;
-//! pipe_wait_by, by cause (new parent, taken away, pose, velocity, zone, agent, weapons, scope): waits:time in them, us:time from Move's begin
-//! to them, us. The first of a step ends the pass's time beside Move, so these name what to cure next.
+//! pipe_states the objects' states changed while it was due (state_writes.rs);
+//! pipe_wait_by, by cause (new parent, taken away, pose, velocity, zone, agent, weapons, scope, state, place): waits:time
+//! in them, us:time from Move's begin to them, us. The first of a step ends the pass's time beside Move, so these name what to cure next.
 use core::sync::atomic::{
     AtomicU64,
     Ordering::{Acquire, Relaxed},
@@ -52,7 +55,8 @@ use crate::determinism::navigation::path_parallel::{c_api, posts_keep};
 use crate::determinism::navigation::path_transforms;
 
 use super::super::v3_scripts::{scope_test, words};
-use super::{stand, weapon_writes};
+use super::{place_writes, stand, state_writes, weapon_writes};
+use crate::perf::v3_scripts::radar;
 
 /// ConnectTo's `call [rax+0x1390]` (CanConnectParent), before its first write.
 static CALL: facts::Site = facts::Site::new(
@@ -149,9 +153,13 @@ enum Cause {
     Weapons,
     /// A player's scope opens (`before_scope`).
     Scope,
+    /// An object's state changes (`state_writes`).
+    State,
+    /// An object's place, or what moves it there, changes (`place_writes`).
+    Place,
 }
 /// How many causes there are.
-const CAUSES: usize = 8;
+const CAUSES: usize = 10;
 
 /// Classes of moved objects told apart in the row.
 const CLASSES: usize = 12;
@@ -184,7 +192,11 @@ static AGENTS: AtomicU64 = AtomicU64::new(0);
 static WEAPONS: AtomicU64 = AtomicU64::new(0);
 /// Players' scopes opened while the scripts' pass was due.
 static SCOPES: AtomicU64 = AtomicU64::new(0);
-/// Those actions' entries are ours.
+/// Objects' states changed while the scripts' pass was due.
+static STATES: AtomicU64 = AtomicU64::new(0);
+/// Objects' places, that waited here.
+static PLACES: AtomicU64 = AtomicU64::new(0);
+/// Those actions' entries are ours, and the state's writer.
 static WEAPONS_OURS: AtomicU64 = AtomicU64::new(0);
 /// Objects without a parent, let through.
 static NEW: AtomicU64 = AtomicU64::new(0);
@@ -239,6 +251,8 @@ fn hold(cause: Cause) {
         Cause::Agent => &AGENTS,
         Cause::Weapons => &WEAPONS,
         Cause::Scope => &SCOPES,
+        Cause::State => &STATES,
+        Cause::Place => &PLACES,
     };
     count.fetch_add(1, Relaxed);
     if matches!(cause, Cause::Parent | Cause::Pose | Cause::Velocity) && stand::lets() {
@@ -247,6 +261,7 @@ fn hold(cause: Cause) {
     if super::beside_scripts() {
         words::held();
     }
+    radar::before_change();
     let start = os::now_ns();
     if let Some(ns) = wait_over() {
         WAITS.fetch_add(1, Relaxed);
@@ -323,6 +338,23 @@ pub(super) fn before_weapons() {
     }
 }
 
+/// Before an object's state changes (`state_writes`): the pass beside the scripts waited for, the radar's joined.
+pub(super) fn before_state() {
+    if super::beside_scripts() && !posts_keep::inside() {
+        hold(Cause::State);
+    }
+}
+
+/// Before an object's place changes (`place_writes`): the pass beside the scripts waited for.
+pub(super) fn before_place() {
+    hold(Cause::Place);
+}
+
+/// This thread is inside an agent update of the pass: it must not wait for its own end.
+pub(super) fn in_the_pass() -> bool {
+    posts_keep::inside()
+}
+
 /// Before the frame thread swaps a player's state in (pilot_slots' scope, pilot_present's): the pass beside the scripts
 /// waited for, so that every client's pass has read X4's own words. Not beside Move, where the players' own updates open
 /// their scopes in every step.
@@ -358,7 +390,7 @@ fn rva(vtable: usize) -> u64 {
 }
 
 /// A bullet or an effect: nothing of the pass reads one.
-fn light(vtable: usize) -> bool {
+pub(super) fn light(vtable: usize) -> bool {
     [bullet::global::VTABLE.rva, effect_object::global::VTABLE.rva, effect_object_creator::global::VTABLE.rva]
         .into_iter()
         .any(|own| vtable == image::address(own).value())
@@ -377,7 +409,13 @@ fn who(vtable: usize) {
 }
 
 /// In X4's place (`AWAY`: Disconnect asks): the pass waited for, then X4's own answer.
-extern "C" fn can_connect<const AWAY: bool>(object: usize, a: usize, b: usize, parent: usize, flag: usize) -> u8 {
+extern "C" fn can_connect<const AWAY: bool>(
+    object: usize,
+    a: usize,
+    b: usize,
+    parent: usize,
+    flag: usize,
+) -> u8 {
     let vtable = Address::new(object).load_plain::<usize>();
     // An agent update of the pass itself makes temp zones: it must not wait for its own end.
     if super::due() && !posts_keep::inside() {
@@ -412,12 +450,13 @@ fn take_order(n: usize, fact: &'static facts::Site, code: Code) -> bool {
 }
 
 /// At the arm of modes 2 and up: X4's six calls are ours; `agents` (3 and the scripts) an agent made too, `stands` (3)
-/// Move's own call as well; the scripts beside the pass (`agents` alone) the actions on weapons too. False: refused,
-/// nothing changed.
+/// Move's own call as well; the scripts beside the pass (`agents` alone) the actions on weapons and the writer of an
+/// object's state too. False: refused, nothing changed.
 pub(super) fn arm(agents: bool, stands: bool) -> bool {
     let weapons = agents && !stands;
     WEAPONS_OURS.store(u64::from(weapons), Relaxed);
-    let counts = [&MOVED, &WAITS, &WAIT_NS, &NEW, &LIGHT, &ZONES, &AGENTS, &WEAPONS, &SCOPES];
+    let counts =
+        [&MOVED, &WAITS, &WAIT_NS, &NEW, &LIGHT, &ZONES, &AGENTS, &WEAPONS, &SCOPES, &STATES, &PLACES];
     let by = BY.iter().flatten();
     for counter in counts.into_iter().chain(&SET).chain(&SCRIPT).chain(WHO.iter().flatten()).chain(by) {
         counter.store(0, Relaxed);
@@ -431,7 +470,9 @@ pub(super) fn arm(agents: bool, stands: bool) -> bool {
         && (!agents || take_order(4, &AGENT_NEW, Code::of(agent_new as EngineParameters)))
         && (!stands || take_through::<16>(&MOVE, Code::of(universe_move as UniverseMove)))
         && (!weapons || take_order(5, &PLAYER_WARP, Code::of(player_warp as ResetWords)))
-        && (!weapons || weapon_writes::arm());
+        && (!weapons || weapon_writes::arm())
+        && (!weapons || state_writes::arm())
+        && (!weapons || place_writes::arm());
     if !taken {
         restore();
     }
@@ -461,14 +502,19 @@ fn sites() -> impl Iterator<Item = &'static Site> {
 
 /// At the stop, no join due any more: X4's calls back. False: someone else changed one.
 pub(super) fn restore() -> bool {
-    let weapons = WEAPONS_OURS.swap(0, Relaxed) == 0 || weapon_writes::restore();
-    sites().fold(weapons, |back, site| (!site.installed() || site.restore()) && back)
+    let scripts = WEAPONS_OURS.swap(0, Relaxed) == 0 || {
+        let weapons = weapon_writes::restore();
+        let states = state_writes::restore();
+        place_writes::restore() && states && weapons
+    };
+    sites().fold(scripts, |back, site| (!site.installed() || site.restore()) && back)
 }
 
 /// Not installed, or still ours (the tick check).
 pub(super) fn owned() -> bool {
     sites().all(|site| !site.installed() || site.owned())
-        && (WEAPONS_OURS.load(Relaxed) == 0 || weapon_writes::owned())
+        && (WEAPONS_OURS.load(Relaxed) == 0
+            || (weapon_writes::owned() && state_writes::owned() && place_writes::owned()))
 }
 
 /// The counts.
@@ -485,6 +531,10 @@ pub(super) fn status(row: &mut Row<'_>) {
         ("pipe_agents", &AGENTS),
         ("pipe_weapons", &WEAPONS),
         ("pipe_scopes", &SCOPES),
+        ("pipe_states", &STATES),
+        ("pipe_places", &PLACES),
+        ("pipe_places_free", place_writes::counts()[0]),
+        ("pipe_places_door", place_writes::counts()[1]),
         ("pipe_script_waits", &SCRIPT[0]),
         ("pipe_script_ns", &SCRIPT[1]),
     ] {

@@ -10,10 +10,7 @@
 //! again, 24 ms stood there for the whole game, and no step went beside the camera.)
 //! The clock chooses which thread draws, never what the simulation finds: both ways end before the step does, and two
 //! clients that chose differently stay equal.
-use core::sync::atomic::{
-    AtomicBool, AtomicU64,
-    Ordering::Relaxed,
-};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::{Row, os};
 

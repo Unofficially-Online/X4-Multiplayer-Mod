@@ -221,12 +221,9 @@ pub(super) fn install() -> bool {
         .enumerate()
         .filter(|(i, _)| (ACTIVE_MASK & (1u32 << i)) != 0)
         .all(|(i, site)| exchange(*site, 1 << i, true))
-        && hooks
-            .sites
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| (ACTIVE_MASK & (1u32 << i)) != 0)
-            .all(|(_, site)| site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len]));
+        && hooks.sites.iter().enumerate().filter(|(i, _)| (ACTIVE_MASK & (1u32 << i)) != 0).all(
+            |(_, site)| site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len]),
+        );
     if !ok {
         remove_all(hooks);
         REFUSED.fetch_add(1, Relaxed);

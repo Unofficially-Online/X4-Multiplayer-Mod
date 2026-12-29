@@ -10,6 +10,9 @@
 #define DRING_FILE_MAX (2u << 20)
 #define DRING_FIELDS 16u
 #define DRING_PAGE 0x1000u
+#define DRING_STRENGTHS 5u /* a FixedDamageSource's doubles at +8: both, shield, hull, bare hull, most */
+#define DRING_GROUP 0x28u  /* a shield group's block read at once: +0x28 the rate ... +0x70 changed */
+#define DRING_GROUP_WORDS 10u
 #define KRING_NATIVE 0x3e51b0u /* U::Component::Kill (9.00; the hotfix through the build map) */
 #define KRING_HEAD 5u /* mov [rsp+8],rbx: moved to the trampoline as it is (no rip-relative operand) */
 #define KRING_ENTRIES 512u /* power of two (~260 bytes a row dumped) */
@@ -50,6 +53,8 @@ static const unsigned dring_area_offsets[DRING_FIELDS] = {0xa8,  0xc0,  0x128, 0
 typedef struct {
     volatile LONG64 seq;
     uint64_t tick, victim, factor, time, hull[2], shield[2], changed[2];
+    uint64_t strength[DRING_STRENGTHS]; /* the source's words, whatever it is */
+    uint64_t figures[4];                /* the shield before the blow: rate, most, delay, factor */
     uint32_t source_vt;
     uint32_t site, thread;
     uint8_t kind, shielded;
@@ -151,22 +156,55 @@ static unsigned dring_site_of(const unsigned char *ret) {
     }
     return 0;
 }
-/* hull, shield value, shield changed time (bits); shielded: a shield group is there */
-static void dring_health(const unsigned char *victim, uint64_t *hull, uint64_t *shield, uint64_t *changed,
-                         uint8_t *shielded) {
+/* hull, shield value, shield changed time (bits); shielded: a shield group is there; its figures */
+typedef struct {
+    uint64_t hull, shield, changed, figures[4];
+    uint8_t shielded;
+} dring_state;
+static void dring_health(const unsigned char *victim, dring_state *state) {
     const unsigned char *group = NULL;
-    dring_read(victim + 0x280, hull, 8);
-    if (sample_read(victim + 0x290, &group, 8) && group) {
-        *shielded = 1;
-        dring_read(group + 0x68, shield, 8);
-        dring_read(group + 0x70, changed, 8);
-    } else {
-        *shielded = 0;
-        *shield = *changed = 0;
+    uint64_t block[DRING_GROUP_WORDS] = {0};
+    dring_read(victim + 0x280, &state->hull, 8);
+    state->shielded = sample_read(victim + 0x290, &group, 8) && group;
+    if (state->shielded) {
+        dring_read(group + DRING_GROUP, block, sizeof(block));
     }
+    state->figures[0] = block[0];
+    memcpy(state->figures + 1, block + 3, 24); /* +0x40, +0x48, +0x50 */
+    state->shield = block[8];
+    state->changed = block[9];
 }
 static uint32_t dring_rva(uintptr_t vt) {
     return vt >= (uintptr_t)image && vt < (uintptr_t)(X4P(0x6fa9000)) ? (uint32_t)(X4R(vt)) : 0xffffffffu;
+}
+/* One changed health into the ring: `at` the tick, the victim's ID, the factor and the time. */
+static void dring_keep(const void *source, const dring_state *was, const dring_state *is,
+                       const uint64_t at[4], unsigned site, uint32_t thread) {
+    const LONG64 n = InterlockedIncrement64(&dring_claimed);
+    dring_entry *e = &dring_ring[(uint64_t)(n - 1) & (DRING_ENTRIES - 1u)];
+    uintptr_t vt = 0;
+    InterlockedExchange64(&e->seq, 0);
+    e->tick = at[0];
+    e->victim = at[1];
+    e->factor = at[2];
+    e->time = at[3];
+    e->site = site ? dring_sites[site - 1].site : 0;
+    e->thread = thread;
+    e->kind = site ? dring_sites[site - 1].kind : 0;
+    e->shielded = (uint8_t)(was->shielded | is->shielded << 1);
+    e->source_vt = source && sample_read(source, &vt, 8) && vt ? dring_rva(vt) : 0;
+    e->hull[0] = was->hull;
+    e->hull[1] = is->hull;
+    e->shield[0] = was->shield;
+    e->shield[1] = is->shield;
+    e->changed[0] = was->changed;
+    e->changed[1] = is->changed;
+    memcpy(e->figures, was->figures, sizeof(e->figures));
+    memset(e->strength, 0, sizeof(e->strength));
+    if (e->source_vt) {
+        dring_read((const unsigned char *)source + 8, e->strength, sizeof(e->strength));
+    }
+    InterlockedExchange64(&e->seq, n);
 }
 static void dring_object(const unsigned char *o, uint32_t *vt, uint64_t *id) {
     uintptr_t v = 0;
@@ -224,9 +262,9 @@ static void dring_hook(void *victim, void *source, float factor, double time, vo
     const unsigned site = dring_site_of(ret);
     const unsigned kind_of = site ? dring_sites[site - 1].kind : 0;
     const unsigned char *v = (const unsigned char *)victim;
-    uint64_t hull[2], shield[2], changed[2], tb;
-    uint8_t shielded = 0, after_shielded = 0;
-    dring_health(v, &hull[0], &shield[0], &changed[0], &shielded);
+    dring_state was, is;
+    uint64_t tb;
+    dring_health(v, &was);
     uint64_t now = 0, prev = 0;
     if (kind_of == DRING_AREA) {
         const unsigned char *tls = dring_tls();
@@ -236,9 +274,9 @@ static void dring_hook(void *victim, void *source, float factor, double time, vo
         }
     }
     dring_native(victim, source, factor, time, hull_hit, shield_hit);
-    dring_health(v, &hull[1], &shield[1], &changed[1], &after_shielded);
-    if (hull[0] == hull[1] && shield[0] == shield[1] && changed[0] == changed[1] &&
-        shielded == after_shielded) {
+    dring_health(v, &is);
+    if (was.hull == is.hull && was.shield == is.shield && was.changed == is.changed &&
+        was.shielded == is.shielded) {
         return;
     }
     uint64_t id = 0;
@@ -249,29 +287,12 @@ static void dring_hook(void *victim, void *source, float factor, double time, vo
     const uint32_t thread = GetCurrentThreadId();
     const uint64_t tick = stats.issued;
     InterlockedIncrement64(&dring_kept_kind[kind_of < DRING_KINDS ? kind_of : 0]);
-    {
-        const LONG64 n = InterlockedIncrement64(&dring_claimed);
-        dring_entry *e = &dring_ring[(uint64_t)(n - 1) & (DRING_ENTRIES - 1u)];
-        InterlockedExchange64(&e->seq, 0);
-        e->tick = tick;
-        e->victim = id;
-        e->factor = bits;
-        e->time = tb;
-        e->site = site ? dring_sites[site - 1].site : 0;
-        e->thread = thread;
-        e->kind = (uint8_t)kind_of;
-        e->shielded = (uint8_t)(shielded | after_shielded << 1);
-        uintptr_t svt = 0;
-        e->source_vt = source && sample_read(source, &svt, 8) && svt ? dring_rva(svt) : 0;
-        memcpy(e->hull, hull, 16);
-        memcpy(e->shield, shield, 16);
-        memcpy(e->changed, changed, 16);
-        InterlockedExchange64(&e->seq, n);
-    }
+    dring_keep(source, &was, &is, (const uint64_t[4]){tick, id, bits, tb}, site, thread);
     if (kind_of != DRING_AREA || !regs) {
         return;
     }
-    dring_capture_area(regs, tick, id, tb, thread, hull, shield, now, prev);
+    dring_capture_area(regs, tick, id, tb, thread, (const uint64_t[2]){was.hull, is.hull},
+                       (const uint64_t[2]){was.shield, is.shield}, now, prev);
 }
 /* The sites' common entry (the stub's jmp lands here; [rsp] = the site + 5, the 5th and 6th arguments
  * at rsp+0x28/+0x30): a 0x68 frame (rsp 16-aligned at the call), r15/xmm6/xmm7 kept at

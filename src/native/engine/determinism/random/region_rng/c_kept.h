@@ -3,8 +3,13 @@
  * pins and the slot check. The hook's address must be the one the slot holds; the core has no vtable-slot
  * hook with a TEB read yet (RESHAPE/CORE-REQUESTS.md "region_rng"). */
 
+#include "determinism/random/region_rng/hold.h"
+
 /* noinline keeps the TEB read out of the SEH funclet of the scope. */
 static __attribute__((noinline)) void region_rng_move(void *self) {
+    if (region_rest_step()) {
+        return;
+    }
     region_rng_run((region_rng_fn)(X4P(REGION_RNG_MOVE)), interrupt_rng(), self);
 }
 

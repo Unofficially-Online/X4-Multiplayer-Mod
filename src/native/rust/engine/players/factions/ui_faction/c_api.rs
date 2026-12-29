@@ -33,6 +33,8 @@ pub const REPLAY_REF: u32 = 12;
 pub const GUARD_ENTRIES_MAX: u32 = 320;
 /// The guard entry kind of an FFI export (ui_guard's UIGUARD_FFI).
 pub const GUARD_KIND_FFI: u32 = 0;
+/// The guard's group of X4's readers (ui_guard's UIGUARD_G_READS).
+pub const GUARD_GROUP_READS: u32 = 15;
 /// The faction family's bit (pilot_inputs' UIREP_FAMILY_FACTION).
 pub const FAMILY_FACTION: u32 = 32768;
 /// The Lua-run op of a part (ui_replay's UIFAC_OP_PART).
@@ -310,6 +312,11 @@ x4::c_api! {
         fn local_phase() -> c_int = "uirep_local_phase()";
         fn queue_count() -> c_uint = "uirep_queue_count";
         fn push_c(op: c_uint, data: *const u8, length: c_uint) -> c_int = "uirep_push(op, data, length)";
+        fn answerer() -> c_uint = "uirep_answerer()";
+        fn take_made() -> c_uint = "uirep_take_made()";
+        fn mute_slot(slot: c_int) -> c_int = "uirep_mute_slot(slot)";
+        fn owners_word() -> c_int = "uirep_owners_word";
+        fn owner_of(component: Address) -> Address = "uitrade_owner(component)";
         fn component_of(runtime: u64) -> Address = "uirep_component(runtime)";
         fn check_of(runtime: u64) -> u32 = "uirep_check_of(runtime)";
         fn put_ref_c(out: *mut u8, runtime: u64) = "uirep_put_ref(out, runtime)";
@@ -321,6 +328,7 @@ x4::c_api! {
         fn guard_installed() -> c_int = "uiguard_installed";
         fn guard_count() -> c_uint = "uiguard_count";
         fn guard_kind(i: c_uint) -> c_uint = "uiguard_tab[i].kind";
+        fn guard_group(i: c_uint) -> c_uint = "uiguard_tab[i].group";
         fn guard_name(i: c_uint) -> CText = "uiguard_tab[i].name";
         fn guard_rva(i: c_uint) -> c_uint = "uiguard_tab[i].rva";
         fn guard_arg_c(frame: *const u64, i: c_uint) -> u64 = "uiguard_arg(frame, i)";
@@ -357,6 +365,7 @@ x4::c_api! {
         UIREP_REF = REPLAY_REF;
         UIGUARD_MAX = GUARD_ENTRIES_MAX;
         UIGUARD_FFI = GUARD_KIND_FFI;
+        UIGUARD_G_READS = GUARD_GROUP_READS;
         UIREP_FAMILY_FACTION = FAMILY_FACTION;
         UIFAC_OP_PART = OP_PART;
         UIFAC_PART_HEAD = PART_HEAD;

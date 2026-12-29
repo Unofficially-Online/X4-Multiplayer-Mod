@@ -21,9 +21,7 @@ use core::sync::atomic::{
 use x4::{Cell, Row, gate, net, perf_hooks};
 
 use crate::determinism::attention::view_points;
-use puppet_sync::{
-    FRAME_OVERHEAD, MAX_DELTAS_PER_FRAME, PuppetEntityDelta, DELTA_WIRE_BYTES,
-};
+use puppet_sync::{DELTA_WIRE_BYTES, FRAME_OVERHEAD, MAX_DELTAS_PER_FRAME, PuppetEntityDelta};
 use sector_heal::{DEFAULT_ORPHAN_MAP_CAP, MergeOutcome, OrphanRidMap};
 
 /// Environment variable controlling the seamless bubble re-merge bridge (`0` off, `1` observe, `2` active).
@@ -149,14 +147,9 @@ fn publish_local_puppet(tick: u64, local_sector_id: u32) {
         return;
     };
     let mut wire = [0u8; FRAME_OVERHEAD + DELTA_WIRE_BYTES];
-    if let Some(len) = puppet_sync::encode_x4sa_frame(
-        tick,
-        local_slot as u8,
-        local_slot as u8,
-        0,
-        &[delta],
-        &mut wire,
-    ) {
+    if let Some(len) =
+        puppet_sync::encode_x4sa_frame(tick, local_slot as u8, local_slot as u8, 0, &[delta], &mut wire)
+    {
         crate::core::net::adaptive::wire_send(&wire[..len]);
     }
 }
@@ -225,20 +218,12 @@ fn compare_at_merge(local_sector_id: u32) {
     if count == 0 {
         return;
     }
-    let _ = reconcile_sector_on_merge(
-        local_sector_id,
-        &auth[..count],
-        &mut local[..count],
-        |rid, target| {
-            view_points::player_ship_addr_by_rid(rid).is_some_and(|addr| {
-                let outcome = puppet_sync::apply_puppet_to_entity_banks(addr, target, 0.0, false);
-                matches!(
-                    outcome,
-                    puppet_sync::ApplyOutcome::Applied | puppet_sync::ApplyOutcome::ObservedOnly
-                )
-            })
-        },
-    );
+    let _ = reconcile_sector_on_merge(local_sector_id, &auth[..count], &mut local[..count], |rid, target| {
+        view_points::player_ship_addr_by_rid(rid).is_some_and(|addr| {
+            let outcome = puppet_sync::apply_puppet_to_entity_banks(addr, target, 0.0, false);
+            matches!(outcome, puppet_sync::ApplyOutcome::Applied | puppet_sync::ApplyOutcome::ObservedOnly)
+        })
+    });
 }
 
 /// Parse a single-digit switch value (`0..=2`), failing closed to `0` when unset or invalid.

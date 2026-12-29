@@ -15,9 +15,7 @@ use super::objects_read::record;
 use super::rows_skip;
 use super::state::{STATE, stage};
 use super::texts_write::{text_bytes, text_write};
-use super::types::{
-    AGGREGATE_BYTES, BankPhase, DOMAINS, Data, FLAG_HEALTH, FLAG_MOTION, Item, TIMING_BYTES,
-};
+use super::types::{AGGREGATE_BYTES, BankPhase, DOMAINS, Data, FLAG_HEALTH, FLAG_MOTION, Item, TIMING_BYTES};
 
 /// Bytes one row adds to a domain's aggregate: the saved key and the digest.
 const AGGREGATE_ROW: usize = 8 + 32;

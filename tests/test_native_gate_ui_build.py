@@ -465,6 +465,50 @@ class StationMenuTests(unittest.TestCase):
         self.assertEqual([r.split('status=')[1].split()[0] for r in rows], ['invalid_location', 'error', 'placement_ended'])
         self.assertIn('pick failed', rows[1])
 
+    def test_the_station_page_shows_a_builder_when_x4_has_noted_it(self):
+        """A player's game, 28 Dec: the page opened again in the click and was drawn at the order's landing; the ship became the
+        station's builder a turn of its script later, the page said 'none', and a second one was hired for the fee once more."""
+        lua, g = lua_client()
+        lua.execute("""
+          local now,num=100,0
+          env.getElapsedTime=function() return now end
+          C.GetNumAssignedConstructionVessels=function(id) assert(id==77);return num end
+          local page={name='StationConfigurationMenu',shown=true,buildstorage=77,constructionvessels={}}
+          MENUS={page};B=new_build();drawn={}
+          -- the stock page's own onUpdate: a redraw counts the builders
+          local function step(tick)
+            now=now+0.02;B.frame(tick)
+            if page.refresh and page.refresh<now and not page.noupdate then
+              page.refresh=nil;page.constructionvessels={}
+              for i=1,num do page.constructionvessels[i]=i end
+              drawn[#drawn+1]=tick..':'..num
+            end
+          end
+          step(40)
+          page.refresh=now-1;step(41)                   -- the order landed: the menus' catch-up draws the page at once
+          step(42);num=1;page.noupdate=true;step(43)    -- the ship is noted now; the player holds a slider
+          page.noupdate=false;step(44);step(45);step(46)
+          page.contextMode={};num=0;step(47);page.contextMode=nil;step(48);step(49)
+          page.activatemap=true;num=2;step(50);page.activatemap=false;page.shown=false;step(51)
+          page.shown=true;page.constructionvessels={1};num=3
+          local stock=page;stock.buildstorage=0;step(52)   -- a plot without a build storage is not asked
+          text=table.concat(drawn,' ')
+        """)
+        self.assertEqual(g.text, '41:0 44:1 48:0')
+        rows = [r for r in uirep.values(g.logs) if 'BUILDERS' in r or 'MENU_ERROR' in r]
+        self.assertEqual(rows, ['UI_BUILD_BUILDERS tick=44 shown=0 now=1', 'UI_BUILD_BUILDERS tick=48 shown=1 now=0'])
+
+    def test_a_page_that_does_not_count_again_is_drawn_once(self):
+        lua, g = lua_client()
+        lua.execute("""
+          env.getElapsedTime=function() return 5 end
+          C.GetNumAssignedConstructionVessels=function() return 1 end
+          local page={name='StationConfigurationMenu',shown=true,buildstorage=77,constructionvessels={}}
+          MENUS={page};B=new_build();asked=0
+          for tick=1,20 do B.frame(tick);if page.refresh then asked=asked+1;page.refresh=nil end end
+        """)
+        self.assertEqual(g.asked, 1)
+
     def test_failed_guest_scope_never_pays_a_plot_as_the_host(self):
         lua, g = lua_client()
         lua.execute("""
@@ -526,6 +570,114 @@ class StationMenuTests(unittest.TestCase):
           return first..' '..second..' '..third..' '..table.concat(drawn,',')
         end)()''')
         self.assertEqual(out, '10.2/nil nil/nil nil/true/1 node,whole')
+
+    # A station page whose calls run DELAY steps after they were made, as in a session. The page of a product that is bought too
+    # writes its buy limit while it draws (as X4's does); a call that has run makes K.overview_frame draw it again.
+    OVERVIEW_WORLD = r'''
+      K=X4LAN_UI_BUILD_CORE;now=10;step=0;queue={};calls=0;world={buy=300,sell=900,stock=1000,price=50,on=true};draws=0;said={}
+      local function order(name,f) calls=calls+1;queue[#queue+1]={at=step+DELAY,f=f} end
+      Cw={GetContainerBuyLimit=function() return world.buy end,GetContainerSellLimit=function() return world.sell end,
+        HasContainerBuyLimitOverride=function() return world.buy~=nil end,HasContainerSellLimitOverride=function() return true end,
+        GetContainerWareIsBuyable=function() return world.on end,GetContainerWareIsSellable=function() return true end}
+      node={properties={slider1=300,slider2=900,max=1000},customdata={nodedata={ware='w'}}}
+      function node:updateSlider1(v) self.properties.slider1=v end
+      function node:updateSlider2(v) self.properties.slider2=v end
+      H={}
+      local function cell(start) return {type='slidercell',id=1,properties={min=0,max=1000,start=start}} end
+      function H.setBuyLimit(m,c,w,v) order('buy',function() world.buy=v end);node:updateSlider1(world.buy) end
+      function H.setSellLimit(m,c,w,v) order('sell',function() world.sell=v end);node:updateSlider2(world.sell) end
+      function H.clearBuyLimit() order('clear',function() world.buy=nil end) end
+      function H.clearSellLimit() end
+      function H.slidercellBuyLimitOverride(m,c,w,v) H.setBuyLimit(m,c,w,v) end
+      function H.slidercellStorageLevelOverride(m,c,w,v) order('stock',function() world.stock=v;world.sell=math.min(world.sell,v) end) end
+      function H.slidercellStorageWarePriceOverride(c,w,b,v) order('price',function() world.price=v end) end
+      function H.checkboxStorageLevelOverride() end
+      function H.checkboxStorageWarePriceOverride() end
+      function H.onSliderChangedLSOStorageNode(c,n,d,i,v) order('drag',function() world.buy=v end) end
+      function H.updateLSOStorageNode(m,n,c,w) n:updateSlider1(world.buy);n:updateSlider2(world.sell) end
+      function H.onExpandLSOStorageNode(m,c,_,t,_,d)
+        draws=draws+1
+        if world.on then H.setBuyLimit(m,c,d.ware,world.buy) end
+        H.LSOStorageNodeBuySlider={ware=d.ware,widget=cell(world.buy)};H.LSOStorageNodeSellSlider={ware=d.ware,widget=cell(world.sell)}
+        t.rows={{rowdata='autostorageslider',cell(world.stock)},{rowdata='autobuylimitslider',H.LSOStorageNodeBuySlider.widget},
+          {rowdata='autoselllimitslider',H.LSOStorageNodeSellSlider.widget},{rowdata='autobuypriceslider',cell(world.price)}}
+      end
+      page={name='StationOverviewMenu',shown=true,expandedNode=node,table={},updateExpandedNode=function()
+        H.onExpandLSOStorageNode(page,7,nil,page.table,nil,node.customdata.nodedata) end,display=function() end}
+      told={}
+      p={C=Cw,log=function(t) said[#said+1]=t end,menus=function() return {page} end,env={Helper=H,getElapsedTime=function() return now end,GetCurRealTime=function() return now end,
+        GetWareProductionLimit=function() return 1000 end,SetSliderCellValue=function(id,v) told[#told+1]=v end}}
+      S,R={},{applied_station=0}
+      function run(steps)
+        for _=1,steps do
+          step=step+1;now=now+0.05
+          while queue[1] and queue[1].at<=step do table.remove(queue,1).f();R.applied_station=R.applied_station+1 end
+          K.overview_frame(S,p,R,now)
+          H.updateLSOStorageNode(page,node,7,'w')
+          if page.refreshnode and page.refreshnode<now then page.refreshnode=nil;page.updateExpandedNode() end
+        end
+      end
+      run(1);page.updateExpandedNode()
+    '''
+
+    def test_the_station_page_does_not_answer_its_own_draw_with_another_one(self):
+        for delay in (1, 3, 8):
+            with self.subTest(delay=delay):
+                lua, g = lua_client()
+                g.DELAY = delay
+                lua.execute(self.OVERVIEW_WORLD)
+                lua.execute('run(400)')
+                self.assertEqual((g.draws, g.calls), (1, 0))   # the limit stood already: nothing sent, nothing drawn again
+                self.assertEqual(g.said[1], 'UI_OVERVIEW_LIMITS on=true')
+
+    def test_a_chosen_limit_stays_and_is_shown_while_its_call_is_on_the_way(self):
+        lua, g = lua_client()
+        g.DELAY = 6
+        lua.execute(self.OVERVIEW_WORLD)
+        lua.execute('''
+          seen={}
+          H.slidercellBuyLimitOverride(page,7,'w',650);page.updateExpandedNode()     -- drawn before the call has run
+          first=H.LSOStorageNodeBuySlider.widget.properties.start
+          for _=1,60 do run(1);seen[#seen+1]=node.properties.slider1 end
+          wrong=0;for _,v in ipairs(seen) do if v~=650 then wrong=wrong+1 end end
+        ''')
+        self.assertEqual((g.first, g.wrong, g.world.buy, g.calls), (650, 0, 650, 1))
+
+    def test_the_storage_and_price_sliders_and_the_nodes_own_mark_show_the_value_asked_last(self):
+        lua, g = lua_client()
+        g.DELAY = 6
+        lua.execute(self.OVERVIEW_WORLD)
+        lua.execute('''
+          world.on=false
+          H.slidercellStorageLevelOverride(page,7,'w',420);H.slidercellStorageWarePriceOverride(7,'w',true,61)
+          H.onSliderChangedLSOStorageNode(7,node,{ware='w'},1,0);page.updateExpandedNode();run(1)
+          a,b,c=page.table.rows[1][1].properties.start,page.table.rows[4][1].properties.start,node.properties.slider1
+        ''')
+        self.assertEqual((g.a, g.b, g.c), (420, 61, 1))
+
+    def test_a_limit_the_world_refused_shows_the_worlds_value_again(self):
+        lua, g = lua_client()
+        g.DELAY = 6
+        lua.execute(self.OVERVIEW_WORLD)
+        lua.execute("world.on=false;H.setBuyLimit(page,7,'w',777);queue={};run(5);a=node.properties.slider1;run(60);b=node.properties.slider1;left=next(S.limits.asked)")
+        self.assertEqual((g.a, g.b, g.left), (777, 300, None))
+        lua.execute("back=0;for _,v in ipairs(told) do if v==300 then back=back+1 end end")
+        self.assertEqual(g.back, 1)                            # the slider of the open table too
+
+    def test_a_storage_level_that_has_run_moves_the_open_tables_other_sliders(self):
+        lua, g = lua_client()
+        g.DELAY = 3
+        lua.execute(self.OVERVIEW_WORLD)
+        lua.execute("world.on=false;now=now+5;H.slidercellStorageLevelOverride(page,7,'w',500);run(10);low=0;for _,v in ipairs(told) do if v==500 then low=low+1 end end")
+        self.assertEqual((g.world.sell, g.low, g.draws), (500, 1, 1))   # without a draw
+
+    def test_a_page_without_x4s_functions_is_left_alone(self):
+        lua, g = lua_client()
+        g.DELAY = 1
+        lua.execute(self.OVERVIEW_WORLD)
+        lua.execute("S={};said={};p.env.Helper.updateLSOStorageNode=nil;K.overview_frame(S,p,R,now)")
+        self.assertIsNone(g.S.limits)
+        self.assertEqual(g.said[1], 'UI_OVERVIEW_LIMITS on=false missing=updateLSOStorageNode')
 
     def test_the_own_new_plot_row_names_every_input_of_the_buy_licence_button(self):
         # When a second player cannot buy a plot licence, the clicking client logs the
@@ -929,7 +1081,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(c.errors(), [], c.values('logs')[-3:])
             calls = c.values('ui_calls')
             self.assertIn('arm:12289', calls)
-            self.assertLess(calls.index('guard:16383'), calls.index('build:0'))
+            self.assertLess(calls.index('guard:65535'), calls.index('build:0'))
             logs = c.values('logs')
             self.assertTrue(any(f'UI_BUILD_ARMED slot={c.slot} families=12289 coop=true missing= script=0' in line for line in logs), logs[-5:])
             self.assertTrue(any('UIBUILD_1:12:0:0:M10000' in data for data in c.values('hashes')))

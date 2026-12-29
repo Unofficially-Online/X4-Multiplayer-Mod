@@ -4,8 +4,8 @@
 //! compare-and-swap).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, flag, row, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag, row, slice_mut};
 use x4::thread::Handle;
 
 use super::entries_arm::arm;

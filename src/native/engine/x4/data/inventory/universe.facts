@@ -3,6 +3,10 @@
 
 class asteroid
 global vtable  0x2ab3148  status=verified  -- vtable of U::Asteroid
+function move  0x36d5e0  status=proposed  -- U::Asteroid slot 674: its step; makes and takes off its mining nodes
+function make_nodes  0x36e990  pin=0  status=proposed  -- (asteroid): its mining nodes, until they hold all of its wares
+site move_pilots_call  0x36d624  in=move  kind=call  target=0x735cf0  status=proposed  -- nodes only while the player pilots, at attention 9 and above
+site move_make_nodes_call  0x36d6ae  in=move  kind=call  target=0x36e990  status=proposed  -- makes its mining nodes; what each holds and so how many there are comes from the thread's dice
 
 class asteroid_movement_controller
 site exact_reciprocal_window_d4d9f3_site  0xd4d9f3  status=proposed  -- rsqrtss->sqrtss + rcpss chain end in U::AsteroidMovementController::vfunc46 +0xa3
@@ -48,6 +52,8 @@ function draw  0x5fe110  pin=0  status=proposed  -- U::Highway slot 693 (comment
 function ship_entered_add_to_scene  0x5ff910  pin=0  status=proposed  -- ship entered add to scene: slot 129 of Highway; Shows entry handling. 0x5f0320's details only by its caller context.
 function ship_left_remove_from_scene  0x5ff9b0  pin=0  status=proposed  -- ship left remove from scene: slot 130 of Highway; Same limits as slot 129.
 function attention_change_tube_setup_and_scene  0x5ffb60  pin=0  status=audited  -- attention change (slot 701 of Highway): at level 5 loads or releases the tube configuration and ad signs (0x5ff8b0 / 0x5fdfb0), at level 8 creates or destroys the HighwayScene
+rva attention_make_signs_call  0x6005f4  status=proposed  -- slot 701's call of make_signs
+rva make_signs  0x5fcdd0  status=proposed  -- a highway without signs gets them
 const class_highway  0x33  status=proposed  -- class id the stock lookup skips: a highway
 const append_junction_size  0xac  status=proposed  -- pinned length
 const nearest_junction_size  0x146  status=proposed  -- pinned length
@@ -118,6 +124,10 @@ site step_call_player_id  0xeb1048  kind=call  target=0x9f9800  status=proposed 
 site step_bump_seed_site  0xeb1092  status=proposed  -- the jump site compared to pick its thunk or unwind entry
 const step_bump_seed_resume  0xeb1099  status=proposed  -- where the thunk resumes in X4
 global vtable  0x2c4f6f0  status=verified  -- vtable of U::Path::HighwayFlightControlModel
+field target  0x20  status=proposed  -- its own words begin: the target, the leader, the place in the tube, its times
+field leader  0x60  status=proposed  -- runtime ID of the ship it follows, 0: none
+field unwritten  0x87  status=proposed  -- a byte X4 never writes: what lay in the memory before
+const words  0x78  status=proposed  -- bytes of its own words from target on; none is a pointer
 
 class highway_scene
 pin helper_anchor_block  0x5ec5bc  len=0x20  status=proposed  -- pin 0x20 bytes from 0x5ec5bc (group probe)
@@ -178,6 +188,8 @@ pin generate_entry_scan_loop_block  0xee917a  len=0x1be  in=generate_entry  stat
 pin generate_entry_scan_tail_block  0xee9ddf  len=0x36  in=generate_entry  status=proposed  -- pin 0x36 bytes from 0xee9ddf (group field_scan)
 pin generate_entry_zone_removed_skip  0xee9f3b  len=0x30  in=generate_entry  status=proposed  -- pin 0x30 bytes from 0xee9f3b (group region_sim)
 function move_767410  0x767410  pin=0  status=proposed  -- U::Region::Move
+rva import_objects_call  0x8dcbff  status=proposed  -- the import's call of import_objects
+rva import_objects  0x7685b0  status=proposed  -- saved objects into the fields' lists
 rva get_bounds_7694b0  0x7694b0  status=proposed  -- a region's slot 0x1498: its bounds (half sizes, centre at +0x10) or the shared empty ones (pinned, 0x1b) (RCF_QUIET_BOUNDS)
 field radius_row_radius  0x3  status=proposed  -- a radius row's radius (float index)
 field radius_row_level  0x4  status=proposed  -- a radius row's level, int32 (float index; byte +0x10)
@@ -217,9 +229,14 @@ field lock  0x8f0  status=proposed  -- the entry's CRITICAL_SECTION (QC_E_LOCK)
 class region_entry
 function remove_field  0xee66a0  status=proposed  -- pin 0x1c7 bytes from 0xee66a0 (group field_stores)
 function refresh  0xee6a80  status=proposed  -- pin 0x40f bytes from 0xee6a80 (group field_fill)
+function take_records  0xee6870  status=proposed  -- (entry, field, list): the field gets the list's records in this cell, the caller its old ones; waits for its resource areas where it makes some
+function waiting_clear  0x11d720  status=proposed  -- (tree): X4's tree of pointers emptied (a cell's fields that wait for their resource areas)
 field fields_header  0x10  status=proposed  -- the fields tree's header
 field fields_leftmost  0x30  status=proposed  -- the fields tree's leftmost node
+field waiting_leftmost  0x8c0  status=proposed  -- the tree of fields that wait for their resource areas (+0x8a0): its leftmost node
+field waiting_count  0x8c8  status=proposed  -- how many wait, uint64
 field zone  0x8e0  status=proposed  -- the cell's zone
+field level  0x8e8  status=proposed  -- its level's key, int32, written with the zone
 field lock  0x8f0  status=proposed  -- an entry's critical section
 const size  0x920  status=proposed  -- one entry of a level (x, y, z cell at +0)
 site refresh_resource_area_site  0xee6d32  in=refresh  kind=call  target=0x78a690  status=proposed  -- call 42: e8 call of x4_region_get_resource_area (0x78a690), group field_fill
@@ -323,6 +340,8 @@ field active_begin  0x40  status=proposed  -- active list begin (manager +0xa0)
 field active_end  0x48  status=proposed  -- active list end
 field active_capacity  0x50  status=proposed  -- active list end of storage
 field holder  0x58  status=proposed  -- the store's holder cluster ID
+field grid_laid  0x60  status=proposed  -- byte: the entries have their places
+field first_pass  0x61  status=proposed  -- byte: handed to every generation of the next pass, 0 behind it
 field lock  0x68  status=proposed  -- the active list's critical section (manager +0xc8)
 
 class region_store_entry

@@ -1,8 +1,8 @@
 //! Gate imports and the phase entry points, test fixtures and status shared with the C unit.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{CRITICAL_SECTION, Volatile, flag, is, row, slice_mut};
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::{CRITICAL_SECTION, Volatile, flag, is, row, slice_mut};
 use x4::data::spline_calculator::function::RUN;
 use x4::data::spline_calculator::proposed::site::{RUN_ENTRY_SITE, RUN_RESUME_SITE};
 use x4::data::steering_flight_control_model::proposed::site::{
@@ -130,6 +130,11 @@ pub fn swap_bytes(rva: u32, expected: &[u8], value: &[u8]) -> bool {
     is(cas_c(rva, expected.as_ptr(), value.as_ptr(), expected.len() as c_uint))
 }
 
+/// Questions for an octree that X4 has and that is not shown yet (`nav_octree`'s `hides`; a plain read).
+pub fn octree_hides() -> u64 {
+    octree_hides_c()
+}
+
 /// The processor yielded to another ready thread.
 pub fn switch_to_thread() {
     switch_c();
@@ -227,7 +232,8 @@ x4::c_api! {
         fn scw_sort_obstacles(request: *mut c_void) -> c_int = flag(sort_obstacles(at(request)));
         #[hook] fn scw_hook(request: *mut c_void, a2: *mut c_void, a3: *mut c_void, a4: *mut c_void) -> u64 =
             run_route(at(request), || route_trampoline(request, a2, a3, a4));
-        #[hook] fn scw_steer_hook(job: *mut c_void) = run_steer(|| steer_trampoline(job));
+        #[hook] fn scw_steer_hook(job: *mut c_void) =
+            run_steer(at(job), || steer_trampoline(job));
         fn scw_entry_state(i: c_uint) -> c_int = entry_state(i as usize);
         fn scw_state() -> c_int = entries_state();
         fn scw_loop_pins() -> c_int = flag(route_loop_ok());
@@ -260,6 +266,7 @@ x4::c_api! {
         fn cas_c(rva: c_uint, expected: *const u8, value: *const u8, n: c_uint) -> c_int = "view_cas_bytes(rva, expected, value, n)";
         fn switch_c() -> c_int = "SwitchToThread()";
         fn world_identity_key_c(runtime: u64, klass: &mut c_uint) -> u64 = "world_identity_key(runtime, klass)";
+        fn octree_hides_c() -> u64 = "noct_hides";
     }
     constants {
         SCW_DELAY_MAX_MS = DELAY_MAX_MS;

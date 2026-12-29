@@ -426,7 +426,10 @@ mod tests {
         let tb = [4.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         // Identity incoming -> same as tp_relative (a in b).
         let id_out = compose_relative(&IDENTITY, &ta, &tb);
-        assert_eq!(id_out, [0.0, -6.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(
+            id_out,
+            [0.0, -6.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        );
 
         // Non-identity incoming: local point (5, 0, 0) in moving owner `a` rotated 90 deg around Z in cluster
         // (`b` is zone rotated 90 deg around Z at (1000, 0, 0), `a` is at (1000, 10, 0) with same rotation).
@@ -481,6 +484,9 @@ mod tests {
         let mut wp_vec = [wps_start, wps_start + 4 * WP_SIZE];
         sort_waypoints(Address::new(wp_vec.as_mut_ptr() as usize));
         assert_eq!([wps[0][0x20], wps[1][0x20], wps[2][0x20], wps[3][0x20]], [1, 2, 3, 4]);
-        assert_eq!(wp_cmp(Address::new(wps[0].as_ptr() as usize), Address::new(wps[0].as_ptr() as usize)), Ordering::Equal);
+        assert_eq!(
+            wp_cmp(Address::new(wps[0].as_ptr() as usize), Address::new(wps[0].as_ptr() as usize)),
+            Ordering::Equal
+        );
     }
 }

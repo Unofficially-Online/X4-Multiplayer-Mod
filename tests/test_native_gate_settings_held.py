@@ -83,6 +83,26 @@ class SettingsHeld(unittest.TestCase):
         self.assertEqual(found & {0x8e20, 0x9129, 0x912a, 0x912b, 0x6340, 0x6348, 0x8fd4, 0x8fd8}, set())
         self.assertNotIn('0x38f52d6', options)
 
+    def test_looks_for_the_log_rest_three_steps_of_four_each_group_on_its_own(self):
+        """X4MP_V3_PROBE part 4: every fourth step makes a group's look; group 0's falls on the status steps (phase 20 of 60)."""
+        lua = self.lua()
+        lua.execute("answer=1;asked,told={},0;ticklog.phase=20\n"
+                    "function gate.path_parallel_status(what,rested) asked[#asked+1]=what;told=told+rested;return answer end\n"
+                    "function looks(from,group) local at={};for t=from,from+7 do ticklog.v3_step(t);"
+                    "if not ticklog.v3_rest(t,group) then at[#at+1]=t end end;return table.concat(at,' ') end")
+        looks = lua.globals().looks
+        self.assertEqual([looks(77, group) for group in range(4)], ['80 84', '77 81', '78 82', '79 83'])
+        self.assertEqual(lua.eval('told'), 0)                    # told every 60 steps: 6 of 8 rested, four times
+        lua.execute('ticklog.v3_step(120);ticklog.v3_step(180)')
+        self.assertEqual((lua.eval('told'), lua.eval('ticklog.v3_rested')), (24, 0))
+        lua.execute('answer=0')                                  # off in this step (X4MP_AB): every look is made
+        self.assertEqual(looks(77, 3), '77 78 79 80 81 82 83 84')
+        lua.execute('answer=nil;asked={}')                       # not named: asked once, never again
+        self.assertEqual((looks(77, 1), lua.eval('#asked')), ('77 78 79 80 81 82 83 84', 1))
+        for older in ("function() return 'pp=1' end", 'nil'):    # a gate without it answers its row
+            lua.execute(f'ticklog.v3_none,ticklog.v3_looks=nil,nil;gate.path_parallel_status={older}')
+            self.assertEqual(looks(77, 2), '77 78 79 80 81 82 83 84')
+
     def test_an_older_gate_and_the_frame_call(self):
         lua = self.lua(gate='{}')
         lua.execute('ticklog.settings_held(5)')

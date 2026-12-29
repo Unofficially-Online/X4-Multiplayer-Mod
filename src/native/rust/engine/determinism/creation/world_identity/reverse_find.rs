@@ -5,7 +5,9 @@ use x4::crt::CBlock;
 use x4::{Ordering, os};
 
 use super::caches_read::table_address;
-use super::state::{COUNT, EPOCH, REV_BUILD_US, REV_BUILDS, REV_HITS, REV_N, REV_WALKS, SEALED, STATE, TABLE};
+use super::state::{
+    COUNT, EPOCH, REV_BUILD_US, REV_BUILDS, REV_HITS, REV_N, REV_WALKS, SEALED, STATE, TABLE,
+};
 use super::types::{CAPACITY, RevEntry};
 
 /// What the index holds for one saved ID.
@@ -48,7 +50,8 @@ pub fn build_locked() -> bool {
                 i += 1;
             }
             if n != 0 {
-                all[..n].sort_unstable_by(|x, y| x.saved.cmp(&y.saved).then_with(|| x.runtime.cmp(&y.runtime)));
+                all[..n]
+                    .sort_unstable_by(|x, y| x.saved.cmp(&y.saved).then_with(|| x.runtime.cmp(&y.runtime)));
             }
         });
     }

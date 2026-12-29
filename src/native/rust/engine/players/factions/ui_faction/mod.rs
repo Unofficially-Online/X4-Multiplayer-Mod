@@ -13,6 +13,7 @@ mod lua_export;
 mod parts_write;
 mod passes_verify;
 mod pins_verify;
+mod reads_resolve;
 mod receipt_write;
 mod records_apply;
 mod records_decode;

@@ -19,7 +19,7 @@ X4LAN_TRANSFER=M
 
 local function name_of(k)
  local chat=X4LAN_CHAT
- local ok,name=pcall(function() return chat and chat.section and chat.section.name_of(k) end)
+ local ok,name=pcall(function() return chat and chat.section and (chat.section.shown or chat.section.name_of)(k) end)
  return ok and type(name)=='string' and name~='' and name or 'Player '..tostring(k)
 end
 M.name_of=name_of

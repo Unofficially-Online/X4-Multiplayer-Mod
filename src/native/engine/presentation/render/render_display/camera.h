@@ -72,8 +72,15 @@ static int rdisp_cam_apply(double s, int camera_moves, double *cam_rad, double *
     /* D: the camera's own change in its frame. */
     rdisp_xf d, c1, inverse;
     rdisp_identity(&d);
-    if (camera_moves && rdisp_cam_motion && s != 0) {
-        rdisp_advance(&rdisp_cam.anchor_pose, rdisp_cam_dp, rdisp_cam_w, s, &c1);
+    const int shaken = camera_moves && rdisp_shaken; /* the shake of this frame's own moment, never drawn on */
+    if (camera_moves && (rdisp_cam_motion || shaken) && s != 0) {
+        if (shaken) {
+            c1 = rdisp_cam.anchor_pose;
+            pwcam_shake_row((unsigned char *)&c1, s);
+        } else {
+            rdisp_advance(&rdisp_cam.anchor_pose, rdisp_cam_dp, rdisp_cam_w, s, &c1);
+        }
+        pwcam_shake_drawn((unsigned char *)&c1);
         if (!rdisp_inverse(&rdisp_cam.anchor_pose, &inverse)) {
             ++rdisp_cam_stale;
             return 0;
@@ -81,6 +88,12 @@ static int rdisp_cam_apply(double s, int camera_moves, double *cam_rad, double *
         rdisp_compose(&c1, &inverse, &d);
         *cam_rad = fabs(s) * rdisp_norm3(rdisp_cam_w);
         *cam_m = fabs(s) * rdisp_norm3(rdisp_cam_dp);
+        if (shaken) {
+            double dp[3], w[3];
+            rdisp_motion_of(&rdisp_cam.anchor_pose, &c1, dp, w);
+            *cam_rad = rdisp_norm3(w);
+            *cam_m = rdisp_norm3(dp);
+        }
         if (*cam_rad > rdisp_cam_rad_max) {
             rdisp_cam_rad_max = *cam_rad;
         }
@@ -94,7 +107,8 @@ static int rdisp_cam_apply(double s, int camera_moves, double *cam_rad, double *
     rdisp_xf d2 = d, predicted;
     int walk = 0;
     const int foot = camera_moves && count >= 3 && fpred_pose(&predicted);
-    if (foot || (camera_moves && rdisp_walk_motion && s != 0 && count >= 3)) {
+    const int walk_shaken = shaken && rdisp_walk_shaken;
+    if (foot || (camera_moves && (rdisp_walk_motion || walk_shaken) && s != 0 && count >= 3)) {
         rdisp_xf m2, m2s, m2_inv;
         float f[16];
         double dp[3], w[3];
@@ -104,8 +118,17 @@ static int rdisp_cam_apply(double s, int camera_moves, double *cam_rad, double *
             ++rdisp_cam_stale;
             return 0;
         }
-        if (foot) {
-            m2s = predicted;
+        if (foot || walk_shaken) {
+            if (foot) {
+                m2s = predicted;
+            } else if (rdisp_walk_motion) {
+                rdisp_advance(&rdisp_walk_rest, rdisp_walk_dp, rdisp_walk_w, s, &m2s);
+            } else {
+                m2s = rdisp_walk_rest;
+            }
+            if (walk_shaken) {
+                pwcam_shake_on((unsigned char *)&m2s, s);
+            }
             rdisp_motion_of(&m2, &m2s, dp, w);
         } else {
             rdisp_advance(&m2, rdisp_walk_dp, rdisp_walk_w, s, &m2s);

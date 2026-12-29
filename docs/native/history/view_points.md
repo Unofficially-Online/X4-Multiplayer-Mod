@@ -153,6 +153,25 @@ the end of a docking, the autopilot's upkeep and the hazard warning for that tim
 Now player one has the point where they stand from the step their ship is not found any more, unless they are dead or it
 is that ship.
 
+## The zones beside the one a player comes into (27 Dec)
+
+A player of 0.29.5 lost shield to nobody: no attacker in sight, on either PC. X4 gives a zone linked to the player's
+zone level 6 ("adjacent zone") or 7 ("visible", within its size + 50 km), any other zone of the sector its sector's 5
+(`0x843b20`; the links, connection type 6, are made with every zone within 100 km + size when a zone is put in). A ship
+is drawn, has a body and fires real shots from level 7 on; below it its fight is worked out by numbers. `U::Zone::Move`
+(`0x834950`) asks again only for zones above 5. What lifts a linked zone from 5 is one handler, OnCameraEntered /
+OnCameraLeft of a zone (`0x83a3d0`, slots 366 / 367): SetAttention for every linked zone, then for the zone itself. Our
+filter answers that handler's questions with the old level, for a camera is one PC's own, and only the view point's own
+ship, zone and sector were asked in its place. So whoever flew more than some 100 km away within one sector and came
+back, or arrived in a sector where another player was, could have neighbours that stayed at 5 for good: ships nobody saw
+and that still hit, for every player and on every PC alike. In that game the player's zone had 21 links and X4 asked 16
+zones a step, one of them at 7, for 18,000 steps; no real shot hit anything in the whole universe in that time.
+
+Now the latch calls that handler itself for each zone a view point comes into (the ones it left stand above 5 and go
+down by themselves), in the same step on every PC. The handler only names the zones: its questions are noted and answered
+with the old level, then each zone is asked in the order of the runtime IDs. A joiner takes the levels from the session's
+record, as before. `VIEW_POINTS neighbours=entered/asked/raised/left[@step:zone:from:to]`: the same on every PC.
+
 ## Writing code across two 16-byte blocks
 
 Bytes that span two aligned blocks are written by two compare-and-swaps, and another thread can run the code in

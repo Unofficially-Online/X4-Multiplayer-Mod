@@ -213,6 +213,7 @@ static void pres_refill_call_scoped(void *camera) {
     InterlockedIncrement64(&pres_refills);
     __try {
         pres_fn.refill(camera);
+        pwcam_seat_refilled(camera); /* what hits this client's player shakes its picture in the seat too */
         pres_leave();
     } __except (pres_fault_filter(GetExceptionInformation(), "refill")) {
         pres_fault_stop();

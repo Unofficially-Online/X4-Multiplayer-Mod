@@ -8,6 +8,10 @@ pub const FULL_SECONDS: f64 = 0.2;
 pub const NO_START: f64 = -1.0;
 /// Above this a start counts as running (C's `start > -0.9999`).
 pub const NO_START_ABOVE: f64 = -0.9999;
+/// Where the object behind LRS_DEFAULTS keeps the scanner macro of a ship that carries none.
+pub const DEFAULT_SCANNER_OFFSET: usize = 0x18f0;
+/// Where a scanner's defaults keep the charge's sound.
+pub const CHARGE_SOUND_OFFSET: usize = 0x140;
 /// The player slots (pilot_slots' PILOT_SLOTS).
 pub const PLAYER_SLOTS: u32 = 8;
 /// The room one slot's text in the status row stays inside (C: 48).

@@ -33,36 +33,27 @@ static volatile LONG64 pvehk_scans_scoped, pvehk_scans_plain;
 #ifndef X4MP_RUST_PILOT_DEATH /* Rust: callbacks.rs (the shell defines it) */
 static void (*pvehk_scan_test)(void *player, unsigned char flag);
 #endif
+#include "x4/pilot_death/scanner.h"
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (scan.rs) */
 /* The slot (2..N) whose seated player this is, when no scope is open; 0 otherwise. */
 static unsigned pvehk_scan_slot(const unsigned char *player) {
-    if (!player || pstk_scope_slot) {
-        return 0;
-    }
-    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
-        if (pslots[k].seated && pslots[k].player == player) {
-            return k;
-        }
-    }
-    return 0;
+    const unsigned k = pstk_scope_slot ? 0 : pvehk_scan_who(player);
+    return k >= 2 ? k : 0;
 }
 static void pvehk_scan(unsigned char *player, unsigned char flag) {
     void (*const native)(void *, unsigned char) =
             pvehk_scan_test ? pvehk_scan_test
                             : (void (*)(void *, unsigned char))(void *)(pslot_page + PVEHK_SCAN_TRAMPOLINE);
-    const unsigned k = pvehk_scan_slot(player);
-    if (!k) {
-        native(player, flag);
-        return;
+    const unsigned k = pvehk_scan_slot(player), scoped = k && pslot_enter(k);
+    if (k) {
+        InterlockedIncrement64(scoped ? &pvehk_scans_scoped : &pvehk_scans_plain);
     }
-    if (!pslot_enter(k)) {
-        InterlockedIncrement64(&pvehk_scans_plain);
-        native(player, flag);
-        return;
-    }
-    InterlockedIncrement64(&pvehk_scans_scoped);
+    pvehk_scanner = pvehk_scan_who(player);
     native(player, flag);
-    (void)pslot_leave(k);
+    pvehk_scanner = 0;
+    if (scoped) {
+        (void)pslot_leave(k);
+    }
 }
 #endif
 

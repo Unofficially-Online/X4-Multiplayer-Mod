@@ -24,8 +24,8 @@ use super::{handover_apply, presence_write, record_decode, record_encode, script
 use super::{lua_export, magnet_apply, status_write, why_write};
 use super::{records_apply, records_latch};
 use super::{release_apply, request_apply};
-use x4::c::Volatile;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::Volatile;
 
 /// Clear all wire bytes before fetching any fields from the input.
 fn encode(r: *const Record, out: *mut u8) {

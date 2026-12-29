@@ -45,7 +45,33 @@ static DWORD WINAPI test_swatch_spin(LPVOID unused) {
     }
     return (DWORD)x;
 }
+/* The step's thread while hooks go in: it halts every other thread and lets them go, again and again. */
+static volatile LONG test_swatch_halts;
+static DWORD WINAPI test_swatch_halting(LPVOID ready) {
+    SetEvent(ready);
+    while (InterlockedCompareExchange(&test_swatch_halts, 0, 0) < 400) {
+        assert(pmath_freeze());
+        pmath_thaw();
+        for (volatile unsigned i = 0; i < 2000; i++) { /* a moment without the lock: the watch gets its look, too */
+        }
+        InterlockedIncrement(&test_swatch_halts);
+    }
+    return 0;
+}
+/* Another thread has the lock of the halting: until it is told, or for a minute. */
+static DWORD WINAPI test_swatch_locked(LPVOID events) {
+    HANDLE *e = events; /* has it, may go */
+    cprot_enter();
+    SetEvent(e[0]);
+    WaitForSingleObject(e[1], 60000);
+    cprot_leave();
+    return 0;
+}
 typedef HRESULT(WINAPI *test_swatch_describe_fn)(HANDLE, PCWSTR);
+static test_swatch_describe_fn test_swatch_describe(void) {
+    return (test_swatch_describe_fn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                           "SetThreadDescription");
+}
 static int test_swatch_seen_since;
 static LONG test_swatch_seen_where;
 static void test_swatch_original(void *frame, unsigned char loading) {
@@ -91,7 +117,22 @@ static void test_swatch_reset(void) {
     swatch_thread_lines = swatch_thread_takes = 0;
     swatch_tlast_set = 0;
     swatch_tbase_since = 0;
+    memset(&swatch_relay_now, 0, sizeof(swatch_relay_now));
     InterlockedExchange64(&swatch_since, 0);
+}
+/* The watch's last poll was ms ago; a poll now. */
+static void test_swatch_later(unsigned ms) {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    swatch_relay_now.last -= (LONGLONG)ms * f.QuadPart / 1000;
+    swatch_poll();
+}
+/* The note's first STEP_HANG_RELAY row. */
+static void test_swatch_relay_row(const char *text, unsigned long long *tick, unsigned long long *ms,
+                                  unsigned long long *gap) {
+    const char *row = strstr(text, "STEP_HANG_RELAY tick=");
+    assert(row);
+    assert(sscanf(row, "STEP_HANG_RELAY tick=%llu ms=%llu watch_gap_ms=%llu at=20", tick, ms, gap) == 3);
 }
 static void test_step_watch(void) {
     char dir[MAX_PATH], note[MAX_PATH];
@@ -222,8 +263,7 @@ static void test_step_watch(void) {
     HANDLE spin_h = NULL;
     DWORD spin_id = 0;
     {
-        test_swatch_describe_fn describe = (test_swatch_describe_fn)(void *)GetProcAddress(
-                GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
+        const test_swatch_describe_fn describe = test_swatch_describe();
         assert(describe);
         InterlockedExchange(&test_swatch_spinning, 1);
         spin_h = CreateThread(NULL, 0, test_swatch_spin, NULL, 0, &spin_id);
@@ -393,6 +433,39 @@ static void test_step_watch(void) {
         assert(swatch_status(status, sizeof(status)) && strstr(status, want) && strstr(status, " faults=0 "));
     }
     assert(!crash_note_quiet); /* quiet only while the watch reads */
+    { /* While a thread halts all the others, the watch halts nobody: its look is left out. */
+        HANDLE e[2] = {CreateEventW(NULL, TRUE, FALSE, NULL), CreateEventW(NULL, TRUE, FALSE, NULL)};
+        HANDLE h = CreateThread(NULL, 0, test_swatch_locked, e, 0, NULL);
+        assert(e[0] && e[1] && h && WaitForSingleObject(e[0], 30000) == WAIT_OBJECT_0);
+        char stack[900];
+        const LONG64 samples = swatch_samples, failed = swatch_failed;
+        assert(swatch_threads[0].handle && swatch_stack(&swatch_threads[0], stack, sizeof(stack)) == 7);
+        assert(!strcmp(stack, "halting") && swatch_samples == samples && swatch_failed == failed);
+        SetEvent(e[1]);
+        assert(WaitForSingleObject(h, 30000) == WAIT_OBJECT_0);
+        CloseHandle(h);
+        assert(swatch_stack(&swatch_threads[0], stack, sizeof(stack)) > 0 && strcmp(stack, "halting"));
+        assert(swatch_samples == samples + 1 && !cprot_owner && !cprot_depth);
+        /* Both at it at once: without the lock the two halt each other within a few rounds, and this test never ends. */
+        ResetEvent(e[0]);
+        InterlockedExchange(&test_swatch_halts, 0);
+        swatch_thread step;
+        memset(&step, 0, sizeof(step));
+        DWORD id = 0;
+        h = CreateThread(NULL, 0, test_swatch_halting, e[0], 0, &id);
+        assert(h && WaitForSingleObject(e[0], 30000) == WAIT_OBJECT_0 && swatch_follow(&step, id));
+        unsigned left_out = 0, looks = 0;
+        while (WaitForSingleObject(h, 0) == WAIT_TIMEOUT) {
+            swatch_stack(&step, stack, sizeof(stack));
+            ++looks;
+            left_out += !strcmp(stack, "halting");
+        }
+        assert(test_swatch_halts == 400 && looks && left_out && !cprot_owner && !cprot_depth);
+        CloseHandle(step.handle);
+        CloseHandle(h);
+        CloseHandle(e[0]);
+        CloseHandle(e[1]);
+    }
     {
         /* A walk that faults (seen live: a stale frame of a thread that ran on) ends there, counted. Here the
          * return address is on a page that cannot be read: a non-leaf function at its first byte pops it from
@@ -483,8 +556,7 @@ static void test_step_watch(void) {
     }
     { /* A stand: at SWATCH_STAND_MS one row, far below the samples' threshold, with every thread the step may wait for by name, and
        * the one that is waited for: two helpers sleep in the same place, the pass's thread in one of its own. */
-        test_swatch_describe_fn describe = (test_swatch_describe_fn)(void *)GetProcAddress(
-                GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
+        const test_swatch_describe_fn describe = test_swatch_describe();
         static const WCHAR *const names[] = {L"JobThread_#1", L"JobThread_#2", L"Pathing_Manager"};
         DWORD ids[3];
         HANDLE there = CreateEventW(NULL, FALSE, FALSE, NULL); /* set by each in its turn */
@@ -555,6 +627,88 @@ static void test_step_watch(void) {
         InterlockedExchange64(&swatch_since, 0);
         swatch_poll();
         swatch_stand_rows = 0;
+    }
+    { /* The wait for the relay's next step: one row when it is over, that says whether this PC ran. */
+        unsigned long long tick = 0, ms = 0, gap = 0;
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        test_swatch_reset();
+        DeleteFileA(note);
+        stats.issued = 9000;
+        swatch_wait();
+        swatch_poll();
+        for (unsigned i = 0; i < 11; i++) {
+            test_swatch_later(200);
+        }
+        assert(!swatch_relay_now.rows); /* never in the wait */
+        ++stats.issued;
+        swatch_poll();
+        assert(swatch_relay_now.rows == 1 && !swatch_hangs);
+        test_swatch_read(note, text, sizeof(text));
+        assert(!strncmp(text, "[X4LAN] NATIVE_GATE STEP_HANG_RELAY tick=9000 ms=", 49));
+        test_swatch_relay_row(text, &tick, &ms, &gap);
+        assert(tick == 9000 && ms >= 2200 && gap >= 200 && gap < 2000 &&
+               strstr(text, "Z ended=step skipped=0\r\n"));
+        /* Not a second one within ten seconds: the next row counts it. */
+        for (unsigned i = 0; i < 11; i++) {
+            test_swatch_later(200);
+        }
+        ++stats.issued;
+        swatch_poll();
+        assert(swatch_relay_now.rows == 1 && swatch_relay_now.skipped == 1);
+        /* The whole PC stood in the wait: the watch did not poll either. */
+        DeleteFileA(note);
+        swatch_relay_now.wrote -= 11 * f.QuadPart;
+        test_swatch_later(5000);
+        ++stats.issued;
+        swatch_poll();
+        test_swatch_read(note, text, sizeof(text));
+        test_swatch_relay_row(text, &tick, &ms, &gap);
+        assert(swatch_relay_now.rows == 2 && tick == 9002 && ms >= 5000 && gap >= 5000 &&
+               strstr(text, " skipped=1\r\n"));
+        /* It stood, and the step went on before the next poll. */
+        DeleteFileA(note);
+        swatch_relay_now.wrote -= 11 * f.QuadPart;
+        ++stats.issued;
+        test_swatch_later(5000);
+        test_swatch_read(note, text, sizeof(text));
+        test_swatch_relay_row(text, &tick, &ms, &gap);
+        assert(swatch_relay_now.rows == 3 && tick == 9003 && ms < 2000 && gap >= 5000 &&
+               strstr(text, " skipped=0\r\n"));
+        /* X4 or the gate at work is no wait, nor is a short one, nor steps that go on. */
+        swatch_relay_now.wrote = 0;
+        test_swatch_back(1000);
+        for (unsigned i = 0; i < 15; i++) {
+            test_swatch_later(200);
+        }
+        swatch_wait();
+        for (unsigned i = 0; i < 3; i++) {
+            test_swatch_later(200);
+        }
+        for (unsigned i = 0; i < 15; i++) {
+            ++stats.issued;
+            test_swatch_later(200);
+        }
+        assert(swatch_relay_now.rows == 3 && !swatch_relay_now.skipped);
+        /* A session that ends in the wait still says so; past the cap nothing is written. */
+        DeleteFileA(note);
+        for (unsigned i = 0; i < 11; i++) {
+            test_swatch_later(200);
+        }
+        stats.active = 0;
+        swatch_poll();
+        test_swatch_read(note, text, sizeof(text));
+        assert(swatch_relay_now.rows == 4 && !swatch_relay_now.last &&
+               strstr(text, "Z ended=stopped skipped=0\r\n"));
+        stats.active = 1;
+        swatch_relay_now.wrote = 0;
+        swatch_relay_now.rows = SWATCH_RELAY_ROWS;
+        swatch_poll();
+        test_swatch_later(5000);
+        ++stats.issued;
+        swatch_poll();
+        assert(swatch_relay_now.rows == SWATCH_RELAY_ROWS && swatch_relay_now.skipped == 1);
+        stats.issued = 8161;
     }
     /* The thread: refused below the poll period, armed at it, polling; a second arm (a reloaded UI) takes the
      * new threshold. */

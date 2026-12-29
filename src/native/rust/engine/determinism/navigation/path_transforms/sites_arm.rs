@@ -332,9 +332,7 @@ pub fn owned() -> bool {
     if (0..SITES).any(|i| site_state(i) != SiteState::Ours) {
         return false;
     }
-    if STATE.mode.get() != Mode::OBSERVE
-        && (0..AVOID_WALKS).any(|i| avoid_walk_state(i) != SiteState::Ours)
-    {
+    if STATE.mode.get() != Mode::OBSERVE && (0..AVOID_WALKS).any(|i| avoid_walk_state(i) != SiteState::Ours) {
         return false;
     }
     let want = stubs_bytes();

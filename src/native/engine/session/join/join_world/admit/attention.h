@@ -151,12 +151,14 @@ static int join_attn_arrive_on;
 static uint64_t join_attn_arrive_calls, join_attn_arrive_loaded, join_attn_arrive_drift;
 
 /* in Rust: admit/attention.rs */
-/* Whether ATTN's change crosses level 9 in a direction whose switch is on: 0 no, 1 leave, 2 arrive. */
+/* Whether ATTN's change crosses level 9 in a direction whose switch is on: 0 no, 1 leave, 2 arrive. Beside
+ * another player the way up over 7 counts too (x4/join/scenes.h). */
 static int join_attn_crosses(uint32_t was, uint32_t level) {
     if (!join_attn_set_on) {
         return 0;
     }
-    if (join_attn_arrive_on && was < JOIN_ATTN_NEAR && level >= JOIN_ATTN_NEAR) {
+    if (join_attn_arrive_on &&
+        ((was < JOIN_ATTN_NEAR && level >= JOIN_ATTN_NEAR) || join_scenes_wakes(was, level))) {
         return 2;
     }
     /* level 1: SetAttention computes its own */

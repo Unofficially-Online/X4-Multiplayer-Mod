@@ -1,8 +1,8 @@
 //! What the C unit sees of path stamp while C code still reads it (tools/dev/rust_shell.py).
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::thread::Handle;
 use x4::{Address, CText};
 

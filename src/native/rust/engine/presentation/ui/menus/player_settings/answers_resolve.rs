@@ -188,9 +188,8 @@ pub extern "C" fn avail_themes(result: Opaque, resultlen: u32) -> u32 {
     let count = match STATE.functions.get().avail_themes_orig {
         Some(orig) => orig(address_of(result).as_c().cast(), resultlen),
         None => {
-            let tramp = c_api::page_offset(AVAIL_TRAMP_AT)
-                .as_c_fn::<AvailThemesFn>()
-                .expect("pss_avail_tramp");
+            let tramp =
+                c_api::page_offset(AVAIL_TRAMP_AT).as_c_fn::<AvailThemesFn>().expect("pss_avail_tramp");
             tramp(result, resultlen)
         }
     };

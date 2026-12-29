@@ -1,4 +1,4 @@
-//! Arming: the 16 actions' vtable slots to our wrappers (every vtable must hold build 9.00's stock execute, else
+//! Arming: the 17 actions' vtable slots to our wrappers (every vtable must hold build 9.00's stock execute, else
 //! nothing is armed), and the menu state's site.
 use core::sync::atomic::Ordering;
 
@@ -49,6 +49,8 @@ pub fn arm() -> bool {
     STATE.menu_talk_held.store(0, Ordering::SeqCst);
     STATE.help_held.store(0, Ordering::SeqCst);
     STATE.notify_held.store(0, Ordering::SeqCst);
+    STATE.marks_on.set(false);
+    STATE.marked.store(0, Ordering::SeqCst);
     super::notify_filter::reset_money_transfers();
     c_api::signal_install();
     STATE.menu_on.set(i32::from(c_api::menu_pins_hold()));

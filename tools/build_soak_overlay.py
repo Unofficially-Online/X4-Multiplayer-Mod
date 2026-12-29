@@ -70,7 +70,7 @@ def guard_config(census, relay=False):
     the writes whose arguments have relay kinds (scalars, IDs, strings) go through the generic FFI relay instead
     of being refused; the rest (struct arguments) stay blocked. The Lua globals of the UI globals census are
     blocked likewise, and with relay the ones in LUA_RELAY_KINDS are relayed (native_gate_ui_lua_relay)."""
-    table = json.loads(Path(census).read_text())
+    table = json.loads(Path(census).read_text(encoding='utf-8'))
     names = sorted(n for n, v in table.items() if v['scripts'] and v['family'] != 'presentation' and n not in RELAYED)
     relayed = {n: table[n]['kinds'] for n in names  # the gate takes at most 12 arguments (UX_KINDS)
                if relay and table[n].get('kinds') is not None and len(table[n]['kinds']) <= 12}
@@ -87,7 +87,7 @@ def guard_config(census, relay=False):
         from ui_export_census import QUERY, family
         ui_only = re.compile(r'^Notify|^Create(?!Order)|Descriptor|DropDown|Bar$|^Interrupt|^Select|SetSelected|^Round|'
                              r'PlayCredits|SwitchInteractive')  # listeners, widgets, pure helpers
-        lua = sorted(n for n in json.loads(lua_list.read_text())
+        lua = sorted(n for n in json.loads(lua_list.read_text(encoding='utf-8'))
                      if not QUERY.match(n) and family(n) not in ('presentation', 'other') and not ui_only.search(n))
         lua_relayed = {n: LUA_RELAY_KINDS[n] for n in lua if relay and n in LUA_RELAY_KINDS}
         blocked = [n for n in lua if n not in lua_relayed]
@@ -101,11 +101,11 @@ def guard_config(census, relay=False):
 def manifest(path):
     files = {p.relative_to(path).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
              for p in path.rglob('*') if p.is_file() and p.name != 'x4lane-manifest.json'}
-    (path / 'x4lane-manifest.json').write_text(json.dumps(files, indent=2) + '\n')
+    (path / 'x4lane-manifest.json').write_text(json.dumps(files, indent=2) + '\n', encoding='utf-8')
 
 
 def run(cmd):
-    result = subprocess.run([sys.executable, *map(str, cmd)], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, *map(str, cmd)], capture_output=True, text=True, errors='replace')
     if result.returncode:
         raise SystemExit((result.stderr or result.stdout).strip().splitlines()[-1])
     return result.stdout
@@ -155,8 +155,8 @@ def main(argv=None):
         run([DEV / 'build_native_gate_overlay.py', '--gate-dll', args.gate_dll, '--snapshot', args.snapshot, *BASE_FLAGS,
              '--world-hash-schema', args.world_schema, '--out', base, *([] if args.defaults else ['--bare'])])
         shutil.copytree(base, keyed)
-        with (keyed / 'ui/config.lua.append').open('a') as config:
-            profile = (ROOT / 'src/lockstep/profiles/soak.lua').read_text().splitlines(keepends=True)
+        with (keyed / 'ui/config.lua.append').open('a', encoding='utf-8') as config:
+            profile = (ROOT / 'src/lockstep/profiles/soak.lua').read_text(encoding='utf-8').splitlines(keepends=True)
             config.write(''.join(l for l in profile if not any(l.startswith(f'X4LAN_CONFIG.{k} ') for k in args.drop)))
             if args.long or args.play_mode:
                 config.write(PLAY_MODE)
@@ -186,7 +186,7 @@ def main(argv=None):
     # The arguments beside the overlay (not in it: overlays are frozen by their manifest), for x4ls triage.
     given = sys.argv[1:] if argv is None else list(argv)
     rebuild = [a for i, a in enumerate(given) if a != '--out' and (i == 0 or given[i - 1] != '--out') and not a.startswith('--out=')]
-    Path(f'{args.out}.build.json').write_text(json.dumps({'argv': rebuild}, indent=2) + '\n')
+    Path(f'{args.out}.build.json').write_text(json.dumps({'argv': rebuild}, indent=2) + '\n', encoding='utf-8')
     print(f"{args.out}: relay ticks for the full window: {args.window + (3 if args.controls == 'native' else 2)}")
 
 

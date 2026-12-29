@@ -3,7 +3,7 @@ use x4::lua::Lua;
 
 use super::accounts_arm::arm;
 use super::status_write::status;
-use super::{c_api, known_sum, offers_sum, search_watch};
+use super::{c_api, known_sum, offers_sum, refund, search_watch};
 
 /// The status method's buffer: C's 200 bytes, whose offers the players know (`known_sum`), what their traders were told
 /// (`search_watch`), what our stations offer (`offers_sum`).
@@ -23,6 +23,7 @@ pub fn company_accounts_status(lua: &mut Lua) -> i32 {
     let mut out = [0u8; STATUS_BYTES];
     lua.push_status_text(c"company_accounts_status", &mut out, |row| {
         status(row);
+        refund::fields(row);
         known_sum::fields(row);
         search_watch::fields(row);
         offers_sum::fields(row);

@@ -559,6 +559,51 @@ static void test_field_scan(void) {
                strstr(line, " threads=1 contended=0 odd=contains:0,shape:0,group:0,piece:0"));
         assert(!fsc_status(line, 40));
     }
+    /* A ring as flat as Saturn's, aslant in its cell and as far from the region's middle: its radius and with it the
+     * capsule's margin are larger than the cell, its flat ends tell the candidates apart. */
+    {
+        const float still[3] = {0, 0, 0}, low[3] = {0, -1000.0f, 0}, high[3] = {0, 1000.0f, 0};
+        float tilt[3][3] = {{1, 0, 0}, {0, 0.891007f, -0.453991f}, {0, 0.453991f, 0.891007f}};
+        const float at[3] = {1.1e8f, 0, 6.0e7f}; /* a place in the ring, in its own space */
+        test_fsc_cell_t ring = cell;
+        memcpy(ring.rows, identity, sizeof(ring.rows));
+        for (unsigned i = 0; i < 3; i++) {
+            ring.origin[i] = ring.own[i] = 0;
+            ring.ext[i] = 256000.0f;
+            ring.offset[i] = tilt[0][i] * at[0] + tilt[1][i] * at[1] + tilt[2][i] * at[2];
+        }
+        test_fsc_boundary(0, TEST_FSC_CYLINDER, low, high, 1.95e8f, 1.0f);
+        test_fsc_world(1, 0, still, tilt, 0);
+        test_fsc_start(FSC_OFF);
+        const test_fsc_result_t base = test_fsc_run(&ring, 0);
+        assert(base.accepted > 200u && base.accepted < ring.count / 100u);
+        test_fsc_start(FSC_CHECK);
+        got = test_fsc_run(&ring, 0);
+        assert(got.hash == base.hash && got.final == base.final && !fsc_fault && !test_fsc_failures() &&
+               fsc_flats == 1 && T->shapes == 1u && T->would_skip > ring.count * 97u / 100u);
+        test_fsc_start(FSC_SKIP);
+        got = test_fsc_run(&ring, 0);
+        assert(got.hash == base.hash && got.final == base.final && !fsc_fault && !test_fsc_failures() &&
+               T->skipped > ring.count * 95u / 100u && got.natives + T->skipped == ring.count);
+        char line[1280];
+        assert(fsc_status(line, sizeof(line)) && strstr(line, " flat=1"));
+        /* The switch turns the ends off: the capsule around the axis holds the cell, X4 is asked for every candidate. */
+        assert(SetEnvironmentVariableA("X4MP_FIELD_ENDS", "0"));
+        test_fsc_start(FSC_SKIP);
+        got = test_fsc_run(&ring, 0);
+        assert(got.hash == base.hash && got.final == base.final && !fsc_fault && !T->skipped && !fsc_flats);
+        assert(SetEnvironmentVariableA("X4MP_FIELD_ENDS", NULL));
+        /* A cell the ring does not reach: X4 is asked for the fill's first candidates alone. */
+        ring.offset[1] += 700000.0f;
+        test_fsc_start(FSC_SKIP);
+        got = test_fsc_run(&ring, 0);
+        assert(!got.accepted && !fsc_fault && got.natives < 2u * FSC_AUDIT + 4u);
+        test_fsc_boundary(0, TEST_FSC_CYLINDER, a, b, 20000.0f, 1.0f);
+        test_fsc_world(1, 0, move, rot, 0);
+        test_fsc_start(FSC_SKIP);
+        got = test_fsc_run(&cell, 0);
+        assert(got.hash == plain.hash && fsc_built == 1 && fsc_flats == 1);
+    }
     /* The same fill again in the same frame (a cell made twice), and one in another frame: each built anew. */
     got = test_fsc_run(&cell, 0);
     assert(got.hash == plain.hash && got.final == plain.final && !fsc_fault && fsc_built == 2);

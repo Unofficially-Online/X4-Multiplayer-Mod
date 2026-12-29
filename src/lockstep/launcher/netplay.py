@@ -22,12 +22,13 @@ import os
 from pathlib import Path
 import queue
 import re
+import socket
 import subprocess
 import sys
 import threading
 import time
 
-from . import armclock, hoststarts, loadingchoice, lobby, session, shop
+from . import armclock, hoststarts, joinchoice, loadingchoice, lobby, savereport, session, shop
 
 PLAYERS_MIN = 2
 PLAYERS_MAX = 8
@@ -44,6 +45,7 @@ LOBBY_TCP_PORT = RELAY_UDP_PORT
 GAME_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 SAVE_ID = re.compile(r'[0-9a-f]{16}')   # CONTINUE: a saved game's save (savedgames.SAVE_ID)
 HEX32 = re.compile(r'[0-9a-f]{32}')
+KEY_PART = 8   # so much of a name's key tells a friend's launcher whose place he was given (nethost.kept_places)
 RETRY_KINDS = ('HOST', 'JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')   # a failed one's Try again sends it again (the page's RETRIED)
 # Requests without fields. JOIN takes the code from the clipboard; HOST alone is the older page's Host (the kit's own
 # session, an invite code); JOIN<k> is a kit server's start picker (lobby.py, steamplay.py).
@@ -187,6 +189,7 @@ class Request:
     open_slots: tuple = ()  # CONTINUE: the new players' slots joined while the game runs (drop-in), sorted
     to: int = 0             # MOVE|<slot>|<to>: the host puts the joiner of slot into slot `to` (swap when taken; slotui-1)
     fresh: bool = False     # JOIN*: rejoiner opted to start fresh instead of resuming previous ship/slot (Step 5)
+    word: str = field(default='', repr=False)   # LEAVE of the ended page behind a Resync: the host's word (lobby.Request.word)
 
     @property
     def joins(self):
@@ -378,6 +381,12 @@ def parse_request(text):
     allow = re.fullmatch(r'ALLOW\|([1-8])', text)   # the host lets a player take another's company (factions, names-1)
     if allow:
         return Request('ALLOW', slot=int(allow.group(1)))
+    letin = re.fullmatch(r'LETIN(?:\|([1-8]))?', text)   # the waiting room (letin.py): now, or this friend of a public game
+    if letin:
+        return Request('LETIN', slot=int(letin.group(1) or 0))
+    way = re.fullmatch(r'JOINWAY\|(safe|fast)', text)   # the Host form's Joining (joinchoice.py)
+    if way:
+        return Request('JOINWAY', text=way.group(1))
     take = re.fullmatch(r'SLOT\|([1-8])', text)   # a joiner's "Take this slot" before the start (slot select, 9 Dec)
     if take:
         return Request('SLOT', slot=int(take.group(1)))
@@ -401,6 +410,8 @@ def parse_request(text):
         if not dlcs.DLC_ID.fullmatch(name) or value not in ('on', 'off'):
             return None
         return Request('DLC', text=name, on=value == 'on')
+    if kind == 'SAVESTARTS':
+        return Request('SAVESTARTS', text=fields) if SAVE_ID.fullmatch(fields) else None
     if kind == 'HOST':
         return parse_host(fields)
     if kind == 'CONTINUE':
@@ -554,8 +565,14 @@ def request_text(request):
         return f"MOD|{request.text}|{'on' if request.on else 'off'}"
     if request.kind == 'DLC':
         return f"DLC|{request.text}|{'on' if request.on else 'off'}"
+    if request.kind == 'SAVESTARTS':
+        return f'SAVESTARTS|{request.text}'
     if request.kind == 'ALLOW':
         return f'ALLOW|{request.slot}'
+    if request.kind == 'LETIN':
+        return f'LETIN|{request.slot}' if request.slot else 'LETIN'
+    if request.kind == 'JOINWAY':
+        return f'JOINWAY|{request.text}'
     if request.kind == 'RESYNC':
         if request.text in ('offer', 'restart'):
             return f'RESYNC|{request.text}'
@@ -878,8 +895,8 @@ class FlowConfig:
     # router change took a drop-in slot only to get this.
     relay_only: bool = False
     # Hosting a drop-in game with the master: this PC's own relay in direct mode when the master's probe reaches it, the
-    # join files from this PC (x4ls lobby/host --drop-in-direct, or DROPIN_DIRECT_ENV=1: dropin_direct). Off by default
-    # until proven live (11 Dec): drop-in games with the master play on its relay.
+    # join files from this PC (dropin_direct). On since 27 Dec for every host the probe reaches (DROPIN_DIRECT_ENV=0: the
+    # master's relay, as before); this field and the switch's 1 (x4ls lobby/host --drop-in-direct) say it was asked for.
     dropin_direct: bool = False
     # The connection path (16 Dec, on by default): a master game whose host the probe does not reach runs on the host's
     # relay when every joiner reaches the host over a virtual LAN (Hamachi, Radmin, ZeroTier, Tailscale); False (or
@@ -959,8 +976,15 @@ SLOTS_RELAY_HELP = ('Open the ports on your router (or allow port mapping) and h
 
 
 def dropin_direct(config, environ=None):
-    """True when this PC hosts a master game's drop-in slots on its own relay in direct mode (FlowConfig.dropin_direct or
-    DROPIN_DIRECT_ENV=1), when the master's probe reaches it; never with relay_only."""
+    """True when this PC hosts a master game's drop-in slots on its own relay in direct mode, when the master's probe reaches
+    it (else the master's relay carries them); never with relay_only. Start alone plays a new game that way: with its Resync
+    going to the master's relay instead, a friend who could join before it could not any more (27 Dec)."""
+    environ = os.environ if environ is None else environ
+    return bool(getattr(config, 'dropin_direct', False)) or environ.get(DROPIN_DIRECT_ENV, '').strip() != '0'
+
+
+def dropin_direct_asked(config, environ=None):
+    """The host asked for it himself, so he says that his PC is reached; by default nobody knows that before the probe."""
     environ = os.environ if environ is None else environ
     return bool(getattr(config, 'dropin_direct', False)) or environ.get(DROPIN_DIRECT_ENV, '').strip() == '1'
 
@@ -1222,8 +1246,8 @@ class Job:
             left = load_in(local_arm(start)) if isinstance(start.arm_at, (int, float)) else 0
             extra = {'load_in': left} if left > 0 else {}   # the page counts the last seconds 3, 2, 1 from it
             from . import resyncline
-            self.show('loading', *resyncline.with_line(resyncline.LOADING, loading_line(start.slot, start.clients),
-                                                                on=resyncline.round_after(self.config)),
+            note = self.flow.session_info.get('load_note') or loading_line(start.slot, start.clients)
+            self.show('loading', *resyncline.with_line(resyncline.LOADING, note, on=resyncline.round_after(self.config)),
                       **extra, **fields)
             self.sleep(LOADING_POLL_S)
 
@@ -1413,7 +1437,12 @@ def lan_row(index, entry, release):
 # ---- the master's lobby of one game ----
 LOBBY_POLL_WAIT_S = 25    # the master's long poll holds an answer this long at most (NETPLAY.md)
 LOBBY_RETRY_MAX_S = 10
+# What one address may ask is 5 a second (master/limits.py), and several players may sit in one house. A poll that is answered
+# at once is not asked again at once: an ended game's always is, for a minute or ten; behind the Start every PC tells its load
+# every STEP_EVERY_S, and each of these ends everybody's poll. Before the Start nothing waits, the Start is heard at once.
+LOBBY_PAUSE_S = {'started': 1.5, 'ended': 10}
 HEARTBEAT_S = 30          # a game without a heartbeat for 90 s is gone at the master
+FORGOTTEN_BEAT_S = 300    # between two beats of a game the server has forgotten (Heartbeat.forgotten)
 
 
 class LobbyWatch:
@@ -1459,6 +1488,7 @@ class LobbyWatch:
                 stamp = answer.get('stamp')
                 if isinstance(stamp, int) and stamp > self.since:
                     self.since = stamp
+            self.stopped.wait(LOBBY_PAUSE_S.get(answer.get('state'), 0))
 
     def latest(self):
         with self.lock:
@@ -1487,9 +1517,13 @@ class LobbyWatch:
 class Heartbeat:
     """The master's heartbeat of one game (the host's secret) or one player (a ticket), every 30 s in its own thread:
     an upload, a download, an overlay build or X4 starting again takes minutes, and a game without a heartbeat for
-    90 s is gone. state() gives (the game's state, the relay's tick) at each beat."""
+    90 s is gone. state() gives (the game's state, the relay's tick) at each beat.
 
-    def __init__(self, client, game_id, auth, errors, log=print, state=None, interval=HEARTBEAT_S):
+    A server that knew the game and answers 'no such game' has forgotten it: it was started again (26 Dec: the system's
+    daily updates did that, and a player's game over their own line went on without it), or this PC was silent too long.
+    The log says so once in plain words, on_forgotten() is told, and the server is asked every FORGOTTEN_BEAT_S."""
+
+    def __init__(self, client, game_id, auth, errors, log=print, state=None, interval=HEARTBEAT_S, on_forgotten=None):
         self.client = client
         self.game_id = game_id
         self.auth = auth
@@ -1500,24 +1534,44 @@ class Heartbeat:
         self.stopped = threading.Event()
         self.sooner = threading.Event()
         self.beats = 0
+        self.answered = time.monotonic()
+        self.late = 0.0   # the longest a beat's answer was overdue since the server last took one: so long it heard nothing
+        self.answered_at = None   # when the server last answered a beat, with a refusal too (ownline.py)
+        self.on_forgotten = on_forgotten
+        self.forgotten = False
         self.thread = threading.Thread(target=self.run, name='netplay-heartbeat', daemon=True)
         self.thread.start()
 
     def every(self, interval):
         """Another period from now on; the wait that runs counts by it too."""
         self.interval = interval
+        self.answered, self.late = time.monotonic(), 0.0
+        self.sooner.set()
+
+    def moved(self, game_id, auth):
+        """The server has the game under another id now (nethost.HostJob.new_code)."""
+        self.game_id, self.auth, self.forgotten = game_id, auth, False
         self.sooner.set()
 
     def turn(self):
         """Waits until the next beat; False when stopped."""
         began = time.monotonic()
         while not self.stopped.is_set():
-            left = began + self.interval - time.monotonic()
+            left = began + self.period() - time.monotonic()
             if left <= 0:
                 return True
             if self.sooner.wait(left):
                 self.sooner.clear()
         return False
+
+    def overdue(self):
+        """The longest time (s) an answer to a beat came later than it should since the server last took one, the one still
+        out included. A beat it takes says that the place is still this player's: what was before counts no more."""
+        return max(self.late, time.monotonic() - self.answered - self.period())
+
+    def period(self):
+        """The seconds between two beats now: a server that has forgotten the game is asked seldom."""
+        return max(self.interval, FORGOTTEN_BEAT_S) if self.forgotten else self.interval
 
     def run(self):
         while self.turn():
@@ -1525,8 +1579,26 @@ class Heartbeat:
             try:
                 self.client.heartbeat(self.game_id, self.auth, tick=tick, state=state)
                 self.beats += 1
+                self.late, self.answered = 0.0, time.monotonic()
+                self.answered_at = time.monotonic()
+                self.forgotten = False
             except self.errors as error:
-                self.log(f'netplay: heartbeat failed: {error_why(error)}')
+                if not self.forgotten:
+                    self.log(f'netplay: heartbeat failed: {error_why(error)}')
+                if getattr(error, 'status', 0):   # refused, but answered
+                    self.late, self.answered = self.overdue(), time.monotonic()
+                    self.answered_at = time.monotonic()
+                if getattr(error, 'status', 0) == 404 and self.beats and not self.forgotten:
+                    self.forget(state)
+
+    def forget(self, state):
+        self.forgotten = True
+        if state == 'session':
+            self.log('netplay: the lobby server does not know this running game any more (it was started again, or did not hear '
+                     'from this PC for a while). A game over the host\'s own line or Cloudflare\'s goes on without it; its old code '
+                     'is gone')
+        if callable(self.on_forgotten):
+            self.on_forgotten()
 
     def stop(self):
         self.stopped.set()
@@ -1870,6 +1942,7 @@ class Flow:
         self.resync_hold = None           # a resync's next round: its first steps watched (resynchold.Hold)
         self.local_desync_at = 0.0
         self.desync_job = None            # the automatic desync report of the game running now (DesyncJob)
+        self.save_reports = {}            # game folder's name -> savereport.Pieces: the report at every autosave
         self.report_watching = None       # the game id the master is asked about now (report_watch)
         self.load_recent_game()
         self.start_auto_reports()
@@ -1886,6 +1959,7 @@ class Flow:
         self.x4_page_seen, self.x4_page_at = None, 0.0   # watch_x4_page
         # The starts a game hosted here may have (the Host form's Start), read from this PC's game data in a thread.
         # Guarded by source identity so an earlier no-mods read can never overwrite a later modded read.
+        self.save_starts_asked, self.save_starts_read = '', {}   # the save whose own starts the page shows (show_save_starts)
         self.host_starts = hoststarts.Starts(self.read_host_starts, log)   # assigned before it runs: show_host_starts reads it
         mods.no_game()   # the last round's mods: this round's job switches its own on, and then they stay
         threading.Thread(target=self.first_host_mods, name='netplay-host-mods', daemon=True).start()
@@ -1893,6 +1967,7 @@ class Flow:
         self.show_player_name()
         self.show_chat_keys()
         self.show_loading()
+        self.show_join_way()
         self.show_my_cards()
         threading.Thread(target=self.show_saved_games, name='netplay-saved-games', daemon=True).start()
         if self.update_checker is not None:
@@ -1997,6 +2072,21 @@ class Flow:
             self.log(f'netplay: the Dynamic Sector Loading choice could not be kept: {error}')
             return
         self.show_loading()
+
+    # the Host form's Joining (joinchoice.py): state 'join_way' and JOINWAY|<safe or fast>
+    def show_join_way(self):
+        self.state.stick(join_way=joinchoice.page_view())
+
+    def set_join_way(self, way):
+        if not joinchoice.FAST_OFFERED:
+            self.log('netplay: the way to join is not a choice in this version: everybody reloads')
+            return
+        try:
+            joinchoice.choose(way)
+        except OSError as error:
+            self.log(f'netplay: the way to join could not be kept: {error}')
+            return
+        self.show_join_way()
 
     # the game's mods (mods.py, docs/MODS.md): the Host form's Mods rows (state host_mods), the host's choice (MODS), a
     # joiner's missing Workshop items and the page's "Get this game's mods" (state mods_get, GETMODS: workshop.py)
@@ -2139,16 +2229,69 @@ class Flow:
             initial = self.host_starts
             initial.start(lambda rows, src=initial: self.show_host_starts(rows, expected=src))
 
-    def activate_saved_mods(self, saved):
-        """CONTINUE: as _activate_saved_mods, and the save's own DLC list counts, not the Host form's (dlcs.for_save): the
-        table of starts is read again when that is another list."""
-        from . import dlcs, game, mods
+    def save_and_installed_dlcs(self, saved):
+        """({DLC id: version} the save names, those this PC has), None for what is not known."""
+        from . import game
         used = game.save_dlcs(saved['save']) if saved.get('save') else None
         read = getattr(self.backend, 'installed_dlcs', None)
         try:
-            installed = read() if callable(read) else None
+            return used, read() if callable(read) else None
         except (OSError, SystemExit, ValueError):
-            installed = None
+            return used, None
+
+    def show_save_starts(self, save_id):
+        """SAVESTARTS|<save id>: the starts the new players of this saved game can have are those of the mods and packs IT was
+        made with, not of the ones ticked on the Host form (28 Dec). Read beside those, in a thread of its own."""
+        self.save_starts_asked = save_id
+        if (self.state.view()[3].get('save_starts') or {}).get('save') != save_id:
+            self.state.stick(save_starts={'save': save_id, 'reading': True})   # heard: the page asks again while nobody says this
+        threading.Thread(target=self._read_save_starts, args=(save_id,), name='netplay-save-starts', daemon=True).start()
+
+    def _read_save_starts(self, save_id):
+        """The state's save_starts (sticky) for the save asked for last: {save, same: True} (the Host form's list is its list),
+        {save, starts, greyed} (as host_starts and host_starts_greyed) or {save, why} (not to be read here, in plain words);
+        {save, reading: True} until then."""
+        def show(**fields):
+            if self.save_starts_asked == save_id:
+                self.state.stick(save_starts=dict(fields, save=save_id))
+        saved = self.saved_game(save_id)
+        if saved is None:
+            show(why='This saved game is not on this PC any more.')
+            return
+        from . import dlcs, mods
+        try:
+            entries = self.saved_mods_here(saved)
+        except JobFailed as error:
+            show(why=' '.join(error.lines)[:LINE_MAX_CHARS])
+            return
+        left, record = dlcs.left_of_save(*self.save_and_installed_dlcs(saved)), mods.record(entries)
+
+        def in_order(data):
+            return sorted(json.dumps(one, sort_keys=True) for one in data)
+        if left == dlcs.off() and in_order(record) == in_order(mods.active_record()):
+            show(same=True)
+            return
+        key = json.dumps([in_order(record), left, saved.get('mode')])
+        kept = self.save_starts_read.get(key)
+        if kept is None:
+            def load():
+                with mods.reading_as(entries, left):
+                    read = getattr(self.backend, 'host_starts', None)
+                    return read(saved.get('mode') or 'coop') if callable(read) else None
+            starts = hoststarts.Starts(load, self.log).start()
+            starts.done.wait()
+            if starts.rows is None:
+                show(why='The starts of this save\'s mods could not be read: ' + str(starts.error or 'no game data')[:200])
+                return
+            kept = ([dict(row, default=True) if row['id'] == self.default_start() else dict(row) for row in starts.rows], starts.greyed())
+            self.save_starts_read = {key: kept}   # one save's: the next one's mods are others, and may be read beside this
+        show(starts=kept[0], greyed=kept[1])
+
+    def activate_saved_mods(self, saved):
+        """CONTINUE: as _activate_saved_mods, and the save's own DLC list counts, not the Host form's (dlcs.for_save): the
+        table of starts is read again when that is another list."""
+        from . import dlcs, mods
+        used, installed = self.save_and_installed_dlcs(saved)
         mods.game_begins()
         before = dlcs.off()
         left = dlcs.for_save(used, installed)
@@ -2158,10 +2301,20 @@ class Flow:
         return record
 
     def _activate_saved_mods(self, saved):
-        """The mods a saved game was made with, active for the game that goes on from it: the game's record (its
-        sidecar's recipe, savedgames.entry 'mods': the same files, by content hash), else what the save's <patches> header
-        names (a save dependency). JobFailed naming a mod this PC does not have now (or has in another version). Returns
-        the record."""
+        """The mods a saved game was made with (saved_mods_here), active for the game that goes on from it. Returns the record."""
+        from . import mods
+        entries = self.saved_mods_here(saved)
+        if not entries:
+            return mods.activate([])
+        record = mods.activate(entries, borrowed=True)   # their options are the save's
+        self.log('netplay: the saved game\'s mods: ' + ', '.join(f"{m['folder']} {m['version']}" for m in record))
+        self.refresh_host_starts()
+        return record
+
+    def saved_mods_here(self, saved):
+        """This PC's entries of the mods a saved game was made with: the game's record (its sidecar's recipe,
+        savedgames.entry 'mods': the same files, by content hash), else what the save's <patches> header names (a save
+        dependency); [] without. JobFailed naming a mod this PC does not have now (or has in another version)."""
         from . import mods
         install = self.x4_install()
         local = mods.installed(install) if install is not None else {}
@@ -2174,13 +2327,10 @@ class Flow:
                 raise JobFailed('This saved game was made with mods this PC does not have as they were:',
                                 *[p['line'].replace('This game uses', 'It uses').replace(', then join again', '')
                                   for p in problems][:4])
-            record = mods.activate(entries)
-            self.log('netplay: the saved game\'s mods: ' + ', '.join(f"{m['folder']} {m['version']}" for m in record))
-            self.refresh_host_starts()
-            return record
+            return entries
         used = mods.save_mods(game_save_head(saved.get('save'))) or {}
         if not used:
-            return mods.activate([])
+            return []
         by_id = {}
         for entry in local.values():
             by_id.setdefault(entry['id'], entry)
@@ -2196,10 +2346,7 @@ class Flow:
             if entry['folder'] not in [e['folder'] for e in entries]:
                 entries.append(mods.with_hash(entry, cache))
         cache.save()
-        record = mods.activate(entries)
-        self.log('netplay: the saved game\'s mods: ' + ', '.join(f"{m['folder']} {m['version']}" for m in record))
-        self.refresh_host_starts()
-        return record
+        return entries
 
     def refresh_host_starts(self):
         """Re-read the Start table for whatever mods are currently active (e.g. after joining or continuing a modded game)
@@ -2240,7 +2387,23 @@ class Flow:
         """MOD|<folder>|on|off: serialized read-modify-write so rapid clicks never lose a toggle."""
         self._ensure_mods_sync()
         with self._mods_lock:
-            self.set_host_mods(mod_choice(self.chosen_mods(), folder, on))
+            names, lines = self.with_needed_mods(self.chosen_mods(), folder, on)
+            for line in lines:
+                self.log(f'netplay: {line}')
+            self.state.stick(host_mods_note=[line[:LINE_MAX_CHARS] for line in lines[:4]] or None)
+            self.set_host_mods(names)
+
+    def with_needed_mods(self, names, folder, on):
+        """(names, lines) after the click: mods.choice; mod_choice alone when this PC's mods cannot be read."""
+        from . import game as x4game, mods
+        install = self.x4_install()
+        try:
+            local = mods.installed(install) if install is not None else {}
+            dlcs = x4game.installed_dlcs(install) if local else {}
+        except OSError as error:
+            self.log(f'netplay: what the mod needs could not be read: {error}')
+            local = {}
+        return mods.choice(names, folder, on, local, dlcs) if folder in local else (mod_choice(names, folder, on), [])
 
     def set_host_mods(self, names):
         """MODS|...: the host's mods, kept for the next games hosted here; the Start list is read again with them (a mod's
@@ -2307,7 +2470,7 @@ class Flow:
         """The mods the host chose, active for the game it hosts now (mods.activate: every view, profile and the session
         tools run them). None chosen: none active, as without mods. beside: for the list of starts only, from the Host
         form's thread: a game that has its own mods keeps them (mods.activate_ticked). Returns the active record."""
-        from . import mods
+        from . import game as x4game, mods
         switch_on = mods.activate_ticked if beside else mods.activate
         names = mods.chosen()
         install = self.x4_install()
@@ -2325,6 +2488,13 @@ class Flow:
         cache.save()
         if missing:
             self.log(f"netplay: chosen mods no longer installed (left out): {', '.join(missing)}")
+        try:
+            lacking = mods.needed([e['folder'] for e in entries], {e['folder']: e for e in entries}, x4game.installed_dlcs(install))[1]
+        except OSError:
+            lacking = []   # only for the log
+        for mod, row, _have in lacking:   # chosen before, or by a list
+            self.log(f"netplay: {mod['folder']} needs {row['id']} {row['version']}".rstrip()
+                     + ', which is not on in this game: X4 will not load it')
         record = switch_on(entries)
         if record is None:
             self.log('netplay: the ticked mods wait for the next game hosted here: this one has its own')
@@ -2513,11 +2683,20 @@ class Flow:
         greyed = starts.greyed() if isinstance(starts, hoststarts.Starts) else []
         self.state.stick(host_starts=[dict(row, default=True) if row['id'] == default else dict(row) for row in rows],
                          host_starts_greyed=greyed)
+        if getattr(self, 'save_starts_asked', ''):   # the Host form's mods may be another list now than the shown save's
+            self.show_save_starts(self.save_starts_asked)
 
     def start_label(self, start):
         """A start's name for the page's lines: the table's label (the game's English text), else its short id."""
         row = hoststarts.find(self.host_starts.rows, start)
         return (row or {}).get('label') or hoststarts.short(start)
+
+    def titled(self, text):
+        """A line for the page with the title of every start it names by its id (X4's own ids end in _gamestart_<name>):
+        "new players cannot start with The Untested Explorer: ...". An id this PC's table does not have stays."""
+        labels = {**(getattr(self.host_starts, 'labels', None) or {}),
+                  **{row['id']: row['label'] for row in self.host_starts.rows or () if row.get('label')}}
+        return re.sub(r'\b[a-z0-9_]*_?gamestart_[a-z0-9_]+', lambda found: labels.get(found.group()) or found.group(), str(text))
 
     def host_start(self, start='', others='', slots=''):
         """(gamestart, story) of a HOST's start ('' the launcher's default): story True gives every slot 2..N its own
@@ -2558,13 +2737,15 @@ class Flow:
         return row['id'], bool(row['story'])
 
     # requests
-    def request(self, text):
-        """A request of the page (its text). Returns the parsed request, None when the text is not one."""
+    def request(self, text, word=''):
+        """A request of the page (its text; word: lobby.Request.word). Returns the parsed request, None when the text is not one."""
         request = parse_request(text)
         if request is None:
             self.log(f'netplay: not a request: {str(text)[:80]!r}')
             return None
         self.log(f'netplay: request {describe(request)} (phase {self.state.phase})')
+        if word:
+            request = replace(request, word=word)
         with self.lock:
             if request.kind in RETRY_KINDS:
                 self.retry_text = text.strip()
@@ -2596,6 +2777,12 @@ class Flow:
                 return
             self.set_loading(request.on)
             return
+        if request.kind == 'JOINWAY':   # a Resync goes on with what its game began with
+            if job is not None and not job.replaceable:
+                self.log('netplay: JOINWAY while a game is being hosted or joined: Cancel first')
+                return
+            self.set_join_way(request.text)
+            return
         if request.kind in ('MODS', 'MOD', 'DLC') and (job is None or job.replaceable):
             from . import mods
             mods.no_game()   # no game is being made: they are switched on at once, for the list of starts
@@ -2607,6 +2794,9 @@ class Flow:
             return
         if request.kind == 'DLC':    # a DLC pack of the next new game turned on or off
             self.toggle_host_dlc(request.text, request.on)
+            return
+        if request.kind == 'SAVESTARTS':   # the page shows a saved game's new players: the starts of that save's own mods
+            self.show_save_starts(request.text)
             return
         if request.kind == 'GETMODS':   # a joiner's "Get this game's mods": the player's own click, every time
             if job is not None and not job.replaceable:
@@ -2700,7 +2890,7 @@ class Flow:
         if request.kind == 'CANCEL':
             self.cancel()
             return
-        if request.kind in ('START', 'READY', 'LEAVE', 'KICK', 'SLOT', 'MOVE', 'ALLOW'):
+        if request.kind in ('START', 'READY', 'LEAVE', 'KICK', 'SLOT', 'MOVE', 'ALLOW', 'LETIN'):
             if request.kind == 'LEAVE':
                 self.clear_rejoin()
             if job is not None:
@@ -2720,6 +2910,11 @@ class Flow:
             self.state.set('error', ('Choosing a start of a running game needs a kit with a server.',))
             return
         if self.backend.restart_for(request):
+            why = getattr(self.backend, 'start_refusal', lambda: None)()
+            if why:   # the next X4 would not start: this one is not closed for it
+                self.log(f'netplay: {request.kind}: X4 stays open: {why}')
+                self.state.set('error', ('X4 Online cannot start X4 for multiplayer now. This X4 stays open.', why))
+                return
             # The Steam helper: what X4 needs once it starts again (the session made or found, a joiner's download and
             # overlay) is readied first while this X4 stays on the page (a job of the backend's), so that the restart
             # goes straight into the game; a backend without such a job hands over at once.
@@ -3064,12 +3259,12 @@ class Flow:
             return progresswin.choose_folder(title=title, allow_new_folder=True)
         if sys.platform == 'darwin':
             res = subprocess.run(['osascript', '-e', f'POSIX path of (choose folder with prompt "{title}")'],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, errors='replace')
             return res.stdout.strip() or None if res.returncode == 0 else None
         for cmd in (['zenity', '--file-selection', '--directory', f'--title={title}'],
                     ['kdialog', '--getexistingdirectory', str(Path.home()), '--title', title]):
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True)
+                res = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
                 if res.returncode == 0 and res.stdout.strip():
                     return res.stdout.strip()
                 return None
@@ -3194,6 +3389,16 @@ class Flow:
         report.remember_game(self.report_folder(), game_id, slot, players, mode)
         self.watch_reports()
 
+    def place_is(self, slot):
+        """This PC's place in its game now (its own Take, the host's Move): a report is filed under the place it plays in."""
+        from . import report
+        game = self.game_now
+        if not game or not slot or game.get('slot') == int(slot):
+            return
+        self.game_now = dict(game, slot=int(slot))
+        self.log(f'netplay: slot={int(slot)} (reports name this place)')
+        report.remember_game(self.report_folder(), game['game_id'], slot, game.get('players') or 0, game.get('mode') or '')
+
     def lobby_news(self, answer):
         """What a lobby answer of the master says about problems: the relay's first desync, the reports of others."""
         if not isinstance(answer, dict):
@@ -3214,7 +3419,7 @@ class Flow:
             return
         self.local_desync_at = time.time()
         try:
-            status = json.loads((Path(run_dir) / 'desync-status.json').read_text())
+            status = json.loads((Path(run_dir) / 'desync-status.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return
         first = status.get('first_mismatch') if isinstance(status, dict) else None
@@ -3228,6 +3433,12 @@ class Flow:
         if hold is not None and not hold.done():
             hold.line(line)
             hold.poll()
+        if savereport.SAVE_ROW in line or 'JOIN_' in line and savereport.JOIN_ROW.search(line):
+            self.autosave_row(k, line)
+            return
+        if 'SESSION_ENDED ' in line and savereport.ENDED_ROW.search(line):
+            self.session_info['own_end'] = 'left' if ' cause=left ' in line else 'itself'
+            self.own_end_row(k)
         if 'PRESENCE_STATE ' in line:
             try:
                 from . import discord_rpc, progress
@@ -3254,6 +3465,11 @@ class Flow:
         """Every line of this PC's relay log (a direct or LAN game's host): its DESYNC notice names the first step; a
         drop-in game's join rows (and a join game's DROP rows: the slot is free again) go to the host job's join_host
         (nethost.serve_drop_ins)."""
+        if 'NATIVE_GATE JOIN ' in line:   # a report's pieces wait while somebody joins (savereport.py)
+            from . import rejoin
+            joined, pieces = rejoin.RELAY_JOIN.search(line), self.running_pieces()
+            if joined and pieces is not None:
+                pieces.join_row(int(joined.group(1)), joined.group(2), time.monotonic())
         hook = getattr(self, 'join_host', None)
         if hook is not None and ('NATIVE_GATE JOIN ' in line or 'NATIVE_GATE DROP ' in line):
             try:
@@ -3326,11 +3542,11 @@ class Flow:
             out['split'] = dict(getattr(self, 'desync_split', None) or {})
         return out
 
-    def arm_resync_hold(self, host, round_no, tick_reader=None):
-        """A resync's next round starts (netlobby): its first steps are watched (resynchold.py)."""
+    def arm_resync_hold(self, host, round_no, tick_reader=None, alone=False):
+        """A resync's next round starts (netlobby): its first steps are watched (resynchold.py). alone: no other player is in it."""
         from . import resynchold
         self.state.stick(resync_hold=None)
-        self.resync_hold = resynchold.Hold(host, round_no, self.resync_hold_said, self.log, tick_reader)
+        self.resync_hold = resynchold.Hold(host, round_no, self.resync_hold_said, self.log, tick_reader, alone=alone)
         self.log(f'netplay: resync hold: round {round_no}: the first {resynchold.HOLD_STEPS} steps are watched')
 
     def resync_hold_said(self, verdict, text):
@@ -3684,9 +3900,94 @@ class Flow:
         except Exception:   # noqa: BLE001 - unknown: not now
             return True
 
-    def auto_report(self, kind, wait=False):
+    # the report at every autosave (savereport.py): one report of a game round, its log in pieces while the game runs
+    SAVE_PIECE_WAIT_S = 10.0       # the game's end and a desync's report wait this long at most for a piece that stops
+
+    def autosave_row(self, k, line):
+        """client_line: a row of an autosave or of a join in this PC's X4 log. An autosave written: its piece's thread."""
+        now, pieces = time.monotonic(), self.round_pieces(k)
+        if pieces is None:
+            return
+        if savereport.SAVE_ROW not in line:
+            pieces.join_row(0, 'row', now)
+            return
+        pieces.saving_at = now
+        wait = pieces.saved(now) if savereport.SAVED.search(line) and self.pieces_on() else None
+        if wait is not None:
+            self.log(f'netplay: report at autosave: the next piece goes in {wait:.0f} s')
+            self.piece_thread(pieces)
+
+    def left_line(self):
+        """The page's first line once X4 asked LEAVE: the player's own wish, or X4's ended page after an end by itself (a lost
+        line: 28 Dec, the host read that he had left)."""
+        return ('The game has ended on this PC: its page in X4 says why.' if self.session_info.get('own_end') == 'itself' else
+                'You left the session; it goes on for the others.')
+
+    def own_end_row(self, k):
+        """client_line: this PC's X4 says that its game has ended. It waits on its ended page now, and the game-end report
+        is made only when the player leaves that page; who switches the PC off there would send nothing of the end."""
+        pieces = self.round_pieces(k)
+        if pieces is None or pieces.client != f'client{k}' or not self.pieces_on():
+            return
+        self.log(f'netplay: report at the end: what is new goes in {savereport.ENDED_S:.0f} s')
+        if pieces.ended(time.monotonic()):
+            self.piece_thread(pieces)
+
+    def round_pieces(self, k):
+        """The pieces (savereport.Pieces) of the round that runs, made at their first use; None: no game runs."""
+        run_dir = self.session_info.get('run_dir')
+        if not run_dir or not self.session_started.is_set():
+            return None
+        run = Path(run_dir).name
+        pieces = self.save_reports.get(run)
+        if pieces is None:
+            game = self.game_now or {}
+            pieces = savereport.Pieces(run=run, client=f'client{k}', slot=int(game.get('slot') or k),
+                                       game=str(game.get('game_id') or ''))
+            self.save_reports = {**dict(list(self.save_reports.items())[-3:]), run: pieces}
+        return pieces
+
+    def pieces_on(self):
+        settings = getattr(self, 'report_settings', None)
+        return bool(settings and settings.get('auto') and self.report_folder() is not None)
+
+    def piece_thread(self, pieces):
+        threading.Thread(target=savereport.run, args=(self, pieces), name='netplay-save-report', daemon=True).start()
+
+    def line_echo(self, master):
+        """savereport.LineWatch's question: the round trip in ms to the master's UDP echo now (None: no answer), or None
+        when there is no echo to ask."""
+        nat, address = self.net.get('nat'), None
+        errors = (ValueError, TypeError, OSError) + master_error_types(self.net)
+        try:
+            host, port = master.echo_address()
+            address = (socket.gethostbyname(host), int(port))   # asked once: not a name's look-up every two seconds
+        except (AttributeError, *errors):
+            pass
+        if nat is None or address is None:
+            return None
+
+        def ask():
+            try:
+                seen = nat.public_endpoint(address, timeout=savereport.PROBE_WAIT_S)
+            except errors:
+                return None
+            return float(seen[2]) if seen else None
+        return ask
+
+    def report_ips(self, pieces=None):
+        """The pseudonyms this game's reports gave so far (the autosaves' pieces, the desync report): one address and one
+        player keep their name in all of them."""
+        known = {}
+        for rows in (pieces.ips if pieces is not None else (), self.desync_job.ips if self.desync_job is not None else ()):
+            for kind, address, name in rows:
+                known.setdefault((kind, address), name)
+        return tuple((kind, address, name) for (kind, address), name in known.items())
+
+    def auto_report(self, kind, wait=False, run_dir=None):
         """An automatic report of what just happened (a game's end, a failed host or join): collected now (the game
-        folder is fresh) into the queue, sent when nobody plays. Nothing when the player turned it off."""
+        folder is fresh) into the queue, sent when nobody plays. Nothing when the player turned it off. run_dir: the
+        ended round's game folder: what its autosaves' pieces sent (savereport.py) does not go again."""
         from . import report
         settings = getattr(self, 'report_settings', None)
         sources = self.report_sources()
@@ -3711,22 +4012,29 @@ class Flow:
                               ips=tuple(map(tuple, job.ips)))
         elif isinstance(self.desync_tick, int):
             sources = replace(sources, desync_tick=self.desync_tick)
+        logs, pieces = None, self.save_reports.get(Path(run_dir).name) if run_dir else None
+        if pieces is not None and pieces.code:
+            meta['follows'] = [pieces.code, *meta.get('follows', ())]
+            sources = replace(sources, ips=self.report_ips(pieces))
+            logs = pieces.rest(report.report_logs(sources, dict(sources.log_from)), run_dir)
 
         save_enabled = self.save_reports_on()
 
         def make():
             report.low_priority()
             try:
-                report.queue_report(sources, meta, self.config.master_url or '', log=self.log,
+                report.queue_report(sources, meta, self.config.master_url or '', log=self.log, logs=logs,
                                     keep_usernames=self.report_name_on(),
                                     save_enabled=save_enabled)
             except Exception as error:   # noqa: BLE001 - an automatic report never disturbs the game
                 self.log(f'netplay: the automatic report was not made: {type(error).__name__}: {error}')
             self.auto_wake.set()
+        # a thread of its own also when the caller waits: on Linux a lowered thread cannot raise itself again and every
+        # program it starts is as low, and this caller (netlobby.game_over) starts the next game's X4
+        maker = threading.Thread(target=make, name='netplay-auto-make', daemon=True)
+        maker.start()
         if wait:
-            make()
-        else:
-            threading.Thread(target=make, name='netplay-auto-make', daemon=True).start()
+            maker.join()
         return True
 
     def end_now(self, run_dir=None):
@@ -3736,6 +4044,9 @@ class Flow:
         job = self.desync_job
         if job is not None:
             job.cancel.set()
+        pieces = self.save_reports.get(Path(run_dir).name) if run_dir else None
+        if pieces is not None:
+            pieces.stop(close=True)
         target = getattr(self, 'host_target', None)
         if target is not None and target.local is not None and run_dir and getattr(self, 'host_inbox', None) is not None:
             self.host_inbox.set_run_dir(target.local, run_dir)
@@ -3748,6 +4059,9 @@ class Flow:
             job.cancel.set()
             if not job.idle.wait(self.DESYNC_FINAL_WAIT_S):
                 self.log('netplay: a part of the desync report is still being sent; the game-end report goes on')
+        pieces = self.save_reports.get(Path(run_dir).name) if run_dir else None
+        if pieces is not None and not pieces.stop(self.SAVE_PIECE_WAIT_S, close=True):
+            self.log('netplay: a piece of the report at an autosave does not stop; the game-end report goes on')
         kind = report.game_end_kind(result, run_dir, self.desync_tick)
         outside = report.outside_end_why(result, run_dir) if kind == 'ended' else {}
         self.end_why = '; '.join(f'{client}: {why}' for client, why in sorted(outside.items()))
@@ -3758,7 +4072,7 @@ class Flow:
                 if self.state.phase == 'idle':
                     self.idle()
         self.host_end(kind, run_dir)
-        queued = self.auto_report(kind, wait=True)
+        queued = self.auto_report(kind, wait=True, run_dir=run_dir)
         self.log(f'netplay: the game ended ({kind}): automatic report ' + ('queued' if queued else 'off'))
         if queued:   # the zip now: this launcher may end in a moment (what is left goes with the next start); the whole
             try:     # X4 log after it from the sender thread (minutes at report.LOG_RATE)
@@ -3803,7 +4117,12 @@ class Flow:
 
     def desync_sources(self, job):
         sources = self.report_sources()
-        return replace(sources, desync_tick=job.tick, ips=tuple(map(tuple, job.ips))) if sources is not None else None
+        return replace(sources, desync_tick=job.tick, ips=self.report_ips(self.running_pieces())) if sources is not None else None
+
+    def running_pieces(self):
+        """The pieces of the round that runs now (savereport.Pieces), or None: no autosave yet."""
+        run_dir = self.session_info.get('run_dir')
+        return self.save_reports.get(Path(run_dir).name) if run_dir else None
 
     def desync_part(self, job, part, window_at=None, follows=(), logs=False):
         """One part made into the queue and sent now (throttled); a part the master does not take now is tried once
@@ -3816,10 +4135,16 @@ class Flow:
         sources = self.desync_sources(job)
         if sources is None:
             return None
+        pieces = self.running_pieces()
+        if pieces is not None and logs:   # the autosaves' pieces make way: this part goes on from the last one
+            pieces.stop(self.SAVE_PIECE_WAIT_S)
+            follows = [*([pieces.code] if pieces.code else ()), *follows]
         meta = {**self.desync_meta(job), **({'follows': list(follows)} if follows else {})}
         job.idle.clear()
         try:
             whole = report.report_logs(sources) if logs else ()
+            if pieces is not None and logs:
+                whole = pieces.rest(whole)
             path, entry, info = report.queue_desync(sources, meta, job.tick, part, sorted(job.census_sent), window_at,
                                                     self.config.master_url or '', log=self.log, logs=whole,
                                                     keep_usernames=self.report_name_on())
@@ -3828,6 +4153,9 @@ class Flow:
             for item in entry.get('logs') or ():
                 if item.get('file'):   # live/clientK/engine-output.log.xz: the game-end report goes on from its end
                     job.log_sent[item['name'].split('/')[1]] = int(item['end'])
+                    source = dict(sources.live).get(item['name'][len('live/'):-len('.xz')])
+                    if pieces is not None and source is not None and item['name'].split('/')[1] == pieces.client:
+                        pieces.went(source, int(item['end']))   # ... and so does the next autosave's piece
             for ticks in info['census'].values():
                 job.census_sent.update(ticks)
             job.window_sent = job.window_sent or bool(info['window'])
@@ -3847,6 +4175,8 @@ class Flow:
             return ('later', '')
         finally:
             job.idle.set()
+            if pieces is not None and logs:
+                pieces.go_on()
 
     def desync_main(self, job):
         """Part 1 a few seconds after the desync (the census records before it and at it, the log around it); part 2
@@ -3962,7 +4292,7 @@ class Flow:
         folder = self.report_folder()
         if folder is None or not report.queued(folder) or self.playing() or self.auto_sending:
             return []
-        if rejoin.resync_running():   # not while a resync runs (rejoin.wait_resync_quiet): after its first step
+        if rejoin.resync_heard():   # not while a resync runs: after its first step (this PC's own end is none)
             return []
         auto = self.report_settings['auto']
         if not auto and not any(entry and entry.get('manual') for _path, entry in report.queued(folder)):
@@ -3975,7 +4305,7 @@ class Flow:
                                  and self.auto_refused())
             master, _note = self.master()
             sent = report.send_queue(folder, master, log=self.log, errors=master_error_types(self.net),
-                                     may_send=lambda: not self.playing() and not rejoin.resync_running()
+                                     may_send=lambda: not self.playing() and not rejoin.resync_heard()
                                      and (self.report_settings['auto'] or not auto),
                                      logs=logs, only=lambda entry: auto or bool(entry.get('manual')),
                                      saves_allowed=self.save_reports_on)
@@ -4214,7 +4544,7 @@ class Flow:
             if self.job is job:
                 kind = getattr(getattr(job, 'request', None), 'kind', '')
                 retry = self.retry_text if kind in RETRY_KINDS and self.retry_text else None
-                self.state.set('error', [*lines, 'Cancel to go back.'], **({'retry': retry} if retry else {}))
+                self.state.set('error', [*map(self.titled, lines), 'Cancel to go back.'], **({'retry': retry} if retry else {}))
         if report and not job.cancelled.is_set():
             self.auto_report('error')
             self.host_problem('error')
@@ -4315,6 +4645,73 @@ class Flow:
         if not seen:
             return False, None
         return True, int(round(float(seen[2])))
+
+
+def line_check(client, net, log=print):
+    """Whether this PC's line gives every connection another public address: True, False, or None (not known: no echo, or
+    one answer alone; it stops nobody's game). The lobby server's relay hears the addresses the players' web calls came
+    from, so X4's packets from one more address are not heard there (a server that takes the game's token instead says
+    token_address). Never an address in the log."""
+    nat = net.get('nat')
+    ask, echo = getattr(nat, 'line_addresses', None), getattr(client, 'echo_address', None)
+    if not callable(ask) or not callable(echo):
+        return None
+    try:
+        address = echo()
+        seen = ask(address[0], echo_port=address[1]) if address else []
+    except (ValueError, TypeError, OSError) + master_error_types(net) as error:
+        log(f'netplay: this line was not checked: {error}')
+        return None
+    changes = len(set(seen)) > 1 if len(seen) > 1 else None
+    log(f'netplay: this line: {len(seen)} answers of the server\'s echo, {len(set(seen))} address(es): '
+        + {True: 'it takes another address for every connection', False: 'one address', None: 'not known'}[changes])
+    return changes
+
+
+LINE_LATE_S = 6.0   # a net that answered nothing in the first 2 s is asked once more for so long
+# The waiting page of a player whose net lets no game packets through (no_packets). A guess, so it stops nobody.
+NO_PACKETS = ("Nothing answers this PC's game packets (UDP): a VPN, a firewall or this network may block them. If your game "
+              'does not start, try it without the VPN.')
+
+
+def no_packets(client, net, log=print):
+    """True when the server's UDP echo answers this PC nothing at all, asked a second time and longer, though its web part
+    answers: X4's packets would most likely not come through either (28 Dec: a player read only 'the host left the game'
+    after his X4 had loaded for nothing). False or not known: False."""
+    nat = net.get('nat')
+    ask, echo = getattr(nat, 'line_addresses', None), getattr(client, 'echo_address', None)
+    if not callable(ask) or not callable(echo):
+        return False
+    try:
+        address = echo()
+        if not address or ask(address[0], echo_port=address[1], timeout=LINE_LATE_S):
+            return False
+    except (ValueError, TypeError, OSError) + master_error_types(net):
+        return False
+    log('netplay: no game packet (UDP) comes back to this PC from the lobby server, asked twice: a VPN, a firewall or this '
+        'network may block them')
+    return True
+
+
+def line_beside(client, net, log=print):
+    """line_check on a thread of its own: a call that waits up to `wait` seconds for its answer (None: not known yet). Its
+    silent() is True once no_packets has found that nothing comes back; nobody waits for that."""
+    box, quiet, checked = [], [], threading.Event()
+
+    def check():
+        try:
+            box.append(line_check(client, net, log))
+        finally:
+            checked.set()   # (an error in the check: nobody waits for it, as before)
+        if box[0] is None and no_packets(client, net, log):
+            quiet.append(True)
+    threading.Thread(target=check, name='x4mp-line-check', daemon=True).start()
+
+    def answer(wait=0.0):
+        checked.wait(wait)
+        return box[0] if box else None
+    answer.silent = lambda: bool(quiet)
+    return answer
 
 
 def site_pings(client, net, log=print):

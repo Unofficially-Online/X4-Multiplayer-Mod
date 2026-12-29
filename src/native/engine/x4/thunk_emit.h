@@ -9,7 +9,7 @@
  *   thunk_prepare_page(page)         core/gate.c make_thunk_using: once at the gate's start, before RX
  *   thunk_slot_ready(offset)         every hook's installer, at arm: the slot holds its recipe's bytes
  *   thunk_emit_slot, thunk_recipe_at tests (x4/tests/test_thunk_page.h and the modules' own tests)
- * No switches. Slots 2752..2815 are written by the world wait; 2560..2751, 2816..2975, 3584..3711 and
+ * No switches. Slots 2752..2815 are written by the world wait; 2560..2751, 2816..2975, 3648..3711 and
  * 3776..3967 belonged to removed modules. */
 
 #include "x4/thunk_emit/types.h"

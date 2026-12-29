@@ -37,6 +37,7 @@ static void oc_write_less_stub(unsigned char *p, const void *back) {
     d = (int32_t)(0x30 - (n + 4));
     memcpy(p + n, &d, 4);
     n += 4; /* call [rip] -> +0x30 */
+    p[n++] = 0x90; /* nop: x4/unwind.h, Wine */
     p[n++] = 0x48;
     p[n++] = 0x83;
     p[n++] = 0xc4;

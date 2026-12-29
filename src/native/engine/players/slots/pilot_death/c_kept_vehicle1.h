@@ -82,7 +82,7 @@ static int pveh_adopt(uint64_t tick, unsigned char *controller) {
     }
     return 1;
 }
-static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* later: ui_trade/factions.h */
 /* Another player's slot (2..N) holds ship as its controlled or seated ship; not one they gave away. */
 static int pveh_other_slot_ship(const unsigned char *ship) {
     for (unsigned j = 2; j <= pilot_slot_count && j <= PILOT_SLOTS; j++) {
@@ -167,7 +167,7 @@ static int pveh_adopt_docked(unsigned char *ship) {
 /* ---- Slot 1 out of its suit ---- */
 
 /* The suit gone or left while X4's player lives: X4 teleported it into a ship. The life asked is the Player
- * entity's, not the controller's object, which is none exactly then. (pveh_player_test lives in c_shared.h.) */
+ * entity's, not the controller's object, which is none exactly then. (pveh_player_test: c_shared.h.) */
 /* X4's entry from a docked suit stands the player in the ship the suit docked at: that ship is slot 1's from
  * there on, as after a stand-up. It is the player's first ancestor of the ship class, asked again every pass
  * for PVEH_WINDOW ticks after the suit was left. Events left1, aboard1. */

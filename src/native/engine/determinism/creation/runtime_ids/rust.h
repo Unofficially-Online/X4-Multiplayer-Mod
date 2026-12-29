@@ -151,6 +151,8 @@ volatile int64_t *x4rid_state_rid_ui_element_allocs(void);
 #define rid_ui_element_allocs (*x4rid_state_rid_ui_element_allocs())
 volatile int64_t *x4rid_state_rid_load_ui_calls(void);
 #define rid_load_ui_calls (*x4rid_state_rid_load_ui_calls())
+volatile int64_t *x4rid_state_rid_load_maps(void);
+#define rid_load_maps (*x4rid_state_rid_load_maps())
 volatile int64_t *x4rid_state_rid_ui_element_misses(void);
 #define rid_ui_element_misses (*x4rid_state_rid_ui_element_misses())
 void *(*(*x4rid_state_rid_setatt_object(void)))(void);

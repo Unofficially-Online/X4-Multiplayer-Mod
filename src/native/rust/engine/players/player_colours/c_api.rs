@@ -3,11 +3,12 @@
 //! c_kept.h), hud_boxes, the CRT's number parse, the status registry.
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{anark, ffi, map_palette, universe_map_behavior as map};
 use x4::facts::Function;
 use x4::hook::Code;
+use x4::lua::LuaState;
 use x4::patch::CodePage;
 use x4::{Address, CText, image};
 
@@ -253,6 +254,7 @@ x4::c_api! {
         lua_player_colours = lua_export::player_colours;
         lua_player_colours_set = lua_export::player_colours_set;
         lua_player_colours_status = lua_export::player_colours_status;
+        lua_ui_function_env = lua_export::ui_function_env;
     }
     imports {
         fn pnat_base() -> Address = "pnat_base";
@@ -281,6 +283,8 @@ x4::c_api! {
         fn lua_getinfo(state: Opaque, what: CText, record: &mut LuaDebug) -> c_int =
             "pcol_lua.getinfo(state, what, record)";
         fn lua_getfenv(state: Opaque, index: c_int) = "pcol_lua.getfenv(state, index)";
+        fn push_function_env(state: LuaState) -> c_int =
+            "({ const int function_ = pcol_lua_api() && pcol_lua.type(state, 1) == PCOL_LUA_TFUNCTION; if (function_) { pcol_lua.getfenv(state, 1); } function_; })";
         fn lua_setfenv(state: Opaque, index: c_int) -> c_int = "pcol_lua.setfenv(state, index)";
         fn lua_getfield(state: Opaque, index: c_int, key: CText) = "pcol_lua.getfield(state, index, key)";
         fn lua_type(state: Opaque, index: c_int) -> c_int = "pcol_lua.type(state, index)";

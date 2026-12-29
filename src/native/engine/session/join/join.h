@@ -43,6 +43,7 @@
  *   native_gate_join_bootev_session      join default: only the events the session had due go back
  *   native_gate_join_hold_all_events     join default: the hold keeps due events of every class
  *   native_gate_join_mute_load_npcs      join default: MD does not hear the load's NPC created events
+ *   native_gate_join_mute_mod_load       join default: a mod's scripts do not hear the joiner's load
  *   native_gate_join_hold_fire           join default: no shots before the admission
  *   native_gate_join_hold_bullets        join default: no bullet moves before the admission
  *   native_gate_join_porders             join default: the joiner drops the Path orders its load queued

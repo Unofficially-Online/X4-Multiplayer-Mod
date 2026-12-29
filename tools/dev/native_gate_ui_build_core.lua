@@ -207,6 +207,7 @@ function K.confirm_release(S,how)
  if how~='close' and (K.shown_menu(p,m.name)~=m or K.menu_station(p,m)~=h.station) then
   log('UI_BUILD_CONFIRM_DROPPED tick='..tostring(S.tick or '-')..' station='..tostring(h.station)..' why=menu_gone')
   if p.notify then pcall(p.notify,K.CONFIRM_LOST) end
+  if p.replay and p.replay.say then p.replay.say(K.CONFIRM_LOST) end
   return
  end
  local fn=m[h.scope:match('%.(.+)$')]
@@ -284,6 +285,23 @@ function K.shown_menu(p,name)
   if type(menu)=='table' and menu.name==name then return menu.shown and menu or nil end
  end
 end
+-- The builders of the open station page. The stock page counts them only while it is drawn, and it opens again in the click
+-- that sends one. In a session the order lands some steps later, and X4 notes the ship as this station's builder only in the
+-- first turn of its order's script, which no call tells us: the page went on saying that there is none, and the player hired
+-- a second one for the fee once more (a player's game, 28 Dec: two ships, 100,000). Asked each frame, drawn once for a new
+-- number: one more, one less, by whoever.
+function K.builders_frame(S,p,tick)
+ local m=K.shown_menu(p,'StationConfigurationMenu')
+ local list=m and m.constructionvessels
+ if type(list)~='table' or not m.buildstorage or m.buildstorage==0 or m.activatemap then S.builders_drawn=nil;return end
+ local now=tonumber(p.C.GetNumAssignedConstructionVessels(m.buildstorage))
+ if now==#list then S.builders_drawn=nil;return end
+ local key=tostring(m.buildstorage)..':'..tostring(now)
+ if S.builders_drawn==key or m.noupdate or m.contextMode then return end   -- a slider held, a box open: next frame again
+ S.builders_drawn=key
+ m.refresh=(p.env.getElapsedTime and p.env.getElapsedTime() or 0)-1
+ p.log(string.format('UI_BUILD_BUILDERS tick=%s shown=%d now=%s',tostring(tick),#list,tostring(now)))
+end
 -- The station overview (Logical Station Overview) draws its open node, or the whole chart, right after each of its
 -- calls (a ticked box, Confirm of the account, the trade wares): in a session the call lands a few ticks later, so the
 -- menu drew the state from before it: "Automatic pricing" stayed ticked and no price slider came, although the
@@ -307,13 +325,165 @@ function K.overview_frame(S,p,R,now)
    end
   end
  end
+ K.overview_limits(S,p)
+ if S.limits and K.limits_sweep(S.limits,p) then pcall(K.limits_shown,S.limits,p,menu) end
  if not R or R.applied_station==S.station_seen then return end
  S.station_seen=R.applied_station
+ if S.limits then pcall(K.limits_shown,S.limits,p,menu) end
  if S.overview_whole and now-S.overview_whole<K.OVERVIEW_WINDOW then
   -- the chart's nodes are read by the menu's own setup, as its trade ware Confirm does before it draws
   if type(menu.setupFlowchartData)=='function' then K.viewed(p,menu.setupFlowchartData) end
   menu.refresh=true
  elseif S.overview_node and now-S.overview_node<K.OVERVIEW_WINDOW then menu.refreshnode=now end
+end
+-- The limits and prices of the overview's open ware: X4's page reads them back right after its own call and once more in
+-- every frame, and in two cases it also WRITES while it draws: a product that is bought too gets its buy limit set to the
+-- value just read, a resource that is sold too its sell limit (Helper.onExpandLSOStorageNode). In X4 alone both are
+-- without effect. In a session the call runs some ticks later, so
+--  - the page's own write landed as "a call of mine", the page was drawn again (K.overview_frame) and wrote again, without
+--    an end, and each round put the value from before over the one the player had chosen meanwhile (players' game on
+--    0.29.5, 27 Dec: 1,187 buy limits of one player, the sliders jumped back all the time);
+--  - a slider showed the old value until its call had run.
+-- So, on this client's screen: a write the page makes while it draws goes out only when it changes something and no call of
+-- this player for the same limit is on its way, and the value asked last is shown for K.LIMIT_KEEP seconds, by when its call has run (the world
+-- holds the same value then) or was refused (the world's value shows again). Every slot's client alike.
+K.LIMIT_KEEP=2
+K.LIMITS={buy={set='setBuyLimit',clear='clearBuyLimit',get='GetContainerBuyLimit',has='HasContainerBuyLimitOverride',on='GetContainerWareIsBuyable',
+  slider='slider1',show='updateSlider1',cell='LSOStorageNodeBuySlider'},
+ sell={set='setSellLimit',clear='clearSellLimit',get='GetContainerSellLimit',has='HasContainerSellLimitOverride',on='GetContainerWareIsSellable',
+  slider='slider2',show='updateSlider2',cell='LSOStorageNodeSellSlider'}}
+K.LIMIT_ROWS={autostorageslider='stock',autobuylimitslider='buy',autoselllimitslider='sell',autobuypriceslider='buyprice',autosellpriceslider='sellprice'}
+local function limit_now(p) return p.env.GetCurRealTime and p.env.GetCurRealTime() or p.env.getElapsedTime() end
+local function limit_key(container,ware,kind) return tostring(container)..'|'..tostring(ware)..'|'..kind end
+function K.limit_ask(L,p,container,ware,kind,value)
+ L.asked[limit_key(container,ware,kind)]=value and {value=tonumber(value),at=limit_now(p)} or nil
+end
+function K.limit_asked(L,container,ware,kind)
+ local a=L.asked[limit_key(container,ware,kind)]
+ return a and a.value
+end
+-- true: a value asked for is no longer kept
+function K.limits_sweep(L,p)
+ if not next(L.asked) then return false end
+ local t,over=limit_now(p),false
+ for key,a in pairs(L.asked) do if t-a.at>K.LIMIT_KEEP or t<a.at then L.asked[key]=nil;over=true end end
+ return over
+end
+-- The page's node (its two marks) with the values asked last.
+function K.limits_node(L,node,container,ware)
+ if type(node)~='table' or type(node.properties)~='table' then return end
+ for kind,d in pairs(K.LIMITS) do
+  local value=K.limit_asked(L,container,ware,kind)
+  if value and (tonumber(node.properties[d.slider]) or -1)>=0 then
+   node[d.show](node,math.max(0,math.min(tonumber(node.properties.max) or value,value)))
+   L.shown=L.shown+1
+  end
+ end
+end
+-- A call of this player has landed, or a value asked for is no longer kept: the two limit sliders of the open table take the
+-- world's values (a new storage level moves the automatic limits; X4 caps or refuses a limit) unless one was asked for
+-- since; not while the player holds a slider.
+function K.limits_shown(L,p,menu)
+ if menu.noupdate or not p.env.SetSliderCellValue then return end
+ local node=menu.expandedNode
+ local data=type(node)=='table' and node.customdata and node.customdata.nodedata
+ if not data or not L.container then return end
+ for kind,d in pairs(K.LIMITS) do
+  local cell=p.env.Helper[d.cell]
+  if type(cell)=='table' and cell.ware==data.ware and cell.widget and cell.widget.id then
+   local value=K.limit_asked(L,L.container,data.ware,kind) or tonumber(p.C[d.get](L.container,data.ware))
+   p.env.SetSliderCellValue(cell.widget.id,math.max(0,math.min(tonumber(cell.widget.properties.max) or value,value)))
+  end
+ end
+end
+function K.overview_limits(S,p)
+ local H=p.env.Helper
+ if S.limits or type(H)~='table' or not p.C then return end
+ for _,name in ipairs({'onExpandLSOStorageNode','updateLSOStorageNode','onSliderChangedLSOStorageNode','setBuyLimit','setSellLimit','clearBuyLimit',
+  'clearSellLimit','slidercellStorageLevelOverride','slidercellStorageWarePriceOverride','checkboxStorageLevelOverride','checkboxStorageWarePriceOverride'}) do
+  if type(H[name])~='function' then
+   if not S.limits_missing then S.limits_missing=true;p.log('UI_OVERVIEW_LIMITS on=false missing='..name) end
+   return
+  end
+ end
+ for _,line in ipairs({'int32_t GetContainerBuyLimit(uint64_t,const char*);','int32_t GetContainerSellLimit(uint64_t,const char*);',
+  'bool HasContainerBuyLimitOverride(uint64_t,const char*);','bool HasContainerSellLimitOverride(uint64_t,const char*);',
+  'bool GetContainerWareIsBuyable(uint64_t,const char*);','bool GetContainerWareIsSellable(uint64_t,const char*);'}) do pcall(require('ffi').cdef,line) end
+ local L={asked={},draws=0,kept=0,sent=0,shown=0}
+ S.limits=L
+ local held=X4LAN_UI_REPLAY_CORE.held
+ for kind,d in pairs(K.LIMITS) do
+  local set,clear=H[d.set],H[d.clear]
+  H[d.set]=function(menu,container,ware,limit,...)
+   if L.drawing then
+    local C=p.C
+    if K.limit_asked(L,container,ware,kind) or (C[d.has](container,ware) and C[d.on](container,ware) and tonumber(C[d.get](container,ware))==tonumber(limit)) then
+     L.kept=L.kept+1
+     return
+    end
+    L.sent=L.sent+1
+   end
+   K.limit_ask(L,p,container,ware,kind,limit)
+   return set(menu,container,ware,limit,...)
+  end
+  H[d.clear]=function(menu,container,ware,...)
+   K.limit_ask(L,p,container,ware,kind,nil)
+   return clear(menu,container,ware,...)
+  end
+ end
+ local stock_level,stock_price=H.slidercellStorageLevelOverride,H.slidercellStorageWarePriceOverride
+ H.slidercellStorageLevelOverride=function(menu,container,ware,value,...)
+  if value then K.limit_ask(L,p,container,ware,'stock',value) end
+  return stock_level(menu,container,ware,value,...)
+ end
+ H.slidercellStorageWarePriceOverride=function(container,ware,buying,value,...)
+  if value then K.limit_ask(L,p,container,ware,buying and 'buyprice' or 'sellprice',value) end
+  return stock_price(container,ware,buying,value,...)
+ end
+ local box_level,box_price=H.checkboxStorageLevelOverride,H.checkboxStorageWarePriceOverride
+ H.checkboxStorageLevelOverride=function(menu,container,ware,...)
+  K.limit_ask(L,p,container,ware,'stock',nil)
+  return box_level(menu,container,ware,...)
+ end
+ H.checkboxStorageWarePriceOverride=function(menu,container,ware,row,buying,...)
+  K.limit_ask(L,p,container,ware,buying and 'buyprice' or 'sellprice',nil)
+  return box_price(menu,container,ware,row,buying,...)
+ end
+ local drag=H.onSliderChangedLSOStorageNode
+ H.onSliderChangedLSOStorageNode=function(container,node,nodedata,index,value,...)
+  if value and p.env.GetWareProductionLimit then   -- the value X4 sends: at least 1, at most the storage kept for the ware
+   K.limit_ask(L,p,container,nodedata.ware,index==1 and 'buy' or 'sell',math.max(1,math.min(value,p.env.GetWareProductionLimit(container,nodedata.ware))))
+  end
+  return drag(container,node,nodedata,index,value,...)
+ end
+ local update=H.updateLSOStorageNode
+ H.updateLSOStorageNode=function(menu,node,container,ware,...)
+  if not next(L.asked) then return update(menu,node,container,ware,...) end
+  local r=held(p.env,update,menu,node,container,ware,...)
+  if not r[1] then error(r[2],0) end
+  K.limits_node(L,node,container,ware)
+  return unpack(r,2,r.n)
+ end
+ local expand=H.onExpandLSOStorageNode
+ H.onExpandLSOStorageNode=function(menu,container,a,ftable,b,nodedata,...)
+  L.draws,L.container,L.drawing=L.draws+1,container,true
+  local r=held(p.env,expand,menu,container,a,ftable,b,nodedata,...)
+  L.drawing=false
+  if not r[1] then error(r[2],0) end
+  if next(L.asked) and type(ftable)=='table' then
+   for _,row in ipairs(ftable.rows or {}) do
+    local kind=type(row.rowdata)=='string' and K.LIMIT_ROWS[row.rowdata]
+    local value=kind and K.limit_asked(L,container,nodedata.ware,kind)
+    local cell=value and row[1]
+    if cell and cell.type=='slidercell' then
+     cell.properties.start=math.max(tonumber(cell.properties.min) or 0,math.min(tonumber(cell.properties.max) or value,value))
+     L.shown=L.shown+1
+    end
+   end
+  end
+  return unpack(r,2,r.n)
+ end
+ p.log('UI_OVERVIEW_LIMITS on=true')
 end
 -- After a batch of `slot` ran here (seen: what each record did), this client's open menus catch up; display only,
 -- nothing here reaches the game. The station menu: a plan commit of this client's own player reloads the station's
@@ -670,7 +840,7 @@ function K.plot_paid_check(S,p,tick)
    p.log(string.format('UI_BUILD_PLOT_UNPAID tick=%d slot=%d station=%s missing=%s',tick,resizer,key,credits))
    if resizer~=(p.own_slot or 1) then
     local chat=p.env.X4LAN_CHAT or rawget(_G,'X4LAN_CHAT')
-    local who=chat and chat.section and chat.section.name_of and chat.section.name_of(resizer) or ('Player '..resizer)
+    local who=chat and chat.section and chat.section.name_of and (chat.section.shown or chat.section.name_of)(resizer) or ('Player '..resizer)
     if chat and chat.notice then
      pcall(chat.notice,string.format('%s enlarged the plot of %s: %s Cr of it is not bought yet.',who,is.name,credits))
     end
@@ -726,6 +896,11 @@ function K.session(p)
   p.notify=function(text) log('UI_BUILD_NOTICE tick='..tostring(S.tick or '-')..' text='..tostring(text));return shown(text) end
   p.notify_rows=true
  end
+ -- what is refused of this player: the row, and one chat line at most a minute (the replay core's S.say)
+ local function word(text)
+  if p.notify then pcall(p.notify,text) end
+  if R and R.say then R.say(text) end
+ end
  local trade=math.floor(p.mask/K.ORDER_FAMILY.trade)%2==1
  -- The order entries a hire needs, opened in the order block when their calls are all captured.
  if build and R and R.unblocked then
@@ -757,19 +932,21 @@ function K.session(p)
   log('UI_BUILD_SEND_LOST tick='..tostring(tick)..' slot='..own_slot..' why='..tostring(why))
   S.sending=nil
   if S.plan_waiting then S.plan_waiting.cancel();S.plan_waiting=nil end
-  if p.notify then pcall(p.notify,K.SEND_LOST) end
+  word(K.SEND_LOST)
  end
  local function refuse(what,why,tick)
   S.refused=S.refused+1
   log('UI_BUILD_REFUSED tick='..tostring(tick or '-')..' op='..what..' why='..tostring(why))
   if p.long and X4LAN_UI_REPLAY_CORE.LENGTH_WHY[tostring(why)] then   -- long transfers: only the memory bounds, with their numbers
-   if p.notify then pcall(p.notify,K.LONG_TOO_LARGE) end
+   word(K.LONG_TOO_LARGE)
    return
   end
   if R and R.tell_length and X4LAN_UI_REPLAY_CORE.LENGTH_WHY[tostring(why)] then return R.tell_length('build',what) end   -- too large: the line for length
   if p.notify and (not notice_at or (tick or 0)-notice_at>=K.NOTICE_TICKS) then
    notice_at=tick or 0
-   pcall(p.notify,tostring(why)=='other_slot_ship' and K.OTHER_SHIP_REFUSED or 'Multiplayer: '..what..' is not shared for your slot yet - nothing happened.')
+   local other=tostring(why)=='other_slot_ship' and K.OTHER_SHIP_REFUSED or nil
+   pcall(p.notify,other or 'Multiplayer: '..what..' is not shared for your slot yet - nothing happened.')
+   if R and R.say then R.say(other or 'That could not be sent to the other players: nothing happened.') end
   end
  end
  -- A Lua record into this client's open batch (the native half orders it with the claimed calls); inside a construction
@@ -936,7 +1113,7 @@ function K.session(p)
     log('UI_BUILD_APPLIED tick='..tick..' slot='..slot..' what='..tostring(a))
     -- a cancel whose order left the yard's queue before its step: nothing ran; the acting player is told
     if slot==own_slot and p.notify and tostring(a):find('CancelConstruction',1,true) and tostring(a):find('skipped=gone',1,true) then
-     pcall(p.notify,K.CANCEL_GONE)
+     word(K.CANCEL_GONE)
     end
     local plot=tostring(a):match('^ReserveBuildPlot=(%d+)$')   -- the slot's newest plot (every client the same)
     if plot and plot~='0' then S.plots[slot]=plot end
@@ -1009,6 +1186,8 @@ function K.session(p)
    local station=K.shown_menu(p,'StationConfigurationMenu')
    if station and env.getElapsedTime then station.refresh=station.refresh or (env.getElapsedTime()+0.2) end
   end
+  local counted,bwhy=pcall(K.builders_frame,S,p,tick)
+  if not counted then log('UI_BUILD_MENU_ERROR tick='..tick..' builders why='..tostring(bwhy)) end
   local drawn,why=pcall(K.overview_frame,S,p,R,env.getElapsedTime and env.getElapsedTime() or 0)
   if not drawn then log('UI_BUILD_MENU_ERROR tick='..tick..' overview why='..tostring(why)) end
   run_script(tick)
@@ -1039,6 +1218,10 @@ function K.session(p)
    if what=='SetConstructionSequenceFromConstructionMap' and S.plan_waiting then S.plan_waiting.cancel();S.plan_waiting=nil end
   end end
   if tick%120==0 then log('UI_BUILD_STATUS tick='..tick..' '..tostring(gate.ui_build_status())) end
+  if tick%600==0 and S.limits then
+   local L=S.limits
+   log(string.format('UI_OVERVIEW_LIMITS_STATUS tick=%d draws=%d kept=%d sent=%d shown=%d',tick,L.draws,L.kept,L.sent,L.shown))
+  end
   local money=env.GetPlayerMoney and env.GetPlayerMoney() or -1
   return '|'..assert(gate.ui_build_frame(tick),'ui build receipt unavailable')..':M'..string.format('%.0f',money)
  end

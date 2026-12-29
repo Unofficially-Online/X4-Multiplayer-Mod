@@ -9,7 +9,8 @@ use x4::{Address, Ordering, gate, os, tls};
 use super::c_api;
 use super::state::STATE;
 use super::types::{ACTOR_CAPACITY, DOMAIN, MoveFn, PHASE_ADMITTED, SampleCells};
-use crate::perf::fight_move::batch;
+use crate::perf::fight_move::batch::{self, What};
+use crate::perf::fight_move::stations;
 
 /// X4's own Move of a ship.
 pub fn x4_move() -> MoveFn {
@@ -37,11 +38,14 @@ fn failure_count() {
 
 /// The small and extra-large hook: a fixture ship keyed here; any other in actor_all's scope or as X4's.
 pub fn move_apply(this: Opaque) {
+    if stations::leaving(this) {
+        return;
+    }
     let original = x4_move();
     let gated = in_frame();
     let slot = if gated { fixture_slot(this) } else { None };
     let Some(slot) = slot else {
-        if gated && batch::collect(this) {
+        if gated && batch::collect(this, What::Ship) {
             return;
         }
         if gated && c_api::actor_all_on() {
@@ -102,6 +106,9 @@ fn ml_fixture_of(this: Opaque) -> bool {
 /// The medium and large hook: a fixture actor's Move as X4's; any other in actor_all's scope in an admitted frame
 /// on the UI thread; else X4's.
 pub fn ml_move_apply(this: Opaque) {
+    if stations::leaving(this) {
+        return;
+    }
     let original = STATE.ml_original_test.get().unwrap_or_else(x4_move);
     STATE.ml_calls.fetch_add(1, Ordering::SeqCst);
     let gated = STATE.ml_installed.get() != 0 && in_frame();
@@ -110,7 +117,7 @@ pub fn ml_move_apply(this: Opaque) {
         original(this);
         return;
     }
-    if gated && batch::collect(this) {
+    if gated && batch::collect(this, What::Ship) {
         return;
     }
     if gated && c_api::actor_all_on() {

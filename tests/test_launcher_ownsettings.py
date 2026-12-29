@@ -2,6 +2,7 @@
 Synthetic profiles only: no real user file is read."""
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -95,6 +96,48 @@ class OwnSettingsTest(unittest.TestCase):
         self.assertIn('inputmap.xml (own profile)', profile.last_note)
         self.assertNotIn('987654321', profile.last_note)            # the lobby log reaches the server: no profile id
         self.assertNotIn(str(self.tmp), profile.last_note)
+
+    def limited(self, on, target):
+        text = OWN_CONFIG.replace('<frameratetarget>144</frameratetarget>', target and f'<frameratetarget>{target}</frameratetarget>')
+        text = re.sub(r'\s*<frameratelimit>[^<]*</frameratelimit>', '', text).replace('</root>', f'<frameratelimit>{on}</frameratelimit></root>')
+        (self.own / 'config.xml').write_text(text, encoding='utf-8')
+        before = self.snapshot()
+        got = values(self.prepare() / 'config.xml')
+        self.assertEqual(self.snapshot(), before)                   # the own X4 keeps its number
+        return got['frameratelimit'], got.get('frameratetarget'), "raised to 120" in profile.last_note
+
+    def test_a_frame_limit_below_the_highest_step_rate_is_raised(self):
+        """X4 waits for its limit inside the step: one player's 30 held everybody at some 20 steps/s (27 Dec)."""
+        for target in ('', '30', '60', '119', '0'):                 # none and 0: X4 takes 60
+            with self.subTest(target=target):
+                self.assertEqual(self.limited('true', target), ('true', '120', True))   # still on: the menu has no steps
+        for on, target in (('true', '120'), ('true', '144'), ('false', '30')):
+            with self.subTest(on=on, target=target):
+                self.assertEqual(self.limited(on, target), (on, target, False))
+        with mock.patch.dict(os.environ, {'X4LS_KEEP_FRAME_LIMIT': '1'}):
+            self.assertEqual(self.limited('true', '30'), ('true', '30', False))
+
+    def test_frame_generation_counts_into_the_limit(self):
+        """X4 divides its limit by the pictures it makes of a drawn one: 120 with NVIDIA's four is 30 steps/s."""
+        def lifted(target, **made):
+            rows = ''.join(f'<{tag}>{value}</{tag}>' for tag, value in made.items())
+            text, note = ownsettings.lift_frame_limit(f'<root><frameratelimit>true</frameratelimit><frameratetarget>{target}'
+                                                      f'</frameratetarget>{rows}</root>')
+            return ownsettings.config_values(text.encode('utf-8'))['frameratetarget'], bool(note)
+        self.assertEqual(lifted(120, fsr3g='off', dlssg='off'), ('120', False))
+        self.assertEqual(lifted(120, fsr3g='on', dlssg='off'), ('240', True))
+        self.assertEqual(lifted(144, fsr3g='off', dlssg='auto'), ('480', True))
+        self.assertEqual(lifted(500, fsr3g='on', dlssg='auto'), ('500', False))
+
+    def test_the_raised_limit_is_no_change_the_player_made(self):
+        self.limited('true', '30')
+        self.assertEqual(self.limited('true', '30'), ('true', '120', True))
+        folder = self.prepare()
+        self.assertEqual(json.loads((folder / ownsettings.OVERRIDES).read_text(encoding='utf-8'))['config'], {})
+        self.assertEqual(ownsettings.last_held, [])
+        (folder / 'config.xml').write_text(profile.with_settings((folder / 'config.xml').read_text(encoding='utf-8'),
+                                                                 [('frameratetarget', '45')]), encoding='utf-8')   # set in a game
+        self.assertEqual(self.limited('true', '30'), ('true', '120', True))
 
     def test_session_settings_stay_the_sessions(self):
         got = values(self.prepare() / 'config.xml')

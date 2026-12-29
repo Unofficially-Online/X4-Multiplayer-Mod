@@ -112,6 +112,9 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
         lua.push_flag(c_api::accept_ui() != 0 && crate::perf::v3_cuts::rows_later());
         return 1;
     }
+    if lua.text(1) == Some(b"v3_probe".as_slice()) {
+        return crate::perf::v3_probe::lua_looks(lua);
+    }
     let kind = match lua.text(1) {
         Some(b"background") => StatusKind::Background,
         Some(b"perf") => StatusKind::Perf,

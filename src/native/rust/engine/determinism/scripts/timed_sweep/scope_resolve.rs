@@ -15,7 +15,8 @@ pub fn scope() -> c_int {
         return test();
     }
     let main = c_api::main_thread();
-    if main != 0 && os::thread_id() == main {
+    // A helper of the save writes a part of it in the main thread's place, and what it reads is a save's read.
+    if c_api::saver() != 0 || (main != 0 && os::thread_id() == main) {
         return BY_MAIN;
     }
     match c_api::view_ui_scope() {

@@ -73,7 +73,7 @@ LOAD_ALIVE_DROP_S = 240.0
 # 15 s stall drop dropped the HOST and the game ended). A client's pongs come from its main thread (lockstep_adaptive.h
 # adapt_datagram), so a hung step and a crashed game are the same silence here. Its launcher knows the difference (its X4
 # process lives, its gate has not stopped, its crash note names no crash) and says so every ALIVE_EVERY_S (session.Alive):
-#   NGALIVE|5|<token>|<slot>|1   from the IP address of the slot's reports (another port: the launcher's own socket)
+#   NGALIVE|5|<token>|<slot>|1   taken by the token (the launcher's own socket: another port, on some lines another address)
 # With busy_drop_ms (relay --stall-busy-ms) a slot whose launcher said so within ALIVE_QUIET_S is dropped only after that
 # bound; one whose launcher went quiet (its X4 exited or crashed) after the stall drop's bound as before. With grace_ms
 # (relay --stall-grace-ms) a stall that begins within that time after the plan (the first steps after a load touch a lot
@@ -91,10 +91,18 @@ MOVE_SILENT_S = 1.0
 MOVE_ASK_S = 0.25        # the ping again while it is unanswered; the same number for MOVE_ASKS_S (a slow path's answer counts)
 MOVE_ASKS_S = 5.0
 MOVE_ROW_S = 10.0        # a refused port is named at most this often per slot
+# A line that is dead on the way to a player only: his gate sends the same report again and again (it waits for the permit) and
+# answers no ping. A busy X4 does neither. Said as why=deaf; how long he is waited for is the busy bound, as before.
+DEAF_S = 3.0
 ALIVE_QUIET_S = 10.0     # five of the launcher's beats missed: its PC is gone, or its connection is
 # An X4 that ended is said by its launcher at once (NGALIVE ..|0), so a launcher that went quiet itself is a lost connection
 # or a PC that is off. A router that comes back needs 20 s and more: such a slot is waited for twice the stall drop's bound.
 SILENT_BOUNDS = 2
+# The relay on the host's PC hears nobody but the host while that PC's own connection to the internet is down, and let every
+# guest go after 30 s, though their X4s wait for 60 (26 Dec). The host's launcher asks the lobby server then; when that does
+# not answer either it says so (--control-file 'ownline'), and this one wait lasts so long. Once somebody is heard again the
+# others have the silent bound from there on.
+OWN_LINE_S = 75.0
 
 
 def percentile(values, fraction):
@@ -244,6 +252,114 @@ class RoundTrips:
                 'p90_upper': round(percentile(self.values(slot, since, 'upper'), .9), 3)}
 
 
+class LineLoss:
+    """Which slot's line to the relay loses packets, and how many older reports a new one takes along on it.
+
+    Every report takes the one before it along. When both packets are lost, everybody waits for the 100 ms repeat: a line that
+    loses 10 % took 15 % of the steps a second (26 Dec, a game with that loss set). One group of players in seven has such a
+    line, the others lose nothing (their relays' journals). So only while a line loses, its reports take CARRY older ones along,
+    both ways: the client is told (NGCARRY, beside the pings), and the relay does the same with what it passes on to it.
+
+    Two signs. reports: one that came behind the next one came as the copy the next one carries; when its own packet has not
+    come JUDGE_S later either, it was lost (a line that only shuffles packets loses nothing: its own packet comes too).
+    pings: one without an answer while a newer one has its answer (a PC that stands still answers them all late)."""
+    CARRY = 3
+    BUCKET_S = 5.0
+    ON_S, OFF_S = 20.0, 60.0              # looked at: the last 20 s to begin, the last 60 s to end
+    ON_UP, ON_PINGS = 0.01, 0.03          # begins at such a share lost ...
+    LEAST_UP, LEAST_PINGS = 6, 4          # ... and at least so many: a hiccup in a game's first steps is no losing line
+    OFF_UP, OFF_PINGS = 0.003, 0.01
+    SAY_OFF_S = 10.0                      # how long an end is repeated beside the pings
+    JUDGE_S = 0.15                        # how long a report's own packet may take longer than the copy of it
+
+    def __init__(self):
+        self.buckets, self.on, self.said_off = {}, set(), {}
+        self.answered = {}                # slot -> its newest answered ping
+        self.got = {}                     # slot -> {step: [how often its report came, behind the next one, when]}, the newest
+        self.follows, self.carries = {}, set()   # the share of its reports that came CARRY times; the slots whose client so
+                                          # shows that it follows the word (one of an older release does not)
+        self.next_look = 0.0
+        self.packets = self.bytes = 0     # what the relay itself sent more
+        self.begun = 0
+
+    def bucket(self, slot, now):
+        rows, start = self.buckets.setdefault(slot, collections.deque()), now//self.BUCKET_S*self.BUCKET_S
+        if not rows or rows[-1][0] != start:
+            rows.append([start, 0, 0, 0, 0])   # its start, reports, those lost, pings, those lost
+            while rows[0][0] < start-self.OFF_S:
+                rows.popleft()
+        return rows[-1]
+
+    def report(self, slot, tick, first, newest, now):
+        """Every report as it comes. first: the step's first; newest: the slot's newest step before it."""
+        got = self.got.setdefault(slot, {})
+        if first:
+            got[tick] = [1, tick < newest, now]
+        elif tick in got:
+            got[tick][0] += 1
+        while got:
+            old = next(iter(got))
+            times, behind, came = got[old]
+            if now-came <= self.JUDGE_S or newest <= old+self.CARRY:   # its last copy comes CARRY steps later
+                break
+            del got[old]
+            self.count(slot, now, behind and times < 2+(self.CARRY-1 if slot in self.carries else 0))
+            if slot in self.on:            # a client that waits sends a report again too, so not by one report alone
+                share = self.follows[slot] = .98*self.follows.get(slot, 0.0)+.02*(times >= self.CARRY)
+                (self.carries.add if share > .6 else self.carries.discard)(slot)
+
+    def only_a_copy(self, slot, tick):
+        """This report is a copy that is sent only because the slot's line loses: the clients with a good line do without."""
+        return slot in self.carries and 2 < self.got.get(slot, {}).get(tick, (0,))[0] <= 1+self.CARRY
+
+    def count(self, slot, now, lost):
+        row = self.bucket(slot, now)
+        row[1] += 1
+        row[2] += bool(lost)
+
+    def pong(self, slot, nonce, now):
+        self.answered[slot] = max(nonce, self.answered.get(slot, 0))
+        self.bucket(slot, now)[3] += 1
+
+    def expired(self, slot, nonce, now):
+        if nonce < self.answered.get(slot, 0):
+            row = self.bucket(slot, now)
+            row[3] += 1
+            row[4] += 1
+
+    def shares(self, slot, now, seconds):
+        rows = [r for r in self.buckets.get(slot, ()) if r[0] >= now-seconds]
+        reports, lost, pings, gone = (sum(r[k] for r in rows) for k in range(1, 5))
+        return reports, lost, pings, gone
+
+    def look(self, now):
+        """Once a second: the slots that change, each (slot, on, reports, lost, pings, lost)."""
+        if now < self.next_look:
+            return []
+        self.next_look, out = now+1.0, []
+        for slot in sorted(self.buckets):
+            reports, lost, pings, gone = found = self.shares(slot, now, self.OFF_S if slot in self.on else self.ON_S)
+            if slot not in self.on:
+                if (lost >= self.LEAST_UP and lost >= self.ON_UP*reports) or (gone >= self.LEAST_PINGS and gone >= self.ON_PINGS*pings):
+                    self.on.add(slot)
+                    self.said_off.pop(slot, None)
+                    self.begun += 1
+                    out.append((slot, 1, *found))
+            elif lost <= self.OFF_UP*reports and gone <= self.OFF_PINGS*pings:
+                self.on.discard(slot)
+                self.carries.discard(slot)
+                self.follows.pop(slot, None)
+                self.said_off[slot] = now+self.SAY_OFF_S
+                out.append((slot, 0, *found))
+        return out
+
+    def told(self, slot, now):
+        """What the slot's client hears beside this ping: a number, or None: a line that never lost anything hears nothing."""
+        if slot in self.on:
+            return self.CARRY
+        return 1 if now < self.said_off.get(slot, 0.0) else None
+
+
 class AdaptiveBarrier(Barrier):
     """Protocol 5 relay: the protocol 4 checks with a schedule-driven window, pings, plan and stall bound."""
 
@@ -348,10 +464,12 @@ class AdaptiveBarrier(Barrier):
         self.nonce = 0
         self.next_ping = {s: 0.0 for s in self.slots}
         self.heard = {}                       # slot -> when its report address was last heard (a report, a pong)
+        self.own_line = None                  # the wait the host's own line is to blame for: {'tick', 'back'} (own_line_word)
         self.ears_from = float('-inf')        # when somebody was heard again after ALIVE_QUIET_S of nobody (mute)
         self.newest = {}                      # slot -> the newest step it reported
         self.moving = {}                      # slot -> the new port being asked: (address, nonce, first asked, last asked)
         self.moves, self.move_said = [], {}   # (slot, step, silent s) of every followed port; slot -> when a refusal was named
+        self.repeated, self.answered = {}, {}   # slot -> when a report came again, from any port; when a ping was answered
         self.epochs = {s: 0 for s in self.slots}
         self.dropped = {}                     # slot -> first proposal tick whose blob is empty for everyone
         self.next_permit, self.cursor = 1, 0  # next permit to issue; next non-quiet proposal tick to carry
@@ -375,6 +493,7 @@ class AdaptiveBarrier(Barrier):
         self.stand_in = tuple(stand_in)
         self.dropped.update({s: 0 for s in stand_in})
         self.pongs = self.late_pongs = 0
+        self.loss = LineLoss() if self.forward else None   # a line that loses packets (relay: X4MP_LOSS_COPIES=0: None)
         self.stop_sent = False
 
     # ---- wire -------------------------------------------------------------------------------------
@@ -407,6 +526,24 @@ class AdaptiveBarrier(Barrier):
                for t in self.active() if t != slot and t in self.peers]
         self.forwarded += len(out)
         return out
+
+    def forward_older(self, slot, tick):
+        """LineLoss: a new report's older ones once more, for the clients whose line loses packets (the one just before it goes
+        on as the copy it carries)."""
+        if not self.loss or not self.loss.on or slot in self.loss.carries:   # (its own copies go on, below)
+            return []
+        out = []
+        for older in range(tick-2, max(-1, tick-self.loss.CARRY-1), -1):
+            row = self.states.get(older, {}).get(slot)
+            if row:
+                out += self.to_losing(self.forward_out(slot, older, row['blob']))
+        self.loss.packets += len(out)
+        self.loss.bytes += sum(len(packet) for _, packet in out)
+        return out
+
+    def to_losing(self, forwards):
+        peers = {self.peers.get(s) for s in self.loss.on}
+        return [row for row in forwards if row[0] in peers]
 
     def receive(self, data, address, now):
         if len(data) > STATE_MAX[3] or (address[0] != '127.0.0.1' and not self.remote):
@@ -484,6 +621,8 @@ class AdaptiveBarrier(Barrier):
             if not math.isfinite(game) or not math.isfinite(real):
                 return []
             row = {'game': game, 'real': real, 'digest': f[7], 'blob': f[10], 'epoch': epoch}
+            if tick <= self.newest.get(slot, -1):
+                self.repeated[slot] = now
             if slot in self.peers and self.peers[slot] != address:
                 return self.move(slot, tick, row, address, now)
             self.peers[slot] = address
@@ -494,10 +633,14 @@ class AdaptiveBarrier(Barrier):
                 return said+[(address, f'NGDROP|5|{self.token}|{slot}|{self.dropped[slot]}'.encode('ascii'))]
             self.agree(slot, tick, epoch, f[10])
             rows = self.states.setdefault(tick, {})
+            first = slot not in rows
             if slot in rows and rows[slot] != row:
                 self.failed = self.failed or f'changed_state_while_waiting_tick_{tick}'
             elif slot not in rows:
                 rows[slot] = row
+            if self.loss:
+                self.loss.report(slot, tick, first, self.newest.get(slot, -1), now)
+            if first:
                 self.newest[slot] = max(self.newest.get(slot, -1), tick)
                 self.epochs[slot] = max(self.epochs[slot], epoch)
             self.arrivals.setdefault(tick, now)
@@ -513,6 +656,10 @@ class AdaptiveBarrier(Barrier):
                 self.measure_from = now
             # Forwarding: the proposal goes on at once, again with every resend (the copy that reached a client may be lost).
             forwards = self.forward_out(slot, tick, rows[slot]['blob']) if rows.get(slot) == row else []
+            if first:
+                forwards += self.forward_older(slot, tick)
+            elif self.loss and self.loss.only_a_copy(slot, tick):
+                forwards = self.to_losing(forwards)
             if tick <= self.released:
                 return forwards+[(address, self.packet('NGGO', slot, permit)) for permit in self.released_by.get(tick, ())]
             return forwards+self.advance(now)
@@ -546,6 +693,7 @@ class AdaptiveBarrier(Barrier):
 
     def moved(self, slot, address, now):
         """The new port answered: the slot's reports, permits and pings go by it from now on. No address in the row."""
+        self.answered[slot] = now
         silent = now-self.heard.get(slot, now)
         del self.moving[slot]
         if silent < MOVE_SILENT_S or self.failed or self.done:   # the old port was heard again meanwhile
@@ -584,6 +732,9 @@ class AdaptiveBarrier(Barrier):
             self.late_pongs += 1
             return []
         self.pongs += 1
+        self.answered[slot] = now
+        if self.loss:
+            self.loss.pong(slot, nonce, now)
         self.hear(slot, now)
         self.rtt.add(slot, now, (now-sent[1])*1000.0, held)
         return []
@@ -592,14 +743,16 @@ class AdaptiveBarrier(Barrier):
         """NGALIVE|5|token|slot|1: the slot's launcher says its X4 lives and its gate has not stopped (ALIVE_QUIET_S).
         NGALIVE|5|token|slot|0: its X4 exited without its gate's stop row (End task, a crash: no NGLEAVE came), so the
         slot counts as left (reason 0) and is dropped as soon as the others wait for it, the host too (HOST_LEFT), not
-        after the stall bound. From the IP address of the slot's reports only (the launcher's own socket: another port;
-        during the load by the token alone); never answered. A relay of an older release ignores the 0."""
+        after the stall bound. The 1 counts by the token alone: on a line that gives every socket another address the
+        launcher's word comes from one, the slot's reports from another. The 0 would drop the slot and every player knows the
+        token: only from the IP address of its reports (during the load, before them, by the token). Never answered. A relay
+        of an older release ignores the 0."""
         if len(f) != 5 or f[1] != '5' or f[4] not in ('0', '1') or not canonical(f[3]):
             return []
         slot = int(f[3])
         peer = self.peers.get(slot)
         loading = peer is None and self.released < 0 and not self.schedule.entries   # its X4 still loads: no reports yet
-        if slot not in self.slots or slot in self.dropped or not (loading or peer is not None and peer[0] == address[0]):
+        if slot not in self.slots or slot in self.dropped or f[4] == '0' and not (loading or peer is not None and peer[0] == address[0]):
             return []
         if f[4] == '1':
             self.alive_at[slot] = now
@@ -1203,15 +1356,35 @@ class AdaptiveBarrier(Barrier):
         counts anew: the first one back must not cost the others their place (mute)."""
         if self.heard and now-max(self.heard.values()) > ALIVE_QUIET_S:
             self.ears_from = now
+        if self.own_line_down() and slot != self.host_slot and now-self.heard.get(slot, now) > ALIVE_QUIET_S:
+            self.own_line['back'] = self.ears_from = now   # the host's own line is there again
         self.heard[slot] = now
+
+    def own_line_down(self):
+        """The step waited for now waits for the host's own line, and nobody was heard over it yet."""
+        return self.own_line is not None and self.own_line['tick'] == self.released+1 and self.own_line['back'] is None
+
+    def own_line_word(self, now):
+        """The host's launcher (--control-file 'ownline'): this PC's own connection is down, the lobby server does not answer
+        either. The wait that runs lasts OWN_LINE_S. False when a guest is heard (then it is not this PC's line)."""
+        tick, waited, missing = self.stalled(now)
+        silent = [s for s in self.active() if s != self.host_slot and s not in self.left
+                  and now-max(self.alive_at.get(s, now), self.heard.get(s, 0)) >= ALIVE_QUIET_S]
+        others = [s for s in self.active() if s != self.host_slot and s not in self.left]
+        if not self.busy_drop or not set(silent) & set(missing) or silent != others or self.own_line is not None and self.own_line['tick'] == tick:
+            return False
+        self.own_line = {'tick': tick, 'back': None}
+        self.notices.append(f'NATIVE_GATE OWN_LINE slots={",".join(map(str, silent))} tick={tick} waited_ms={1000*waited:.0f} '
+                            f'drop_after_s={max(self.stall_drop, min(self.busy_drop, OWN_LINE_S)):g} at={self.wall_at()}')
+        return True
 
     def mute(self, slot, now):
         """Nothing was heard of slot for the silent bound, not from its gate nor from its launcher, which had spoken before. Two
         players whose lines go in one moment often have their last reports a step or two apart: without this the wait began anew
         for each of them (25 Dec: 15 s and 15 s in a game of three, 0.29.3)."""
         alive = self.alive_at.get(slot)
-        if not self.busy_drop or alive is None:
-            return False
+        if not self.busy_drop or alive is None or self.own_line is not None and self.own_line['tick'] == self.released+1:
+            return False   # (the host's own line: drop_bound says how long)
         # a second more than the bound: a player alone out there is let go by the wait itself, after the bound as it is said
         return now-max(alive, self.heard.get(slot, alive), self.ears_from) > 1+min(max(self.stall_drop, self.busy_drop), SILENT_BOUNDS*self.stall_drop)
 
@@ -1220,13 +1393,21 @@ class AdaptiveBarrier(Barrier):
         'busy' its launcher said within ALIVE_QUIET_S that its X4 lives (a long step, a save, a cold disk: the busy bound);
         'silent' it had said so and went quiet (its connection or its PC is gone: SILENT_BOUNDS stall drops); 'grace' it never said so
         and the stall began within the grace after the plan (the busy bound); None otherwise (the stall drop's bound, as
-        before). The host's slot is no different: its bound is never shorter than a joiner's."""
+        before). 'deaf' is 'busy' of a player whose X4 waits, too: his line is dead on the way to him (DEAF_S).
+        The host's slot is no different: its bound is never shorter than a joiner's."""
         if not self.busy_drop:
             return self.stall_drop, None
         longer = max(self.stall_drop, self.busy_drop)
         heard = self.alive_at.get(slot)
         if heard is not None:
-            return (longer, 'busy') if now-heard < ALIVE_QUIET_S else (min(longer, SILENT_BOUNDS*self.stall_drop), 'silent')
+            if now-heard < ALIVE_QUIET_S:
+                is_deaf = now-self.repeated.get(slot, -math.inf) < DEAF_S <= now-self.answered.get(slot, -math.inf)
+                return longer, 'deaf' if is_deaf else 'busy'
+            bound = SILENT_BOUNDS*self.stall_drop
+            if self.own_line is not None and self.own_line['tick'] == self.released+1:   # the host's own line is or was down
+                back = self.own_line['back']
+                bound = max(bound, OWN_LINE_S if back is None else min(OWN_LINE_S, back-since+bound))
+            return min(longer, bound), 'silent'
         if self.grace and self.plan_at is not None and since < self.plan_at+self.grace:
             return longer, 'grace'
         return self.stall_drop, None
@@ -1240,7 +1421,11 @@ class AdaptiveBarrier(Barrier):
             return self.stop_all()
         out = []
         for nonce in [n for n, (_, sent) in self.pings.items() if now-sent > PING_EXPIRY]:
-            del self.pings[nonce]
+            slot, _ = self.pings.pop(nonce)
+            if self.loss:
+                self.loss.expired(slot, nonce, now)
+        if self.loss:
+            self.line_loss(now)
         interval = self.measure_ping if self.plan_at is None else self.session_ping
         for s in self.active():
             if s in self.peers and now >= self.next_ping[s]:
@@ -1250,6 +1435,9 @@ class AdaptiveBarrier(Barrier):
                 out.append((self.peers[s], f'NGPING|5|{self.token}|{s}|{self.nonce}'.encode('ascii')))
                 if self.fwd_total > LOOKAHEAD_MAX and self.forward_window():
                     out.append((self.peers[s], f'NGFWDW|5|{self.token}|{s}|{self.fwd_total}'.encode('ascii')))
+                carry = self.loss.told(s, now) if self.loss else None
+                if carry:   # a client of an older release passes over a word it does not know
+                    out.append((self.peers[s], f'NGCARRY|5|{self.token}|{s}|{carry}'.encode('ascii')))
         self.policy(now)
         if self.p2p is not None:
             self.p2p_now = now
@@ -1259,6 +1447,13 @@ class AdaptiveBarrier(Barrier):
         self.resync_due(now)   # the restart after a desync: every client left, or its time is over
         out += self.advance(now)
         return out+self.stop_all() if self.failed else out
+
+    def line_loss(self, now):
+        for slot, on, reports, lost, pings, gone in self.loss.look(now):
+            if slot in self.active():
+                self.notices.append(f'NATIVE_GATE LINE_LOSS slot={slot} on={on} reports={lost}/{reports} pings={gone}/{pings} '
+                                    f'carry={self.loss.CARRY if on else 1} relay_more={self.loss.packets}/{self.loss.bytes} '
+                                    f'released={self.released} at={self.wall_at()}')
 
     def kick(self, slot, now):
         """The host removes a player (relay --control-file 'kick K'; playtest 7 Dec item 17): slot K is dropped from the
@@ -1325,6 +1520,8 @@ class AdaptiveBarrier(Barrier):
                 'gap_permits': gaps,
                 'forward': self.forward_window() if self.forward else None, 'forward_window': self.fwd_total if self.forward else None,
                 'forwarded': self.forwarded,
+                **({'line_loss': {'begun': self.loss.begun, 'on': sorted(self.loss.on), 'packets': self.loss.packets,
+                                  'bytes': self.loss.bytes}} if self.loss and self.loss.begun else {}),
                 **({'p2p': dict(self.p2p.summary(self.p2p_now, self.active(), self.pair_paths(relayed_only=True)),
                                 harvests=list(self.harvested))}
                    if self.p2p is not None else {})}
@@ -1362,8 +1559,9 @@ class AdaptiveBarrier(Barrier):
                        'step_ms': {s: round(row['step_us']/1000.0, 1) for s, row in sorted(loads.items())
                                    if s in self.slots and row.get('step_us') is not None}})
         # whose X4 lives now: without a step the lobby waits longer for them than for an empty game (serve.idle_limit)
-        # (not a slot whose gate said it stopped, NGLEAVE: its launcher's word can go on, its step never comes)
-        status['alive'] = [s for s in self.slots if s not in self.dropped and s not in self.left
+        # (not a slot whose gate said it stopped, NGLEAVE: its launcher's word can go on, its step never comes; nor a friend
+        # who still catches up: he makes no step for the others, and with a dead host's game he would only wait for himself)
+        status['alive'] = [s for s in self.active() if s not in self.left
                            and s in self.alive_at and now-self.alive_at[s] < ALIVE_QUIET_S]
         return status
 

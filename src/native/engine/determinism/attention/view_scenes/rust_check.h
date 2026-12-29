@@ -39,6 +39,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_follows), uint64_t), 
 _Static_assert(_Generic(&(vsc_follows), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_follows: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_pre), uint64_t), "c_api.rs state vsc_pre: not the C type");
 _Static_assert(_Generic(&(vsc_pre), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_pre: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_grown), uint64_t), "c_api.rs state vsc_grown: not the C type");
+_Static_assert(_Generic(&(vsc_grown), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_grown: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_returns), uint64_t), "c_api.rs state vsc_returns: not the C type");
+_Static_assert(_Generic(&(vsc_returns), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_returns: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_spare_on), int), "c_api.rs state vsc_spare_on: not the C type");
+_Static_assert(_Generic(&(vsc_spare_on), volatile int *: 1, default: 0) == 0, "c_api.rs state vsc_spare_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_a), vsc_entry_t), "c_api.rs state vsc_a: not the C type");
 _Static_assert(_Generic(&(vsc_a), volatile vsc_entry_t *: 1, default: 0) == 0, "c_api.rs state vsc_a: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_pins), uint64_t), "c_api.rs state vsc_pins: not the C type");
@@ -110,6 +116,8 @@ _Static_assert(_Generic(&(vsc_ask_read), volatile unsigned *: 1, default: 0) == 
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_view_forget), void (void)), "c_api.rs function vsc_view_forget: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_extra_count), unsigned (void)), "c_api.rs function vsc_extra_count: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_create), int (void)), "c_api.rs function vsc_create: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_grow), unsigned (void)), "c_api.rs function vsc_grow: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_free), int (const vsc_entry_t *entry, uint64_t tick)), "c_api.rs function vsc_free: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_home_sector), void *(void *home)), "c_api.rs function vsc_home_sector: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_latch_home), void (uint64_t tick, void *home)), "c_api.rs function vsc_latch_home: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_latch), void (uint64_t tick)), "c_api.rs function vsc_latch: not the C prototype");

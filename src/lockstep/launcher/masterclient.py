@@ -29,7 +29,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import armclock
+from . import armclock, savereport
 from . import game as x4game
 from .nat import normalize_code
 
@@ -174,10 +174,15 @@ class _HTTPSHandler(urllib.request.HTTPSHandler):
 
 class Throttled:
     """A file read at most `rate` bytes a second, in small blocks (http.client sends a file body by reading it): an
-    upload beside a running game keeps the player's line free."""
+    upload beside a running game keeps the player's line free. hold() is asked before every block: '' (go on), or why
+    it waits; then a few bytes go every HOLD_GAP_S (the server gives a connection without one up after 30 s). What
+    hold() raises ends the upload."""
+    HOLD_GAP_S = 2.0
+    HOLD_BLOCK = 64
 
-    def __init__(self, handle, rate, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, handle, rate, clock=time.monotonic, sleep=time.sleep, hold=None):
         self.handle = handle
+        self.hold = hold
         self.rate = max(1024, int(rate))
         self.clock = clock
         self.sleep = sleep
@@ -185,6 +190,10 @@ class Throttled:
         self.done = 0
 
     def read(self, size=-1):
+        if self.hold is not None and self.hold():
+            self.sleep(self.HOLD_GAP_S)
+            self.started, self.done = None, 0   # no burst afterwards for the time it waited
+            return self.handle.read(self.HOLD_BLOCK if size is None or size < 0 else min(size, self.HOLD_BLOCK))
         if self.started is None:
             self.started = self.clock()
         block = max(1024, self.rate // 8)
@@ -511,7 +520,7 @@ class MasterClient:
         size = path.stat().st_size
         digest = str(sha256).lower() if sha256 else _file_sha256(path)
         headers = {'Content-Type': 'application/octet-stream', 'Content-Length': str(size), SHA256_HEADER: digest}
-        with path.open('rb') as handle:
+        with path.open('rb') as handle, savereport.upload():   # no piece of a report beside it
             request = self._request('PUT', f'/games/{_segment(game_id)}/files/{_segment(name)}', auth=secret,
                                     headers=headers, data=handle)
             response = self._open(request)
@@ -545,11 +554,11 @@ class MasterClient:
         return there.get('size') == Path(path).stat().st_size and there.get('sha256') == _file_sha256(Path(path))
 
     def send_report(self, path, game_id, release, slot, kind, note='', names=False, auto=False, timeout=120,
-                    extra=None, rate=None):
+                    extra=None, rate=None, hold=None):
         """A problem report (lockstep.launcher.report's zip) to POST /reports: {code, size, others}. The game id links
         the reports of one game's players; others: the slots of that game that sent one already. extra: a desync
         report's {part, tick} (a master of an older release ignores them); rate: at most this many bytes a second (a
-        desync report sent while the game runs must not take the player's line)."""
+        desync report sent while the game runs must not take the player's line); hold: Throttled's (with a rate)."""
         path = Path(path)
         size = path.stat().st_size
         digest = _file_sha256(path)
@@ -565,7 +574,7 @@ class MasterClient:
                 query[key] = val.strip()
         headers = {'Content-Type': 'application/zip', 'Content-Length': str(size), SHA256_HEADER: digest}
         with path.open('rb') as raw_handle:
-            handle = Throttled(raw_handle, rate) if rate else raw_handle
+            handle = Throttled(raw_handle, rate, hold=hold) if rate else raw_handle
             request = self._request('POST', '/reports', query=query, headers=headers, data=handle)
             response = self._open(request, timeout)
             try:
@@ -579,10 +588,11 @@ class MasterClient:
         return answer
 
     def send_log_part(self, code, token, name, index, count, path, offset, length, total, sha256, info=None, rate=None,
-                      timeout=120):
+                      timeout=120, hold=None):
         """One part of a report's whole X4 log (report.pack_log's xz: bytes offset..offset+length of `path`) to POST
         /reports/<code>/log: {code, name, index, have, count, complete}. token: the report's log_token (its answer);
-        info: the log's mode, start, end, raw and lines, kept by the master; rate: at most this many bytes a second."""
+        info: the log's mode, start, end, raw and lines, kept by the master; rate: at most this many bytes a second;
+        hold: Throttled's (with a rate)."""
         with Path(path).open('rb') as handle:
             handle.seek(offset)
             data = handle.read(length)
@@ -594,7 +604,7 @@ class MasterClient:
                    SHA256_HEADER: hashlib.sha256(data).hexdigest(), LOG_TOKEN_HEADER: token}
         source = io.BytesIO(data)
         request = self._request('POST', f'/reports/{_segment(code)}/log', query=query, headers=headers,
-                                data=Throttled(source, rate) if rate else source)
+                                data=Throttled(source, rate, hold=hold) if rate else source)
         response = self._open(request, timeout)
         try:
             with response:
@@ -793,8 +803,11 @@ class MasterClient:
             body['slot'] = int(slot)
         return self._call('POST', f'/games/{_segment(game_id)}/resync', body=body, auth=secret)
 
-    def delete(self, game_id, secret):
-        return self._call('DELETE', f'/games/{_segment(game_id)}', body={'secret': secret}, auth=secret)
+    def delete(self, game_id, secret, over=False):
+        """over: the game that was to go on from this one after a Resync could not be opened. A lookup of its code says so (a
+        master before 0.29.5 answers not_found: this game has ended there)."""
+        return self._call('DELETE', f'/games/{_segment(game_id)}', body={'secret': secret, **({'over': True} if over else {})},
+                          auth=secret)
 
     def probe(self, udp_port, tcp_port, nonce):
         """{tcp, ip}: the master connects to this PC's public IP; nat.reachable() listens for the UDP half."""

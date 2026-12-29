@@ -16,14 +16,18 @@
 /* in Rust: session/join/join_world/admit/grav.rs */
 /* The session's Gravidar round-robin cursor into the joiner's thread slot
  * (determinism/scripts/radar/gravidar_round_robin.h), with ai_schedule's own expectation, so the frame and
- * the pass of T+1 start where the session's do. 1 set, -1 ai_schedule not armed or not admitted, 0 refused.
+ * the pass of T+1 start where the session's do. `listed`: the round's sectors by key; what this list has beside
+ * them is left out of it. 1 set, -1 ai_schedule not armed or not admitted, 0 refused.
  */
-static int join_ai_sched_set(uint64_t cursor, uint64_t count) {
+static int join_ai_sched_set(uint64_t cursor, uint64_t count, const uint64_t *listed, unsigned nlisted) {
     unsigned char *w = ai_sched_worker;
     uint64_t now = 0, n = 0;
     int ok = 0;
     if (!ai_sched_armed || !ai_sched_admitted || !w || !ai_sched_slot) {
         return -1;
+    }
+    if (!ai_sched_leave_out(listed, nlisted)) {
+        return 0;
     }
     EnterCriticalSection((CRITICAL_SECTION *)(w + AI_SCHED_W_READY_LOCK));
     if (*(volatile unsigned char *)(w + AI_SCHED_W_READY) == 1 && ai_sched_frame_ok() &&
@@ -166,6 +170,38 @@ static void join_barrel_forget(const join_tables *mine) {
         if (join_barrel_read(weapon, &own)) {
             join_barrel_put(weapon, none);
         }
+    }
+}
+/* A gun the host has no row for is cold there and fires at nothing: one that began to fire while the joiner
+ * loaded stops. Since when it is cold may stay as it is, X4 does not ask it of a cold gun. */
+static void join_gun_heat_forget(const join_tables *s, const join_tables *mine) {
+    static const uint32_t cold = 0;
+    static const uint64_t never = JOIN_GUN_NEVER;
+    static const unsigned char still = 0;
+    for (uint32_t i = 0; i < mine->nids; i++) {
+        unsigned char *weapon = join_object(mine->ids[i].runtime), *heat;
+        join_attk_rec own;
+        uint32_t low = 0, high = s->nattk;
+        if (!join_gun_heat_read(weapon, &own, &heat) || (!own.times[2] && own.times[1] == JOIN_GUN_NEVER)) {
+            continue;
+        }
+        own.portable = mine->ids[i].portable;
+        while (low < high) { /* the rows rise by portable ID, kind and attacker (package_read.h) */
+            const uint32_t mid = low + (high - low) / 2u;
+            if (join_attk_cmp(&s->attk[mid], &own) < 0) {
+                low = mid + 1u;
+            } else {
+                high = mid;
+            }
+        }
+        if (low < s->nattk && !join_attk_cmp(&s->attk[low], &own)) {
+            continue;
+        }
+        (void)join_poke((uintptr_t)(heat + X4_OFF_WEAPON_HEAT_VALUE), &cold, 4);
+        (void)join_poke((uintptr_t)(heat + X4_OFF_WEAPON_HEAT_UNTIL), &never, 8);
+        (void)join_poke((uintptr_t)(weapon + X4_OFF_WEAPON_FIRES), &still, 1);
+        (void)join_poke((uintptr_t)(weapon + X4_OFF_WEAPON_FIRES_MARK), &still, 1);
+        ++join_guns.heat.cooled;
     }
 }
 /* GRAV and the later sections of the radar's pass into the joiner, in the order the comments inside name. */
@@ -384,7 +420,12 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
         if (r->kind != JOIN_GRAVS_CURSOR) {
             continue;
         }
-        int set = join_ai_sched_set(r->value, r->index);
+        uint32_t listed = 0; /* the sectors of its round stand behind it */
+        while (i + 1u + listed < s->ngravs && listed < JOIN_GRAV_CONTACTS_MAX) {
+            join_grav_out[listed] = r[1 + listed].portable;
+            ++listed;
+        }
+        int set = join_ai_sched_set(r->value, r->index, join_grav_out, listed);
         join_rx.gravs_cursor = set > 0 ? 1u : set < 0 ? 2u : 3u;
         if (!set) {
             ++join_rx.grav_shape;
@@ -579,10 +620,11 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
     join_shoot_far_written = 0;
     join_gun_target = join_gun_target_missing = join_gun_aim = join_gun_aim_missing = 0;
     join_noticed_written = join_noticed_missing = join_barrel_written = join_barrel_missing = 0;
-    join_gun_load_written = join_gun_load_equal = join_gun_load_missing = 0;
+    memset(&join_guns, 0, sizeof(join_guns));
     if (s->version >= 13) {
         join_noticed_forget(mine);
         join_barrel_forget(mine);
+        join_gun_heat_forget(s, mine);
         join_missiles_count(mine);
     }
     /* version 13: the weapons' shot state and their controllers' */
@@ -783,6 +825,10 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
         }
         if (r->pad == JOIN_ATTK_LOAD) {
             join_admit_gun_load(r, object);
+            continue;
+        }
+        if (r->pad == JOIN_ATTK_HEAT) {
+            join_admit_gun_heat(r, object);
             continue;
         }
         if (r->pad == JOIN_ATTK_BARREL) {

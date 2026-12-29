@@ -17,7 +17,7 @@ static int lua_head_own(lua_State *L) {
     return 1;
 }
 static int lua_head_own_status(lua_State *L) {
-    char out[1024];
+    char out[2048];
     out[0] = 0;
     int n = srow_done("head_own_status", out, sizeof(out), accept_ui() ? hown_status(out, sizeof(out)) : 0);
     if (n) {

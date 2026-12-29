@@ -7,7 +7,7 @@
  * depends, a faction that is not the slot's, the Lua half's verdict), torn and malformed records, faults, the receipt and the
  * pass. The image test: every claim an FFI export of its name in the generated guard table, no family covers it, the pins. */
 #include <stdarg.h>
-#define TUF_ENTRIES (UIFAC_CLAIMS + 1)
+#define TUF_ENTRIES (UIFAC_CLAIMS + 3) /* one unclaimed, two of X4's readers */
 static unsigned char *tuf_region;
 static __attribute__((aligned(16))) unsigned char tuf_components[6][0x400];
 static unsigned char tuf_map_marker[16];
@@ -311,6 +311,18 @@ static void tuf_boost_fn(uint64_t id, const char *faction, const char *reason, f
     tuf_cat(tuf_seen[c], sizeof(tuf_seen[c]), "%llx;'%s';'%s';f%.3f;f%.3f;d%.1f;", (unsigned long long)id,
             tuf_s(faction), tuf_s(reason), (double)value, (double)decay, delay);
 }
+/* X4's readers of a rule: what they were asked for. */
+static uint64_t tuf_read_into;
+static int32_t tuf_read_id;
+static uint64_t tuf_info_fn(uint64_t info, uint64_t id) {
+    tuf_read_into = info;
+    tuf_read_id = (int32_t)id;
+    return 1;
+}
+static uint64_t tuf_counts_fn(uint64_t id) {
+    tuf_read_id = (int32_t)id;
+    return 7;
+}
 static uiguard_entry tuf_table[TUF_ENTRIES];
 static unsigned tuf_rva(unsigned i) {
     return 0x1000u + 0x40u * i;
@@ -320,7 +332,9 @@ static void tuf_table_build(void) {
     for (unsigned i = 0; i < TUF_ENTRIES; i++) {
         unsigned char *p = tuf_region + tuf_rva(i);
         memcpy(p, pro, 5);
-        void *target = i == UIFAC_CLAIMS                         ? (void *)tuf_fn_0
+        void *target = i == UIFAC_CLAIMS + 1                     ? (void *)tuf_info_fn
+                       : i == UIFAC_CLAIMS + 2                   ? (void *)tuf_counts_fn
+                       : i == UIFAC_CLAIMS                       ? (void *)tuf_fn_0
                        : !strcmp(uifac_claims[i].spec, "IFsffd") ? (void *)tuf_boost_fn
                        : uifac_claims[i].spec[0] == 'f'          ? (void *)tuf_level_fn
                        : uifac_claims[i].spec[1] == 'f'          ? (void *)tuf_resupply_fn
@@ -332,10 +346,13 @@ static void tuf_table_build(void) {
         p[16] = 0xe0;
         uiguard_entry *e = &tuf_table[i];
         memset(e, 0, sizeof(*e));
-        e->name = i < UIFAC_CLAIMS ? uifac_claims[i].name : "Unclaimed";
+        e->name = i < UIFAC_CLAIMS        ? uifac_claims[i].name
+                  : i == UIFAC_CLAIMS     ? "Unclaimed"
+                  : i == UIFAC_CLAIMS + 1 ? "GetBlacklistInfo2"
+                                          : "GetBlacklistInfoCounts";
         e->rva = tuf_rva(i);
         e->kind = UIGUARD_FFI;
-        e->group = UIGUARD_G_FACTION;
+        e->group = i > UIFAC_CLAIMS ? UIGUARD_G_READS : UIGUARD_G_FACTION;
         e->checkonly = -1;
         e->prefix = 5;
         memcpy(e->bytes, pro, 5);
@@ -422,6 +439,31 @@ static int tuf_apply(unsigned slot, const char *self, const char *refuse) {
     }
     InterlockedExchange(&uirep_replaying, 0);
     return result;
+}
+/* A page asks X4's readers for the rule of `token`: X4's own number `real` goes in, and what is no number of ours
+ * as it is. */
+static void tuf_reads(int32_t token, int32_t real, unsigned mapped) {
+    void *const at[2] = {tuf_region + tuf_rva(UIFAC_CLAIMS + 1), tuf_region + tuf_rva(UIFAC_CLAIMS + 2)};
+    uint64_t (*info)(uint64_t, uint64_t) = (uint64_t(*)(uint64_t, uint64_t))at[0];
+    uint64_t (*counts)(uint64_t) = (uint64_t(*)(uint64_t))at[1];
+    const uint64_t into = 5000;
+    const uint32_t unknown = (uint32_t)token | UINT16_MAX;
+    char row[1024], want[24];
+    uirep_ui_depth = 1;
+    assert(info(into, (uint32_t)token) == 1 && tuf_read_id == real && tuf_read_into == into);
+    assert(counts((uint32_t)token) == 7 && tuf_read_id == real);
+    assert(counts(41) == 7 && tuf_read_id == 41);
+    assert(info(into, unknown) == 1 && tuf_read_id == (int32_t)unknown); /* not known yet */
+    uirep_ui_depth = 0;
+    assert(info(into, (uint32_t)token) == 1 && tuf_read_id == token); /* no page asks */
+    snprintf(want, sizeof(want), " reads=%u", mapped);
+    assert(uifac_status(row, sizeof(row)) && strstr(row, want) && !uirep_queue_count);
+}
+/* Two numbers of the status row: records that named another company's rule, own calls sent. */
+static int tuf_shares(unsigned friends, unsigned owners) {
+    char row[1024], want[48];
+    snprintf(want, sizeof(want), " friends=%u owners=%u", friends, owners);
+    return uifac_status(row, sizeof(row)) && strstr(row, want);
 }
 static void tuf_reset_counts(void) {
     memset(tuf_calls, 0, sizeof(tuf_calls));
@@ -545,6 +587,7 @@ static void test_ui_faction(void) {
         assert(uiguard_on[i] && region[tuf_rva(i)] == 0xe9);
     }
     assert(!uiguard_on[UIFAC_CLAIMS] && region[tuf_rva(UIFAC_CLAIMS)] == 0x48);
+    assert(uiguard_on[UIFAC_CLAIMS + 1] && uiguard_on[UIFAC_CLAIMS + 2]);
     /* Outside a local phase X4's function runs at once, nothing is captured. */
     tuf_reset_counts();
     uirep_ui_depth = 0;
@@ -560,9 +603,27 @@ static void test_ui_faction(void) {
     int32_t token = (int32_t)((tuf_ptr_fn)tuf_entry("CreateBlacklist2"))(&bl);
     assert(uifac_is_token(token) && ((uint32_t)token >> 16 & 0xff) == 2 && !tuf_calls[0] &&
            uirep_queue_count == 1 && uifac_captured == 1);
+    /* Player 1's PC answers for all: what this page makes goes nowhere, and has the number it has there. */
+    {
+        const unsigned own = uifac_token_seq, taken = uirep_mute(1, 3), creates = uirep_mute_creates();
+        uint32_t theirs[4];
+        for (unsigned i = 0; i < 4; i++) {
+            if (i == 2) {
+                uirep_mute(1, 0); /* that answer has not run yet: the next numbers there */
+            }
+            theirs[i] = (uint32_t)((tuf_ptr_fn)tuf_entry("CreateBlacklist2"))(&bl);
+        }
+        assert(uirep_mute(0, 0) == taken + 4u && uirep_mute_creates() == creates + 4u);
+        const uint32_t first = UIFAC_TOKEN | (1u << 16) | 1u;
+        assert(theirs[0] == first + 2u && theirs[1] == first + 3u);
+        assert(theirs[2] == first && theirs[3] == first + 1u);
+        assert(uifac_token_seq == own && uirep_queue_count == 1 && !tuf_calls[0]);
+        uifac_captured = 1;
+    }
     ((tuf_bdefault_fn)tuf_entry("SetPlayerBlacklistDefault"))(token, "sectortravel", "civilian", 1);
     ((tuf_str2_fn)tuf_entry("SetFactionDefaultWeaponMode"))("player", "attack");
-    ((tuf_ctl_fn)tuf_entry("SetControllableBlacklist"))(0x7002, token, "sectortravel", 1);
+    const uint64_t wing = 0x7002; /* slot 2's ship */
+    ((tuf_ctl_fn)tuf_entry("SetControllableBlacklist"))(wing, token, "sectortravel", 1);
     assert(uirep_queue_count == 4 && !tuf_calls[tuf_claim("SetPlayerBlacklistDefault")]);
     /* The player entity's settings are refused for a slot of another faction: nothing queued, a row. */
     ((tuf_bool_fn)tuf_entry("SetPlayerShipsWaitForPlayer"))(0);
@@ -597,10 +658,10 @@ static void test_ui_faction(void) {
     uifac_supply supply[2] = {{"ship_gen_s_fightingdrone_01_a_macro", 4}, {NULL, -1}};
     ((tuf_supply_fn)tuf_entry("UpdateSupplyOverrides"))(0x7003, supply, 2);
     /* a wing's group settings (an int between the commander and the value) and a fleet's name */
-    ((tuf_group_role_fn)tuf_entry("SetSubordinateGroupAssignment"))(0x7002, 3, "attack");
-    ((tuf_group_flag_fn)tuf_entry("SetSubordinateGroupDockAtCommander"))(0x7002, 3, 1);
-    ((tuf_group_flag_fn)tuf_entry("SetSubordinateGroupAttackOnSight"))(0x7002, -1, 0);
-    ((tuf_named_fn)tuf_entry("SetFleetName"))(0x7002, "Second Fleet");
+    ((tuf_group_role_fn)tuf_entry("SetSubordinateGroupAssignment"))(wing, 3, "attack");
+    ((tuf_group_flag_fn)tuf_entry("SetSubordinateGroupDockAtCommander"))(wing, 3, 1);
+    ((tuf_group_flag_fn)tuf_entry("SetSubordinateGroupAttackOnSight"))(wing, -1, 0);
+    ((tuf_named_fn)tuf_entry("SetFleetName"))(wing, "Second Fleet");
     /* "Mark as hostile": another faction's object (slot 1's station), "player" is the slot's faction at the apply */
     ((tuf_boost_t)tuf_entry("SetRelationBoostToFaction"))(0x7004, "player", "markedashostile", -1.0f, 1.0f,
                                                           600.0);
@@ -651,6 +712,7 @@ static void test_ui_faction(void) {
                 "B0/sectortravel/Keep out/1/m:cluster_01_sector001_macro,m:cluster_02_sector001_macro,/1/f:x4lan_player2,f:argon,f:x4lan_player2,/enemy/1;"));
         assert(!strcmp(tuf_seen[tuf_claim("SetPlayerBlacklistDefault")],
                        "r42;'sectortravel';'civilian';b1;"));
+        tuf_reads(token, 42, 2u * ((unsigned)client + 1u));
         assert(!strcmp(tuf_seen[tuf_claim("SetFactionDefaultWeaponMode")], "'x4lan_player2';'attack';"));
         assert(!strcmp(tuf_seen[tuf_claim("SetControllableBlacklist")], "7002;r42;'sectortravel';b1;"));
         assert(strstr(tuf_seen[tuf_claim("CreateTradeRule")], "T0/Long list/x4lan_player2,faction_001,") &&
@@ -744,6 +806,63 @@ static void test_ui_faction(void) {
                !strstr(tuf_rows, "RemoveBlacklist=") && strstr(tuf_rows, "RemoveBlacklist|"));
         assert(strstr(tuf_rows,
                       "RemoveBlacklist skipped=token|")); /* slot 2's token is no rule of slot 1's either */
+    }
+    /* A mod that knows one player keeps one list for all, player 1's company's: slot 2's ship gets it, and
+     * slot 2 brings it up to date in its owner's scope. It is no default of slot 2's company. */
+    {
+        const uint64_t ship = 0x7002, station = 0x7004;
+        uifac_blacklist kept = {41, "sectortravel", "A mod's", 0, 0, NULL, 0, 0, NULL, NULL, 0};
+        const tuf_ctl_fn give = (tuf_ctl_fn)tuf_entry("SetControllableBlacklist");
+        const tuf_ptr_fn update = (tuf_ptr_fn)tuf_entry("UpdateBlacklist2");
+        tuf_reset_counts();
+        tuf_client_reset();
+        tuf_reset_managers(40);
+        tuf_insert(UIFAC_K_BLACKLIST, tuf_fac[0]);
+        uirep_ui_depth = 1;
+        give(ship, 41, "sectortravel", 1);
+        update(&kept);
+        ((tuf_bdefault_fn)tuf_entry("SetPlayerBlacklistDefault"))(41, "sectortravel", "civilian", 1);
+        uirep_ui_depth = 0;
+        tuf_take_queue();
+        assert(tuf_shares(0, 0) && tuf_apply(2, "x4lan_player2", NULL) == 1 && tuf_shares(2, 0));
+        assert(!strcmp(tuf_rows, "SetControllableBlacklist scope|UpdateBlacklist2|SetPlayerBlacklistDefault "
+                                 "skipped=not_owner|"));
+        assert(tuf_seen_faction[tuf_claim("SetControllableBlacklist")] == tuf_fac[1] &&
+               tuf_seen_faction[tuf_claim("UpdateBlacklist2")] == tuf_fac[0] && tuf_now() == tuf_fac[0]);
+        /* A script's word that is nobody's, answered by player 1's PC: the call about this player's ship goes
+         * out from here, any other is player 1's PC's; of a word that is a player's own nothing does. */
+        uirep_ui_depth = 1;
+        const unsigned taken = uirep_mute(1, 0);
+        uirep_owners_word = 1;
+        give(ship, 41, "sectortravel", 1);
+        assert(uirep_queue_count == 1 && uirep_answerer() == 1 && tuf_shares(2, 1));
+        give(station, 41, "sectortravel", 1);
+        update(&kept);
+        uirep_owners_word = 0;
+        give(ship, 41, "sectortravel", 1);
+        assert(uirep_queue_count == 1 && tuf_shares(2, 1) && uirep_mute(0, 0) == taken + 4u);
+        /* The answer makes a list, gives this player's ship one and makes another: each has its number. */
+        uifac_blacklist fresh = {0, "sectortravel", "A mod's", 0, 0, NULL, 0, 0, NULL, NULL, 0};
+        const tuf_ptr_fn create = (tuf_ptr_fn)tuf_entry("CreateBlacklist2");
+        (void)uirep_mute(1, 7);
+        uirep_owners_word = 1;
+        const uint32_t made = (uint32_t)create(&fresh);
+        give(ship, 41, "sectortravel", 1);
+        assert(uirep_queue_count == 2 && tuf_shares(2, 2) && uirep_answerer() == 1);
+        assert(made == (UIFAC_TOKEN | (1u << 16) | 7u) && (uint32_t)create(&fresh) == made + 1u);
+        uirep_owners_word = 0;
+        (void)uirep_mute(0, 0);
+        /* One company: player 1's PC says it all. */
+        tuf_own(ship, 0);
+        (void)uirep_mute(1, 0);
+        uirep_owners_word = 1;
+        give(ship, 41, "sectortravel", 1);
+        uirep_owners_word = 0;
+        (void)uirep_mute(0, 0);
+        assert(uirep_queue_count == 2 && tuf_shares(2, 2));
+        tuf_own(ship, 1);
+        uirep_ui_depth = 0;
+        tuf_take_queue();
     }
     /* A create X4 answers with 0: what names its token is skipped (depends), the same everywhere. */
     tuf_reset_counts();

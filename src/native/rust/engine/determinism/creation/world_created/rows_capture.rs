@@ -17,7 +17,8 @@ fn detached(object: Address, created: u64) -> bool {
     let Some(vtable) = read_u64(object) else {
         return false;
     };
-    read_u64(object.offset(component::PARENT.offset)).is_some_and(|up| dead_zone(type_of(vtable as usize), up == 0, created))
+    read_u64(object.offset(component::PARENT.offset))
+        .is_some_and(|up| dead_zone(type_of(vtable as usize), up == 0, created))
 }
 
 /// Append the uncaptured present identities to `items[*count..capacity]`, then sort the rows by saved key unless

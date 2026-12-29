@@ -103,7 +103,11 @@ pub(crate) fn restore() -> bool {
 
 /// Append compact `m2b_*` telemetry fields to the `BACKGROUND` status row when requested.
 pub(crate) fn fields(row: &mut Row<'_>) {
-    let m = mode_now();
+    fields_with_mode(row, mode_now());
+}
+
+/// [`fields`] for a given mode: a test names it, whatever a test beside it reads from the environment.
+pub(super) fn fields_with_mode(row: &mut Row<'_>, m: u32) {
     if m == 0 && sites::installed_mask() == 0 && sites::refused_count() == 0 {
         return;
     }

@@ -14,6 +14,13 @@ static unsigned char *test_unwind_near_page(const unsigned char *at, size_t size
     }
     return NULL;
 }
+static unsigned test_unwind_arenas(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < UNWIND_ARENAS; i++) {
+        n += unwind_arenas[i].at != NULL;
+    }
+    return n;
+}
 static void test_unwind_native_image(const char *path) {
     unsigned char *const prior = image, *const prior_pnat = pnat_base, *const prior_thunk = thunk;
     unsigned char *const prior_ll = ll_page, *const prior_oc = oc_page, *const prior_po = po_page,
@@ -30,7 +37,14 @@ static void test_unwind_native_image(const char *path) {
     memset(page, 0xcc, room);
     ll_page = page;
     ll_write_code();
-    assert(ll_unwind());
+    const int first = ll_unwind();
+    unsigned arenas = 0;
+    for (unsigned i = 0; i < UNWIND_ARENAS; i++) {
+        arenas += unwind_arenas[i].at != NULL;
+    }
+    printf("unwind: %u of %u arenas and %ld of %u entries in use by the tests before%s%s\n", arenas, UNWIND_ARENAS,
+           (long)unwind_entry_count, UNWIND_ENTRIES, first ? "" : ", refused: ", first ? "" : unwind_why);
+    assert(first);
     unwind_page_free(page, room);
     memset(page, 0xcc, room);
     slotw.page = page;
@@ -116,7 +130,8 @@ static void test_unwind_native_image(const char *path) {
             "npc_deadline",          "npc_ready",          "slot_walk names"};
     for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
         if (test_unwind_checked(names[i]) <= 0) {
-            printf("unwind: %s not checked\n", names[i]);
+            printf("unwind: %s not checked, why=%s entries=%ld arenas=%u\n", names[i], unwind_why,
+                   (long)unwind_entry_count, test_unwind_arenas());
             assert(0);
         }
     }

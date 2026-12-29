@@ -16271,6 +16271,372 @@ class Budget:
             check.note('end', 'player %d: %s' % (k, shown(c, 'look_end', 200)))
 
 
+# ---- own companies: the AI of a company's NPC-crewed ships (native_gate_company_ai_frames) ---------------------------
+class CompanyAi:
+    """Own companies (19 Dec, lane owncompany-engine, native_gate_company_ai_frames): a player 2+ company's ships that
+    its player does not sit in run their AI in that player's scope, so X4's player-owned branches answer for them as
+    for player 1's ships. The live proof: for player 2's company AND, as the control, for player 1's in the same game,
+    four checks read from game state by BOTH clients at the same ticks (the readings company_ai_look of every ship of
+    the test: every 2 s for the L1-L3 ship, every 10 s for the others; the 'readings' check compares them):
+     L1 blacklist: the ship W (an Argon police fighter of the fleet, NPC pilot) and its baseline B (no blacklist) are
+        put in Silent Witness I (save_009); the way to the Argon Prime station they are sent to dock at leads through
+        Hatikvah's Choice I (cluster_29_sector001: highway_laps' route). W gets a sector-travel blacklist of that sector
+        (the player information menu's blacklist, then the behaviour panel's choice for W). Both get the same
+        DockAndWait order marked as an automated behaviour's (internalorder=true): move.generic enforces a sector
+        blacklist strictly only for such orders; for an explicit order X4 drops the blacklist when it finds no way
+        around, for player 1's ships too, so explicit orders cannot tell the two branches apart. PASS: B entered the
+        forbidden sector (the way does lead through it) and W never did (it stayed, or found another way). FAIL: W
+        entered it. VOID: B never entered it, W never had the blacklist or the order, or the order was an explicit one
+        (io=false: internalorder is an internal parameter that no stock menu sets, so whether CreateOrder takes it is
+        for the first run to show). X4's player faction plans over known space only (useknownpath): each
+        player's chain makes the way known first (known_obj of Argon Prime's and Hatikvah's Choice I's gates on it).
+     L2 fight response: W's response to 'attacked' set to flee (SetDefaultResponseToSignalForControllable, the
+        behaviour panel's choice); one Xenon fighter (MD Hostile, X4's Patrol order) is put 3 km ahead of W for
+        20 s (W's hull floor 50 %). PASS: a Flee order in W's queue after the attack began.
+     L3 restock: W's resupply level set to high (SetDefensibleLoadoutLevel); after the attack (interrupt.attacked
+        signals 'resupply'). PASS: a Repair, Resupply, RestockSubordinates or Equip order in W's queue, or its missile
+        count recovers. VOID: W lost no hull and no missiles (nothing to restock).
+     L4 trader: the courier T on X4's TradeRoutine (the behaviour page: ware, Argon Prime as its range, max buy and
+        sell gate distance 5). The observable of the player-trader branch: order.trade.routine cuts the routine's
+        maxbuy / maxsell to its pilot's range (skill / 3) for a player-owned ship only, so the default order's
+        parameters as GetOrderParams reads them (params=minbuy/maxbuy/minsell/maxsell) drop below what the page set
+        (planned=, read before Confirm). PASS: cut; FAIL: still 5; VOID: the set itself was already cut (the
+        engine's limit at SetOrderParam; then this branch is not observable this way) or the pilot's range is 5.
+        Where its sale money lands: at a sale (T's cargo falls between two readings) the account of T's own company
+        (acct=, every slot company's account, the same on every client) rises (l4_money; a note when T sold nothing).
+    The status: the gate's mission-owners row (MISSIONS_PER_PLAYER ... company=<on>/<frames>/<turned away>) on both
+    clients: --company-ai on in own companies: company=1/N/0 with N > 0 (accepted, frames found, none on another thread);
+    in coop: company=1/0/0 (a shared company is never a pool faction: nothing to change); off: company=0/0/0. And the
+    row's conflicts and refused frames (ai=) alike on both at each tick both wrote: such a frame runs as an NPC's.
+    Before the first run, from X4's scripts alone (read, not measured): only L4's cut stands behind an isplayerowned test of
+    its own. An automated order's strict blacklist (L1) and a ship's own 'flee' (L2) are asked for any owner there, so with
+    the switch off player 2 fails them only if X4's engine leaves another faction's ship rules out; L3 tests isplayerowned
+    for the level and the stations, but an NPC's ship restocks too. A control that passes for player 2 is reported as a
+    failed check (it told nothing apart): then that check is no proof, whatever the run with the switch on says.
+    Expected (the control): player 1 PASS in every phase; player 2 PASS in coop and with --company-ai on, FAIL with it
+    off (own companies: its ships run as an NPC's). A check is ok when its verdict is the expected one, both clients
+    read the same and it is not VOID. Sync to the end: the usual digest checks. Phases (profiles: the rig's):
+      off:  run company_ai --mode factions --company-ai off --snapshot save_009.xml.gz --gate-dll x4lan_gate_64.dll
+      on:   run company_ai --mode factions --company-ai on --snapshot save_009.xml.gz --gate-dll x4lan_gate_64.dll
+      coop: run company_ai --mode coop --company-ai on --snapshot save_009.xml.gz --gate-dll x4lan_gate_64.dll
+    NOT observable from Lua (read by their effects only): a ship's planned jump path (no call answers it: L1 reads the
+    sectors it is in); which aiscript branch ran (no script variable is readable: $strictblacklist, useknownpath,
+    enforceradius, the trader's idle time 5-10 s vs 10-45 s, trade.find.free's sellcurrentcargo); the restock
+    interrupt's loadout level (rawloadoutlevel vs loadoutlevel; L3 reads its order); the engine's own blacklist test of
+    a sector for a ship from the simulation's side (IsComponentBlacklisted is the UI's read, not the AI's)."""
+    name = 'company_ai'
+    minutes = 9
+    marks = ()
+    AP, STATION = '0000000000000729', '0000000000040496'          # Argon Prime and its station of orders' dock (save_009)
+    FORBID = 'cluster_29_sector001_macro'                         # Hatikvah's Choice I: between Silent Witness I and Argon Prime
+    PUT = 'cluster_08_sector001_macro'                            # Silent Witness I
+    GATES = ('%016x' % 0x733, '%016x' % 0x77a)                   # Argon Prime -> HC I, HC I -> Silent Witness I (known_obj)
+    W = {1: '00000000000a56bf', 2: '00000000000a57a0'}            # Argon police fighters with pilots (orders' dockers)
+    B = {1: '00000000000a5722', 2: '00000000000a7949'}            # the baselines: the same order, no blacklist
+    T = FleetTrade.SHIPS                                          # the couriers
+    sets = ("native_gate_ui_replay_fleet={'%s','%s','%s','%s','%s','%s'}" % (W[1], W[2], B[1], B[2], T[1], T[2]), 'native_gate_battle_engage=false')
+    WARP_AT, CHAIN_AT = 60, 150
+    LIMIT = 15000
+    DENSE = 60                    # ticks between W's readings (2 s): a Flee order is short
+    RANGE = 5                     # the max gate distances the page sets (the routine cuts them to the pilot's range)
+    NAME = 'CA %d'                # the attacker of player k's W: 'CA k 1'
+    MACRO = 'ship_xen_s_fighter_02_a_macro'
+    FIGHT = 600
+    RESTOCK = ('Repair', 'Resupply', 'RestockSubordinates', 'Equip')
+    CHECKS = (('l1', 'blacklist'), ('l2', 'fight response'), ('l3', 'restock'), ('l4', 'player trader'))
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--company-ai', choices=('off', 'on'), default='off',
+                       help="native_gate_company_ai_frames for the run: off (the control) or on (with --mode factions or coop)")
+        s.add_argument('--ware', default=Trade.WARE, help='the ware the courier trades')
+        s.add_argument('--credits', type=int, default=Trade.CREDITS, help='money the fixture adds to the account before the run')
+        s.add_argument('--l1-ticks', type=int, default=3600, help="how long L1 waits for the baseline to enter the forbidden sector")
+        s.add_argument('--l3-ticks', type=int, default=2400, help='how long L3 waits for a restock order after the attack')
+
+    @staticmethod
+    def more_sets(a):
+        return ['native_gate_company_ai_frames=true'] if getattr(a, 'company_ai', 'off') == 'on' else []
+
+    @staticmethod
+    def expect(k, a):
+        """Whether player k's ships are expected to take X4's player-owned branches in this phase."""
+        return getattr(a, 'mode', 'coop') != 'factions' or k == 1 or getattr(a, 'company_ai', 'off') == 'on'
+
+    @staticmethod
+    def chain(k, a):
+        S = CompanyAi
+        w, b, t = S.W[k], S.B[k], S.T[k]
+        name = 'X4LAN_CompanyAi_%d' % k
+        dock = (('destination', ('id', S.STATION)), ('internalorder', True))
+        return [
+            # L4 first: the courier's routine then runs on its own for the rest of the run (its own routine ends first)
+            ('l4_look', 'op', 'company_ai_look', t),
+            ('l4_wait', 'op', 'behaviour', t, 'Wait'),
+            ('l4_wait_pause', 'wait', 30),
+            ('l4_wait_confirm', 'op', 'behaviour_confirm', t),
+            ('l4_waiting', 'try', 'default=Wait', 10, 300, 'company_ai_look', t),
+            ('l4_clear', 'op', 'clear', t),
+            ('l4_pause', 'wait', 60),
+            ('l4_new', 'op', 'behaviour', t, 'TradeRoutine'),
+            ('l4_ware', 'op', 'behaviour_param', t, 1, a.ware),
+            ('l4_range', 'op', 'behaviour_param', t, 2, ('id', S.AP)),
+            ('l4_maxbuy', 'op', 'behaviour_param', t, 4, S.RANGE),
+            ('l4_maxsell', 'op', 'behaviour_param', t, 6, S.RANGE),
+            ('l4_new_pause', 'wait', 30),
+            ('l4_planned', 'op', 'company_ai_look', t),
+            ('l4_confirm', 'op', 'behaviour_confirm', t),
+            ('l4_set', 'try', 'default=TradeRoutine', 10, 300, 'company_ai_look', t),
+            # L1: the way known, the blacklist made and given to W, then both ships sent
+            ('l1_known_way', 'op', 'known_obj', S.GATES[0]),
+            ('l1_known_far', 'op', 'known_obj', S.GATES[1]),
+            ('l1_blacklist', 'op', 'fac_blacklist', name, 'sectortravel', False, (S.FORBID,)),
+            ('l1_made', 'try', 'has=true', 10, 300, 'rules_has', name),
+            ('l1_assign', 'op', 'fac_blacklist_ship', 'sectortravel', w),
+            ('l1_assigned', 'try', 'bl=own:1', 10, 300, 'company_ai_look', w),
+            # both wait when they have no order: a police fighter's own patrol would take W home through the sector
+            ('l1_base_wait', 'op', 'behaviour', b, 'Wait'),
+            ('l1_ship_wait', 'op', 'behaviour', w, 'Wait'),
+            ('l1_wait_pause', 'wait', 30),
+            ('l1_base_confirm', 'op', 'behaviour_confirm', b),
+            ('l1_ship_confirm', 'op', 'behaviour_confirm', w),
+            ('l1_waiting', 'try', 'default=Wait', 10, 300, 'company_ai_look', w),
+            ('l1_base', 'op', 'order', b, 'DockAndWait', dock, True),
+            ('l1_order', 'op', 'order', w, 'DockAndWait', dock, True),
+            ('l1_ordered', 'try', 'DockAndWait/', 1, 90, 'company_ai_look', w),     # every tick: a refused way ends it soon
+            ('l1_base_in', 'try', 'sector=' + S.FORBID, 30, a.l1_ticks, 'company_ai_look', b),
+            ('l1_settle', 'wait', 300),
+            ('l1_end', 'op', 'company_ai_look', w),
+            # L2 and L3: W's response to an attack and its resupply level, then one Xenon fighter at it for 20 s
+            ('l2_response', 'op', 'fac_ship_response', 'attacked', 'flee', w),
+            ('l3_resupply', 'op', 'fac_setting', 'resupply', 1, w),
+            ('l2_set', 'try', 'resp=own:1:flee', 10, 300, 'company_ai_look', w),
+            ('l2_attack', 'op', 'hostile', w, S.NAME % k, 'xenon', S.MACRO, 3000, 1, 0, '', 50),
+            ('l2_flee', 'try', ' orders=[^ ]*Flee/', 10, S.FIGHT, 'company_ai_look', w),
+            ('l2_fight', 'wait', 150),
+            ('l2_end', 'op', 'destroy_named', (S.NAME % k) + ' 1', 'xenon'),
+            ('l3_restock', 'try', 'restock=%a', 30, a.l3_ticks, 'company_ai_look', w),
+            ('l4_end', 'op', 'company_ai_look', t),
+        ]
+
+    @staticmethod
+    def watch(a):
+        return [('company_ai_look', ships[k]) for ships in (CompanyAi.B, CompanyAi.T) for k in PLAYERS]
+
+    @staticmethod
+    def plan(a):
+        S = CompanyAi
+        warps = [(S.WARP_AT, 'sector_warp', ship, S.PUT, 3000 * k, 0, 3000 * n) for k in PLAYERS for n, ship in enumerate((S.W[k], S.B[k]))]
+        last = int((getattr(a, 'minutes', None) or S.minutes) * 60 * 30) - 151
+        dense = (WATCH_FROM, 'every', S.DENSE, last, [('company_ai_look', S.W[k]) for k in PLAYERS])   # both clients, the same ticks
+        return [[(40, 'wallet', a.credits)] + warps + [dense, (S.CHAIN_AT + 30 * (k - 1), 'chain', S.LIMIT, S.chain(k, a))] for k in PLAYERS]
+
+    # -- the verdicts (each from one client's readings: {saved ID: [(tick, text)]}) --
+    @staticmethod
+    def readings(client):
+        out = {}
+        for tick, ok, text in sorted(client['ops'].get('company_ai_look', [])):
+            ident = rig.field(text, 'id')
+            if ok and ident:
+                out.setdefault(ident, []).append((tick, text))
+        return out
+
+    @staticmethod
+    def sectors(rows):
+        seen = []
+        for _, text in rows:
+            s = rig.field(text, 'sector')
+            if s and s not in seen:
+                seen.append(s)
+        return seen
+
+    @staticmethod
+    def number(text, key, index=None):
+        value = rig.field(text, key)
+        if value is not None and index is not None:
+            parts = value.split('/')
+            value = parts[index] if index < len(parts) else None
+        return float(value) if value is not None and re.fullmatch(r'-?\d+(\.\d+)?', value) else None
+
+    @staticmethod
+    def l1(reads, k, attack, ordered=False):
+        """ordered: the acting client saw the order in W's queue (it may end between two of the readings)."""
+        S = CompanyAi
+        w = [r for r in reads.get(S.W[k], []) if attack is None or r[0] < attack]
+        b = [r for r in reads.get(S.B[k], []) if attack is None or r[0] < attack]
+        if not w or not b:
+            return 'void', 'no reading of its ship (%d) or of the baseline (%d)' % (len(w), len(b))
+        ws, bs = S.sectors(w), S.sectors(b)
+        io = sorted({rig.field(x, 'io') for _, x in w + b if 'DockAndWait/' in (rig.field(x, 'orders') or '')} - {None, '-'}) or ['-']
+        if not any((rig.field(x, 'bl') or '').startswith('own:1') for _, x in w):
+            return 'void', 'its ship never had the blacklist (%s)' % rig.field(w[-1][1], 'bl')
+        if not ordered and not any('DockAndWait/' in (rig.field(x, 'orders') or '') for _, x in w):
+            return 'void', 'its ship never had the order (its queue %s)' % rig.field(w[-1][1], 'orders')
+        if S.FORBID in ws:
+            entered = min(t for t, x in w if rig.field(x, 'sector') == S.FORBID)
+            if io == ['false']:
+                return 'void', 'its ship entered the forbidden sector at tick %d, but on an explicit order (io=false: X4 took no internalorder)' % entered
+            return 'fail', 'its ship entered the forbidden sector at tick %d (sectors %s; io=%s)' % (entered, '>'.join(ws), ','.join(io))
+        if S.FORBID not in bs:
+            return 'void', 'the baseline never entered the forbidden sector (sectors %s): no way through it shown' % '>'.join(bs)
+        return 'pass', 'its ship stayed out of the forbidden sector (sectors %s; io=%s), the baseline flew through it (%s)' % (
+            '>'.join(ws), ','.join(io), '>'.join(bs))
+
+    @staticmethod
+    def l2(reads, k, attack):
+        if attack is None:
+            return 'void', 'no attack (the chain did not reach l2_attack)'
+        after = [r for r in reads.get(CompanyAi.W[k], []) if r[0] >= attack]
+        if not after:
+            return 'void', 'no reading after the attack at tick %d' % attack
+        fled = [t for t, x in after if 'Flee/' in (rig.field(x, 'orders') or '')]
+        if fled:
+            return 'pass', 'a Flee order at tick %d (the attack at %d; response %s)' % (fled[0], attack, rig.field(after[0][1], 'resp'))
+        return 'fail', 'no Flee order in %d readings after the attack at tick %d (response %s; its orders then %s)' % (
+            len(after), attack, rig.field(after[0][1], 'resp'), rig.field(after[min(len(after) - 1, 10)][1], 'orders'))
+
+    @staticmethod
+    def l3(reads, k, attack):
+        S = CompanyAi
+        if attack is None:
+            return 'void', 'no attack'
+        rows = reads.get(S.W[k], [])
+        before = [x for t, x in rows if t < attack]
+        after = [(t, x) for t, x in rows if t >= attack]
+        if not after:
+            return 'void', 'no reading after the attack at tick %d' % attack
+        stocked = [(t, rig.field(x, 'restock')) for t, x in after if rig.field(x, 'restock') in S.RESTOCK]
+        if stocked:
+            return 'pass', 'a %s order at tick %d (resupply level %s)' % (stocked[0][1], stocked[0][0], rig.field(after[0][1], 'loadout'))
+        missiles = [S.number(x, 'missiles') for _, x in after]
+        missiles = [m for m in missiles if m is not None]
+        low = missiles.index(min(missiles)) if missiles else None
+        if low is not None and max(missiles[low:]) > missiles[low]:
+            return 'pass', 'its missiles recovered %d -> %d' % (missiles[low], max(missiles[low:]))
+        hull0 = S.number(before[-1], 'hull') if before else 100.0
+        hulls = [h for h in (S.number(x, 'hull') for _, x in after) if h is not None]
+        m0 = S.number(before[-1], 'missiles') if before else None
+        if hulls and min(hulls) >= (hull0 or 100.0) and (m0 is None or not missiles or min(missiles) >= m0):
+            return 'void', 'nothing to restock: hull %s, missiles %s after the attack' % (min(hulls), min(missiles) if missiles else '-')
+        return 'fail', 'no restock order in %d readings after the attack (hull down to %s, missiles %s, resupply level %s)' % (
+            len(after), min(hulls) if hulls else '-', min(missiles) if missiles else '-', rig.field(after[0][1], 'loadout'))
+
+    @staticmethod
+    def l4(reads, k, planned):
+        S = CompanyAi
+        rows = reads.get(S.T[k], [])
+        set_buy, set_sell = (S.number(planned, 'planned', 1), S.number(planned, 'planned', 3)) if planned else (None, None)
+        if set_buy is None:
+            return 'void', 'the routine as the page set it was not read (%s)' % (rig.field(planned or '', 'planned') or 'no row')
+        if set_buy < S.RANGE:
+            return 'void', 'the page\'s set was already cut to %g (the engine\'s limit): the routine\'s own cut is not observable' % set_buy
+        running = [(t, S.number(x, 'params', 1), S.number(x, 'params', 3), rig.field(x, 'skill')) for t, x in rows if rig.field(x, 'default') == 'TradeRoutine']
+        running = [r for r in running if r[1] is not None]
+        if not running:
+            return 'void', 'the courier never ran its TradeRoutine (%d readings)' % len(rows)
+        cut = [r for r in running if r[1] < set_buy or (r[2] is not None and set_sell is not None and r[2] < set_sell)]
+        if cut:
+            t, buy, sell, skill = cut[0]
+            return 'pass', 'the routine cut maxbuy/maxsell %g/%g -> %g/%g at tick %d (pilot skill %s): the player-trader branch' % (
+                set_buy, set_sell if set_sell is not None else -1, buy, sell if sell is not None else -1, t, skill)
+        t, buy, sell, skill = running[-1]
+        if skill and re.fullmatch(r'\d+(\.\d+)?', skill) and float(skill) / 3 >= S.RANGE:
+            return 'void', 'its pilot\'s range is %g gates: nothing to cut' % (float(skill) / 3)
+        return 'fail', 'maxbuy/maxsell stayed %g/%g in %d readings of the running routine (pilot skill %s): an NPC trader' % (
+            buy, sell if sell is not None else -1, len(running), skill)
+
+    @staticmethod
+    def money(reads, k):
+        """The courier's sales (its cargo falls between two readings) and each company's account across them."""
+        rows = reads.get(CompanyAi.T[k], [])
+        out = []
+        for (t0, x0), (t1, x1) in zip(rows, rows[1:]):
+            c0, c1 = CompanyAi.number(x0, 'cargo'), CompanyAi.number(x1, 'cargo')
+            a0, a1 = (rig.field(x0, 'acct') or '').split('/'), (rig.field(x1, 'acct') or '').split('/')
+            if c0 is not None and c1 is not None and c1 < c0 and len(a0) == len(a1):
+                delta = [float(b) - float(a) if re.fullmatch(r'-?\d+', a) and re.fullmatch(r'-?\d+', b) else None for a, b in zip(a0, a1)]
+                out.append((t1, c0, c1, delta))
+        return out
+
+    @staticmethod
+    def report(check, clients, a):
+        S = CompanyAi
+        mode, switch = getattr(a, 'mode', 'coop'), getattr(a, 'company_ai', 'off')
+        check.note('phase', 'mode %s, native_gate_company_ai_frames %s' % (mode, switch))
+        reads = {n: S.readings(clients[n]) for n in PLAYERS}
+        for k in PLAYERS:
+            c = clients[k]
+            want = S.expect(k, a)
+            why = ("X4's player faction" if k == 1 and mode == 'factions' else 'coop: one company' if mode != 'factions' else
+                   'switch on' if switch == 'on' else 'the control: switch off, its ships run as an NPC\'s')
+            row = last_answer(c, 'l2_attack')
+            attack = row['tick'] if row else None
+            planned = shown(c, 'l4_planned', 600)
+            ordered = held(c, 'l1_ordered', r'DockAndWait/') is not None
+            for tag, what in S.CHECKS:
+                judge = getattr(S, tag)
+                seen = {n: judge(reads[n], k, *((planned,) if tag == 'l4' else (attack, ordered) if tag == 'l1' else (attack,))) for n in PLAYERS}
+                verdict, detail = seen[k]
+                same = len({v for v, _ in seen.values()}) == 1
+                ok = same and verdict != 'void' and (verdict == 'pass') == want
+                check('%s_p%d' % (tag, k), ok, 'player %d %s: %s, %s; expected %s (%s)%s' % (
+                    k, what, verdict.upper(), detail, 'PASS' if want else 'FAIL', why,
+                    '' if same else '; the clients read differently: %s' % {n: v for n, (v, _) in seen.items()}))
+            sales = S.money(reads[k], k)
+            if not sales:
+                check.note('l4_money_p%d' % k, "player %d's courier sold nothing in the window: where its money lands not shown" % k)
+            else:
+                t, c0, c1, delta = sales[0]
+                gained = delta[k - 1] if k - 1 < len(delta) else None
+                check('l4_money_p%d' % k, gained is not None and gained > 0, "player %d's courier sold at tick %d (cargo %g -> %g): the accounts moved %s (its company: slot %d)" % (
+                    k, t, c0, c1, '/'.join('-' if d is None else '%+g' % d for d in delta), k))
+
+    @staticmethod
+    def company_field(lines):
+        """The last mission-owners status row's company=<on>/<frames>/<turned away> of a client's log, or None. Turned
+        away: frames on another thread than the frame thread (none is expected)."""
+        last = None
+        for line in lines:
+            if 'MISSIONS_PER_PLAYER tick=' in line or 'MISSIONS_PER_PLAYER_STOP ' in line:
+                m = re.search(r' company=(\d+)/(\d+)/(\d+)', line)
+                if m:
+                    last = tuple(int(x) for x in m.groups())
+        return last
+
+    @staticmethod
+    def not_opened(lines):
+        """{tick: (conflicts, refused)} of the row's ai=<on>/<frames>/<entered>/<inside>/<conflicts>/<refused>/<aboard>: frames
+        found but run as an NPC's. With the cure on that changes what a script does, so it must be alike on every client."""
+        return {int(m[1]): (int(m[2]), int(m[3])) for m in (
+            re.search(r'MISSIONS_PER_PLAYER tick=(\d+) .* ai=\d+/\d+/\d+/\d+/(\d+)/(\d+)/', line) for line in lines) if m}
+
+    @staticmethod
+    def company_ok(a, field):
+        if field is None:
+            return False
+        on, frames, turned_away = field
+        if turned_away:
+            return False
+        if getattr(a, 'company_ai', 'off') != 'on':
+            return on == 0 and frames == 0
+        return on == 1 and (frames > 0 if getattr(a, 'mode', 'coop') == 'factions' else frames == 0)
+
+    @staticmethod
+    def logs_report(check, logs, a):
+        want = ('company=1/N/0, N > 0' if getattr(a, 'mode', 'coop') == 'factions' else 'company=1/0/0 (coop: no pool company)') \
+            if getattr(a, 'company_ai', 'off') == 'on' else 'company=0/0/0'
+        for n, path in zip(PLAYERS, logs):
+            field = CompanyAi.company_field(rig.read_lines(Path(path)))
+            check('company_c%d' % n, CompanyAi.company_ok(a, field), 'client %d: the mission-owners row reads %s; wanted %s' % (
+                n, 'company=%d/%d/%d' % field if field else 'no company= field', want))
+        rows = [CompanyAi.not_opened(rig.read_lines(Path(path))) for path in logs]
+        both = sorted(set.intersection(*map(set, rows))) if rows else []
+        unlike = [t for t in both if len({r[t] for r in rows}) > 1]
+        check('company_alike', bool(both) and not unlike, 'frames found but not run as their player\'s (conflicts, refused), row by row: %s' % (
+            'no row at the same tick' if not both else 'unlike from tick %d: %s' % (unlike[0], [r[unlike[0]] for r in rows]) if unlike else 'alike at %d ticks, last %s' % (len(both), rows[0][both[-1]])))
+
+
+SCENARIOS[CompanyAi.name] = CompanyAi   # own companies: the AI of a company's NPC-crewed ships (owncompany-engine, 19 Dec)
 SCENARIOS[Give.name] = Give
 SCENARIOS[Mines.name] = Mines   # mines go off for every player (bug-mines-1, 19 Dec)
 SCENARIOS[GiveCrew.name] = GiveCrew

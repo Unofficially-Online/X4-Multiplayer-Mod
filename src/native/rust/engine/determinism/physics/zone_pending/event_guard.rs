@@ -267,7 +267,13 @@ extern "C" fn teardown_body_pass_hook() {
 }
 
 /// Build the 5-byte replacement instruction (`call rel32` for Layer 1/3, `jmp rel32` for Layer 2).
-fn build_patch(at: Address, page: Page, slot: u32, is_call: bool, original: &PatchBytes) -> Option<PatchBytes> {
+fn build_patch(
+    at: Address,
+    page: Page,
+    slot: u32,
+    is_call: bool,
+    original: &PatchBytes,
+) -> Option<PatchBytes> {
     let rel = patch::rel32(at, page.address_at(slot * STRIDE)?);
     i32::try_from(rel).ok()?;
     let mut bytes = *original;

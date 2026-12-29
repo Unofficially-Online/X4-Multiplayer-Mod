@@ -84,15 +84,53 @@ static const char *uirep_op_name(unsigned op) {
             return "?";
     }
 }
-/* One event of this client's slot, in call order. 0 = refused, nothing ran. */
+/* gate.ui_replay_mute(slot|0|-1, first): how many calls were taken so far, or made while this client
+ * answers. first: the answer has run already, and this is the number of the first rule it made: the creates
+ * here are told that one and the next. */
+static unsigned uirep_mute(int slot, unsigned first) {
+    uirep_mutes.slot = slot;
+    uirep_mutes.made = first;
+    return uirep_mutes.calls;
+}
+/* The slot alone, for one call in the middle of an answer: the one before. The rules' numbers go on. */
+static int uirep_mute_slot(int slot) {
+    const int was = uirep_mutes.slot;
+    uirep_mutes.slot = slot;
+    return was;
+}
+/* The slot whose PC gives the answer that is being given here too; 0: this PC speaks for itself. */
+static unsigned uirep_answerer(void) {
+    return uirep_mutes.slot > 0 ? (unsigned)uirep_mutes.slot : 0u;
+}
+/* A create in an answer another PC gives: the number of the rule it made there; 0: it has not run yet. */
+static unsigned uirep_take_made(void) {
+    const unsigned number = uirep_mutes.made;
+    ++uirep_mutes.creates;
+    uirep_mutes.made = number ? number + 1u : 0u;
+    return number;
+}
+/* Rules made in calls taken here so far. */
+static unsigned uirep_mute_creates(void) {
+    return uirep_mutes.creates;
+}
+/* Before this client's window opens (the stock capture's start). */
+static int uirep_early(void) {
+    return !pstk_capture_start || stats.issued < pstk_capture_start;
+}
+/* One event of this client's slot, in call order. 0 = refused, nothing ran. Before the window a mod's answer to
+ * the scripts (mute -1) waits in the queue: the mod says it once, at the load, and believes it done. */
 static int uirep_push(unsigned op, const unsigned char *data, unsigned length) {
     const char *why = NULL;
+    if (uirep_mutes.slot > 0) {
+        ++uirep_mutes.calls;
+        return 1;
+    }
     uibuild_before_push(op);
     if (!uirep_armed || !pstk_capturing) {
         why = "not_capturing";
     } else if (length > UIREP_EVENT_FIT) {
         why = "too_long";
-    } else if (!pstk_capture_start || stats.issued < pstk_capture_start || stats.issued > pilot_stop) {
+    } else if (uirep_early() ? !uirep_mutes.slot : stats.issued > pilot_stop) {
         why = "not_live";
     }
     if (!why) { /* a selection's order held for its batch (presentation/ui/menus/ui_bulk.h) */
@@ -118,6 +156,9 @@ static int uirep_push(unsigned op, const unsigned char *data, unsigned length) {
     memcpy(e->data, data, length);
     ++uirep_queue_count;
     InterlockedIncrement64(&uirep_captured);
+    if (uirep_mutes.slot < 0 && op != UIREP_OP_LUA_GLOBAL) {
+        ++uirep_mutes.calls; /* a mod's answer changes something of X4's: its next word waits for it */
+    }
     return 1;
 }
 static uint32_t uirep_check_of(uint64_t runtime) {

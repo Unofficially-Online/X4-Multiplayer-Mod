@@ -180,7 +180,7 @@ start test (0x8abdab) and the write at the end (0x8acc97). The last two are now 
 traffic_pass): while `only` is above 0, a thread that is not the pass starts no window and writes no time. So the picture
 touches nothing the pass reads; there is no lock and nobody waits.
 
-The status `traffic_pass=` has `still:mode/kept/met`: `kept` = times the picture did not write (it shows the cure runs),
+The status `traffic_pass=` has `still:mode/kept/met` and `own` (28 Dec, below): `kept` = times the picture did not write (it shows the cure runs),
 `met` = passes that began in a network the picture was in at that moment. Both are a PC's own and differ between PCs.
 `0` is the old way; `t` and a number behind the mode (`0t3`) keep the picture in each network that many milliseconds
 longer, for tests: they bring the moment about on purpose.
@@ -195,6 +195,31 @@ That game had the path trees of stations and ships built the old way on purpose;
 agreed object had them and the draws equal in all 288 rows. X4 lays a station's traffic lanes through those trees
 (0x8ad220, 0x8ada60), so two PCs with other trees have other lanes. The note on that cure is in nav_octree.md; whether it
 was the cause in the player's game is not shown by this pair alone.
+
+## 2026-12-28: a stub knows the pass by its stack, not by the thread's number (the Mac's own partings)
+
+Two games of 0.29.5.4 with a Mac among four players parted at steps 6,670 and 4,836, the Mac alone, in one craft of a
+station's or ship's lane traffic: that PC had one member of the traffic less. No random number, no rounding, no count of
+passes differed.
+
+MEASURED: `kept` of the row above grew by 19 of 19 (another game: 8 of 8) in steps 3 to 4, where the picture had not run
+once, on every Mac and on no Windows or Linux PC. The three stubs asked `cmp eax,gs:[0x48]` (is this the pass's thread),
+and there the answer was no for the pass itself; the same word read by a `mov` in compiled code was right on the same PC.
+Why that compare fails there is not known (CrossOver or Rosetta); nothing may rest on it.
+
+READING: the start stub (0x8abdab) then skipped "this member's window has started" for every member, so the group's word
++0x48, the end of its started members, was never raised. When a traffic object or a group ends (0x8bb3c0, from a trade
+done, a repair ended, a module finished) X4 throws out the members that fly longer than that word: on the Mac also those in
+the air. Until such an end nothing differs, which is why the PCs went on alike for thousands of steps.
+
+CURE: the pass leaves a mark, the address of a local of its own, in `skip` and `only`, and a stub asks whether it runs less
+than 64 KiB below it on the stack. Another thread's stack cannot lie there, and nothing of Windows is read. 0 is nobody, 1
+is above no stack, as before.
+
+`own` counts the times written, only ever by the pass in 'view': the same number on every PC of a session at the same step,
+and 0 where the pass is refused. The number behind it (`own:written/refused`) counts the pass's own writes kept back; it is
+taken only in passes no picture was near, and must be 0 on every PC. We have no Mac: the unit test shows a stub that
+refuses by the mark alone, and the next report of a Mac must show `own` above 0 with 0 behind it.
 
 ## Whether a zone's traffic runs: ask the zone (24 Dec)
 

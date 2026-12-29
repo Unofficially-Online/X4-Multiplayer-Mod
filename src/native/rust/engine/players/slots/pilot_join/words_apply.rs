@@ -108,6 +108,9 @@ pub fn seat_unpack(k: u32) {
     c_api::set_slot_no_highway(k, flags[4]);
     c_api::set_slot_throttle_bits(k, u32::from_le_bytes(flags[5..9].try_into().expect("4 bytes")));
     c_api::set_slot_length(k, u32::from_le_bytes(flags[9..13].try_into().expect("4 bytes")));
+    // The player's place for MD from the joiner's first step, as in the session, where a park keeps it. Without it the
+    // scripts here took another friend for gone until the bodies came back.
+    c_api::body_place_seat(k);
 }
 
 /// Find the RB-tree node holding `id` inside `tree_addr` (returns its expiry-field address).
@@ -168,8 +171,7 @@ pub fn ofd_unpack(k: u32) {
 #[cfg(test)]
 mod tests {
     use super::{
-        OFD_NODE_EXPIRY, OFD_NODE_ID, OFD_NODE_LEFT, OFD_NODE_RIGHT, OFD_TREE_ROOT,
-        find_ofd_node_expiry_addr,
+        OFD_NODE_EXPIRY, OFD_NODE_ID, OFD_NODE_LEFT, OFD_NODE_RIGHT, OFD_TREE_ROOT, find_ofd_node_expiry_addr,
     };
 
     fn write_u64(buf: &mut [u8], off: usize, v: u64) {

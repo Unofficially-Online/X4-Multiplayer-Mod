@@ -4,8 +4,9 @@ use x4::Address;
 use crate::determinism::physics::hit_claims;
 pub use crate::determinism::physics::hit_claims::{CONSUMED_CAP, RING as HIT_RING_SIZE, STAGED_MAX};
 
-/// Version with pending starts.
-pub const VERSION: u32 = 3;
+/// Version with pending starts, player 1's two windows for another vehicle, whether they fly a spacesuit, and who
+/// fell out of the game before.
+pub const VERSION: u32 = 6;
 /// Players in the tables, indexed from zero.
 pub const SLOTS: usize = 8;
 /// Maximum leased guns per player.

@@ -60,6 +60,39 @@ static void view_refresh_chain(x4_component component) {
     }
 }
 
+/* Asks the zones linked to each of `zones` (the ones view points came into) for their level, each once. */
+static void view_refresh_neighbours(const x4_component *zones, unsigned count) {
+    uint64_t last = 0;
+    view_neighbours_name(zones, count);
+    for (unsigned i = 0; i < view_neighbours.count; i++) {
+        const view_neighbour_t next = view_neighbours.named[i];
+        const x4_u8 own = x4_component_in_universe(next.zone);
+        int seen = next.id == last;
+        for (unsigned j = 0; !seen && j < count; j++) {
+            seen = x4_same(zones[j], next.zone); /* asked with its view point's chain */
+        }
+        if (seen) {
+            continue;
+        }
+        last = next.id;
+        if (!own.ok || !own.value) {
+            continue;
+        }
+        const x4_i32 from = x4_component_attention(next.zone);
+        view_recompute(next.zone);
+        ++view_neighbours.asked;
+        const x4_i32 to = x4_component_attention(next.zone);
+        const int before = from.ok ? from.value : 0, after = to.ok ? to.value : 0;
+        if (before < (int)X4_ATTENTION_LEVEL_ADJACENTZONE && after >= (int)X4_ATTENTION_LEVEL_ADJACENTZONE) {
+            ++view_neighbours.raised;
+            view_neighbours.last_tick = stats.issued;
+            view_neighbours.last_id = next.id;
+            view_neighbours.last_from = before;
+            view_neighbours.last_to = after;
+        }
+    }
+}
+
 /* 1 when the component is a latched view point (or a phantom player's ship) or one of its ancestors, as X4
  * asks of its own player's chain. */
 static int view_point_chain_has(x4_component component) {

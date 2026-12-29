@@ -34,7 +34,7 @@ pub(super) const STRIDE: u32 = 256;
 /// Offset from a site's LTCG-safe wrapper stub to its stolen-bytes trampoline (`119 < 128`).
 pub(super) const BACK: u32 = 128;
 /// Byte length of the MSVC `/LTCG`-safe wrapper stub preserving `rcx, rdx, r8..r11` and `xmm0..xmm5`.
-pub(super) const LTCG_STUB_LEN: usize = 119;
+pub(crate) const LTCG_STUB_LEN: usize = 119;
 /// Byte offset of the 64-bit target pointer inside `build_ltcg_stub`.
 #[cfg(test)]
 pub(super) const LTCG_STUB_TARGET_OFF: usize = 55;
@@ -162,7 +162,7 @@ static INSTALLED: AtomicU32 = AtomicU32::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 
 /// Build the 119-byte MSVC `/LTCG`-safe wrapper stub preserving `rcx, rdx, r8..r11` and `xmm0..xmm5`.
-pub(super) fn build_ltcg_stub(code: Code) -> [u8; LTCG_STUB_LEN] {
+pub(crate) fn build_ltcg_stub(code: Code) -> [u8; LTCG_STUB_LEN] {
     let mut stub = [0u8; LTCG_STUB_LEN];
     let mut n = 0usize;
     let mut put = |bytes: &[u8]| {

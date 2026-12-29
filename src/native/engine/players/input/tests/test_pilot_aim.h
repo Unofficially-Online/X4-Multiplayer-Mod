@@ -541,6 +541,16 @@ static void test_pilot_aim(void) {
         assert(TEST_PAIM_GUN(c3a, gun3) == 1 && paim_receipt_take() != miss);
         stats.issued = f3->tick = 50; /* the tick */
         assert(TEST_PAIM_GUN(c3a, gun3) == 1 && paim_receipt_take() == miss);
+        /* a target outside the cone steers nothing: where a client sees it is not in the fold; inside it is */
+        test_paim_place(target_y, 4500, 0, 2000, 0);
+        assert(TEST_PAIM_GUN(c3a, gun3) == 1 && paim_last_cosine < 0.60f && paim_last_cosine > 0.58f &&
+               paim_receipt_take() == miss);
+        test_paim_place(target_y, 5000, 0, 2000, 0);
+        assert(TEST_PAIM_GUN(c2a, gun2) == 1);
+        const uint64_t hit = paim_receipt_take();
+        test_paim_place(target_x, 20, 0, 1000, 0);
+        assert(TEST_PAIM_GUN(c2a, gun2) == 1 && paim_receipt_take() != hit);
+        test_paim_place(target_x, 0, 0, 1000, 0);
         /* slots 1 and 8 alike (the fold has no slot of its own); the same note of another slot or gun folds apart */
         const float pt[3] = {1.0f, 2.0f, 3.0f};
         paim_fold_note(1, 0, PAIM_PATH_POINT, 1, pt, 0.5f);

@@ -314,10 +314,10 @@ def build_overlay(args):
     if out.exists():
         raise ValueError(f'{out} exists; refusing to overwrite')
     config = base/'ui/config.lua.append'
-    files = (base/'ui.xml.files').read_text().split()
+    files = (base/'ui.xml.files').read_text(encoding='utf-8').split()
     if 'ui/native_gate_probe.lua' not in files or not config.is_file() or not (base/'native/x4lan_gate_64.dll').is_file():
         raise ValueError('base is not a native gate overlay (probe, config or gate DLL missing)')
-    text = merged_config(config.read_text(), sandbox_lines(args), lean=args.lean_logs)
+    text = merged_config(config.read_text(encoding='utf-8'), sandbox_lines(args), lean=args.lean_logs)
     if parse_config(text).get('native_gate_player_orders') == 'true' and 'ui/native_gate_player_orders.lua' not in files:
         raise ValueError('base config enables player orders but the overlay lacks ui/native_gate_player_orders.lua')
     shutil.copytree(base, out, ignore=shutil.ignore_patterns('x4lane-manifest.json'))
@@ -327,11 +327,11 @@ def build_overlay(args):
         shutil.copy2(args.probe, out/'ui/native_gate_probe.lua')
     shutil.copy2(ROOT/'tools/dev/native_gate_inputs_core.lua', out/MUX_CORE)
     if MUX_CORE not in files:
-        (out/'ui.xml.files').write_text('\n'.join([MUX_CORE] + files) + '\n')
-    (out/'ui/config.lua.append').write_text(text)
+        (out/'ui.xml.files').write_text('\n'.join([MUX_CORE] + files) + '\n', encoding='utf-8')
+    (out/'ui/config.lua.append').write_text(text, encoding='utf-8')
     manifest = {str(f.relative_to(out)).replace('\\', '/'): hashlib.sha256(f.read_bytes()).hexdigest()
                 for f in sorted(out.rglob('*')) if f.is_file()}
-    (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+    (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     return out
 
 

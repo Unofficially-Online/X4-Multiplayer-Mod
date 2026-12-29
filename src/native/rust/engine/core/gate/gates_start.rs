@@ -20,6 +20,7 @@ use super::types::{
     PATH_WORD_RVA, TABLE_RVA, WORD_RVA,
 };
 use super::verify_check::verify;
+use crate::session::quit_shapes;
 
 /// The old hook DLL: a process that loaded it is never started (C's L"x4lan_hooks_64.dll").
 const HOOKS_DLL: &core::ffi::CStr = c"x4lan_hooks_64.dll";
@@ -208,6 +209,9 @@ pub fn start_gate(
     if multi && (c_api::minimize_arm_c() == 0 || c_api::sl_setup_arm_c() == 0) {
         stops_finish::finish(20);
         return 20;
+    }
+    if multi && pin_module() {
+        quit_shapes::stand();
     }
     0
 }

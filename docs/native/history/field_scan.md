@@ -84,3 +84,20 @@ what X4 spends on the fill. A grid marked all over leaves nothing to tell apart:
 
 The status row's odd= functions (the first function of each kind that made a fill's class unknown) are printed as
 9.00 RVAs through `X4R`, so rows from both X4 builds compare.
+
+## 2026-12-28: a shape's flat ends (the 41 seconds at Saturn)
+
+X4's capsule is a cylinder: `0x971440` refuses a point whose foot on the axis lies before a or past b, whatever its
+distance. The grid's rows had always used that; the test for a few shapes had not: it took the capsule around the
+segment. For a field that is wide and flat that capsule holds everything. The ring of Saturn (the terran sectors'
+`saturn_field`) is a cylinder of 195,000 km radius and 2 km thickness that lies 27 degrees aslant, so X4 cannot cut its
+cells down to it; its second fog field (`size` 16000, cells of 512 km) gives 6.71 million candidates a cell, 27 cells
+178 million, and 99.88 % of them are outside. X4 asked for every one of them: players stood for 25 to 42 seconds at the
+start and again on arrival (four logs of two sessions: calls 178,184,441, rejected 177,969,271, skipped 0).
+
+A candidate's (x - a) . d is a sum over its three draws, so for one shape two draws and two compares tell most of them
+apart, without a square root; the third draw is made only for what is left. The ends' margin is not the capsule's (3e-5
+of all sizes, the radius among them: 15 km here) but 2e-6 of the places alone: every rounding X4 makes on the way (nine
+for a position, twice for the anchor, five for the region's space, four for the foot on the axis, 6e-8 each) comes to
+1.3e-6 at most; players' logs show 1.4e-8. The chain itself cannot be cut short: it turns its state by 30 bits at
+each step, so every candidate costs its step. The row's `flat=` counts such fills. `X4MP_FIELD_ENDS=0` (each PC's own; the results are the same) turns the ends off.

@@ -42,6 +42,7 @@ typedef unsigned char (*animc_unit_fn)(void *unit, unsigned char next, void *unu
 /* its animation asset; +0x130 set once loaded (0x1165340, as vfunc622 asks first) */
 #define ANIMC_SEQ_ASSET 0x48u
 #define ANIMC_SEQ_LOAD 0x1165340u
+#define ANIMC_CATCH_UP_STEPS 4u /* the changes of state a catch-up takes one by one; the rest X4 walks */
 #define ANIMC_PICK 0x4759e0u /* the weighted target pick (Random::I32 0x14ddf70 on the thread's word) */
 #define ANIMC_PICK_SITE_A 0x1169ec5u /* 0x1169dd0's two calls of it, the unit in rdi */
 #define ANIMC_PICK_SITE_B 0x1169eefu

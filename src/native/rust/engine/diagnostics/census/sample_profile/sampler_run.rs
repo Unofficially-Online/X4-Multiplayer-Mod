@@ -57,13 +57,16 @@ fn capture(target: Handle, busy: i32, now: u64, pcs: &mut [usize]) -> Capture {
 pub fn sample(busy: i32) {
     let start = os::performance_counter();
     let totals = &STATE.totals;
-    let Some(target) = STATE.target.get().filter(|h| h.suspend() != u32::MAX) else {
+    // Without the lock the target may be halting all threads, this one, too: no sample then.
+    let halting = thread::HaltLock::try_take();
+    let Some(target) = STATE.target.get().filter(|h| halting.is_some() && h.suspend() != u32::MAX) else {
         counts_record::add(&totals.failed, 1);
         return;
     };
     STATE.pcs.with_mut(|pcs| {
         let result = capture(target, busy, start as u64, pcs);
         target.resume();
+        drop(halting);
         let end = os::performance_counter();
         let frequency = os::performance_frequency();
         let elapsed = end.wrapping_sub(start).wrapping_mul(1_000_000);

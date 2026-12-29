@@ -3,6 +3,7 @@ and the relay's opt-in flag. Pure Python; the C client side is tests/test_nat_tr
 import importlib.util
 from pathlib import Path
 import random
+import re
 import socket
 import subprocess
 import sys
@@ -238,6 +239,21 @@ class RelayFlag(unittest.TestCase):
                                  '--report', str(Path(self.tmp)/'report.json'), *extra],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
+    def started(self, options):
+        """(process, its first port, its first line). Between free_ports() and the relay's own bind another program can take
+        a port (test files run side by side): then the relay ends with 'address in use' and is asked again on other ports.
+        Any other end is the test's failure, with the relay's own words."""
+        for _ in range(5):
+            base = free_ports(3)
+            process = self.relay(*options(base))
+            first = process.stdout.readline().strip()
+            if first:
+                return process, base, first
+            _, err = process.communicate(timeout=30)
+            if not re.search(r'Errno 98|WinError 100(13|48)', err):
+                break
+        self.fail(f'the relay ended before its first line: {err[-600:]}')
+
     def setUp(self):
         import tempfile
         self.tmp = tempfile.mkdtemp()
@@ -263,10 +279,9 @@ class RelayFlag(unittest.TestCase):
             s.close()
 
     def test_rendezvous_runs_beside_the_barrier_only_when_asked(self):
-        base = free_ports(3)
-        process = self.relay('--port', str(base), '--rendezvous-port', str(base+1))
+        process, base, first = self.started(lambda base: ('--port', str(base), '--rendezvous-port', str(base+1)))
         try:
-            self.assertEqual(process.stdout.readline().strip(), f'NATIVE_GATE RENDEZVOUS ports={base+1},{base+2}')
+            self.assertEqual(first, f'NATIVE_GATE RENDEZVOUS ports={base+1},{base+2}')
             self.assertEqual(process.stdout.readline().strip(), 'NATIVE_GATE RELAY READY')
             reply = self.ask(base+1)
             self.assertIsNotNone(reply)
@@ -277,10 +292,9 @@ class RelayFlag(unittest.TestCase):
         finally:
             process.kill()
             process.communicate()
-        base = free_ports(3)
-        process = self.relay('--port', str(base))
+        process, base, first = self.started(lambda base: ('--port', str(base)))
         try:
-            self.assertEqual(process.stdout.readline().strip(), 'NATIVE_GATE RELAY READY')
+            self.assertEqual(first, 'NATIVE_GATE RELAY READY')
             self.assertIsNone(self.ask(base+1, timeout=0.3))           # default off: nothing listens on P
         finally:
             process.kill()

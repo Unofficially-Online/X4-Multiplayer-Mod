@@ -8,12 +8,14 @@ use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use crate::thread::{self, Handle, WAIT_FOREVER};
 use crate::{Address, float, os};
 
-/// The lanes: the motion digest (C), the census's part of a step (Rust).
-pub const LANES: usize = 2;
+/// The lanes: the motion digest (C), the census's part of a step (Rust), and a second one of the motion digest.
+pub const LANES: usize = 3;
 /// The motion digest's lane.
 pub const MOTION: usize = 0;
 /// The census's lane.
 pub const CENSUS: usize = 1;
+/// The motion digest's second lane, when its spaces are walked in pieces (X4MP_V3_PROBE part 16).
+pub const MOTION_TWO: usize = 2;
 
 /// No job.
 const IDLE: u32 = 0;

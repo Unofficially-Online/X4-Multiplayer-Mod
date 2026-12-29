@@ -31,7 +31,9 @@ RELATION_KEYS = {'a', 'b', 'relation'}
 START_KEYS = {'object', 'sector', 'x', 'y', 'z', 'yaw'}
 # Per-player starts (kits): the player-level parts of slot k's stock start, applied at the setup tick
 # (tools/dev/native_gate_gamestarts.py resolves them; reports/LOCKSTEP-STARTS-20261101.txt).
-KIT_KEYS = {'slot', 'gamestart', 'money', 'reputation', 'blueprints', 'research', 'known', 'omitted', 'inventory'}
+# own_standings (factions): the reputation rows are what X4 alone gives that start's player toward every faction
+# (Catalog.standings and the start's own list): the company takes none of player 1's.
+KIT_KEYS = {'slot', 'gamestart', 'money', 'reputation', 'own_standings', 'blueprints', 'research', 'known', 'omitted', 'inventory'}
 KIT_INVENTORY_KEYS = {'ware', 'amount'}
 KIT_AMOUNT_MAX = 1_000_000   # pieces of one inventory ware in a kit
 KIT_REPUTATION_KEYS = {'faction', 'value'}
@@ -283,6 +285,9 @@ def _kits(plan, P, n):
             reputation.append({'faction': row['faction'], 'value': row['value']})
         if not _ascending([row['faction'] for row in reputation]):
             raise Refused('kit_order')
+        own = r.get('own_standings', False)
+        if not isinstance(own, bool) or own and (not factions or not reputation):
+            raise Refused('kit_reputation')
         blueprints, research = _wares(r, 'blueprints', factions), _wares(r, 'research', factions)
         known = r.get('known')
         if known is not None:
@@ -303,7 +308,7 @@ def _kits(plan, P, n):
         given = {'blueprints': blueprints, 'research': research, 'reputation': reputation, 'known': known, 'inventory': inventory}
         if any(given.get(o) for o in omitted):
             raise Refused('kit_omitted_conflict')
-        out.append({'slot': slot, 'gamestart': r['gamestart'], 'money': r['money'], 'reputation': reputation,
+        out.append({'slot': slot, 'gamestart': r['gamestart'], 'money': r['money'], 'reputation': reputation, 'own_standings': own,
                     'blueprints': blueprints, 'research': research, 'known': known, 'omitted': list(omitted), 'inventory': inventory})
     out.sort(key=lambda k: k['slot'])
     return out
@@ -327,7 +332,8 @@ def _kit_label(k):
     known = f"{known['faction'] or '-'}/{1 if known['shipyards'] else 0}/{'+'.join(known['sectors'])}" if known else '-'
     return (f"{k['slot']}:{k['gamestart']}:money={k['money']}:rep={rep}:bp={'+'.join(k['blueprints']) or '-'}"
             f":rs={'+'.join(k['research']) or '-'}:known={known}:omit={'+'.join(k['omitted']) or '-'}"
-            + (':inv=' + '+'.join(f"{i['ware']}/{i['amount']}" for i in k['inventory']) if k['inventory'] else ''))   # kits without one keep their text
+            + (':inv=' + '+'.join(f"{i['ware']}/{i['amount']}" for i in k['inventory']) if k['inventory'] else '')   # kits without one keep their text
+            + (':own=1' if k['own_standings'] else ''))
 
 
 def canonical(P):
@@ -353,11 +359,13 @@ def steps(P, plan_digest=None):
     def add(step, slot, text):
         out.append({'step': step, 'slot': slot, 'text': text})
     add('begin', 0, None)
+    own = {k['slot'] for k in P['kits'] if k['own_standings']}
     prepared = set()
     for row in P['slots']:
         if factions and row['faction'] != 'player' and row['faction'] not in prepared:   # once per company
             prepared.add(row['faction'])
-            add('faction', row['index'], f"faction={row['faction']} mirror={1 if P['reputation'] == 'mirror' else 0}")
+            add('faction', row['index'], f"faction={row['faction']} mirror={1 if P['reputation'] == 'mirror' and row['index'] not in own else 0}"
+                                         + (' own=1' if row['index'] in own else ''))
     for row in P['slots']:
         add('ship', row['index'], f"ship={ship_label(row)} source={'saved' if 'ship' in row else 'create'} faction={row['faction']}")
     for i, r in enumerate(P['starts'], 1):

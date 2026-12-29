@@ -62,7 +62,7 @@ static int lua_ui_replay_take(lua_State *L) {
         p_lua_pushnumber(L, ok ? uirep_take_room((uint64_t)tick, (unsigned)budget) : 0);
         return 1;
     }
-    unsigned n = !ok        ? 0
+    unsigned n = !ok         ? 0
                  : mode == 1 ? uirep_take_fill((uint64_t)tick, (unsigned)budget, section)
                              : uirep_take((uint64_t)tick, (unsigned)budget, section);
     if (!n) {
@@ -163,6 +163,23 @@ static int lua_ui_replay_bypass(lua_State *L) {
     }
     return 0;
 }
+/* gate.ui_replay_mute(slot|0|-1, first, nobodys): this client's calls are that slot's PC's to make (a mod's
+ * one answer); how many so far, and how many rules this client's pages have made. -1: this client gives the
+ * answer, its own calls count; before its window opens they wait. first: the answer has run already, and
+ * this is the number of the first rule it made: the creates here are told that one and the next. nobodys 1:
+ * the word is no player's (uirep_owners_word). The third number: how many rules the calls taken here would
+ * have made. */
+static int lua_ui_replay_mute(lua_State *L) {
+    const double slot = p_lua_tonumber(L, 1);
+    const int on = slot == -1 || (slot >= 1 && slot <= PILOT_SLOTS) ? (int)slot : 0;
+    const double number = p_lua_tonumber(L, 2);
+    const unsigned first = on > 0 && number >= 1 && number <= UINT32_MAX ? (unsigned)number : 0u;
+    uirep_owners_word = on > 0 && p_lua_tonumber(L, 3) == 1;
+    p_lua_pushnumber(L, accept_ui() && uirep_armed ? (double)uirep_mute(on, first) : 0);
+    p_lua_pushnumber(L, (double)uifac_token_seq);
+    p_lua_pushnumber(L, (double)uirep_mute_creates());
+    return 3;
+}
 /* gate.ui_replay_result(tick, ok): what X4 made of a Lua-run event; joins the receipt. */
 static int lua_ui_replay_result(lua_State *L) {
     double tick = p_lua_tonumber(L, 1), ok = p_lua_tonumber(L, 2);
@@ -212,7 +229,7 @@ static int lua_stop_held(lua_State *L) {
     const char *text = p_lua_tolstring(L, 1, &length);
     char out[SPLIT_HOLD_ROW_BYTES];
     int n = text && !strcmp(text, "row") ? gate_split_next_row(out, sizeof(out))
-                                          : gate_split_status(out, sizeof(out));
+                                         : gate_split_status(out, sizeof(out));
     if (n <= 0) {
         p_lua_pushnil(L);
         return 1;

@@ -428,9 +428,17 @@ class OverlayTests(unittest.TestCase):
         self.assertFalse(any(s.startswith('native_gate_save_') for s in sets))
         self.assertEqual(recipe['save_every'], 0)
 
-    def test_no_saves_by_default_with_open_slots_or_linux_clients(self):
+    def test_a_game_with_open_slots_saves_like_any_other(self):
+        # 27 Dec: off there from 16 Nov on, so a host who left places open had no autosave at all.
         sets, recipe = self.build('--players', '3', '--open', '3')
+        self.assertIn('native_gate_save_every=27000', sets)
+        self.assertIn('native_gate_save_keep=3', sets)
+        self.assertEqual((recipe['open'], recipe['save_every']), ([3], 15))
+        sets, recipe = self.build('--players', '3', '--open', '3', '--save-every', '0')     # off stays off
         self.assertFalse(any(s.startswith('native_gate_save_') for s in sets))
+        self.assertEqual(recipe['save_every'], 0)
+
+    def test_no_saves_by_default_with_linux_clients(self):
         sets, recipe = self.build('--mixed-platform')
         self.assertFalse(any(s.startswith('native_gate_save_') for s in sets))
         self.assertEqual(recipe['save_every'], 0)

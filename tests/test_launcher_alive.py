@@ -228,6 +228,9 @@ class AliveTests(unittest.TestCase):
         line = ('NATIVE_GATE BUSY slot=1 tick=2 waited_ms=15002 why=busy drop_after_s=120 at=2026-12-10T02:00:27.200Z')
         self.assertTrue(session.PLAY_NOTICE.match(line))
         self.assertEqual(session.BUSY_NOTICE.search(line).groups(), ('1', '120'))
+        self.assertNotIn(session.BUSY_DEAF, line)
+        deaf = line.replace('why=busy', 'why=deaf')
+        self.assertTrue(session.PLAY_NOTICE.match(deaf) and session.BUSY_NOTICE.search(deaf) and session.BUSY_DEAF in deaf)
 
     def test_pre_arm_refusal_tells_relay_gone_immediately(self):
         """22 Dec: when a peer errors before NATIVE_GATE ARMED (e.g. pins_ui_trade:288080 at tick 0),

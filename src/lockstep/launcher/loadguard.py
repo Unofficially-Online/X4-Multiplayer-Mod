@@ -13,6 +13,7 @@ every 60.0 s, so it was never quiet for QUIET_S and nothing started it again (25
 Everything is counted on this PC alone; the other players' X4 are not touched."""
 import re
 import time
+from pathlib import Path
 
 NEVER_S = 60     # from the common second; measured 25 Dec over 113 resync rounds: a load begins 14 to 32 s after it
 QUIET_S = 60     # and X4 wrote nothing for this long: one that still writes is slow, not stuck
@@ -28,6 +29,48 @@ GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=\d')
 
 NEVER_TEXT = 'X4 did not start loading. It is being started again.'
 ASKED_TEXT = 'X4 stopped while loading. It is being started again.'
+OWN_TEXT = 'X4 had another game open. It is being started again for this one.'
+OWN_TWICE_TEXT = ("X4 had another game open once more, so this game could not begin. To play it, host or join it again and leave "
+                  "X4's own Continue, Load and New Game alone until it has loaded.")
+SAVE_QUIET_S, SAVE_LONGEST_S = 3, 90
+OWN_ROW = re.compile(r'\bNATIVE_GATE OWN_GAME\b')   # (native_gate_probe.lua X4LAN_OWN_GAME)
+
+
+def let_save_finish(folder, log=print, clock=time.monotonic, sleep=time.sleep):
+    """Before an X4 with a game of the player's own is closed: a save it is writing there gets done first. A save is at rest
+    when no file of `folder` changed for SAVE_QUIET_S; SAVE_LONGEST_S at most."""
+    def look():
+        try:
+            return {path.name: (path.stat().st_size, path.stat().st_mtime_ns) for path in Path(folder).iterdir() if path.is_file()}
+        except OSError:   # none there, or one renamed in this moment: looked at again
+            return None
+    began = since = clock()
+    before = look()
+    while clock() - since < SAVE_QUIET_S:
+        if clock() - began >= SAVE_LONGEST_S:
+            log(f'load guard: the save folder did not come to rest in {SAVE_LONGEST_S} s: X4 is closed all the same')
+            return
+        sleep(0.25)
+        now = look()
+        if now != before:
+            before, since = now, clock()
+    if clock() - began > SAVE_QUIET_S + 1:
+        log(f'load guard: X4 finished a save of its own first ({clock() - began:.0f} s)')
+
+
+class OwnGame:
+    """Every round's: the player loaded or began a game in X4's start menu while the page still made this one, and the session
+    cannot begin in there. poll(): 'own_game' then, else what `guard` says (a Guard, or None)."""
+    def __init__(self, guard=None):
+        self.guard, self.seen = guard, False
+
+    def line(self, line):
+        self.seen = self.seen or OWN_ROW.search(line) is not None
+        if self.guard is not None:
+            self.guard.line(line)
+
+    def poll(self):
+        return 'own_game' if self.seen else self.guard.poll() if self.guard is not None else None
 
 
 class Guard:

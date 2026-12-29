@@ -4,9 +4,13 @@
  * once a second only: a few steps go through, the next one waits, and everybody waits for that player.
  * Now X4 waits a moment only. When none comes the images are "held": from then on X4 asks and never waits, and a frame
  * without an image ends by X4's own branch for it, without a picture. As soon as images flow again X4 waits as before.
- * A desktop that holds back the showing itself is met alike: after a few slow ones no picture is asked for for a while.
  * Turn on: native_gate_picture_limit = 200 ms (on in every session; false: X4's own endless wait).
- * Limits: X4's own frame generation and Streamline show pictures by calls of their own; those stay as they are.
+ * Limits: X4's own frame generation and Streamline show pictures by calls of their own; those stay as they are. */
+/* A desktop that holds back the showing itself is met alike: after a few slow ones no picture is asked for for a while.
+ * Such a desktop may also say of every new set of images that it no longer fits ("suboptimal"): X4 then builds the images
+ * anew in the next frame and waits a second for the old ones to go, again and again. X4 hears it only once pictures flow,
+ * and no more when building anew did not help; until then the images are shown as they are. "Out of date" X4 hears at once:
+ * after a slow building anew no picture is asked for for a while.
  * History: docs/native/history/picture_wait.md */
 #ifndef X4MP_PICTURE_WAIT_H
 #define X4MP_PICTURE_WAIT_H
@@ -20,27 +24,33 @@
 /* So many images within a second: they flow again (a held desktop gives 3 to 5). In a slow game a second in which every
  * frame that asked got its image says the same. */
 #define PICTURE_FLOW 16u
-#define PICTURE_STRIKES 3u      /* so many slow shows, each within PICTURE_STRIKE_MS of the last: the showing is held */
+/* so many slow shows, each within PICTURE_STRIKE_MS of the last: the showing is held */
+#define PICTURE_STRIKES 3u
 #define PICTURE_STRIKE_MS 5000
 #define PICTURE_GAP_MS 1000u /* no picture for so long then; doubled each time up to the most */
 #define PICTURE_GAP_MAX_MS 8000u
+#define PICTURE_FIT_SECONDS 2u /* so many seconds in a row with every image: X4 may hear "suboptimal" */
+#define PICTURE_FIT_VAIN_MS 10000 /* no longer fitting so soon after building anew: that does not help */
 #define PICTURE_OTHER_STEPS 300u /* so many steps and never asked: X4 shows its pictures by other calls */
-
-typedef int32_t(WINAPI *picture_acquire_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint32_t *);
-typedef int32_t(WINAPI *picture_present_fn)(void *, const void *);
 
 /* ---- The rule (X4's main thread only; times in ms) ---- */
 
 typedef struct {
-    unsigned limit;     /* 0: off */
-    int held;           /* images are held: ask, never wait */
-    int64_t second;     /* the running second's start, the images it brought, and whether a frame got none */
+    unsigned limit; /* 0: off */
+    int held; /* images are held: ask, never wait */
+    int64_t second; /* the running second's start, the images it brought, and whether a frame got none */
     unsigned given;
     int missed;
-    unsigned strikes, gap, quick; /* slow shows in a row; how long no picture is asked for; quick shows since */
-    int64_t strike, quiet;        /* the last slow show; no picture before this time */
+    unsigned strikes, gap,
+            quick; /* slow shows in a row; how long no picture is asked for; quick shows since */
+    int64_t strike, quiet; /* the last slow show; no picture before this time */
     uint64_t asked, shown, refused, quiets, holds, flows, slow_shows, longest_ask_us, longest_show_us;
     uint64_t first_step, last_step; /* the first and the last step without a picture */
+    int unfit; /* the images no longer fit, and X4 has not heard it */
+    int let, vain; /* X4 has just heard it; building anew did not help: X4 hears it no more */
+    unsigned good; /* seconds in a row with every image */
+    int64_t let_at; /* when X4 built anew because it had heard it; 0: the last time was another reason */
+    uint64_t unfits, kept, told, vains, out_of_date, rebuilds, slow_rebuilds, longest_rebuild_us;
 } picture_rule;
 
 /* How long X4 may wait for an image now; -1: no picture is asked for. */
@@ -62,6 +72,7 @@ static int picture_second(picture_rule *r, int64_t now) {
         return 0;
     }
     const int good = r->given && !r->missed;
+    r->good = good ? r->good + 1 : 0;
     r->second = now;
     r->given = 0;
     r->missed = 0;
@@ -77,6 +88,7 @@ static void picture_answered(picture_rule *r, int64_t now, uint64_t us, int32_t 
         picture_none(r, step);
         picture_second(r, now);
         r->missed = 1;
+        r->vain = 0; /* nobody sees the window: that is why they did not fit */
         if (!r->held) {
             r->held = 1;
             ++r->holds;
@@ -87,6 +99,53 @@ static void picture_answered(picture_rule *r, int64_t now, uint64_t us, int32_t 
             r->held = 0;
             ++r->flows;
         }
+    }
+}
+/* No picture is asked for for a while, each time twice as long. */
+static void picture_pause(picture_rule *r, int64_t now) {
+    r->gap = !r->gap ? PICTURE_GAP_MS : r->gap * 2 > PICTURE_GAP_MAX_MS ? PICTURE_GAP_MAX_MS : r->gap * 2;
+    r->quiet = now + r->gap;
+    ++r->quiets;
+}
+/* What X4 hears of the driver's answer. Images that no longer fit still show: X4 hears of them once pictures flow. */
+static int32_t picture_heard(picture_rule *r, int64_t now, int32_t answer) {
+    r->out_of_date += answer == PICTURE_OUT_OF_DATE;
+    if (answer != PICTURE_SUBOPTIMAL || !r->limit) {
+        return answer;
+    }
+    if (!r->unfit) {
+        r->unfit = 1;
+        ++r->unfits;
+        if (r->let_at && now - r->let_at < PICTURE_FIT_VAIN_MS) {
+            r->vain = 1;
+            ++r->vains;
+        }
+        r->second = now;
+        r->given = r->good = 0;
+        r->missed = 0;
+    }
+    if (r->vain || r->good < PICTURE_FIT_SECONDS) {
+        ++r->kept;
+        return 0;
+    }
+    r->unfit = 0;
+    r->let = 1;
+    ++r->told;
+    return answer;
+}
+/* X4 built its images anew, and the old ones took so long to go. */
+static void picture_rebuilt(picture_rule *r, int64_t now, uint64_t us) {
+    ++r->rebuilds;
+    if (us > r->longest_rebuild_us) {
+        r->longest_rebuild_us = us;
+    }
+    r->let_at = r->let ? now : 0;
+    r->vain = r->vain && r->let;
+    r->unfit = r->let = 0;
+    if (r->limit && us >= (uint64_t)r->limit * 1000) {
+        ++r->slow_rebuilds;
+        r->quick = 0;
+        picture_pause(r, now);
     }
 }
 /* A picture was shown, and the call took so long. */
@@ -108,17 +167,17 @@ static void picture_was_shown(picture_rule *r, int64_t now, uint64_t us) {
     r->strike = now;
     r->quick = 0;
     if (++r->strikes >= PICTURE_STRIKES) {
-        r->gap = !r->gap                             ? PICTURE_GAP_MS
-                 : r->gap * 2 > PICTURE_GAP_MAX_MS ? PICTURE_GAP_MAX_MS
-                                                     : r->gap * 2;
-        r->quiet = now + r->gap;
-        ++r->quiets;
+        picture_pause(r, now);
     }
 }
 
 /* ---- Test only: a desktop that holds pictures back, on any PC (native_gate_picture_desk) ---- */
 
-enum { PICTURE_DESK_OFF, PICTURE_DESK_IMAGES, PICTURE_DESK_SHOWS };
+enum {
+    PICTURE_DESK_OFF,
+    PICTURE_DESK_IMAGES,
+    PICTURE_DESK_SHOWS
+};
 #define PICTURE_DESK_COUNT 4u /* the images it gives back at a time */
 typedef struct {
     unsigned kind, ms; /* IMAGES: all images come back every `ms`; SHOWS: each show takes `ms` */
@@ -144,13 +203,12 @@ static unsigned picture_desk_image(picture_desk *d, int64_t now) {
     return (unsigned)(d->next - now);
 }
 
-/* ---- X4's two calls ---- */
+/* ---- X4's calls ---- */
 
 static picture_rule picture = {.limit = 0};
 static picture_desk picture_test_desk;
-static picture_acquire_fn picture_acquire;
-static picture_present_fn picture_present;
-static void **picture_taken; /* the two places of X4's table that hold ours */
+static picture_calls picture_own; /* X4's own three */
+static picture_place *picture_taken; /* the places of X4's table that hold ours */
 static unsigned picture_takes;
 static const char *picture_why = "off";
 
@@ -186,8 +244,8 @@ static int picture_desk_gives(int64_t ms) {
     }
     return given && !picture_desk_image(d, (int64_t)(picture_us() / 1000));
 }
-static int32_t WINAPI picture_ask(void *device, uint64_t chain, uint64_t ns, uint64_t semaphore, uint64_t fence,
-                                  uint32_t *at) {
+static int32_t WINAPI picture_ask(picture_handle device, uint64_t chain, uint64_t ns, uint64_t semaphore,
+                                  uint64_t fence, uint32_t *at) {
     const uint64_t began = picture_us(), step = stats.completed;
     int64_t ms = -1;
     if (picture.limit) {
@@ -200,52 +258,59 @@ static int32_t WINAPI picture_ask(void *device, uint64_t chain, uint64_t ns, uin
             ns = (uint64_t)ms * 1000000u;
         }
     }
-    const int32_t answer =
-            picture_desk_gives(ms) ? picture_acquire(device, chain, ns, semaphore, fence, at) : PICTURE_NOT_READY;
+    const int32_t answer = picture_desk_gives(ms)
+                                   ? picture_own.acquire(device, chain, ns, semaphore, fence, at)
+                                   : PICTURE_NOT_READY;
     const uint64_t ended = picture_us();
     picture_answered(&picture, (int64_t)(ended / 1000), ended - began, answer, step);
-    return answer;
+    return picture_heard(&picture, (int64_t)(ended / 1000), answer);
 }
-static int32_t WINAPI picture_show(void *queue, const void *info) {
+static int32_t WINAPI picture_show(picture_handle queue, picture_info info) {
     const uint64_t began = picture_us();
     if (picture_desk_on(&picture_test_desk, PICTURE_DESK_SHOWS, stats.completed)) {
         ++picture_test_desk.waits;
         picture_test_desk.waited_ms += picture_test_desk.ms;
         Sleep(picture_test_desk.ms);
     }
-    const int32_t answer = picture_present(queue, info);
+    const int32_t answer = picture_own.present(queue, info);
     const uint64_t ended = picture_us();
     picture_was_shown(&picture, (int64_t)(ended / 1000), ended - began);
-    return answer;
+    return picture_heard(&picture, (int64_t)(ended / 1000), answer);
+}
+static void WINAPI picture_let_go(picture_handle device, uint64_t chain, picture_info allocator) {
+    const uint64_t began = picture_us();
+    picture_own.give_up(device, chain, allocator);
+    const uint64_t ended = picture_us();
+    picture_rebuilt(&picture, (int64_t)(ended / 1000), ended - began);
 }
 
 /* ---- Taking and giving back ---- */
 
-/* Ours into the two places (present, acquire); X4's own are kept and called. */
-static int picture_take(void **at) {
-    if (!at || !at[0] || !at[1] || at[0] == (void *)picture_show || at[1] == (void *)picture_ask) {
+static const picture_calls picture_ours = {
+        .present = picture_show, .acquire = picture_ask, .give_up = picture_let_go};
+/* Ours into the three places (present, acquire, giving up); X4's own are kept and called. */
+static int picture_take(picture_place *at) {
+    if (!at) {
         return 0;
     }
-    picture_present = (picture_present_fn)at[0];
-    picture_acquire = (picture_acquire_fn)at[1];
-    at[0] = (void *)picture_show;
-    at[1] = (void *)picture_ask;
+    const picture_calls found = picture_calls_at(at);
+    if (!found.present || !found.acquire || !found.give_up || picture_calls_alike(&found, &picture_ours)) {
+        return 0;
+    }
+    picture_own = found;
+    picture_calls_swap(at, &found, &picture_ours);
     picture_taken = at;
     ++picture_takes;
     return 1;
 }
-static void picture_give_back(void **at) {
-    if (picture_taken && at == picture_taken) {
-        if (picture_taken[0] == (void *)picture_show) {
-            picture_taken[0] = (void *)picture_present;
-        }
-        if (picture_taken[1] == (void *)picture_ask) {
-            picture_taken[1] = (void *)picture_acquire;
-        }
+static void picture_give_back(picture_place *at) {
+    if (!picture_taken) {
+        return;
     }
-    if (picture_taken) {
-        picture_why = "ended";
+    if (at == picture_taken) {
+        picture_calls_swap(at, &picture_ours, &picture_own);
     }
+    picture_why = "ended";
     picture_taken = 0;
 }
 static void picture_restore(void) {
@@ -259,10 +324,8 @@ static void picture_arm(void) {
     picture_why = !picture_pins() ? "pins" : picture_take(picture_table()) ? "on" : "table";
 }
 /* X4 filled its table anew (its graphics device was lost and made again): ours into it again. */
-static void picture_look(void **at) {
-    if (at && at[0] != (void *)picture_show && at[1] != (void *)picture_ask) {
-        picture_take(at);
-    }
+static void picture_look(picture_place *at) {
+    picture_take(at); /* not while one of the three is still ours */
 }
 /* Before the start. X4's own UI is loaded anew when the world comes, while the gate runs on: the same numbers again are
  * taken as they are and change nothing, others are refused. */
@@ -283,7 +346,8 @@ static int picture_desk_configure(double kind, double ms, double from, double to
         return 0;
     }
     if (picture_taken) {
-        return d->kind == (unsigned)kind && d->ms == (unsigned)ms && d->from == (uint64_t)from && d->to == (uint64_t)to;
+        return d->kind == (unsigned)kind && d->ms == (unsigned)ms && d->from == (uint64_t)from &&
+               d->to == (uint64_t)to;
     }
     picture_test_desk = (picture_desk){
             .kind = (unsigned)kind, .ms = (unsigned)ms, .from = (uint64_t)from, .to = (uint64_t)to};
@@ -293,8 +357,9 @@ static int picture_status(char *out, size_t capacity) {
     picture_look(picture_taken ? picture_table() : 0);
     status_row row = status_begin(out, capacity);
     status_key(&row, "state");
-    status_append_text(&row, picture_taken && !picture.asked && stats.completed >= PICTURE_OTHER_STEPS ? "other_road"
-                                                                                                        : picture_why);
+    status_append_text(&row, picture_taken && !picture.asked && stats.completed >= PICTURE_OTHER_STEPS
+                                     ? "other_road"
+                                     : picture_why);
     status_u64(&row, "limit_ms", picture.limit);
     status_u64(&row, "held", (uint64_t)picture.held);
     status_u64(&row, "gap_ms", picture.gap);
@@ -309,6 +374,14 @@ static int picture_status(char *out, size_t capacity) {
     status_u64(&row, "slow_shows", picture.slow_shows);
     status_u64(&row, "longest_ask_us", picture.longest_ask_us);
     status_u64(&row, "longest_show_us", picture.longest_show_us);
+    status_u64(&row, "unfits", picture.unfits);
+    status_u64(&row, "kept", picture.kept);
+    status_u64(&row, "told", picture.told);
+    status_u64(&row, "vains", picture.vains);
+    status_u64(&row, "out_of_date", picture.out_of_date);
+    status_u64(&row, "rebuilds", picture.rebuilds);
+    status_u64(&row, "slow_rebuilds", picture.slow_rebuilds);
+    status_u64(&row, "longest_rebuild_us", picture.longest_rebuild_us);
     status_u64(&row, "takes", picture_takes);
     status_u64(&row, "desk", picture_test_desk.kind);
     status_u64(&row, "desk_waits", picture_test_desk.waits);

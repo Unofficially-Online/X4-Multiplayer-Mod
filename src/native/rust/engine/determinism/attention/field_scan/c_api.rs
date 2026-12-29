@@ -2,8 +2,8 @@
 //! switch; the tests), and what it asks of C: the region camera's function table RCF_*, the kept C part (the
 //! capsule lists on the process heap), the fault names and the status helpers.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{field_generate_frame, random, spline_tube};
 use x4::{Address, CText};
 
@@ -71,6 +71,7 @@ x4::c_api! {
         fsc_fine_marked: Volatile<i64> = STATE.fine_marked;
         fsc_built: Volatile<i64> = STATE.built;
         fsc_grids: Volatile<i64> = STATE.grids;
+        fsc_flats: Volatile<i64> = STATE.flats;
         fsc_no_class: Volatile<i64> = STATE.no_class;
         fsc_no_negative: Volatile<i64> = STATE.no_negative;
         fsc_no_geometry: Volatile<i64> = STATE.no_geometry;

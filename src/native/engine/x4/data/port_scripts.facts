@@ -55,6 +55,7 @@ pin refresh_whole  0xeaf660  len=0xe57  in=refresh  status=proposed  -- the whol
 
 class cue
 rva resume_after_load_evaluate_delay_return  0x1115bb2  status=proposed  -- the return of Cue_ResumeAfterLoad's call (E8 at 0x1115bad) of md_cue.evaluate_delay, which re-evaluates a saved cue's delay at load; md_resume_rng keys only draws from this caller
+function listen_anew  0x111e140  status=audited  -- a waiting cue taken off everything it listens to and tied anew to the objects its event conditions name now; EnterWaiting and, for every waiting cue of a save, the load call it; pinned whole (196 bytes)
 pin enter_waiting_whole  0x111d090  len=0x2c6  in=enter_waiting  status=proposed  -- the whole of Cue_EnterWaiting (710 bytes) holding its direct call of CheckConditions at 0x111d296, hashed before that call is moved to the thunk
 pin raise_cue_event_whole  0x111e370  len=0x208  in=raise_cue_event  status=proposed  -- the whole of Cue_RaiseCueEvent (520 bytes) holding its per-listener call of CheckConditions at 0x111e505, hashed before that call is moved to the thunk
 pin create_instance_whole  0x1111a40  len=0x389  in=create_instance  status=proposed  -- the whole of Cue_CreateInstance (905 bytes: the new instance's vtable and its +0x160 parent), hashed before the cue's script event entry is swapped

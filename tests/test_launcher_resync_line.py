@@ -143,7 +143,7 @@ class WindowLineTest(unittest.TestCase):
         f.rejoin('join', {'phase': 'restarting'}, {'slot': 2})
         f.event('round', host=False)
         f.phase('joining', list(resyncline.with_line(
-            resyncline.HOST_MAKING, 'Restarting after the desync: waiting for the host to open the continued game...')), {})
+            resyncline.HOST_MAKING, 'The game restarts: waiting for the host to open the continued game...')), {})
         self.assertEqual(f.tracker.step, 'host_wait')   # the step's own words still lead the wait (not the line above)
         f.phase('joining', list(resyncline.with_line(resyncline.sending(files=3, of=19), 'Joining')), {})
         self.mono[0] += 2

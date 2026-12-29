@@ -16,6 +16,7 @@ static void swatch_poll(void) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     const uint64_t age = since ? swatch_ms(since, now.QuadPart) : 0;
+    swatch_relay(active, since, age);
     if (swatch_open) {
         if (!active) {
             swatch_close("stopped");

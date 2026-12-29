@@ -5,7 +5,7 @@ use core::ffi::c_char;
 use x4::data::{ai_call_stack_context, ai_script, ai_script_context, component, cue, exec_state};
 use x4::data::{script_event_handler, std_vector, value};
 use x4::lockstep::mix;
-use x4::{Address, gate, image};
+use x4::{Address, gate, image, script_cuts};
 
 use super::c_api;
 use super::cues_resolve::resolve_cue;
@@ -74,10 +74,8 @@ fn generation_valid(entry_gen: u64) -> bool {
 }
 
 /// The caches serve only the UI thread and only the table they were filled from (flushed when it changed).
-fn caches_usable() -> bool {
-    if !gate::on_frame_thread() {
-        return false;
-    }
+#[inline]
+fn caches_usable_on_frame_thread() -> bool {
     if STATE.cache_table.get() != c_api::world_identities() {
         flush_caches();
     }
@@ -86,7 +84,12 @@ fn caches_usable() -> bool {
 
 /// A runtime ID's portable key (world_identity_key) and its class, through the saved-ID cache.
 pub fn saved_with(runtime: u64, class: &mut u32) -> u64 {
-    if runtime == 0 || !caches_usable() {
+    saved_with_checked(runtime, class, gate::on_frame_thread())
+}
+
+/// `saved_with` when the caller already knows whether it is on the frame thread.
+fn saved_with_checked(runtime: u64, class: &mut u32, on_frame: bool) -> u64 {
+    if runtime == 0 || !on_frame || !caches_usable_on_frame_thread() {
         return c_api::world_identity_key(runtime, class);
     }
     let entry = &STATE.saved_cache[(mix(runtime) & (SAVED_CACHE_SLOTS as u64 - 1)) as usize];
@@ -201,13 +204,36 @@ fn store_script_name(script: usize, hash: u64, header: [u8; HEADER_BYTES], name:
 
 /// An AI context's identity (C API entry: always populates `id.name`).
 pub fn resolve_ai(id: &Identity) -> u32 {
-    resolve_ai_inner(id, true)
+    resolve_ai_inner(id, true, gate::on_frame_thread())
+}
+
+/// Lazily populate `id.name` for an AI frame when `draw_ring` records a non-zero-draw outer exec run.
+pub fn fill_ai_name(id: &Identity) {
+    let context = Address::new(id.local.get());
+    if context.is_null() {
+        return;
+    }
+    if caches_usable_on_frame_thread()
+        && let Some(script) = read_word(context.offset(ai_script_context::SCRIPT)).filter(|&s| s != 0)
+    {
+        let mut header = [0u8; HEADER_BYTES];
+        if read_into(Address::new(script as usize).offset(ai_script::NAME), &mut header)
+            && let Some(ne) = find_script_name(script as usize, &header)
+        {
+            id.name.set(ne.name.get());
+            return;
+        }
+    }
+    let mut text = [0 as c_char; AI_NAME_TEXT];
+    if c_api::ai_script_named(context, &mut text) != 0 {
+        id.name.set(name_of([0; NAME_BYTES], &text));
+    }
 }
 
 /// An AI context's identity: its script's name and hash, and its entity's portable ID
 /// (through the 2-way AI cache and compact script-name cache). Skips copying the 64-byte
-/// `id.name` on hits when `copy_name` is false (no census/draw rows or watch observer).
-fn resolve_ai_inner(id: &Identity, copy_name: bool) -> u32 {
+/// `id.name` on hits when `copy_name` is false (no census rows or watch observer).
+fn resolve_ai_inner(id: &Identity, copy_name: bool, on_frame: bool) -> u32 {
     let context = Address::new(id.local.get());
     let Some(vtable) = read_word(context) else {
         return WHY_UNREADABLE;
@@ -226,7 +252,7 @@ fn resolve_ai_inner(id: &Identity, copy_name: bool) -> u32 {
     };
     let mut script = 0usize;
     let mut header = [0u8; HEADER_BYTES];
-    let cache = caches_usable() && {
+    let cache = on_frame && caches_usable_on_frame_thread() && {
         let mut word = [0u8; 8];
         let read = read_into(context.offset(ai_script_context::SCRIPT), &mut word);
         script = u64::from_le_bytes(word) as usize;
@@ -270,7 +296,7 @@ fn resolve_ai_inner(id: &Identity, copy_name: bool) -> u32 {
         if hash == 0 {
             return WHY_UNNAMED;
         }
-        let name = name_of(id.name.get(), &text);
+        let name = name_of([0; NAME_BYTES], &text);
         if copy_name {
             id.name.set(name);
         }
@@ -280,7 +306,7 @@ fn resolve_ai_inner(id: &Identity, copy_name: bool) -> u32 {
     }
     let mut class = 0u32;
     // A missing map is unkeyed, never a runtime-ID fallback.
-    let owner = saved_with(runtime, &mut class);
+    let owner = saved_with_checked(runtime, &mut class, on_frame);
     id.owner.set(owner);
     id.created.set(u32::from(class == KEY_CREATED && owner != 0));
     if cache && (owner != 0 || c_api::world_identity_sealed() != 0) {
@@ -319,8 +345,12 @@ pub fn resolve(entry: &Entry, record: usize, id: &Identity) -> u32 {
         return WHY_MASKED;
     }
     let why = if id.kind.get() == KIND_AI {
-        let need_name = STATE.rows.get() != 0 || STATE.draw_ring.get() != 0 || STATE.watch.get().is_some();
-        resolve_ai_inner(id, need_name)
+        // Keep `id.name` on SOURCE_EXEC when `draw_ring` is on (find_order reads it); skip range/event/stack: whoever
+        // reads the running frame's name asks `name_running` for it.
+        let need_name = STATE.rows.get() != 0
+            || STATE.watch.get().is_some()
+            || (STATE.draw_ring.get() != 0 && (source == SOURCE_EXEC || !script_cuts::on(script_cuts::DICE)));
+        resolve_ai_inner(id, need_name, true)
     } else {
         resolve_cue(id)
     };

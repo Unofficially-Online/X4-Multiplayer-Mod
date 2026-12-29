@@ -88,10 +88,18 @@ class SessionTest(Env):
         starts = [command[i + 1] for i, a in enumerate(command) if a == '--start']
         self.assertEqual(starts, ['2=eod_lostfish', '3=x4ep1_gamestart_argon1', '4=x4ep1_gamestart_argon1'])
         self.assertEqual(command.count('--omit'), 3)
+        # A picked start comes with its story if it has one (27 Dec); player 4 picked nothing
+        self.assertEqual(command[command.index('--story-if') + 1], '2,3')
         with self.assertRaises(netkit.KitError):
             netkit.set_slot_starts({1: 'eod_lostfish'})   # the host's own start is the Host form's
         netkit.set_slot_starts({})
         self.assertNotIn(netkit.SLOT_STARTS_ENV, os.environ)
+        self.assertNotIn('--story-if', netkit.new_session_command(SimpleNamespace(gate_dll='gate.dll'), 3, 'coop', BASE, self.tmp.name))
+
+    def test_a_session_made_before_picked_starts_had_their_story_is_not_taken_again(self):
+        netkit.set_slot_starts({2: 'x4ep1_gamestart_argon1'})
+        self.addCleanup(netkit.set_slot_starts, {})
+        self.assertIn('-ps', netkit.host_session_key(SimpleNamespace(gate_dll=None), 3, 'coop', BASE))   # '-p' + the picks before
 
 
 class HostFormSlotsTest(Env):

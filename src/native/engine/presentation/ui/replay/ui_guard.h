@@ -34,6 +34,7 @@
 
 #include "presentation/ui/replay/ui_guard/types.h"
 #include "presentation/ui/replay/ui_guard/entries.h"
+#include "presentation/ui/replay/ui_guard/caller.h"
 #include "presentation/ui/replay/ui_guard/decide.h"
 #include "presentation/ui/replay/ui_guard/c_kept.h"
 #include "presentation/ui/replay/ui_guard/install.h"

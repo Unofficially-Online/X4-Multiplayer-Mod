@@ -71,6 +71,10 @@ class Player:
     files_sha: str = ''        # the session save SHA-256 this joiner confirmed ready with
 
 
+class Runs(str):
+    """The refusal of a game that runs and has no free place: whoever asks waits in its waiting room, when it has one."""
+
+
 def one_listener(server):
     """The options of a listening TCP socket whose port belongs to one program. On Windows SO_REUSEADDR lets a second
     program listen on the same port, and each takes some of the calls: a player behind a Resync got the code of another
@@ -82,6 +86,8 @@ def one_listener(server):
 
 
 AWAY_S = 180   # a joiner who left for X4's restart or with an error is shown this long on the host's page
+LOADS = 'the game is loading'   # the refusal of a friend who has to wait until it runs
+KNOCK_S = 15   # a saved player's PC refused this lately still tries to come in (it asks every 5 s at most: netjoin.poll_every)
 
 
 class GameHost:
@@ -100,6 +106,7 @@ class GameHost:
         self.log = log
         self.public = public
         self.token = token
+        self.knocks = {}           # slot -> (monotonic time, why): the saved players refused lately (knocking)
         self.game_id = None        # a master game: check-ins are taken for it, joins are sent to its code
         self.code = ''
         self.checkin_slots = set() # the master's joined slots that may check in
@@ -128,6 +135,7 @@ class GameHost:
         # listener, handed every connection whose first bytes are X4JF).
         self.open_slots = frozenset()
         self.join_files = None
+        self.by_room = None        # by_room(): True while a new player comes in by the waiting room alone (HostJob.third_waits)
         self.late_start = None     # after start(): {port, arm_at, token} for the drop-in players' late starts
         self.late_given = {}       # open slot -> monotonic time its player was given a late start (held while it joins)
         self.played = set()        # open slots this PC's relay took for a join (relay rows; gone with their players)
@@ -396,7 +404,7 @@ class GameHost:
             # game has a new one) and 'over', so it asks again until the next lobby answers; its knock is kept for the
             # next round's host (it is on its way back: nethost.start_after_due).
             self.knocked(hello)
-            self.refuse(lines, ip, 'the game is over', over=True)
+            self.refuse(lines, ip, 'the game is over', over=True, room=self.room_word(hello))
             return
         if isinstance(hello, dict) and 'checkin' in hello:
             self.check_in(lines, ip, hello)
@@ -405,10 +413,26 @@ class GameHost:
             self.load_query(lines, ip, hello)
             return
         why = self.refusal(hello)
+        room = self.room_word(hello) if isinstance(why, Runs) else None
+        if room is not None:   # the safe way to join: this friend asks again every few seconds (no row in the log each time)
+            self.answer(lines, {'ok': False, 'why': str(why), 'room': room})
+            lines.sock.close()
+            return
         if why:
+            key = hello.get('name_key') if isinstance(hello, dict) else None
+            for slot in (slot for slot, whose in self.slot_keys.items() if key and whose == key):
+                self.knocks[slot] = (time.monotonic(), why)
             self.refuse(lines, ip, why)
             return
+        if lines.closed:   # asked while this host did not answer yet, and gave up: no place for it, its next try is on the way
+            lines.sock.close()
+            return
         self.admit(lines, ip, local, hello)
+
+    def knocking(self):
+        """{slot: why} of the saved players whose PCs ask to come in and are refused."""
+        now = time.monotonic()
+        return {slot: why for slot, (at, why) in self.knocks.items() if now - at < KNOCK_S and slot not in self.players}
 
     def expected_mods(self):
         """The host's exact mod list ([] for vanilla, [...] for modded), or None when unknown (e.g. a legacy unit test)."""
@@ -541,14 +565,39 @@ class GameHost:
             allowed = getattr(self, 'allowed_starts', None)
             if allowed and raw_start not in allowed:
                 return f'start {raw_start} is not available in this game'
+        if getattr(self, 'late_start', None) is None and (hello.get('waits') is True or self.kept_from(hello)):
+            return LOADS   # a friend for the next waiting room: the places of this round are its players'
+        by_room = getattr(self, 'by_room', None)
+        if getattr(self, 'late_start', None) is not None and callable(by_room) and by_room():
+            return Runs('the game runs: who comes now waits in its waiting room')
         if not self.free_slots():
             if getattr(self, 'late_start', None) is not None:
                 if self.join_game():
-                    return 'every player slot is taken'
-                return ('the game runs and has no drop-in slot free' if getattr(self, 'open_slots', ())
-                        else 'the game runs and takes no more players')
+                    return Runs('every player slot is taken')
+                return Runs('the game runs and has no drop-in slot free' if getattr(self, 'open_slots', ())
+                            else 'the game runs and takes no more players')
             return 'the game is full'
         return None
+
+    def kept_from(self, hello):
+        """The round after a resync, before its start: whether this friend, who is new in the game ('friend', and not 'back':
+        netjoin.lan_friend), would get the place of a player who is on his way back."""
+        if not getattr(self, 'places_kept', False) or 'friend' not in hello or hello.get('back') is True or not self.free_slots():
+            return False
+        from . import rejoin
+        slot = self.slot_for(hello)
+        whose = self.slot_keys.get(slot)
+        return bool(whose) and whose != (hello.get('name_key') or rejoin.slot_key(slot))   # (without a name: as place_of_another)
+
+    def room_word(self, hello):
+        """The waiting room's answer to this friend (waitroom.LanRoom.knock); None: there is no room, or he is no friend."""
+        room = getattr(self, 'room', None)
+        return room.knock(hello) if room is not None and isinstance(hello, dict) else None
+
+    def tell_again(self):
+        """The host makes this round once more (HostJob.go_on_without): its players ask for the next lobby."""
+        for player in self.players.values():
+            self.answer(player.lines, {'again': True})
 
     def slot_for(self, hello):
         """A joiner's slot: returning player by name_key first (unless fresh=True), then never-used dormant open slots,
@@ -687,8 +736,8 @@ class GameHost:
         if inbox is not None and callable(getattr(inbox, 'knock', None)) and isinstance(key, str) and key:
             inbox.knock(key)
 
-    def refuse(self, lines, ip, why, over=False):
-        message = {'ok': False, 'why': why}
+    def refuse(self, lines, ip, why, over=False, room=None):
+        message = {'ok': False, 'why': why, **({'room': room} if room else {})}
         if over:   # the game is over: no code (a joiner must not join the ended game's code), ask again later
             message['over'] = True
         elif self.game_id and self.code:

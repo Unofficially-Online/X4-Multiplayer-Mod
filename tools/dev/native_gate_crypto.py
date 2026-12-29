@@ -206,7 +206,7 @@ class Library:
 
 
 def load_key(path):
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
     if data.get('format') != KEY_FORMAT:
         raise ValueError(f'not a {KEY_FORMAT} key file')
     key = {name: bytes.fromhex(data[name]) for name in ('relay_seed', 'master')}
@@ -530,7 +530,7 @@ def main():
         if args.out.exists():
             parser.error(f'{args.out} exists; a relay key is never overwritten')
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(new_key(), indent=2) + '\n')
+        args.out.write_text(json.dumps(new_key(), indent=2) + '\n', encoding='utf-8')
         print(args.out)
         return
     lib = Library(args.lib)

@@ -124,6 +124,9 @@ if [ "$purge" -eq 1 ]; then
   say "X4 Online is removed (with kept saves, settings, and logs)."
 else
   rmdir "$data" 2>/dev/null || true
+  if [ -d "$data/gog-prefix" ]; then
+    say "X4 Online's own Wine prefix with its multiplayer profiles stays in $data/gog-prefix."
+  fi
   if [ -d "$data" ]; then
     if [ "$kept_any" -eq 1 ] || [ -d "$kept_root" ]; then
       say "X4 Online is removed. Multiplayer saves and settings stay in $kept_root (reinstalling restores them automatically; pass --purge to remove everything)."

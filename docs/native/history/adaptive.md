@@ -96,3 +96,25 @@ lies, because a third is announced while steps of the first delay still wait; th
 plays an outage of one datagram to 25 seconds in either direction, over every change of the delay, with a clean return
 or one more permit lost behind it. What ended the player's game was that last one: an outage alone makes the client
 wait and ask, only a loss behind it, while it runs on copies again, went unseen for 33 steps.
+
+## 2026-12-26: more copies of a report, on a line that loses packets only
+Every report takes the one before it along. When both packets are lost, everybody waits for the repeat after 100 ms: a
+game with 10 % loss set ran 14.4 steps/s instead of 17.0. Of 60 players' lines four seem to lose more than 0.1 %, one of them
+11.9 % for two hours; the others nothing, so a copy for everybody would cost all for a few. Now the relay finds the
+line (native_gate_adaptive.LineLoss: a report whose own packet never came, though the copy the next one carries did, and
+pings overtaken by later ones that have their answer) and says NGCARRY to that client alone; its reports then take three
+older ones along (lookahead's `redundant`), and the relay does the same on the way to it. Sending every packet twice at
+once was tried in the model first: worth nothing where packets are lost in bursts of 11 ms. A new session begins with one
+again. Status: carry=<older ones along now>/<copies sent so far>. Wire: docs/LOCKSTEP-NSLOT-WIRE.txt.
+
+## 2026-12-29: a line that dies in one direction
+Three games of players over Cloudflare (0.29.4, 0.29.5, 0.29.5.6) stood for 45 to 60 s and ended: player 2's X4 waited for a
+permit the relay had long sent. Its own words still arrived there (its goodbye did at once, and its launcher was heard all the
+time), so the relay called it busy and waited on. In one of them the host's bridge to Cloudflare got no answer to its own requests
+in the same seconds; which part of the way was dead is not known for the others. Nothing of ours was due for renewal then.
+Now a client that heard no ping for 3 s speaks from a new port (ports_renew.rs). The relay has followed a player to a new port since
+24 December. The old port stays open and is listened to, and the two take turns of 2.5 s at speaking: the relay follows only when the
+old port was silent for a second, and a line that comes back by itself on the old port must not be lost by the cure. Whichever is
+heard first stays, the other is closed with the wait. What it cannot heal: a way that is dead for every port of this player, as
+when the host's own way to Cloudflare is gone. Row of the crash note: `LINE_PORT tick= deaf_ms= opened= heard_by=new|old|none stop=`;
+status: `ports=<opened>/<the new one heard>`, only when one was opened.

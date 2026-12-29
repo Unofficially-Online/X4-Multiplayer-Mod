@@ -124,6 +124,7 @@ fn main() {
         names.remove("x4c_read");
     }
     // __try / __finally without a fault, which no unit test has: the body, then the cleanup (lib.rs).
+    names.remove("x4c_try");
     names.remove("x4c_try_finally");
     let mut out = String::new();
     for name in &names {

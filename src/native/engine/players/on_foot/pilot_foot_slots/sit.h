@@ -83,6 +83,7 @@ static int pfslot_sit_down_at(unsigned k, int position, int told) {
         s->dock_checked = 1;
         InterlockedIncrement64(&f->sat);
         InterlockedIncrement64(&pfslot_dock_sits);
+        pvehk_control(k, 1); /* MD: its player took the controls, as X4 says it of a docked ship, too */
         (void)pfslot_chair(k,
                            0); /* the chair plays as at X4's seat click (a failure stops after this pass) */
         return 1;

@@ -144,3 +144,18 @@ to PATH_PARALLEL:
 One stretch of a second with one ship is that ship's own work, or its thread did not run; the same ship again, or the same
 step on both PCs, tells the two apart. Counts only: the clock is read behind each group with a full update, and a job
 writes the row's words only when it is the longest so far.
+
+## 2026-12-27: a thread that waits long in a pass sleeps (X4MP_PATH_SLEEP = 1)
+
+MEASURED on a PC with several games at once: a pass that stood for 1.3 seconds on one PC only. Seven looks at its threads,
+774 ms apart from first to last: five helpers and the pathing thread ran all the time and only turned (SwitchToThread),
+and the one helper they waited for stood ready without a processor the whole time. All of them are tied to the same few
+processors (core isolation), and SwitchToThread gives a processor only to a thread that is ready on that very one; Windows
+moves a ready thread to a processor that is free, and none was. Players' PCs with one game have not shown it: 29 whole logs,
+no pass over 47 ms.
+
+`sleep.rs`: a wait turns for a millisecond as before, then the thread sleeps on a semaphore. The pass wakes the helpers
+when it goes to its next stage or has something for them to help with; a helper wakes the pathing thread when it has run
+its last piece. A sleeper also looks by itself every 2 ms, so no wait hangs on a lost word. Who waits decides nothing of
+the result: the same world with 0 and 1, each PC its own choice. PATH_PARALLEL has sl_on, sl_slept (sleeps), sl_alone
+(those the thread ended by itself) and sl_us (their time).

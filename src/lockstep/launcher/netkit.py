@@ -100,7 +100,8 @@ SESSION_MARKS = (('capture client pid', 0.15), ('saved: ', 0.7), (' play it with
 # out of the launcher's log (18 Dec lobby2: the stale record and the orphaned capture view went, and no row said so)
 LEFTOVER_ROWS = ('ended session', 'ended game copy')
 # Of the host's own start: how many of its building plans were found, what a start that came as a card lacks
-KEPT_ROWS = LEFTOVER_ROWS + ("building plans of the player's own", 'this start came as a card')
+KEPT_ROWS = LEFTOVER_ROWS + ("building plans of the player's own", 'this start came as a card',
+                             session.CAPTURE_WHY, 'capture view kept')
 CAPTURE_TYPICAL_S = 180   # a capture's usual length (ns1: 2.5 minutes), for the progress between its marks
 SESSION_TIME_TEXT = 'about 2 minutes'   # what the page says a new session takes (rk16, 25 Nov: 1 min 55 s for 2 players)
 # The capture of a new session runs beside an X4 the player looks at (the Multiplayer page) when this PC has this much
@@ -150,10 +151,12 @@ def retry_alone(error, environ=None):
     """Whether a session that could not be made beside the player's open X4 is tried once more with that X4 closed (a
     restart). Only when its capture X4 had started (make_session's KitError.capture_started): a refusal before it (a
     start or kit-step error of the recipe) fails the same way with X4 closed (host-fast, 18 Dec: 7 Host presses on one PC
-    closed X4 for nothing). X4MP_HOST_KEEP_OPEN=0: every failure is tried again with X4 closed, as before."""
+    closed X4 for nothing), and so does a failure of our own files behind the save it made (KitError.own_files; 28 Dec:
+    a PC made the same game three times in nine minutes for one error of our script). X4MP_HOST_KEEP_OPEN=0: every
+    failure is tried again with X4 closed, as before."""
     if (os.environ if environ is None else environ).get(KEEP_OPEN_ENV, '1').strip() == '0':
         return True
-    return bool(getattr(error, 'capture_started', True))
+    return bool(getattr(error, 'capture_started', True)) and not getattr(error, 'own_files', False)
 
 
 class KitError(SystemExit):
@@ -513,7 +516,7 @@ def build_from_template(kit, template_save, template_session, spec, players, mod
             shutil.copyfile(template_save, save_dest)
         write_session_json(work / SESSION_JSON, described)
         (work / 'spec.json').write_text(json.dumps(spec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-        from . import mods
+        from . import linuxplat, mods
         opened = sorted(int(s) for s in (open_slots or ()))
         rejoin_list = list(rejoin_slots_of(players, opened)) if rejoin else []
         sets = [f'{P2P_KEY}=true'] if p2p == 'on' else []
@@ -525,7 +528,8 @@ def build_from_template(kit, template_save, template_session, spec, players, mod
             'set': sets, 'open': opened, 'rejoin': rejoin_list, 'join_mode': 'report',
             'gate_dll_sha': sha256_file(kit.gate_dll), 'snapshot_sha': described['snapshot']['sha256'],
             'session': described, 'mixed_platform': False,
-            'save_every': 0 if (opened or rejoin_list) else 15,
+            'save_every': 0 if linuxplat.is_native_linux() else 15,   # drop-in slots too: a late join
+            # makes the saves the session makes (build_play_overlay.save_every_ticks)
             'seta': seta if seta in SETA_RULES else 'all',
             'relations': rel_rule if mode == 'factions' else None,
             'mods': mods.active_record(),
@@ -614,17 +618,20 @@ def try_template_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_S
         rules = customstarts.host_rules() if cards_map else {'cards': True, 'creative': True, 'budget': None,
                                                              'relations': True, 'relation_points': None}
         story_slots = tuple(k for k in range(2, players + 1) if k not in cards_map and k not in starts_in)
+        picked = tuple(k for k in sorted(slot_starts()) if k <= players and k not in cards_map)
         opt = newsession.NewSessionOptions(
             base_start=base_start, players=players, mode=mode, out=kit.sessions / 'tmp', gate_dll=kit.gate_dll,
             starts=starts_in, omit=omit_in,
-            story=story_slots if story else (),
+            story=story_slots if story else (), story_if=picked,
             cards={k: path for k, path in cards_map.items() if 2 <= k <= players},
             card_rules=rules, game=Path(game or install) if (game or install) else None, cache=cache,
         )
         card_starts, card_omit, cards = newsession.apply_cards(opt, cat, install=game or install, log=log)
         starts, omit = newsession.own_starts(
             newsession.replace(opt, starts=card_starts, omit=card_omit), cat, log)
-        spec = session_start.build_spec(cat, base_start, players, mode, starts, omit, story=opt.story)
+        spec = session_start.build_spec(cat, base_start, players, mode, starts, omit, story=opt.story, story_if=opt.story_if)
+        for line in session_start.left_out_words(spec.get('left_out')):
+            log(line)
         if cards:
             spec['cards'] = cards
         if not can_use_template(spec, cards=cards_map):
@@ -663,8 +670,8 @@ def host_session_key(kit, players, mode, base_start, open_slots=()):
     cards = {k: v for k, v in player_cards().items() if k <= players}
     modded += f'-c{cards_digest(cards)[:8]}' if cards else ''   # the players' own custom starts (set_player_cards)
     picks = {k: v for k, v in slot_starts().items() if k <= players}   # each player's own pick of a game start
-    modded += ('-p' + hashlib.sha256(' '.join(f'{k}={v}' for k, v in sorted(picks.items())).encode()).hexdigest()[:8]
-               if picks else '')
+    modded += ('-ps' + hashlib.sha256(' '.join(f'{k}={v}' for k, v in sorted(picks.items())).encode()).hexdigest()[:8]
+               if picks else '')   # -ps: with their starts' stories (--story-if); -p, before 27 Dec: without
     return f'host-{base_start}-{players}p{opened}{served}{modded}-{mode}-{dll_part}-{HOST_SESSION_FORM}'
 
 
@@ -913,7 +920,8 @@ def new_session_command(kit, players, mode, base_start, out, steam_fix=False, op
                         focus=True, display=None, gate_dll=None, story=False):
     """x4ls new-session for a hosted game: every slot starts in the session start's own ship; open slots (drop-in) start
     absent and are joined while the game runs. story: every slot 2..N (open ones too) plays the start's story as its own
-    copy (--story 2..N, as the release check's cadet sessions; slot 1 plays the stock script). game and lanes: the
+    copy (--story 2..N, as the release check's cadet sessions; slot 1 plays the stock script). A slot with a start of its
+    own (slot_starts) plays that start's story if it has one (--story-if), whatever story says. game and lanes: the
     lobby's own (its capture view goes beside its lane, not into the default lanes, where another session's capture may
     be). focus False: the capture's window never takes the keyboard focus (it runs beside an X4 the player looks at);
     display: its monitor. gate_dll: another file than the kit's own (make_release_kit.py, before the kit is written)."""
@@ -934,10 +942,12 @@ def new_session_command(kit, players, mode, base_start, out, steam_fix=False, op
         if k <= players and k not in named:
             command += ['--card', f'{k}={Path(path).resolve()}']
             named.add(k)
-    for k, sid in sorted(slot_starts().items()):   # each player's own pick of a game start (set_slot_starts)
-        if k <= players and k not in named:
-            command += ['--start', f'{k}={sid}', '--omit', f'{k}=world']
-            named.add(k)
+    picked = [k for k in sorted(slot_starts()) if k <= players and k not in named]
+    for k in picked:   # each player's own pick of a game start (set_slot_starts), with that start's story if it has one
+        command += ['--start', f'{k}={slot_starts()[k]}', '--omit', f'{k}=world']
+        named.add(k)
+    if picked:
+        command += ['--story-if', ','.join(map(str, picked))]
     if player_cards():   # the host's rules (customstarts.host_rules): new-session checks them with the game's own prices
         from . import customstarts
         rules = customstarts.host_rules()
@@ -1308,8 +1318,9 @@ class preparing:
 
 
 def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading.Thread,
-                  open_slots=(), pack_dir=None):
-    """The session a resync's CONTINUE will ask for (milestone_session with the saved players and any open slots),
+                  open_slots=(), pack_dir=None, **friends):
+    """The session a resync's CONTINUE will ask for (milestone_session with the saved players and any open slots; friends:
+    what those of the waiting room change in that call, new_start, slot_cards, card_rules, slot_starts),
     made now in a thread; when `pack_dir` is provided (master games), also kicks off savepack.PackJob immediately
     so both prepare and pack overlap X4's leave to the start menu. Returns the thread; a failure is only logged
     (the CONTINUE then makes it itself and says why)."""
@@ -1318,7 +1329,7 @@ def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading
     def run():
         began = time.monotonic()
         try:
-            files = milestone_session(kit, milestone, players, opened, None, log, game=game, ahead=True)
+            files = milestone_session(kit, milestone, players, opened, None, log, game=game, ahead=True, **friends)
             log(f'resync: the continued game was prepared ahead in {time.monotonic() - began:.1f} s')
             from . import rejoin
             rejoin.resync_step(log, 'prepared')
@@ -1445,13 +1456,18 @@ def make_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_S
         raise KitError('cancelled')
     if code:
         shutil.rmtree(work, ignore_errors=True)
-        error = KitError('The session could not be made: ' + ' | '.join(line for line in tail[-3:] if line))
-        error.capture_started = capture_started
+        why = [line for line in tail if session.CAPTURE_WHY in line][-1:]   # a capture says why; else what came last
+        error = KitError('The session could not be made: ' + ' | '.join(line for line in why + tail[-1 if why else -3:] if line))
+        from . import newsession, steamwhy   # steamwhy reads modules that read this one
+        # an X4 that does not reach Steam: with the player's own closed it would not either (retry_alone)
+        error.capture_started = capture_started and not any(steamwhy.LEFT in line for line in why)
+        error.own_files = any(newsession.OVERLAY_REFUSED in line for line in tail)
         dt_ms = (time.time() - started) * 1000.0
         perflog.record('host', 'new_session_capture', dt_ms, players=players, start=base_start,
                        mode=mode, beside=bool(beside), ok=False)
         log(f'host: capture failed {int(dt_ms)} ms (its capture X4 '
-            + ('had started)' if capture_started else 'never started)'))
+            + ('had started)' if capture_started else 'never started)')
+            + (': its save was made, our own files for the game were not' if error.own_files else ''))
         raise error
     _replace_dir(work, final)
     portable_session(final)   # its files named the work folder, which is gone now
@@ -1826,7 +1842,7 @@ def portable_session(folder):
         for path in changed:
             if path.parent == folder / SHIPPED_FOLDER and path.name in manifest:
                 manifest[path.name] = sha256_file(path)
-        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')   # as native_gate_scenarios.write_manifest
+        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')   # as native_gate_scenarios.write_manifest
     return changed
 
 
@@ -2384,7 +2400,7 @@ def build_overlay(recipe, save, gate_dll, out, progress=None, log=print, run=Non
     else:
         command = [sys.executable, str(session.ROOT / 'tools' / 'build_play_overlay.py'), *args]
         run = run or subprocess.run   # looked up now, so that a test's patch of subprocess applies
-        result = run(command, cwd=session.ROOT, capture_output=True, text=True)
+        result = run(command, cwd=session.ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
         if result.returncode:
             log((result.stdout or '')[-2000:] + (result.stderr or '')[-2000:])
             raise KitError(f'The overlay for this game could not be built here ({result.returncode}).')

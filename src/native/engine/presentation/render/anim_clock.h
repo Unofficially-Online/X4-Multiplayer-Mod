@@ -25,12 +25,13 @@
  *   animc_definition_row_text(i, ...)   gate.anim_clock_def_row(i): one ANIM_CLOCK_DEF_ROW, at the stop
  *   animc_now()                         display_clock, timed_sweep, fx_clock: the thread's game time
  *   animc_advance, animc_pick_a, _b     called by X4 through the stubs, on every sampler thread
- *   animc_catch_up(source)              determinism/scripts/event_order.h, with animc_catch_up_on (never) */
+ *   animc_catch_up(source, event)       determinism/scripts/event_order.h, before every due event */
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_anim_clock           'events' (default) | 'any' | 'next' | 'ends': the rule for own samples
  *   native_gate_anim_clock_present   default on: the render pass inside a presentation scope counts as drawn
  *   native_gate_anim_clock_rest      default on: a sequence at rest is answered at once
+ *   X4MP_ANIM_CATCH_UP=0             no catch-up before a due TriggerAnimationEvent (ANIM_CLOCK catchups=)
  * Stop reason ANIMC_STOP_REASON names why: site_lost or pick_lost. */
 
 /* Parts, in include order (each needs only the ones above it):
@@ -39,7 +40,7 @@
  *   presentation/render/anim_clock/rules.h              who samples, which samples are held
  *   presentation/render/anim_clock/c_kept_advance.h     kept C: the game times, the advance with its held
  *                                                       samples' rows; the keyed picks
- *   presentation/render/anim_clock/c_kept_catch_up.h    kept C: the catch-up before a due event (off)
+ *   presentation/render/anim_clock/c_kept_catch_up.h    kept C: the catch-up before a due event
  *   presentation/render/anim_clock/c_kept_install.h     kept C: the stubs, the pins, install, check, restore,
  *                                                       arming
  *   presentation/render/anim_clock/rows.h               the status row, hold rows, definitions' rows

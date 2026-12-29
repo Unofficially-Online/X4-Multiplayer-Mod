@@ -22,6 +22,8 @@ enum {
     UIGUARD_G_SESSION,
     UIGUARD_G_CHEAT,
     UIGUARD_G_EDITOR,
+    UIGUARD_G_MODS,
+    UIGUARD_G_READS, /* X4's readers a family claims: never refused */
     UIGUARD_GROUPS
 };
 #define UIGUARD_ALL_GROUPS ((1u << UIGUARD_GROUPS) - 1u)

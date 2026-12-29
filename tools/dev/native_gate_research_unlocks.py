@@ -75,7 +75,8 @@ def research_open(k):
     """MD: slot k's headquarters research is open (native_gate_timelines.research_open: its own plot copy's unlock, or
     the game's when it has none)."""
     own = f'@md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch'
-    return (f'({own}.state == cuestate.complete or (not {own} and '
+    # (one shared company in which every player has a copy: research is the one of X4's own script, plot_copies.share_way)
+    return (f'({own}.state == cuestate.complete or ((not {own} or @md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies) and '
             'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete))')
 
 

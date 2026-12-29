@@ -1,8 +1,8 @@
 //! C calls from the shared display, Move callback and gate, plus the tables visible to C fixtures.
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::mem::Plain;
 use x4::{Address, CText};
 

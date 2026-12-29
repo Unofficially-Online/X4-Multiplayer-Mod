@@ -48,42 +48,21 @@ pub extern "C" fn station_generate(
 }
 
 /// StationGenerator::ApplyLoadout (thunk slot 3200): keys the thread RNG from arg 5 (`e`).
-pub extern "C" fn station_loadout(
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    ret: Address,
-) -> usize {
+pub extern "C" fn station_loadout(a: usize, b: usize, c: usize, d: usize, e: usize, ret: Address) -> usize {
     let original: StationLoadoutFn =
         c_api::thunk_slot(THUNK_STATION_LOADOUT).as_c_fn().expect("station loadout slot");
     scoped_run::station_loadout(original, ret.value(), a, b, c, d, e)
 }
 
 /// GodProductionEntry::Spawn (thunk slot 3264): keys the thread RNG from `*(this + 0x170) + 8`.
-pub extern "C" fn god_prod_spawn(
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    ret: Address,
-) -> usize {
+pub extern "C" fn god_prod_spawn(a: usize, b: usize, c: usize, d: usize, e: usize, ret: Address) -> usize {
     let original: StationLoadoutFn =
         c_api::thunk_slot(THUNK_GOD_PROD).as_c_fn().expect("god prod spawn slot");
     scoped_run::god_spawn(original, ret.value(), a, b, c, d, e)
 }
 
 /// GodStationEntry::Spawn (thunk slot 3392): keys the thread RNG from `*(this + 0x170) + 8`.
-pub extern "C" fn god_station_spawn(
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    e: usize,
-    ret: Address,
-) -> usize {
+pub extern "C" fn god_station_spawn(a: usize, b: usize, c: usize, d: usize, e: usize, ret: Address) -> usize {
     let original: StationLoadoutFn =
         c_api::thunk_slot(THUNK_GOD_STATION).as_c_fn().expect("god station spawn slot");
     scoped_run::god_spawn(original, ret.value(), a, b, c, d, e)

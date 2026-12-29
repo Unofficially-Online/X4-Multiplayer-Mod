@@ -249,6 +249,18 @@ name the shots alike: a zone moves its shots by runtime ID, measured equal on ho
 and joiner on 4 Nov. A shot whose gun has left the game gets no name on any client, since a joiner's load has no gun for
 it. The price is the hits told but not dealt by T. Found by reading; not yet played.
 
+The last hit of step T, and the heat of the guns (25 Dec): a join into a battle parted 55 steps after the save, one ship
+flying otherwise. Two causes, both cured, NOT PLAYED:
+- Of five hits on a player's ship that counted in step T, four shots ended with their hit; the fifth was in the package with
+  its old end 44 steps later. X4 writes a new end into a list of its own first and brings it to the shot when the next one
+  posts an event; behind the last hit of a step nobody did before the save. Now the hits' part empties that list itself
+  (`hitn_settle`, count `settled=` in HIT_CLAIMS_STATUS). `ends=` in the crash note `JOIN_HITS` counts the shots whose end
+  still waits there at T: a last hit of X4's own. It should be 0.
+- Two guns were hotter than the host's from T on. A gun that begins to fire during the load takes X4's heat for a beginning
+  although its shot is held back. The package now carries the heat of the guns (`JOIN_ATTK_HEAT`, status `gun_heat=` written,
+  equal, without a heat here, cooled), and the moment a gun has cooled down comes as the host's own waiting event. A gun
+  without a row is cold at the host, so the joiner's is made cold too: it may have begun to fire during the load.
+
 Open route questions (24 Dec): in a join without a battle one small trader flew otherwise at T+1. It had asked X4's
 calculator for a route around obstacles and flew a preliminary one; the session took the answer at T+1, and the
 joiner had neither question nor answer (the package names such a ship, `splm why=requests`; three of eight joins had
@@ -732,8 +744,23 @@ Every playing client now runs that loop at the boundary after T, before the queu
 reads the number again; the save finds nothing left. Rows JOIN_CUES and, should X4's save still make objects,
 JOIN_CUES_SAVE. A periodic save has always run the loop on every client in the same step. The objects stand in the session's
 RUNTIME_IDS_ROW of T+1 and not in the joiner's, so count, seq and sum of that one row differ where cues > 0. As in every
-save, a state applied so runs outside the frame of the cue's owner (mission_owners): OPEN for missions of players 2 to 8.
+save, a state applied so runs outside the frame of the cue's owner (mission_owners): closed on 28 December, below.
 The native Linux gate has its own boundary (engine/linux/gate_join.h) and does not have this. Not played yet.
+
+## 2026-12-28: a script of player 2 to 8 in a save (join/cues.h, SAVE_SCRIPTS)
+MEASURED (a game of two, both logs): the session stopped for both players in the step of an autosave, reason 161, the
+refused entry a mission script of player 2, called from GameClass::Save on the main thread. READING: the loop above runs
+in every save of ours, not in a join's alone, and there it had the main thread's name. A player's scope opens for the
+step's thread only (pslot_scope_begin); a refusal ends the session. A state that waits is enough, whatever its time: any
+script of player 2 to 8 that ended behind the step's own run of the scheduler leaves one.
+
+The loop now runs as the step's thread wherever it runs: the MoveWorker's clock, view and random word as before, its
+thread identity (move_worker.h) and its name (ui_thread), the last two for the scripts alone. It runs behind the step a
+save was asked for on every client, ahead of the save's checks, so that a client that cannot save does not run the same
+scripts one step later; and once more right before X4's call, for the save at a quit. The random word is not kept, as in
+X4's own save. A save is no longer tied to native_gate_join_shape_hold; the loop at a join's T still is.
+Not covered: the save behind a desync or for a Resync may be tried again by one client alone (its worlds are unlike
+already, or everybody loads the host's); the native Linux gate (its own save path). Not played yet.
 
 ## 2026-12-24: the traffic ships X4 keeps for use again (join/spare_ships.h)
 MEASURED in a late join at T 1,820, player 1 docked at a busy station since 36 steps: in T+1 the session had 33 small ships
@@ -768,3 +795,145 @@ at the end of their way at once. Row JOIN_CROWD out=0 has `ended=`, the same on 
 Not covered: a player on foot, a player's stand-in figure (its own cue sets it), walks in rooms without a crowd (they stand
 still on every client). C only; the native Linux gate has its own boundary and does not have this.
 C test with a played crowd. NOT PLAYED.
+
+## 2026-12-27: a friend joins while the host is at a station (join_load/hold.h, FOBJ, FLIGHT)
+MEASURED in two late joins (late-walk-0295z: the host on foot in a station; late-dockseat-0295z: the host in the chair of a
+docked ship): all four sums parted in the first common step. Beside the host's own body (docs of 26 Dec) four things were
+unlike, none of them in the green joins with the host in open space:
+1. Four advertising signs that the joiner alone had. READING (X4 9.00): U::Highway's attention change (slot 701, 0x5ffb60)
+   puts up a highway's signs at a rise to level 5 when it has none. A load raises every level from 0.
+2. Three asteroids of 166, at the joiner without a parent and at level 1. READING: the import (0x7685b0, for the regions of
+   the player's sector) puts each saved object into its field's list and destroys it when no cell of the region store holds
+   its place (0xeed700). The cells of a load lie around player 1, no wider than objects are made (a radius row's second
+   number); a region's step keeps an object to the row's fourth. An object that leaves its field where no cell takes it
+   back stays in the world, and its runtime ID waits in the region (+0x2a0) until a cell takes it or nobody attends it:
+   the session's three were most likely there. The region's step could take one out as well (0xedc540).
+3. The resource area of 157 asteroids (spwn=1:0:1:157:0: none written, 157 counted as apart; in open space all were
+   written). The same pass had given them their field, and SPWN writes to an object that has neither.
+4. Four ships in the tubes of highways: HighwayFlightControlModel was not carried (flight= other).
+
+Now a joiner's load leaves out two calls of X4, the one that makes the signs (0x6005f4) and the one that fills the regions'
+lists (0x8dcbff), and no region steps in the loading frames; all three are X4's own again at the admission. READING: that
+pass has no other effect in a load (a cell just made has no records yet to add to), no other code reads the list it works
+off, and the regions of every other sector come in without it. FOBJ then fills the lists, SPWN the fields and areas. A
+region's waiting list goes with the package as one more field of it (JOIN_FOBJ_WAITING; an older joiner counts it missing).
+A highway model goes with the package: 0x78 bytes from +0x20, the ship it follows (+0x60) by its portable ID; no pointer is
+among them.
+
+What a game must show: spwn= all written, fobj= no conflict, JOIN_LOAD_HOLD signs=1 objects=1 back=1, and both players
+through the field and back behind the join: whether the joiner's new cells make a rock that is there already.
+C tests on X4's image and with played worlds. NOT PLAYED. The native Linux gate has its own boundary and does not have this.
+
+## 2026-12-25: what a trader's search reads, look after look (x4/join/trade_look.h)
+MEASURED in one late join into a saved game with a hundred traders: both PCs equal for 3,510 steps, the whole worlds' records
+equal at T and at T+3,467; then the search of one free trader found an offer at the joiner and none at the other PC. No row of
+ours holds what a search reads, so the unlike field had no name.
+READING (X4 9.00). A container keeps its offers (+0x8f8, +0x910) and what is reserved with it (+0x980: who, ware, amount,
+until when). The numbers of both are in the save in full (session/join/join_precise.h), so no rounding. But X4 writes a
+reservation only while it holds (0x3f2790 asks 0x4133e0): one that has run out, or whose owner is gone, is left out, and in
+the session it stays in the list until the next search of that container (0x412490) takes it off and gives its amount back to
+the offer (0x413480). The joiner's offer keeps the smaller amount until its next update (X4 plans one 1,200 s ahead). Whether this is
+what parted that game is NOT known.
+
+X4MP_JOIN_TRADE=n (off when not set, read only) writes the rows on every client after T+1 and every n steps: JOIN_TRADED with
+the sums, `out=` the reservations that are over but still in the list. C test. NOT PLAYED.
+
+## 2026-12-25: the money a station's production needs (x4/join/needs_cost.h)
+READING (X4 9.00). A container keeps that number at `+0x938`, worked out by the first who asks (0x425260) and forgotten when
+a module starts or stops or its workforce changes. At a build storage it is what the store lacks (0x4252af asks for that
+class), at a station it goes by the modules and the prices its player set. No save and no part of the package holds it. So
+behind a join the session went by the number of a while ago and the joiner by one of now, and what goes by it parts:
+whether an offer gets the money it wants (0x4079e0), and what X4's script pays a player from a station.
+One late join into a saved game with a hundred traders parted 175 s behind T, when a trader's search found an offer on one PC
+alone. Whether that was this number is NOT known.
+Now every playing client forgets it for every container after T, and the joiner in its admission. Row JOIN_NEEDS_COST: `kept` and
+`sum` are the same on all who played at T. C test. NOT PLAYED.
+One game shows both: with X4MP_JOIN_TRADE every number is named before it is forgotten (JOIN_NEEDS_KEPT container:number), and
+JOIN_TRADE_ROW has the first fresh one of that container behind T. Where the two differ, the joiner would have gone by another
+number than the session; where no container has such a pair, this part cured nothing in that game.
+
+## 2026-12-25: reservations that have run out (x4/join/reserved.h)
+READING (X4 9.00), the other half of what x4/join/trade_look.h looks at. X4's save leaves out a reservation that is over; in
+the session it stays in the container's list until X4 next searches that list, and only then its amount goes back to the
+offer. So the session's offers were smaller by those amounts than the joiner's could become, for as long as nobody asked.
+Now every playing client has X4 search every container behind T, before the save, and the joiner in its admission: X4's own
+question what is reserved of a ware (0x412490), asked for no ware, on the same walk as the money above. Read in it and in what it
+calls: it takes the run-out ones off (0x4133e0) and adds their amounts to an offer (0x413480); no event, no ID, no random
+number, so it may run in step T. It goes by the asking thread's clock, so it runs with the MoveWorker's, as the cues do.
+Row JOIN_RESERVED: `had`, `cleared` and `sum` are the same on all who played at T; on the joiner `cleared` is 0. `clock=0`
+means that nothing was asked. `cleared` above 0 at T says that the case was there. C test with a stand-in for X4's
+question. NOT PLAYED, and whether it parted the one game is NOT known.
+
+2026-12-28: IT HAD NEVER RUN. MEASURED: in every late join looked at (test kits 0296m13 and m15, three machines, sessions of two
+and three) the row said clock=0 on all PCs. The menus' look at reservations (presentation/ui/replay/ui_lazy.h, 26 Dec) lies on the
+same function of X4, in every session; the check of its bytes found that jump, and the cure stayed off. Now the check puts X4's
+own bytes back into a copy, and the question is asked behind that jump: through it, it would count as a menu's and leave the
+list as it is. New in the row: `code=` 1 X4's code, 2 the same behind the jump, 0 other code (nothing is asked). Test on X4's own
+file with the jump in place. NOT PLAYED yet.
+JOIN_TRADE_ROW has the money as its last field now.
+
+2026-12-28: AT A THIRD PLAYER'S JOIN THE SECOND, WHO HAD COME LATE HIMSELF, ASKED NOTHING. MEASURED (srv-m16-1, second join):
+clock=1 had=1592 at host and joiner, clock=0 had=0 at player 2; none had run out (cleared=0), so all three stayed in step.
+READING: the clock was the package's wherever this PC had ever joined, so his was that of his own join. Now it is the
+package's in one's own admission alone. C test; no game yet.
+
+## 2026-12-26: the frames of all highways (x4/join/highway_frames.h)
+READING (X4 9.00). A highway keeps what is on it by its own frame, which X4 lays along the highway (`+0x560`): inside a sector
+next to the player's camera (0x5f4a40), on one between sectors at the end its player is at, under a rider along with them
+(0x9fdef0). When nobody is near it stays where it was, and inside a sector it stays while the new place is less than 0.0001 off.
+No save holds it, and a load begins at 0. So a session in which player 1 had been at a super highway's exit, or in which another
+player had left one, kept that highway at another place than the joiner had it.
+MEASURED, not in a join but where two PCs of one session had such a highway at two places: every ship that came onto it lay
+1.5 mm apart across the tube. So behind a join the first ship on such a highway parts the worlds; FORECAST, not seen.
+Now every playing client puts all frames back to 0 after T by X4's own setter (0x5f7a50), and the joiner in its admission, on
+the walk of money.h. With them the place mass traffic is seen from (`+0x564`, `+0x580`). Row JOIN_HIGHWAYS: `moved` and `sum` are
+the same on all who played at T; `moved` above 0 says that the case was there. C test. NOT PLAYED.
+
+## 2026-12-27: a line that is spoken at a join ends at everybody in the same step (join_world/capture/spoken.h)
+MEASURED (v3-sectors, a late join with T 5,478): a person's line of 2.28 s that began in step 5,433 ended in 5,491 in the
+session and in 5,480 at the joiner (SPEECH_END start=32.9 s, clock=65,734 s). The script behind it went on eleven steps
+early there and made an object with a shared runtime ID at the joiner alone; the relay sent the joiner away.
+READING (X4 9.00). Whoever speaks stands in one set (0x2f57660). The save writes a speaker's line with its place in the
+list, its priority and flags (0x560490, whoever has a state and a line left: 0x5639b0), not since when it runs (+0x20), how
+long (+0x18), its state (+0x10) or the three bytes about its event at a time of its own (+0x90..+0x92). A load begins every
+line of the set anew (0x9f0795, SpeakNextLine) by the unpaused clock of the joiner's boot, and the admission then sets the
+session's clock. The end is looked for by a timer of every line, each 0.05 s of game time from its own last look on.
+
+The package now carries those words of every speaker and the time of the timer's next look, and the joiner writes them behind
+the clock; the timer goes through X4's own two functions (0x14d2900, 0x14d23e0). Nothing changes for whoever plays. Records
+in the text part (c_spoken), as the planned modules. Rows JOIN_SPOKEN_SAVED (lines=) and JOIN_SPOKEN: alike= has to be
+lines=. Switch native_gate_join_spoken, on by default.
+Two lines that are due in one look end in the order of their addresses, on every PC its own: as before, not touched here.
+A record the joiner would refuse (no line left, no state) is left out by the saver and counted, odd=: X4 saves no such line,
+and one odd line must not keep the joiner out.
+C tests with X4's set and timers played. C only; the native Linux gate has its own boundary and does not have this.
+NOT PLAYED.
+
+## 2026-12-27: whose a spoken line is goes along at a join (join_world/capture/speakers.h)
+READING (share-audit, behind the entry above). presentation/ui/speech_local.h notes for up to 24 speakers which player their
+lines belong to (a player's own cue, a conversation, a line of the presentation). A request to speak asks that table on every
+client in the same step: another player's line neither holds it back (spl_first_same) nor is ended for it (spl_cut); an unnoted
+speaker is player 1's. The table is no part of a save and no part of the package had it, so a joiner's began empty. While
+player 2's line runs on over a join, the next line of player 1's was refused at the joiner alone, or ended player 2's there.
+Before the entry above such a line was over at the joiner two steps later, so the gap was two steps long; now it is as long as
+the line.
+
+The package carries the table place by place (portable IDs, records c_speakers in the text part) and the place the next note
+takes when all are full; the joiner writes it in join_admit_world, over what its own load noted. A speaker who is no more keeps
+his place by an ID nobody has. Rows JOIN_SPEAKERS_SAVED and JOIN_SPEAKERS (notes= and hash= alike, missing=0). Switch
+native_gate_join_speakers, on by default. C tests. C only. NOT PLAYED.
+
+Bodies that X4 keeps apart (28 Dec, x4/join/apart.h, rows only). MEASURED (late-post-0296m15-far, both logs): from
+the first step behind the join a docked ship touched a dock area at the friend alone, places and flags of both bodies
+alike, and the game parted 324 steps later by motion. READING: X4's CanCollide (0xb71d0) lets two bodies touch when
+their groups may meet and the numbers of their owners are not in the list at the physics settings (0x6cf1510) +0x10:
+0xb8db0 puts a pair in (docking, a missile's shooter), 0xb8f20 takes it out, 0xb9580 saves it by the names of who has
+the numbers now, 0xb9150 loads it. Whether the lists part, or a body sleeps on one PC, no row said: JOIN_APART,
+JOIN_APART_ROW and the end of JOIN_LOOK_BODY do.
+
+Rocks that get their bodies behind a join (28 Dec, x4/join/rock_rows.h, rows only). MEASURED (late-walk-look-0296m16, both
+logs, joined 2,024): every word of every object was alike in 2,025, the bodies' places too; in 2,051 all nine rocks of zone
+1d0ae got a body in another place or turn at the friend, three of them had one at 2,025; the fourteen small ships made in
+the same step in the same zone, a station and player 1's crew were alike. Two rocks touched at the host alone, the friend's
+field put one more rock down, out in 2,052. No cause yet; the row says whether it is the place, the turn, the speed or the
+spin.

@@ -86,6 +86,14 @@ typedef struct script_rng_frame {
     uint64_t pc_begin, pc_end, range_begin, range_end; /* option 4 */
     unsigned mpp_slot; /* players/missions/mission_owners.h: the slot whose scope this frame entered */
 } script_rng_frame;
+/* The path of the script or cue whose frame this is, "" none. An action runs in a frame of its own inside its
+ * cue's (SR_SAME); that one gets no copy of the name, so it is read where it stands: in the cue's frame. */
+static inline const char *script_rng_frame_name(const script_rng_frame *f) {
+    if (!f) {
+        return "";
+    }
+    return f->state == SR_SAME && f->owner && !f->id.name[0] ? f->owner->id.name : f->id.name;
+}
 /* Personal missions (players/missions/mission_owners.h): a frame of a slot's cue tree, or of a script X4 runs
  * on a slot's player or its ship computer, runs in that slot's scope. Windows only. */
 #ifndef SCRIPT_RNG_OWN_PLATFORM

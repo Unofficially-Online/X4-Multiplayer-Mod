@@ -110,6 +110,8 @@
  *   capture/containers_1.h      ACCT, KIDS, DOOR: accounts, the order of children, dock doors
  *   capture/deferred_events.h   BCLK, DEFR: the body clock's notes, events posted deferred at T
  *   capture/plans.h            PLANS: where the modules of the construction sequences stand
+ *   capture/spoken.h           SPOKEN: the lines that are spoken at T, by the session's clock
+ *   capture/speakers.h         SPEAKERS: which player each noted speaker's lines belong to
  *   capture/containers_2.h      DKEY, DRON, REFP, SPWN, BNDS: keys, drones, prices, spawns, bounds
  *   capture/ship_state.h        SHGR, SHPW and the RCNT admission
  *   capture/views_grav.h        VIEWP and VIEWF captures, VIEWK's shape, the EVQ census, GRAV's capture
@@ -132,6 +134,7 @@
  *   admit/anit.h                ANIT and the JOIN_EVQT_DIFF rows
  *   admit/views.h               VIEWF's keep set, VIEWK, KEEP STAMPS, the BULLET rows
  *   motion_back.h               the views' published motion put back after T+1 and T+2 (both builds)
+ *   lines.h                     UNDK, and the numbers its ships have in the lines of the docks (both builds)
  *   admit/world.h               join_admit_world: every section in a fixed order, strict refusals */
 #else
 #include "session/join/join_world/rust.h"

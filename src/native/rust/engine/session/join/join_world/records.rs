@@ -131,6 +131,8 @@ pub const GRAVC_UNMAPPED: u32 = 1;
 pub const GRAVS_SECTOR: u32 = 2;
 /// GRAVS: the round-robin cursor (C's JOIN_GRAVS_CURSOR).
 pub const GRAVS_CURSOR: u32 = 3;
+/// GRAVS: behind the cursor, the key of one sector of its round (C's JOIN_GRAVS_LISTED).
+pub const GRAVS_LISTED: u32 = 4;
 /// GRAVS: a source without a portable ID (C's JOIN_GRAVS_UNMAPPED).
 pub const GRAVS_UNMAPPED: u32 = 1;
 /// GRAVS: a sector the factor pass saw (C's JOIN_GRAVS_SEEN).

@@ -79,10 +79,7 @@ pub(crate) fn set_around(pair: Option<Pair>) -> bool {
 /// The galaxy's Move: before, the walk, after. Anything but the admitted step's outermost call is X4's alone.
 extern "C" fn galaxy_move(this: Opaque) {
     let original = positional::function::MOVE.as_c_fn::<Move>();
-    if !gate::active()
-        || gate::boot_phase() != 3
-        || !gate::on_frame_thread()
-        || INSIDE.swap(1, Relaxed) != 0
+    if !gate::active() || gate::boot_phase() != 3 || !gate::on_frame_thread() || INSIDE.swap(1, Relaxed) != 0
     {
         return original(this);
     }

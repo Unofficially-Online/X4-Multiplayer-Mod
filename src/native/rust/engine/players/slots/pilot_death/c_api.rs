@@ -543,6 +543,7 @@ x4::c_api! {
         fn pvehk_range(k: c_uint, meters: f64) -> c_int = flag(airlock::range(k, meters));
         fn pvehk_may(k: c_uint) -> c_int = flag(airlock::may(k));
         fn pvehk_ask(k: c_uint, tick: u64) -> c_int = flag(airlock::ask(k, tick));
+        fn pvehk_thrown_out(k: c_uint, killed: Address) = airlock::thrown_out(k, killed);
         fn pvehk_seat_as(k: c_uint, runtime: u64, event: CText, standing: c_int) -> c_int =
             flag(airlock_seat::seat(k, runtime, event, standing != 0));
         fn pvehk_seat(k: c_uint, runtime: u64, event: CText) -> c_int =
@@ -1085,6 +1086,7 @@ x4::c_api! {
         fn zone_live(live: Address) -> Address = "*(void *volatile *)live";
         fn zone_live_set(live: Address, value: Address) = "(void)(*(void *volatile *)live = value)";
         fn scan_test() -> Address = "(unsigned char *)pvehk_scan_test";
+        fn scanner_set(k: c_uint) = "(void)(pvehk_scanner = k)";
         fn scan_forward(k: c_uint, event: Address, time: f64) = "pvehk_forward(k, event, time)";
         // The scanlog build's rows (scan_log.rs): the tick and the debug log (with the crash note's file).
         fn scanlog_tick() -> u64 = "stats.issued";
@@ -1503,6 +1505,12 @@ x4::c_api! {
         fn air_request(k: c_uint, due: u64) =
             "(void)(pdeath_slots[k - 1].out = 1, pdeath_slots[k - 1].suit = 0,
                     pdeath_slots[k - 1].suit_tick = due)";
+        fn air_asked(k: c_uint) -> c_uint = "pdeath_slots[k - 1].ask";
+        fn air_throw(k: c_uint, ship: u64) =
+            "(void)(pdeath_slots[k - 1].out = pdeath_slots[k - 1].ask = 1, pdeath_slots[k - 1].suit = 0,
+                    pdeath_slots[k - 1].suit_tick = UINT64_MAX, pdeath_slots[k - 1].home = ship)";
+        fn air_throw_due(k: c_uint, due: u64) =
+            "(void)(pdeath_slots[k - 1].ask = 2, pdeath_slots[k - 1].suit_tick = due)";
         fn air_firing() -> c_int = "pfire_armed";
         fn air_end_fire(k: c_uint) =
             "(void)((void)pfire_end(&pilot_slots[k - 1], &pfire_slots[k - 1], k),

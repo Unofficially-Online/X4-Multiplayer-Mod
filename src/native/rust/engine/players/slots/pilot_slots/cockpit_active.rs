@@ -51,7 +51,9 @@ fn walker_inside_ship(
     if fpc.is_null() {
         return false;
     }
-    let Some(floor_part) = read_u64(fpc.offset(first_person_controller::FLOOR_PART)).map(|v| Address::new(v as usize)) else {
+    let Some(floor_part) =
+        read_u64(fpc.offset(first_person_controller::FLOOR_PART)).map(|v| Address::new(v as usize))
+    else {
         return false;
     };
     if floor_part.is_null() {
@@ -232,8 +234,13 @@ mod tests {
             None
         );
         // Seated at a post aboard another ship: aboard takes precedence over ship
-        let aboard_slot =
-            |k| if k == 3 { SlotView { seated: true, ship: pe, aboard: carrier, ..empty_slot() } } else { empty_slot() };
+        let aboard_slot = |k| {
+            if k == 3 {
+                SlotView { seated: true, ship: pe, aboard: carrier, ..empty_slot() }
+            } else {
+                empty_slot()
+            }
+        };
         assert_eq!(
             slot_activates(carrier, aboard_slot, plain, |_| Address::NULL, |_| Address::NULL),
             Some(MatchKind::Seated)
@@ -272,7 +279,13 @@ mod tests {
 
         // Direct floor_comp == ship
         assert_eq!(
-            slot_activates(pe, walker, plain, |id| if id == 77 { pe } else { Address::NULL }, |_| Address::NULL),
+            slot_activates(
+                pe,
+                walker,
+                plain,
+                |id| if id == 77 { pe } else { Address::NULL },
+                |_| Address::NULL
+            ),
             Some(MatchKind::Walking)
         );
         // Floor is a cockpit room whose ShipOf(room) == pe
@@ -300,7 +313,13 @@ mod tests {
         // trigger_inside bit cleared -> does not activate
         part_addr.offset(PART_FLAGS).store_plain(0x10u64);
         assert_eq!(
-            slot_activates(pe, walker, plain, |id| if id == 77 { pe } else { Address::NULL }, |_| Address::NULL),
+            slot_activates(
+                pe,
+                walker,
+                plain,
+                |id| if id == 77 { pe } else { Address::NULL },
+                |_| Address::NULL
+            ),
             None
         );
     }

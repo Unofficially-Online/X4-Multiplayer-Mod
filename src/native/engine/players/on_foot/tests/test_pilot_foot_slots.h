@@ -282,14 +282,18 @@ static unsigned char test_pfslot_no_other_post(void *ship) {
     return 0;
 }
 
-/* MD's event "the player stops control", as the gate posts it for slot 2. */
-static unsigned test_pfslot_offs;
-static uint64_t test_pfslot_off_ship;
+/* MD's events "the player stops control" and "starts control", as the gate posts them for slot 2. */
+static unsigned test_pfslot_offs, test_pfslot_ons;
+static uint64_t test_pfslot_off_ship, test_pfslot_on_ship;
 static void test_pfslot_post(void *player, unsigned vtable, uint64_t first, uint64_t second) {
     (void)second;
     if (player == pslots[2].player && vtable == PVEHK_EVENT_CONTROL_OFF) {
         ++test_pfslot_offs;
         test_pfslot_off_ship = first;
+    }
+    if (player == pslots[2].player && vtable == PVEHK_EVENT_CONTROL_ON) {
+        ++test_pfslot_ons;
+        test_pfslot_on_ship = first;
     }
 }
 static void test_pfslot_giveback(pslot_slot *s) {
@@ -1326,9 +1330,13 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         tick = 24;
         stats.issued = tick;
         pstk_slot_frames[1].tick = tick;
-        pstk_slot_frames[1].r.events[0].value = PFOOT_SEAT_CLICK; /* and down again */
+        pstk_slot_frames[1].r.events[0].value = PFOOT_SEAT_CLICK; /* and down again: MD hears of it, docked as it is */
+        test_pfslot_ons = 0;
+        pvehk_event_test = test_pfslot_post;
         assert(pslot_replay(tick) && !f->walking && s->docked && !s->controller &&
                s->vector[s->post] == s->ship);
+        pvehk_event_test = NULL;
+        assert(test_pfslot_ons == 1 && test_pfslot_on_ship == docked_ship);
         assert(test_pchair_count == 4 && pchairs[2].posted == 2 &&
                test_pchair_rows[2].trigger == PCHAIR_CONFIG_DEFAULT &&
                test_pchair_rows[3].trigger == PCHAIR_ACTIVATE);
@@ -1659,6 +1667,37 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(region + PFBODY_KILL_SITE, pfbody_kill_bytes, sizeof(pfbody_kill_bytes));
         assert(pfbody_arm_using() && pfbody_kill_install() && pfbody_connect_slot(2) && pfbody_mask == 2 &&
                *(void **)(p2 + 0x70) == room);
+        /* X4 says 'player made' for that body: no cue hears it in this step nor in the next, every other
+         * word is heard, and 'player made' itself again two steps on or behind a stop (a load's own). A body
+         * off its room makes nobody. */
+        {
+            static _Alignas(16) unsigned char cue[64];
+            unsigned char *const event_id = cue + X4_OFF_SCRIPT_EVENT_HANDLER_EVENT_ID;
+            const uint32_t player_made = X4_MD_KEYWORD_EVENT_PLAYER_CREATED;
+            const uint32_t loaded = X4_MD_KEYWORD_EVENT_GAME_LOADED;
+            const LONG64 unheard = script_rng_load.made_unheard;
+            const uint64_t issued = stats.issued;
+            memcpy(event_id, &player_made, 4);
+            assert(script_rng_cue_muted(cue) && script_rng_load.made_unheard == unheard + 1);
+            stats.issued = issued + 1;
+            assert(script_rng_cue_muted(cue) && script_rng_load.made_unheard == unheard + 2);
+            memcpy(event_id, &loaded, 4);
+            assert(!script_rng_cue_muted(cue) && !script_rng_cue_muted(NULL));
+            memcpy(event_id, &player_made, 4);
+            stats.issued = issued + 2;
+            assert(!script_rng_cue_muted(cue));
+            stats.issued = 0; /* a load behind it: the steps begin anew */
+            assert(!script_rng_cue_muted(cue));
+            stats.issued = issued;
+            assert(script_rng_cue_muted(cue));
+            script_rng_restore();
+            assert(!script_rng_cue_muted(cue) && script_rng_load.made_unheard == unheard + 3);
+            assert(pfbody_disconnect_slot(2) && !script_rng_cue_muted(cue) && pfbody_connect_slot(2) &&
+                   script_rng_cue_muted(cue));
+            char row[2048];
+            assert(pfbody_status(row, sizeof(row)) && strstr(row, " made_unheard="));
+            script_rng_restore();
+        }
         /* A join save at T (players/slots/pilot_join.h, W3): armed from the join core's save_at on every client, ahead of this
          * tick; T's pass takes the body off as for a get-up (X4's save after step T holds one player), it comes back
          * PFBODY_SETTLE ticks of everyone seated later; another tick moves nothing. The state names slot 2's ranges. */

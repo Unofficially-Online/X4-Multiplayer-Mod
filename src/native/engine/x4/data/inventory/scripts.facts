@@ -281,6 +281,8 @@ const briefing_submission_selected  0x641  status=proposed  -- comment only: sub
 const briefing_submission_stopped  0x642  status=proposed  -- comment only: StopBriefing's other event (name a guess)
 
 class md_keyword
+const event_game_loaded  0x59e  status=proposed  -- MD keyword of event_game_loaded (1438), read in the script event handler's OnGameLoaded
+const event_player_created  0x496  status=proposed  -- MD keyword of event_player_created (1174), written by the script event handler's OnPlayerCreated
 const event_npc_created  0x5af  status=proposed  -- MD keyword of event_npc_created (1455)
 
 class md_scheduler

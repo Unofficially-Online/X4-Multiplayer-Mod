@@ -23,6 +23,12 @@ static _Thread_local unsigned rid_load_effect_depth;
  * leaves the session's next ID where it is. */
 static __thread int join_ids_admit_load __attribute__((unused));
 #ifndef RID_OWN_PLATFORM
+/* This call makes something of the simulation's world: on the MoveWorker, or at a late join's admission,
+ * where the MoveWorker stands and the main thread lets X4 make what the session has. The loaders of files
+ * ask it (shape_order.h, anim_load.h): a file one of them leaves to X4's own thread comes a step late. */
+static __inline int step_makes_here(void) {
+    return join_ids_admit_load || GetCurrentThreadId() == ui_thread;
+}
 /* session/join/join_ids.h (native_gate_join_ids): a hot joiner's load list, block 29, and the route of its
  * load's shared allocations. */
 static int join_ids_built;

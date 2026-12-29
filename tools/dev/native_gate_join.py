@@ -278,6 +278,8 @@ REGION = struct.Struct('<QQQII')              # region portable ID, last pass bi
 FLIGHT = struct.Struct('<QIIII204sI')         # owner portable, model vtable RVA, flags, segments, pairs, state (JOIN_FLIGHT_RANGES), 0
 SPLINE = struct.Struct('<QII160s')            # owner portable, part (0 a Bezier segment, 1 parameter pairs), index, data
 FLIGHT_LINEAR = 0x2c4f610                     # U::Path::LinearFlightControlModel (model type 3)
+FLIGHT_HIGHWAY = 0x2c4f6f0                    # U::Path::HighwayFlightControlModel: its words +0x20 on, +0x60 a portable ID
+FLIGHT_HIGHWAY_WORDS = 0x78
 FLIGHT_OTHER, FLIGHT_WORD, FLIGHT_UNCARRIED = 1, 2, 4
 FLIGHT_STATE, FLIGHT_SEGMENTS, FLIGHT_PAIRS, FLIGHT_PAIRS_PER, FLIGHT_BEZIER_AT = 204, 64, 128, 20, 0x10
 # The state bytes: the model's ranges in this order (target, leg, spline scale, spline length/min/max, spline flags).
@@ -334,7 +336,7 @@ STEER_CLASSES = {0x2c4edc0: ((0x10, 2, 0), (0x18, 1, 0)),                       
                  0x2c4d288: ((0x10, 2, 0), (0x20, 0x40, 1), (0x60, 10, 0)),                        # EvasiveSimpleSteeringBehaviour
                  0x2c4e3c0: ((0x10, 2, 0), (0x18, 4, 0), (0x20, 8, 0), (0x28, 1, 0)),              # SpiralBehaviour
                  0x2c4db70: ((0x10, 2, 0), (0x20, 0x40, 1), (0x60, 0x18, 0), (0x80, 4, 0), (0x88, 8, 0)),   # DogfightBehaviour2
-                 0x2c4dcf0: ((0x10, 2, 0), (0x18, 4, 0), (0x20, 0x18, 0), (0x38, 1, 0)),           # CrazyIvanBehaviour
+                 0x2c4dcf0: ((0x10, 2, 0), (0x18, 4, 0), (0x20, 0x18, 0), (0x38, 1, 0), (0x40, 0x10, 1)),   # CrazyIvanBehaviour
                  0x2c4d1c8: ((0x10, 2, 0), (0x20, 0x40, 1), (0x60, 10, 0)),                        # EvasiveRandomSteeringBehaviour
                  0x2c4d048: ((0x10, 2, 0), (0x18, 0x20, 0), (0x38, 0xc, 0), (0x44, 2, 0)),          # EvasiveSpiralSteeringBehaviour
                  0x2c4f0c0: ((0x10, 2, 0), (0x20, 0x10, 1), (0x30, 4, 0)),                         # ParallelPathSteeringBehaviour
@@ -409,13 +411,14 @@ BULLET = struct.Struct('<QQIIII%ds%ds%ds' % (BULLET_MACRO, BULLET_BYTES, BULLET_
 assert SOLVER.size == 103288 and BULLET.size == 1088
 # Version 11 (session/join/join.h join_grav_rec, join_gravc_rec, join_gravs_rec; report 1.15): the radar. GRAV: owner, kind (vtable RVA),
 # flags, the four contact lists' lengths, the unit's 0xc8 bytes (vtable, IDs, lock and list pointers 0). GRAVC: owner, list, index,
-# contact (portable, 0 with UNMAPPED), flags, 0. GRAVS: portable, value, kind (0 pending, 1 current source, 2 sector), index, flags, 0.
+# contact (portable, 0 with UNMAPPED), flags, 0. GRAVS: portable, value, kind (0 pending, 1 current source, 2 sector, 3 the cursor,
+# 4 behind it the key of one sector of its round), index, flags, 0.
 GRAV_BYTES, GRAV_LISTS = 0xc8, 4
 GRAV_ACTIVE_VT, GRAV_PASSIVE_VT = 0x2c67610, 0x2c67660
 GRAV_ACTIVE, GRAV_UNCARRIED = 1, 2
 GRAVC_UNMAPPED = 1
 GRAVC_DEAD = 2      # a destroyed contact the unit still lists: the contact is its runtime ID
-GRAVS_PENDING, GRAVS_CURRENT, GRAVS_SECTOR, GRAVS_CURSOR = 0, 1, 2, 3
+GRAVS_PENDING, GRAVS_CURRENT, GRAVS_SECTOR, GRAVS_CURSOR, GRAVS_LISTED = 0, 1, 2, 3, 4
 GRAVS_UNMAPPED, GRAVS_SEEN = 1, 2
 GRAV = struct.Struct('<QII4I%ds' % GRAV_BYTES)
 GRAVC = struct.Struct('<QIIQII')
@@ -573,6 +576,9 @@ def flight_shape(flights, splines):
             return False
         if flags & FLIGHT_OTHER:
             if flags != FLIGHT_OTHER or kind == FLIGHT_LINEAR or any(state):
+                return False
+        elif kind == FLIGHT_HIGHWAY:
+            if flags or segments or pairs or any(state[FLIGHT_HIGHWAY_WORDS:]):
                 return False
         elif kind != FLIGHT_LINEAR:
             return False
@@ -804,14 +810,21 @@ def grav_shape(grav, gravc, gravs):
         return False
     previous = None
     for at, (portable, value, kind, index, flags, reserved) in enumerate(gravs):
-        if kind == GRAVS_CURSOR:               # once, last, portable 0, no flags, a cursor inside the list (determinism/scripts/radar/gravidar_round_robin.h)
-            if portable or flags or reserved or not index or value >= index or at+1 != len(gravs):
+        if kind == GRAVS_LISTED:               # behind the cursor, counted from 0, in the order of their keys
+            before = gravs[at-1] if at else None
+            if before is None or before[2] < GRAVS_CURSOR or not portable or value or flags or reserved or \
+                    index != (before[3]+1 if before[2] == GRAVS_LISTED else 0) or (index and portable < before[0]):
+                return False
+            continue
+        if kind == GRAVS_CURSOR:               # once, last but for its round's sectors, portable 0, no flags, a cursor inside the list (determinism/scripts/radar/gravidar_round_robin.h)
+            if portable or flags or reserved or not index or value >= index or (at+1 != len(gravs) and gravs[at+1][2] != GRAVS_LISTED) \
+                    or (at and gravs[at-1][2] >= GRAVS_CURSOR):
                 return False
             continue
         if kind > GRAVS_SECTOR or flags & ~3 or reserved or (not portable) != bool(flags & GRAVS_UNMAPPED) or \
                 (flags & GRAVS_SEEN and kind != GRAVS_SECTOR) or ((kind != GRAVS_SECTOR or not portable) and value):
             return False
-        if previous is not None and (kind < previous[0] or (kind == previous[0] and index <= previous[1])):
+        if at and kind < gravs[at-1][2] or previous is not None and (kind < previous[0] or (kind == previous[0] and index <= previous[1])):
             return False
         if kind != GRAVS_SECTOR and index != (previous[1]+1 if previous is not None and previous[0] == kind else 0):
             return False
@@ -1022,7 +1035,7 @@ def _records(kind, payload, count):
     if kind in TEXT_SECTIONS:
         text = payload.decode('ascii')
         lines = [line for line in text.split('\n') if line]
-        if len(lines) != count or (text and not text.endswith('\n')) or any(not 32 <= ord(c) <= 126 for c in text.replace('\n', '')):
+        if len(lines) != count or (text and not text.endswith('\n')) or re.search(r'[^\n -~]', text):
             raise JoinError(f'{SECTION_NAMES[kind]}_shape')
         return lines
     shape = RECORDS[kind]
@@ -1243,7 +1256,8 @@ def read_package(data):
     if version >= 13 and any(not r[0] or r[5] or (i and sections['engr'][i-1][0] >= r[0]) for i, r in enumerate(sections.get('engr', []))):
         raise JoinError('engr_shape')
     shgr = sections.get('shgr', [])
-    if version >= 13 and any(not r[0] or not r[1] or r[3] > 1 or (i and shgr[i-1][:3] >= r[:3]) for i, r in enumerate(shgr)):   # pad 1: a runtime ID
+    # pad: 1 = the ship by a runtime ID; the bytes above it hold the number of the group's name on the session's PC
+    if version >= 13 and any(not r[0] or not r[1] or (r[3] & 255) > 1 or (i and shgr[i-1][:3] >= r[:3]) for i, r in enumerate(shgr)):
         raise JoinError('shgr_shape')
     bnds = sections.get('bnds', [])
     if version >= 13 and any(not r[0] or r[-1] or (i and bnds[i-1][0] >= r[0]) for i, r in enumerate(bnds)):
@@ -1684,8 +1698,16 @@ SESSION_RATE_MIN = 20.0    # a session measured below this is held to be at this
 CONVERGE_LIMIT_S = 600.0   # the longest catch-up a gaining joiner is given before the pause (--join-converge-limit)
 CATCHUP_PACE = 0.5         # a joiner that does not gain: the session is slowed to no less than this share of its tick rate
                            # until the joiner is near (--join-catchup-pace; 0: none, the whole gap is paused for at H)
+LOOK_FROM_S = 20.0         # a slowed session looks at its joiner every RATE_WINDOW_S from this many seconds of slowing on, and halts
+LOOKS_MISSED = 2           # when so many looks in a row forecast no arrival in time. A joiner whose first RATE_SETTLE_S find no pace
+                           # is slowed for all the same: its first steps after a load are its slowest (28 Dec: 34 of 50 joins halted
+                           # everybody for 46 to 108 s on them; three read on the clock had settled at once, after some 14 s and
+                           # after some 30 s, at about twice the judged rate)
+SLOWED_LIMIT_S = 210.0     # all slowing of one join ends this long after its first slowed step: the joiner is in by then, or the
+                           # pause comes as before (the longest of those 50 was slowed for 192 s)
 BUSY_RETRIES = 20          # a saver's FAILED busy (X4's own save pending, Path orders queued at T: session/join/join.h): the save
-                           # is asked again at a later tick, up to this many times, before the join fails
+                           # is asked again at a later tick, up to this many times, then every TALK_EVERY_S until TALK_WAIT_S
+                           # after the first one (a player is dead or on foot: that takes a while), before the join fails
 TALK_WAIT_S = 120          # a lone saver's FAILED not_possible (its player talks, sees a call video or sits down): asked again for
                            # this long after the first one, before the join fails
 TALK_EVERY_S = 3           # and no more often than this: around each asked step every client holds its mass traffic and maps
@@ -1716,6 +1738,20 @@ def _state_fields(data, token):
     return int(f[3]), int(f[4]), f[5], f[6], f[7], f[-1], version
 
 
+def join_over(barrier, slot, tick, version, address):
+    """The answer to an X4 that reports in a join which has failed. One can fail while that X4 still loads: until 28 Dec
+    nothing answered its first report, and it waited for as long as the session ran. Told as a dropped player is (NGDROP), after a
+    world that did not match as joiner_report says it (NGSTOP); again with each report, for a datagram may be lost."""
+    j = next((j for j in reversed(barrier.joins) if j.slot == slot), None)
+    if j is None or j.state != 'failed' or slot not in barrier.absent:
+        return []
+    if not j.told:
+        j.told = True
+        barrier.notices.append(f'NATIVE_GATE JOIN slot={slot} told_over tick={tick} reason={j.failure}')
+    kind = 'NGSTOP' if version < 4 or j.failure.startswith('mismatch:') else 'NGDROP'
+    return [(address, f'{kind}|{version}|{barrier.token}|{slot}|{tick}'.encode('ascii'))]
+
+
 class JoinCoordinator:
     """One join at a time, driven by the JoinBarrier (which owns the session rows). States: idle, queued (SAVE_AT
     placed, waiting for the save tick and the savers' SAVED records), saved (package known, the joiner boots),
@@ -1741,6 +1777,9 @@ class JoinCoordinator:
         # gap. Instead the relay now holds the session's releases to a pace below the joiner's rate (pace, steps a second)
         # until the joiner is within --join-handover-gap: the same lost time, spread as slow motion instead of a freeze.
         self.catchup_pace, self.pace, self.pace_anchor = catchup_pace, None, None
+        self.slowed = None            # (time, joiner tick) at the first slowed step of this join; a join is slowed for once
+        self.slow_limit = min(SLOWED_LIMIT_S, converge_limit or catchup_limit)
+        self.next_look, self.missed, self.slowed_s = None, 0, 0.0    # look; the seconds the session was slowed for it
         present = [s for s in barrier.slots if s not in barrier.absent]
         # Every present slot saves at T (5 Dec, a headless server game: the relay asked only slot 1 to save at 9157 and slot 2, a
         # joiner of before that did not save, parted at 9158: X4's save changes the world of the client that saves). The given
@@ -1761,12 +1800,14 @@ class JoinCoordinator:
         self.busy_retries = 0         # SAVE_ATs asked again after a saver's FAILED busy
         self.talk_retries = 0         # the same after a lone saver's not_possible, counted for the notice: its limit is a time
         self.talk_since = None        # the save tick of the first of those
+        self.busy_since = None        # the save tick of the first busy
         self.retry_after = None       # a busy's save tick: the next SAVE_AT waits until it has passed (retry_due)
         self.retry_answered = set()   # the savers whose record of that tick came in
         self.start_pick = ''          # optional per-joiner gamestart id (Step 5)
         self.fresh = False            # optional rejoiner 'start fresh' flag (Step 5)
         self.address, self.last_seen, self.notices = None, None, []
         self.busy_seen = None         # its last NGBUSY while it replays (busy_note)
+        self.told = False             # its X4 reported after the join had failed, and was told so (join_over)
 
     def notice(self, text):
         self.notices.append(f'NATIVE_GATE JOIN slot={self.slot} {text}')
@@ -1787,6 +1828,15 @@ class JoinCoordinator:
         self.b.absent.add(self.slot)   # slot k stays (or becomes again) a stand-in: the session goes on without it
         self.b.handovers.pop(self.slot, None)
 
+    def player_gone(self, slot, now):
+        """A player left the session while this join runs. It ends the join when it is the joiner, or when the join still waits for
+        that player's own file. Who only saves beside the others at T is not needed for it: on 28 Dec a friend was loading the
+        host's file, player 2 dropped out before its SAVED had come, and the friend's join was refused for it."""
+        if slot == self.slot:
+            self.fail('joiner_lost:dropped', now)
+        elif slot in self.file_savers and slot not in self.saved:
+            self.fail('refused_by_relay:saver_dropped', now)
+
     # ---- the request and the save ----
     def _lookahead(self):
         return self.b.current_lookahead() if hasattr(self.b, 'current_lookahead') else self.b.lookahead
@@ -1795,7 +1845,7 @@ class JoinCoordinator:
         """Place SAVE_AT in slot k's next stand-in blob; the save tick leaves room for the record to reach every
         client (permit P+1+k) and for its probe to arm the gate before step T ends."""
         placed = self.b.next_standin_tick()
-        spaced = self.save_tick+TALK_EVERY_S*self.b.tick_hz if self.talk_retries else 0
+        spaced = self.save_tick+TALK_EVERY_S*self.b.tick_hz if self.talk_retries or self.busy_retries > BUSY_RETRIES else 0
         self.save_tick = max(placed+1+self._lookahead()+self.lead, self.save_at or 0, spaced)
         # The dynamic step rate (native_gate_tick_rate.py): the package holds the rate of step T, and the joiner's admission
         # takes step T+1's time from it, so T+1 is never the first step of a pending rate entry.
@@ -1826,7 +1876,7 @@ class JoinCoordinator:
         if old is None or self.state != 'queued':
             return
         waited = self.b.released > old+self._lookahead()+4*self.lead+SAVED_WAIT_S*self.b.tick_hz
-        if self.b.next_standin_tick() > old and (waited or all(s in self.retry_answered for s in self.savers)):
+        if self.b.next_standin_tick() > old and (waited or all(s in self.retry_answered or s in self.b.absent for s in self.savers)):
             self.retry_after, self.retry_answered = None, set()
             self.start(now)
 
@@ -1851,8 +1901,11 @@ class JoinCoordinator:
             talk = record['reason'] == 'not_possible' and len(self.savers) == 1
             if talk and self.talk_since is None:
                 self.talk_since = self.save_tick
-            if (self.save_tick-self.talk_since < TALK_WAIT_S*self.b.tick_hz if talk else
-                    record['reason'] == 'busy' and self.busy_retries < BUSY_RETRIES):
+            busy = record['reason'] == 'busy'
+            if busy and self.busy_since is None:
+                self.busy_since = self.save_tick
+            if (self.save_tick-self.talk_since < TALK_WAIT_S*self.b.tick_hz if talk else busy and (
+                    self.busy_retries < BUSY_RETRIES or self.save_tick-self.busy_since < TALK_WAIT_S*self.b.tick_hz)):
                 if talk:
                     self.talk_retries += 1
                 else:
@@ -1998,6 +2051,33 @@ class JoinCoordinator:
         (t0, k0), (t1, k1) = self.progress[0], self.progress[-1]
         return (k1-k0)/(t1-t0)
 
+    def look(self, now, gap, waited):
+        """A slowed session's look at its joiner: does the slowing go on? Not past slow_limit, and not once LOOKS_MISSED looks in a
+        row forecast that it will not be in by then. The forecast goes by its last RATE_WINDOW_S or by all it made since the
+        slowing began, whichever is more: one slow window halts nobody (28 Dec: 18.7 steps a second over 97 s, then one window of
+        11.0, and everyone was halted for 46 s), and one fast at first and slow for good runs out of the limit soon. One that says
+        nothing is inside a long step or gone: JOINER_BUSY_S and JOINER_SILENT_S tell which, no look counts it as slow."""
+        since, tick = self.slowed
+        left = since+self.slow_limit-now
+        if left <= 0:
+            return False
+        if self.last_seen is not None and now-self.last_seen >= RATE_WINDOW_S:
+            self.next_look = max(self.next_look, now+RATE_WINDOW_S)
+        if now < self.next_look:
+            return True
+        self.next_look = now+RATE_WINDOW_S
+        rate = max(self.rate(), (self.joiner_tick-tick)/(now-since))
+        if rate > self.pace*(1+CONVERGE_MARGIN) and (gap-self.handover_gap)/(rate-self.pace) <= left:
+            self.missed = 0
+            return True
+        self.missed += 1
+        if self.missed < LOOKS_MISSED:
+            pace = self.catchup_pace_for(gap, rate, waited)
+            if pace is not None and pace < self.pace:
+                self.set_pace(pace, now, gap, rate)
+            return True
+        return False
+
     def session_seen(self, now):
         if self.pace is None:
             seen = self.session_progress
@@ -2025,9 +2105,26 @@ class JoinCoordinator:
     def set_pace(self, pace, now, gap, rate):
         if self.pace is not None and abs(pace-self.pace) < 0.05:
             return
-        self.pace, self.pace_anchor = pace, (now, self.b.released)
+        self.hold_pace(pace, now)
         expected = (gap-self.handover_gap)/(rate-pace) if rate > pace else math.inf
         self.notice(f'pace steps_per_s={pace:.1f} joiner_rate={rate:.1f} gap={gap} expected_catch_up_s={expected:.0f}')
+
+    def hold_pace(self, pace, now):
+        self.pace, self.pace_anchor = pace, (now, self.b.released)
+        if self.slowed is None:
+            self.slowed, self.next_look = (now, self.joiner_tick), now+LOOK_FROM_S
+
+    def end_pace(self, now):
+        """The session at its own pace again."""
+        if self.pace is not None:
+            self.slowed_s = now-self.slowed[0]
+            self.pace = self.pace_anchor = None
+            self.session_progress.clear()
+
+    def begin_second_look(self, now, gap, rate):
+        """The session at the floor of the pace, never below what a slowed session goes at anyway, and look decides."""
+        self.hold_pace(self.catchup_pace*self.session_rate(), now)
+        self.notice(f'second_look steps_per_s={self.pace:.1f} joiner_rate={rate:.1f} gap={gap}')
 
     def catchup_pace_for(self, gap, rate, waited):
         """The session pace (steps a second) under which a joiner stepping rate closes gap: the fastest one that brings it
@@ -2053,7 +2150,9 @@ class JoinCoordinator:
         lead to the pause at H (the pause is the gap over the joiner's rate, and the gap grows while the session outruns
         it). Past --join-catchup-limit a joiner that gains too slowly is handed over too. The pause at H stays bounded by
         --join-max-pause (refused above it). A joiner that does not gain but steps faster than --join-catchup-pace of the tick
-        rate slows the session instead (catchup_pace_for): it then gains, and its handover comes at the gap without a pause."""
+        rate slows the session instead (catchup_pace_for): it then gains, and its handover comes at the gap without a pause.
+        One too slow for that too gets a second look at the floor before the pause. A slowed session goes on by look, not by the
+        converge limit, and a join is slowed for once."""
         if self.handover is not None or self.joiner_tick is None:
             return
         gap = self.b.released-self.joiner_tick
@@ -2067,10 +2166,19 @@ class JoinCoordinator:
         gaining = measured and rate > hz*(1+CONVERGE_MARGIN)
         if gap <= self.handover_gap:
             decision = 'gap'
+        elif self.pace is not None:
+            if self.look(now, gap, waited):
+                return
+            decision = 'not_gaining' if self.missed >= LOOKS_MISSED else 'limit'
+            self.end_pace(now)
+            hz = self.session_rate()
         elif gaining and self.converge_limit and waited+(gap-self.handover_gap)/(rate-hz) <= self.converge_limit:
             return                                          # it arrives in time: no pause for anyone
-        elif measured and (pace := self.catchup_pace_for(gap, rate, waited)) is not None and (self.pace is None or pace < self.pace):
+        elif measured and self.slowed is None and (pace := self.catchup_pace_for(gap, rate, waited)) is not None:
             self.set_pace(pace, now, gap, rate)             # it does not gain at this pace: the session slows down
+            return
+        elif measured and not gaining and self.slowed is None and self.catchup_pace and self.converge_limit:
+            self.begin_second_look(now, gap, rate)
             return
         elif waited < self.catchup_limit and not (measured and not gaining):
             return
@@ -2094,7 +2202,8 @@ class JoinCoordinator:
         sched = getattr(self.b, 'schedule', None)
         while sched is not None and hasattr(sched, 'entries') and sched.entries and sched.quiet(self.handover):
             self.handover += 1
-        paced, self.pace, self.pace_anchor = self.pace, None, None   # the session's own pace again up to H
+        paced = self.pace
+        self.end_pace(now)                                  # the session's own pace again up to H
         if has_pick:
             pick_rec = encode_record(OP_START_PICK, self.slot, self.handover, start=self.start_pick, fresh=self.fresh)
             if hasattr(self.b, 'schedule_control'):
@@ -2110,6 +2219,7 @@ class JoinCoordinator:
         self.notice(f'handover tick={self.handover} placed={handover_placed} gap={gap} joiner_rate={rate:.1f} '
                     f'expected_pause_s={0.0 if gap <= self.handover_gap and rate > hz else pause:.1f} why={decision} '
                     f'catch_up_s={waited:.1f}' + (f' paced_steps_per_s={paced:.1f}' if paced else '')
+                    + (f' slowed_s={self.slowed_s:.1f}' if self.slowed else '')
                     + (f' start_pick={self.start_pick or "-"} fresh={1 if self.fresh else 0}' if has_pick else ''))
 
     def joined(self, now):
@@ -2243,7 +2353,8 @@ class JoinBarrier(_barrier_base()):
                     return [(address, self.drop_packet(slot))] if self.version == 4 else []
                 if h is None or tick < h:
                     # Before H: the catch-up replay (also a joined slot's resent older reports, never a session row).
-                    return self.join.joiner_report(*fields, address, now) if joining else self.asked_again(slot, tick, address)
+                    return (self.join.joiner_report(*fields, address, now) if joining
+                            else self.asked_again(slot, tick, address) or join_over(self, slot, tick, fields[-1], address))
                 if slot in self.absent:
                     if not (joining and self.join.state == 'handover'):
                         return []
@@ -2427,10 +2538,7 @@ class JoinBarrier(_barrier_base()):
         if address is not None:
             self.dropped_peers[slot] = address
         if self.join and self.join.state in ('queued', 'saved', 'catching_up', 'handover'):
-            if self.join.slot == slot:
-                self.join.fail('joiner_lost:dropped', now)      # its ABORT goes in the first row it did not report
-            elif slot in self.join.savers and slot not in self.join.saved:
-                self.join.fail('refused_by_relay:saver_dropped', now)
+            self.join.player_gone(slot, now)                    # (its own: its ABORT goes in the first row it did not report)
             self.notices += self.join.notices
             self.join.notices = []
         self.absent.add(slot)
@@ -2486,7 +2594,7 @@ class JoinBarrier(_barrier_base()):
         if self.join and self.join.slot == slot and self.join.nonce == nonce:
             pass                                       # a poll: answer with the current state
         elif self.join and self.join.state not in ('joined', 'failed'):
-            return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'busy'))]
+            return []   # another player's join: no answer yet, the launcher asks again (one of before 28 Dec gives up at 'busy')
         elif slot not in self.absent or self.failed or self.done:
             return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'slot_not_absent'))]
         else:
@@ -2706,10 +2814,7 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
         if address is not None:
             self.dropped_peers[slot] = address
         if self._join_active():
-            if self.join.slot == slot:
-                self.join.fail('joiner_lost:dropped', now)
-            elif slot in self.join.savers and slot not in self.join.saved:
-                self.join.fail('refused_by_relay:saver_dropped', now)
+            self.join.player_gone(slot, now)
             self.notices += self.join.notices
             self.join.notices = []
         self.absent.add(slot)
@@ -2793,7 +2898,8 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
                     said = [(address, self.sync_text(slot)+_relay().SYNC_KICKED)] if slot in self.kicked else []
                     return said + [(address, f'NGDROP|5|{self.token}|{slot}|{self.rejoin_dropped[slot]}'.encode('ascii'))]
                 if h is None or tick < h:
-                    return self.join.joiner_report(*fields, address, now) if joining else self.asked_again(slot, tick, address)
+                    return (self.join.joiner_report(*fields, address, now) if joining
+                            else self.asked_again(slot, tick, address) or join_over(self, slot, tick, fields[-1], address))
                 if slot in self.absent:
                     if not (joining and self.join.state == 'handover'):
                         return []
@@ -2881,7 +2987,7 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
         if self.join and self.join.slot == slot and self.join.nonce == nonce:
             pass
         elif not self.schedule.entries or (self.join and self.join.state not in ('joined', 'failed')):
-            return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'busy'))]
+            return []   # the game has not begun, or another player joins: as above
         elif slot not in self.absent or slot in self.dropped or self.failed or self.done:
             return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'slot_not_absent'))]
         else:

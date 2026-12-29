@@ -1,12 +1,26 @@
-# X4 Online on a Mac (CrossOver) — EXPERIMENTAL, never tried on a Mac yet
+# X4 Online on a Mac (CrossOver) — EXPERIMENTAL, tried on one Mac so far
 
 X4: Foundations has no macOS version. Some Mac players run the Windows X4 from Steam inside **CrossOver**
 (CodeWeavers' Wine for macOS). This package installs the normal Windows X4 Online into the same CrossOver
 *bottle* as that Steam and X4. X4 Online, its own Python and X4 then all run under one Wine. It uses the same
 installer as Windows players, so a Mac player and Windows players are on the same release.
 
-**State:** the package was built and checked on Windows and Linux only. Nobody has run it on a Mac yet. If you
-try it, please send the report described in [Reporting](#reporting-what-to-send-after-a-first-try).
+**State (December 2026, version 0.29.5.4):** we build and check the package on Windows and Linux only; we have no
+Mac ourselves. One player has played on one, with CrossOver (Wine 11), and their reports show:
+
+- **Joining works.** The Mac joined four-player games of Windows hosts, with the host's mods. X4 took about four
+  minutes to load.
+- **It kept in step in two rounds, not in a third.** Two rounds were the same on the Mac and on the other PCs to their
+  end (5,454 and 5,600 steps, four to five minutes each at 20 steps a second). In a third one, a single small drone
+  stood in another place on the Mac from step 6,670 on; everything else stayed the same. We do not know the cause yet,
+  nor whether it can happen on Windows, too.
+- **Hosting did not work.** The X4 that makes the first save of a new game with mods ended by itself after about a
+  minute; we do not know why yet. Until then, let a Windows player host.
+- **Keyboard and game controllers are not good yet.** The player reports stutter. A controller steered the ship in two
+  games and did not show up in another. We are looking into both.
+
+One Mac and three rounds is little. If you try it, please send the report described in
+[Reporting](#reporting-what-to-send-after-a-first-try).
 
 This is an unofficial fan project. It is not affiliated with, endorsed or supported by Egosoft. Use at your own
 risk.
@@ -26,8 +40,8 @@ risk.
      `~/Applications/CrossOver.app`, using a MoltenVK build that reports `logicOp`.
    - X4 Online neither ships nor supports that fix. If you use it, the install script below finds the copy in
      `~/Applications` first.
-4. X4 must be one of the builds this X4 Online release plays (9.00 or its 2 Dec 2026 hotfix). Let Steam keep X4
-   up to date.
+4. X4 must be up to date: X4 Online plays the present Steam version of X4 9.00 (and GOG's), no older one. Let Steam
+   keep X4 up to date.
 
 ## Install
 
@@ -61,14 +75,13 @@ Windows players need the **same X4 Online version**. The lobby refuses other ver
 
 ## What is different from Windows, and what is untested
 
-- **Untested on any Mac:**
-  - whether the installer, the helper and X4 Online's windows work in CrossOver's Wine;
-  - whether X4 starts from X4 Online's game folder (a folder of links to the real X4);
-  - whether X4 keeps exactly in step with Windows PCs.
+- **Seen on one Mac only:** X4 Online installs and starts in CrossOver's Wine, X4 starts from X4 Online's game folder
+  (a folder of links to the real X4), and it plays together with Windows and Linux PCs.
+- **Untested on any Mac:** a long game, two Macs in one game, and a Mac as the host of a game without mods.
 - **Mixed Mac + Windows games:** X4 runs as x86-64 code translated by Rosetta 2. X4 Online already replaces the
   CPU-dependent maths in X4 so that Intel and AMD PCs compute the same, and the Mac goes through the same
-  replacements. Nobody has measured it yet. A desync between a Mac and a Windows PC is the most important thing
-  to report.
+  replacements. In the rounds measured so far we have seen no result of that maths come out differently on the Mac.
+  A desync between a Mac and a Windows PC is still the most important thing to report.
 - **"Play in Steam" + Multiplayer menu:** may work, because Steam, X4 and the helper share one bottle. It is
   untested. Use the Desktop "X4 Online" instead.
 - **Only one X4 per Mac.** "X4 Online (second window)" is not for Macs.

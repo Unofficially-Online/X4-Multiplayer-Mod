@@ -102,3 +102,23 @@ their start has. `gate.research_list(k, 1)` gives the blueprints' ware IDs (with
 an older gate does not say); the probe writes them in `SAVE_SLOT_BLUEPRINTS` rows of 50 behind the slot's row before every
 save, and `milestone.slot_state` takes them when the save has no object of the player. Measured before the cure: no object of
 player 2 in any of five saves with player 1 on foot, and one in all ten with both seated. Not yet played with the rows.
+
+## 26 Dec 2026: the library of who was there, for a player who joins
+
+join-call-0295tj-3r: a third player joins a running game of companies and parts in the first step; of the player part of the
+check only `RSCH_2` differs, which the joiner does not have at all. A slot's library stands in its player object, which is in
+no save. It is given at step 50 of a round, or fourteen steps after the slot's own handover, and `slot_given` told the joiner
+that it had been. The join package carried what each player has in the pockets and nothing of the library. A second player who
+joins was not hit: that player's own library comes behind the join, on all PCs alike.
+
+The join's Lua state has the provider `library` now: each slot's blueprints and research in the library's own order. The joiner
+gives them in its first step in the slot's scope, as the start's kit is given (`KIT_LIBRARY why=join`), and then the
+researchables nobody earns (`KIT_KNOWN why=join`). Researchables a player EARNED are not carried: only that player's own
+research menu asks for them. In coop there is one library, X4's player's, and it is in the save.
+
+27 Dec 2026: given without the news of it. `LearnBlueprint` (0x1547c0) and `AddResearch` (0x154840) call X4's two adds with
+"not silent", and X4 then tells every script that waits for a blueprint: the joiner's scripts alone would act. X4's own load
+adds them silently. `x4/scripts/library_quiet.h` takes the two calls (0x154828, 0x15489e) and says "silent" while the joiner's
+library is given (`gate.library_quiet(1)` to `(0)`, on that thread alone); the row is at the end of `KIT_LIBRARY why=join`.
+Measured on 0296a: a second join behind player 2's library (given at step 4,530) was sent back in its first step by `RSCH_2`
+alone, with the whole world alike; with two players the first join comes before the library and holds.

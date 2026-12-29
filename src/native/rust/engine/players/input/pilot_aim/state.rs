@@ -62,6 +62,8 @@ pub struct Counts {
     pub cone_unread: AtomicI64,
     /// The target was a person: no target of guns.
     pub persons: AtomicI64,
+    /// Aims beside the cone folded without the target's angle.
+    pub no_angle: AtomicI64,
     /// The target's class refused the assist (paim_class_refused).
     pub class_refused: AtomicI64,
     /// The lock refused (paim_lock_refused).
@@ -237,6 +239,7 @@ pub static STATE: State = State {
         cone_misses: ZERO,
         cone_unread: ZERO,
         persons: ZERO,
+        no_angle: ZERO,
         class_refused: ZERO,
         lock_refused: ZERO,
         config_unread: ZERO,

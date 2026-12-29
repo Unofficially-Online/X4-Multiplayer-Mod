@@ -26,6 +26,7 @@ X4LS_GAME_MODS (JSON: the record with each mod's folder on this PC): every view,
 tools started as subprocesses (x4ls new-session's capture) read it from there. A game's own list (activate) stays: what
 the host ticked on the Host form is switched on beside it, for the list of starts, only while no game has its own
 (activate_ticked): a Continue, a Resync and a join run the mods of the save or of the host, whichever thread is last."""
+import contextlib
 import hashlib
 import json
 import os
@@ -34,6 +35,7 @@ import re
 import threading
 
 ENV = 'X4LS_GAME_MODS'
+BORROWED_ENV = 'X4LS_GAME_MODS_BORROWED'   # '1': what their menus keep is the game's, not this player's (modoptions.py)
 APP_ID = '392160'
 OWN_EXTENSIONS = frozenset(('x4_lan_lab', 'x4online_menu'))   # X4 Online's own: never a mod of a game
 DLC_PREFIX = 'ego_dlc_'
@@ -314,6 +316,135 @@ def valid_record(data):
             raise ModError(f"the game's mod {mod['folder']} names a bad Workshop id")
         seen.add(mod['folder'])
     return data
+
+
+_DEPENDENCY = re.compile(r'<dependency\b[^>]*>')
+_COMMENT = re.compile(r'<!--.*?-->', re.S)
+_CONTENT_BYTES = 1 << 20
+
+
+def dependencies(folder):
+    """[{id, name, version, optional}] of the other extensions a mod's content.xml names (X4's own version row is none).
+    X4 does not load a mod whose required one is missing, off or older than the version named."""
+    try:
+        with open(Path(folder) / 'content.xml', 'rb') as content:
+            text = _COMMENT.sub('', content.read(_CONTENT_BYTES).decode('utf-8', 'replace'))
+    except OSError:
+        return []
+    out = []
+    for tag in _DEPENDENCY.findall(text):
+        row = {key: clean_text(unescape(double or single)) for key, double, single in _ATTRIBUTE.findall(tag)}
+        if row.get('id'):
+            out.append({'id': row['id'], 'name': row.get('name') or row['id'], 'version': row.get('version', ''),
+                        'optional': row.get('optional', '').lower() in ('true', '1')})
+    return out
+
+
+def older(have, wanted):
+    """True when an extension's version is under the one a dependency names (whole numbers, as X4 compares them)."""
+    return have.isdigit() and wanted.isdigit() and int(have) < int(wanted)
+
+
+def _by_id(local):
+    """{id, folder name or ws_<item>: folder name} of the installed mods: the ways a dependency or a choice names one."""
+    out = {}
+    for name, entry in local.items():
+        for key in (name, entry['id'], WORKSHOP_PREFIX + entry['workshop'] if entry['workshop'] else name):
+            out.setdefault(key, name)
+    return out
+
+
+def needed(names, local, dlcs):
+    """(names, lacking, could) for picked mods: names with every mod they need added behind them, at any depth; lacking:
+    [(mod, dependency, version here or None)] of what this PC does not have; could: [(mod, dependency)] installed mods
+    that one of them can use and that are not picked. local: installed(); dlcs: {id: version} of this X4."""
+    by_id = _by_id(local)
+    names, lacking, could = [by_id.get(name, name) for name in names], [], []
+    for name in names:                      # grows while it is read: what an added mod needs comes too
+        entry = local.get(name)
+        for row in dependencies(entry['path']) if entry else []:
+            if row['id'].startswith(DLC_PREFIX):
+                if row['id'] not in dlcs and not row['optional']:
+                    lacking.append((entry, row, None))
+                continue
+            other = by_id.get(row['id'])
+            if other is None or older(local[other]['version'], row['version']):
+                if not row['optional']:
+                    lacking.append((entry, row, local[other]['version'] if other else None))
+            elif other not in names:
+                if row['optional']:
+                    could.append((entry, row))
+                else:
+                    names.append(other)
+    return names, lacking, [(entry, row) for entry, row in could if by_id[row['id']] not in names]
+
+
+def plain_name(entry):
+    return entry['name'][:TEXT_MAX]
+
+
+def replaced(folder):
+    """The files of X4 a mod puts its own in place of (its subst_NN catalogs), in lower case."""
+    from . import gamedata
+    out = set()
+    for cat in Path(folder).glob('subst_[0-9][0-9].cat'):
+        try:
+            out |= {path.lower() for path, _size in gamedata.index(cat)}
+        except (OSError, ValueError):
+            pass   # said where the mod's files are read for the game
+    return out
+
+
+def clashes(names, local):
+    """A line for every two picked mods that replace the same file of X4: X4 takes the one loaded last, whole."""
+    files = [(local[name], replaced(local[name]['path'])) for name in names if name in local]
+    out = []
+    for n, (one, his) in enumerate(files):
+        for other, theirs in files[n + 1:]:
+            same = len(his & theirs)
+            if same:
+                out.append(f"Only one of these two can work, they replace the same {same} file{'' if same == 1 else 's'} of X4: "
+                           f'{plain_name(one)[:40]} / {plain_name(other)[:40]}')
+    return out
+
+
+def choice(names, folder, on, local, dlcs):
+    """(names, lines) after the host turned one mod on or off: the ones it needs come with it, the ones that need it go
+    with it, and lines say so, with the picked mods that cannot work together first. A mod that needs what this PC does not
+    have stays off: X4 would not load it."""
+    names, lines = _choice(names, folder, on, local, dlcs)
+    return names, clashes(names, local) + lines
+
+
+def _choice(names, folder, on, local, dlcs):
+    entry, by_id = local.get(folder), _by_id(local)
+    names = [by_id.get(name, name) for name in names]
+    if entry is None:
+        return [name for name in names if name != folder], []
+    if not on:
+        gone = [folder]
+        for one in gone:
+            gone += [name for name in names if name not in gone and name in local
+                     and one in {by_id.get(row['id']) for row in dependencies(local[name]['path']) if not row['optional']}]
+        left = [name for name in names if name not in gone]
+        lines = [f'Also off, it needs {plain_name(entry)}: {plain_name(local[name])}' for name in gone[1:]]
+        lines += [f'Still on: {plain_name(local[name])}' for name in needed(gone, local, dlcs)[0]
+                  if name in left and not any(name in needed([other], local, dlcs)[0][1:] for other in left)]
+        return left, lines
+    before = [name for name in names if name != folder]
+    after, lacking, could = needed(before + [folder], local, dlcs)
+    old = needed(before, local, dlcs)[1]
+    lacking = [row for row in lacking if row not in old]
+    if lacking:
+        return before, [f"{plain_name(mod)} stays off. It needs {row['name']}"
+                        + (f" version {row['version']}, this PC has {have}" if have else ', which this PC does not have')
+                        for mod, row, have in lacking]
+    if len(after) > LIST_MAX:
+        return before, [f'{plain_name(entry)} stays off: a game takes {LIST_MAX} mods at most.']
+    lines = [f'Also on, {plain_name(entry)} needs it: {plain_name(local[name])}' for name in after if name not in before + [folder]
+             and name in local]
+    lines += [f"{plain_name(mod)} can also use {row['name']} (off)" for mod, row in could if mod['folder'] not in before]
+    return after, lines
 
 
 def label(mod):
@@ -617,7 +748,7 @@ def explain_extension_mismatch(slot_extensions, player_names=None, desync=False)
                   'dlc_mismatch': 'DLC mismatch'}[info['kind']]
     detail = '; '.join(parts)
     if desync:
-        return f"{kind_title} — this is why the game desynced: {detail}. Match every player's mods to the host and restart."
+        return f"{kind_title}: this is why the game desynced: {detail}. Match every player's mods to the host and restart."
     return f"{kind_title}: {detail}. Every player must run the exact same mods to stay in sync."
 
 
@@ -625,16 +756,18 @@ def explain_extension_mismatch(slot_extensions, player_names=None, desync=False)
 
 _SWITCH = threading.Lock()   # the jobs and the Host form's thread switch mods on side by side
 _game_has_its_own = False
+_READING = threading.local()   # .environ: what this thread alone reads the active mods and packs from (reading_as)
 
 
-def activate(entries, environ=None):
+def activate(entries, environ=None, borrowed=False):
     """The game's mods (entries with their folder on this PC) for every view, profile and session tool from now on;
-    [] or None: none (as without mods). They stay until no_game. Returns the record."""
+    [] or None: none (as without mods). They stay until no_game. borrowed: the game brings its mods' options along
+    (joined, or a save that is continued). Returns the record."""
     global _game_has_its_own
     with _SWITCH:
         if environ is None:
             _game_has_its_own = True
-        return _switch_on(entries, environ)
+        return _switch_on(entries, environ, borrowed)
 
 
 def activate_ticked(entries):
@@ -664,9 +797,13 @@ def while_no_game(change):
         return None if _game_has_its_own else change()
 
 
-def _switch_on(entries, environ):
+def _switch_on(entries, environ, borrowed=False):
     environ = os.environ if environ is None else environ
     entries = list(entries or [])
+    if borrowed and entries:
+        environ[BORROWED_ENV] = '1'
+    else:
+        environ.pop(BORROWED_ENV, None)
     if not entries:
         environ.pop(ENV, None)
         return []
@@ -675,9 +812,32 @@ def _switch_on(entries, environ):
     return record(data)
 
 
+@contextlib.contextmanager
+def reading_as(entries, packs_off=()):
+    """While it lasts THIS thread reads the game's data as if these mods were active and these packs left out (active, links,
+    dlcs.off), and nothing else of the launcher does: the starts of a saved game's own mods, read beside the Host form's."""
+    from . import dlcs
+    environ = {}
+    _switch_on(entries, environ, borrowed=True)
+    dlcs.activate(packs_off, environ)
+    before = getattr(_READING, 'environ', None)
+    _READING.environ = environ
+    try:
+        yield
+    finally:
+        _READING.environ = before
+
+
+def environment(environ=None):
+    """Where the active mods and packs are read: the caller's own, else this thread's (reading_as), else the launcher's."""
+    if environ is None:
+        environ = getattr(_READING, 'environ', None)
+    return os.environ if environ is None else environ
+
+
 def active(environ=None):
     """The active mods: [{folder, path, id, name, version, sha256, workshop, link}] ([] without)."""
-    text = (os.environ if environ is None else environ).get(ENV, '')
+    text = environment(environ).get(ENV, '')
     if not text.strip():
         return []
     try:
@@ -687,6 +847,11 @@ def active(environ=None):
     if not isinstance(data, list) or not all(isinstance(m, dict) and m.get('folder') and m.get('path') for m in data):
         raise SystemExit(f'{ENV} is not a list of mods with folder and path')
     return data
+
+
+def borrowed(environ=None):
+    """True while the active mods are those of a game this PC joined, or of a save it continues."""
+    return bool(active(environ)) and environment(environ).get(BORROWED_ENV) == '1'
 
 
 def active_record(environ=None):

@@ -76,7 +76,7 @@ LOCAL_SETTLE_S = 5   # the local save's file unchanged this long: X4 has written
 LOCAL_FRESH_S = 30
 LOCAL_WAIT_S = 60    # a run's end waits at most this long for the saves announced before it (Collector.finish)
 SAVE_SLOT = re.compile(r'NATIVE_GATE SAVE_SLOT name=(\S+) tick=(\d+) slot=([1-8]) player=(\S+) ship=(\S+) walking=([01]) '
-                       r'inventory=(\S+) research=(\S+)(?: active=(\S+))?(?: chat=(\S+))?(?: post=([a-z][a-z0-9_]{0,39}|-))?(?: aboard=([a-z][a-z0-9_]{0,39}:\d+|-))?')
+                       r'inventory=(\S+) research=(\S+)(?: active=(\S+))?(?: chat=(\S+))?(?: post=([a-z][a-z0-9_]{0,39}|-))?(?: aboard=([a-z][a-z0-9_]{0,39}:\d+|-))?(?: left=(\d+))?')
 # slot k's inventory read again right after the save was made (the SAVE_SLOT rows are read up to 30 steps before it), and
 # how far its throttle was open then (X4's save has its own player's only); stands: where a slot from 2 on stood on foot
 SAVE_SLOT_AFTER = re.compile(r'NATIVE_GATE SAVE_SLOT_AFTER name=(\S+) tick=(\d+) slot=([1-8]) inventory=(\S+)(?: throttle=(-?[\d.e+-]{1,20}|-))? at=(\d+)'
@@ -916,7 +916,7 @@ class Collector:
         """A milestone or person's save row of a client's log, or a save's slot row (see the module text); True when it was one."""
         match = SAVE_SLOT.search(line)
         if match:
-            name, tick, slot, player, ship, walking, inventory, research, active, chat, post, aboard = match.groups()
+            name, tick, slot, player, ship, walking, inventory, research, active, chat, post, aboard, left = match.groups()
             place = ACTIVE.fullmatch(active or '')
             self.slot_rows.setdefault((client, name, int(tick)), {})[int(slot)] = {
                 'player': hex_id(player), 'ship': hex_id(ship), 'walking': walking == '1',
@@ -927,6 +927,8 @@ class Collector:
                 self.slot_rows[(client, name, int(tick))][int(slot)]['inventory_failed'] = True
             if aboard and aboard != '-':   # ...of another ship than its own: the post and the room there
                 self.slot_rows[(client, name, int(tick))][int(slot)]['aboard'] = {'post': aboard.split(':')[0], 'room': hex_id(aboard.split(':')[1])}
+            if hex_id(left):   # out in its spacesuit: the ship it left (milestone.suit_ships)
+                self.slot_rows[(client, name, int(tick))][int(slot)]['left'] = hex_id(left)
             return True
         match = SAVE_SLOT_BLUEPRINTS.search(line)
         if match:   # behind the slot's row; they count once every part is there

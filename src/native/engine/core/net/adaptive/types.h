@@ -21,6 +21,7 @@ typedef struct lua_State lua_State;
 #define ADAPT_PART_TEXT 1024u /* bytes of a permit's text in one part; the relay cuts there too (PART_TEXT) */
 #define ADAPT_PARTS_MAX 4u    /* parts at most: 4,096 bytes; eight full blobs make a permit of 3,938 */
 #define ADAPT_PARTS_RING 64u  /* permits in parts kept, by tick: wider than every window */
+#define ADAPT_CARRY_MAX 3u    /* older reports a new one takes along at most (NGCARRY: a line with losses) */
 typedef struct {
     uint64_t start;
     unsigned lag, pilot;

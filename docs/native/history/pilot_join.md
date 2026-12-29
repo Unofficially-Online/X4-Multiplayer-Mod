@@ -279,3 +279,94 @@ at most 32 a step), read off the front of the list before the step, as many as t
 which of the listed IDs each step took. A joiner notes the IDs it rebuilt a player with, so its own package of the next
 join says the same. Why the replay refused such IDs: join_ids.md, 25 Dec.
 NOT PLAYED when written.
+
+## 27 Dec 2026: a joiner fell out in its first step when player 1 was on his feet
+
+MEASURED in one late join (T = 2,989; player 1 had got up from his seat 40 steps before and stood in the cockpit): of
+532,499 things of the world one was unlike at T+1, player 1's own figure (U::NPC), by its place alone. Every late join of
+that kit with a seated player 1 held; the one other late join with player 1 on foot fell out at T+1 too.
+
+The joiner's log says where the script that keeps the figure beside its player (md.X4LAN_UiReplay.AvatarStep) found
+player 1 in T+1: at (0.000001, -0.154947, -0.359397) of the cockpit, the host at (0, 0.077111, -0.915290). The figure
+stood at that wrong place then (READING: the script took the way between for a ride on a lift) and was asked for a walk
+that X4 refused (FOOT_AVATAR_NOWALK); the host's did nothing.
+
+READING: X4 answers for a walking player's place out of its controller (`0xd81ec0`: `+0x20`). b1 carries those numbers
+(24 Dec), but the joiner wrote them in the slots' pass of T+1, and the scripts of that step run before it. So they are
+written at the admission now, as pilot_absent and the missions' table are for the same reason; the pass writes them once
+more and finds nothing to change (`JOIN_HANDS ... feet=1:0`). Row JOIN_FEET tells both places.
+NOT PLAYED when written.
+
+### The same day, later: the numbers counted from the floor
+
+MEASURED in two late joins with that cure (one player 1 standing in his cockpit, one walking on a station): the figure of
+player 1 was the one thing apart at T+1 again. JOIN_FEET: the load had him at (0, 0.0778071, -0.9152896), what the host's
+own script says; the package at (1e-6, -0.1542512, -0.3593967), and that was written over it. On the host JOIN_HANDS
+stands before JOIN_WALK (`floor=1`): b1 is made before the floor is taken off, so its numbers count from the floor and the
+joiner took them for the room's. The step before this one was right about the hour of the writing and wrong about what
+was written.
+
+The package is made of a copy now, on which X4's own setter has taken the floor off (`x4/input/walker_floor.h`); the
+controller is not touched before its time. JOIN_WALK says `apart=` on the PC that made the package: the bytes of it that
+are not the controller's once the floor is off, 0 wanted. JOIN_FEET's two places should be the same to a hair.
+NOT PLAYED when written.
+
+## A guest who comes while player 1 gets into the spacesuit (27 Dec 2026)
+
+A player who asks for the spacesuit is told to the simulation some steps before X4 has them in it (3,040 and 3,058 in the
+test game late-ships-mine-0296lj2); until then `pveh_allow_until` says that another vehicle is expected. A guest who joined
+at 3,049 had no such word: their own copy of player 1 changed its vehicle and their game stopped with `foot_controller`.
+The m5 record (version 4) carries both of player 1's windows now: this one, and the one behind a left suit in which they
+may walk into a ship (`pveh_aboard_until`). The check that stopped the guest is of X4's own player alone;
+players 2 to 8 change their vehicle by our own code, whose slots travelled before.
+
+## The walking body of a player 1 who does not walk (27 Dec 2026)
+
+MEASURED in two late joins with player 1 floating in the suit at T (late-rid-0296lj2 and late-rid-0296m7): the guest took two
+shared object numbers more in its first step, both in the making of the walking body (`0xd7cf00`, called by the
+controller's update). The host took none in any step of the game, although its player 1 had walked about the ship
+before: that part of the update needs the body, so it was made before step 1. The numbers parted one step behind the join.
+
+READING: X4's update makes the body as soon as the room is ready, before it asks whether the player sits (`+0x2e0`), and
+nothing takes it away until the controller goes. The cure of 24 Dec ended it at T only while player 1 walked. It ends now
+whatever player 1 does: the update of T+1 makes it on every PC or on none.
+Players 2 to 8 keep their controller, and the body of an earlier walk, in every seat, and get no update there. A joiner has neither
+until they stand up, so the two numbers would have come with their next walk (READING; no game has shown it). Theirs end
+at T too. Who walks at T still has the save wait (`foot_at_T`).
+Rows: JOIN_WALK has `state=`, `seat=` and `slots=`; JOIN_WALK_AGAIN, on every PC behind T+1, says whether player 1 has
+a body again (`body=` alike on every PC).
+NOT PLAYED when written.
+
+## A guest who comes while player 1 flies in the spacesuit (27 Dec 2026)
+
+MEASURED (late-rid-0296m9, joined 3,545): alike for 27 steps, then the host alone ran the cue `Air` of
+`native_gate_pilot_respawn.xml` at 3,571 and took one shared number for it. The probe raises it every 30 steps while
+some player is in a spacesuit (`gate.pilot_death_in_suit`). For players 2 to 8 the answer stands in `pdeath_slots`, which
+travels with the join; for player 1 it is `pveh_in_suit`, which did not: a joiner sets it only at the window's own start.
+The record m5 (version 5) carries it as `vehicle_suit`. READING: the same flag decides how player 1's death and their way
+back into a ship are taken, so those would have parted too.
+NOT PLAYED when written.
+
+## In a ship's seat the walking body stays (27 Dec 2026)
+
+The cure above ended player 1's walking body in every state. MEASURED in the three late joins of kit 0296m9 with player 1 in
+a pilot seat (late-heat, late-field, late-dockseat): the session's X4 made it anew in T+1 and took two shared object
+numbers; the joiner's took none, although both had a body behind T+1 (JOIN_WALK_AGAIN). They were out of step at once, and
+this is the ordinary join. The joiner's X4 had made the body before T+1, while it loaded (INFERENCE from the numbers).
+With player 1 on foot (two games) and in the suit (one) the numbers of T+1 were alike.
+
+So the body, the posture and the floor stay while player 1 sits in a ship, as in every kit before 0296m9. X4 has them
+sitting (`+0x2e0`) in the suit too: what tells the two apart is `pveh_in_suit`, which a joiner has from the record's
+version 5. JOIN_WALK says `body=0 floor=0` for a seat.
+
+## Somebody fell out before the guest came (28 Dec 2026)
+
+MEASURED (third-gate-0296m20t2): player 2 of two fell out while his game loaded, a third player came in at 3,030. All 729,534
+things of the world were alike behind the first common step, the digest was not: PSTOCK_1 had one event of player 2 at the
+guest (`S2:1`) and none at the host, and the relay sent the guest away. Who fell out travels as a mask in every permit. A
+client notes the tick of the first permit that names somebody and, one delay later, lets go of all their keys and stops
+their ship. For a guest the first permit is that of T+1, so it stopped the ship of everybody who had ever fallen out in its
+first step; here a ship at rest, a ship under way would have been stopped on one PC alone.
+The record (version 6) carries the mask and the ticks; who falls out with the first permit itself keeps the guest's own.
+A player who came late and left again was no such case: that slot is absent, not dropped (txr-gone-new joined).
+C and Rust tests. NOT PLAYED when written.

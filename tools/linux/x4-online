@@ -1,9 +1,11 @@
 #!/bin/sh
 # X4 Online for Linux (Proton): the installed command (install.sh puts it into the install folder and links it from
-# ~/.local/bin). X4 opens in its multiplayer profile on the Multiplayer page; Steam must be running.
+# ~/.local/bin). X4 opens in its multiplayer profile on the Multiplayer page; for X4 from Steam, Steam must be running.
 #
 #   x4-online [play [OPTIONS]] play (the menu entry runs this); OPTIONS go to x4ls lobby, e.g. --port 47100
-#   x4-online check           what X4 Online found: Steam, X4, Proton, the prefix, where X4's profiles are
+#   x4-online check           what X4 Online found: X4 (from Steam, or from GOG with Heroic or Lutris), Proton, the prefix, where
+#                             X4's profiles are
+#   x4-online folder PATH     play the X4 in this folder (the one that holds X4.exe); folder - : look for it again
 #   x4-online steam-entry add|remove PROGRAM   the Steam library entry (Steam closed)
 #   x4-online x4ls ARGS       the launcher's own command line (for tests and support)
 #   x4-online uninstall       remove X4 Online
@@ -45,7 +47,7 @@ case $command in
     status=0
     "$PYTHON" -c "$MAIN" play "$@" > "$log" 2>&1 || status=$?
     if [ "$status" -ne 0 ]; then
-      tell "$(tail -n 4 "$log")
+      tell "$(tail -n 5 "$log")
 (the whole log: $log)"
     fi
     exit "$status"

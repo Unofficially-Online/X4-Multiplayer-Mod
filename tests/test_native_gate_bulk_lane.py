@@ -514,7 +514,8 @@ class RelayProcessTests(unittest.TestCase):
                 for peer in peers:
                     peer.close()
                 process.kill()
-                out = process.communicate()[0]
+                out = process.stdout.read()   # communicate() alone would skip, on Linux, what readline() above took in with its line
+                process.communicate()
             self.assertIn('NATIVE_GATE RELAY BULK_LANE armed', out)
             self.assertIn('NATIVE_GATE RELAY BULK_LANE on slots=1,2', out)
 

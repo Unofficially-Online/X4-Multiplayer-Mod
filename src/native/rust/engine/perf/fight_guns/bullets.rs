@@ -233,7 +233,8 @@ pub(super) fn before() {
 }
 
 /// After the walk: what is to be done.
-pub(super) const SIDE: batch::Side = batch::Side { batch: &BULLETS, jobs, joined: || (), over: |_| false, finish };
+pub(super) const SIDE: batch::Side =
+    batch::Side { batch: &BULLETS, jobs, joined: || (), over: |_| false, told: |state| state, finish };
 
 /// The bytes of site `s`: X4's and ours (`jump` = the page's jump number).
 fn bytes(page: Page, s: usize, jump: usize) -> Option<([u8; 5], [u8; 5])> {
@@ -314,8 +315,18 @@ pub(super) fn restore(page: Page, jump: usize) -> bool {
 /// Fields fb_* of the bullets.
 pub(super) fn fields(row: &mut Row<'_>) {
     const NAMES: [&str; 12] = [
-        "fb_steps", "fb_shots", "fb_quiet", "fb_gone", "fb_full", "fb_digest", "fb_ns_sort", "fb_ns_par", "fb_ns_ser",
-        "fb_ns_due", "fb_no_key", "fb_alike",
+        "fb_steps",
+        "fb_shots",
+        "fb_quiet",
+        "fb_gone",
+        "fb_full",
+        "fb_digest",
+        "fb_ns_sort",
+        "fb_ns_par",
+        "fb_ns_ser",
+        "fb_ns_due",
+        "fb_no_key",
+        "fb_alike",
     ];
     BULLETS.fields(row, NAMES, &REASONS);
     row.u64("fb_rays", RAYS.load(Relaxed));

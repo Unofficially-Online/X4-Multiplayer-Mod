@@ -4,8 +4,8 @@
 //! hold, the gate's step counter and guarded read, the status registry.
 use core::ffi::{c_char, c_int};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{
     anark_controller, anark_element, anark_lua, anark_node, anark_scene, camera, gameface, scene_manager,
     ui_controller, universe,
@@ -241,7 +241,7 @@ x4::c_api! {
             "hbox_lua.cpcall(state, function, data)";
         fn issued_tick() -> u64 = "stats.issued";
         fn ui_object() -> Address = "uif_ui_object()";
-        fn ui_held() -> c_int = "uirh_patched";
+        fn ui_held() -> c_int = "uirh_patched && stats.issued";
         fn accept_ui() -> c_int = "accept_ui()";
         fn frame_open_read() -> c_long = "InterlockedCompareExchange(&rf_frame_open, 0, 0)";
         fn qpc() -> i64 = "rf_qpc()";

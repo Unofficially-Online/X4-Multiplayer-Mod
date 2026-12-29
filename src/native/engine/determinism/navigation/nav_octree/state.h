@@ -177,12 +177,13 @@ static unsigned char *noct_snap_scratch; /* NOCT_SNAP_PARTS entries */
 static const char *noct_stage = "idle";
 /* Builds, under noct_lock: what the builder thread holds and whether the builds are closed ('sync');
  * drained and drain_join: the join (main thread). Counters: pops..waited under the lock;
- * joins..held_deferred: the join. */
+ * joins..held_deferred: the join; asks_held (under the lock): requests X4 was not asked for, because its builder
+ * thread keeps that octree after X4 refused the build. */
 static int noct_closed, noct_busy, noct_held, noct_deferred, noct_joining, noct_drained, noct_drain_join;
 static uint64_t noct_pops, noct_builds, noct_deferrals, noct_join_builds, noct_free_builds, noct_build_us,
         noct_max_build_us, noct_waited;
 static uint64_t noct_joins, noct_join_passes, noct_join_us, noct_max_join_us, noct_last_pending,
-        noct_max_pending, noct_held_deferred;
+        noct_max_pending, noct_held_deferred, noct_asks_held;
 static _Thread_local noct_context noct_ctx;
 static _Thread_local int noct_tls_snapshot; /* the last slot 1 on this thread was filled from a snapshot */
 /* The rows' ring, written under the lock at an interlocked index; failures counted interlocked. */

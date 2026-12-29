@@ -4,8 +4,8 @@
 //! pointer are reached through imports.
 use core::ffi::c_void;
 
-use x4::c::{c_int, c_uint, flag, slice_mut};
 use crate::win_ffi::c_ulong;
+use x4::c::{c_int, c_uint, flag, slice_mut};
 
 use super::lua_export;
 use super::shift_set::{frame, overlaps, owned, restore, unpatch_copy};

@@ -12,6 +12,8 @@ pub const POINT_FLOOR: i32 = attention_level::proposed::NEARBY as i32;
 pub const CLASS_SEARCH_DEPTH: usize = 16;
 /// Parents followed when a chain of levels is recomputed.
 pub const CHAIN_DEPTH: usize = 17;
+/// Neighbouring zones asked at one latch at most.
+pub const NEIGHBOURS_MAX: usize = 512;
 
 /// Phantom players at most.
 pub const PHANTOMS_MAX: usize = 16;
@@ -230,6 +232,8 @@ pub struct LatchSet {
     pub zone_ids: [u64; POINTS_MAX],
     /// The zone a point left for another sector, or none.
     pub left: [Option<Component>; POINTS_MAX],
+    /// The zone a point came into since the last latch, or none.
+    pub entered: [Option<Component>; POINTS_MAX],
 }
 
 impl LatchSet {
@@ -246,5 +250,6 @@ impl LatchSet {
         zones: [None; POINTS_MAX],
         zone_ids: [0; POINTS_MAX],
         left: [None; POINTS_MAX],
+        entered: [None; POINTS_MAX],
     };
 }

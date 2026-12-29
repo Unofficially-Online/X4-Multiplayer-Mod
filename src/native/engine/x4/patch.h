@@ -183,6 +183,12 @@ static void x4_patch_aim_call(x4_patch_site *site, const x4_site *fact, const ch
         site->aimed = 1;
     }
 }
+/* call rel32 (e8 d32) whose answer nobody uses becomes one nop as long: X4 goes on without the call. */
+static inline void x4_patch_aim_no_call(x4_patch_site *site, const x4_site *fact, const char *owner) {
+    static const unsigned char none[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+    x4_patch_aim_call(site, fact, owner, X4P(fact->target));
+    memcpy(site->ours, none, sizeof(none));
+}
 /* A short conditional jump (7x d8) becomes the jump it makes (eb d8): X4 never runs what stands behind it. */
 static inline void x4_patch_aim_always(x4_patch_site *site, const x4_site *fact, const char *owner) {
     if (x4_patch_aim_span(site, fact, owner, X4_SITE_BRANCH, 2u, 0u) && fact->original) {
@@ -336,24 +342,28 @@ static int x4_patch_restore(x4_patch_site *site) {
 
 /* X4's bytes of [rva, rva+size) at base into copy, with every installed site in the range read as X4's
  * original bytes. 0 when a site there holds anything but X4's bytes or ours. Displacements are
- * image-relative, so any base holding X4's bytes works. */
+ * image-relative, so any base holding X4's bytes works. A site is looked for where it lies in the running
+ * build: a function that GOG's X4 has compiled otherwise holds it at another distance from its start (the
+ * save's call at 0x9f1a2b: 0xc5b bytes behind it in 9.00, 0x121e there). */
 static int x4_patch_read_original(const unsigned char *base, unsigned rva, unsigned size,
                                   unsigned char *copy) {
     if (!base || !read_local(X4B(base, rva), copy, size)) {
         return 0;
     }
+    const size_t from = x4_rva(rva);
     for (const x4_patch_site *site = x4_patches_installed; site; site = site->next) {
-        const unsigned at = site->at + site->skip, n = site->length - site->skip;
-        if (!site->installed || at < rva || at + n > rva + size) {
+        const unsigned n = site->length - site->skip;
+        const size_t at = x4_rva((size_t)site->at + site->skip);
+        if (!site->installed || at < from || at + n > from + size) {
             continue;
         }
-        if (!memcmp(copy + (at - rva), site->original + site->skip, n)) {
+        if (!memcmp(copy + (at - from), site->original + site->skip, n)) {
             continue;
         }
-        if (!site->aimed || memcmp(copy + (at - rva), site->ours + site->skip, n)) {
+        if (!site->aimed || memcmp(copy + (at - from), site->ours + site->skip, n)) {
             return 0;
         }
-        memcpy(copy + (at - rva), site->original + site->skip, n);
+        memcpy(copy + (at - from), site->original + site->skip, n);
     }
     return 1;
 }

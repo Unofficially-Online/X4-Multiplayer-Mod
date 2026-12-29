@@ -1,9 +1,9 @@
 //! What the C unit sees of timed sweep while C code still reads it (tools/dev/rust_shell.py). The entry hook,
 //! its pins, page and arming, and the ring of observed rows with its lock stay C (c_kept.h, c_kept_row.h,
 //! c_shared_page.h, c_shared_ring.h).
+use crate::win_ffi::c_ulong;
 use x4::Row;
 use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
-use crate::win_ffi::c_ulong;
 
 use super::state::STATE;
 use super::types::{
@@ -63,6 +63,7 @@ x4::c_api! {
         fn accept_ui() -> c_int = "accept_ui()";
         fn stats_issued() -> u64 = "stats.issued";
         fn main_thread() -> c_ulong = "main_thread";
+        fn saver() -> c_int = "tsw_saver";
         fn ui_thread() -> c_ulong = "ui_thread";
         fn view_ui_scope() -> c_uint = "view_ui_scope()";
         fn animl_local_context() -> c_uint = "animl_local_context()";

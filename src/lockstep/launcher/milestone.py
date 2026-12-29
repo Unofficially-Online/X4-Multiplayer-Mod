@@ -198,10 +198,22 @@ def _another_ship(pool, sector=None, seat=False, shared=False):
     return min(fit, key=lambda i: (bool(pool[i].get('helm')), pool[i].get('sector') != sector, i), default=None)
 
 
+def late_place(place, n):
+    """Where the ship of a player who comes late is made at a start's place (gamestarts.template 'place'), n: how many ships
+    stand there already. A start with a spot of its own: beside them. One without ('near': it begins docked or on foot, or
+    names a sector alone, as most of the mods' starts do): X4's own search for a free place around it, as a new game does it.
+    Every PC asks at the same step and the search is one in every session (docs/native/history/safe_pos.md)."""
+    _, _, _, session_start = tools()
+    at = {axis: int(round(place[axis])) for axis in 'xyz'}
+    if place.get('near'):
+        return dict(at, near=True)
+    return dict(at, x=at['x'] + n * session_start.gamestarts.SAME_START_OFFSET)
+
+
 def _replacement_hull(k, slot_info, first, catalog):
     """Deterministic starter hull dict for a returning slot `k` whose ship was sold/dismantled while on foot and
     whose company owns no other pilotable ships in the save. Uses the slot's start (falling back to the game's
-    new-player start if the slot's start is shipless) and places the hull in open space without <safepos>."""
+    new-player start if the slot's start is shipless); at a start without a spot of its own X4 finds a free place (late_place)."""
     _, _, _, session_start = tools()
     gs = session_start.gamestarts
     galaxy = gs.galaxy_of(catalog.record(first['base_start']))
@@ -223,12 +235,8 @@ def _replacement_hull(k, slot_info, first, catalog):
     if tpl is None:
         return None
     place = tpl['place']
-    near_xy = 6000 if place.get('zone') else 5000
-    px = int(round(place['x'] + (near_xy if place.get('near') else 0) + (int(k) - 1) * gs.SAME_START_OFFSET))
-    py = int(round(place['y'] + (2000 if place.get('near') else 0)))
-    pz = int(round(place['z'] + (near_xy if place.get('near') else 0)))
-    hull = dict(tpl['ship'], zone=place.get('zone'), sector=place['sector'],
-                x=px, y=py, z=pz, yaw=int(round(place['yaw'])), seed=session_start.HULL_SEED + int(k), pilot=False)
+    hull = dict(tpl['ship'], zone=place.get('zone'), sector=place['sector'], **late_place(place, int(k) - 1),
+                yaw=int(round(place['yaw'])), seed=session_start.HULL_SEED + int(k), pilot=False)
     session_start._check_hull(hull, int(k))
     return hull
 
@@ -288,6 +296,7 @@ class ContinueOptions:
     slot_starts: dict = field(default_factory=dict)  # {slot: gamestart id} stock start picks applied on continue
     card_rules: dict = field(default_factory=lambda: {'cards': True, 'creative': True, 'budget': None,
                                                       'relations': True, 'relation_points': None})
+    add_dlcs: tuple = ()             # DLCs the save lacks, taken in by player 1's X4 alone (game.ADD_FILE); every other place is open
 
 
 def sha256(path):
@@ -356,7 +365,8 @@ def _saved(text):
 
 def player_state(lines):
     """A saved player component's own inventory, blueprints and research (its direct children; not those of the
-    components below it), and whether it flew in travel mode (X4 writes that into every player's own line)."""
+    components below it), what scripts keep on it, and whether it flew in travel mode (X4 writes that into every player's
+    own line)."""
     element = ET.fromstring(b''.join(lines))
     inventory, blueprints, research = [], [], []
     for child in element:
@@ -373,7 +383,7 @@ def player_state(lines):
     for item in inventory:
         merged[item['ware']] = merged.get(item['ware'], 0) + item['amount']
     return {'inventory': [{'ware': w, 'amount': n} for w, n in sorted(merged.items())],
-            'blueprints': sorted(set(blueprints)), 'research': sorted(set(research)),
+            'blueprints': sorted(set(blueprints)), 'research': sorted(set(research)), 'memory': tools_refs().memory_of(element),
             **({'travel': True} if element.get('activity') == 'travel' else {})}
 
 
@@ -754,7 +764,7 @@ class BesideCopy:
                 kept, removed, rep, tal, marks = pickle.loads((self.box / 'result.pickle').read_bytes())
                 if self.fast:
                     os.replace(self.box / self.out.name, self.out)
-                if self.fast or self.write(marks, edits):
+                if self.fast or self.write(marks, edits, removed):
                     report.update(rep)
                     tally.update(tal)
                     return kept, removed
@@ -775,7 +785,7 @@ class BesideCopy:
         except OSError:
             return False
 
-    def write(self, marks, edits):
+    def write(self, marks, edits, removed=None):
         """The continued save: the child's copy with every edit at its line, deflated as gz_writer does. False (why
         said) when an edited line is not in the copy as it is."""
         import mmap
@@ -788,7 +798,7 @@ class BesideCopy:
                 if place is None or place[0] < at:
                     self.why = f'line {number} of an edit is not in the copy as it is'
                     return False
-                pieces.append((at, place[0], rewrite(bytes(data[place[0]:place[1]]), edits[number])))
+                pieces.append((at, place[0], rewrite(bytes(data[place[0]:place[1]]), edits[number], removed)))
                 at = place[1]
             view = memoryview(data) if data is not None else memoryview(b'')
             try:
@@ -1232,7 +1242,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
                 if text.startswith(areaevent.STARTS):
                     line = areas.line(line)
                 if number in edits:
-                    sink.write(refs.rewrite(line, edits.pop(number)))
+                    sink.write(refs.rewrite(line, edits.pop(number), removed))
                     continue
                 before = target.tell() if marks is not None else 0
                 sink.write(line)
@@ -1395,6 +1405,8 @@ def slot_state(k, sidecar, removed, mode, slots=()):
     inventory = row.get('inventory') if row.get('inventory') is not None else saved.get('inventory') or before.get('inventory') or []
     state = {'inventory': sorted(inventory, key=lambda i: i['ware']), 'walking': bool(row.get('walking')),
              'player_saved': bool(saved), 'active': row.get('active') or before.get('active'), 'post': row.get('post') or before.get('post'),
+             'memory': tools_refs().memory_state(player_of(k, sidecar, removed, slots or [k]), saved['memory'])
+             if saved.get('memory') else before.get('memory'),
              'throttle': row.get('throttle'), **({'inventory_unread': True} if unread else {}),
              **({'travel': True} if saved.get('travel') else {})}
     if mode == 'factions':   # coop: the one shared library is X4's player's, kept in the save
@@ -1551,10 +1563,17 @@ def parked(sidecar, slots):
     return {k: ship for k, ship in ships.items() if ship and ship != own}
 
 
+def suit_ships(k, sidecar, removed, slots):
+    """The ship slot k, out in its spacesuit at the save, left, as the save knows it: its row's 'left', which the game wrote, then
+    what its player object last controlled (absent while that object is off X4's tree: anybody walks, or its player is away)."""
+    row = (sidecar.get('slots') or {}).get(str(k)) or {}
+    return row.get('left'), (removed.get(player_of(k, sidecar, removed, slots) or '') or {}).get('home')
+
+
 def suit_left(k, sidecar, first, removed, slots):
-    """The ship slot k, out in its spacesuit at the save, left: what its player object last controlled, else (it is off X4's tree
-    while anybody walks, or its player away) its ship at the session's start."""
-    return (removed.get(player_of(k, sidecar, removed, slots) or '') or {}).get('home') or (first.get('hulls') or {}).get(str(k))
+    """The ship slot k, out in its spacesuit at the save, left (suit_ships), else its ship at the session's start."""
+    left, last = suit_ships(k, sidecar, removed, slots)
+    return left or last or (first.get('hulls') or {}).get(str(k))
 
 
 def theirs(sidecar, first, removed, slots, look, around=None):
@@ -1571,8 +1590,8 @@ def theirs(sidecar, first, removed, slots, look, around=None):
     got = look(sorted({ship for ship in named.values() if ship})) if any(named.values()) else {}
     for k in slots:
         if (got.get(named[k]) or {}).get('class') == SUIT:
-            saved = (removed.get(player_of(k, sidecar, removed, slots) or '') or {}).get('home')
-            ships[k] = saved or (around if around and around not in (own, *ships.values()) else
+            left, last = suit_ships(k, sidecar, removed, slots)
+            ships[k] = left or last or (around if around and around not in (own, *ships.values()) else
                                  suit_left(k, sidecar, first, removed, slots))
     return {k: ship for k, ship in ships.items() if ship and (ship != own or seats.get(k) == ship)}
 
@@ -1654,11 +1673,11 @@ def earlier_save(save, sidecar):
     return best and (best[1], best[2], played(sidecar) - best[0])
 
 
-def suit_home(k, saved, first, components, taken, company):
-    """The ship slot k, out in its spacesuit at the save, left: its way home (its saved player object's
-    'home', SUIT), else the slot's ship at the session's start (first['hulls']); one of the save, its company's, no other
-    slot's and no wreck. None when neither is (they gave it away, it was destroyed)."""
-    for ship in (saved.get('home'), (first.get('hulls') or {}).get(str(k))):
+def suit_home(k, left, first, components, taken, company):
+    """The ship slot k, out in its spacesuit at the save, left: its way home (`left`: suit_ships), else the slot's ship at the
+    session's start (first['hulls']); one of the save, its company's, no other slot's and no wreck. None when none is (they
+    gave it away, it was destroyed)."""
+    for ship in (*left, (first.get('hulls') or {}).get(str(k))):
         got = components.get(ship) if ship else None
         if got and (got['class'] or '').startswith('ship_') and got['owner'] == company and ship not in taken \
                 and not got.get('wreck'):
@@ -1684,10 +1703,17 @@ def waiting(sidecar):
 def never_joined(sidecar, opened):
     """The slots of the session that saved that were open for a hot join (`opened`, its recipe's) and never joined: their
     SAVE_SLOT row names their ship (the session's, or a new player's made at its tick 12) and no player object of their own;
-    not a returning player who did not come back in it (waiting): one who played the game before."""
+    not a returning player who did not come back in it (waiting): one who played the game before. A save made before tick 12
+    has no ship for them yet: a row with neither ship, player nor name is such a slot too (27 Dec: a host's game stopped at
+    its first step; the restart took his seven open slots for players who were away, parked them and nobody could join)."""
     rows, back = sidecar.get('slots') or {}, waiting(sidecar)
-    return sorted(k for k in opened if (rows.get(str(k)) or {}).get('ship') and not (rows.get(str(k)) or {}).get('player')
-                  and k not in back)
+
+    def empty(row):
+        if not isinstance(row, dict) or row.get('player'):
+            return False
+        return bool(row.get('ship')) or row.get('inventory') is None and not any(
+            row.get(part) for part in ('chat', 'walking', 'post', 'aboard', 'left', 'inventory_failed'))
+    return sorted(k for k in opened if empty(rows.get(str(k))) and k not in back)
 
 
 def left_out_slots(sidecar, recipe=None):
@@ -1779,8 +1805,7 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
             ship, got = sits, components[sits]
         home = None
         if got is not None and got['class'] == SUIT:   # out in the spacesuit at the save: in it again, where it was
-            saved = removed.get(player_of(k, sidecar, removed, all_slots) or '') or {}
-            home = suit_home(k, saved, first, components, {header['player']['ship'], *hulls.values()}, company_of(k, sidecar, out['mode']))
+            home = suit_home(k, suit_ships(k, sidecar, removed, all_slots), first, components, {header['player']['ship'], *hulls.values()}, company_of(k, sidecar, out['mode']))
             state.update(suit=ship, home=home or '', throttle=None)   # the ship it left was not flown
         place = dict((places or {}).get(k) or {}) if on_foot_or_aboard and 'suit' not in state else None
         state['figure'] = (place or {}).pop('figure', None)
@@ -1888,7 +1913,7 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
              'story': sidecar.get('story'), 'milestone': sidecar.get('milestone'), 'slot': sidecar.get('slot'),
              'title': sidecar.get('title'), 'tick': sidecar['tick'],
              'from': {'file': Path(sidecar.get('file') or '').name, 'sha256': sidecar['sha256']},
-             'slots': {k: {**{part: v[part] for part in ('inventory', 'blueprints', 'research', 'active', 'post', 'throttle', 'travel', 'foot',
+             'slots': {k: {**{part: v[part] for part in ('inventory', 'blueprints', 'research', 'memory', 'active', 'post', 'throttle', 'travel', 'foot',
                                                                'put_back') if v.get(part) is not None},
                            **({'suit': v['home']} if 'suit' in v else {})}
                        for k, v in slots_state.items()}}
@@ -1904,6 +1929,7 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
         out.pop('late_slots', None)
     if still_late:
         block['late'] = still_late
+    fresh = [k for k in fresh if k not in still_late]   # new again, its hull and story made as at the first try: not twice
     if fresh:   # never joined: no story of its own begun yet (it begins at its handover, as a new player's)
         block['fresh'] = fresh
     milestones.check_continue(block)
@@ -1968,6 +1994,27 @@ def pool_factions(save):
                 elif b'x4lan_player' in line:
                     found.update(int(m.group(1)) for m in pattern.finditer(line))
     return found
+
+
+ADD_SEATS = ('player {k} was {where} at this save. Save once with everybody in the seat of their own ship, then add the DLC: '
+             'a player who is away while it is added begins in that seat')
+
+
+def add_refusal(save, sidecar, names, states=None):
+    """Why the DLCs `names` are not added to the game of `save` (game.ADD_FILE; None: they are). The players 2..N are away
+    while player 1's X4 takes them in, and an away player's place is their own ship's seat: a room, a post aboard another ship
+    or the spacesuit would be lost with the save made then. So only a save in which everybody sat there is taken, player 1
+    too (one rule to say and to keep). states: continue_session's, once they are known (only they say the spacesuit)."""
+    from . import game as x4game
+    why = x4game.add_refusal(save, names) if states is None else None
+    for k in range(1, int(sidecar['session']['players']) + 1):
+        row = (sidecar.get('slots') or {}).get(str(k))
+        where = ('somewhere the save does not say' if not row else 'on foot' if row.get('walking') else
+                 "aboard another player's ship" if aboard_of(sidecar, k) else
+                 'out in the spacesuit' if ((states or {}).get(str(k)) or {}).get('suit') else None)
+        if why is None and where:
+            why = ADD_SEATS.format(k=k, where=where)
+    return why
 
 
 def open_refusal(saved_players, players, opened, fresh=()):
@@ -2074,14 +2121,21 @@ def hq_plots(session, catalog, log=print, environ=None):
     that has no copy of the headquarters plot yet gets its own (session_start.hq_plot, ON BY DEFAULT; X4LS_HQ_PLOTS=0
     leaves the session as saved), begun in this session in that slot's scope (the continue block's 'new_plots': the
     probe begins only those of a slot that played before; its other stories run on from the save). Games made before
-    19 Dec ran the plot for player 1 alone: player 2's headquarters had no office, no lab and no mentor. Changed in
-    place; returns {slot: [copy, ...]} of what was added."""
+    19 Dec ran the plot for player 1 alone: player 2's headquarters had no office, no lab and no mentor.
+    And a slot 2..N with a Terran start in a game of a Terran start, whose one Terran way to the headquarters is under way or
+    still to come: its own copy too, told so (plot_copies.own_hq_entry), which starts nothing and waits: that way's end
+    then hands the station to the company of the player who flew it (games made before 27 Dec gave it to player 1's).
+    One shared company: shared_plots. Changed in place; returns {slot: [copy, ...]} of what was added."""
     _, _, _, session_start = tools()
     env = os.environ if environ is None else environ
     block = session.get('continue') or {}
-    if session.get('mode') != 'factions' or env.get('X4LS_HQ_PLOTS', '1') == '0' or not isinstance(session.get('slots'), dict):
+    if env.get('X4LS_HQ_PLOTS', '1') == '0' or not isinstance(session.get('slots'), dict):
         return {}
-    added = {}
+    if session.get('mode') != 'factions':
+        return shared_plots(session, catalog, log, environ)
+    added, waits = {}, set()
+    copies = session_start.plot_copies
+    begins = session_start.way_data(catalog)[0]
     for key in sorted(session['slots'], key=int):
         if int(key) < 2:
             continue
@@ -2090,7 +2144,14 @@ def hq_plots(session, catalog, log=print, environ=None):
         have = [e.get('script') for e in slot.get('plots') or [] if isinstance(e, dict)]
         try:
             e = session_start.hq_plot(catalog, start, int(key), session['mode'], have)
-        except session_start.SessionError as error:
+            if (e is None and start in begins and session.get('base_start') in begins and
+                    copies.PLOTS[copies.HQ]['script'] not in have and
+                    any(isinstance(p, dict) and p.get('id') == copies.STORY for p in slot.get('plots') or [])):
+                e = copies.own_hq_entry(int(key), catalog.scripts, session_start.identity.pool(int(key)), start,
+                                        session_start.start_states(catalog, start), terran=True)
+                if e is not None:
+                    waits.add(int(key))
+        except (session_start.SessionError, copies.PlotError) as error:
             log(f'slot {key}: the headquarters plot is not given as its own copy ({error})')
             continue
         if e is None:
@@ -2099,33 +2160,86 @@ def hq_plots(session, catalog, log=print, environ=None):
         added[int(key)] = [e['copy']]
     if added:
         late = set(block.get('late') or ()) | set(block.get('fresh') or ())
-        new = sorted([k, c] for k, copies in added.items() if k not in late for c in copies)
+        new = sorted([k, c] for k, made in added.items() if k not in late for c in made)
         if new:
             block['new_plots'] = sorted((block.get('new_plots') or []) + new)
-        for k, copies in sorted(added.items()):
-            log(f"slot {k}: its start comes with the headquarters: the headquarters plot is its own ({', '.join(copies)}): the "
+        for k, made in sorted(added.items()):
+            if k in waits:
+                log(f"slot {k}: a Terran start in a company of its own: the headquarters plot is its own ({', '.join(made)}) and "
+                    'waits: the station at the end of the Terran way goes to the company of the player who flew it')
+                continue
+            log(f"slot {k}: its start comes with the headquarters: the headquarters plot is its own ({', '.join(made)}): the "
                 "office, Boso Ta's lab and its mentor in its company's headquarters, begun in this session")
     return added
+
+
+def shared_plots_missing(session, environ=None):
+    """Whether a continued session of one shared company was saved before its players had the usual way to a headquarters each."""
+    _, _, _, session_start = tools()
+    script, block = session_start.plot_copies.PLOTS[session_start.plot_copies.HQ]['script'], session.get('continue') or {}
+    comers = set(block.get('late') or ()) | set(block.get('fresh') or ())
+    slots = session.get('slots')
+    return (session.get('mode') != 'factions' and (os.environ if environ is None else environ).get('X4LS_HQ_PLOTS', '1') != '0'
+            and isinstance(slots, dict) and bool(slots) and not session.get('template') and not session.get('own_plots') and not any(
+                e.get('script') == script for key in slots if int(key) not in comers for e in slots[key].get('plots') or [] if isinstance(e, dict)))
+
+
+def shared_plots(session, catalog, log=print, environ=None):
+    """A continued session of one shared company saved before every player had the usual way to a headquarters (owner, 27 Dec):
+    each player gets it now as a copy of their own, player 1's in 'own_plots', begun in this session (plot_copies.shared_hq_entry;
+    X4's own script, half played or ended, stays whose it is, and the copy of that player leaves at once: X4LAN_Sleep and
+    X4LAN_HolderTold in native_gate_hq_usual_way.xml look at the running game, the launcher does not guess). A base start that
+    comes with a headquarters: player 1 has theirs, as in a new game. Nothing when this game data has no such script, for a
+    template, and once the copies are there. Changed in place; returns {slot: [copy, ...]}."""
+    _, _, _, session_start = tools()
+    copies = session_start.plot_copies
+    script, block = copies.PLOTS[copies.HQ]['script'], session.get('continue') or {}
+    comers = set(block.get('late') or ()) | set(block.get('fresh') or ())
+    if not shared_plots_missing(session, environ) or getattr(catalog, 'scripts', None) is None:
+        return {}
+    begins, base, added = session_start.way_data(catalog)[0], session.get('base_start'), {}
+    try:
+        for key in sorted(session['slots'], key=int):
+            slot = session['slots'][key]
+            if int(key) < 2 or any(isinstance(e, dict) and e.get('script') == script for e in slot.get('plots') or []):
+                continue
+            e = copies.shared_hq_entry(int(key), catalog.scripts, (slot.get('gamestart') or base) in begins)
+            if e is not None:
+                added[int(key)] = e
+        if added and not copies.hq_start(session_start.start_states(catalog, base)):
+            added[1] = copies.shared_hq_entry(1, catalog.scripts, base in begins)
+    except copies.PlotError as error:
+        log(f'the usual way to a headquarters is not given to every player ({error})')
+        return {}
+    for k, e in sorted(added.items()):
+        if k == 1:
+            session['own_plots'] = [e]
+        else:
+            session['slots'][str(k)]['plots'] = list(session['slots'][str(k)].get('plots') or []) + [e]
+    new = sorted([k, e['copy']] for k, e in added.items() if k not in comers)
+    if new:
+        block['new_plots'] = sorted((block.get('new_plots') or []) + new)
+    if added:
+        log(f"players {', '.join(map(str, sorted(added)))}: X4's usual way to a headquarters is each one's own from now on: the company "
+            'gets every station that is played for; a way already begun stays with the player who plays it')
+    return {k: [e['copy']] for k, e in sorted(added.items())}
 
 
 def late_spec(catalog, base, start, players, mode):
     """The slots of a session begun with `base` whose slots 2..players each take `start` as the new players of a continued
     game do: the ship-only form, in coop without the parts the company keeps. ContinueError says why a new player cannot
-    take it. This is the one check of such a start: late_slots makes the new players by it, and the Continue page offers
-    only the starts it lets through (hoststarts.new_player_refusal)."""
+    take it. This is the one check of such a start: late_slots makes the new players by it, and the Continue page greys
+    every start it refuses, with its words (hoststarts.new_player_refusal). A start without a spot in space (docked, on foot
+    with a ship of its own, a sector alone) keeps its hull's 'near': X4 finds the free place (late_place)."""
     _, _, _, session_start = tools()
     gs = session_start.gamestarts
     keys = list(range(2, players + 1))
     omit = {k: ['world'] + (list(COOP_LATE_OMIT) if mode == 'coop' else []) for k in keys}
     try:
         story = keys if gs.template(catalog, start, world=True, galaxy=gs.galaxy_of(catalog.record(base))).get('story') else ()
-        slots = session_start.build_spec(catalog, base, players, mode, {k: start for k in keys}, omit, story=story)['slots']
+        return session_start.build_spec(catalog, base, players, mode, {k: start for k in keys}, omit, story=story)['slots']
     except (session_start.SessionError, gs.CatalogError) as error:
         raise ContinueError(f'new players cannot start with {start}: {error}') from None
-    if any(slot['hull'].get('near') for slot in slots.values()):
-        raise ContinueError(f'new players cannot start with {start}: it begins docked or on foot, and its ship would need a '
-                            "safe place found at random (choose a start in a ship in open space)")
-    return slots
 
 
 def late_slots(first, players, start, catalog):
@@ -2239,15 +2353,8 @@ def apply_continue_starts(session, slot_cards, slot_starts, catalog, card_rules=
         place = tpl['place']
         n = used.get(sid, 0)
         used[sid] = n + 1
-        # Sector-only custom starts (e.g. X4 Custom Game Editor saves with <location sector="..."/>) and docked/on-foot
-        # starts set place['near']=True because capture normally runs <safepos>. Late hulls run inside lockstep without
-        # <safepos>, so place them deterministically in open space at an explicit offset clear of origin/station geometry.
-        near_xy = 6000 if place.get('zone') else 5000
-        px = place['x'] + (near_xy if place.get('near') else 0) + n * gs.SAME_START_OFFSET
-        py = place['y'] + (2000 if place.get('near') else 0)
-        pz = place['z'] + (near_xy if place.get('near') else 0)
-        hull = dict(tpl['ship'], zone=place['zone'], sector=place['sector'],
-                    x=px, y=py, z=pz, yaw=place['yaw'], seed=session_start.HULL_SEED + k, pilot=False)
+        hull = dict(tpl['ship'], zone=place['zone'], sector=place['sector'], **late_place(place, n),
+                    yaw=place['yaw'], seed=session_start.HULL_SEED + k, pilot=False)
         try:
             session_start._check_hull(hull, k)
         except session_start.SessionError as error:
@@ -2397,6 +2504,11 @@ def watch_copies(session, root, log=print):
     return changed, kept
 
 
+def copy_entries(session):
+    """Every plot copy entry of a session.json, player 1's own ('own_plots', one shared company) and the slots'."""
+    return list(session.get('own_plots') or []) + [e for slot in (session.get('slots') or {}).values() for e in slot.get('plots') or []]
+
+
 def step_definitions(sidecar, first, log=print, overlay=None, gamedata=None):
     """definition(script) for the repoint's lost listeners (native_gate_player_refs.defined_waiting): the scripts' md from
     this PC's unpacked game data, the first session's overlay (OVERLAY, else the sidecar's) and our own scripts (tools/dev,
@@ -2404,8 +2516,7 @@ def step_definitions(sidecar, first, log=print, overlay=None, gamedata=None):
     of md.LIB_Generic's; the game data then is found (or unpacked) once (gamedata: the continue's own lookup, a function
     giving the folder or None; default game_data_root)."""
     refs = tools_refs()
-    aliases = {e['copy']: e['script'] for slot in (first.get('slots') or {}).values() for e in slot.get('plots') or []
-               if isinstance(e, dict) and e.get('copy') and e.get('script')}
+    aliases = {e['copy']: e['script'] for e in copy_entries(first) if isinstance(e, dict) and e.get('copy') and e.get('script')}
     state = {}
 
     def definition(script):
@@ -2436,8 +2547,9 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     objects = refs.objects_of(rows)
     s = refs.scan(save, objects, look=look) if look is not None else refs.scan(save, objects)
     log(f'player references: the save was read {s.how}')
-    scripts = milestones.script_owners(first.get('slots'))
-    stock = {e['script'] for slot in (first.get('slots') or {}).values() for e in slot.get('plots') or []} | set(session_start.session_base_story(first))
+    scripts = dict(milestones.script_owners(first.get('slots')), **{e['copy']: 1 for e in first.get('own_plots') or []})
+    # (a plot of one shared company: X4's own script is nobody's or the player's who holds it, never player 1's by name)
+    stock = {e['script'] for e in copy_entries(first) if not e.get('shares')} | set(session_start.session_base_story(first))
     missions = refs.mission_owners(s, scripts, stock)
     log(f"missions: {len(missions)} in the save, owners {','.join(str(k) for k in missions) or '-'} (0: nobody's)")
     # X4's own active mission is slot 1's after the continue: another player's is taken off in the copy (an older build's save)
@@ -2450,12 +2562,13 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         wanted = s.players[0] if len(s.players) == 1 else None
     if wanted is None:
         log("player references: X4's own player object is not named by the sidecar; not repointed")
-        return {'keep': None, 'edits': dict(active), 'block': None, 'missions': refs.saved_owners(s, missions),
-                'mission_keys': refs.mission_keys(s), 'look': getattr(s, 'look', None)}
+        return {'keep': None, 'edits': refs.memory_place(s, active), 'block': None, 'missions': refs.saved_owners(s, missions),
+                'mission_keys': refs.mission_keys(s), 'look': getattr(s, 'look', None), 'marks': refs.memory_marks(s)}
     removed = {o for o in s.players if o != wanted}
     findings, counts = refs.judge(s, objects, removed, scripts, wanted)
     try:
-        p = refs.plan(s, findings, objects, wanted, step_definitions(sidecar, first, log, overlay, gamedata))
+        p = refs.plan(s, findings, objects, wanted, step_definitions(sidecar, first, log, overlay, gamedata),
+                      before=(first.get('continue') or {}).get('refs'))
     except refs.RefsError as error:
         log(f'player references: NOT repointed ({error}); {len(findings)} finding(s) stay')
         p = None
@@ -2468,15 +2581,17 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
                                              f"(variables {', '.join(p.vars) or '-'}), protected ships signalled "
                                              f"{len(p.ships)} ({p.counts['signal']} reference(s)); named only "
                                              f"{p.counts['none'] + p.counts['unsupported']} (player-refs.txt)" if p else ''))
+    if p and p.taken:
+        log(f'player references: {p.taken} more wait in the save for a player who was away in that game')
     edits = dict(p.edits) if p else {}
     for line, edit in active.items():
         if line in edits:   # the line holds a reference to repoint too: the probe's continue repairs it at its claim tick
             log("active mission: its line holds a player reference as well; repaired in the game, not in the copy")
         else:
             edits[line] = edit
-    return {'keep': f'{wanted:016x}', 'edits': edits, 'block': refs.block(p) if p and (p.entries or p.ships) else None,
+    return {'keep': f'{wanted:016x}', 'edits': refs.memory_place(s, edits), 'block': refs.block(p) if p and (p.entries or p.ships) else None,
             'missions': refs.saved_owners(s, missions), 'mission_keys': refs.mission_keys(s),
-            'look': getattr(s, 'look', None)}   # a course nobody's
+            'look': getattr(s, 'look', None), 'marks': refs.memory_marks(s)}   # a course nobody's
 
 
 def saved_game_of(sidecar):
@@ -2620,13 +2735,20 @@ def prepare(o, log=print):
         why = late_refusal(int(first['players']), first['players'] if o.players is None else o.players, first['mode'], pools)
         if why:
             raise ContinueError(why)
+    if o.add_dlcs:
+        why = 'new players come after the DLC is in, from the save made then' if late or o.new_start or o.slot_cards or o.slot_starts \
+            else add_refusal(save, sidecar, o.add_dlcs)
+        if why:
+            raise ContinueError(f'{save.name}: no DLC is added: {why}')
+        o.open = tuple(range(2, int(first['players']) + 1))   # nobody plays there until the new save is continued
     why = open_refusal(int(first['players']), o.players, o.open, never_joined(sidecar, opened_before))
     if why:
         raise ContinueError(why)
     out.mkdir(parents=True)
     prepared = out / SESSION_SAVE
     log(f"continue: {sidecar['name']} ({sidecar.get('title') or '-'}), tick {sidecar['tick']}, {save.stat().st_size / 1e6:.1f} MB")
-    rest = None if o.keep_flight else [((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(1, first['players'] + 1)]
+    rest = None if o.keep_flight else [((sidecar.get('slots') or {}).get(str(k)) or {}).get(what)   # left: a suit's way home
+                                       for k in range(1, first['players'] + 1) for what in ('ship', 'left')]
     flight = {}
     pilots = [(row['player'], row.get('ship')) for k in range(2, first['players'] + 1)
               if (row := (sidecar.get('slots') or {}).get(str(k)) or {}).get('player') and at_helm(sidecar, k)]
@@ -2648,6 +2770,7 @@ def prepare(o, log=print):
         init_ids = {int(i, 16) for i in [
             keep, own_ship,
             *((rows.get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)),
+            *(row.get('left') for row in rows.values()),
             *(first.get('hulls') or {}).values(),
             *(at['room'] for at in posts if at),
         ] if i}
@@ -2683,6 +2806,11 @@ def prepare(o, log=print):
     if tally.get('areas'):
         log(f"mining areas: {tally['areas']} waiting answer(s) that end X4 at the load taken out of the save; full again in "
             f'{areaevent.FILLS // 60} minutes of play')
+    for saved, what in sorted(removed.items()):
+        held = what.get('memory') or {}
+        if held.get('values') or held.get('left'):
+            log(f"player object {saved}: {len(held['values'])} value(s) scripts keep on it go to its new one"
+                + (f", {len(held['left'])} do not ({', '.join(held['left'][:6])})" if held['left'] else ''))
     copied = time.monotonic()
     log(stage_row(scanned - began, copied - scanned, tools_refs().spans_on(), runs_on(), tally))
     if o.keep_flight:
@@ -2696,6 +2824,7 @@ def prepare(o, log=print):
     ships = [s for s in (((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)) if s]
     ships += [v['ship'] for v in removed.values() if v.get('ship')]
     ships += [v['home'] for v in removed.values() if v.get('home')]   # suits' ships
+    ships += [row['left'] for row in (sidecar.get('slots') or {}).values() if row.get('left')]   # ...by the slots' own rows
     named = set(ships)   # the other slots' by the save: what player 1 flew last is theirs, though it was another slot's start ship
     ships += (first.get('hulls') or {}).values()
     looked_at = None
@@ -2793,6 +2922,8 @@ def prepare(o, log=print):
     session, states = continue_session(sidecar, first, prepared, header, removed, components, places, opened_before,
                                        fallback_ships=fallback_ships, replacement_hull=replacement_hull,
                                        save_sha=tally.get('sha256'), save_bytes=tally.get('bytes'))
+    if o.add_dlcs and (why := add_refusal(save, sidecar, o.add_dlcs, states)):
+        raise ContinueError(f'{save.name}: no DLC is added: {why}')
     if slot1:
         session['late_slot1'] = slot1
         session['late_slots'] = sorted({1, *(session.get('late_slots') or ())})
@@ -2802,6 +2933,13 @@ def prepare(o, log=print):
         session['continue']['mission_keys'] = refs['mission_keys']
     if refs['block'] is not None:
         session['continue']['refs'] = refs['block']
+    for k, slot in session['continue']['slots'].items():   # what the load before had not given back yet when this was saved
+        before = (((first.get('continue') or {}).get('slots') or {}).get(k) or {}).get('memory')
+        if before and refs.get('marks'):
+            memory = tools_refs().memory_waiting(slot.get('memory'), before, refs['marks'])
+            if memory and memory != slot.get('memory'):
+                slot['memory'] = memory
+                log(f'slot {k}: value(s) scripts kept on its person were still waiting for its new one when this was saved: they go to the next')
     catalog = catalog_box[0]
     if session.get('mode') == 'factions':   # players 2..N's companies get their start's library where the save lacks it
         catalog = get_catalog(required=False)
@@ -2817,8 +2955,16 @@ def prepare(o, log=print):
         catalog = get_catalog(required=True)
         apply_continue_starts(session, o.slot_cards, o.slot_starts, catalog, card_rules=o.card_rules,
                               install=o.game, log=log)
-    if session.get('mode') == 'factions' and catalog is not None:   # players 2..N's own headquarters plot, when their start has one
+    if catalog is None and shared_plots_missing(session):   # once in a game: the save this writes has them
+        try:
+            catalog = get_catalog(required=False)
+        except session_start.gamestarts.CatalogError as error:
+            log(f'the usual way to a headquarters is not given to every player: the game data of this PC cannot be read ({error})')
+    if catalog is not None:   # players 2..N's own headquarters plot, when their start has one; one shared company: everybody's usual way
         hq_plots(session, catalog, log)
+    if catalog is not None:   # the Terran way of new players and the stations of the slots that have it
+        session.pop('terran_way', None)
+        session.update(session_start.way_field(session['slots'], session['mode'], session['base_start'], catalog))
     recipe = dict(recipe, open=sorted(int(k) for k in o.open), join_mode=recipe.get('join_mode') or 'report')
     for k in session['continue'].get('fresh') or ():
         log(f"slot {k}: never joined in the session that saved: its ship is {'new' if k in (session.get('late_slots') or ()) else 'kept'}"
@@ -2830,6 +2976,10 @@ def prepare(o, log=print):
            for slot in (session.get('slots') or {}).values() for e in slot.get('plots') or []):
         watch_copies(session, game_data, log)
     (out / SESSION_JSON).write_text(json.dumps(session, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+    if o.add_dlcs:
+        from . import game as x4game
+        (out / x4game.ADD_FILE).write_text(json.dumps({'dlcs': sorted(set(o.add_dlcs))}) + '\n', encoding='utf-8')
+        log(f'{save.name}: {x4game.dlc_names(sorted(set(o.add_dlcs)))} come into the new game; this save stays without them')
     (out / 'continued-from.json').write_text(json.dumps({'milestone': str(save.resolve()), 'sidecar': str(sidecar_of(save).resolve()),
                                                          'name': sidecar['name'], 'sha256': sidecar['sha256'], 'kept_player': kept,
                                                          'removed_players': sorted(removed), 'slots': states,
@@ -2903,7 +3053,7 @@ def prepare(o, log=print):
         result = subprocess.CompletedProcess([], code, buf_out.getvalue(), buf_err.getvalue())
     else:
         cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py')] + overlay_args
-        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
     fast_note = ', fast-resync-pack on' if fast_resync_pack_on() else ''
     log(f'continue: stages after the copy: header + places + components {looked - copied:.1f} s (CPU {used:.1f} s, '
         f'{"looked up" if looked_at else "walked"}), session {sessioned - looked:.1f} s, '

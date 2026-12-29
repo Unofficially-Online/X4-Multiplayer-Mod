@@ -270,6 +270,8 @@ class NativeLobbySavesAndVersionUiTests(views.Views):
             'host_starts': [
                 {'id': 'x4ep1_gamestart_discover', 'label': 'Discover', 'story': False},
                 {'id': 'eod_lostfish', 'label': 'Lost Fish', 'story': False, 'galaxy': True, 'players': True},
+                {'id': 'eod_odd', 'label': 'Odd', 'story': False, 'galaxy': True, 'players_why': 'no copy: station x'},
+                {'id': 'eod_far', 'label': 'Far', 'story': False, 'galaxy': True, 'universe': 'far_macro'},
             ],
         }
         drawn = self.show(lua, g, views.state_of(row, stamp=2))
@@ -278,8 +280,12 @@ class NativeLobbySavesAndVersionUiTests(views.Views):
         dd = next(c for c in drawn.of_type('dropdown')
                   if any(o.text == 'Lost Fish (a copy for you)' for o in fake.lua_list(c.options)))
         opt = next(o for o in fake.lua_list(dd.options) if o.text == 'Lost Fish (a copy for you)')
+        greyed = [(o.text, o.mouseovertext) for o in fake.lua_list(dd.options) if o.active is False]   # never missing (28 Dec)
+        self.assertEqual(greyed, [('Odd', 'no copy: station x'), ('Far', "Another galaxy than the host's")])
         dd.handlers.onDropDownConfirmed(None, opt.id)
         self.assertEqual(self.requests(g)[-1], 'CARD|start:eod_lostfish')
+        dd.handlers.onDropDownConfirmed(None, next(o.id for o in fake.lua_list(dd.options) if o.text == 'Odd'))
+        self.assertFalse([r for r in self.requests(g) if 'eod_odd' in r])
 
     def test_host_lobby_partial_start_label_and_status(self):
         lua, g = self.start()
@@ -431,6 +437,7 @@ class BugfixRegressionTests(unittest.TestCase):
         from lockstep.launcher import rejoin
         with tempfile.TemporaryDirectory() as tmp:
             watch = rejoin.Watch('host', Path(tmp), 1000, log=lambda *a: None)
+            watch.relay_line('NATIVE_GATE KICK slot=3 tick=900 at=x')   # removed by the host: nobody to wait for
             watch.relay_line('NATIVE_GATE DROP slot=3 reason=stall')
             res = {'rejoin': watch.result()}
             self.assertEqual(res['rejoin']['dropped'], [3])
@@ -543,6 +550,7 @@ class BugfixRegressionTests(unittest.TestCase):
             job.show = lambda *a, **kw: flow.session_over.set()
             job.sleep = lambda *a, **kw: None
             job.load_share = lambda g: SimpleNamespace(tick=lambda p: None)
+            job.open_the_room = lambda *a, **kw: None   # (the waiting room has its own tests)
             start = netplay.SessionStart(
                 slot=1, clients=2, relay_host='127.0.0.1', port=47000, token='tok',
                 arm_at=0, overlay=Path('.'), snapshot=Path('.'), mode='direct' if relay_plan else 'relay',

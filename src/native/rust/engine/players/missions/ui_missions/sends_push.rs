@@ -12,7 +12,7 @@ use super::types::{
     ALONE, BUSY, C_ANSWER, C_HIRE_MONEY, C_OFFER, C_START, CONV_KINDS, NO, QUESTION, REF, YES,
 };
 use super::{managers_read, names_find};
-use crate::players::factions::players_property;
+use crate::players::factions::{company_books, players_property};
 use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};
 use crate::presentation::ui::menus::md_media;
 use crate::presentation::ui::replay::ui_replay;
@@ -149,6 +149,7 @@ fn talk_done(asker: u32, number: Option<u8>) {
 
 /// Once a step.
 pub fn step() {
+    company_books::step();
     if names_find::on() {
         talk_done(c_api::talk_clicked_since(TALK.get().step), None);
         ASKS.with_mut(|asks| asks[0].step(&mut Game, others(), c_api::issued()));
@@ -169,6 +170,7 @@ pub fn forget() {
     ASKS.fill(Asks::new());
     TALK.set(Talk::NONE);
     names_find::forget();
+    company_books::forget();
     players_property::forget();
     pilot_places::forget();
     ship_health::forget();

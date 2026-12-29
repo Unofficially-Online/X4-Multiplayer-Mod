@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import extension, nethost, netkit, netlobby, netprep  # noqa: E402
+from lockstep.launcher import extension, nethost, netkit, netlobby, netprep, newsession  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 import test_launcher_netkit as tnk  # noqa: E402
 
@@ -82,6 +82,23 @@ class KeepOpen(unittest.TestCase):
         with self.assertRaises(netkit.KitError) as caught:
             netkit.make_session(kit, 2, log=logs.append, popen=self.popen(['capture client pid 9: starting x', 'gone']))
         self.assertTrue(caught.exception.capture_started)
+        self.assertTrue(netkit.retry_alone(caught.exception, {}))
+
+    def test_an_error_of_our_own_files_behind_the_save_is_not_tried_again(self):
+        """28 Dec: a PC made one game three times in nine minutes, each time ending at the same line of our own script; the
+        friend waited all the while."""
+        folder = fakes.Folder()
+        self.addCleanup(folder.cleanup)
+        kit = netkit.Kit(fakes.release_kit(folder.path / 'kit'))
+        logs = []
+        with self.assertRaises(netkit.KitError) as caught:
+            netkit.make_session(kit, 2, log=logs.append, popen=self.popen([
+                'capture client pid 9: starting x', 'saved: session-save.xml.gz',
+                "build_play_overlay.py: error: 'cp932' codec can't decode byte 0x94 in position 1115970",
+                f'{newsession.OVERLAY_REFUSED} (1)']))
+        self.assertFalse(netkit.retry_alone(caught.exception, {}))
+        self.assertIn("'cp932' codec can't decode byte", str(caught.exception))   # the page says what it was
+        self.assertTrue(any('our own files for the game were not' in line for line in logs), logs)
 
     def test_the_lobby_keeps_x4_open_after_a_refusal_before_the_capture(self):
         lobby_test = __import__('test_launcher_netlobby')
@@ -98,9 +115,9 @@ class KeepOpen(unittest.TestCase):
 
         def make(kit, players, mode, base_start, progress, log, cancelled, beside=False, **kwargs):
             tried.append(beside)
-            error = netkit.KitError('The session could not be made: slot 2: start x (class b)')
-            error.capture_started = False
             raise error
+        error = netkit.KitError('The session could not be made: slot 2: start x (class b)')
+        error.capture_started = False
         case.game.x4_open = True
         with mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', make), \
@@ -108,7 +125,12 @@ class KeepOpen(unittest.TestCase):
                 mock.patch.dict(os.environ, {netkit.KEEP_OPEN_ENV: '1'}):
             with self.assertRaises(netkit.KitError):
                 case.backend.host_session(2, None, None)
-        self.assertEqual((tried, case.game.held), ([True], 0))   # tried beside only; X4 never held (no restart)
+            # the same behind its save, when our own files fail
+            error = netkit.KitError('The session could not be made: the play overlay was refused (1)')
+            error.own_files = True
+            with self.assertRaises(netkit.KitError):
+                case.backend.host_session(2, None, None)
+        self.assertEqual((tried, case.game.held), ([True, True], 0))   # tried beside only; X4 never held (no restart)
 
 
 class Cache(unittest.TestCase):

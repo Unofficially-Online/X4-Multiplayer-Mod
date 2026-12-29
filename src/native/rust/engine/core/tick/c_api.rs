@@ -12,8 +12,8 @@ use super::state::{
     TICK_BASE, TICK_HZ, TICK_PACE,
 };
 use super::types::{
-    PACE_CATCHUP_MS, PACE_SLIP_CUSHION_US, PACE_SPIN_US, PaceState, TICK_HZ_DEFAULT, TICK_HZ_MAX,
-    TICK_HZ_MIN, WAIT_NAP_US, WAIT_SPIN_US, WAIT_YIELD_US,
+    PACE_CATCHUP_MS, PACE_LEAD_STEPS, PACE_OWED_MS, PACE_PAY_PART, PACE_SLIP_CUSHION_US, PACE_SPIN_US,
+    PaceState, TICK_HZ_DEFAULT, TICK_HZ_MAX, TICK_HZ_MIN, WAIT_NAP_US, WAIT_SPIN_US, WAIT_YIELD_US,
 };
 use super::{deadlines_compute, dt_compute, frames_count, pace_apply, pauses_apply, rate_set};
 
@@ -59,6 +59,8 @@ x4::c_api! {
         fn gate_pace_debt_note(tick: u64) = pace_apply::note(tick);
         fn gate_pace_slip(p: *mut PaceState, inputs_at: i64, freq: i64, hz: c_uint) -> c_int =
             flag(deadlines_compute::slip(pace_of(p), inputs_at, freq, hz));
+        fn gate_pace_pay(p: *mut PaceState, inputs_at: i64, now: i64, freq: i64, hz: c_uint) -> i64 =
+            deadlines_compute::pay(pace_of(p), inputs_at, now, freq, hz);
         fn gate_pace_deadline(p: *mut PaceState, now: i64, freq: i64, hz: c_uint) -> i64 =
             deadlines_compute::deadline(pace_of(p), now, freq, hz);
         fn gate_pace_peek(p: *const PaceState, now: i64, freq: i64, hz: c_uint) -> i64 =
@@ -75,6 +77,9 @@ x4::c_api! {
         GATE_PACE_CATCHUP_MS = PACE_CATCHUP_MS;
         GATE_PACE_SPIN_US = PACE_SPIN_US;
         GATE_PACE_SLIP_CUSHION_US = PACE_SLIP_CUSHION_US;
+        GATE_PACE_OWED_MS = PACE_OWED_MS;
+        GATE_PACE_PAY_PART = PACE_PAY_PART;
+        GATE_PACE_LEAD_STEPS = PACE_LEAD_STEPS;
         GATE_WAIT_YIELD_US = WAIT_YIELD_US;
         GATE_WAIT_NAP_US = WAIT_NAP_US;
         GATE_WAIT_SPIN_US = WAIT_SPIN_US;
@@ -83,7 +88,8 @@ x4::c_api! {
         type gate_pace_state = PaceState {
             origin: origin, count: count, rebases: rebases, slips: slips, slipped: slipped,
             debt_on: debt_on, debt: debt, debt_paid: debt_paid, holds: holds, debt_made: debt_made,
-            debt_steps: debt_steps, debt_dropped: debt_dropped
+            debt_steps: debt_steps, debt_dropped: debt_dropped,
+            lead_low: lead_low, lead_before: lead_before, lead_steps: lead_steps
         };
     }
 }

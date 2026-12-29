@@ -45,8 +45,8 @@ pub(super) fn companies(row: &mut Row, name: &'static str, table: &[x4::AtomicI6
     }
 }
 
-/// "on= installed= sources= seen= credited= view_company= view_shared= full= why=" (the COMPANY_VISION row;
-/// sources, seen and credited per company 1..8).
+/// "on= installed= sources= seen= credited= view_company= view_shared= view_other= full= known_full= why=" (the
+/// COMPANY_VISION row; sources, seen and credited per company 1..8).
 pub fn vision_status(row: &mut Row) {
     row.int("on", STATE.vision_on.raw());
     row.int("installed", STATE.vision_installed.raw());
@@ -55,6 +55,8 @@ pub fn vision_status(row: &mut Row) {
     companies(row, "credited", &CREDITED);
     row.i64("view_company", STATE.view_company.load(Ordering::SeqCst));
     row.i64("view_shared", STATE.view_shared.load(Ordering::SeqCst));
+    row.i64("view_other", STATE.view_other.load(Ordering::SeqCst));
     row.i64("full", STATE.vision_full.load(Ordering::SeqCst));
+    row.i64("known_full", STATE.known_full.load(Ordering::SeqCst));
     row.ctext("why", STATE.vision_why.get());
 }

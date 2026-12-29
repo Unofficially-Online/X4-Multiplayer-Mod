@@ -1,10 +1,11 @@
 //! Entering a scope: who owns it, its key, and the thread's word set to it (C's md/script_rng/scope.h, enter).
+use core::ffi::c_char;
 use core::sync::atomic::Ordering;
 
 use x4::c::Opaque;
 use x4::data::exec_state;
 use x4::lockstep::seed;
-use x4::{Address, gate, os};
+use x4::{Address, gate, os, script_cuts};
 
 use super::c_api;
 use super::keys_compute::key;
@@ -12,14 +13,14 @@ use super::memory_read::read_word;
 use super::owners_resolve::{locate, resolve};
 use super::self_time_count::{count_spent, tsc};
 use super::state::STATE;
-use super::tallies_count::{count_ordinal, count_tick};
+use super::tallies_count::{count_ordinal, count_tick_phase};
 use super::types::*;
 
 /// Enter frame `f` (at `at`, the caller's record) for one script entry on the thread whose word is at `rng`:
 /// true when a frame was pushed (leave must run), false for an untouched pass-through.
 pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
     let source = entry.source;
-    if STATE.active.load(Ordering::SeqCst) == 0
+    if STATE.active.load(Ordering::Acquire) == 0
         || !gate::active()
         || !(SOURCE_EXEC..SOURCES).contains(&source)
     {
@@ -43,13 +44,16 @@ pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
         count_spent(start);
         return false;
     }
-    let need_full = STATE.rows.get() != 0 || STATE.draw_ring.get() != 0 || STATE.watch.get().is_some();
-    f.init_fast(need_full);
+    let ring = STATE.draw_ring.get() != 0;
+    let need_full = STATE.rows.get() != 0
+        || STATE.watch.get().is_some()
+        || (ring && !script_cuts::taken(script_cuts::DICE));
+    f.init_fast(need_full, ring);
     f.parent.set(parent_at);
     f.depth.set(parent.map_or(1, |p| p.depth.get() + 1));
     f.source.set(source);
     f.tick.set(gate::tick());
-    count_tick(f.tick.get());
+    count_tick_phase(f.tick.get(), phase as u32);
     STATE.sources.bump_at(source as usize);
     STATE.now.entries.bump();
     STATE.now.src.bump_at(source as usize);
@@ -61,15 +65,16 @@ pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
     let mut record = 0usize;
     let why = locate(source, entry.object, &f.id, &mut record);
     match owner {
-        Some(owner) if why == WHY_OK && f.id.local.get() == owner.id.local.get() => set_same(f, owner),
+        Some(owner) if why == WHY_OK && f.id.local.get() == owner.id.local.get() => set_same(f, owner, entry),
         _ => set_keyed_or_unkeyed(f, owner, why, entry, record),
     }
     let state = f.state.get();
     f.owner.set(if state == STATE_OUTER || state == STATE_CHILD { at } else { owner_at });
     if f.id.kind.get() == KIND_MD
-        && f.id.name.get()[..GUIDANCE_PREFIX.len()] == GUIDANCE_PREFIX.map(|b| b as _)
+        && GUIDANCE_PREFIX.iter().enumerate().all(|(i, &b)| f.id.name.at(i) == b as c_char)
     {
-        STATE.guidance_frames.fetch_add(1, Ordering::SeqCst);
+        let next = STATE.guidance_frames.load(Ordering::Relaxed).wrapping_add(1);
+        STATE.guidance_frames.store(next, Ordering::Release);
     }
     if STATE.rows.get() != 0
         && STATE.options.get() & OPTION_TRACE != 0
@@ -108,13 +113,18 @@ pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
 }
 
 /// The same owner again inside its scope: its stream continues (a trace row names the owner's scope).
-fn set_same(f: &Frame, owner: &Frame) {
+fn set_same(f: &Frame, owner: &Frame, entry: &Entry) {
     f.state.set(STATE_SAME);
     STATE.same.bump();
-    if STATE.rows.get() != 0 && STATE.options.get() & OPTION_TRACE != 0 {
+    let ring = STATE.draw_ring.get() != 0 && entry.source == SOURCE_RANGE;
+    if ring || (STATE.rows.get() != 0 && STATE.options.get() & OPTION_TRACE != 0) {
         f.id.owner.set(owner.id.owner.get());
         f.id.stream.set(owner.id.stream.get());
         f.id.name.set(owner.id.name.get());
+    }
+    if ring {
+        // Which handler of the script: its first instruction and the one behind its last. In the row only, no key.
+        f.id.detail.set((entry.begin << 32) | (entry.end & 0xffff_ffff));
     }
 }
 

@@ -1,6 +1,7 @@
 //! Calls a ship's Move makes that change what other ships read. A participant lists them; the frame thread runs them
 //! after the batch, in the order of the walk (item, then the order inside the item): the same on every client whatever
-//! the threads did, and per ship X4's own order (zone, attention, flight, then the people and guns on board).
+//! the threads did, and per ship X4's own order (its bodies, zone, attention, flight, then the people and guns on
+//! board).
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::component;
@@ -24,14 +25,56 @@ pub(crate) enum Kind {
     Leak = 4,
     /// A weapon's or turret's Move.
     Weapon = 5,
+    /// The bodies a ship's Move gives up or makes (`sites::body`).
+    Body = 6,
+    /// The sign a ship without an owner gets near a player.
+    Claim = 7,
+    /// A dock's Move: its ship is not in it (`stations`).
+    Bay = 8,
+    /// The Move of a ship that leaves its dock (`stations`).
+    Ship = 9,
+    /// The attention a station's module asks for in its Move (`stations`).
+    Module = 10,
+    /// A detector's or a trigger's Move (`stations`).
+    Detector = 11,
 }
 
 /// The kinds.
-const KINDS: usize = 6;
+const KINDS: usize = 12;
+/// The digest has four bits for a kind.
+const _: () = assert!(KINDS <= 16);
+/// Of them the ships' own; the rest are the stations'.
+const SHIP_KINDS: usize = 8;
 /// Their row fields.
-const NAMES: [&str; KINDS] = ["fm_zone", "fm_att", "fm_flight", "fm_npc", "fm_leak", "fm_gun"];
+const NAMES: [&str; KINDS] = [
+    "fm_zone",
+    "fm_att",
+    "fm_flight",
+    "fm_npc",
+    "fm_leak",
+    "fm_gun",
+    "fm_body",
+    "fm_claim",
+    "fm_bay",
+    "fm_dock_ship",
+    "fm_module",
+    "fm_detector",
+];
 /// The fields of their time.
-const TIMES: [&str; KINDS] = ["fm_zone_ns", "fm_att_ns", "fm_flight_ns", "fm_npc_ns", "fm_leak_ns", "fm_gun_ns"];
+const TIMES: [&str; KINDS] = [
+    "fm_zone_ns",
+    "fm_att_ns",
+    "fm_flight_ns",
+    "fm_npc_ns",
+    "fm_leak_ns",
+    "fm_gun_ns",
+    "fm_body_ns",
+    "fm_claim_ns",
+    "fm_bay_ns",
+    "fm_dock_ship_ns",
+    "fm_module_ns",
+    "fm_detector_ns",
+];
 /// One walk of this many is timed call by call; its times count for all of them.
 pub(super) const TIMED_EVERY: u64 = 16;
 /// Calls one participant can list in one walk.
@@ -165,7 +208,8 @@ pub(super) fn run(count: usize, word: impl Fn(usize) -> u64) {
 
 /// Fields fm_*.
 pub(super) fn fields(row: &mut Row<'_>) {
-    for (name, count) in NAMES.iter().zip(&RUN).chain(TIMES.iter().zip(&TIME)) {
+    let kinds = if super::stations::requested() { KINDS } else { SHIP_KINDS };
+    for (name, count) in NAMES.iter().zip(&RUN).take(kinds).chain(TIMES.iter().zip(&TIME).take(kinds)) {
         row.u64(name, count.load(Relaxed));
     }
     row.u64("fm_gone", GONE.load(Relaxed));

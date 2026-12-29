@@ -125,7 +125,9 @@ pub fn check(
                     STATE.transition_tick.set(tick);
                     count(&STATE.docks);
                 }
-            } else if (state == FootState::WALKING || state == FootState::POST) && docked_seat(player, ship_now) {
+            } else if (state == FootState::WALKING || state == FootState::POST)
+                && docked_seat(player, ship_now)
+            {
                 STATE.state.set(FootState::DOCKED);
                 STATE.transition_tick.set(tick);
                 count(&STATE.docks);

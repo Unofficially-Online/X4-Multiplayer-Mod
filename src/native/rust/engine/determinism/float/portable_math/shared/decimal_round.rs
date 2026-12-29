@@ -347,12 +347,19 @@ mod tests {
         for step in 0..4_000_u64 {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             let max_digits = ((step % 19) + 1) as u32;
-            let modulus = if max_digits == 19 { 10_000_000_000_000_000_000_u64 } else { 10_u64.pow(max_digits) };
+            let modulus =
+                if max_digits == 19 { 10_000_000_000_000_000_000_u64 } else { 10_u64.pow(max_digits) };
             let val = (state % modulus).max(1);
             let exp = ((state >> 40) % 39) as i64 - 19;
             let len = to_digits(val, &mut buf);
-            assert_eq!(DOUBLE.magnitude(&buf[..len], exp, false), DOUBLE.magnitude_limbs(&buf[..len], exp, false));
-            assert_eq!(SINGLE.magnitude(&buf[..len], exp, false), SINGLE.magnitude_limbs(&buf[..len], exp, false));
+            assert_eq!(
+                DOUBLE.magnitude(&buf[..len], exp, false),
+                DOUBLE.magnitude_limbs(&buf[..len], exp, false)
+            );
+            assert_eq!(
+                SINGLE.magnitude(&buf[..len], exp, false),
+                SINGLE.magnitude_limbs(&buf[..len], exp, false)
+            );
         }
     }
 }

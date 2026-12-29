@@ -1,0 +1,11 @@
+# What a player's company gets back when X4 takes an order at a yard back (players/factions/company_accounts/refund.rs).
+
+class build_task
+field faction  0x38  status=proposed  -- whose order it is
+field paint  0x370  status=proposed  -- the paint that was taken for it (a ware), 0: none
+
+class container
+function take_money  0x3f8430  status=proposed  -- (container, cents, faction, kind, other, detail): that much of the faction's account into the container's; transfer_money the other way round
+
+class player
+slot give_ware  910  status=proposed  -- (player, ware, how many, 0): into their inventory

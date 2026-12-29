@@ -3,6 +3,7 @@ HTTP API v1, in memory and following docs/NETPLAY.md's interfaces ("Python inter
 are documentation ranges (RFC 5737) and private LAN ranges; nothing here leaves this PC."""
 import hashlib
 import json
+import os
 import random
 import secrets
 import shutil
@@ -13,10 +14,12 @@ import threading
 import time
 import types
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import netkit, netplay  # noqa: E402
+from lockstep.launcher import joinchoice, netkit, netplay  # noqa: E402
+os.environ.setdefault(joinchoice.SWITCH, joinchoice.FAST)   # what these tests were written for; test_launcher_safe_join has the other
 
 CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 RELAY_HOST = '203.0.113.50'     # the master's relay (relay mode)
@@ -88,8 +91,10 @@ class FakeMaster:
             return [call for call in self.calls if call[0] == name]
 
     # the API
+    lane_bytes = 1   # 0: a server that cannot bring a player of this version into a running game (0.29.1's files)
+
     def api_health(self):
-        return {'version': 1, 'games': len(self.games), 'relays': 0, 'uptime_s': 1}
+        return {'version': 1, 'games': len(self.games), 'relays': 0, 'uptime_s': 1, **({'lane_bytes': 1} if self.lane_bytes else {})}
 
     def api_echo_address(self):
         return ('master.example.org', 47101)
@@ -107,7 +112,7 @@ class FakeMaster:
                                'slot_keys': {int(k): v for k, v in (slot_keys or {}).items()},
                                'open_slots': tuple(open_slots), 'send_join': [], 'gamestart': gamestart,
                                'adaptive': adaptive, 'pings': pings, 'host_starts': host_starts, 'away': [],
-                               'vlan': vlan}
+                               'vlan': vlan, 'rejoin_slots': tuple(rejoin_slots or ())}
         game = self.games[game_id]
         if self.slots:
             game.update(slot_names={str(k): v for k, v in (slot_names or {}).items()}, new_slots=list(new_slots or ()))
@@ -335,7 +340,7 @@ class FakeMaster:
             game['stamp'] += 1
         return {}
 
-    def api_delete(self, game_id, secret):
+    def api_delete(self, game_id, secret, over=False):
         self.games.pop(game_id, None)
         return {}
 
@@ -575,7 +580,7 @@ def release_kit(folder, release='0123456789ab-ba9876543210', dll=b'MZ-gate'):
 def fake_build(calls):
     """build_overlay's runner: records the command and writes the overlay build_play_overlay.py would (its recipe with
     this kit's gate DLL)."""
-    def run(command, cwd=None, capture_output=True, text=True):
+    def run(command, cwd=None, capture_output=True, text=True, encoding=None, errors=None):
         calls.append(command)
         out = Path(command[command.index('--out') + 1])
         dll = Path(command[command.index('--gate-dll') + 1])
@@ -585,7 +590,8 @@ def fake_build(calls):
         out.mkdir(parents=True)
         # as build_play_overlay.py: the same bytes from the same recipe (the gate DLL in native/, the recipe, the manifest)
         session = json.loads(Path(command[command.index('--session') + 1]).read_text()) if '--session' in command else None
-        recipe = recipe_for(players, netkit.sha256_file(save), netkit.sha256_file(dll), session, open_slots=opened)
+        named = command[command.index('--snapshot-sha') + 1] if '--snapshot-sha' in command else netkit.sha256_file(save)
+        recipe = recipe_for(players, named, netkit.sha256_file(dll), session, open_slots=opened)
         if '--rejoin' in command and command[command.index('--rejoin') + 1]:   # a join game (a slot is a slot)
             recipe['rejoin'] = [int(slot) for slot in command[command.index('--rejoin') + 1].split(',')]
         overlay_core(out, players, dll.read_bytes())
@@ -692,3 +698,23 @@ class Folder:
             self.tmp.cleanup()
         except OSError:
             pass
+
+
+def round_begins(o, kept=None):
+    """The real start of a lobby round (netlobby.run_once) with these options, up to the server's address: no X4, no kit."""
+    from lockstep.launcher import netlobby
+
+    class Enough(Exception):
+        pass
+    with mock.patch.object(netlobby.netkit, 'Kit', return_value=mock.Mock(**{'own_session.return_value': None})), \
+            mock.patch.object(netlobby.game, 'install_of', return_value=Path('X4')), \
+            mock.patch.object(netlobby.game, 'verify_exe'), mock.patch.object(netlobby.game, 'lanes_root', return_value=Path('lanes')), \
+            mock.patch.object(netlobby.steam, 'status', return_value=(True, '')), \
+            mock.patch.object(netlobby.lobby, 'free_lane', return_value=1), \
+            mock.patch.object(netlobby.lobby, 'lane_in_use', return_value=False), \
+            mock.patch.object(netlobby, 'master_url', side_effect=Enough):
+        try:
+            netlobby.run_once(o, lambda text: None, kept=kept)
+        except Enough:
+            return o
+    raise AssertionError('the round went on without the server')

@@ -43,6 +43,7 @@
  *   determinism/attention/view_points/rows.h      diagnostic rows and the callers table
  *   determinism/attention/view_points/filters.h   evaluations kept out: camera triggers and client-local scopes
  *   determinism/attention/view_points/kept_end.h  how a question that was kept out ends
+ *   determinism/attention/view_points/neighbours.h  the zones beside the one a view point comes into
  *   determinism/attention/view_points/evaluate.h  one object's level over all view points
  *   determinism/attention/view_points/refresh.h   recompute levels up a chain of parents
  *   determinism/attention/view_points/connect.h   a view point's new parent is raised first
@@ -94,6 +95,7 @@ static struct view_points_sites view_points_sites = {.connect_on = 1};
 #include "determinism/attention/view_points/rows.h"
 #include "determinism/attention/view_points/filters.h"
 #include "determinism/attention/view_points/kept_end.h"
+#include "determinism/attention/view_points/neighbours.h"
 #include "determinism/attention/view_points/evaluate.h"
 #include "determinism/attention/view_points/refresh.h"
 #include "determinism/attention/view_points/connect.h"

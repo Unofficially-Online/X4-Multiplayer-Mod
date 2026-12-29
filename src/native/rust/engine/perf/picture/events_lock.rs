@@ -249,11 +249,7 @@ pub(crate) fn ready_picture() -> bool {
 
 /// Set or clear an active bit in the shared mask and return the resulting mask.
 fn set_bit(bit: u32, on: bool) -> u32 {
-    let next = if on {
-        ACTIVE.fetch_or(bit, AcqRel) | bit
-    } else {
-        ACTIVE.fetch_and(!bit, AcqRel) & !bit
-    };
+    let next = if on { ACTIVE.fetch_or(bit, AcqRel) | bit } else { ACTIVE.fetch_and(!bit, AcqRel) & !bit };
     if pipe_events::owns() {
         pipe_events::others(next != 0);
     }

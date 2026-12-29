@@ -13,6 +13,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_admit), int (voi
 _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_frame), int (void)), "c_api.rs function ai_sched_frame: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_publish_with), int (void (*native)(void *, uint8_t), void *worker, uint8_t reset)), "c_api.rs function ai_sched_publish_with: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_publish), void (void *worker, uint8_t reset)), "c_api.rs function ai_sched_publish: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_leave_out), int (const uint64_t *session, unsigned n)), "c_api.rs function ai_sched_leave_out: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_settle), int (void)), "c_api.rs function ai_sched_settle: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_restore), void (void)), "c_api.rs function ai_sched_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ai_sched_arm), int (unsigned mask)), "c_api.rs function ai_sched_arm: not the C prototype");

@@ -21,9 +21,14 @@ fn depart(k: u32, tick: u64) -> bool {
         return true;
     }
     let suit = find(c_api::air_suit(k));
+    let thrown = airlock::thrown(k);
     c_api::air_due_clear(k);
-    if suit.is_null() || !airlock::walking(k) {
+    if suit.is_null() || !(airlock::walking(k) || (thrown && c_api::seated(k) != 0)) {
         c_api::air_cancel(k);
+        if thrown {
+            c_api::air_abandon(k);
+            c_api::air_reset(k);
+        }
         event(CText::of(c"noout"), k);
         return true;
     }
@@ -35,12 +40,16 @@ fn depart(k: u32, tick: u64) -> bool {
         return false;
     }
     suit_kit::equip(k, suit);
-    suit_launch::launch(k, suit, ship);
+    if !thrown {
+        suit_launch::launch(k, suit, ship); // thrown out: no ship to start from, it stays where MD put it
+    }
     if !seat(k, c_api::air_suit(k), CText::of(c"suited"), false) {
         return false;
     }
     // On a highway the ship is its traffic's now, as X4 has it; the suit has started where the ship was.
-    c_api::air_ship_left(ship);
+    if !thrown {
+        c_api::air_ship_left(ship);
+    }
     suit_launch::start(k, suit, tick);
     c_api::air_changed(k, object, room);
     c_api::air_control(k);
@@ -123,7 +132,8 @@ fn arrive(k: u32) -> bool {
 /// A ship loss cancels its pending request. Death can have its own suit already scheduled.
 pub fn pass(k: u32, tick: u64) -> i32 {
     if c_api::air_dead(k) != 0 || c_api::slot_lost(k) != 0 {
-        if c_api::slot_lost(k) != 0 && c_api::slot_out(k) == 1 {
+        let noted = airlock::thrown(k) && c_api::air_due(k) == u64::MAX;
+        if noted || (c_api::slot_lost(k) != 0 && c_api::slot_out(k) == 1) {
             c_api::air_cancel_due(k);
         }
         c_api::air_abandon(k);
@@ -132,6 +142,12 @@ pub fn pass(k: u32, tick: u64) -> i32 {
         return 1;
     }
     if c_api::slot_out(k) == 1 {
+        if c_api::air_asked(k) == 1 {
+            // The ship around it was shot down in the step before: MD's suit where that ship was.
+            c_api::air_throw_due(k, tick.wrapping_add(c_api::air_lag()));
+            event(CText::of(c"thrown"), k);
+            return 1;
+        }
         return flag(depart(k, tick));
     }
     if c_api::air_board_on() != 0 {

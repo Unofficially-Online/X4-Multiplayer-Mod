@@ -39,6 +39,7 @@ x4::c_api! {
         fn test_pass(tick: u64) = "uirh_test_pass(tick, uirh_flag)";
         fn stats_issued() -> u64 = "stats.issued";
         fn native_stock() -> c_int = "pnat_armed && pnat_mode == PNAT_MODE_STOCK";
+        fn load_asked() -> c_int = "stats.active && boot_mode && boot_phase >= 1";
     }
     constants {
         UIRH_PIN = universe::proposed::pin::FRAME_UPDATE_RELOAD_BLOCK.rva;

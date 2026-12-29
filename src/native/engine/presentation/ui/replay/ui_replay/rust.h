@@ -336,6 +336,26 @@ int x4uirep_uirep_push(unsigned op, const uint8_t *data, unsigned length);
 static inline int uirep_push(unsigned op, const uint8_t *data, unsigned length) {
     return x4uirep_uirep_push(op, data, length);
 }
+unsigned x4uirep_uirep_mute(int slot, unsigned first);
+static inline unsigned uirep_mute(int slot, unsigned first) {
+    return x4uirep_uirep_mute(slot, first);
+}
+int x4uirep_uirep_mute_slot(int slot);
+static inline int uirep_mute_slot(int slot) {
+    return x4uirep_uirep_mute_slot(slot);
+}
+unsigned x4uirep_uirep_answerer(void);
+static inline unsigned uirep_answerer(void) {
+    return x4uirep_uirep_answerer();
+}
+unsigned x4uirep_uirep_take_made(void);
+static inline unsigned uirep_take_made(void) {
+    return x4uirep_uirep_take_made();
+}
+unsigned x4uirep_uirep_mute_creates(void);
+static inline unsigned uirep_mute_creates(void) {
+    return x4uirep_uirep_mute_creates();
+}
 uint32_t x4uirep_uirep_check_of(uint64_t runtime);
 static inline uint32_t uirep_check_of(uint64_t runtime) {
     return x4uirep_uirep_check_of(runtime);

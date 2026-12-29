@@ -5,8 +5,8 @@
 use core::ffi::c_void;
 use core::ptr;
 
-use x4::c::{SRWLOCK, Volatile, c_char, c_int, c_uint, put, refer, row};
 use crate::win_ffi::c_long;
+use x4::c::{SRWLOCK, Volatile, c_char, c_int, c_uint, put, refer, row};
 use x4::{CText, Row};
 
 use super::definition_keep::{self, Entry, store};
@@ -145,6 +145,9 @@ x4::c_api! {
     functions {
         fn animc_context() -> c_uint = context_find::context();
         fn animc_uncache(sequence: *mut u8) = hold_rules::uncache(sequence as usize);
+        fn animc_waits_for_next(unit: *mut c_void) -> c_int =
+            c_int::from(hold_rules::waits_for_next(unit as usize));
+        fn animc_held_class(vt: u32) -> c_int = c_int::from(hold_rules::held_class(vt));
         fn animc_definition_entry(unit: *const c_void, spare: *mut Definition) -> *mut Definition =
             entry_c(unit, spare);
         fn animc_local_hold(unit: *mut c_void, function: u64, held: *mut *mut Definition) -> c_int =

@@ -260,7 +260,7 @@ end
 function M.slot_name(slot)
   local chat = X4LAN_CHAT
   if type(chat) == 'table' and type(chat.section) == 'table' and type(chat.section.name_of) == 'function' then
-    local ok, n = pcall(chat.section.name_of, slot)
+    local ok, n = pcall(chat.section.shown or chat.section.name_of, slot)
     if ok and type(n) == 'string' and n ~= '' then
       return n
     end

@@ -1877,6 +1877,10 @@ int x4pdeath_pvehk_ask(unsigned k, uint64_t tick);
 static inline int pvehk_ask(unsigned k, uint64_t tick) {
     return x4pdeath_pvehk_ask(k, tick);
 }
+void x4pdeath_pvehk_thrown_out(unsigned k, unsigned char *killed);
+static inline void pvehk_thrown_out(unsigned k, unsigned char *killed) {
+    x4pdeath_pvehk_thrown_out(k, killed);
+}
 int x4pdeath_pvehk_seat_as(unsigned k, uint64_t runtime, const char *event, int standing);
 static inline int pvehk_seat_as(unsigned k, uint64_t runtime, const char *event, int standing) {
     return x4pdeath_pvehk_seat_as(k, runtime, event, standing);

@@ -108,6 +108,16 @@ class MilestoneProbeTests(unittest.TestCase):
                                   ' ms=2500 at=542'))
         self.assertFalse(self.rows('ERROR'))
 
+    def test_a_player_in_the_spacesuit_has_the_ship_they_left_in_their_row(self):
+        # 27 Dec: X4's save does not say it for a slot 2..N, so no player 2 had a way home behind a load
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={{'terran_cadet',1,2}}};"
+                         "stand_in.pilot_death_home=function(k) assert(k>=2);return 249361 end")
+        self.start()
+        self.lua.execute("events['X4LAN_Milestones.Reached1'](nil,10)")
+        self.to(516)
+        self.assertTrue(self.rows('SAVE_SLOT name=terran_cadet-M1-slot2 tick=541 slot=2')[0].endswith(' aboard=- left=249361 at=516'))
+        self.assertTrue(self.rows('SAVE_SLOT name=terran_cadet-M1-slot2 tick=541 slot=1')[0].endswith(' aboard=- at=516'))
+
     def test_an_inventory_read_that_gives_nothing_is_an_error_not_none(self):
         # an outside reading, 16 Dec: a read that gave no table was written 'none' (empty) and Continue gave nothing back
         self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={{'terran_cadet',1,2}}}")
@@ -991,6 +1001,21 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertTrue(self.rows('HOST_LEFT_SEEN slot=2 mask=1 lowest=2'), [r for r in g.logs.values() if 'MP_MENU' in r or 'HOST' in r][:5])
         self.assertTrue(self.rows('HOST_LEFT_SAVE asked slot=2'))
 
+    def test_a_save_asked_before_the_controls_first_step_is_asked_behind_it(self):
+        """srv-new-3, 28 Dec: the friends' reload was pressed at step 25 of a session whose clicks count from step 40 on. The
+        save's click was refused, its row said ok=true, and the launcher gave the reload up 30 s later."""
+        self.player_session()
+        self.lua.execute("state.dropped=0;X4LAN_CONFIG.native_gate_clients=2;X4LAN_CONFIG.native_gate_pilot_window={40,9000}")
+        self.to(20)
+        self.lua.execute('state.dropped=1')
+        self.to(40)
+        self.assertTrue(self.rows('HOST_LEFT_SEEN slot=2'))
+        self.assertFalse(self.rows('HOST_LEFT_SAVE asked'))
+        self.to(41)
+        self.assertEqual(len(self.rows('HOST_LEFT_SAVE asked slot=2')), 1)
+        self.to(80)
+        self.assertEqual(len(self.rows('HOST_LEFT_SAVE asked slot=2')), 1)
+
     def test_another_players_save_is_said_here_with_who_saved_it_and_load_stays_off(self):
         """saves-1 (11 Dec, 0.26.5.5: "when they save the game it doesn't show up"): a save another player asked for is
         made here too and this player is told who saved it, its name and where it is kept."""
@@ -1089,7 +1114,7 @@ class MilestoneProbeTests(unittest.TestCase):
         g = self.lua.globals()
         self.assertEqual((g.native_saves, len(g.raised)), (0, 0))
         self.assertTrue(self.rows('PLAYER_SAVE refused why=off from=menu at=100'))
-        self.assertIn('saving is off in this game (a Linux PC or open slots)', list(g.notices.values()))
+        self.assertIn('saving is off in this game (a Linux PC)', list(g.notices.values()))
 
     def test_the_session_pages_save_game_is_a_save_of_the_session_and_says_saved(self):
         """Save game on the Multiplayer session page (X4LAN_MP_SAVES.mp_save, the button's own call): the person's save
@@ -1493,7 +1518,7 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertIn('claimed=0 refused=0', row)
         self.assertIn('mission_claimed=2 mission_refused=0', row)
         self.assertIn('missions_first=1:1:21:1,2:2:22:1 ', row)
-        self.assertTrue(row.endswith('courses_left=2'), row)
+        self.assertTrue(row.endswith(' courses_left=2 back=0'), row)
         self.assertTrue(self.rows('CONTINUE_MISSIONS name=c1-t53234 tick=32 saved=3 found=3 right=3 given=0 wrong=-'))
         self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
         # the same table without a course: every mission claimed, the third too (by the static owner and by the match)
@@ -1799,16 +1824,87 @@ class MilestoneProbeTests(unittest.TestCase):
         self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300")
         self.start()
         source = SOURCE[SOURCE.index(' function M.snapshot('):SOURCE.index(" -- The preparation of every save")]
-        self.lua.execute("sent={};told={};local M={signal=function(name,id) sent[#sent+1]=name..':'..tostring(id);return 'signalled' end};"
+        self.lua.execute("sent={};told={};local M={signal=function(name,id,once) sent[#sent+1]=name..':'..tostring(id)..(once and ':once='..once or '');return 'signalled' end};"
                          "local ticklog={write=function(t) told[#told+1]=t end,loud=function(k,t) told[#told+1]='ERROR '..t end};"
                          "local pilot_view={ui_replay={galaxy_signal=true}};"
-                         "local gate={mpp_state=function() return 'v2|17:20,18:21,24:22,9:23,25:24|' end,"
+                         "local gate={mpp_state=function() return 'v2|17:20,18:21,24:22,9:23,25:24,3:26|' end,"
                          "ui_missions_cue_ref=function() return 'ref' end};"
                          + HEX_NUMBER + source + " M.snapshot('once',300,270)")
         self.assertEqual(list(self.lua.globals().sent.values()),
-                         ['x4lan_owners_reset:nil', 'x4lan_owner_1:ID:32', 'x4lan_owner_2:ID:33', 'x4lan_owner_8:ID:34'])
+                         ['x4lan_owners_reset:nil', 'x4lan_owner_1:ID:32:once=1', 'x4lan_owner_2:ID:33:once=1', 'x4lan_owner_8:ID:34:once=1',
+                          'x4lan_owner_3:ID:38'])   # said with it: such a claim holds only until the cue waits again
         self.assertEqual(list(self.lua.globals().told.values()),
-                         ['ERROR name=once tick=300 reset=signalled kept=3 failed=2 ended=0 at=270'])
+                         ['ERROR name=once tick=300 reset=signalled kept=4 failed=2 ended=0 at=270'])
+
+    def given_back(self, cues, slots, more=''):
+        """The claims of step 1 of a continue whose save has these two lists on player 1's entity."""
+        self.setUp()
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t53234'};"
+                         "GetNPCBlackboard=function(who,name) asked=(asked or '')..who..name..';';"
+                         f"return ({{['$X4LAN_OwnersBack']={cues},['$X4LAN_OwnersBackSlots']={slots}}})[name] end;" + more)
+        self.start()
+        self.to(1)
+        return list(self.lua.globals().claims.values())
+
+    def test_every_owned_part_comes_back_in_the_first_step(self):
+        # in the save's order, a mission of the list or not (none is listed here); read from player 1's own entity
+        self.assertEqual(self.given_back('{1615001,77,1615002}', '{2,1,3}'), ['2:1615001', '1:77', '3:1615002'])
+        self.assertEqual(self.lua.globals().asked, 'ID:501$X4LAN_OwnersBack;ID:501$X4LAN_OwnersBackSlots;')
+        self.assertTrue(self.rows('SAVE_OWNERS back=3 name=c1-t53234 list=1 of=3 held=0 once=0 gone=0 refused=0 courses_left=0 at=1'))
+        self.lua.execute("events['X4LAN_Milestones.OwnersEnd'](nil,0)")
+        self.to(40)   # once only, and the later way does not take them again
+        self.assertEqual(list(self.lua.globals().claims.values()), ['2:1615001', '1:77', '3:1615002'])
+        self.assertTrue(self.rows('SAVE_OWNERS restored name=c1-t53234'))
+        self.assertTrue(any(' back=3' in row for row in self.rows('SAVE_OWNERS restored')))
+
+    def test_what_is_not_given_back_is_counted(self):
+        # a part that ended since (no value in X4's list), a course, one held already; a first player's static cue (17..24)
+        # comes back as that
+        course = ("GetNumMissions=function() return 1 end;GetMissionDetails=function() return 50,'m','',0,'','guidance' end;"
+                  "mpp_state_text='v2|4:3c|'")   # 0x3c = 60
+        self.assertEqual(self.given_back('{[2]=20,[3]=30,[4]=50,[5]=60}', '{2,2,18,2,2}', course), ['2:20', '18:30'])
+        self.assertTrue(self.rows('SAVE_OWNERS back=2 name=c1-t53234 list=1 of=5 held=1 once=1 gone=1 refused=0 courses_left=1 at=1'))
+        self.assertFalse(self.rows('SAVE_OWNERS_FAILED back='))
+
+    def test_a_part_the_gate_does_not_take_is_said(self):
+        self.assertEqual(self.given_back('{20,21}', '{2,9}', "stand_in.mpp_claim=function() return 0 end"), [])
+        self.assertTrue(self.rows('ERROR SAVE_OWNERS_FAILED back=0 name=c1-t53234 list=1 of=2 held=0 once=0 gone=0 refused=2'))
+
+    def test_a_continued_world_holds_the_players_parts_until_they_sit(self):
+        # gate.mpp_sched gets the last step of the hold: the pilots' first step + 8; a new game and a joiner have none
+        probe = SOURCE[SOURCE.index("  if gate.mpp_sched then\n"):]
+        chunk = probe[:probe.index("\n  end\n") + len("\n  end\n")]
+        for settings, joiner, hold in (('native_gate_continue={name="a"},native_gate_pilot_window={40,99}', 'nil', 48),
+                                       ('native_gate_continue={name="a"},native_gate_pilot_window={40,99}', '{}', 0),
+                                       ('native_gate_continue={name="a"}', 'nil', 0),
+                                       ('native_gate_pilot_window={40,99}', 'nil', 0)):
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.execute(f"local cfg,join_joiner={{{settings}}},{joiner};local gate={{mpp_sched=function(n) asked=n;return 3 end,"
+                        "mpp_status=function() return 'armed=1 hold='..asked..'/0/0' end};"
+                        "local function log(text) said=text end\n" + chunk)
+            self.assertEqual((lua.globals().asked, lua.globals().said), (hold, f'MPP_SCHED sites=3 hold={hold} set={hold}'))
+
+    def test_a_continued_world_ties_the_waiting_steps_anew_once_the_players_sit(self):
+        # native_gate_own_ties: at the pilots' first step + 92 (the players' names are given at + 90), once; not in a new game
+        for settings, tied, rows in (("X4LAN_CONFIG.native_gate_continue={name='a'};", 1, ['MPP_TIES tick=132 why=load tied=7']),
+                                     ("X4LAN_CONFIG.native_gate_continue={name='a'};refuse=true;", 1,
+                                      ['MPP_TIES tick=132 why=load tied=-1', 'ERROR MPP_TIES_FAILED tick=132']),
+                                     ('', 0, [])):
+            self.setUp()
+            self.lua.execute(settings + 'X4LAN_CONFIG.native_gate_own_ties=true;X4LAN_CONFIG.native_gate_pilot_window={40,99};'
+                             'tie_calls=0;stand_in.mpp_ties=function() tie_calls=tie_calls+1;return refuse and -1 or 7 end')
+            self.start()
+            self.to(140)
+            self.assertEqual(self.lua.globals().tie_calls, tied)
+            self.assertEqual([r for r in rows if not self.rows(r)], [])
+            self.assertEqual(len(self.rows('MPP_TIES')), len(rows))
+
+    def test_a_save_from_before_the_list_goes_the_old_way(self):
+        self.assertEqual(self.given_back('nil', 'nil'), [])
+        self.assertTrue(self.rows('SAVE_OWNERS back=0 name=c1-t53234 list=0 of=0'))
+        self.lua.execute("events['X4LAN_Milestones.Owner2'](nil,1615001);events['X4LAN_Milestones.OwnersEnd'](nil,1)")
+        self.to(32)
+        self.assertEqual(list(self.lua.globals().claims.values()), ['2:1615001'])
 
     def test_a_continued_session_says_when_owners_are_missing(self):
         self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='terran_cadet-M1-slot2'}")

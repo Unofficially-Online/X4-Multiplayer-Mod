@@ -24,10 +24,23 @@ static unsigned test_eo_label(const void *event) {
     return (unsigned)((at - base) / 16);
 }
 static void test_eo_loop(uint64_t begin);
+/* The pair around a word of player 1's: event 3 is one, and stands open while X4 delivers it, no other. */
+static int test_eo_word_on, test_eo_word_open, test_eo_word_seen;
+static int test_eo_word_begin(void *source, void *event) {
+    assert(source && !test_eo_word_open);
+    test_eo_word_open = test_eo_label(event) == 3;
+    return test_eo_word_open;
+}
+static void test_eo_word_end(void) {
+    assert(test_eo_word_open);
+    test_eo_word_open = 0;
+    ++test_eo_word_seen;
+}
 static void test_eo_native(void *source, void *event, double time) {
     unsigned label = test_eo_label(event);
     (void)time;
     assert(source && test_eo_seen_count < TEST_EO_SLOTS);
+    assert(test_eo_word_open == (test_eo_word_on && label == 3));
     test_eo_seen[test_eo_seen_count++] = label;
     if ((int)label == test_eo_clear_after) {
         /* EventSource destructor: clears only the dying source's slot field. */
@@ -210,7 +223,14 @@ static void test_event_order(void) {
     test_eo_fill(1);
     test_eo_clear_after = 5;
     test_eo_clear_label = 1;
+    event_order_word.begin = test_eo_word_begin;
+    event_order_word.end = test_eo_word_end;
+    test_eo_word_on = 1;
     test_eo_loop(0);
+    event_order_word.begin = NULL;
+    event_order_word.end = NULL;
+    test_eo_word_on = 0;
+    assert(test_eo_word_seen == 1 && !test_eo_word_open);
     const unsigned cleared[] = {4, 5, 3, 0, 2, 6};
     assert(test_eo_seen_count == 6 && !memcmp(test_eo_seen, cleared, sizeof(cleared)) &&
            event_order_passes == 1 && !event_order_failures);

@@ -1,6 +1,6 @@
 /* Stall UI: while a step permit is late the HUD shows how long the game waits and flashes this player's own
- * clicks and menu keys (native_gate_stall_notice, native_gate_stall_echo: on unless false; the probe hands
- * both to gate.ui_frames). A missing permit can leave the HUD frozen even as render-only frames keep
+ * clicks and menu keys (native_gate_stall_notice, native_gate_stall_echo: off unless a test sets true; the
+ * probe hands both to gate.ui_frames). A missing permit can leave the HUD frozen even as render-only frames keep
  * coming: this observes the game's own window messages on its main thread during a late gap. It never
  * dequeues or dispatches one; X4's input pass and the probe still run once per admitted step. The snapshot
  * below travels only to the extra UI pass (presentation/ui/ui_frames.h) and to gate.stall_view

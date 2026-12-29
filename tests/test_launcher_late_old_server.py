@@ -33,7 +33,7 @@ class LateOverOldServer(unittest.TestCase):
         job = netjoin.JoinJob.__new__(netjoin.JoinJob)
         self.lines = []
         job.flow = types.SimpleNamespace(log=self.lines.append, master_ping=lambda master: (None, None), lobby_news=lambda answer: None,
-                                         net=None, config=None)
+                                         place_is=lambda slot: None, net=None, config=None)
         job.on_end = job.show = lambda *a, **k: None
         job.check = lambda: None
         job.command = lambda: None
@@ -44,6 +44,7 @@ class LateOverOldServer(unittest.TestCase):
                                       latest=lambda: {'state': 'running', 'start': start, 'players': []})
         game = {'slot': 2, 'late': late, 'network': {}, 'master': None, 'game_id': 'g', 'ticket': 't', 'info': {}}
         with mock.patch.object(netplay, 'LobbyWatch', return_value=watch), \
+                mock.patch.object(netplay, 'line_beside', return_value=mock.Mock(return_value=None, **{'silent.return_value': False})), \
                 mock.patch.object(netplay, 'master_error_types', return_value=(OSError,)):
             job.wait_for_master_start(game, types.SimpleNamespace(players=2, recipe={}), [])
 

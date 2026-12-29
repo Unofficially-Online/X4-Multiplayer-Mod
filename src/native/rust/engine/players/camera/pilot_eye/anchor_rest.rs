@@ -8,6 +8,7 @@ use super::c_api;
 use super::pose_compose::identity;
 use super::state::{PaddedBlock, SAFE_ANCHOR_BLOCKS, STATE, ZERO_PADDED};
 use super::types::{CAMERA_ANCHOR, MOVEMENT, Pose, VIEW_BLOCK};
+use crate::players::camera::pilot_walk_camera;
 
 /// Target address of the resting anchor block for `bank` (padded outside `STATE` when `pres_hooks` is active).
 fn anchor_target(bank: u32) -> Address {
@@ -42,14 +43,21 @@ pub(super) fn scene_of(p1: Address, camera: Address) -> Option<Address> {
     (vt == image::address_in(c_api::pnat_base(), ui_anchor::global::VTABLE.rva)).then_some(scene)
 }
 
-/// Publish the resting identity block into a single view `bank` of `scene`.
-fn publish_bank(scene: Address, bank: u32) {
+/// Where the scene rests: on the eye, and on foot with this slot's own shakes, which stand on the camera there: X4 moves
+/// the HUD of a player on foot with his picture.
+pub(super) fn rest_of(camera: Address) -> Pose {
+    let is_on_foot = !STATE.walk_fpc.get().is_null();
+    is_on_foot.then(|| pilot_walk_camera::own_movement(camera)).flatten().unwrap_or_else(identity)
+}
+
+/// Publish the resting block into a single view `bank` of `scene`.
+fn publish_bank(scene: Address, bank: u32, rest: &Pose) {
     let at = scene.offset(component::VIEW_CACHE + bank as usize * component::VIEW_CACHE_STRIDE + VIEW_BLOCK);
     let published = at.load_plain::<Address>();
     let Some(pose) = (!published.is_null()).then(|| published.read::<Pose>()).flatten() else {
         return; // none: the identity already
     };
-    let mut block = identity();
+    let mut block = *rest;
     for i in 0..4 {
         block[4 * i + 3] = pose[4 * i + 3];
     }
@@ -75,14 +83,15 @@ pub fn enter(p1: Address, camera: Address) {
     let Some(scene) = scene_of(p1, camera) else {
         return;
     };
+    let rest = rest_of(camera);
     if crate::perf::pres_hooks::active_for_client2() {
         let bank = STATE.bank.get();
         if bank <= 1 {
-            publish_bank(scene, bank);
+            publish_bank(scene, bank, &rest);
         }
     } else {
         for bank in 0..2u32 {
-            publish_bank(scene, bank);
+            publish_bank(scene, bank, &rest);
         }
     }
     if STATE.anchor_published.get() != 0 {

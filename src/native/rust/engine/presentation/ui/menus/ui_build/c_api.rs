@@ -6,8 +6,8 @@
 //! the pins.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::lua;
 use x4::{Address, CText, Cell, Row};
 
@@ -439,11 +439,7 @@ pub fn entry_count(planned: Address) -> usize {
 /// Some(slot k's paint theme pointer) when player_settings is armed and slot k is ready, else None.
 pub fn slot_paint_theme(slot: u32) -> Option<Address> {
     let mut raw: *mut c_void = core::ptr::null_mut();
-    if slot_paint_theme_c(slot, &mut raw) != 0 {
-        Some(Address::new(raw as usize))
-    } else {
-        None
-    }
+    if slot_paint_theme_c(slot, &mut raw) != 0 { Some(Address::new(raw as usize)) } else { None }
 }
 
 x4::c_api! {

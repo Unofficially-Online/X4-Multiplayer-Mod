@@ -2309,8 +2309,8 @@ static int lua_pilot_suited(lua_State *L) {
 static int lua_ui_reload_hold(lua_State *L) {
     int ok = 0;
     if (accept_ui()) {
-        if (lx_uirh_armed) {
-            ok = 1;
+        if (lx_uirh_armed) { /* the scripts again while the save loads: the hold goes in, see uirh_wait */
+            ok = !stats.active || !boot_mode || boot_phase < 1 || lx_uirh_install();
         } else if (stats.issued) {
             lx_uirh_why = "reload_hold_after_first_tick";
         } else if (!lx_pstk_armed) {

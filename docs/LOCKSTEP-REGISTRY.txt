@@ -166,7 +166,7 @@ function's entry, must agree with its owner first)
   0xd7f2ed   the walking update's look step: four tests of the    players/on_foot/pilot_foot.h (K3;       two bytes, jmp 0xd7f340, while
              process's device state before the bank's mouse look  native_gate_pilot_foot)         the module is live
   0x9fe761   UniverseFrameUpdate: je over the UI reload when its  players/ui_reload_hold.h       two bytes, je -> jmp, from the
-             flag 0x3d19908 is clear                              (native_gate_ui_reload_hold)     first live pass to the stop
+             flag 0x3d19908 is clear                              (native_gate_ui_reload_hold)     load to the stop
   0x9fe2a9   UniverseFrameUpdate: call 0x9fc550, the lookup of    players/slots/pilot_slots.h           call re-pointed (slots' near page
              X4's own player's PlayerController before its        (stock slots 2..N)               +0xe0) with the 0x9fe2d7 one; it
              update at 0x9fe2d7                                                                    answers X4's answer; nothing: the
@@ -863,6 +863,13 @@ added here with its owner. Starts: reports/LOCKSTEP-STARTS-20261101.txt (contrib
   X4LAN_PlayerIdentity / Step       native_gate_player_identity.xml, *_identity.lua         setup tick, every client
   X4LAN_SessionHulls / Create       x4lan_session_hulls.xml (generated per session by       capture run only (one lane):
                                     native_gate_session_start.py), native_gate_snapshot.lua  hulls of per-player starts
+  X4LAN_Transfer / Give            native_gate_transfer.xml, *_transfer.lua                a player gives, any slot
+  X4LAN_ModOptions / Share, Set    native_gate_mod_options.xml, *_mod_options_core.lua      every client at the apply
+  X4LAN_Mod / c|d<t>:<i>/<n>, h|n<t>, r  native_gate_mod_options_core.lua: answered at the apply, never handed to X4: the
+                                   host's options of mods in pieces (c), "my mod asks" (h), a player's change in pieces
+                                   (d) and its end (n), "a late guest is here" (r)
+  X4LAN_Mod / e<w>:<i>/<n>          native_gate_mod_options_core.lua: a long event in pieces (e1); a mod's notebook,
+                                   native_gate_mod_answers_core.lua: "this list is read to entry n" (e2), a value (e3)
   Identity step kinds (X4LAN_PlayerIdentity, in plan order): begin, faction, ship, start, relation, then per kit (slot
   order) kit, wallet, reputation, blueprint, research, known_sector, known; end. Lua events back: X4LAN_PlayerIdentity.Result,
   X4LAN_PlayerIdentity.Ship<k>; X4LAN_SessionHulls.Ready (capture).

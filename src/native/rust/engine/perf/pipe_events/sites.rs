@@ -506,6 +506,7 @@ pub fn image_test(on: bool) -> u32 {
         });
     PREPARED.store(false, Release);
     HOOKS.set(None);
+    hooks.page.free();
     if back { 0 } else { 4 }
 }
 

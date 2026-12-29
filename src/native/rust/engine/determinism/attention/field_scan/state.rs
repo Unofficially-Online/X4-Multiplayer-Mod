@@ -31,6 +31,8 @@ pub struct State {
     pub built: AtomicI64,
     /// Fills on the grid (Interlocked).
     pub grids: AtomicI64,
+    /// Fills of one shape with flat ends, told apart by them (Interlocked).
+    pub flats: AtomicI64,
     /// Fills without a skip: a boundary of another class (Interlocked).
     pub no_class: AtomicI64,
     /// ... an excluding boundary that is not one shape (Interlocked).
@@ -76,6 +78,7 @@ pub static STATE: State = State {
     fine_marked: AtomicI64::new(0),
     built: AtomicI64::new(0),
     grids: AtomicI64::new(0),
+    flats: AtomicI64::new(0),
     no_class: AtomicI64::new(0),
     no_negative: AtomicI64::new(0),
     no_geometry: AtomicI64::new(0),

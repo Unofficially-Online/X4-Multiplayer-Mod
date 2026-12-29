@@ -1,4 +1,4 @@
-"""X4 Online on Linux: this launcher on the system's python3, X4.exe (Steam's Windows build) under Proton.
+"""X4 Online on Linux: this launcher on the system's python3, the Windows X4.exe (Steam's or GOG's) under Proton.
 
 docs/LINUX-PROTON.md says it for players. The Linux package (tools/make_linux_package.py) holds the same release kit as
 the Windows installer, byte for byte (the same gate DLL, the same release id), plus install.sh and the run script
@@ -19,6 +19,10 @@ SteamAppId=392160. Steam must be running (Proton's lsteamclient talks to it). Th
 its compat tool mapping (config/config.vdf), else the one that made X4's prefix (compatdata/392160/config_info), else the
 newest installed. The runtime is the one the Proton's toolmanifest.vdf asks for.
 
+X4 from GOG (gogplat.py finds it) runs the same way without Steam: in the prefix and with the Proton or Wine that Heroic or
+Lutris has set for it, the runtime from umu's folder when it is there. A folder of the player's own that neither knows gets a
+prefix of X4 Online's own (<data>/gog-prefix).
+
 What the launcher and the X4 it starts say to each other are files (the page's state files in the view, config.lua, the
 -logfile rows in the profile folder) and sockets: all reach into Wine. The Steam-started X4's Multiplayer button talks to
 the Windows helper through named pipes, which live inside Wine: that path is not offered on Linux (the player starts
@@ -27,6 +31,7 @@ the Windows helper through named pipes, which live inside Wine: that path is not
 Where things are under Proton: X4's profiles <compatdata>/pfx/drive_c/users/steamuser/Documents/Egosoft/X4; this app's
 files, lanes and logs <data>/x4-online (data: ~/.local/share, or the Flatpak / snap Steam's own .local/share)."""
 import argparse
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -42,6 +47,8 @@ import sys
 import threading
 from pathlib import Path
 
+from . import gogplat
+
 APP_ID = '392160'
 X4_FOLDER = 'X4 Foundations'
 PLATFORM_ENV = 'X4ONLINE_PLATFORM'
@@ -49,9 +56,11 @@ PLATFORM = 'linux-proton'
 NATIVE_PLATFORM = 'linux-native'
 PLATFORMS = (PLATFORM, NATIVE_PLATFORM)
 HOME_ENV = 'X4ONLINE_HOME'          # the install's data folder (~/.local/share/x4-online); the run script sets it
-GAME_ENV = 'X4ONLINE_GAME'          # an X4 Foundations folder the player chose (overrides Steam library search)
+GAME_ENV = 'X4ONLINE_GAME'          # an X4 Foundations folder the player chose (overrides the search in Steam, Heroic and Lutris)
+NO_CONTAINER_ENV = 'X4ONLINE_NO_CONTAINER'   # 1: GOG's X4 runs without the runtime's container (play() found that it does not start)
 NATIVE_GATE_ENV = 'X4ONLINE_NATIVE_GATE_SO'      # explicit path to ELF64 libx4lan_gate_64.so
 PORTABLE_MATH_ENV = 'X4ONLINE_PORTABLE_MATH_SO'  # explicit path to ELF64 libx4mp_portable_math.so
+BIG_PAGES_LIB_ENV = 'X4ONLINE_BIG_PAGES_SO'      # explicit path to ELF64 libx4mp_big_pages.so
 VK_DISCARD_DIR_ENV = 'X4ONLINE_VK_DISCARD_DIR'   # explicit path to vklayer dir (libVkLayer_x4mp_discard.so + json)
 HEADLESS_ENV = 'X4LS_HEADLESS'                   # '1': headless server mode (Xvfb + lavapipe + VK_LAYER_X4MP_discard)
 PROTON_ENV = 'X4ONLINE_PROTON'      # a Proton folder the player chose (overrides the discovery)
@@ -61,6 +70,7 @@ FLATPAK_ID = 'com.valvesoftware.Steam'
 MIN_PYTHON = (3, 10)
 NATIVE_GATE_SO = 'libx4lan_gate_64.so'
 PORTABLE_MATH_SO = 'libx4mp_portable_math.so'
+BIG_PAGES_SO = 'libx4mp_big_pages.so'
 VK_DISCARD_LAYER = 'VK_LAYER_X4MP_discard'
 VK_DISCARD_SO = 'libVkLayer_x4mp_discard.so'
 VK_DISCARD_JSON = 'VkLayer_x4mp_discard.json'
@@ -218,7 +228,7 @@ def native_profiles_root(home=None, environ=None):
 
 # Steam's runtimes by app id (a Proton's toolmanifest.vdf names one; its folder comes from that app's manifest, these
 # are only the fallback names)
-RUNTIME_FOLDERS = {'1628350': 'SteamLinuxRuntime_sniper', '1391110': 'SteamLinuxRuntime_soldier'}
+RUNTIME_FOLDERS = {'1628350': 'SteamLinuxRuntime_sniper', '1391110': 'SteamLinuxRuntime_soldier', '4183110': 'SteamLinuxRuntime_4'}
 # Steam's names of Valve's Protons (CompatToolMapping) and their folders
 VALVE_PROTONS = {'proton_experimental': 'Proton - Experimental', 'proton_hotfix': 'Proton Hotfix'}
 
@@ -228,6 +238,22 @@ FORCE_PROTON_STEPS = (
     'compatibility tool" and choose Proton 11.0 (or newer).',
     'Steam then downloads the Windows version of X4. Start X4 once from Steam (to the main menu, then quit), then run '
     'this installer again.')
+# GOG's own Linux X4, which Heroic and Lutris offer before the Windows one
+GOG_NATIVE = '{found}. X4 Online needs the Windows version, which {runs}.'
+GOG_NATIVE_STEPS = {
+    gogplat.HEROIC: 'In Heroic: open X4: Foundations and choose Uninstall, then Install again, and pick Windows under "Select Platform '
+                    'Version to Install".',
+    gogplat.LUTRIS: 'In Lutris: remove X4: Foundations, then install it again from GOG and pick the Wine version in the list of installers.',
+    '': 'Install X4 again with Heroic or Lutris and pick the Windows version (Lutris calls it Wine).'}
+GOG_NATIVE_RUNS = {gogplat.HEROIC: 'Heroic runs through Proton', gogplat.LUTRIS: 'Lutris runs through Wine',
+                   '': 'Heroic or Lutris runs through Proton'}
+# (neither program touches this folder when it removes the game; a save of the Linux version loads in the Windows one of the same build)
+GOG_NATIVE_SAVES = (
+    'Your saves from the Linux version stay in ~/.config/EgoSoft/X4. The Windows version starts with its own, empty list.',
+    'To go on with one of them, copy its file from the folder "save" there into the folder "save" of the Windows version '
+    '(Documents/Egosoft/X4 in its Wine prefix).')
+GOG_START_ONCE = 'Start X4 once in {program} (to the main menu, then quit), then run this again.'
+STEAM_PROGRAM = 'Steam'
 
 
 class Problem(SystemExit):
@@ -335,12 +361,27 @@ class Setup:
     flavour: str             # 'native', 'flatpak', 'snap'
     platform: str = PLATFORM # 'linux-proton' or 'linux-native'
     config_root: Path | None = None  # ~/.config (or $XDG_CONFIG_HOME) for native Linux
+    program: str = STEAM_PROGRAM     # what runs this X4 for the player: 'Steam', 'Heroic', 'Lutris', or '' (a folder of the player's own)
+    wine: Path | None = None         # plain Wine in place of a Proton (Heroic's and Lutris' type "wine")
+    own_prefix: bool = False         # compatdata is X4 Online's own: nobody else has a prefix for this X4
+    off: tuple = ()                  # of 'esync', 'fsync', 'ntsync': what the player turned off in Heroic or Lutris
 
     @property
     def documents(self):
         if self.platform == NATIVE_PLATFORM:
             return self.config_root if self.config_root is not None else native_config_root()
+        if self.program != STEAM_PROGRAM and not self.own_prefix:
+            return gogplat.documents(self.compatdata, self.kind)
         return self.compatdata / 'pfx/drive_c/users/steamuser/Documents'
+
+    @property
+    def kind(self):
+        return 'wine' if self.wine is not None else 'proton'
+
+    @property
+    def drive_c(self):
+        plain = self.program != STEAM_PROGRAM and not self.own_prefix
+        return gogplat.drive_c(self.compatdata, self.kind) if plain else self.compatdata / 'pfx/drive_c'
 
     @property
     def x4_profiles(self):
@@ -350,7 +391,7 @@ class Setup:
 
     def as_json(self):
         return {k: (str(v) if isinstance(v, Path) else v) for k, v in dataclasses.asdict(self).items()} | {
-            'documents': str(self.documents), 'x4_profiles': str(self.x4_profiles)}
+            'documents': str(self.documents), 'x4_profiles': str(self.x4_profiles), 'from': self.program or 'folder'}
 
 
 def _x4_exe(folder):
@@ -399,8 +440,8 @@ def find_x4(roots, environ=None):
         game = Path(chosen)
         if not _x4_exe(game):
             raise Problem('native-build', [*FORCE_PROTON_STEPS, f'({GAME_ENV}={game}, without X4.exe.)'])
-        library = game.parent.parent.parent if game.parent.name == 'common' and game.parent.parent.name == 'steamapps' else roots[0]
-        return roots[0], library, game
+        library = game.parent.parent.parent if in_steam_library(game) else roots[0]
+        return next((root for root in roots if any(same_folder(library, known) for known in libraries(root))), roots[0]), library, game
     native = []
     for root in roots:
         for library, game in _app_folders(libraries(root), APP_ID, X4_FOLDER):
@@ -609,6 +650,37 @@ def discover(home=None, environ=None):
     if is_native_linux(environ):
         return discover_native(home=home, environ=environ)
     roots = steam_roots(home)
+    chosen = gog_chosen(home, environ, roots)
+    if chosen is not None:
+        return discover_gog(home, environ, roots, chosen)
+    try:
+        found = discover_steam(roots, environ)
+    except Problem as problem:
+        if environ.get(GAME_ENV, '').strip():
+            raise
+        try:
+            found = discover_gog(home, environ, roots)
+        except Problem as other:
+            if problem.kind not in ('no-steam', 'no-x4'):   # Steam's X4 is there and lacks one step: that one is said
+                raise problem from None
+            raise other from None
+        if found is None:
+            raise nothing_found(problem) from None
+        return found
+    return gog_instead(found, home, environ, roots) or found
+
+
+def nothing_found(problem):
+    """Steam's own answer, with the way for X4 from GOG behind it where Steam has no X4 at all."""
+    if problem.kind not in ('no-steam', 'no-x4'):
+        return problem
+    return Problem(problem.kind, [*problem.lines, 'X4 from GOG: install its Windows version with Heroic or Lutris and start it once '
+                                  'there. For an X4 in another folder: ./install.sh --x4 /path/to/X4 (installed already: '
+                                  'x4-online folder /path/to/X4), the folder that holds X4.exe.'])
+
+
+def discover_steam(roots, environ):
+    """The Setup of Steam's X4, or Problem."""
     root, library, game = find_x4(roots, environ=environ)
     libs = libraries(root)
     compatdata = library / 'steamapps/compatdata' / APP_ID
@@ -625,6 +697,150 @@ def discover(home=None, environ=None):
     entry = runtime_entry(proton, libs)
     return Setup(steam=root, library=library, game=game, compatdata=compatdata, proton=proton, proton_name=how,
                  runtime=entry, flavour=flavour(root))
+
+
+# ---- X4 from GOG (gogplat finds it; no Steam is needed) ----
+
+def in_steam_library(folder):
+    return Path(folder).parent.name == 'common' and Path(folder).parent.parent.name == 'steamapps'
+
+
+def gog_chosen(home, environ, roots):
+    """The folder the player named (X4ONLINE_GAME, else `x4-online folder`), when the X4 in it is GOG's; else None: Steam's way.
+    A kept folder without X4 stands in nobody's way."""
+    from . import game, shop
+    named = str(environ.get(GAME_ENV, '')).strip()
+    folder = Path(named).expanduser() if named else game.chosen_folder() or installed_choice(home, environ)
+    if folder is None or in_steam_library(folder) and roots:
+        return None
+    if not gogplat.has_exe(folder):
+        if named:
+            refuse_native(folder, home, environ, roots)
+        return None
+    where_from = game.shop_of(folder)
+    return folder if where_from == shop.GOG or where_from is None and not roots else None
+
+
+def refuse_native(folder, home, environ, roots):
+    """Problem when a folder outside Steam holds the Linux X4 (GOG's keeps it in game/): with the steps of the program that has it."""
+    folder = Path(folder)
+    if in_steam_library(folder) or not any(is_elf64_x86_64(p) for p in (folder / 'X4', folder / 'game/X4')):
+        return
+    raise gog_native(next((c.program for c in gog_copies(home, environ, roots)
+                           if c.native and (same_folder(c.game, folder) or same_folder(c.game / 'game', folder))), ''))
+
+
+def installed_choice(home, environ):
+    """The folder kept by the X4 Online installed on this PC: its installer's check runs from the new package, before the kept
+    settings move over to it."""
+    from . import game
+    return game.chosen_folder(data_home(None, home=home, environ=environ) / 'current/kit/repo/.local')
+
+
+def gog_native(program):
+    found = 'You have the Linux version of X4 from GOG' if program else 'This folder holds the Linux version of X4'
+    return Problem('native-build', [GOG_NATIVE.format(found=found, runs=GOG_NATIVE_RUNS[program]), GOG_NATIVE_STEPS[program],
+                                    'Start X4 once there (to the main menu, then quit), then run this again.', *GOG_NATIVE_SAVES])
+
+
+def gog_instead(found, home, environ, roots):
+    """GOG's X4 in place of a Steam X4 that cannot be played (an older one), as on Windows; None: Steam's it is."""
+    from . import game
+    if environ.get(GAME_ENV, '').strip() or not any(gogplat.has_exe(c.game) for c in gog_copies(home, environ, roots)):
+        return None     # (nothing of Steam's X4 is read for a player without GOG's)
+    if game.playable(found.game):
+        return None
+    try:
+        other = discover_gog(home, environ, roots)
+    except Problem:
+        return None
+    return other if other is not None and game.playable(other.game) else None
+
+
+def gog_protons(home, environ, roots):
+    libs = [library for root in roots for library in libraries(root)]
+    return gogplat.protons(home or Path.home(), environ, proton_folders(roots, libs))
+
+
+def gog_copies(home, environ, roots):
+    return gogplat.copies(home or Path.home(), environ, gog_protons(home, environ, roots))
+
+
+def discover_gog(home, environ, roots, chosen=None):
+    """The Setup of GOG's X4: the one in Heroic or Lutris, or the folder the player named. None: there is none. Problem: it is
+    there and cannot be started, in the words of the program that has it."""
+    folders = gog_protons(home, environ, roots)
+    copies = gogplat.copies(home or Path.home(), environ, folders)
+    if chosen is not None:
+        copy = next((c for c in copies if not c.native and same_folder(c.game, chosen)), None) or gogplat.Copy('', Path(chosen))
+    elif copies:
+        copy = copies[0]
+    else:
+        return None
+    if copy.native:
+        raise gog_native(copy.program)
+    named, own = copy.program or 'the program you play it with', False
+    if not gogplat.has_exe(copy.game):
+        raise Problem('no-x4', [f'{named} has X4: Foundations in {copy.game}, but there is no X4.exe in that folder.',
+                                f'Install X4 again in {named}, start it once there, then run this again.'])
+    prefix, kind, runner, name = copy.prefix, copy.kind, copy.runner, copy.runner_name
+    if not copy.program:    # in the prefix it lies in when its Proton is known, else in one of X4 Online's own
+        prefix, kind = gogplat.prefix_above(copy.game), 'proton'
+        runner = prefix_tool(prefix, folders) if prefix is not None and (prefix / 'pfx').is_dir() else None
+        own = runner is None
+        if own:
+            prefix = data_home(None, home=home, environ=environ) / 'gog-prefix'
+            numbered = [n for n in folders if re.search(r'\d', n)]
+            runner = prefix_tool(prefix, folders) or (folders[max(numbered, key=version_key)] if numbered else None)
+    if environ.get(PROTON_ENV):
+        runner, how = choose_proton(roots, [], prefix, environ)
+        kind, name = 'proton', how
+    # a Proton keeps X4 in <prefix>/pfx: without that folder it would make a new one beside a plain Wine prefix
+    drive = gogplat.drive_c(prefix, kind) if prefix is not None else 'Wine prefix'
+    if not own and (prefix is None or not drive.is_dir() or kind == 'proton' and not (prefix / 'pfx').is_dir()):
+        raise Problem('no-prefix', [f'X4 has not run in {named} on this PC yet (no {drive}).', GOG_START_ONCE.format(program=named)])
+    if runner is None and copy.program:
+        what = f'"{name}"' if name else 'no Wine or Proton'
+        raise Problem('no-proton', [f'{copy.program} runs X4 with {what}, which X4 Online cannot find on this PC.',
+                                    f'In {copy.program}: open the settings of X4: Foundations, choose a Wine or Proton version that is '
+                                    'installed, start X4 once (to the main menu, then quit), then run this again.'])
+    if runner is None:
+        raise Problem('no-proton', ['X4 Online found no Proton for the X4 in ' + str(copy.game) + '.',
+                                    'Install Heroic or Lutris and a Proton in it (Heroic: Wine Manager), or name one: '
+                                    f'{PROTON_ENV}=/path/to/Proton, then run this again.'])
+    wine = gogplat.x64_program(runner) if kind == 'wine' else None
+    return Setup(steam=roots[0] if roots else None, library=None, game=copy.game, compatdata=prefix, proton=None if wine else runner,
+                 proton_name=name or runner.name, runtime=None if wine else gog_runtime(runner, home, environ, roots), flavour='native',
+                 program=copy.program, wine=wine, own_prefix=own, off=copy.off)
+
+
+def same_folder(one, other):
+    try:
+        return Path(one).resolve() == Path(other).resolve()
+    except OSError:
+        return False
+
+
+def gog_runtime(proton, home, environ, roots):
+    """The container the Proton asks for: Steam's when this PC has it, else umu's; None: without one, as Heroic does it."""
+    if environ.get(NO_CONTAINER_ENV) == '1':
+        return None
+    app = vdf_get(read_vdf(Path(proton) / 'toolmanifest.vdf'), 'manifest', 'require_tool_appid')
+    try:
+        entry = runtime_entry(proton, [library for root in roots for library in libraries(root)])
+    except Problem:
+        entry = None
+    return entry or gogplat.container(app, home or Path.home(), environ)
+
+
+def container_starts(entry, run=subprocess.run):
+    """Whether the runtime's container can be started from here at all. Some systems let only programs they know make one (Ubuntu
+    since 23.10: user namespaces), and a Flatpak's own way in is not ours: X4 then runs without it."""
+    try:
+        return run([str(entry), '--verb=waitforexitandrun', '--', 'true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def data_home(setup=None, home=None, environ=None):
@@ -751,6 +967,33 @@ def portable_math_so(kit=None, environ=None):
     return None
 
 
+def big_pages_so(kit=None, environ=None):
+    """Locate ELF64 libx4mp_big_pages.so: X4ONLINE_BIG_PAGES_SO, <kit>/native/, or dev build tree."""
+    env = os.environ if environ is None else environ
+    val = str(env.get(BIG_PAGES_LIB_ENV, '')).strip()
+    kits = [Path(kit)] if kit is not None else []
+    candidates = [*([Path(val)] if val else []), *(k / 'native' / BIG_PAGES_SO for k in (*kits, kit_folder())),
+                  Path(__file__).resolve().parents[3] / '.local/big-pages' / BIG_PAGES_SO]
+    found = next((path for path in candidates if path.is_file()), None)
+    if found is not None and re.search(r'[\s:]', str(found)):   # LD_PRELOAD is a list, split at both
+        # the folder itself is not said: it can hold a person's name, and this goes into a log
+        print('X4MP_BIG_PAGES: not used, its library lies in a folder with a space or a colon in its name', file=sys.stderr)
+        return None
+    return found
+
+
+def _with_big_pages(env, kit=None):
+    """X4's environment with the library in front that asks for 2-MB pages (src/native/big_pages; it does nothing in the
+    other programs of the chain), unless X4MP_BIG_PAGES is 0. The path of the library, or None: off, or this kit has none."""
+    if str(env.get('X4MP_BIG_PAGES', '')).strip() not in ('', '1'):
+        return None
+    path = big_pages_so(kit=kit, environ=env)
+    if path is not None:
+        env['LD_PRELOAD'] = _prepend_colon_path(env.get('LD_PRELOAD', ''), path)
+        env['X4MP_BIG_PAGES'] = '1'   # the library looks for it itself and does nothing without
+    return path
+
+
 def is_headless(environ=None):
     """True when X4LS_HEADLESS is enabled or a parked server runs without an X11 DISPLAY."""
     env = os.environ if environ is None else environ
@@ -810,6 +1053,8 @@ def native_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/device
     numa = numa_prefix(environ=env, sys_node=sys_node, which=which)
     xvfb = _xvfb_executable(env, which=which)
     if xvfb:
+        env = dict(env)
+        _with_big_pages(env, kit)
         math_path = portable_math_so(kit=kit, environ=env)
         inner = [*numa, str(exe), *map(str, args)]
         if math_path is not None:
@@ -867,6 +1112,7 @@ def native_environment(setup=None, base=None, environ=None, kit=None, which=shut
                 env['LD_PRELOAD'] = ':'.join(kept)
             else:
                 env.pop('LD_PRELOAD', None)
+    _with_big_pages(env, kit)
     gate_path = native_gate_so(kit=kit, environ=environ)
     if gate_path is not None:
         env[NATIVE_GATE_ENV] = str(gate_path)
@@ -912,7 +1158,9 @@ def native_environment(setup=None, base=None, environ=None, kit=None, which=shut
 
 
 def proton_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/devices/system/node'), which=shutil.which):
-    """The command that runs a Windows exe in X4's prefix the way Steam does."""
+    """The command that runs a Windows exe in X4's prefix the way Steam does (or the player's plain Wine)."""
+    if setup.wine is not None:
+        return [*numa_prefix(environ=environ, sys_node=sys_node, which=which), str(setup.wine), str(exe), *map(str, args)]
     run = [str(setup.proton / 'proton'), 'waitforexitandrun', str(exe), *map(str, args)]
     cmd = run if setup.runtime is None else [str(setup.runtime), '--verb=waitforexitandrun', '--', *run]
     return [*numa_prefix(environ=environ, sys_node=sys_node, which=which), *cmd]
@@ -927,6 +1175,8 @@ def proton_environment(setup, base=None, environ=None, ntsync_dev=Path('/dev/nts
     environ = os.environ if environ is None else environ
     env = dict(environ if base is None else base)
     own = data_home(setup, environ=environ)
+    if setup.program != STEAM_PROGRAM:
+        return gog_environment(setup, env, own, environ, ntsync_dev)
     shadercache = setup.library / 'steamapps/shadercache' / APP_ID
     mesa_cache = shadercache / 'mesa_shader_cache_sf'
     nvidia_cache = shadercache / 'nvidiav1'
@@ -944,6 +1194,42 @@ def proton_environment(setup, base=None, environ=None, ntsync_dev=Path('/dev/nts
         env['PROTON_USE_NTSYNC'] = '1'
     if environ.get(PROTON_LOG_ENV) == '1':
         env.update({'PROTON_LOG': '1', 'PROTON_LOG_DIR': str(own / 'logs')})
+    big_pages = _with_big_pages(env)
+    if big_pages is not None and str(big_pages.parent) not in mounts:
+        env['STEAM_COMPAT_MOUNTS'] += f':{big_pages.parent}'   # the container must show the library
+    return env
+
+
+def gog_environment(setup, env, own, environ, ntsync_dev):
+    """The environment of GOG's X4: the prefix and, for a Proton, what Heroic and umu give it, X4's app id for the Proton's
+    own settings, a Steam folder only when this PC has one. No SteamGameId: with it Proton's steam.exe looks for the Steam
+    client, and on a PC without Steam it ends in an error box of Wine's and X4 never starts (measured with Proton 11)."""
+    if setup.own_prefix:
+        setup.compatdata.mkdir(parents=True, exist_ok=True)
+    if setup.wine is not None:
+        env['WINEPREFIX'] = str(gogplat.wine_prefix(setup.compatdata, 'wine'))
+        env['WINEDLLOVERRIDES'] = ';'.join(p for p in (env.get('WINEDLLOVERRIDES', ''), 'winemenubuilder.exe=d') if p)
+        for name in ('esync', 'fsync'):     # on in Heroic and in Lutris unless the player turned them off
+            env.setdefault(f'WINE{name.upper()}', '0' if name in setup.off else '1')
+        return {**env, **gogplat.library_paths(setup.wine, env)}
+    mounts = dict.fromkeys(str(p) for p in (own, setup.game, setup.compatdata, setup.proton))
+    if setup.steam is None:
+        for name in ('SteamAppId', 'SteamGameId'):
+            env.pop(name, None)
+    env.update({'STEAM_COMPAT_CLIENT_INSTALL_PATH': str(setup.steam or ''), 'STEAM_COMPAT_DATA_PATH': str(setup.compatdata),
+                'STEAM_COMPAT_INSTALL_PATH': str(setup.game), 'STEAM_COMPAT_APP_ID': APP_ID,
+                'STEAM_COMPAT_TOOL_PATHS': ':'.join(str(p) for p in (setup.proton, setup.runtime.parent if setup.runtime else None) if p),
+                'STEAM_COMPAT_MOUNTS': ':'.join(mounts)})
+    # Heroic and Lutris start a Proton through umu. Without its words GE-Proton takes the last number in the prefix's path for
+    # the game's Steam number, and with no number in that path it ends there and X4 never starts. Valve's Proton does not read them.
+    for name, value in (('UMU_ID', 'umu-0'), ('STORE', 'gog'), ('PWD', str(setup.game))):
+        env.setdefault(name, value)
+    for name in setup.off:
+        env.setdefault(f'PROTON_NO_{name.upper()}', '1')
+    if 'ntsync' not in setup.off and 'PROTON_USE_NTSYNC' not in env and ntsync_dev is not None and Path(ntsync_dev).exists():
+        env['PROTON_USE_NTSYNC'] = '1'
+    if environ.get(PROTON_LOG_ENV) == '1':
+        env.update({'PROTON_LOG': '1', 'PROTON_LOG_DIR': str(own / 'logs')})
     return env
 
 
@@ -956,7 +1242,7 @@ def wine_to_unix(text, setup):
     if match.group(1).upper() == 'Z':
         return '/' + rest
     if match.group(1).upper() == 'C' and setup is not None:
-        return str(setup.compatdata / 'pfx/drive_c' / rest)
+        return str(setup.drive_c / rest)
     return text
 
 
@@ -1061,7 +1347,7 @@ def steam_pids(home=None, proc=Path('/proc')):
                     Path(home or Path.home()) / f'.var/app/{FLATPAK_ID}/.steam/steam.pid',
                     Path(home or Path.home()) / 'snap/steam/common/.steam/steam.pid'):
         try:
-            pid = int(pidfile.read_text().strip())
+            pid = int(pidfile.read_text(encoding='utf-8').strip())
         except (OSError, ValueError):
             continue
         if (Path(proc) / str(pid)).is_dir():
@@ -1069,7 +1355,7 @@ def steam_pids(home=None, proc=Path('/proc')):
     for entry in Path(proc).iterdir() if Path(proc).is_dir() else []:
         if entry.name.isdigit():
             try:
-                if (entry / 'comm').read_text().strip() == 'steam':
+                if (entry / 'comm').read_text(encoding='utf-8').strip() == 'steam':
                     pids.add(int(entry.name))
             except OSError:
                 continue
@@ -1203,9 +1489,9 @@ def x11_clipboard_set(text):
 _SETUP = None
 
 
-def setup():
+def setup(fresh=False):
     global _SETUP
-    if _SETUP is None:
+    if _SETUP is None or fresh:
         _SETUP = discover()
     return _SETUP
 
@@ -1287,6 +1573,12 @@ def install():
         found = setup()
         if found.platform == NATIVE_PLATFORM or is_native_linux():
             return found.game, 'steam' if found.steam is not None else 'chosen'
+        if found.program != STEAM_PROGRAM:
+            shop.here(game.shop_of(found.game))
+            return found.game, 'gog' if found.program else 'chosen'
+        if os.environ.get(GAME_ENV, '').strip():    # named by the player, or kept for this whole start by play()
+            shop.here(game.shop_of(found.game))
+            return found.game, 'steam' if in_steam_library(found.game) else 'chosen'
         return original_locate(steam=steam, local=local)
 
     def verify_exe(game_folder):
@@ -1303,7 +1595,7 @@ def install():
         return original_own_roots()
 
     def status():
-        if shop.HERE == shop.GOG:   # (a test: game.GOG_LINUX)
+        if shop.HERE == shop.GOG:
             return True, 'not needed: this X4 is from GOG.'
         pids = steam_pids()
         if pids:
@@ -1315,8 +1607,23 @@ def install():
     def refused(*_args, **_kwargs):
         raise x4mem.Refused('not on Linux (X4 runs natively or inside Wine)')
 
+    others = []
+
+    def gog_install():
+        found = setup()
+        if found.platform == NATIVE_PLATFORM or is_native_linux():
+            return None
+        if found.program != STEAM_PROGRAM:
+            return found.game
+        if not others:      # asked again and again by the lobby's page: looked up once
+            others.append(next((c.game for c in gog_copies(None, os.environ, steam_roots()) if gogplat.has_exe(c.game)), None))
+        return others[0]
+
     client_command.linuxplat = True
-    game.steam_root = lambda: setup().steam
+    shop.program = lambda: found.program if (found := setup_or_none()) is not None and found.program != STEAM_PROGRAM else ''
+    shop.WORDS = shop.linux_words()
+    game.gog_install = gog_install
+    game.steam_root = lambda: setup().steam or next(iter(steam_roots()), None)
     game.lanes_root = lambda install: data_home(setup()) / 'lanes'
     game.create_view = create_view
     game.x4_executables = lambda: linux_x4s(setup())
@@ -1362,7 +1669,10 @@ def _hard_or_soft(real_link):
     return link
 
 
-# ---- the commands: check, play, x4ls ----
+# ---- the commands: check, play, folder, x4ls ----
+
+OWN_PREFIX = ("Note: neither Heroic nor Lutris knows this X4, so X4 Online runs it in a Wine prefix of its own. Your own keys, settings "
+              'and custom starts are not known there; everything else works.')
 
 def kit_folder():
     """The release kit this module runs from (<kit>/repo/src/lockstep/launcher/linuxplat.py)."""
@@ -1398,8 +1708,12 @@ def check(as_json=False, out=print):
         if note:
             out('Note: ' + note)
     else:
-        out(f'Steam:   {found.steam} ({found.flavour})\nX4:      {found.game}\nProton:  {found.proton} ({found.proton_name})'
+        where = f'Steam:   {found.steam} ({found.flavour})' if found.program == STEAM_PROGRAM else \
+            f'From:    GOG, {"played in " + found.program if found.program else "a folder of your own"}'
+        out(f'{where}\nX4:      {found.game}\n{"Wine:  " if found.wine else "Proton:"}  {found.wine or found.proton} ({found.proton_name})'
             f'\nRuntime: {found.runtime or "none"}\nPrefix:  {found.compatdata}\nX4 profiles: {found.x4_profiles}')
+        if found.own_prefix:
+            out(OWN_PREFIX)
         if note:
             out('Note: ' + note)
     return 0
@@ -1430,6 +1744,7 @@ def play(kit=None, run=subprocess.run, out=print, extra=()):
     """"X4 Online": X4 opens in its multiplayer profile on the Multiplayer page (as the Windows "X4 Online (play)":
     steamplay.second for a release kit). One X4 per Linux PC: an X4 that runs already is said, not started beside.
     extra: x4ls lobby options the player adds (`x4-online play --port 47100` when another program holds 47000/47001)."""
+    from . import game
     install()
     kit = Path(kit or kit_folder())
     found = setup()
@@ -1440,9 +1755,21 @@ def play(kit=None, run=subprocess.run, out=print, extra=()):
     if running:
         out(f'X4 is running already (pid {running[0][0]}): close it, then start X4 Online again.')
         return 3
-    if not steam_pids():
+    if found.program == STEAM_PROGRAM and not steam_pids():
         out('Steam is not running. Start Steam and sign in, then start X4 Online again.')
         return 4
+    if found.program != STEAM_PROGRAM and found.runtime is not None and not container_starts(found.runtime, run):
+        out('The Steam Linux Runtime does not start on this system: X4 runs without it.')
+        os.environ[NO_CONTAINER_ENV] = '1'
+        found = setup(fresh=True)
+    if found.own_prefix:
+        out(OWN_PREFIX)
+        if not found.drive_c.is_dir() and not make_prefix(found, run):
+            out(f'{found.proton_name} could not make the Wine prefix {found.compatdata}. Look at '
+                f'{PROTON_LOG_ENV}=1 x4-online, or play this X4 with Heroic or Lutris and start X4 Online again.')
+            return CODES['no-prefix']
+    if found.program != STEAM_PROGRAM or game.gog_install():
+        os.environ[GAME_ENV] = str(found.game)    # one X4 (and its prefix) for this whole start, also when the page picks the other
     base = [sys.executable, str(kit / 'repo/tools/x4ls.py')]
     active_platform = NATIVE_PLATFORM if (found.platform == NATIVE_PLATFORM or is_native_linux()) else PLATFORM
     env = dict(os.environ, **{PLATFORM_ENV: active_platform, HOME_ENV: str(data_home(found))})
@@ -1453,6 +1780,43 @@ def play(kit=None, run=subprocess.run, out=print, extra=()):
     lanes.mkdir(parents=True, exist_ok=True)
     return run([*base, 'lobby', '--kit', str(kit), '--lanes', str(lanes), '--show', '--close-when-over',
                 '--player-closes', *extra], cwd=kit, env=env).returncode
+
+
+def make_prefix(found, run=subprocess.run):
+    """X4 Online's own prefix is made by its Proton before anything of X4 Online goes into it."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        run(proton_command(found, r'C:\windows\system32\cmd.exe', ['/c', 'exit', '0']), env=proton_environment(found), cwd=found.game,
+            stdin=subprocess.DEVNULL, timeout=600)
+    return found.drive_c.is_dir()
+
+
+def choose_folder(folder, out=print):
+    """`x4-online folder PATH`: keeps the X4 folder a player names (`x4-online folder -`: none), 0 when X4 Online can play it."""
+    from . import game
+    settings = game.read_settings()
+    if folder.strip() == '-':
+        settings.pop('game', None)
+        game.write_settings(settings)
+        out('X4 Online looks for X4 in Steam, Heroic and Lutris again.')
+        return 0
+    path = Path(folder).expanduser()
+    path = Path(os.path.abspath(path.parent if path.name.lower() == 'x4.exe' else path))
+    if not gogplat.has_exe(path):
+        inner = next((p for p in (path / 'X4 Foundations', path / 'game') if gogplat.has_exe(p)), None)
+        if inner is None:
+            refuse_native(path, None, os.environ, steam_roots())
+            out(f'There is no X4.exe in {path}. Name the folder that holds X4.exe.')
+            return CODES['no-x4']
+        path = inner
+    found = discover(environ={**os.environ, GAME_ENV: str(path)})     # a Problem says what is missing; nothing is kept then
+    why = game.refusal(path / 'X4.exe', game.build_of(path))
+    if why:
+        out(why)
+        return CODES['no-x4']
+    settings['game'] = str(path)
+    game.write_settings(settings)
+    out(f'X4 Online plays the X4 in {path} from now on.' + ('\n' + OWN_PREFIX if found.own_prefix else ''))
+    return 0
 
 
 STEAM_ENTRY = 'X4 Online'
@@ -1490,11 +1854,13 @@ def main(argv=None):
         return x4ls(argv[1:])
     p = argparse.ArgumentParser(prog='x4-online', description='X4 Online on Linux (Proton): docs/LINUX-PROTON.md')
     sub = p.add_subparsers(dest='command', required=True)
-    c = sub.add_parser('check', help='find Steam, X4 (Windows build), its Proton prefix, Proton and its runtime')
+    c = sub.add_parser('check', help='find X4 (Windows build; Steam, or GOG with Heroic or Lutris), its prefix, its Proton and runtime')
     c.add_argument('--json', action='store_true')
     sub.add_parser('play', help='open X4 on the Multiplayer page (the default of the x4-online command); options after '
                    'it go to x4ls lobby, e.g. --port 47100 when another program holds TCP 47001')
     sub.add_parser('paths', help='where X4 Online and X4 keep their files on this PC (JSON)')
+    f = sub.add_parser('folder', help="play the X4 in this folder (it holds X4.exe); '-': look in Steam, Heroic and Lutris again")
+    f.add_argument('path')
     sub.add_parser('x4ls', help='the launcher command line: x4ls ARGS')
     e = sub.add_parser('steam-entry', help='add or remove the "X4 Online" entry in the Steam library (Steam closed)')
     e.add_argument('action', choices=('add', 'remove'))
@@ -1505,6 +1871,12 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.command == 'steam-entry':
         return steam_entry(args.action, args.program)
+    if args.command == 'folder':
+        try:
+            return choose_folder(args.path)
+        except Problem as problem:
+            print(problem, file=sys.stderr)
+            return CODES.get(problem.kind, 1)
     if args.command == 'check':
         return check(args.json)
     if args.command == 'paths':

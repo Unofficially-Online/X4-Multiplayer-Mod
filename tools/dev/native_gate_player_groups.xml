@@ -47,7 +47,7 @@
      <set_value name="$X4LAN_T" exact="table[]"/>
      <do_all exact="global.$X4LAN_Players.count" counter="$X4LAN_I">
       <set_value name="$X4LAN_E" exact="global.$X4LAN_Players.{$X4LAN_I}"/>
-      <do_if value="$X4LAN_E.exists">
+      <do_if value="@$X4LAN_E.exists">
        <append_to_list name="global.$X4LAN_PlayersState" exact="[$X4LAN_E, $X4LAN_E.controlled, $X4LAN_E.container, $X4LAN_E.ship]"/>
        <do_if value="$X4LAN_E.controlled">
         <add_to_group groupname="global.$PlayerControlledGroup" object="$X4LAN_E.controlled"/>
@@ -76,7 +76,7 @@
           2..N's only inside that player's scope. -->
      <do_all exact="global.$X4LAN_Players.count" counter="$X4LAN_I">
       <set_value name="$X4LAN_E" exact="global.$X4LAN_Players.{$X4LAN_I}"/>
-      <do_if value="$X4LAN_E.exists">
+      <do_if value="@$X4LAN_E.exists">
        <set_value name="$X4LAN_E.$X4LAN_Controlled" exact="$X4LAN_L"/>
        <set_value name="$X4LAN_E.$X4LAN_Pilots" exact="$X4LAN_T"/>
       </do_if>
@@ -188,22 +188,33 @@
   <cue name="X4LAN_PlayerGroupsPlayers" instantiate="true" namespace="this">
    <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'Players'"/></conditions>
    <actions>
+    <!-- A player's place in the list is that player's number, always: every script of ours asks for player k as the k-th
+         (their relays, story copies, research, own companies' upkeep, the way they asked for). The list of the players
+         here closes up when one in the middle has left or has not come yet ('Slots' says their numbers then): the empty
+         seat is put back as null, so nobody behind it gets another player's number. A save made before this keeps the
+         numbers beside a closed list ($X4LAN_PlayerSlots) until this naming. -->
+    <set_value name="$New" exact="event.param3"/>
     <do_if value="global.$X4LAN_PlayerSlotsNew?">
-     <set_value name="global.$X4LAN_PlayerSlots" exact="global.$X4LAN_PlayerSlotsNew"/>
+     <set_value name="$New" exact="[]"/>
+     <do_all exact="global.$X4LAN_PlayerSlotsNew.count" counter="$N">
+      <do_while value="$New.count + 1 lt (global.$X4LAN_PlayerSlotsNew.{$N})i">
+       <append_to_list name="$New" exact="null"/>
+      </do_while>
+      <append_to_list name="$New" exact="event.param3.{$N}"/>
+     </do_all>
      <remove_value name="global.$X4LAN_PlayerSlotsNew"/>
     </do_if>
-    <do_elseif value="global.$X4LAN_PlayerSlots?">
+    <do_if value="global.$X4LAN_PlayerSlots?">
      <remove_value name="global.$X4LAN_PlayerSlots"/>
-    </do_elseif>
-    <set_value name="$New" exact="event.param3"/>
+    </do_if>
     <!-- A setting switched: "my ship waits for me" off lets a flying ship go on, as X4's order "wait for signal" does for
          player 1; a docked one asks again (native_gate_player_undockwait.xml). -->
     <do_if value="$New.count gt 1">
      <include_actions ref="X4LAN_PlayerLists"/>
      <do_all exact="$New.count" counter="$N">
-      <set_value name="$K" exact="if global.$X4LAN_PlayerSlots? then (global.$X4LAN_PlayerSlots.{$N})i else $N"/>
-      <set_value name="$W" exact="if global.$X4LAN_WaitsNew? then (global.$X4LAN_WaitsNew.{$K})i else 3"/>
-      <do_if value="$K gt 1 and (global.$X4LAN_TaxiWaits.{$K} != ($W == 1 or $W == 3) or global.$X4LAN_ShipsWaits.{$K} != ($W ge 2))">
+      <set_value name="$K" exact="$N"/>
+      <set_value name="$W" exact="if global.$X4LAN_WaitsNew? and @$New.{$N}.exists then (global.$X4LAN_WaitsNew.{$K})i else 3"/>
+      <do_if value="$K gt 1 and @$New.{$N}.exists and (global.$X4LAN_TaxiWaits.{$K} != ($W == 1 or $W == 3) or global.$X4LAN_ShipsWaits.{$K} != ($W ge 2))">
        <set_value name="global.$X4LAN_TaxiWaits.{$K}" exact="$W == 1 or $W == 3"/>
        <set_value name="global.$X4LAN_ShipsWaits.{$K}" exact="$W ge 2"/>
        <debug_text text="'[X4LAN] PILOT_WAITS_SETTING slot=%s ship=%s ships=%s time=%s'.[$K, global.$X4LAN_TaxiWaits.{$K}, global.$X4LAN_ShipsWaits.{$K}, player.age]"/>
@@ -220,7 +231,7 @@
     </do_if>
     <set_value name="$Now" exact="[]"/>
     <do_all exact="$New.count" counter="$N">
-     <do_if value="$New.{$N}.exists">
+     <do_if value="@$New.{$N}.exists">
       <append_to_list name="$Now" exact="[$New.{$N}, $New.{$N}.controlled, $New.{$N}.container, $New.{$N}.ship]"/>
      </do_if>
     </do_all>
@@ -237,6 +248,7 @@
     <do_if value="not $Same">
      <set_value name="global.$X4LAN_Players" exact="$New.clone"/>
      <include_actions ref="X4LAN_PlayerGroups"/>
+     <debug_text text="'[X4LAN] PLAYERS_SEATS seats=%s here=%s empty=%s time=%s'.[$New.count, $Now.count, $New.count - $Now.count, player.age]"/>
     </do_if>
    </actions>
   </cue>

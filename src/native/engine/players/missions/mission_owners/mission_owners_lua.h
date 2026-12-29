@@ -26,8 +26,12 @@ static int lua_mpp_claim_up(lua_State *L) {
                                 mpp_claim_up((unsigned)slot, id, (unsigned)up));
     return 1;
 }
+/* gate.mpp_claim(slot, decimal cue ID): a replayed accept; slot + 16 = a first player's claim of a static
+ * cue, until it waits again (MPP_SLOT_ONCE: the save's, given back). */
 static int lua_mpp_claim(lua_State *L) {
-    const double slot = p_lua_tonumber(L, 1);
+    double slot = p_lua_tonumber(L, 1);
+    const unsigned once = slot > MPP_SLOT_ONCE ? MPP_SLOT_ONCE : 0;
+    slot -= once;
     const char *text = p_lua_tolstring(L, 2, NULL);
     char *end = NULL;
     uint64_t id = 0;
@@ -36,7 +40,7 @@ static int lua_mpp_claim(lua_State *L) {
     }
     p_lua_pushnumber(L, accept_ui() && isfinite(slot) && slot >= 1 && slot <= PILOT_SLOTS &&
                                 floor(slot) == slot && text && end && !*end && id &&
-                                mpp_claim((unsigned)slot, id));
+                                mpp_claim((unsigned)slot | once, id));
     return 1;
 }
 static int lua_mpp_scope(lua_State *L) {
@@ -90,9 +94,21 @@ static int lua_mpp_unscope(lua_State *L) {
                                 floor(slot) == slot && mpp_call_leave((unsigned)slot));
     return 1;
 }
-/* players/missions/mission_owners.h: the scheduler's own calls, after the MD modules armed. */
+/* players/missions/mission_owners.h: the scheduler's own calls, after the MD modules armed; how many are
+ * in. With a step (a continued world): the hold up to it (hold.h), once all are in. */
 static int lua_mpp_sched(lua_State *L) {
-    p_lua_pushnumber(L, accept_ui() ? mpp_sched_arm() : 0);
+    const double until = p_lua_tonumber(L, 1);
+    const int sites = accept_ui() ? mpp_sched_arm() : 0;
+    if (sites == (int)MPP_SCHED_SITES && until >= 1 && until <= MPP_HOLD_MAX) {
+        mpp_hold_set((unsigned)until);
+    }
+    p_lua_pushnumber(L, sites);
+    return 1;
+}
+/* gate.mpp_ties(): every waiting step of players 2..N tied anew to what it waits for, in its player's frame
+ * (ties.h). How many; -1 refused. */
+static int lua_mpp_ties(lua_State *L) {
+    p_lua_pushnumber(L, accept_ui() ? mpp_ties_run() : -1);
     return 1;
 }
 
@@ -100,6 +116,13 @@ static int lua_mpp_sched(lua_State *L) {
 
 static int lua_mpp_status(lua_State *L) {
     char out[2048];
+    size_t length = 0;
+    const char *what = p_lua_tolstring(L, 1, &length);
+    if (what && length == 6 && !memcmp(what, "counts", 6)) { /* active_refused=, the third of coursemsg= */
+        p_lua_pushnumber(L, (double)mpp_active_refused);
+        p_lua_pushnumber(L, (double)mpp_course_kept);
+        return 2;
+    }
     int n = mpp_status(out, sizeof(out));
     p_lua_pushlstring(L, out, (size_t)(n > 0 && n < (int)sizeof(out) ? n : 0));
     return 1;
@@ -172,6 +195,19 @@ static int lua_mpp_first(lua_State *L) {
     return 1;
 }
 
+/* gate.mpp_mod_script("<Script>"): a script of the session's mods (x4/mission_owners/mods.h); before the first
+ * tick, after gate.missions_per_player; 1 on the list. */
+static int lua_mpp_mod_script(lua_State *L) {
+    const char *const script = p_lua_tolstring(L, 1, NULL);
+    p_lua_pushnumber(L, accept_ui() && mpp_armed && !stats.issued && mpp_mod_add(script));
+    return 1;
+}
+/* gate.mpp_mod_word(): 1 when the replay may mark a word as player 1's own. */
+static int lua_mpp_mod_word(lua_State *L) {
+    p_lua_pushnumber(L, accept_ui() && mpp_mod_word());
+    return 1;
+}
+
 /* ---- Switches ---- */
 
 /* gate.mpp_ai_frames(1|0): AI frames of a slot's own player and its ship computer run in that slot's scope
@@ -180,6 +216,16 @@ static int lua_mpp_ai_frames(lua_State *L) {
     const int ok = accept_ui() && mpp_armed && !stats.issued;
     if (ok) {
         mpp_ai_on = p_lua_tonumber(L, 1) == 1.0;
+    }
+    p_lua_pushnumber(L, ok);
+    return 1;
+}
+/* gate.mpp_company_ai(1|0): own companies: AI frames of the ships and stations of a player 2+ company run in
+ * that player's scope (before the first tick; players/missions/mission_owners/ai.h mpp_ai_company_of). */
+static int lua_mpp_company_ai(lua_State *L) {
+    const int ok = accept_ui() && mpp_armed && !stats.issued;
+    if (ok) {
+        mpp_ai_company_on = p_lua_tonumber(L, 1) == 1.0;
     }
     p_lua_pushnumber(L, ok);
     return 1;

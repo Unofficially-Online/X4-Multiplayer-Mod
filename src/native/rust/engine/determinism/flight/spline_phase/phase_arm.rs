@@ -5,6 +5,7 @@ use x4::{CText, Ordering};
 
 use super::c_api;
 use super::hook_install::install;
+use super::long_waits;
 use super::site_verify::owned;
 use super::state::STATE;
 
@@ -28,6 +29,7 @@ pub fn arm_phase() -> bool {
     for count in [&p.max_us, &p.timeouts, &p.held, &p.jobs, &p.drains, &p.steer_held, &p.steer_calls] {
         count.store(0, Ordering::SeqCst);
     }
+    long_waits::forget();
     c_api::set_phase_on(true);
     true
 }

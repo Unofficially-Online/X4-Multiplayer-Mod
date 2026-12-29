@@ -5,14 +5,15 @@
 //! register keeps, by the ship's place in the pass's task table, whether it is asleep and whose turn it has. A ship
 //! falls asleep in a step in which its visit would write nothing at all (`asks`), and is awake again
 //! - at its next turn, known from its key;
-//! - when X4 carries out an order for it or for its formation, or has one waiting (`wake`): every change of a ship
-//!   from outside the pass goes through that queue but one;
+//! - when X4 carries out an order for it, for its formation or that names it, or has one waiting (`wake`): every change
+//!   of a ship from outside the pass goes through that queue but one;
 //! - when X4 wrote its flight parameters (`slots`), which is that one;
 //! - when a ship of its batch came or went and its formation has another place for it (asked then).
 //!
 //! While no ship came or went, a pass lays out nothing: the task table, the keys, the agent map and the walk's list
 //! are the last pass's, and the key stage, the groups and the counts run over the awake ships only (`order`). In a
-//! step with another list everything is laid out as ever, and only the update of the sleepers is left out.
+//! step with another list everything is laid out as ever, and only the update of the sleepers is left out; with
+//! X4MP_V3_CARRY their visit in the key stage too (`carry`).
 //!
 //! Exact, so no part of the simulation: a client whose ships are all awake computes the same. And every client has the
 //! same ships awake, for all that decides it is the simulation's: a wake that was missed after all would be missed by
@@ -25,6 +26,7 @@
 //! keyed turns of 12; never with X4MP_PIPE_FAR_THIRD or X4MP_PIPE_PATH. With X4MP_V3_SCRIPTS it does run: the wakes are
 //! taken before the scripts begin, and an order of theirs is in the queue before X4 carries it out. A/B name: v3_register.
 pub(crate) mod asks;
+pub(crate) mod carry;
 pub(crate) mod slots;
 #[cfg(test)]
 mod tests;
@@ -45,7 +47,7 @@ use crate::determinism::navigation::path_stamp;
 /// The switch.
 const SWITCH: &CStr = c"X4MP_V3_REGISTER";
 /// The switch not read yet.
-const UNREAD: u32 = u32::MAX;
+pub(crate) const UNREAD: u32 = u32::MAX;
 /// Every ship is visited, the sleepers are asked.
 const VERIFY: u32 = 1;
 /// The sleepers are left out.
@@ -97,6 +99,11 @@ struct Layout {
 impl Layout {
     /// None.
     const NONE: Self = Self { n: 0, at: [Start::NONE; BATCHES] };
+
+    /// `other` has the same batches in the same order, whatever is in them.
+    fn batches_of(&self, other: &Self) -> bool {
+        self.n == other.n && self.at[..self.n].iter().zip(&other.at).all(|(x, y)| x.batch == y.batch)
+    }
 }
 
 /// This pass (pathing thread, before its key stage; the pass's threads and, once it is laid out, the frame thread).
@@ -106,6 +113,8 @@ pub(crate) struct Pass {
     mode: u32,
     /// Only the ships of `order` are visited, the tables are the last pass's.
     quick: bool,
+    /// Another list, and the sleepers' rows go over without a visit (`ON`), or are compared with it (`VERIFY`); else 0.
+    carry: u32,
     /// The last pass's table is known.
     known: bool,
     /// The table read and the one written.
@@ -125,6 +134,7 @@ impl Pass {
     const NONE: Self = Self {
         mode: 0,
         quick: false,
+        carry: 0,
         known: false,
         tables: [0; 2],
         turn: 0,
@@ -166,19 +176,24 @@ fn place<T: Copy, const N: usize>(cell: &Cell<[T; N]>, i: u32) -> Address {
 
 /// The switch.
 fn mode() -> u32 {
-    let known = SWITCHED.load(Relaxed);
+    read(SWITCH, &SWITCHED)
+}
+
+/// Switch `name`, this client's part of it: 0, 1 or 2. Read once, then `cell` (`UNREAD` before) has it.
+pub(crate) fn read(name: &CStr, cell: &AtomicU32) -> u32 {
+    let known = cell.load(Relaxed);
     if known != UNREAD {
         return known;
     }
     let mut text = [0; 16];
-    let length = switches::setting(SWITCH, &mut text) as usize;
+    let length = switches::setting(name, &mut text) as usize;
     let text = text.get(..length).unwrap_or(&[]);
     let slot = if text.contains(&b'/') { client_slot() } else { 1 };
     if slot == 0 {
         return 0; // no session yet: asked again
     }
     let read = pipe_far::parse_to(text, slot, b'2');
-    SWITCHED.store(read, Relaxed);
+    cell.store(read, Relaxed);
     read
 }
 
@@ -218,12 +233,18 @@ pub(crate) fn assigned(agent: Address) {
         ASSIGNED.store(1, Relaxed);
         wake::wake(agent);
         // that other ship's row is not this one's
-        if let (Some(table), Some(i)) = (DONE.get(), map_get(agent.value())) {
+        if let Some((table, i)) = row_of(DONE.get(), || map_get(agent.value())) {
             let table = &TABLES[usize::from(table)];
             place(&table.turn, i).store_plain::<u8>(EVERY);
             place(&table.word, i).store_plain::<u64>(0);
         }
     }
+}
+
+/// The table `done` and the row in it that `find` gives. Without a table nobody looks: in the first pass every ship is
+/// new and no pass has filled the map yet, which a look-up walks from end to end then (24 s of a start, measured).
+fn row_of(done: Option<u8>, find: impl FnOnce() -> Option<u32>) -> Option<(u8, u32)> {
+    done.and_then(|table| Some((table, find()?)))
 }
 
 /// The pathing thread, path_parallel's pass begins: until `begin` it is not the register's. The table the last pass
@@ -280,12 +301,20 @@ pub(crate) fn begin(
     let same =
         known && ASSIGNED.load(Relaxed) == 0 && keys && layout == LAYOUT.get() && pipe_far::lists::follows();
     let quick = same && mode == ON;
+    let may = known
+        && !same
+        && mode == ON
+        && keys
+        && layout.batches_of(&LAYOUT.get())
+        && pipe_far::lists::follows();
+    let carry = carry::pass_begins(tick, may);
     LAYOUT.set(layout);
     let turn = (tick % u64::from(TURN)) as u8;
     let visits = if quick { put_in_order(read, turn, ships) } else { ships };
     PASS.set(Pass {
         mode,
         quick,
+        carry,
         known,
         tables: [read, if quick { read } else { read ^ 1 }],
         turn,
@@ -330,6 +359,11 @@ pub(crate) fn visits(ships: u32) -> u32 {
 pub(crate) fn unasked() -> u32 {
     let pass = PASS.get();
     if pass.quick { pass.ships[0] - pass.ships[1] } else { 0 }
+}
+
+/// This pass's ships whose controllers nobody stamped because they sleep (frame thread, the pass laid out).
+pub(crate) fn unstamped() -> u32 {
+    unasked() + carry::carried()
 }
 
 /// A quick pass's order: the task of its `s`th visit at `4 * s`. None: the `s`th visit is task `s`.
@@ -412,6 +446,9 @@ impl Turns {
         if !cheap && asleep {
             state.store_plain::<u8>(AWAKE);
         }
+        if !cheap && asleep && self.pass.carry != 0 && place(&table.word, i).load_plain::<u64>() == 0 {
+            carry::late();
+        }
         let left = cheap && asleep && self.pass.mode == ON;
         self.left += u32::from(left);
         left
@@ -434,7 +471,7 @@ pub(crate) fn leaving() -> bool {
 /// The frame thread, the pass over: `agent`'s ship was asleep in it and nobody visited it.
 fn unvisited(agent: Address) -> bool {
     let pass = PASS.get();
-    pass.quick
+    (pass.quick || pass.carry == ON)
         && map_get(agent.value()).is_some_and(|i| {
             place(&TABLES[usize::from(pass.tables[1])].state, i).load_plain::<u8>() == ASLEEP
         })
@@ -513,4 +550,5 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("v3_joined", JOINED.load(Relaxed));
     wake::fields(row);
     asks::fields(row);
+    carry::fields(row);
 }

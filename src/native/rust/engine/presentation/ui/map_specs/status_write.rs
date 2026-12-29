@@ -1,4 +1,5 @@
-//! The MAP_SPECS row: installed, mode, the counters per scope, the last local call, why arming failed.
+//! The MAP_SPECS row: installed, mode, the counters per scope, the last local call, why arming failed, the orders the
+//! picture scope gave back to the player's own ship.
 use core::sync::atomic::Ordering;
 
 use x4::Row;
@@ -7,7 +8,7 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{MODE_BLOCK, MODE_OBSERVE, MODE_OFF};
 
-/// installed= on= mode= calls= views= local= refused= scopes= last= why= (C: mspec_status).
+/// installed= on= mode= calls= views= local= refused= scopes= last= why= scope_orders= .. (C: mspec_status).
 pub fn status(row: &mut Row) {
     let last = STATE.last.load(Ordering::SeqCst) as u64;
     let mode = STATE.mode.get();
@@ -39,4 +40,5 @@ pub fn status(row: &mut Row) {
     row.append_text(":");
     row.append_uint(u32::from(last as u8)); // the scope in the low byte
     row.ctext("why", STATE.why.get());
+    crate::players::slots::pilot_present::orders_moved::fields(row);
 }

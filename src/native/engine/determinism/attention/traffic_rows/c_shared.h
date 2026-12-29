@@ -2,12 +2,15 @@
 
 static int tp_mode;
 static volatile DWORD tp_thread; /* the thread inside the pass's own 0x82f1e0 call, else 0 */
-/* The thunk skips the observe pass thread. In view mode only the pass thread may run the
- * hook, with 1 meaning no thread between passes. The counters describe render calls in view. */
+/* The stubs' marks (x4/ui/traffic_hook.h): the thunk skips the observe pass. In view mode only the pass may
+ * run the hook, start a window and write a time, with 1 meaning nobody between passes. The counters describe
+ * render calls. */
 static struct {
-    volatile DWORD skip, only;
+    volatile LONG64 skip, only;
     volatile LONG64 calls, held, full;
     volatile LONG64 kept; /* times the render pass did not write (the end stub) */
+    volatile LONG64 own; /* times written there: the pass's own, the same number on every PC */
+    volatile LONG64 refused; /* the pass's own writes kept back, seen while no render call was about: 0 */
     volatile LONG64 met; /* our pass began in a network the render pass was in */
     void *volatile inside; /* the network the render pass is in */
 } tp_render_state;

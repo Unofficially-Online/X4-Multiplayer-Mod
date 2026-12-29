@@ -5,13 +5,16 @@ use core::sync::atomic::fence;
 use x4::{Address, Ordering, os};
 
 use super::c_api;
-use super::reads_guard::{read_u64, thread_class};
+use super::reads_guard::thread_class;
 use super::state::STATE;
 use super::types::{LOAD_FRAMES, LOAD_NOTES, LOAD_STACKS, PENDING};
 
 /// The object's runtime ID (at +8), counted unreadable when it cannot be read or is 0.
 fn runtime_of_object(object: Address) -> Option<u64> {
-    let runtime = read_u64(object.offset(8)).filter(|runtime| *runtime != 0);
+    let runtime = (!object.is_null())
+        .then(|| object.offset(8).read::<u64>())
+        .flatten()
+        .filter(|&runtime| runtime != 0);
     if runtime.is_none() {
         STATE.unreadable.fetch_add(1, Ordering::SeqCst);
     }

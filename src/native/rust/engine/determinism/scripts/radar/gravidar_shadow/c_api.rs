@@ -3,8 +3,8 @@
 //! here and count into this state by their C names.
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_char, c_int, c_uint, flag, put, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, c_char, c_int, c_uint, flag, put, slice_mut};
 use x4::data::{active_gravidar_unit, avoidance_cache, gravidar, stub};
 use x4::{Address, CText, Row};
 
@@ -20,6 +20,7 @@ use super::types::{
     PAGE_BYTES, READ_STUB, TRAMPOLINE, VERIFY_EVERY,
 };
 use super::window_set;
+use crate::perf::v3_scripts::radar;
 
 /// C's GSHADOW_CENSUS (the census table's length).
 pub const GSHADOW_CENSUS: usize = CENSUS;
@@ -118,6 +119,10 @@ x4::c_api! {
         fn gshadow_fail() = window_set::fail();
         fn gshadow_window_open() = window_set::open();
         fn gshadow_window_close() = window_set::close();
+        // X4MP_V4_RADAR (perf/v3_scripts/radar): 1 a copy, 2 the unit behind the radar's join, 0 as ever.
+        fn gshadow_beside(caller: usize) -> c_int = radar::lookup(caller);
+        fn gshadow_beside_join() = radar::join_for_unit();
+        fn gshadow_beside_factor(unit: *const c_void) -> f32 = radar::factor(Address::new(unit as usize));
         fn gshadow_note(caller: usize, unit: *const c_void) = note(caller, Address::new(unit as usize));
         fn gshadow_code(out: *mut u8) = code_into(out);
         fn gshadow_sites_state() -> c_int = sites_state().to_c();

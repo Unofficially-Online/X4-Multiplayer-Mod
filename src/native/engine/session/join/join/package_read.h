@@ -52,6 +52,178 @@ static int join_text_take(join_tables *t, const char *name, size_t record, void 
     }
     return 1;
 }
+/* ROWS, word by word: by ship and place, each once, whole. */
+static int join_rows_whole(const uint64_t *words, uint32_t n) {
+    uint64_t ship = 0, place = 0;
+    for (uint32_t at = 0; at < n;) {
+        if (n - at < 2u) {
+            return 0;
+        }
+        const uint32_t parts = JOIN_ROWS_PARTS(words[at + 1u]), more = (parts + 3u) / 4u;
+        const uint64_t here = words[at + 1u] >> 48u;
+        if (!words[at] || words[at] < ship || (words[at] == ship && here <= place) || parts == 1u ||
+            parts > JOIN_ROWS_MOST || more > n - at - 2u ||
+            (here == JOIN_ROWS_FULL >> 48u && (parts || at + 2u != n))) {
+            return 0;
+        }
+        for (uint32_t i = 0; i < parts; i++) {
+            if ((words[at + 2u + i / 4u] >> i % 4u * 16u & 65535u) >= parts) {
+                return 0;
+            }
+        }
+        ship = words[at];
+        place = here;
+        at += 2u + more;
+    }
+    return 1;
+}
+/* CLIPS: by person, each once; places among a character's rows of clips, and marks that are 0 or 1. */
+static int join_clips_whole(const join_clip_rec *r, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (!r[i].portable || (i && r[i - 1].portable >= r[i].portable) || r[i].now >= JOIN_CLIP_MOST ||
+            r[i].next >= JOIN_CLIP_MOST || r[i].entry >= JOIN_CLIP_MOST) {
+            return 0;
+        }
+        for (unsigned k = 0; k < sizeof(r->how); k++) {
+            if (r[i].how[k] > 1u) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+/* SCENES: all words or none; a sector stands once, has an anchor and a scene, a view point's place is in the
+ * table. */
+static int join_scenes_whole(const uint64_t *w, uint32_t n) {
+    if (n && n != JOIN_SCENES_WORDS) {
+        return 0;
+    }
+    for (uint32_t p = 0; n && p < JOIN_SCENES_PLACES; p++) {
+        const uint64_t *at = w + p * JOIN_SCENES_EACH;
+        for (uint32_t q = 0; at[0] && q < p; q++) {
+            if (w[q * JOIN_SCENES_EACH] == at[0]) {
+                return 0;
+            }
+        }
+        if ((at[0] && (!at[1] || at[2])) || at[3] > 1u || (!at[3] && (at[0] || at[2] || at[4]))) {
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; n && i < VIEW_MAX; i++) {
+        if (w[JOIN_SCENES_PLACES * JOIN_SCENES_EACH + 2u * i] > VSC_ENTRIES) {
+            return 0;
+        }
+    }
+    return 1;
+}
+/* The next words of a table, NULL where they would go over its end. */
+static const uint64_t *join_cells_next(join_cells_cursor *c, uint64_t words) {
+    if (words > c->n - c->at) {
+        return NULL;
+    }
+    c->at += (uint32_t)words;
+    return c->w + c->at - words;
+}
+/* A rock: its place, turn, drift and spin are numbers (three of each four: X4 leaves the fourth), its sector
+ * is among the names. */
+static int join_cells_rock(const uint64_t *rock, uint64_t sectors) {
+    float v[JOIN_CELLS_ROCK_TIME * 2u];
+    double time;
+    memcpy(v, rock, sizeof(v));
+    memcpy(&time, rock + JOIN_CELLS_ROCK_TIME, 8);
+    for (unsigned i = 0; i < JOIN_CELLS_ROCK_TIME * 2u; i++) {
+        if (i % 4u != 3u && !isfinite(v[i])) {
+            return 0;
+        }
+    }
+    return isfinite(time) && rock[JOIN_CELLS_ROCK_AREA] >> 32u <= sectors;
+}
+/* A cell's fields: each of a region, its rocks whole. */
+static int join_cells_fields(join_cells_cursor *c, uint64_t fields, uint64_t sectors) {
+    for (uint64_t f = 0; f < fields; f++) {
+        const uint64_t *const field = join_cells_next(c, 2);
+        const uint64_t rocks = field ? (field[1] & ~JOIN_CELLS_WAITS) >> 32u : 0;
+        const uint64_t *const rock =
+                field && field[0] ? join_cells_next(c, rocks * JOIN_CELLS_ROCK) : NULL;
+        for (uint64_t r = 0; rock && r < rocks; r++) {
+            if (!join_cells_rock(rock + r * JOIN_CELLS_ROCK, sectors)) {
+                return 0;
+            }
+        }
+        if (!rock) {
+            return 0;
+        }
+    }
+    return 1;
+}
+/* CELLS, word by word: the stores by slot, each once; every cell in a store of these; nothing left over. */
+static int join_cells_whole(const uint64_t *words, uint32_t n) {
+    uint32_t entries[VIEW_MAX][JOIN_CELLS_LEVELS] = {{0}};
+    join_cells_cursor c = {words, n, 0};
+    const uint64_t *const head = join_cells_next(&c, 3);
+    if (!n) {
+        return 1;
+    }
+    if (!head || head[0] > VIEW_MAX || head[1] > JOIN_CELLS_MOST || head[2] > JOIN_CELLS_SECTORS) {
+        return 0;
+    }
+    uint64_t next = 0; /* the lowest slot the next store may have */
+    for (uint64_t s = 0; s < head[0]; s++) {
+        const uint64_t *const store = join_cells_next(&c, 2);
+        const uint64_t levels = store ? store[0] >> 32u : 0;
+        if (!store || (store[0] & 255u) < next || (store[0] & 255u) >= VIEW_MAX ||
+            levels > JOIN_CELLS_LEVELS) {
+            return 0;
+        }
+        next = (store[0] & 255u) + 1u;
+        for (uint64_t l = 0; l < levels; l++) {
+            const uint64_t *const level = join_cells_next(&c, 1);
+            if (!level || *level >> 32u > JOIN_CELLS_ENTRIES || !join_cells_next(&c, *level >> 32u)) {
+                return 0;
+            }
+            entries[s][l] = (uint32_t)(*level >> 32u);
+        }
+    }
+    for (uint64_t i = 0; i < head[1]; i++) {
+        const uint64_t *const cell = join_cells_next(&c, 2);
+        const uint64_t at = cell ? cell[0] : 0;
+        if (!cell || JOIN_CELLS_AT_STORE(at) >= head[0] || JOIN_CELLS_AT_LEVEL(at) >= JOIN_CELLS_LEVELS ||
+            JOIN_CELLS_AT_ENTRY(at) >= entries[JOIN_CELLS_AT_STORE(at)][JOIN_CELLS_AT_LEVEL(at)] ||
+            !join_cells_fields(&c, JOIN_CELLS_AT_FIELDS(at), head[2])) {
+            return 0;
+        }
+    }
+    const uint64_t *const names = join_cells_next(&c, head[2]);
+    for (uint64_t i = 0; names && i < head[2]; i++) {
+        if (!names[i]) {
+            return 0;
+        }
+    }
+    return names && c.at == n;
+}
+/* The guns' heat (join_text_section) back among the rows of ATTK: behind the other rows of its gun. Neither
+ * list is put in order here, so a wrong order in either is still seen by the rows' check below. 0: no
+ * memory. */
+static int join_heat_merge(join_tables *t, const join_attk_rec *heat, uint32_t n) {
+    if (!n) {
+        return 1;
+    }
+    join_attk_rec *all = malloc(((size_t)t->nattk + n) * sizeof(*all));
+    if (!all) {
+        return 0;
+    }
+    uint32_t i = 0, k = 0;
+    while (i < t->nattk || k < n) {
+        const int gun = k < n && (i >= t->nattk || heat[k].portable < t->attk[i].portable);
+        all[i + k] = gun ? heat[k] : t->attk[i];
+        k += gun;
+        i += !gun;
+    }
+    free(t->attk);
+    t->attk = all;
+    t->nattk = i + k;
+    return 1;
+}
 /* Every hash, every record shape, the portable digest; 0 with *why set. */
 static int join_package_parse(const unsigned char *data, size_t size, join_tables *t, const char **why) {
     memset(t, 0, sizeof(*t));
@@ -626,9 +798,33 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
          JOIN_SEC_JOBE) != (((unsigned __int128)1 << (JOIN_SEC_BAYF - JOIN_SEC_JOBE + 1)) - 1u)) {
         return 0; /* v13: JOBE .. BAYF, all 67 (RRCS, VIEWM and ADAPT optional) */
     }
-    void *plans = NULL;
-    const int taken = join_text_take(t, JOIN_TEXT_PLANS, sizeof(join_plan_rec), &plans, &t->nplans);
+    void *plans = NULL, *heat = NULL, *spoken = NULL, *speakers = NULL, *pickups = NULL, *turns = NULL,
+         *fuses = NULL, *rows = NULL, *scenes = NULL, *cells = NULL, *clips = NULL;
+    uint32_t nheat = 0;
+    const int taken = join_text_take(t, JOIN_TEXT_PLANS, sizeof(join_plan_rec), &plans, &t->nplans) &&
+                      join_text_take(t, JOIN_TEXT_HEAT, sizeof(join_attk_rec), &heat, &nheat) &&
+                      join_heat_merge(t, heat, nheat) &&
+                      join_text_take(t, JOIN_TEXT_SPOKEN, sizeof(join_spoken_rec), &spoken, &t->nspoken) &&
+                      join_text_take(t, JOIN_TEXT_SPEAKERS, sizeof(join_speaker_rec), &speakers,
+                                     &t->nspeakers) &&
+                      join_text_take(t, JOIN_TEXT_PICKUPS, sizeof(join_pickup_rec), &pickups, &t->npickups) &&
+                      join_text_take(t, JOIN_TEXT_TURNS, sizeof(join_turn_rec), &turns, &t->nturns) &&
+                      join_text_take(t, JOIN_TEXT_FUSES, sizeof(join_fuse_rec), &fuses, &t->nfuses) &&
+                      join_text_take(t, JOIN_TEXT_ROWS, sizeof(uint64_t), &rows, &t->nrows) &&
+                      join_text_take(t, JOIN_TEXT_SCENES, sizeof(uint64_t), &scenes, &t->nscenes) &&
+                      join_text_take(t, JOIN_TEXT_CELLS, sizeof(uint64_t), &cells, &t->ncells) &&
+                      join_text_take(t, JOIN_TEXT_CLIPS, sizeof(join_clip_rec), &clips, &t->nclips);
     t->plans = plans;
+    t->spoken = spoken;
+    t->speakers = speakers;
+    t->pickups = pickups;
+    t->turns = turns;
+    t->fuses = fuses;
+    t->rows = rows;
+    t->scenes = scenes;
+    t->cells = cells;
+    t->clips = clips;
+    free(heat);
     if (!taken) {
         *why = "text_records";
         return 0;
@@ -660,6 +856,57 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
             *why = "plans_shape";
             return 0;
         }
+    }
+    for (uint32_t i = 0; i < t->nspoken; i++) { /* SPOKEN: by speaker, each once */
+        if (!join_spoken_fine(&t->spoken[i]) || (i && t->spoken[i - 1].portable >= t->spoken[i].portable)) {
+            *why = "spoken_shape";
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < t->nspeakers; i++) { /* SPEAKERS: by place, each once; the last one's owner is a place */
+        const join_speaker_rec *r = &t->speakers[i];
+        if (r->at > JOIN_SPEAKERS_MAX || (i && r[-1].at >= r->at) ||
+            (r->at == JOIN_SPEAKERS_MAX && r->owner >= JOIN_SPEAKERS_MAX)) {
+            *why = "speakers_shape";
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < t->npickups; i++) { /* PICKUPS: by thing, each once */
+        const join_pickup_rec *r = &t->pickups[i];
+        if (!join_pickup_fine(r) || (i && r[-1].portable >= r->portable)) {
+            *why = "pickups_shape";
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < t->nturns; i++) { /* TURNS: by ship, each once */
+        const join_turn_rec *r = &t->turns[i];
+        if (!r->portable || r->turn >= JOIN_TURN_MOST || (i && r[-1].portable >= r->portable)) {
+            *why = "turns_shape";
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < t->nfuses; i++) { /* FUSES: by missile, each once; no time is NaN */
+        const join_fuse_rec *r = &t->fuses[i];
+        if (!r->portable || !(r->asked >= 0) || (i && r[-1].portable >= r->portable)) {
+            *why = "fuses_shape";
+            return 0;
+        }
+    }
+    if (!join_rows_whole(t->rows, t->nrows)) {
+        *why = "rows_shape";
+        return 0;
+    }
+    if (!join_scenes_whole(t->scenes, t->nscenes)) {
+        *why = "scenes_shape";
+        return 0;
+    }
+    if (!join_cells_whole(t->cells, t->ncells)) {
+        *why = "cells_shape";
+        return 0;
+    }
+    if (!join_clips_whole(t->clips, t->nclips)) {
+        *why = "clips_shape";
+        return 0;
     }
     if (t->nadapt) { /* ADAPT: exactly one record with valid protocol-5/tick-rate fields */
         const join_adapt_rec *a = &t->adapt[0];
@@ -873,6 +1120,8 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
                             ? !r->attacker && r->method <= (JOIN_GUN_LOAD_CTL | JOIN_GUN_LOAD_CHARGED) &&
                                       (r->method & JOIN_GUN_LOAD_CTL ||
                                        !(r->times[0] | r->times[1] | (uint32_t)r->times[2] | r->method))
+                    : r->pad == JOIN_ATTK_HEAT
+                            ? !(r->attacker | r->method | (r->times[2] & ~JOIN_GUN_HEAT_BITS))
                             : !r->pad && (r->times[0] | r->times[1] | r->times[2]);
             if (!r->portable || !rising || !holds) {
                 *why = "attk_shape";
@@ -1129,7 +1378,7 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     if (version >= 13) {
         for (uint32_t i = 0; i < t->nshgr; i++) {
             const join_shgr_rec *a = &t->shgr[i], *p = i ? &t->shgr[i - 1] : NULL;
-            if (!a->container || !a->ship || a->pad > 1u ||
+            if (!a->container || !a->ship || (a->pad & 255u) > 1u ||
                 (p && (p->container > a->container ||
                        (p->container == a->container &&
                         (p->ship > a->ship || (p->ship == a->ship && p->key >= a->key)))))) {

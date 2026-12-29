@@ -175,7 +175,7 @@ class LookaheadBarrierTests(unittest.TestCase):
             b.receive(state(1, 0, version=version, clients=2), ('127.0.0.1', 10001), 0)
             self.assertEqual(b.failed, 'lookahead_mismatch_slot_1')
         # Unauthenticated or malformed reports never fail the session.
-        bad = [state(1, 0, token='0'*32), state(1, 0, lookahead='02'), state(1, 0, lookahead='0'), state(1, 0, lookahead='9'),
+        bad = [state(1, 0, token='0'*32), state(1, 0, lookahead='02'), state(1, 0, lookahead='0'), state(1, 0, lookahead=relay.LOOKAHEAD_MAX_120HZ+1),
                state(1, 0, lookahead='+2'), state(1, 0, blob='0A'), state(1, 0, clients=4), state(1, '01'), state(9, 0),
                state(1, 0)+b'|', state(1, 0).replace(b'|2|', b'||', 1), b'NGSTATE|4|'+b'0'*1015]
         for packet in bad:

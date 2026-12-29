@@ -19,6 +19,8 @@
 //! the last run here, equal on every client in a row of the same step, a joiner's too. The overlap is pipe_beside and
 //! pipe_beside_ns, the waits by cause pipe_wait_by. X4MP_SCRIPT_TIMES=1 (times.rs): what the searching actions cost.
 mod compare;
+pub(crate) mod radar;
+mod radar_posts;
 pub(super) mod scope_test;
 mod times;
 pub(super) mod words;
@@ -116,9 +118,41 @@ pub(super) fn arm(ours: bool) {
     words::arm();
 }
 
+/// pipe_path's arm, before ours: the scripts beside the radar too (X4MP_V4_RADAR). "" or why it refuses.
+pub(super) fn arm_radar(ours: bool) -> &'static str {
+    radar::arm(ours && setting() == Some(BESIDE))
+}
+
+/// The radar's copies are installed. "" or why the scripts cannot run beside the radar.
+pub(super) fn radar_copies() -> &'static str {
+    radar::copies_installed()
+}
+
+/// X4MP_V4_RADAR is on and the radar's copies never came.
+pub(super) fn radar_missing() -> bool {
+    radar::missing()
+}
+
+/// This step's pass is laid out and its radar still to be joined: true when that comes behind the scripts.
+pub(super) fn radar_late() -> bool {
+    let now = PLACE.load(Relaxed);
+    radar::begin(now != Place::Own as u32, now == Place::Beside as u32)
+}
+
+/// path_release's join of the radar is made (any step of a session).
+pub(crate) fn radar_joined() {
+    radar::joined();
+}
+
+/// The hooks of the scripts beside the radar are ours, or there are none (the tick check).
+pub(super) fn owned() -> bool {
+    radar::owned()
+}
+
 /// pipe_path's restore (the stop). False: X4 has not got everything back.
 pub(super) fn restore() -> bool {
-    times::restore()
+    let radar = radar::restore();
+    times::restore() && radar
 }
 
 /// Before the release of a step's pass (frame thread): whether its scripts run there. The step's number and the switch
@@ -171,6 +205,7 @@ pub(super) fn run() {
     words::after(&before);
     EARLY.fetch_add(1, Relaxed);
     WAITED.fetch_add(u64::from(after_the_pass()), Relaxed);
+    radar::end();
     NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
     if compares() {
         compare::after();
@@ -220,6 +255,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
     ] {
         row.u64(key, value.load(Relaxed));
     }
+    radar::fields(row);
 }
 
 #[cfg(test)]

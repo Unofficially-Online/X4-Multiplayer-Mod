@@ -23,6 +23,20 @@ static int pres_has_seat(void) {
 static unsigned char *pres_room;
 static int pres_room_is; /* the open scope's room, and whether it is one */
 static uint64_t pres_last_ship_saved; /* Player+0x6a30 saved across the presentation scope */
+static uint64_t pres_cover_saved; /* slot 1's cover, likewise */
+/* X4 counts the orders that run below a ship. Those that begin on its player in the scope are slot 1's ship's, not slot
+ * k's (in Rust: players/slots/pilot_present/orders_moved.rs). */
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+void x4pres_orders_begin(void *player);
+void x4pres_orders_end(void *player, void *lent, void *own);
+#else
+static __inline void x4pres_orders_begin(void *player) {
+    (void)player;
+}
+static __inline void x4pres_orders_end(void *player, void *lent, void *own) {
+    (void)player, (void)lent, (void)own;
+}
+#endif
 static int pres_enter(void) {
     pslot_slot *s = &pslots[pres_slot];
     unsigned char *universe = NULL, *now = NULL, *p1 = pslot_p1;
@@ -80,6 +94,14 @@ static int pres_enter(void) {
         const uint64_t last_ship = s->runtime;
         memcpy(p1 + PRES_LAST_SHIP, &last_ship, 8);
     }
+    /* The cover: while the player wears one, X4's menus take only the ship they fly for the company's own
+     * (0x3e88d0: names, orders, 'owned by the player'), and the standings are the cover's (0x9f7ef0). In the
+     * scope that is slot k's cover, mostly none, never slot 1's. */
+    memcpy(&pres_cover_saved, p1 + PRES_COVER, 8);
+    memcpy(p1 + PRES_COVER, s->player + PRES_COVER, 8);
+    if (memcmp(p1 + PRES_COVER, &pres_cover_saved, 8)) {
+        InterlockedIncrement64(&pres_covers);
+    }
     memcpy(pres_vector_saved, p1 + PRES_VECTOR, sizeof(pres_vector_saved));
     if (pres_walk_hud && s->walking) { /* on foot: it controls nothing (the cockpit HUD and the radar go) */
         void *none[3] = {&s->vector[0], &s->vector[0], &s->vector[0]};
@@ -93,6 +115,7 @@ static int pres_enter(void) {
     pres_room = pslot_at(s);
     pres_room_is = !s->roomless || s->walk_room != NULL;
     pres_parent_saved = *(unsigned char *volatile *)(p1 + PRES_PARENT);
+    x4pres_orders_begin(p1);
     InterlockedExchange(&pres_parent_swapped, 1);
     *(unsigned char *volatile *)(p1 + PRES_PARENT) = pres_room;
     pres_view_at = p1 + PRES_VIEW_CACHE + bank * PRES_VIEW_STRIDE;
@@ -200,10 +223,12 @@ static void pres_leave(void) {
         pres_main_at = NULL;
     }
     *(unsigned char *volatile *)pres_view_at = pres_view_parent_saved;
+    x4pres_orders_end(p1, pres_room, pres_parent_saved);
     *(unsigned char *volatile *)(p1 + PRES_PARENT) = pres_parent_saved;
     InterlockedExchange(&pres_parent_swapped, 0);
     memcpy(p1 + PRES_VECTOR, pres_vector_saved, sizeof(pres_vector_saved));
     memcpy(p1 + PRES_LAST_SHIP, &pres_last_ship_saved, 8);
+    memcpy(p1 + PRES_COVER, &pres_cover_saved, 8);
     memcpy(p1 + PRES_POSITION, &pres_position_saved, 4);
     {
         uint64_t now = 0, was = 0;

@@ -640,7 +640,7 @@ def build_overlay(snapshot, session_json, dll, out, players, minutes, plans, ext
         cmd += ['--session', str(session_json)]
     for s in sets:
         cmd += ['--set', s]
-    made = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    made = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors='replace')
     Path(str(out) + '.log').write_text(made.stdout + made.stderr, encoding='utf-8')
     if made.returncode:
         raise SystemExit('the overlay was not built (%s.log):\n%s' % (out, (made.stdout + made.stderr)[-1500:]))
@@ -660,7 +660,7 @@ def continue_session(save, dll, out, minutes, plans, recipe_dir, extra_sets=()):
     cmd = [sys.executable, str(ROOT / 'tools/x4ls.py'), 'continue', '--save', str(save), '--gate-dll', str(dll), '--out', str(out),
            '--overlay', str(recipe_dir), '--minutes', str(minutes), '--save-every', '0',
            '--set', 'native_gate_ui_replay_script=' + lua(plans)] + [x for s in extra_sets for x in ('--set', s)]
-    made = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    made = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors='replace')
     Path(str(out) + '.log').write_text(made.stdout + made.stderr, encoding='utf-8')
     if made.returncode or not (Path(out) / 'overlay').exists():
         raise SystemExit('x4ls continue failed (%s.log):\n%s' % (out, (made.stdout + made.stderr)[-1500:]))
@@ -676,7 +676,7 @@ def laptop(args, *rest, check=True):
         cmd += ['--slot', args.slot]
     cmd += list(rest[1:])
     print('$ laptop_run %s' % ' '.join(str(c) for c in cmd[2:])[:300], flush=True)
-    made = subprocess.run([str(c) for c in cmd], cwd=ROOT, capture_output=True, text=True)
+    made = subprocess.run([str(c) for c in cmd], cwd=ROOT, capture_output=True, text=True, errors='replace')
     text = made.stdout + made.stderr
     (WORK / args.name / ('laptop-%s-%s.log' % (rest[0], time.strftime('%H%M%S')))).write_text(text, encoding='utf-8')
     for line in text.splitlines()[-25:]:
@@ -742,12 +742,12 @@ def run_chain(args):
         raise SystemExit('%s is a session of %s players; these cells need %d' % (session_dir, session.get('players'), players))
     work = WORK / args.name
     # the other PC plays from a git archive of this commit (tools/dev there is the overlay's tools/dev here)
-    args.commit = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', args.tree], capture_output=True, text=True, check=True).stdout.strip()
+    args.commit = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', args.tree], capture_output=True, text=True, errors='replace', check=True).stdout.strip()
     # what the other PC runs from its tree must be this tree's (this runner itself runs here only)
     dirty = subprocess.run(['git', '-C', str(ROOT), 'diff', '--name-only', args.commit, '--', 'tools', 'src', ':!tools/dev/test_missions.py'],
-                           capture_output=True, text=True).stdout.strip()
+                           capture_output=True, text=True, errors='replace').stdout.strip()
     dirty += subprocess.run(['git', '-C', str(ROOT), 'ls-files', '--others', '--exclude-standard', '--', 'tools', 'src'],
-                            capture_output=True, text=True).stdout.strip()
+                            capture_output=True, text=True, errors='replace').stdout.strip()
     if dirty and not args.prepare_only:
         raise SystemExit('tools/ or src/ differ from %s: the other PC would play another tree: %s' % (args.tree, dirty))
     if (work / 'push').exists() and not args.again:

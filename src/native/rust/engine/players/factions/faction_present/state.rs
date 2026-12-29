@@ -130,8 +130,12 @@ pub struct State {
     pub view_company: AtomicI64,
     /// Live-view answers left to X4's shared test (interlocked).
     pub view_shared: AtomicI64,
+    /// Of the local company's answers: X4's radars saw it, none of the company's did (interlocked).
+    pub view_other: AtomicI64,
     /// Lookups that found a table full (interlocked).
     pub vision_full: AtomicI64,
+    /// Finds that no longer had a place in the list of what is to be made known (interlocked).
+    pub known_full: AtomicI64,
     /// Company vision's last refusal, "-" none.
     pub vision_why: Cell<CText>,
     /// A C test's source test, None: X4's (owned by the player faction).
@@ -203,7 +207,9 @@ pub static STATE: State = State {
     view_slot: Cell::new(0),
     view_company: AtomicI64::new(0),
     view_shared: AtomicI64::new(0),
+    view_other: AtomicI64::new(0),
     vision_full: AtomicI64::new(0),
+    known_full: AtomicI64::new(0),
     vision_why: Cell::new(CText::of(c"-")),
     source_test: Cell::new(None),
     live_test: Cell::new(None),

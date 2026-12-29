@@ -223,7 +223,8 @@ class Md(unittest.TestCase):
         so slot k's research opened only by a copy never opened: its claimed ship's research never showed. Without a copy,
         the game's research unlock (what opens slot k's research menu) is slot k's."""
         text = tl.slot_md(2)
-        self.assertIn('(not @md.X4Ep1_Mentor_Subscriptions_P2.UnlockResearch and '
+        # ...and so it is in one shared company in which every player has a copy (test_two_headquarters.py)
+        self.assertIn('((not @md.X4Ep1_Mentor_Subscriptions_P2.UnlockResearch or @md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Copies) and '
                       'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete)', text)
         self.assertIn(tl.research_open(2), text)
         cond = text[text.index('<cue name="ResearchShown"'):text.index('<add_encyclopedia_entry type="researchables" item="$Item"/>')]
@@ -245,9 +246,49 @@ class Md(unittest.TestCase):
             self.assertIn(f'@md.Setup_DLC_Timelines.{cue}.state == cuestate.waiting', text)
         self.assertNotIn('create_god_station', text)      # X4's actions run in X4's cue, none copied
 
+    def test_the_slots_copies_stand_apart(self):
+        """Players, 24 Dec: two abandoned Xenon H in one spot. Slot 1's stands at X4's place, every other slot's 4 km on."""
+        places = {}
+        for k in tl.SLOTS:
+            found = re.findall(r'<get_safe_pos sector="\$Sector" x="(-?\d+)m" y="(-?\d+)m" z="(-?\d+)m"', tl.slot_md(k))
+            self.assertEqual(len(found), len(tl.SHIPS) + 1)
+            places[k] = [tuple(map(int, p)) for p in found]
+        self.assertEqual(places[1], [r['pos'] for r in tl.SHIPS + (tl.CACHE,)])
+        for i in range(len(tl.SHIPS) + 1):
+            x = sorted(places[k][i][0] for k in tl.SLOTS)
+            self.assertEqual([b - a for a, b in zip(x, x[1:])], [4000] * 7)
+            self.assertEqual({places[k][i][1:] for k in tl.SLOTS}, {places[1][i][1:]})
+
+    def test_the_database_mail_is_for_ships_with_a_research(self):
+        """Players, 24 Dec: 'ship database transfer ...' flashed at the claim of a Xenon H. X4 sends that mail only for the
+        ships that open a research."""
+        root = ET.fromstring(tl.slot_md(2).encode())
+        claimed = next(c for c in root.iter('cue') if c.get('name') == 'Claimed')
+        mail = [n.get('text') for n in claimed.iter('show_notification')]
+        self.assertEqual(len(mail), sum(1 for s in tl.SHIPS if s['research']))
+        for branch in claimed.iter('do_if'):
+            for s in tl.SHIPS:
+                if branch.get('value') == f"$Reward == '${s['id']}'":
+                    self.assertEqual(len(list(branch.iter('show_notification'))), 1 if s['research'] else 0, s['id'])
+
+    def test_what_x4_made_in_single_player_is_not_made_again(self):
+        """A session begun from a single-player save: X4's own cue is complete there. Slot 1's record takes it over before
+        its own copies are made; no other slot's script asks."""
+        text = tl.slot_md(1)
+        rewards = [s['id'] for s in tl.SHIPS] + [tl.CACHE['id']]
+        self.assertEqual(sorted(tl.STOCK), sorted(s['id'] for s in tl.SHIPS))
+        for reward in rewards:
+            kept = f"<set_value name=\"$Rec.$ships.{{'${reward}'}}\" exact=\"'x4'\"/>"
+            self.assertIn(f'<do_if value="@{tl.stock_cue(reward)}.state == cuestate.complete and not ', text)
+            self.assertLess(text.index(kept), text.index(f"TIMELINES_SPAWN slot=%s id=%s reward={reward} "))
+            for part in ('claimed', 'researched'):      # neither watched nor its research shown: X4's own cues do both
+                self.assertIn(f"<set_value name=\"$Rec.${part}.{{'${reward}'}}\" exact=\"player.age\"/>", tl.stock_kept(1))
+        for k in range(2, 9):
+            self.assertNotIn('Story_Research_Abandoned_Ships', tl.slot_md(k))
+            self.assertNotIn('TIMELINES_KEPT', tl.slot_md(k))
+
     def test_no_egosoft_script_text(self):
         for text in tl.files().values():
-            self.assertNotIn('Story_Research_Abandoned_Ships', text)
             self.assertNotIn('Create_Abandoned_Ship', text)
             self.assertNotIn('$HereticsEnd', text)
 

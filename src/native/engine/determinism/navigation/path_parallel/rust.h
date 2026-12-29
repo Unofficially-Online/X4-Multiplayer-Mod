@@ -306,6 +306,14 @@ void x4ppar_ppar_pipe_joined(void);
 static inline void ppar_pipe_joined(void) {
     x4ppar_ppar_pipe_joined();
 }
+int x4ppar_ppar_pipe_radar(void);
+static inline int ppar_pipe_radar(void) {
+    return x4ppar_ppar_pipe_radar();
+}
+void x4ppar_ppar_radar_joined(void);
+static inline void ppar_radar_joined(void) {
+    x4ppar_ppar_radar_joined();
+}
 void x4ppar_ppar_pipe_stop(void);
 static inline void ppar_pipe_stop(void) {
     x4ppar_ppar_pipe_stop();

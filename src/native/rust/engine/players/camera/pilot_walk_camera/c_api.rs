@@ -10,9 +10,10 @@ use x4::data::{
 use x4::facts::Function;
 use x4::{Address, CText, Row};
 
+use super::own_shake::between;
 use super::state::STATE;
 use super::types::{AGE_LINKS_BOUND, LINKS_BOUND};
-use super::{chain_restore, chain_set, offset_hold, pins_verify, reset, status_write};
+use super::{chain_restore, enter, offset_hold, own_shake, pins_verify, reset, status_write};
 
 /// C's pwcam_detach_fn: X4's link detach (link, free) -> its next link.
 pub type Detach = Option<extern "C" fn(Opaque, u8) -> Opaque>;
@@ -38,6 +39,16 @@ fn status(out: *mut c_char, capacity: usize) -> c_int {
     let mut row = Row::continue_c(out, capacity);
     status_write::status(&mut row);
     row.end()
+}
+
+/// The first `link` of the menus' camera answers with the movement in the picture's table (`own_shake::seat`), into the
+/// 16 floats at `out`; false: nothing written.
+fn seat_moved(link: Address, out: Address) -> bool {
+    let moved = own_shake::seat::moved(link);
+    if let Some(pose) = moved {
+        out.store_plain(pose);
+    }
+    moved.is_some()
 }
 
 x4::c_api! {
@@ -68,12 +79,19 @@ x4::c_api! {
     }
     functions {
         fn pwcam_pins() -> c_int = flag(pins_verify::pins());
-        fn pwcam_enter(camera: Address, s: *const c_void) = chain_set::enter(camera, || is(slot_walking(s)));
-        fn pwcam_hold_enter(camera: Address) = offset_hold::enter(camera);
+        fn pwcam_enter(camera: Address, s: *const c_void) = enter(camera, || is(slot_walking(s)));
+        fn pwcam_hold_enter(camera: Address) = offset_hold::enter(camera, false);
         fn pwcam_hold_leave() = offset_hold::leave();
         fn pwcam_leave() = chain_restore::leave();
         fn pwcam_reset() = reset();
         fn pwcam_status(out: *mut c_char, capacity: usize) -> c_int = status(out, capacity);
+        fn pwcam_seat_refilled(camera: Address) = own_shake::seat::refilled_in_scope(camera);
+        fn pwcam_seat_moved(link: Address, out: Address) -> c_int = flag(seat_moved(link, out));
+        fn pwcam_shake_sampled() -> c_int = flag(between::sampled());
+        fn pwcam_shake_off(eye: Address) = between::off(eye);
+        fn pwcam_shake_on(eye: Address, s: f64) = between::on(eye, s);
+        fn pwcam_shake_row(row: Address, s: f64) = between::row(row, s);
+        fn pwcam_shake_drawn(row: Address) = between::drawn(row);
     }
     imports {
         fn patched_offset() -> c_int = "foreign_patch_active(FOREIGN_GETOFFSET)";
@@ -83,6 +101,8 @@ x4::c_api! {
         fn eye_walk_fpc() -> Address = "peye_walk_fpc";
         fn eye_published() -> c_int = "peye_published";
         fn eye_seat_mode() -> c_int = "peye_seat_mode";
+        fn refill_was_seen() -> c_int = "pres_pins_checked || stats.issued";
+        fn eye_still() -> c_int = "fpcb_ui_trans_installed && fpcb_ui_still()";
     }
     constants {
         PWCAM_LOCAL = camera::OFFSET;

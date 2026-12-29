@@ -2,7 +2,10 @@
 
 `python tools/x4ls.py <command>` runs lockstep clients on one Windows PC. Every
 client is a separate, windowed X4 process with its own game view and its own
-disposable profile.
+disposable profile. A player's start (the Multiplayer page) makes that profile
+anew too, but what he saved there by X4's own save menu, in a game of his own,
+stays in its `save` folder (`Documents/Egosoft/X4/45xxx/save`), and X4 Online's
+X4 lists it again. X4 started by Steam has the player's own profile and does not.
 
 ## Commands
 
@@ -56,7 +59,8 @@ holds every datagram for half of an emulated round trip in each direction (relay
 - The launcher log says `relay: emulated round trip 150 ms`; the relay log `NATIVE_GATE RELAY LATENCY round_trip_ms=150`.
 - The netplay paths (`x4ls host`, `x4ls join`, `x4ls lobby`, `x4ls serve`, the master's relays) never add delay.
 - Jitter and loss on top (relay arguments after `--`): `-- --latency-jitter-ms 80 --latency-loss 2` (round trip
-  150..230 ms, every datagram lost with 2% in each direction).
+  150..230 ms, every datagram lost with 2% in each direction). `X4LS_NET_LOSS_SLOTS=3=10` in the environment (relay
+  `--latency-loss-slot`): player 3's line alone loses 10%, with an emulated delay only.
 
 With the adaptive window (the default for play sessions without drop-in slots, docs/NETPLAY.md "Input delay") a
 150 ms session runs at full speed (k=5, pilot delay 8 ticks); a session that needs a fixed window (drop-in slots,
@@ -222,11 +226,17 @@ capture X4.
   gamma, FOV, HUD (UI) scale, cockpit camera scale, volumes, subtitles, mouse steering style, confine mouse, radar and
   HUD display options, rumble, Tobii. `inputmap*.xml` (byte for byte but SESSION_PARAMS): key, mouse and
   joystick bindings, inverted yaw/pitch/throttle/strafe/on-foot axes, sensitivities, dead zone.
+  X4's frame limit comes over raised to 120 when it is on and lower: X4 waits for it inside the step, so one player's
+  limit of 30 held everybody at some 20 steps/s (`lift_frame_limit`; the launcher log says it; the own X4 keeps its
+  number). `X4LS_KEEP_FRAME_LIMIT=1` takes the player's own number over. With frame generation on, X4 divides the limit by
+  the pictures it makes of one, so there the least is 240 (FSR) or 480 (NVIDIA).
   Language follows Steam. Players may use different languages. At each start, the launcher writes
   `x4ls-speech-lengths.bin` into the disposable profile. It counts the English text in the game's own
   catalogs locally and stores only numbers. With `native_gate_speech_language`, every client uses those
   lengths to determine when a spoken line ends.
-  Not copied: `userdata.xml` (unlocks and progress), `uidata.xml` (menu state), saves, construction plans, loadouts.
+  Not copied: `userdata.xml` (unlocks and progress), saves, construction plans. `uidata.xml` (menu state) comes over once,
+  when the multiplayer profile is made; the options of a mod that is used in multiplayer for the first time come over then
+  (`modoptions.py`, [MODS.md](MODS.md)).
 - **Timelines progress (5 Dec, `timelines.py`).** Of the own `userdata.xml` only the keys of X4's main-game Timelines
   rewards are read: `<scenario>_best_rating` of the eleven scenarios whose rewards the main game gives (Signal Strength,
   Dragonfyre, the three races, Impeded Extraction, Antigone, The Fade, Omicron Lyrae, President's End, Brennan's
@@ -388,11 +398,54 @@ crashed the Steam client once in testing.
 Use `session --steam-fix` to register Steam's process id before each client and
 restore the old value when the session ends.
 
+### X4 does not reach a Steam that runs (`steam.reach`, `steamwhy.py`, 28 Dec 2026)
+
+X4 asks `SteamAPI_IsSteamRunning` first: `steam_api64.dll` reads the pid named above and opens that process with
+`PROCESS_QUERY_INFORMATION`. When that fails, X4 shows a box of its own, "X4 - Startup error: Steam client is required ...",
+whose last line, "Steam error message:", is then empty (text there is Steam's own reason from its later `Init`). Windows
+refuses that access to a process that runs as administrator when the asker does not. An X4 that Steam itself starts has
+Steam's level, so it works from there.
+
+- **Before the start** `steam.status()` makes the same try. Refused: the launcher starts no X4 and says that Steam has more
+  rights than X4 Online, how that comes about without the player's doing, and what to do (`steamwhy.refused`). Windows' own
+  list of programs it always starts as administrator is read (`steam.always_admin`, the tick in a program's Properties), so
+  the window can name that tick. Both at the same level and still refused: another program may guard Steam. No entry for this
+  Windows user at all: it says that too. What cannot be found out stops nobody. The reason and the row below are in
+  `helper.log`, which a report takes along ("no X4 started: ...").
+- **Before the X4 that Steam started closes** (Host, Continue, a join or "Restart in the multiplayer profile" on its
+  Multiplayer page) the helper asks the same without a list of programs (`steam.closed_to_us`). Refused: nothing is made or
+  downloaded, that X4 stays open and its page says why.
+- **At every start** the log has one row: `before X4 starts: Steam level=user user=same desktop=same registered=yes
+  answers=yes always admin=no up=4000s; X4 Online level=user`. `level`: `administrator`, `user`, or `closed` (Windows does
+  not say, so it is above ours or another user's). `answers`: `yes`, `refused` or `gone`. `always admin`: `no`, `user` or
+  `all` (whose tick). No name and no Steam ID is in it.
+- **At X4's box** (looked for twice a second) the window says at once what to do, with "Start X4 again" where that helps. The
+  box's text and the same row, read anew, are in the log. After OK in X4's box the launcher ends with those words, not with
+  "X4 closed before its main menu came up"; an X4 that goes on behind its box takes them back after 5 s.
+- **The X4 that makes a new game** (`session.capture_once`) is looked at the same way. At Steam's box it ends at once with the
+  reason, and no second try closes the player's own X4 (`netkit.retry_alone`): it would stand at the same box.
+- `cannot open process N: 5 (denied: ...)` in the log is Windows' refusal at an X4 that Steam started: it has Steam's rights.
+
+Steam's `ActiveUser` beside that pid is not used: it was 0 on a PC whose Steam plays X4 every day.
+
+### X4 late at its start menu (`menuwait.py`, 28 Dec 2026)
+
+An X4 that is not at its start menu after 240 s is no longer closed there with nothing but "failed" in the log. The wait
+goes on, the launcher's log says what X4 does (no log yet, no row for N s, its log still grows), and the progress window
+says the same in plain words with one button, "Start X4 again". The start ends by itself when X4 wrote nothing for 10
+minutes, or never came in 30; the reason is then in the log, in `summary.json` (`ended`) and in the window.
+
+One such start is known by two signs together: X4 began before Steam had confirmed the expansions (its log says "DLC '...' is
+not owned, ignoring installed Egosoft extension '...'" for each), and it tries the same figure without a body
+(`native_gate_figure_macros.py`) again and again. What holds it is not known: an X4 without its expansions, with such figures
+too, came to its menu in a test game after four tries of each. The launcher ends that X4 at the second sign, waits 10 s and starts it once more; the second time the player reads what Steam has to
+confirm. The log of an X4 that was started again is kept in the run's folder, `client<K>-before<pid>`.
+
 ## X4 from Steam or from GOG
 
 Both shops sell the same X4 build with the same game data, but another `X4.exe`:
 GOG's links no `steam_api64.dll` and needs no running Steam. One launcher and one
-installer serve both, on Windows (`shop.py`, `game.locate`):
+installer serve both (`shop.py`, `game.locate`; on Linux `gogplat.py`, below):
 
 - **Which shop:** by `X4.exe` itself, at every start. Each row of the build table
   (`x4_builds.py`) names its file by SHA-256 and its shop. An `X4.exe` no row names is
@@ -413,8 +466,17 @@ installer serve both, on Windows (`shop.py`, `game.locate`):
   the Steam name when this PC has a Steam account; else the others see "Player" and the
   number.
 - **Playing together:** the version handshake carries X4's build number
-  (`x4-634655`), so players with Steam's and GOG's X4 join each other. Mods of the Steam
-  Workshop are files a GOG player gets from the host.
+  (`x4-634655`), so players with Steam's and GOG's X4 join each other. GOG's X4 cannot
+  download mods of the Steam Workshop: the launcher sends the player to the mod's author
+  (for example on Nexus Mods), for the same version as the host's.
+- **On Linux** GOG's Windows X4 runs under the Proton or Wine that Heroic or Lutris has
+  set for it, in their prefix; `gogplat.py` reads their files (never writes them), and
+  `linuxplat.discover` takes Steam's X4 first, then theirs. `x4-online folder` and
+  `X4ONLINE_GAME` name another; one nobody knows runs in `<data>/gog-prefix`. X4's app id
+  goes to the Proton as `STEAM_COMPAT_APP_ID` alone: a `SteamGameId` makes Proton's
+  `steam.exe` look for the Steam client, and without one X4 never starts. GOG's
+  Linux X4, which both programs offer first, is answered with the steps to the Windows
+  one (`linuxplat.GOG_NATIVE`). For players see docs/LINUX-PROTON.md.
 
 ## Several X4 processes
 
@@ -821,7 +883,10 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
   section, and a save that any client made is not tried again (`PERIODIC_SAVE_RETRY`). A save has effects on the world that made it; a save only some
   clients made is therefore named (`PERIODIC SAVE UNEVEN` on the console, `PERIODIC_SAVE_FAILED` rows in
   `errors.log`). Off by default with `--mixed-platform` (the Linux gate has no such save; its fork save
-  `native_gate_fork_save` does not stop the client but is Linux only) and with `--open` (not run with a join yet).
+  `native_gate_fork_save` does not stop the client but is Linux only). With `--open` they are on too since 27 Dec (off
+  there before: a late joiner parted from the session at the first save behind its join). The join package carries the
+  interval of now, a retry and the saves made; a save due from two steps before the join's own save to 30 behind it is
+  made 32 steps behind it on every PC (`PERIODIC_SAVE moved ... for=join`), so that the joiner makes it as well.
   Live, two clients, a save every 30 s: 16 saves, 15,880 ticks, no desync; `tools/dev/checkpoint_diff.py` on the
   two clients' saves of one tick shows view-local differences only (animation times near each player, listeners).
 - **Raw saves (4 Dec, `native_gate_save_raw`, opt-in since rc3).** X4 compresses a save while it writes it, inside
@@ -864,8 +929,9 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
   `save_level=L:saves:missing`.
 - **Save interval (rc3, `native_gate_save_adapt`, on by default).** On a big world each periodic save still holds
   every client for X4's writer (7.8 s above). The periodic saves therefore keep their holds under 2% of the play
-  time. After the save of tick T, the next one is the first multiple of the interval N from T + hold/0.02 on. It is
-  never sooner than N (the session's or a player's choice) and never later than 6 x N. `hold` is the longest X4 save
+  time. After the save of tick T, the next one is the first multiple of the interval N (the session's or a player's
+  choice, on the session's clock) from T + hold/0.02 on. It is never later than 6 x N, and a hold/0.02 of N or less
+  leaves none out. `hold` is the longest X4 save
   call among the clients for that save.
   - **Transport.** Each client sends its own save time once, in the input section `save` (kind 0x56, 9 bytes:
     version, T, ms; `native_gate_inputs_core.lua`, `determinism/physics/hit_claims.h`, `tools/dev/native_gate_inputs.py`). So
@@ -918,8 +984,8 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     (`MILESTONE_SAVE_FAILED`), each retry after it a `WARN MILESTONE_SAVE_RETRY` row, and running out of retries one
     more ERROR row (`MILESTONE_SAVE_GAVE_UP ... tries=90`); the same for a person's save (`PLAYER_SAVE_...`). A
     periodic save within 90 ticks of a
-    milestone save is left out. Not with `--mixed-platform` or `--open` (`--milestone-saves off`: logged only), as the
-    periodic saves; on otherwise, also with `--save-every 0`.
+    milestone save is left out. Not with `--mixed-platform` (`--milestone-saves off`: logged only), as the periodic
+    saves; on otherwise, also with `--save-every 0`.
   - **Collected** by `x4ls play` (`saves.py`): `RUN/saves/milestones/<story>-M<n>-slot<k>.xml.gz` (the lowest local
     client's file; the others are hashed and deleted) and `<name>.json`: the milestone and its tick, every local
     client's SHA-256, the slots' rows, the session.json, spec.json and play recipe of the session. Never pruned. A
@@ -929,7 +995,11 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     `x4lan_owner_<k>` per claimed cue on the galaxy (X4's own SignalObject, the cue as its Lua ID); the MD keeps them as
     cue values in `md.$X4LAN_Owners` / `$X4LAN_OwnerSlots`, which X4 saves and loads like any script's cue reference.
     Chosen over an MD table updated at each claim: the gate claims in C (a story's first frame, every root instance a
-    slot's frame makes), where no MD runs, and only a save needs the table. **Open:** X4 hands a cue to Lua as nil and
+    slot's frame makes), where no MD runs, and only a save needs the table. The same owners also lie on player 1's entity
+    (`$X4LAN_OwnersBack`, `$X4LAN_OwnersBackSlots`): X4's call for an entity's variable gives Lua each cue with its ID, so
+    every one is claimed again in the first step (`SAVE_OWNERS back=N`, 27 Dec; the first players' static cues as
+    that, `once=`), and until its player sits a part's due checks wait (`MPP_SCHED ... hold=48`, ` hold=` in the MPP row).
+    A save without that list goes the way below. X4's event to Lua hands a cue over as nil and
     formats one as its bare name (live continue of a periodic save, 24 Nov: `first=2:string:Avatar:nil:0,...`), so the
     probe cannot name a saved cue to the gate (`SAVE_OWNERS restored ... unreadable=N`). Lua can name a cue to the MD,
     so every accepted mission and every offer is asked of it by its ID (`x4lan_owners_match`) and claimed for the saved
@@ -1040,7 +1110,9 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     player sees "saving the game for every player..." and then "Saved for everyone: <name> (Multiplayer page, Continue a
     game)"; every other player sees "<chat name or Player K> saved the game for everyone: <name> (...)" (saves-1, 11 Dec:
     the owner's friends' "when they save the game it doesn't show up": X4's own save list in a session stays empty, the
-    gate writes `mpsave/s<T>` and the launcher moves it out, so the lines say where the save is). A player whose save was
+    gate writes `mpsave/s<T>` and the launcher moves it out, so the lines say where the save is; since 28 Dec X4's save
+    page in a session shows this session's newest eight saves above its places, each with who made it and how long ago,
+    as text that no click can select, and says where they are continued; row `MP_MENU_SAVES page= rows=`). A player whose save was
     dropped because another was on its way is told that one is theirs ("... (your save is this one)"). The game's own
     saves (`desync`, `hostleft`, `long`) keep their own lines. Collected on EVERY PC of the game (host and joiners alike,
     each its own client's copy) as `RUN/saves/player/<name>-t<T>.xml.gz` and `.json` (`asked_by`, `save_name`,
@@ -1049,13 +1121,14 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     menu's save page. Load stays off in a session: `LoadGame` is held by the Lua guard too (play overlays since 25 Nov)
     and the load keys are refused, each said once ("loading a saved game is off during a multiplayer game: its saves are
     on the Multiplayer page (Continue a game)"). With `save=false`
-    (Linux clients, open slots) a person who asks is told that saving is off in this game.
+    (Linux clients) a person who asks is told that saving is off in this game.
   - **What is not kept** (the gate's own state): players 2..N's player objects (new ones at the take, in their saved
-    ships; a player on foot sits again; their encyclopedia, map knowledge and blackboard values of their own are not
-    carried), the active mission each player 2..N chose, owned frames
+    ships; a player on foot sits again; their encyclopedia and map knowledge are not carried; what scripts keep on their
+    person, X4's and a mod's, is since 27 Dec 2026: rows `PLAYER_MEMORY`, `native_gate_player_refs.py`), the active mission each player 2..N chose, owned frames
     before tick 32 (they run as no one's), factions' relations between the players' factions (set again), and every
     per-tick gate state (a new session from tick 0). Refused: a save whose player 1 walks or flies the suit, a ship of
-    another faction, two players in one ship, a sidecar whose hash is not the save's, sessions with open slots.
+    another faction, two players in one ship, a sidecar whose hash is not the save's. A session with open slots continues with those who
+    played (10 Dec: the open slots nobody joined at the top are left out).
   - **Story steps that watched a player** (3 Dec, 0.25.2 three-player cadet game continued from a save: player 3's
     story stayed at "fly to the wreck", the log said `ApproachObject_Failed: ... Component 0x0 does not exist any
     more` at the load and `Property lookup failed: $ApproachObject.sector` every 2 s). A story waits in md.LIB_Generic
@@ -1096,9 +1169,12 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     - a ship, or player 1's object: written anew in the copy;
     - a player 2..N's object: the copy carries the cues in md-level lists (`md.$X4LAN_RefCues` and its companions, cue
       references as X4 saves them), and the session's generated MD `md/x4lan_player_refs.xml` (made from the session's
-      `continue.refs`, so a joiner has the same) sets each one to the slot's new object once the probe has named every
+      `continue.refs`, so a joiner has the same) sets each one to the slot's new object once the probe has named that
       slot. It checks every entry, one row each (`PLAYER_REF n= slot= cue= var= was= now= result=`), then the count
-      (`PLAYER_REFS checked= repointed= right= wrong= gone= changed= ships= listeners_lost=`). A listener that a waiting
+      (`PLAYER_REFS checked= repointed= right= wrong= gone= changed= ships= listeners_lost= later=`; later: the players
+      who are still away). Nobody waits for a player who is away: `md.$X4LAN_RefDone` names the slots that are done, the
+      lists stay in the world and its saves until all are, and the next continue takes over what still waits (its lists
+      are then named `md.$X4LAN_RefCues_1` and so on). A listener that a waiting
       step of md.LIB_Generic made at the load on the object the continue took out (ApproachObject_Handler's
       `event_object_destroyed`, the sector checks of ReachedSector, LeftSector, ApproachLocation_Handler, ...) is on nothing
       and the repoint does not make it again: the continue names it per entry and the MD says it in a row of its own
@@ -1121,7 +1197,7 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     request goes the same way (file `autosave`, name `off` or `m<minutes>`), every client hears it in the same frame and
     changes the interval at one tick from its game time (`AUTOSAVE asked / reached`, `PERIODIC_SAVE every=<ticks>|off`),
     and every player reads "Autosave every N minutes (who)". Milestone saves stay as above. Test ops `mp_save NAME`,
-    `mp_autosave off|m<N>`, `mp_save_look`. Saving stays off with a Linux PC or drop-in slots (the section says so).
+    `mp_autosave off|m<N>`, `mp_save_look`. Saving stays off with a Linux PC (the section says so).
   - **On foot at a station.** If the crosshair misses someone, stand within four metres and type `/talk` in chat.
     This starts a conversation with the nearest available person in your room. On a station transporter pad,
     type `/transporter` to open the usual destination menu. Wait for the pad to finish moving before using it again.
@@ -1134,7 +1210,7 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     joiner and the master get).
   - **The list.** `savedgames.games(runs)` reads every sidecar under the runs folder (`*/saves/c*-t*.json`, `player/`,
     `milestones/`), one game per `game.id` (older saves: one per run), newest first by its newest save; a save whose
-    file is gone or whose session had open slots is left out. The page's state `saved_games` (sticky; read at the
+    file is gone is left out. The page's state `saved_games` (sticky; read at the
     start, after every session, at every BROWSE, and in the Steam helper when a game in the multiplayer profile ends)
     has per game its newest save's fields `{id (16 hex of the save's SHA-256), save, kind, players, names, date, when,
     played, note}` and the game's `{game (its id), name, start, mode, saves (how many)}`, and `list`: its saves to

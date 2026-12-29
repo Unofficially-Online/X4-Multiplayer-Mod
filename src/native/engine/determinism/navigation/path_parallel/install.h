@@ -109,6 +109,11 @@ static int ppar_pipe_rest(unsigned char *manager) {
 }
 static void ppar_pipe_joined(void) {
 }
+static int ppar_pipe_radar(void) {
+    return 0;
+}
+static void ppar_radar_joined(void) {
+}
 static void ppar_pipe_stop(void) {
 }
 static void ppar_ui_thread_install(void) {

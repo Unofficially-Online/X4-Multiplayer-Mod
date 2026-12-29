@@ -84,3 +84,16 @@ radar worker's own. Off until its live proof.
 The worker's ready byte is read under its lock, as the worker writes it; between two such reads the wait looks at
 the byte without the lock (it only goes from 0 to set when the pass ends) and pauses briefly, instead of Sleep(1) per
 look, which held the step up to a timer period past the pass's end.
+
+A step gives the radar thread 30 s (STEP_PASS_WAIT_MS), then the game ends for everybody (reason 62): that is for a
+thread that never comes back. 28 Dec 2026: when a whole map is uncovered at once, X4 works out the resource map of
+every sector in one pass, and again in the first pass behind each load. Measured in 53 games with such a map: 11 to
+25 s; on a rented machine with two more games beside it over 30 s, and the game was over at the same step on both PCs
+although the thread had worked all the time. Since then the wait goes on while that thread still works: once the 30 s
+are over its processor time is asked once a second, and the wait ends after three askings in a row in which it had less
+than a tenth of the time gone by (a full PC may leave it without a processor for one), or 90 s after the step's start
+(the relay waits 120 s for a player whose step runs). An ordinary step asks nothing. The pass is the same one, only
+later, so the PCs cannot part by it. The GRAVIDAR_OVERLAP row then says
+worked=waits/length ms/processor ms. A system that does not tell another thread's processor time (it reads 0: a Mac's
+Wine) cannot say whether the thread works: there the wait goes on to 60 s after the step's start, and the row ends in
+'untold'.

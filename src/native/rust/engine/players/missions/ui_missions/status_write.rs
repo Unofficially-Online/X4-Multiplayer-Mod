@@ -10,7 +10,7 @@ use super::state::{STATE, count};
 use super::types::{
     ABORT, ACTIVE, BRIEFING_START, BRIEFING_STOP, C_BACK, C_CANCEL, C_SELECT, C_UNSUSPEND, INTERACT,
 };
-use crate::players::factions::players_property;
+use crate::players::factions::{company_books, players_property};
 use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};
 
 /// The mission manager, NULL when unreadable.
@@ -114,8 +114,14 @@ pub fn write_status(row: &mut Row<'_>) -> i32 {
     // dynamic sector loading: this PC's questions, its actions sent after the answers, its actions refused
     if names_find::on() {
         let [asked, sent, refused] = sends_push::counts();
-        row.key("asks").append_u64(asked).append_text("/").append_u64(sent).append_text("/").append_u64(refused);
+        row.key("asks")
+            .append_u64(asked)
+            .append_text("/")
+            .append_u64(sent)
+            .append_text("/")
+            .append_u64(refused);
     }
+    company_books::fields(row);
     players_property::fields(row);
     pilot_places::fields(row);
     ship_health::fields(row);

@@ -60,6 +60,9 @@ pub fn guarded(
     if camera == 0 {
         player.offset(player::CAMERA).store_plain(c_api::no_camera_address().value());
     }
+    if !target.is_null() || deliver.is_some() {
+        c_api::player_made(); // X4 tells the scripts of a player made: nobody was
+    }
     // No connect set: C calls through NULL inside its guard, which catches it as an access violation.
     let connected = catch(Filter::AccessViolation, || match deliver {
         Some((deliver, context)) => {

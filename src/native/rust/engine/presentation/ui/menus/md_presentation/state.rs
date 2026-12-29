@@ -40,6 +40,12 @@ pub struct State {
     pub notify_held: AtomicI64,
     /// Short-lived presentation targets for delayed script signals.
     pub signals: Pending,
+    /// Our marks stand around a script's Lua event.
+    pub marks_on: Cell<bool>,
+    /// Events marked.
+    pub marked: AtomicI64,
+    /// The test's stand-in for X4's raise of a mark.
+    pub mark_test: Cell<Option<extern "C" fn(CText)>>,
     /// The menu state's site answers "no full-screen menu".
     pub menu_state_armed: Cell<c_int>,
     /// Why arming the menu state or its restore failed ("-" when it did not).
@@ -62,6 +68,9 @@ pub static STATE: State = State {
     help_held: AtomicI64::new(0),
     notify_held: AtomicI64::new(0),
     signals: Pending::new(),
+    marks_on: Cell::new(false),
+    marked: AtomicI64::new(0),
+    mark_test: Cell::new(None),
     menu_state_armed: Cell::new(0),
     menu_state_why: Cell::new(CText::of(c"-")),
 };

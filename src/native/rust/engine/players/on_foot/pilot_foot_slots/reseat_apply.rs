@@ -54,9 +54,7 @@ pub fn reseat(k: u32) -> bool {
         return fail_with(c"slot_reseat_seat");
     }
     c_api::vehicle_changed(k, left_object, left_room); // MD: its player in that ship's cockpit now
-    if docked == 0 {
-        c_api::vehicle_control(k, 1); // ...at its controls (a docked one: at the undock)
-    }
+    c_api::vehicle_control(k, 1); // ...at its controls, docked or not, as X4 says it
     bump(&walk.sat);
     bump(&STATE.reseats);
     true

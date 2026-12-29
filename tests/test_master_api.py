@@ -833,7 +833,7 @@ class RestartAfterDesyncTests(MasterCase):
         # a 0.26.2 client's create (no continues) is answered as before, with rejoin: 1 besides
         plain = self.host_game(ip='203.0.113.2')
         self.assertEqual(set(plain), {'ok', 'game_id', 'code', 'secret', 'host_ticket', 'slot', 'host_slot', 'rejoin',
-                                       'rejoin_slots', 'lobby_first', 'file_caps', 'game_bytes_max'})
+                                       'rejoin_slots', 'lobby_first', 'token_address', 'file_caps', 'game_bytes_max'})
         self.assertEqual(self.join(plain, code=plain['code']).json['slot'], 2)
 
     # A restart after a saved desync (resync '2...'): the old round's end, ~45 s of preparing, X4's restart, then the
@@ -1136,6 +1136,39 @@ class JoinGameRejoinSlotTests(MasterCase):
         back = self.join_slot(game, 2)
         self.assertEqual((back.json['slot'], back.json.get('late')), (2, True))
         self.assertError(self.join_slot(game, 2, ip='192.0.2.99'), 409, 'full')   # held again
+
+    def test_a_late_friend_comes_back_into_an_open_place_of_a_direct_game(self):
+        """28 Dec: a friend who came into an open place while the game ran left it for the host's Resync and was refused his own
+        place for five minutes. This server has no relay there that says who left: the host names the open places too."""
+        def game_of(rejoin):
+            created = self.call('POST', '/api/v1/games', {'name': 'J', 'public': True, 'release': RELEASE, 'players_max': 3,
+                                                          'session_sha256': 'c' * 64, 'open_slots': [2, 3], 'want': 'direct',
+                                                          'direct': {'udp_port': 47000, 'tcp_port': 47001}, 'lan': None,
+                                                          **({'rejoin_slots': rejoin} if rejoin else {})}, ip=HOST_IP)
+            self.assertEqual(created.status, 200, created.body)
+            self.started(created.json)
+            return created.json
+
+        def come(game, key, ip=PLAYER_IP, **more):
+            return self.call('POST', f'/api/v1/games/{game["game_id"]}/join',
+                             {'release': RELEASE, 'name_key': key * 32, 'code': game['code'], **more}, ip=ip)
+        game = game_of([2, 3])
+        first = come(game, 'a')
+        self.assertEqual((first.json['slot'], first.json.get('late')), (2, True))
+        self.leave(game, first.json['ticket'])
+        other = come(game, 'b', ip=OTHER_IP)
+        self.assertEqual(other.json['slot'], 3)                       # a stranger gets the place nobody had
+        back = come(game, 'a', slot=2)
+        self.assertEqual((back.status, back.json.get('slot'), back.json.get('late')), (200, 2, True), back.body)
+        self.assertError(come(game, 'c', ip='192.0.2.99'), 409, 'full')      # both are played: full
+        self.leave(game, back.json['ticket'])
+        self.assertEqual(come(game, 'a').json.get('slot'), 2)         # known by his key without naming the place
+        # what a host sent before: his place stays taken for good
+        game = game_of(None)
+        first = come(game, 'a')
+        self.leave(game, first.json['ticket'])
+        self.assertEqual(come(game, 'b', ip=OTHER_IP).json['slot'], 3)
+        self.assertError(come(game, 'a', slot=2), 409, 'full')
 
     def test_an_ordinary_game_still_takes_nobody_after_its_start(self):
         game = self.host_game(players_max=2)

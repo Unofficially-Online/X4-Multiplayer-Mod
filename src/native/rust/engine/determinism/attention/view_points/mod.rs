@@ -10,6 +10,7 @@ mod chains_refresh;
 mod changes_log;
 mod kept_end;
 mod lua_export;
+mod neighbours;
 mod objects_filter;
 mod patches_install;
 mod phantoms_arm;

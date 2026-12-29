@@ -2,14 +2,30 @@
 use x4::data::{ui, universe};
 use x4::{CText, image, require};
 
+use super::branch_swap::{original, patched, swap};
 use super::c_api;
 use super::state::STATE;
 
-/// Armed once (a rerun: true). Refused with `why` after the first tick, without stock piloting, or when the
+/// The scripts start again while the save loads: X4 has made its menus for this game, so the hold goes in now.
+/// X4 carries out a reload in the common wait otherwise, before the first pass (C's uirh_wait).
+fn wait() -> bool {
+    if STATE.patched.get() != 0 || c_api::load_asked() == 0 {
+        return true;
+    }
+    if !swap(original(), patched()) {
+        STATE.why.set(CText::of(c"reload_hold_install"));
+        return false;
+    }
+    STATE.patched.set(1);
+    c_api::test_pass(0);
+    true
+}
+
+/// Armed once (a rerun: see wait). Refused with `why` after the first tick, without stock piloting, or when the
 /// frame update's block is not X4's; then the site and flag are the image's and the counts start from zero.
 pub fn arm() -> bool {
     if STATE.armed.get() != 0 {
-        return true;
+        return wait();
     }
     if c_api::stats_issued() != 0 {
         STATE.why.set(CText::of(c"reload_hold_after_first_tick"));

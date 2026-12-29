@@ -242,3 +242,18 @@ it last had), as money and missions do. In a game of one company that is X4's pl
 remembered (a game continued after the loss). With own companies and nothing remembered the seat stays refused: whose
 ship it is cannot be said. A slot without any ship may take the pilot's chair too; a secondary post still needs a ship of
 its own, because the seat it leaves is what the get-up goes back to.
+
+## 28 Dec 2026: the ship left behind waited for ever
+
+A friend's ship stood still with "wait for signal" and took no order any more. X4's pilot waits for a player who has just
+got up, and forgets the time of the getting up when that wait ends: by the seat taken again or another ship's, by a new
+order, by the order's deletion. For players 2..N the time was forgotten at a seat alone. So for a minute each order that
+ended was followed by the next wait, and the last wait, which has no end of its own, stayed. And a docked ship's seat was
+no seat to the scripts: "the player starts control" was said at the undocking, not at the sit-down, so a teleport from a
+flying ship into a docked one never told the first ship to go on.
+
+Now the pilot notes which getting up it has waited for (of two players' the latest), and waits only for a later one
+(native_gate_player_waiting.xml; no global value is written by a ship's script). And a slot's sit-down in a docked ship says "starts control" as X4's own does
+(0x716670 -> 0x70dc50, the same call for a docked ship and a flying one), at its own ship's seat (sit.h) and at another
+ship's (take.h). The undocking still says it once more, as it does behind a landing: X4's player hears nothing there, and
+no script of X4's minds the second word.

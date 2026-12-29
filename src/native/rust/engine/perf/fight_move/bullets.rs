@@ -84,9 +84,13 @@ pub(crate) fn run() {
 
 /// Fields fm_b*.
 pub(super) fn fields(row: &mut Row<'_>) {
-    for (name, count) in
-        [("fm_b_run", &RUN), ("fm_b_gone", &GONE), ("fm_b_over", &OVER), ("fm_b_ns", &TIME), ("fm_b_dg", &DIGEST)]
-    {
+    for (name, count) in [
+        ("fm_b_run", &RUN),
+        ("fm_b_gone", &GONE),
+        ("fm_b_over", &OVER),
+        ("fm_b_ns", &TIME),
+        ("fm_b_dg", &DIGEST),
+    ] {
         row.u64(name, count.load(Relaxed));
     }
 }

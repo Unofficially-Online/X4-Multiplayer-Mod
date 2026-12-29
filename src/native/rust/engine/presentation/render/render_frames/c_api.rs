@@ -3,8 +3,8 @@
 //! neighbours: the gate's session state, the wire (lookahead, protocol 5), the synced passes, the midstep.
 use core::ffi::{c_char, c_int, c_uint};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{frame, frame_tick, timer_base, vbi_table};
 use x4::{Address, CText};
 

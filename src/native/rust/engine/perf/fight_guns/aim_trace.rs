@@ -140,11 +140,14 @@ fn joints(gun: Address) -> u64 {
         let [first, end] = Address::new(group).load_plain::<[usize; 2]>();
         for joint in (first..end).step_by(n::JOINT_STRIDE).take(JOINTS) {
             let at = Address::new(joint);
-            hash = add(hash, &[
-                u64::from(at.offset(0x08).load_plain::<u32>()),
-                at.offset(0x10).load_plain::<u64>(),
-                at.offset(0x18).load_plain::<u64>(),
-            ]);
+            hash = add(
+                hash,
+                &[
+                    u64::from(at.offset(0x08).load_plain::<u32>()),
+                    at.offset(0x10).load_plain::<u64>(),
+                    at.offset(0x18).load_plain::<u64>(),
+                ],
+            );
         }
     }
     hash
@@ -181,15 +184,14 @@ pub(super) fn note(i: usize, serial: bool, gun: usize, direction: usize, velocit
     let selector = tls::block_load::<u32>(thread_state::VIEW_SELECTOR).unwrap_or(0);
     let bank = bank_read();
     let time = |at: usize| tls::block_load::<u64>(at).unwrap_or(0);
-    let thread = add(1, &[
-        u64::from(selector),
-        bank as u64,
-        time(thread_state::GAME_TIME),
-        time(thread_state::PREVIOUS_TIME),
-    ]);
+    let thread = add(
+        1,
+        &[u64::from(selector), bank as u64, time(thread_state::GAME_TIME), time(thread_state::PREVIOUS_TIME)],
+    );
     let (mut pose, mut speed) = (1, 1);
     published(gun, bank, &mut pose, &mut speed);
-    let above = gun.offset(component::VIEW_CACHE + bank * component::VIEW_CACHE_STRIDE).load_plain::<Address>();
+    let above =
+        gun.offset(component::VIEW_CACHE + bank * component::VIEW_CACHE_STRIDE).load_plain::<Address>();
     let ours = chain(above, bank);
     let controller = gun.offset(weapon::SHOOT_CONTROLLER).load_plain::<Address>();
     let theirs = target(controller);
@@ -197,7 +199,10 @@ pub(super) fn note(i: usize, serial: bool, gun: usize, direction: usize, velocit
     if !theirs.is_null() {
         id = theirs.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
         published(theirs, bank, &mut their_pose, &mut their_speed);
-        higher = chain(theirs.offset(component::VIEW_CACHE + bank * component::VIEW_CACHE_STRIDE).load_plain(), bank);
+        higher = chain(
+            theirs.offset(component::VIEW_CACHE + bank * component::VIEW_CACHE_STRIDE).load_plain(),
+            bank,
+        );
     }
     let kept = if controller.is_null() {
         0
@@ -205,11 +210,28 @@ pub(super) fn note(i: usize, serial: bool, gun: usize, direction: usize, velocit
         add(add(1, &four(controller.offset(n::KEPT))), &four(controller.offset(n::KEPT + 0x18)))
     };
     let [hard, since] = evasion_of(theirs, bank);
-    let asked = add(add(1, &Address::new(direction).load_plain::<[u64; 2]>()), &Address::new(velocity).load_plain::<[u64; 2]>());
+    let asked = add(
+        add(1, &Address::new(direction).load_plain::<[u64; 2]>()),
+        &Address::new(velocity).load_plain::<[u64; 2]>(),
+    );
     // the hashes by their high 16 bits, the ID as it is
     let words = [
-        thread, add(pose, &[speed]), ours[0], ours[1], ours[2], id << 32, id << 48, their_pose, their_speed, higher[1],
-        higher[2], kept, joints(gun), asked, add(1, &[hard]), add(1, &[since]),
+        thread,
+        add(pose, &[speed]),
+        ours[0],
+        ours[1],
+        ours[2],
+        id << 32,
+        id << 48,
+        their_pose,
+        their_speed,
+        higher[1],
+        higher[2],
+        kept,
+        joints(gun),
+        asked,
+        add(1, &[hard]),
+        add(1, &[since]),
     ];
     SEEN.set_at(i, words.map(|word| (word >> 48) as u16));
     AIMED.set_at(i, if serial { 2 } else { 1 });
@@ -228,7 +250,11 @@ pub(super) fn give(guns: &Batch, tick: u64) {
                 continue;
             }
             AIMED.set_at(i, 0);
-            row.append_text(between).append_hex_u64(guns.item(i).key).append_text(if aimed == 2 { ":s" } else { ":p" });
+            row.append_text(between).append_hex_u64(guns.item(i).key).append_text(if aimed == 2 {
+                ":s"
+            } else {
+                ":p"
+            });
             for word in SEEN.at(i) {
                 row.append_hex_digits(u32::from(word), 4);
             }

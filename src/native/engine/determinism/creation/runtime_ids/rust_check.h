@@ -137,6 +137,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rid_ui_element_allocs), v
 _Static_assert(_Generic(&(rid_ui_element_allocs), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_ui_element_allocs: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_load_ui_calls), volatile int64_t), "c_api.rs state rid_load_ui_calls: not the C type");
 _Static_assert(_Generic(&(rid_load_ui_calls), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_load_ui_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_load_maps), volatile int64_t), "c_api.rs state rid_load_maps: not the C type");
+_Static_assert(_Generic(&(rid_load_maps), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_load_maps: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_ui_element_misses), volatile int64_t), "c_api.rs state rid_ui_element_misses: not the C type");
 _Static_assert(_Generic(&(rid_ui_element_misses), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_ui_element_misses: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_setatt_object), void *(*)(void)), "c_api.rs state rid_setatt_object: not the C type");

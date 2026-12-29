@@ -3,12 +3,14 @@
 //! callers pass. A claimed entry's handler answers first.
 use x4::Address;
 use x4::c::Opaque;
+use x4::lua::LuaState;
 
 use super::args_read::{read_arg, read_args};
 use super::c_api;
+use super::caller_find;
 use super::entries_filter::is_selected;
 use super::state::{STATE, bump};
-use super::types::{ARGS_TEXT, MAX, RET_STRING, RET_STRUCT, RING, Refusal};
+use super::types::{ARGS_TEXT, GROUP_MODS, KIND_LUA, MAX, RET_STRING, RET_STRUCT, RING, Refusal};
 
 /// The shared routine's question (uiguard_decide): 0 = run X4's function, 1 = refused (uiguard_ret is the answer).
 pub fn resolve_call(index: u64, frame: Address) -> i32 {
@@ -48,6 +50,9 @@ pub fn resolve_call(index: u64, frame: Address) -> i32 {
         bump(&STATE.counts.passed);
         return 0;
     }
+    if c_api::entry_group(i) == GROUP_MODS {
+        return resolve_mods(i, frame);
+    }
     let mut args = [0u8; ARGS_TEXT];
     let ui_only = read_args(
         STATE.args_kind.at(index as usize),
@@ -78,6 +83,24 @@ pub fn resolve_call(index: u64, frame: Address) -> i32 {
     bump(&STATE.counts.refused);
     bump(&STATE.counts.refused_by[index as usize]);
     write_ring(i, 0, &args);
+    1
+}
+
+/// A deed no road of ours shares is refused, whoever calls: the page goes on with a 0. One row a deed and game, with the
+/// page that called.
+fn resolve_mods(index: u32, frame: Address) -> i32 {
+    c_api::set_answer(0);
+    bump(&STATE.counts.refused);
+    if STATE.counts.refused_by[index as usize].fetch_add(1, x4::Ordering::SeqCst) == 0 {
+        let lua = if c_api::entry_kind(index) == KIND_LUA {
+            Some(LuaState::from_address(Address::new(read_arg(frame, 0) as usize)))
+        } else {
+            STATE.lua.get()
+        };
+        let mut args = [0u8; ARGS_TEXT];
+        caller_find::name(lua, &mut args);
+        write_ring(index, 0, &args);
+    }
     1
 }
 

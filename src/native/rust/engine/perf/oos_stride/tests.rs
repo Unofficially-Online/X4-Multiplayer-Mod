@@ -212,7 +212,12 @@ fn ai_budget_2048_candidate_sort_is_exact_and_fast() {
     for (i, slot) in cands.iter_mut().enumerate() {
         let rev = (MAX_OOS_CANDIDATES - 1 - i) as u64;
         let t = (100.0 + ((rev & 7) as f64) * (1.0 / 60.0)).to_bits();
-        *slot = WakeCandidate { wake_bits: t, entity_key: 10_000 + rev, ctx_ptr: 0x2000 + i, node_ptr: 0x4000 + i };
+        *slot = WakeCandidate {
+            wake_bits: t,
+            entity_key: 10_000 + rev,
+            ctx_ptr: 0x2000 + i,
+            node_ptr: 0x4000 + i,
+        };
     }
     sort_wake_candidates(&mut cands);
     for w in cands.windows(2) {

@@ -11,7 +11,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import extension, game, profile, session  # noqa: E402
+from lockstep.launcher import extension, game, profile, report, session  # noqa: E402
 
 
 def symlink_junction(target, link):
@@ -252,6 +252,12 @@ class Session(unittest.TestCase):
             self.assertIn(' '.join(expected), ' '.join(cmd))
         for flag in ('--relative-real', '--observe', '--input-journal'):
             self.assertIn(flag, cmd)
+        with mock.patch.dict(os.environ, {'X4LS_NET_LOSS_SLOTS': '3=10'}):   # a test's bad line: never on a real network
+            self.assertNotIn('--latency-loss-slot', session.relay_command(o, 5000, 'b' * 32, Path('run')))
+            o.net_delay_ms = 150
+            bad = session.relay_command(o, 5000, 'b' * 32, Path('run'))
+            o.net_delay_ms = 0
+        self.assertEqual(bad[bad.index('--latency-loss-slot') + 1], '3=10')
         self.assertTrue(session.RELAY.is_file())
         self.assertTrue(session.STOP_OK.search('[X4LAN] NATIVE_GATE STOP tick=600 reason=1 restored=1'))
         self.assertIsNone(session.FAIL.search('[X4LAN] NATIVE_GATE STOP tick=600 reason=1 restored=1'))
@@ -563,6 +569,78 @@ class SessionEndTests(unittest.TestCase):
                     session.time.sleep, profile.documents, session.tile = keep
                 self.assertEqual((result['ended'], 'rejoin' in result), (ended, again), said)
                 self.assertGreaterEqual(now[0] - 1000, rejoin.LOOK_EVERY_S if again else rejoin.LOOK_S)
+
+    def stopped_client(self, looks, ended_waits=True):
+        """One client; before each look of monitor_play one of `looks` happens: a text for its log, or seconds that pass."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, docs = Path(tmp) / 'run', Path(tmp) / 'docs'
+            run_dir.mkdir()
+            me, proc = profile.PROFILES[0], self.Proc(11)
+            (docs / str(me)).mkdir(parents=True)
+            path = docs / str(me) / 'x4ls-c2.log'
+            path.write_text('')
+            (run_dir / 'relay.log').write_text('')
+            looks, said, now = list(looks), [], [1000.0]
+
+            def sleep(_):
+                self.assertTrue(looks, 'monitor_play ran past the end')
+                what = looks.pop(0)
+                if what in ('quit', 'crash'):
+                    proc.alive, proc.returncode = False, 0 if what == 'quit' else 0xC0000005
+                elif isinstance(what, bytes):
+                    for note in (path.with_name('x4lan-crash.txt'), run_dir / 'client2' / 'x4lan-crash.txt'):
+                        note.parent.mkdir(exist_ok=True)
+                        note.write_bytes(what)
+                elif isinstance(what, str):
+                    path.write_text(path.read_text() + what)
+                else:
+                    now[0] += what
+            o = session.Options(clients=2, overlay=Path(tmp), tick_hz=30, play=True, close_when_over=True,
+                                ended_waits=ended_waits)
+            with mock.patch.object(session.time, 'sleep', sleep), mock.patch.object(session.time, 'monotonic', lambda: now[0]), \
+                    mock.patch.object(profile, 'documents', lambda: docs), mock.patch.object(session, 'tile', lambda *a: 1):
+                result = session.monitor_play(o, run_dir, None, [(2, me, proc)], said.append)
+            result['kind'] = report.game_end_kind(result, run_dir)
+            return result, said, len(looks)
+
+    STOP = '[X4LAN] NATIVE_GATE STOP slot=p2 completed=1744 reason=7 restored=1\n'
+    PAGE = '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p2 cause=stop reason=7 tick=1744 text=The connection was lost.\n'
+
+    def test_a_stop_whose_page_is_still_to_come_does_not_close_x4(self):
+        """28 Dec, r6-back: the launcher looked between X4's STOP row and the SESSION_ENDED row behind its save, and
+        closed that X4 (another time in the middle of the save)."""
+        result, said, left = self.stopped_client([self.STOP, 5.0, 60.0, self.PAGE, 5.0, 600.0, 'quit'])
+        self.assertEqual((result['ended'], left), ('session over', 0), said)
+        self.assertEqual((result['session_ended'], result['exited']), ({'client2': 'stop'}, {'client2': 0}))
+        self.assertEqual(len([s for s in said if 'each X4 waits on its ended page' in s]), 1, said)
+
+    def test_a_stop_and_its_page_in_one_look_are_as_before(self):
+        result, said, left = self.stopped_client([self.STOP + self.PAGE, 5.0, 'quit'])
+        self.assertEqual((result['ended'], left), ('session over', 0), said)
+        self.assertEqual(len([s for s in said if 'each X4 waits on its ended page' in s]), 1, said)
+
+    def test_a_page_that_never_comes_is_waited_for_so_long_and_no_longer(self):
+        result, said, left = self.stopped_client([self.STOP, session.PAGE_WAIT_S - 1, 2.0, 'quit'])
+        self.assertEqual((result['ended'], result['exited'], left), ('session over', {}, 1), said)
+
+    NOTE = b'[X4LAN] NATIVE_GATE STEP_HANG_RELAY tick=1744 ms=59794 ended=stopped skipped=0\r\n'
+    FELL = b'[X4LAN] NATIVE_GATE CRASH tick=1744 code=c0000005 at=ea75e1 access=0 data=200\r\n'
+
+    def test_an_x4_that_crashed_at_its_stop_is_not_waited_for(self):
+        """Its process ended: seen at the next look, as before. It stands in its own crash window: its note says so."""
+        for looks, exited in (([self.NOTE, self.STOP, 'crash', 2.0], {'client2': 0xC0000005}),
+                              ([self.STOP, self.NOTE + self.FELL, 2.0], {})):
+            result, said, left = self.stopped_client(looks)
+            self.assertEqual((result['ended'], result['kind'], left), ('session over', 'crash', 1), said)
+            self.assertEqual((result['exited'], result['session_ended']), (exited, {}), said)
+
+    def test_a_note_without_a_fault_does_not_end_the_wait(self):
+        result, said, left = self.stopped_client([self.STOP, self.NOTE, 30.0, self.PAGE, 'quit'])
+        self.assertEqual((result['ended'], result['kind'], left), ('session over', 'stop', 0), said)
+
+    def test_without_ended_waits_a_stop_closes_at_once(self):
+        result, said, left = self.stopped_client([self.STOP, 5.0], ended_waits=False)
+        self.assertEqual((result['ended'], left), ('session over', 1), said)
 
     def run_monitor(self, ended_waits):
         with tempfile.TemporaryDirectory() as tmp:

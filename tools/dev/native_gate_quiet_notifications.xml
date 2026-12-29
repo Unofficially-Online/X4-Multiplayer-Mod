@@ -51,6 +51,15 @@
      went to player 1 (MEASURED on 0.29.4 by the accounts' sums). Here the rest goes to the station's own owner. For a
      station of X4's player company (player 1's, and everybody's in one company) that is the same company as before.
 
+     "Hull damaged.", "Hull critical." and "Warning: engine failure." for the player whose ship it is (27 Dec 2026).
+     PlayerShipDamage hears the hull of every ship a player is aboard ($PlayerContainerGroup holds every player's) and
+     speaks 200 ms later, so that the worst of several hits is told once, then nothing for 2 seconds. That waiting frame
+     is nobody's: player 1's computer said it for player 2's ship and player 2 heard nothing of their own (MEASURED on
+     the 0.29.6 line, md-0296m5-cover-law: player 2 hit at step 4,621, the line on player 1's PC at 4,625), and one
+     player's hit silenced the next one's warning. Here the stock cues keep player 1's ship, and X4LAN_ShipHullDamaged
+     does the same by the same numbers for each other player aboard, with that player's own worst hit and own 2 seconds
+     on their entity; the line goes through that player's relay. Two players aboard one ship both hear it.
+
      A bounty for the company whose player earned it (26 Dec 2026, own companies). The relay above gave player 2 the
      thanks and the notice of a kill, not the money: the payment names 'the player' alone, and X4's pay action takes that
      as player 1's company in whoever's scope it runs, so player 2's kill earned player 1 the bounty (MEASURED on 0.29.4,
@@ -191,5 +200,66 @@
     </do_if>
    </actions>
   </library>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerShipDamage']/cues/cue[@name='PlayerShipHullDamaged']/conditions/check_value[@value='event.object.isclass.ship and event.object.isplayerowned']/@value">event.object.isclass.ship and event.object.isplayerowned and (not @global.$X4LAN_Players.count or @global.$X4LAN_Players.{1}.container == event.object)</replace>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerShipDamage']/cues">
+  <cue name="X4LAN_ShipHullDamaged" instantiate="true" namespace="this">
+   <conditions>
+    <check_any>
+     <event_object_hull_damaged group="global.$PlayerContainerGroup"/>
+     <event_object_hull_below_function_threshold group="global.$PlayerContainerGroup"/>
+    </check_any>
+    <check_value value="event.object.isclass.ship and @global.$X4LAN_Players.count ge 2"/>
+    <check_value value="event.object.trueowner == faction.player or @global.$X4LAN_Companies.{'$' + event.object.trueowner.id} == true"/>
+   </conditions>
+   <actions>
+    <set_value name="$Level" exact="0"/>
+    <do_if value="event.name == 'event_object_hull_below_function_threshold'">
+     <set_value name="$Level" exact="if event.param.isclass.engine and not event.object.maxspeed then 4 else 0"/>
+    </do_if>
+    <do_elseif value="event.object.hullpercentage le 25 and (event.param2 + event.param3) gt event.object.maxhull * 25 / 100">
+     <set_value name="$Level" exact="3"/>
+    </do_elseif>
+    <do_elseif value="event.object.hullpercentage le 75 and (event.param2 + event.param3) gt event.object.maxhull * 75 / 100">
+     <set_value name="$Level" exact="2"/>
+    </do_elseif>
+    <do_if value="$Level">
+     <do_all exact="global.$X4LAN_Players.count" counter="$I">
+      <set_value name="$P" exact="global.$X4LAN_Players.{$I}"/>
+      <do_if value="$I gt 1 and @$P.exists and @$P.container == event.object and (not $P.$X4LAN_HullNext? or player.age ge $P.$X4LAN_HullNext)">
+       <do_if value="$P.$X4LAN_HullLevel?">
+        <set_value name="$P.$X4LAN_HullLevel" exact="[$P.$X4LAN_HullLevel, $Level].max"/>
+       </do_if>
+       <do_else>
+        <set_value name="$P.$X4LAN_HullLevel" exact="$Level"/>
+        <signal_cue_instantly cue="X4LAN_ShipHullSay" param="$P"/>
+       </do_else>
+      </do_if>
+     </do_all>
+    </do_if>
+   </actions>
+  </cue>
+  <cue name="X4LAN_ShipHullSay" instantiate="true" namespace="this">
+   <conditions><event_cue_signalled/></conditions>
+   <delay exact="200ms"/>
+   <actions>
+    <do_if value="@event.param.exists and event.param.$X4LAN_HullLevel?">
+     <set_value name="$X4LAN_Relay" exact="table[$done = false]"/>
+     <set_value name="$X4LAN_Use" exact="[event.param, X4LAN_ShipHullSpeak, event.param.$X4LAN_HullLevel, $X4LAN_Relay]"/>
+     <include_actions ref="X4LAN_SlotRelay"/>
+     <debug_text text="'[X4LAN] HULL_LINE player=%s level=%s relayed=%s time=%s'.[event.param, event.param.$X4LAN_HullLevel, $X4LAN_Relay.$done, player.age]"/>
+     <set_value name="event.param.$X4LAN_HullNext" exact="player.age + 2s"/>
+     <remove_value name="event.param.$X4LAN_HullLevel"/>
+    </do_if>
+   </actions>
+  </cue>
+  <cue name="X4LAN_ShipHullSpeak" instantiate="true">
+   <conditions><event_cue_signalled/></conditions>
+   <actions>
+    <do_if value="event.param == 2"><speak actor="player.computer" line="55" priority="20" comment="Hull damaged."/></do_if>
+    <do_elseif value="event.param == 3"><speak actor="player.computer" line="56" priority="30" comment="Hull critical."/></do_elseif>
+    <do_elseif value="event.param == 4"><speak actor="player.computer" line="52" priority="40" comment="Warning: engine failure."/></do_elseif>
+   </actions>
+  </cue>
  </add>
 </diff>

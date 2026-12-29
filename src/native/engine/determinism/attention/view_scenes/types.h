@@ -1,10 +1,11 @@
 /* View scenes, part: the types and numbers tests and neighbours use (outside the Rust switch). */
 
-#define VSC_EXTRA 6u
+#define VSC_EXTRA 15u
 static void *volatile vsc_extra[VSC_EXTRA];
-#define VSC_ENTRIES (VIEW_MAX - 1u)   /* B and the new scenes: one per sector other than view point 1's */
-_Static_assert(VSC_EXTRA == VSC_ENTRIES - 1u,
-               "VSC_EXTRA: the new scenes C, D (always) and E..H (more than four pilot slots)");
+/* B and the new scenes: one per sector other than view point 1's, and as many again that rest (VSC_GRACE) */
+#define VSC_ENTRIES (VSC_EXTRA + 1u)
+_Static_assert(VSC_ENTRIES >= 2u * (VIEW_MAX - 1u),
+               "VSC_EXTRA: a scene for every other view point and one more for each that moves away");
 #define VSC_GRACE 600u
 #define VSC_BODIES 0x10000u
 #define VSC_SCENE_A X4_RVA_PHYSICS_SCENE_MAIN
@@ -30,6 +31,7 @@ typedef struct {
     void *volatile sector;
     void *point;
     uint64_t released;
+    void *left; /* the sector it served last, from its release on */
     uint32_t view;
 } vsc_entry_t;
 

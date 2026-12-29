@@ -58,6 +58,9 @@ class FakeLobbyHost:
     def all_ready(self):
         return False
 
+    def ready_slots(self):
+        return ()
+
     def free_slots(self):
         return (2,)
 

@@ -515,6 +515,15 @@ static void test_lookahead_wait(void) {
         }
         assert(la_drain(counts) == 5 && counts[10] == 2 && counts[11] == 2 && counts[12] == 1 && !counts[9] &&
                lookahead_copies == copies + 2);
+        lookahead_redundant = 3; /* a line that loses packets (NGCARRY): three older ones along */
+        for (uint64_t t = 13; t <= 14; t++) {
+            la_blob(2, t, blob_proposal);
+            la_state(packet, sizeof(packet), t, blob_proposal);
+            assert(lookahead_seal(t, packet, strlen(packet), blob_proposal));
+            lookahead_send_new(t, GetTickCount64());
+        }
+        assert(la_drain(counts) == 8 && counts[10] == 1 && counts[11] == 2 && counts[12] == 2 &&
+               counts[13] == 2 && counts[14] == 1 && lookahead_copies == copies + 8);
         lookahead_redundant = saved_redundant;
     }
     closesocket(connection);

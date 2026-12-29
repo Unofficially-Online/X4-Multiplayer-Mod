@@ -5,14 +5,15 @@
 /* ---- SHGR: the shield recharge groups of docked ships ---- */
 
 /* in Rust: session/join/join_world/state.rs */
-/* A container keeps a shield recharge group for each docked child that has asked for one, each stamped by the
- * client's own load: a docked ship got its group's changed time from the joiner's load. The capture takes,
- * for every container with such a list, each group's value and changed time by the container, the child and a
- * second key. With native_gate_join_shgr (a join default) the admission writes the session's where they
- * differ. A group the joiner's load did not make cannot be made at the admission, since the engine keys it by
- * the child only once that is built. Such a record waits, and at each tick boundary join_shgr_late looks for
- * the group again: one the engine has made since, untouched, takes the session's value and time. A record
- * waits at most JOIN_SHGR_WAIT ticks. Counted in the JOIN status row (shgr=). */
+/* A container keeps a shield recharge group for each docked child that has asked for one, each stamped by
+ * the client's own load: a docked ship got its group's changed time from the joiner's load. The capture
+ * takes, for every container with such a list, each group's value and changed time by the container, the
+ * child and the group's name: X4 has a number for it, given in the order this PC first met a name. With
+ * native_gate_join_shgr (a join default) the admission writes the session's where they differ. A group the
+ * joiner's load did not make cannot be made at the admission, since the engine keys it by the child only
+ * once that is built. Such a record waits, and at each tick boundary join_shgr_late looks for the group
+ * again: one the engine has made since, untouched, takes the session's value and time. A record waits at
+ * most JOIN_SHGR_WAIT ticks. Counted in the JOIN status row (shgr=). */
 static int join_shgr_on;
 static uint64_t join_shgr_written, join_shgr_equal, join_shgr_missing, join_shgr_late_written,
         join_shgr_late_left, join_shgr_expired;
@@ -20,6 +21,8 @@ static uint64_t join_shgr_written, join_shgr_equal, join_shgr_missing, join_shgr
 /* pad: the record's child by its runtime ID, which the load keeps: a child without a portable ID at T, such
  * as a part of a ship under construction */
 #define JOIN_SHGR_RUNTIME 1u
+#define JOIN_SHGR_NUMBER 8u /* above the flags: the name's number on the session's PC */
+#define JOIN_SHGR_FLAGS 255u
 #define JOIN_SHGR_PENDING 4096u
 /* in Rust: session/join/join_world/state.rs */
 static join_shgr_wait_rec join_shgr_wait[JOIN_SHGR_PENDING];
@@ -32,14 +35,32 @@ static int join_shgr_list(unsigned char *o, uintptr_t v[2]) {
     return o && join_read(o + JOIN_SHGR_LIST, v, 16) && v[1] > v[0] && !((v[1] - v[0]) % 8u) &&
            (v[1] - v[0]) / 8u <= 4096u;
 }
-static unsigned char *join_shgr_group(uintptr_t at, uint64_t *ship_runtime, uint32_t *key) {
+static unsigned char *join_shgr_group(uintptr_t at, uint64_t *ship_runtime, uint32_t *number) {
     unsigned char *g = NULL;
     uintptr_t src = 0;
-    if (!join_read((void *)at, &g, 8) || !g || !join_read(g, ship_runtime, 8) || !join_read(g + 8, key, 4) ||
-        !join_read(g + 0x90, &src, 8) || src != (uintptr_t)X4P(JOIN_SHGR_SOURCE_VT)) {
+    if (!join_read((void *)at, &g, 8) || !g || !join_read(g, ship_runtime, 8) ||
+        !join_read(g + 8, number, 4) || !join_read(g + 0x90, &src, 8) ||
+        src != (uintptr_t)X4P(JOIN_SHGR_SOURCE_VT)) {
         return NULL;
     }
     return g;
+}
+/* The group of the child with this runtime ID whose name has this key; pad is the record's. */
+static unsigned char *join_shgr_find(unsigned char *o, uint64_t child, uint32_t key, uint32_t pad) {
+    uintptr_t v[2];
+    if (!join_shgr_list(o, v)) {
+        return NULL;
+    }
+    for (uintptr_t q = v[0]; q < v[1]; q += 8u) {
+        uint64_t runtime = 0;
+        uint32_t number = 0, own = 0;
+        unsigned char *g = join_shgr_group(q, &runtime, &number);
+        if (g && runtime == child && slotw_number_key(number, &own) && own == key) {
+            slotw.keys_unlike += (number << JOIN_SHGR_NUMBER) != (pad & ~JOIN_SHGR_FLAGS);
+            return g;
+        }
+    }
+    return NULL;
 }
 static int join_shgr_cmp(const void *a, const void *b) {
     const join_shgr_rec *x = a, *y = b;
@@ -63,27 +84,30 @@ static int join_shgr_capture_one(join_tables *t, uint32_t *cap, unsigned char *o
     }
     for (uintptr_t q = v[0]; q < v[1]; q += 8u) {
         uint64_t ship_runtime = 0;
-        uint32_t key = 0;
+        uint32_t number = 0;
         unsigned klass = 0;
         join_shgr_rec r;
-        unsigned char *g = join_shgr_group(q, &ship_runtime, &key);
+        unsigned char *g = join_shgr_group(q, &ship_runtime, &number);
         if (!g) {
             continue;
         }
         memset(&r, 0, sizeof(r));
         r.container = container;
-        r.pad = pad;
+        r.pad = pad | number << JOIN_SHGR_NUMBER;
         r.ship = join_key(ship_runtime, &klass);
-        r.key = key;
         if (!r.ship && ship_runtime) {
             r.ship = ship_runtime;
 #ifdef JW_PLANT_SHGRKEY
-            r.pad = 0;
+            r.pad &= ~JOIN_SHGR_FLAGS;
 #else
             r.pad |= JOIN_SHGR_RUNTIME;
 #endif
         } /* no portable ID yet: the runtime the load keeps */
         if (!r.ship || !join_read(g + 0x68, &r.value, 8) || !join_read(g + 0x70, &r.changed, 8)) {
+            continue;
+        }
+        if (!slotw_number_key(number, &r.key)) {
+            ++slotw.keys_unread;
             continue;
         }
         if (!JOIN_PUSH(t->shgr, t->nshgr, *cap, r)) {
@@ -126,28 +150,17 @@ static void join_admit_shgr(const join_tables *s, const join_tables *mine) {
     }
     for (uint32_t i = 0; i < s->nshgr; i++) {
         const join_shgr_rec *r = &s->shgr[i];
-        unsigned char *hit = NULL;
         const uint64_t crt = join_runtime_of(mine, r->container);
         unsigned char *o = join_object(crt);
         const uint64_t want = (r->pad & JOIN_SHGR_RUNTIME) ? r->ship : join_runtime_of(mine, r->ship);
-        uintptr_t v[2];
-        if (want && join_shgr_list(o, v)) {
-            for (uintptr_t q = v[0]; q < v[1] && !hit; q += 8u) {
-                uint64_t ship_runtime = 0;
-                uint32_t key = 0;
-                unsigned char *g = join_shgr_group(q, &ship_runtime, &key);
-                if (g && ship_runtime == want && key == r->key) {
-                    hit = g;
-                }
-            }
-        }
+        unsigned char *hit = want ? join_shgr_find(o, want, r->key, r->pad) : NULL;
         /* a group the joiner's load did not make, or a container its lookup does not return yet: it waits */
         if (!hit && want && crt && join_shgr_nwait < JOIN_SHGR_PENDING) {
             join_shgr_wait_rec *w = &join_shgr_wait[join_shgr_nwait++];
             w->container = crt;
             w->child = want;
             w->key = r->key;
-            w->pad = 0;
+            w->pad = r->pad;
             w->value = r->value;
             w->changed = r->changed;
         }
@@ -180,18 +193,7 @@ static void join_shgr_late(uint64_t completed) {
     uint32_t k = 0;
     for (uint32_t i = 0; i < join_shgr_nwait; i++) {
         const join_shgr_wait_rec *w = &join_shgr_wait[i];
-        unsigned char *o = join_object(w->container), *hit = NULL;
-        uintptr_t v[2];
-        if (o && join_shgr_list(o, v)) {
-            for (uintptr_t q = v[0]; q < v[1] && !hit; q += 8u) {
-                uint64_t ship_runtime = 0;
-                uint32_t key = 0;
-                unsigned char *g = join_shgr_group(q, &ship_runtime, &key);
-                if (g && ship_runtime == w->child && key == w->key) {
-                    hit = g;
-                }
-            }
-        }
+        unsigned char *hit = join_shgr_find(join_object(w->container), w->child, w->key, w->pad);
         if (!hit) {
 #ifdef JW_PLANT_SHGREXP
             ++join_shgr_wait_until;

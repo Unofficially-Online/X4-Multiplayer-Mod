@@ -19,6 +19,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(scl_refused), uint64_t), 
 _Static_assert(_Generic(&(scl_refused), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scl_no_resource), uint64_t), "c_api.rs state scl_no_resource: not the C type");
 _Static_assert(_Generic(&(scl_no_resource), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_no_resource: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scl_sound_starts), uint64_t), "c_api.rs state scl_sound_starts: not the C type");
+_Static_assert(_Generic(&(scl_sound_starts), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_sound_starts: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scl_sound_voices), uint64_t), "c_api.rs state scl_sound_voices: not the C type");
+_Static_assert(_Generic(&(scl_sound_voices), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_sound_voices: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scl_sound_stops), uint64_t), "c_api.rs state scl_sound_stops: not the C type");
+_Static_assert(_Generic(&(scl_sound_stops), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_sound_stops: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scl_sound_none), uint64_t), "c_api.rs state scl_sound_none: not the C type");
+_Static_assert(_Generic(&(scl_sound_none), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_sound_none: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scl_last_tick), uint64_t), "c_api.rs state scl_last_tick: not the C type");
 _Static_assert(_Generic(&(scl_last_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state scl_last_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scl_last_power), float), "c_api.rs state scl_last_power: not the C type");

@@ -4,8 +4,8 @@
 //! tables and timings (C-owned, path_parallel/state.h), the gate's frame state, the thread freezer.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, flag, row, slice_mut};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag, row, slice_mut};
 use x4::data::zone::global::{TEMP_PENDING_FLAG, TEMP_PENDING_ZONE};
 use x4::data::{event_system, navigation_agent, pathing_manager, thread};
 use x4::patch::CodePage;

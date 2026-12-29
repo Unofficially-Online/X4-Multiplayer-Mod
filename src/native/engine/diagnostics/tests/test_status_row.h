@@ -23,6 +23,7 @@
     X(own_predict_status)             \
     X(own_throttle_status)            \
     X(own_solver_status)              \
+    X(solver_init_status)             \
     X(pilot_inputs_status)            \
     X(pilot_fire_status)              \
     X(pilot_aim_status)               \
@@ -137,6 +138,8 @@
     X(md_media_status)                \
     X(md_fullscreen_status)           \
     X(speech_clock_status)            \
+    X(speak_order_status)             \
+    X(conversation_gone_status)       \
     X(world_nav_status)               \
     X(nav_cadence_status)             \
     X(nav_player_status)              \

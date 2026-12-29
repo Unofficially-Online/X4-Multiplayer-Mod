@@ -22,13 +22,16 @@ use super::types::{
 };
 use super::{
     active_apply, active_set, ai_frames_resolve, calls_apply, claims_set, course_apply, faction_apply,
-    frames_resolve, hooks_install, hooks_restore, lua_export, notice_rows_write, notices_resolve, offers_set,
-    owners_find, pay_apply, place_latch, place_resolve, roots_latch, scripts_find, slot1_active_apply,
-    status_write, story_latch, switch_rows_write, table_decode, table_encode,
+    frames_resolve, hold_apply, hooks_install, hooks_restore, leak_latch, lua_export, mod_events_resolve,
+    notice_rows_write, notices_resolve, offers_set, owners_find, pay_apply, place_latch, place_resolve,
+    roots_latch, scripts_find, slot1_active_apply, status_write, story_latch, switch_rows_write,
+    table_decode, table_encode, ties_apply,
 };
 
 /// ui_missions' UIMIS_MISSION_SIZE: one entry of the mission manager's missions vector (compared with C).
 pub const MISSION_ENTRY_BYTES: usize = 0x5d0;
+/// ui_missions' UIMIS_OFFER_SIZE: one entry of the mission manager's list of offers (compared with C).
+pub const OFFER_ENTRY_BYTES: usize = 0x350;
 /// cue_name's CUE_PATH_NAME_MAX: a name of this many bytes or more is refused (the name buffers' size).
 pub const NAME_BYTES: usize = 512;
 /// cue_name's CUE_PATH_TEXT: a story path this long or longer is refused.
@@ -133,7 +136,7 @@ fn at(pointer: *const u8) -> Address {
 x4::c_api! {
     module "players/missions/mission_owners" prefix x4mpp;
     state {
-        mpp_owners: [OwnerRec; 512] = STATE.owners;
+        mpp_owners: [OwnerRec; 2048] = STATE.owners;
         mpp_count: c_uint = STATE.count;
         mpp_expect_slots: [c_uint; 8] = STATE.expect_slots;
         mpp_expect_count: c_uint = STATE.expect_count;
@@ -170,11 +173,13 @@ x4::c_api! {
         mpp_story_missed: c_int = STATE.story_missed;
         mpp_story_asked: Volatile<i64> = STATE.counts.story_asked;
         mpp_story_claimed: Volatile<i64> = STATE.counts.story_claimed;
+        mpp_story_passed: Volatile<i64> = STATE.counts.story_passed;
+        mpp_most: Volatile<i64> = STATE.counts.most;
         mpp_first_count: c_uint = STATE.first_count;
-        mpp_first: [u64; 64] = STATE.first;
-        mpp_first_script_slot: [u8; 64] = STATE.first_script_slot;
-        mpp_first_script_tree: [u8; 64] = STATE.first_script_tree;
-        mpp_first_scripts: [usize; 64] = STATE.first_scripts;
+        mpp_first: [u64; 128] = STATE.first;
+        mpp_first_script_slot: [u8; 128] = STATE.first_script_slot;
+        mpp_first_script_tree: [u8; 128] = STATE.first_script_tree;
+        mpp_first_scripts: [usize; 128] = STATE.first_scripts;
         mpp_first_not: [usize; 1024] = STATE.first_not;
         mpp_first_trees: c_uint = STATE.first_trees;
         mpp_first_kept: Volatile<i64> = STATE.counts.first_kept;
@@ -226,6 +231,23 @@ x4::c_api! {
         mpp_remove_notify_held: Volatile<i64> = STATE.counts.remove_notify_held;
         mpp_faction_expr_installed: c_int = STATE.faction_expr_installed;
         mpp_faction_const_installed: c_int = STATE.faction_const_installed;
+        mpp_hold_until: c_uint = STATE.hold_until;
+        mpp_held: Volatile<i64> = STATE.counts.held;
+        mpp_held_first: Volatile<i64> = STATE.counts.held_first;
+        mpp_ties: Volatile<i64> = STATE.counts.ties;
+        mpp_tie_passes: Volatile<i64> = STATE.counts.tie_passes;
+        mpp_tie_left: Volatile<i64> = STATE.counts.tie_left;
+        mpp_tie_over: Volatile<i64> = STATE.counts.tie_over;
+        mpp_leaks: Volatile<i64> = STATE.counts.leaks;
+        mpp_leak_claims: Volatile<i64> = STATE.counts.leak_claims;
+        mpp_leak_none: Volatile<i64> = STATE.counts.leak_none;
+        mpp_mod_count: c_uint = STATE.mod_count;
+        mpp_mod_rows: c_uint = STATE.mod_rows;
+        mpp_mod_said: c_uint = STATE.mod_said;
+        mpp_mod_object: Volatile<i64> = STATE.counts.mod_object;
+        mpp_mod_param: Volatile<i64> = STATE.counts.mod_param;
+        mpp_mod_scoped: Volatile<i64> = STATE.counts.mod_scoped;
+        mpp_mod_held: Volatile<i64> = STATE.counts.mod_held;
         mpp_pay_installed: c_int = STATE.pay_installed;
         mpp_pays: Volatile<i64> = STATE.counts.pays;
         mpp_pay_in: Volatile<i64> = STATE.counts.pay_in;
@@ -255,6 +277,9 @@ x4::c_api! {
         mpp_ai_refused: Volatile<i64> = STATE.counts.ai_refused;
         mpp_ai_aboard: Volatile<i64> = STATE.counts.ai_aboard;
         mpp_ai_scrapped: Volatile<i64> = STATE.counts.ai_scrapped;
+        mpp_ai_company_on: c_int = STATE.company_on;
+        mpp_ai_company: Volatile<i64> = STATE.counts.ai_company;
+        mpp_ai_company_thread: Volatile<i64> = STATE.counts.ai_company_thread;
         mpp_ai_show_frames: Volatile<i64> = STATE.counts.ai_show_frames;
         mpp_ai_show1_frames: Volatile<i64> = STATE.counts.ai_show1_frames;
         mpp_active: [u64; 9] = STATE.active;
@@ -315,6 +340,7 @@ x4::c_api! {
         };
         fn mpp_script_is_first(cue: *const u8) -> c_int = scripts_find::script_first(at(cue)).0;
         fn mpp_claim_id(k: c_uint, cue_id: u64) -> c_int = flag(claims_set::claim_id(k, cue_id));
+        fn mpp_room_for_made() -> c_int = flag(claims_set::room_for_made());
         fn mpp_claim(k: c_uint, cue_id: u64) -> c_int = flag(claims_set::claim(k, cue_id));
         fn mpp_claim_up(k: c_uint, cue_id: u64, up: c_uint) -> c_int = flag(claims_set::claim_up(k, cue_id, up));
         fn mpp_notice_script(cue: *const u8) -> c_int = notices_resolve::notice_script(at(cue)) as c_int;
@@ -330,6 +356,14 @@ x4::c_api! {
         fn mpp_once_check(cue: *const u8) = place_latch::once_check(at(cue));
         fn mpp_expect_push(k: c_uint, call: *const c_char) -> u64 = roots_latch::expect_push(k, cstr(call));
         fn mpp_expect_cancel(token: u64) = roots_latch::expect_cancel(token);
+        fn mpp_mod_add(script: *const c_char) -> c_int = flag(mod_events_resolve::add(cstr(script)));
+        #[hook] fn mpp_mod_word_begin(source: Opaque, event: Opaque) -> c_int =
+            flag(mod_events_resolve::word_begin(source, event));
+        #[hook] fn mpp_mod_word_end() = mod_events_resolve::word_end();
+        fn mpp_mod_word() -> c_int = flag(mod_events_resolve::word_heard());
+        #[hook] fn mpp_mod_load_deaf(cue: *const u8) -> c_int = flag(mod_events_resolve::load_deaf(at(cue)));
+        fn mpp_mod_signal_deaf(listener: *const u8) -> c_int = flag(mod_events_resolve::signal_deaf(at(listener)));
+        fn mpp_offer_above(step: *const u8) -> u64 = leak_latch::offer_above(at(step));
         fn mpp_created_root(made: *const u8) = roots_latch::created_root(at(made));
         fn mpp_create_pins() -> c_int = flag(hooks_install::create_pins());
         fn mpp_sched_branch_stub(stub: *mut u8) =
@@ -340,6 +374,12 @@ x4::c_api! {
         fn mpp_faction_enter(k: c_uint) -> c_int = flag(faction_apply::faction_enter(k));
         fn mpp_faction_leave(k: c_uint) = faction_apply::faction_leave(k);
         fn mpp_faction_literal(value: usize) -> usize = faction_apply::faction_literal(value);
+        fn mpp_hold_due(cue: *const u8) -> c_int = flag(hold_apply::due(at(cue)));
+        fn mpp_hold_back(kind: c_uint, cue: *const u8) -> c_int = flag(hold_apply::back(kind, at(cue)));
+        fn mpp_hold_set(until: c_uint) -> c_int = flag(hold_apply::set(until));
+        fn mpp_map_next(node: usize) -> usize = ties_apply::map_next(Address::new(node)).value();
+        fn mpp_ties_walk() -> c_int = ties_apply::walk();
+        fn mpp_ties_run() -> c_int = ties_apply::run();
         fn mpp_pay_named(action: *const u8, named: *mut u8) -> c_int = flag(
             pay_apply::named(at(action))
                 .inspect(|copy| copy.copy_to(slice_mut(named, types::PAY_ACTION_BYTES)))
@@ -405,12 +445,16 @@ x4::c_api! {
         lua_mpp_actor = lua_export::mpp_actor;
         lua_mpp_cmd_note = lua_export::mpp_cmd_note;
         lua_mpp_sched = lua_export::mpp_sched;
+        lua_mpp_ties = lua_export::mpp_ties;
         lua_mpp_status = lua_export::mpp_status;
         lua_mpp_owner = lua_export::mpp_owner;
         lua_mpp_generate = lua_export::mpp_generate;
         lua_mpp_story = lua_export::mpp_story;
         lua_mpp_first = lua_export::mpp_first;
+        lua_mpp_mod_script = lua_export::mpp_mod_script;
+        lua_mpp_mod_word = lua_export::mpp_mod_word;
         lua_mpp_ai_frames = lua_export::mpp_ai_frames;
+        lua_mpp_company_ai = lua_export::mpp_company_ai;
         lua_mpp_notices = lua_export::mpp_notices;
         lua_shared_groups = lua_export::shared_groups;
         lua_mpp_notice_rows = lua_export::mpp_notice_rows;
@@ -425,6 +469,14 @@ x4::c_api! {
         fn armed() -> c_int = "mpp_armed";
         fn command_component(id: u64) -> Address = "mpp_cmd_component(id)";
         fn command_ship(object: Address) -> c_int = "mpp_cmd_is_ship(object)";
+        fn command_station(object: Address) -> c_int = "mpp_cmd_is_station(object)";
+        fn ui_word_own(event: Opaque) -> c_int = "mpp_ui_word_own(event)";
+        fn word_hooks_set(on: c_int) =
+            "(void)(event_order_word.begin = on ? mpp_mod_word_begin : NULL, event_order_word.end = on ? mpp_mod_word_end : NULL)";
+        fn load_asked() -> c_int = "script_rng_load.deaf != NULL";
+        fn load_signal() = "(void)InterlockedIncrement64(&script_rng_load.signals)";
+        fn word_delivery() -> c_int =
+            "event_order_armed && !event_order_failures && event_order_word.begin == mpp_mod_word_begin";
         fn set_armed(on: c_int) = "(void)(mpp_armed = on)";
         fn issued() -> u64 = "stats.issued";
         fn stats_slot() -> c_uint = "(unsigned)stats.slot";
@@ -454,6 +506,7 @@ x4::c_api! {
         fn pilot_runtime(i: c_uint) -> u64 = "pilot_slots[i].runtime";
         fn computer_slot_by_id(id: u64) -> c_uint = "pvehk_computer_slot_by_id(id)";
         fn forward_slot() -> c_uint = "(unsigned)pvehk_forward_slot";
+        fn scanner() -> c_uint = "pvehk_scanner";
         fn current_source() -> Address = "event_order_now_source";
         fn current_event() -> Address = "event_order_now_event";
         fn collect_event(event: Address) -> c_int = "mpp_collect_event(event)";
@@ -481,6 +534,7 @@ x4::c_api! {
         fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
         fn reentry_clear() -> c_int = "vpl_reentry_clear(pnat_base)";
         fn slot_faction(k: c_uint) -> Opaque = "uitrade_slot_faction(k)";
+        fn pool_faction(faction: Address) -> c_int = "fpres_pool_faction(faction)";
         fn faction_cell_now() -> *mut Volatile<*mut c_void> = "mpp_faction_cell()";
         fn guidance_hud_refresh() = "mpp_guidance_hud_refresh()";
         fn course_raise(cue: Address) = "mpp_course_raise(cue)";
@@ -501,9 +555,12 @@ x4::c_api! {
         CUE_PATH_NAME_MAX = NAME_BYTES;
         CUE_PATH_TEXT = PATH_TEXT_BYTES;
         UIMIS_MISSION_SIZE = MISSION_ENTRY_BYTES;
+        UIMIS_OFFER_SIZE = OFFER_ENTRY_BYTES;
         SR_CUE = FRAME_SOURCE_CUE;
         SCRIPT_RNG_MD = FRAME_KIND_MD;
         MPP_OWNERS = OWNERS;
+        MPP_OWNERS_SWEEP = types::OWNERS_SWEEP;
+        MPP_OWNERS_KEPT = types::OWNERS_KEPT;
         MPP_ACTOR_WINDOW = ACTOR_WINDOW;
         MPP_GONE_KEEP = GONE_KEEP;
         MPP_DEPTH = DEPTH;
@@ -545,6 +602,20 @@ x4::c_api! {
         MPP_SWITCH_ROWS = SWITCH_ROWS;
         MPP_AI_ABOARD_DEPTH = AI_ABOARD_DEPTH;
         MPP_MISSIONS_MAX = MISSIONS_MAX;
+        MPP_OFFERS_MAX = types::OFFERS_MAX;
+        MPP_MODS = types::MODS;
+        MPP_MOD_SEEN = types::MOD_SEEN;
+        MPP_MOD_ROWS = types::MOD_ROWS;
+        MPP_EVENT_PARAMS = types::EVENT_PARAMS;
+        MPP_VALUE_SIZE = types::VALUE_SIZE;
+        MPP_VALUE_LIST = types::VALUE_LIST;
+        MPP_VALUE_GROUP = types::VALUE_GROUP;
+        MPP_VALUE_TABLE = types::VALUE_TABLE;
+        MPP_LIST_VALUES = types::LIST_VALUES;
+        MPP_TABLE_ROOT = types::TABLE_ROOT;
+        MPP_TABLE_BELOW = types::TABLE_BELOW;
+        MPP_TABLE_VALUE = types::TABLE_VALUE;
+        MPP_HELD_MAX = types::HELD_MAX;
         MPP_ORDER_MAX = types::ORDER_MAX;
         MPP_CUE_ID = data::cue::ID;
         MPP_CUE_PARENT = data::cue::PARENT;

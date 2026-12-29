@@ -39,33 +39,32 @@ static void test_tick(void) {
         gate_pace_state none = {0};
         assert(!gate_pace_slip(&none, 5000, f, 30) && !none.origin);
     }
-    /* After a 10 ms slip, subsequent holds pay back the delay by moving the origin earlier.
-     * A second slip discards the balance. Disabling native_gate_pace_debt prevents new debt. */
+    /* What a slip or a re-base takes from the clock is owed; steps pay 5 % of their length once no late inputs are among
+     * the last ones, and only what the inputs leave over; two seconds at most are owed, a stop of the session is not. */
     {
-        const int64_t ms = f / 1000;
-        gate_pace_state d = {0};
-        d.debt_on = 1;
-        assert(!gate_pace_deadline(&d, 5000, f, 30));
-        const int64_t o = d.origin, next = o + f / 30;
-        assert(gate_pace_slip(&d, next + 10 * ms, f, 30) && d.debt == 10 * ms && d.debt_made == 1 &&
-               d.origin == o + 12 * ms);
-        /* The step right after the inputs: its 2 ms cushion is paid (no hold), 8 ms stay open. */
-        assert(!gate_pace_deadline(&d, next + 10 * ms, f, 30) && d.debt == 8 * ms && d.debt_steps == 1 &&
-               d.origin == o + 10 * ms && !d.holds);
-        /* Of the 30 ms remaining, 8 ms repay the slip and the step holds for 22 ms. */
-        const int64_t due = d.origin + 2 * f / 30;
-        assert(gate_pace_deadline(&d, due - 30 * ms, f, 30) == due - 8 * ms && !d.debt &&
-               d.debt_paid == 10 * ms && d.debt_steps == 2 && d.holds == 1);
-        assert(d.origin == o + 2 * ms); /* the lateness caught up; the cushion stays */
-        /* Peek sees what the debt would pay. */
-        d.debt = 5 * ms;
-        const int64_t pk = d.origin + 3 * f / 30;
-        assert(gate_pace_peek(&d, pk - 20 * ms, f, 30) == pk - 5 * ms &&
-               gate_pace_peek(&d, pk - 3 * ms, f, 30) == pk - 3 * ms);
-        /* A slip while debt is open: the permits are the limit, the debt goes, the re-phase stands. */
-        const int64_t o2 = d.origin;
-        assert(gate_pace_slip(&d, pk + 4 * ms, f, 30) && !d.debt && d.debt_dropped == 1 &&
-               d.origin == o2 + 6 * ms && d.debt_made == 1);
+        const int64_t ms = f / 1000, open = INT64_MAX / 4, g = 3000000; /* 100000 a step, 6000 the cushion */
+        gate_pace_state d = {.debt_on = 1, .lead_low = open, .lead_before = open};
+        assert(!gate_pace_deadline(&d, 5000, g, 30) && gate_pace_slip(&d, 135000, g, 30) && d.debt == 36000 &&
+               d.origin == 41000 && !gate_pace_pay(&d, 135000, 135000, g, 30) &&
+               gate_pace_deadline(&d, 135000, g, 30) == 141000);
+        assert(gate_pace_slip(&d, 242000, g, 30) && d.debt == 43000 && d.debt_made == 2 && !d.debt_dropped &&
+               !gate_pace_pay(&d, 242000, 242000, g, 30) && gate_pace_deadline(&d, 242000, g, 30) == 248000);
+        for (int64_t step = 3; step < 16; ++step) {
+            const int64_t due = 48000 + step * 100000;
+            assert(!gate_pace_pay(&d, 0, due - 60000, g, 30) && gate_pace_deadline(&d, due - 60000, g, 30) == due);
+        }
+        assert(gate_pace_pay(&d, 0, 1600000, g, 30) == 5000 &&
+               gate_pace_deadline(&d, 1600000, g, 30) == 1643000);
+        assert(gate_pace_pay(&d, 1735000, 1735000, g, 30) == 2000 && /* there 8000 before */
+               gate_pace_deadline(&d, 1735000, g, 30) == 1741000);
+        assert(d.debt == 36000 && d.debt_paid == 7000 && d.debt_steps == 2 &&
+               gate_pace_peek(&d, 1800000, g, 30) == 1836000 && gate_pace_peek(&d, 1839000, g, 30) == 1839000);
+        /* A step 1.3 s long is owed, together no more than two seconds; a stop of five seconds clears it. */
+        d = (gate_pace_state){.origin = 5000, .debt_on = 1};
+        assert(!gate_pace_deadline(&d, 5000 + f / 30 + 1300 * ms, f, 30) && d.debt == 1300 * ms && d.rebases == 1);
+        assert(!gate_pace_deadline(&d, d.origin + f / 30 + 1300 * ms, f, 30) &&
+               d.debt == GATE_PACE_OWED_MS * ms && d.debt_dropped == 1);
+        assert(!gate_pace_deadline(&d, d.origin + 5 * f, f, 30) && !d.debt && d.rebases == 3);
         /* Off: a slip books nothing. */
         gate_pace_state off = {0};
         assert(!gate_pace_deadline(&off, 5000, f, 30));

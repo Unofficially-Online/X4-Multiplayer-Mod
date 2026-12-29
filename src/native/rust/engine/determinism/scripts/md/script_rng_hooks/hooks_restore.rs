@@ -3,9 +3,10 @@
 use super::c_api;
 use super::slots_swap::slots_unswap;
 
-/// Once armed: the script RNG inactive, then both entries back; `restored` says whether both came back (C's
-/// script_rng_restore).
+/// Every cue hears a load again; once armed: the script RNG inactive, then both entries back; `restored` says
+/// whether both came back (C's script_rng_restore).
 pub fn restore() {
+    c_api::load_heard();
     if c_api::script_rng_armed() == 0 {
         return;
     }

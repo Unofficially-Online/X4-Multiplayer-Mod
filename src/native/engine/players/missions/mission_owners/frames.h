@@ -243,6 +243,16 @@ static unsigned mpp_frame_enter_owner(void *cue) {
         tree = MPP_FRAME_TREE;
         InterlockedIncrement64(&mpp_place1_frames);
     }
+    /* An event about a player's own company, in a player's scope or behind player 1's own word, in a mod's
+     * script. Inside a place tree the tree's own rule stands: what it makes fire is watched and claimed for
+     * its slot. */
+    if (!k && !tree && !mpp_tree_slot && mpp_mod_count && (k = mpp_mod_slot(cue)) != 0) {
+        notice = MPP_FRAME_NOTICE;
+        if (mpp_mod_rows < MPP_MOD_ROWS) {
+            mpp_mod_rows++;
+            mpp_notice_row(cue, k);
+        }
+    }
     /* A slot's own tree script (slot 1's too): what it makes fire is that player's, as with a place event. */
     unsigned first_tree = 0;
     if (k >= 1 && !tree && !scope && !mpp_tree_slot && mpp_first_trees) {
@@ -259,8 +269,11 @@ static unsigned mpp_frame_enter_owner(void *cue) {
     }
     /* The place tree's bits ride every answer: the leave closes what the enter opened. */
     unsigned extra = tree;
-    /* Watched: a nobody's frame inside the tree, and player 1's root (a forwarded root: mpp_place_fired). */
-    if (mpp_tree_slot && (!k || (tree && !mpp_place_slot)) && mpp_tree_enter_watch(cue)) {
+    /* Watched: a nobody's frame inside the tree, player 1's root (a forwarded root: mpp_place_fired), and
+     * in a slot's approach tree the step that passes a held story on; without a tree a story's step inside
+     * a slot's own scope. */
+    if ((!k || (tree && !mpp_place_slot) || (mpp_tree_slot && mpp_tree_first && mpp_story_pass(cue))) &&
+        mpp_tree_enter_watch(cue, scope)) {
         extra |= MPP_FRAME_WATCH;
     }
     /* Player 1's offers. */

@@ -54,6 +54,9 @@ static void test_join_pctl(void) {
     assert(!jpctl_arm());
     stats.issued = 0;
     assert(jpctl_arm() && jpctl_armed && jadmit_extra == jpctl_admit && join_admit_passes == jadmit_dispatch);
+    stats.issued = 2; /* the scripts start again behind a step: yes, it is armed already */
+    assert(jpctl_arm() && jpctl_armed);
+    stats.issued = 0;
     jpass_armed = 0;
     assert(jadmit_dispatch(633)); /* the pass of T not armed: the extra write only, the admission goes on */
     assert(jpctl_written == 1 && !strcmp(jpctl_why, "written"));

@@ -88,3 +88,14 @@ job with its time, and for a steering job its distance and radius. In a wharf pe
 the same on both clients at all 4,239 phase points, all 7,181 jobs ran at the same phase point with the same key, and
 the step's spikes were 56 single steering jobs of 200 to 306 ms each (docs/WHARF-PERFORMANCE.md). An empty deque may
 have no map yet.
+
+## The long waits (29 Dec 2026)
+
+In a game of three players on a ring highway the step stood 3.0 s once and 1.4 s once, on every PC at the same step, and
+both times the gate waited for this thread. The counts of the whole game (7,426 ways, 7.4 s, the longest 0.67 s) do not
+say who asked. So a wait over 100 ms is kept until the next ROUTE_WAIT row has said it (`spline_phase/long_waits`, every
+240 steps): the step, how long, how many ways, of how many ships, and the eight longest: ship, object asked about, time,
+the ask as one number (the same ask gives the same one), points before and after, obstacles, searches of the nav graph,
+their nodes, those that ran into the limit, and the questions for an octree that is there and not shown yet: in that
+game `hides` of NAV_OCTREE rose with the waits. The times and the last number are a PC's own, all others are the same
+on every client.

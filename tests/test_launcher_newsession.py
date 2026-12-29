@@ -166,6 +166,12 @@ class CaptureFailTests(unittest.TestCase):
         self.assertTrue(session.capture_failed(mod + chr(10) + other))
         self.assertTrue(session.capture_failed("[X4LAN] SESSION_HULL_FAILED slot=2 place=zone001 found=0"))
         self.assertFalse(session.capture_failed("[X4LAN] NATIVE_SNAPSHOT SAVE_REQUEST time=7.1"))
+        # an error in one of the capture script's event handlers (27 Dec): X4's own rows, no NATIVE_SNAPSHOT one
+        self.assertTrue(session.capture_failed("[=ERROR=] 7.26 Error while executing onEvent script for event: gameSaved." + chr(10)
+                                               + "Errormessage: ./extensions/x4_lan_lab/ui/native_gate_snapshot.lua:202: any"))
+        # a save X4 took back and the script asks for again (its own second try) ends nothing
+        self.assertFalse(session.capture_failed("[=ERROR=] 7.26 Saving failed for 'save_009'" + chr(10)
+                                                + "[X4LAN] NATIVE_SNAPSHOT SAVE_FAILED count=1 time=7.2 reason=cutscene"))
 
     def test_a_capture_x4_refused_to_save_is_made_again(self):
         """4 Dec 2026: a host's capture of the Terran cadet start got no save from X4 for 180 s and the host had no game;

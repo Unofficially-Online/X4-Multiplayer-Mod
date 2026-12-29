@@ -36,6 +36,8 @@ volatile int64_t *x4fsc_state_fsc_built(void);
 #define fsc_built (*x4fsc_state_fsc_built())
 volatile int64_t *x4fsc_state_fsc_grids(void);
 #define fsc_grids (*x4fsc_state_fsc_grids())
+volatile int64_t *x4fsc_state_fsc_flats(void);
+#define fsc_flats (*x4fsc_state_fsc_flats())
 volatile int64_t *x4fsc_state_fsc_no_class(void);
 #define fsc_no_class (*x4fsc_state_fsc_no_class())
 volatile int64_t *x4fsc_state_fsc_no_negative(void);

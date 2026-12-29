@@ -1170,6 +1170,17 @@ pub fn committed_bytes(at: crate::Address) -> usize {
     (info.base + info.region).saturating_sub(at.value())
 }
 
+/// What Windows says of the page at `at`: "used", "reserved", "free", or "none" where it says nothing. For a crash's
+/// address: memory that was given back is "reserved" or "free".
+pub fn memory_state(at: crate::Address) -> &'static str {
+    match query_region(at.value()).map(|(_, info)| info.state) {
+        Some(MEM_COMMIT) => "used",
+        Some(MEM_RESERVE) => "reserved",
+        Some(_) => "free",
+        None => "none",
+    }
+}
+
 /// The process's memory (PROCESS_MEMORY_COUNTERS: step_watch's figures).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct ProcessMemory {

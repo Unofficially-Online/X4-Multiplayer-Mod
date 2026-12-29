@@ -189,6 +189,14 @@ unsafe extern "C" {
     pub(crate) fn __errno_location() -> *mut c_int;
     pub(crate) fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
     pub(crate) fn bind(fd: c_int, address: *const c_void, length: u32) -> c_int;
+    pub(crate) fn connect(fd: c_int, address: *const c_void, length: u32) -> c_int;
+    pub(crate) fn setsockopt(
+        fd: c_int,
+        level: c_int,
+        name: c_int,
+        value: *const c_void,
+        length: u32,
+    ) -> c_int;
     pub(crate) fn getpeername(fd: c_int, address: *mut c_void, length: *mut u32) -> c_int;
     pub(crate) fn getsockname(fd: c_int, address: *mut c_void, length: *mut u32) -> c_int;
     pub(crate) fn send(fd: c_int, data: *const c_void, length: usize, flags: c_int) -> isize;

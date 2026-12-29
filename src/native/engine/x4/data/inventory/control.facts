@@ -868,6 +868,12 @@ field from  0x10  status=proposed  -- the job's first point (x, y, z; w a copy);
 field radius  0x50  status=proposed  -- the job's radius, float; +0x54 its flag byte
 field published  0x58  status=proposed  -- the job's published flag (xchg target)
 
+class stop_and_align_controller
+global vtable  0x2c3e398  status=verified  -- vtable of U::StopAndAlignController (a LinearVelocityController): a thing that a ship picks up
+field beside  0xb0  status=verified  -- its place beside the ship in the end: position, then three rows of the turn
+field stopped  0xf0  status=verified  -- where its stop ended, the same way: the pose getter's last answer until +0x138 is set
+field glides  0x138  status=verified  -- 1 once the stop is over
+
 class target_speed_controller
 function pose  0xe25cd0  pin=0xe3  status=proposed  -- SHA-256 pin of its first 0xe3 bytes on 9.00
 const pose_size  0xe3  status=proposed  -- pinned bytes of target_speed_controller_pose

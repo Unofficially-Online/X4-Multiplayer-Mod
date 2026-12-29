@@ -1,16 +1,22 @@
-/* Anim clock, kept C: the catch-up before a due event (off: animc_catch_up_on has no setter). It stays C:
- * it calls X4's sample and load of a sequence and writes a sequence's start and cache (simulation state), and
- * it never runs, so no run can show a Rust twin equal. The C module includes it at this spot, the Rust
- * module's shell at its end. */
+/* Anim clock, kept C: the catch-up before a due TriggerAnimationEvent (X4MP_ANIM_CATCH_UP=0: off). It stays C:
+ * it calls X4's sample and load of a sequence and writes a sequence's start and cache (simulation state). The
+ * C module includes it at this spot, the Rust module's shell at its end. */
 
-/* The catch-up before due events; off while bays and production modules are held. */
-static int animc_catch_up_on;
+/* On unless X4MP_ANIM_CATCH_UP=0 (animc_install reads it). */
+static int animc_catch_up_on = 1;
+/* U::TriggerAnimationEvent's vtable in this X4, set when the catch-up goes in. */
+static uintptr_t animc_trigger_vt;
 
-/* ---- Catch-up before a due event (off: animc_catch_up_on has no setter) ---- */
+/* ---- Catch-up before a due TriggerAnimationEvent ---- */
 
-/* Before a due event is delivered to a docking bay or a production module, every client samples each of its
- * event-driven units at the game time. Each unit is then in its clock state with that state's registrations
- * on every client when the event arrives. Not covered: an event posted for immediate delivery. */
+/* A state that repeats itself (a ship at its dock) goes on only when somebody samples it: every picture on the
+ * client that draws the ship, nobody on the others. The event's state is put behind what the running state has
+ * left, or, when that is long over, begins at once (0x1165930); its listener hears of the end that much later,
+ * and a ship that undocked asked for its new floor plan a step apart (28 Dec). So before such an event is
+ * delivered every client samples each event-driven unit of the owner at the game time: each is then in its
+ * clock state, with that state's start and registrations, on every client. Weapons, bays and production
+ * modules are held in what a client draws (animc_held_class) and need none. Not covered: an event posted for
+ * immediate delivery. */
 /* An object's primary vtable as a 9.00 RVA, 0 none. Tests replace it. */
 static uint32_t animc_class_native(const void *object) {
     uintptr_t vt = 0;
@@ -23,62 +29,84 @@ static uint32_t (*animc_class)(const void *object) = animc_class_native;
 typedef void *(*animc_sample_fn)(void *sequence, double t);
 typedef int (*animc_load_fn)(void *sequence);
 static void (*animc_sample_test)(void *sequence, double t); /* tests: in place of X4's sample */
-/* Self-loop fast-forward: a unit whose only transition leads back to its own state, taken at once without a
- * draw and with nobody waiting, only repeats that state. The iterations wholly before t are skipped by the
- * same additions the sample makes, and the cached stage is dropped as the stage queue does. The result is the
- * same double on every client; anything unusual is left to X4. */
+/* A sequence's queued stages: how many, where the first starts and the last ends (added up as the sample does),
+ * and the last one's length. 0: none, or not to be read. */
+typedef struct {
+    int64_t count;
+    double start, end;
+    float last;
+} animc_queued_t;
+static int animc_queued(const unsigned char *sequence, animc_queued_t *q) {
+    int64_t inline_mode = 0;
+    unsigned char *const *stages = NULL;
+    if (!read_local(sequence + 8, &q->start, 8) || !read_local(sequence + 0x38, &q->count, 8) ||
+        !read_local(sequence + 0x30, &inline_mode, 8) || q->count < 1 || q->count > 64 ||
+        !isfinite(q->start)) {
+        return 0;
+    }
+    if (inline_mode == 4) {
+        stages = (unsigned char *const *)(sequence + 0x10);
+    } else if (!read_local(sequence + 0x10, &stages, 8) || !stages) {
+        return 0;
+    }
+    q->end = q->start;
+    for (int64_t i = 0; i < q->count; i++) {
+        unsigned char *stage = NULL;
+        if (!read_local(&stages[i], &stage, 8) || !stage || !read_local(stage + 0xa0, &q->last, 4) ||
+            !(q->last > 0.0f)) {
+            return 0;
+        }
+        q->end = (double)q->last + q->end;
+    }
+    return 1;
+}
+/* The transition a state takes at once when its stages are over: its first without triggers, as Attach
+ * (0x116a060) finds it. The others only register the unit's face, which a state that repeats itself keeps. */
+static const unsigned char *animc_at_once(const unsigned char *state) {
+    const unsigned char *first = NULL, *last = NULL;
+    if (!read_local(state + ANIMC_STATE_TRANSITIONS, &first, 8) ||
+        !read_local(state + ANIMC_STATE_TRANSITIONS + 8, &last, 8) || last < first ||
+        (size_t)(last - first) % ANIMC_TRANSITION || (size_t)(last - first) / ANIMC_TRANSITION > 256) {
+        return NULL;
+    }
+    for (const unsigned char *at = first; at < last; at += ANIMC_TRANSITION) {
+        uintptr_t triggers[2] = {0, 0};
+        if (!read_local(at + ANIMC_TRANSITION_TRIGGERS, triggers, 16)) {
+            return NULL;
+        }
+        if (triggers[0] == triggers[1]) {
+            return at;
+        }
+    }
+    return NULL;
+}
+/* Self-loop fast-forward: a unit whose state goes on to itself at once, without a draw and with nobody waiting
+ * for it, only repeats that state. The iterations wholly before t are skipped by the same additions the sample
+ * makes, and the cached stage is dropped as the stage queue does. The result is the same double on every
+ * client; anything unusual is left to X4. */
 static void animc_fast_forward(unsigned char *sequence, void *unit, double t) {
-    unsigned char *cur = NULL, *next = NULL, *first = NULL, *last = NULL;
-    void *wb = NULL, *we = NULL;
-    uintptr_t trig[2] = {0, 0};
+    unsigned char *cur = NULL, *next = NULL;
     int32_t pick[2] = {0, 0};
+    animc_queued_t q = {0};
     if (!read_local((unsigned char *)unit + 0x28, &cur, 8) || !cur ||
         !read_local((unsigned char *)unit + ANIMC_UNIT_NEXT, &next, 8) || next != cur) {
         return;
     }
-    if (!read_local((unsigned char *)unit + ANIMC_UNIT_WAIT_BEGIN, &wb, 8) ||
-        !read_local((unsigned char *)unit + ANIMC_UNIT_WAIT_END, &we, 8) || wb != we) {
+    if (animc_waits_for_next(unit)) {
         return;
     }
-    if (!read_local(cur + ANIMC_STATE_TRANSITIONS, &first, 8) ||
-        !read_local(cur + ANIMC_STATE_TRANSITIONS + 8, &last, 8) || last - first != ANIMC_TRANSITION) {
-        return;
-    }
-    if (!read_local(first + ANIMC_TRANSITION_TRIGGERS, trig, 16) || trig[0] != trig[1] ||
-        !read_local(first + 0x40, pick, 8)) {
-        return;
-    }
-    if (!(pick[0] >= 0 && pick[0] <= 2) && pick[1] > 1) {
+    const unsigned char *const again = animc_at_once(cur);
+    if (!again || !read_local(again + 0x40, pick, 8) ||
+        (!(pick[0] >= 0 && pick[0] <= 2) && pick[1] > 1)) {
         return; /* a weighted pick that draws */
     }
-    int64_t count = 0, inline_mode = 0;
-    double start = 0;
-    if (!read_local(sequence + 8, &start, 8) || !read_local(sequence + 0x38, &count, 8) ||
-        !read_local(sequence + 0x30, &inline_mode, 8) || count < 1 || count > 64 || !isfinite(start) ||
-        !(start <= t)) {
-        return;
-    }
-    unsigned char *const *stages = NULL;
-    if (inline_mode == 4) {
-        stages = (unsigned char *const *)(sequence + 0x10);
-    } else if (!read_local(sequence + 0x10, &stages, 8) || !stages) {
-        return;
-    }
-    float len[64];
-    for (int64_t i = 0; i < count; i++) {
-        unsigned char *stage = NULL;
-        if (!read_local(&stages[i], &stage, 8) || !stage || !read_local(stage + 0xa0, &len[i], 4) ||
-            !(len[i] > 0.0f)) {
-            return;
-        }
+    if (!animc_queued(sequence, &q) || q.count != 1) {
+        return; /* its iterations are one stage long; what is queued before it plays once */
     }
     uint64_t n = 0;
-    double s = start;
+    double s = q.start;
     for (;;) {
-        double e = s;
-        for (int64_t i = 0; i < count; i++) {
-            e = (double)len[i] + e;
-        }
+        const double e = (double)q.last + s;
         if (!(e <= t) || !(e > s)) {
             break;
         }
@@ -128,18 +156,25 @@ static void animc_catch_up_vector(const unsigned char *at, double t) {
         if (!loaded) {
             ((animc_load_fn)(void *)(X4P(ANIMC_SEQ_LOAD)))(sequence);
         }
-        animc_fast_forward(sequence, unit, t);
+        /* what is queued plays out first, X4's own step at its end; if the state it goes on to repeats itself,
+         * the repeats are skipped, not walked one by one */
+        animc_queued_t q = {0};
+        for (unsigned i = 0; i < ANIMC_CATCH_UP_STEPS && animc_queued(sequence, &q) && q.end <= t; i++) {
+            ((animc_sample_fn)(void *)(X4P(ANIMC_SAMPLE)))(sequence, q.end);
+            animc_fast_forward(sequence, unit, t);
+        }
         ((animc_sample_fn)(void *)(X4P(ANIMC_SAMPLE)))(sequence, t);
         InterlockedIncrement64(&animc_caught);
     }
 }
 /* The catch-up of one owner, before its due event. */
-static void animc_catch_up(void *source) {
-    if (!animc_installed || animc_local_rule != 3 || !source || !stats.issued || animc_context()) {
-        return;
+static void animc_catch_up(void *source, void *event) {
+    uintptr_t vt = 0;
+    if (!event || !read_local(event, &vt, 8) || vt != animc_trigger_vt) {
+        return; /* nearly every event */
     }
-    const uint32_t cls = animc_class(source);
-    if (cls != ANIMC_DOCK_VT && cls != ANIMC_PRODUCTION_VT) {
+    if (!animc_installed || animc_local_rule != 3 || !source || !stats.issued || animc_context() ||
+        animc_held_class(animc_class(source))) {
         return;
     }
     unsigned char *animations = NULL, *sets = NULL, *sets_end = NULL;

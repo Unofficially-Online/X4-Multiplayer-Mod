@@ -23,6 +23,7 @@ const LOAD_REPORT: usize = 176;
 pub fn original_once(original: TickFn, frame: Opaque, loading: u8) {
     c_api::rmid_draw_due_c(1); // FrameTick flips the lists: a midstep picture still waiting is drawn first
     c_api::sclock_frame_c(); // the unpaused speech clock's start, right before tick 1's frame
+    c_api::speak_order_frame_c(); // spoken lines due at one moment, by their speakers' shared IDs
     let counted = c_api::portable_counted_c() != 0;
     let mut claimed = false;
     if counted && c_api::portable_wire_enabled_c() != 0 {

@@ -17,7 +17,7 @@
      this way are marked in the ledger. MD names cues statically, so each entry below is one branch, each with why.
 
      event.param2 = the slot; event.param3 = [NAME, the slot's ship, ARG1, ARG2, ARG3].
-     Rows: MT_SIGNAL name= arg= slot= player= result=signalled|asked|unknown_name|unknown_arg|no_cue|no_ship|no_sector|
+     Rows: MT_SIGNAL name= arg= slot= player= result=signalled|asked|visited|no_carrier|unknown_name|unknown_arg|no_cue|no_ship|no_sector|
      no_station|slot1_only|coop_only state=<the stock cue's state before the signal> time=; for coverage the gm_force rows MT_GM / MT_GM_END
      (gen=GM_AchieveCoverage variant=1), so the sweep judges it as a forced generic mission; for distress MT_SIGNAL_END. -->
 <mdscript name="X4LAN_BotMdSignal" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
@@ -218,6 +218,35 @@
      </do_if>
      <do_else>
       <set_value name="$Result" exact="'asked'"/>
+     </do_else>
+    </do_elseif>
+
+    <!-- xenon_carrier (no cue of ours or the game's is signalled; slot 1 only): slot 1's ship is put 4 km beside the Xenon
+         carrier the crisis script puts into every new game 20 to 30 s after its start, as if its player had flown there.
+         Why: the script then does the rest itself (md.CPU_Ship_Manager, State_Sleeping_Start_Escape: the player within
+         5 km): within half a minute the carrier flees into a presentation cluster made for it, which stays in the world.
+         A player who joins behind that lists one sector more than the ones who are in the game (the radar's list of a late
+         friend, 27 Dec); without this only a shot at the carrier or its escort made the sector, by chance. The script asks
+         for `player`, X4's own, so slot 1 only. $State in the row: the carrier's sector. -->
+    <do_elseif value="$Name == 'xenon_carrier'">
+     <set_value name="$Known" exact="true"/>
+     <find_ship name="$Carrier" space="player.galaxy" macro="macro.ship_tfm_xl_carrier_02_a_macro" owner="faction.xenon"/>
+     <do_if value="$Slot != 1">
+      <set_value name="$Result" exact="'slot1_only'"/>
+     </do_if>
+     <do_elseif value="not @$Ship.isoperational or not @$Carrier.isoperational">
+      <set_value name="$Result" exact="if @$Ship.isoperational then 'no_carrier' else 'no_ship'"/>
+     </do_elseif>
+     <do_else>
+      <set_value name="$State" exact="$Carrier.sector.macro.id"/>
+      <transform_position name="$At" refposition="$Carrier.position" refrotation="$Carrier.rotation">
+       <position x="4km" y="0m" z="0m"/>
+      </transform_position>
+      <warp object="$Ship" zone="$Carrier.zone">
+       <position value="$At"/>
+       <rotation value="$Carrier.rotation"/>
+      </warp>
+      <set_value name="$Result" exact="'visited'"/>
      </do_else>
     </do_elseif>
 

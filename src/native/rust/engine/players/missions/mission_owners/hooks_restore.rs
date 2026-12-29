@@ -6,9 +6,7 @@ use x4::{image, patch};
 use super::c_api;
 use super::pay_apply;
 use super::state::STATE;
-use super::types::{
-    CREATE_SITES, FACTION_CONST_SITE, FACTION_EXPR_SITE, REMOVE_NOTIFY_SITE, SCHED_SITES,
-};
+use super::types::{CREATE_SITES, FACTION_CONST_SITE, FACTION_EXPR_SITE, REMOVE_NOTIFY_SITE, SCHED_SITES};
 
 /// The constructor's two call sites.
 const CREATE_RVAS: [u32; CREATE_SITES] =

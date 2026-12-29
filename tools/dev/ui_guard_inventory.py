@@ -18,11 +18,27 @@ TRADE = 1024   # the trade family (presentation/ui/menus/ui_trade.h): the trade 
 
 # Groups, in the order the generated table lists them (also the log's group names).
 GROUPS = ('flight', 'orders', 'fleet', 'trade', 'faction', 'assets', 'build', 'conflict', 'missions', 'events',
-          'conversation', 'session', 'cheat', 'editor')
+          'conversation', 'session', 'cheat', 'editor', 'mods', 'reads')
 
 
 def _ffi(group, names, covered=0):
     return {n: ('ffi', group, covered) for n in names.split()}
+
+
+# The group 'mods': deeds of X4's that no road of ours shares between the players, and that no page of X4's calls: the older
+# forms of a function whose newest form is an order here, and a few nobody uses (READING: X4's 81 pages, the compiled ones
+# too, name none of them but one, and that one only declares it; the DLCs bring no page). A mod's page that calls one would
+# do it on its player's PC alone. The guard refuses whoever calls, one row a function and game with the page's name. X4
+# declares none of them, so there is no prototype to read: all answer a number, a flag or nothing (READING of each).
+MODS_FFI = '''AddBuildTask AddBuildTask2 AddBuildTask3 AddBuildTask4 AddBuildTask5 AddCrewExchangeOrder TransferPerson CreateBlacklist
+    UpdateBlacklist InstallClothingMod RemoveClothingMod RemovePaintMod ReassignFleetUnitToFleetUnit RemoveBuildPlot SetCommander
+    SetAssignment SetGroupAndAssignment SetContainerBuildAllowedFactions SetContainerFactionBuildRescricted
+    SetDefaultResponseToSignalForFaction SetWeaponLaunchedMacro ClearPersonRole'''
+MODS_LUA = 'OnlineStartVenture OnlineUnlockVentureAssetAccess'
+# The group 'reads': X4's readers of a rule by its number. They change nothing and are never refused; the faction family claims
+# them, because a rule made in the session has a number of ours until X4's is known (players/factions/ui_faction reads).
+READS_FFI = '''GetBlacklistInfo2 GetBlacklistInfoCounts GetFightRuleInfo GetFightRuleInfoCounts GetTradeRuleInfo
+    GetTradeRuleInfoCounts'''
 
 
 def _lua(group, names, covered=0):
@@ -151,6 +167,9 @@ for part in (
         SpawnRegionAtPos SpawnLocalHighwayAtPos SetComponentOwner SetObjectSectorPos SetKnownTo SetComponentDescription
         SetObjectForcedRadarVisible ReplaceHighwaySpline SetRegionDefinition SetClusterBackground SetPositionalOffset
         SetCheckpointSequence'''),
+    _ffi('mods', MODS_FFI),
+    _lua('mods', MODS_LUA),
+    _ffi('reads', READS_FFI),
 ):
     for name, value in part.items():
         key = (value[0], name)

@@ -207,7 +207,8 @@ class Flow(Kept):
         config = types.SimpleNamespace(kit=None)
         loadingchoice.choose(False)
         host = types.SimpleNamespace(request=netplay.parse_request('HOST|0|2|G'), config=config, flow=flow,
-                                     resync_round=mock.Mock(side_effect=Reached))
+                                     resync_round=mock.Mock(side_effect=Reached), on_end=mock.Mock(), tell_not_continued=mock.Mock(),
+                                     in_this_way=lambda request: request)
         with mock.patch.object(nethost, 'lobby_only_check'), self.assertRaises(Reached):
             nethost.HostJob.run(host)
         self.assertEqual(hostswitches.values(), {**hostswitches.DEFAULTS, SWITCH: '0'})

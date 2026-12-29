@@ -59,12 +59,19 @@ class FormTests(unittest.TestCase):
 
     def test_the_copies_with_mentors_are_the_ones_named(self):
         import native_gate_plot_copies as plot_copies
-        scripts = {p['script'] for p in plot_copies.PLOTS.values()}
+        # the Terran way to the headquarters names no mentor: its talks stand in the headquarters' script
+        scripts = {p['script'] for name, p in plot_copies.PLOTS.items() if name != plot_copies.TERRAN_WAY}
         self.assertEqual(scripts, {'Story_Yaki', 'X4Ep1_Mentor_Subscriptions'})
 
 
 @unittest.skipUnless(GAMEDATA, 'needs X4LAN_GAMEDATA (the unpacked game data of X4 9.00, read only)')
 class ApplyTests(unittest.TestCase):
+    def test_the_terran_way_names_no_mentor(self):
+        import native_gate_plot_copies as plot_copies
+        for name, plot in plot_copies.PLOTS.items():
+            text = (Path(GAMEDATA) / plot['extension'] / 'md' / plot['file']).read_text(encoding='utf-8')
+            self.assertEqual('md.Setup.AddStoryMentor' in text, name != plot_copies.TERRAN_WAY, name)
+
     def test_the_trigger_reads_the_slots_time(self):
         root = ET.parse(Path(GAMEDATA) / 'ego_dlc_mini_01/md/story_hyperion.xml').getroot()
         cue = next(e for e in root.iter('cue') if e.get('name') == 'Hyperion_Sighting_Triggers')

@@ -29,6 +29,9 @@ static void *test_aj_posted[4];
 static double test_aj_post_time;
 static __attribute__((aligned(16))) unsigned char test_aj_sector[0x60];
 static unsigned char test_aj_event[4][0x20];
+static LONG *test_aj_refs(void) {
+    return (LONG *)(test_aj_sector + 0x40);
+}
 static void test_aj_sector_release(void *self) {
     assert(self == test_aj_sector + 0x38);
     ++test_aj_sector_releases;
@@ -104,7 +107,7 @@ static void test_area_jobs_defer(unsigned char *tls) {
     memset(test_aj_sector, 0, sizeof(test_aj_sector));
     void *vt = test_aj_sector_vtable;
     memcpy(test_aj_sector + 0x38, &vt, 8);
-    *(LONG *)(test_aj_sector + 0x40) = 1;
+    *test_aj_refs() = 1;
     *(LONG *)(test_aj_sector + 0x44) = 2;
     for (unsigned i = 0; i < AREAJ_SITES; i++) {
         areaj_sites[i].installed = 1;
@@ -141,13 +144,13 @@ static void test_area_jobs_defer(unsigned char *tls) {
     uint64_t seen;
     memcpy(&seen, query[0] + 0x40, 8);
     assert(seen == a->key && test_aj_bodies == 1 && test_aj_cleanups == 1 && !test_aj_inline);
-    assert(!test_aj_posts && areaj_posts_kept == 1 && a->posted && *(LONG *)(test_aj_sector + 0x40) == 2 &&
+    assert(!test_aj_posts && areaj_posts_kept == 1 && a->posted && *test_aj_refs() == 2 &&
            a->hash == areaj_result_hash(query[0]));
     assert(!memcmp(tls + 0x318, &rng, 8) && a->state == AREAJ_DONE);
     /* Due at the request + 30: posted on the gate's tick, the reference let go, one row. */
     assert(areaj_release(130, 50) && test_aj_posts == 1 && test_aj_posted[0] == test_aj_event[0] &&
            !test_aj_post_time);
-    assert(*(LONG *)(test_aj_sector + 0x40) == 1 && !test_aj_sector_releases && !areaj_in_flight() &&
+    assert(*test_aj_refs() == 1 && !test_aj_sector_releases && !areaj_in_flight() &&
            areaj_released == 1);
     char row[512];
     assert(areaj_row_next(row, sizeof(row)) && !strncmp(row, "tick=100 ordinal=1 release=130 at=130 ", 38) &&
@@ -170,8 +173,9 @@ static void test_area_jobs_defer(unsigned char *tls) {
     assert(areaj_waits == 1 && areaj_released == 3);
     while (areaj_row_next(row, sizeof(row))) {
     }
-    /* A save at 310 armed at 300: the job in flight is released at 304, requests from 304 to 310 run at once, later ones
-     * are deferred again. */
+    /* A save at 310 armed at 300: the job in flight is released at 304. A request from 304 to 310 runs at once
+     * and is answered behind its own step, at its time, so none is on its way in the save; later ones are
+     * deferred again. */
     test_aj_copies = 0;
     stats.issued = 300;
     assert(AJ_ASK(query[0]) == 0);
@@ -180,15 +184,26 @@ static void test_area_jobs_defer(unsigned char *tls) {
     areaj_window_at(310, 300);
     assert(areaj_win_from == 304 && areaj_win_to == 310 && d->release == 304);
     stats.issued = 305;
-    assert(AJ_ASK(query[1]) == 0 && test_aj_copies == 1 && test_aj_inline == 1 &&
-           areaj_sites[0].inlined == 1 && areaj_window_inline == 1);
+    const double saved_game = stats.game;
+    stats.game = 15.25;
+    test_aj_body_tls = tls;
+    assert(AJ_ASK(query[1]) == 0 && test_aj_copies == 1 && !test_aj_inline && areaj_sites[0].inlined == 1 &&
+           areaj_window_inline == 1 && test_aj_posts == 3 && areaj_in_flight() == 2 && *test_aj_refs() == 2);
+    areaj_settle(305);
+    assert(test_aj_posts == 4 && test_aj_post_time == 15.25 && test_aj_posted[3] == test_aj_event[3] &&
+           areaj_in_flight() == 1 && *test_aj_refs() == 1);
+    assert(areaj_row_next(row, sizeof(row)) && !strncmp(row, "tick=305 ordinal=1 release=305 at=305 ", 38) &&
+           strstr(row, " posted=1 failed=0 "));
+    areaj_settle(306); /* nothing more; the one of 300 is not its business */
+    assert(test_aj_posts == 4 && areaj_in_flight() == 1);
+    stats.game = saved_game;
     stats.issued = 311;
     assert(AJ_ASK(query[2]) == 0 && test_aj_copies == 2 &&
            test_aj_job_of(1)->release == 311 + AREAJ_DEFER_TICKS);
     test_aj_finish(d, tls);
     test_aj_finish(test_aj_job_of(1), tls);
-    assert(areaj_release(304, 50) && test_aj_posts == 4 && areaj_in_flight() == 1);
-    assert(areaj_release(341, 50) && test_aj_posts == 5 && !areaj_in_flight());
+    assert(areaj_release(304, 50) && test_aj_posts == 5 && !test_aj_post_time && areaj_in_flight() == 1);
+    assert(areaj_release(341, 50) && test_aj_posts == 6 && !areaj_in_flight());
     /* A job that never ends stops the gate at its release; outside an admitted frame a request runs at once. */
     test_aj_copies = 0;
     stats.issued = 400;
@@ -197,11 +212,11 @@ static void test_area_jobs_defer(unsigned char *tls) {
     InterlockedExchange(&test_aj_job_of(0)->state, AREAJ_FREE);
     areaj_defer_why = "-";
     boot_phase = 2;
-    assert(AJ_ASK(query[3]) == 0 && test_aj_copies == 1 && test_aj_inline == 2);
+    assert(AJ_ASK(query[3]) == 0 && test_aj_copies == 1 && test_aj_inline == 1);
     boot_phase = 3;
     char out[512];
     assert(areaj_status(out, sizeof(out)) > 0 &&
-           strstr(out, " defer=1:1:- deferred=6 released=5 in_flight=0 waits=1:"));
+           strstr(out, " defer=1:1:- deferred=6 released=6 in_flight=0 waits=1:"));
 #undef AJ_ASK
     while (areaj_row_next(row, sizeof(row))) {
     }

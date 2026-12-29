@@ -264,12 +264,49 @@ static int uifac_send(const unsigned char *record, unsigned n, const char **why)
     InterlockedExchangeAdd64(&uifac_parts_out, (LONG64)parts);
     return 1;
 }
+/* One of X4's readers in a local phase: a number a create of ours answered becomes X4's, and X4's function
+ * answers for it. 0: nothing of ours, or not known yet: X4's function is asked as it was. */
+static int uifac_read_decide(unsigned index, const uint64_t *frame, uint64_t *ret) {
+    for (unsigned r = 0; r < UIFAC_READS; r++) {
+        if (uifac_rules.read_of[r] != index) {
+            continue;
+        }
+        const int32_t token = (int32_t)uiguard_arg(frame, uifac_reads[r].id_at);
+        int32_t id = 0;
+        if (!uifac_is_token(token) || !uifac_map_find(uifac_reads[r].kind, (uint32_t)token, &id)) {
+            return 0;
+        }
+        const uint64_t real = (uint32_t)id;
+        uint64_t (*ask)(uint64_t, uint64_t) =
+                (uint64_t(*)(uint64_t, uint64_t))X4B(pnat_base, uiguard_tab[index].rva);
+        *ret = uifac_reads[r].id_at ? ask(uiguard_arg(frame, 0), real) : ask(real, 0);
+        InterlockedIncrement64(&uifac_rules.reads);
+        return 1;
+    }
+    return 0;
+}
+/* In a script's word that is nobody's, a call about a thing of this player's company goes out from here,
+ * though `answerer`'s PC gives the answer: sent from there it is another company's thing and refused. */
+static int uifac_owners_call(const uifac_claim *c, const uint64_t *frame, unsigned slot, unsigned answerer) {
+    if (!answerer || !uirep_owners_word || c->subject < 0 || c->pred == UIFAC_PRED_TOKEN) {
+        return 0;
+    }
+    const uintptr_t mine = (uintptr_t)uitrade_slot_faction(slot);
+    if (!mine || mine == (uintptr_t)uitrade_slot_faction(answerer)) {
+        return 0;
+    }
+    unsigned char *const thing = uirep_component(uiguard_arg(frame, (unsigned)c->subject));
+    return thing && (uintptr_t)uitrade_owner(thing) == mine;
+}
 /* The claimed call in a local phase: 1 = handled (*ret the menu's answer); X4's function never runs here.
  * A refusal answers 0 and is a row of this client (UI_FACTION_REFUSED) with the info line. */
 static int uifac_claim_decide(unsigned index, const uint64_t *frame, uint64_t *ret) {
     const uifac_claim *c = index < UIGUARD_MAX ? uifac_claim_at[index] : NULL;
-    if (!c || !uifac_armed || !(uirep_families & UIREP_FAMILY_FACTION)) {
+    if (!uifac_armed || !(uirep_families & UIREP_FAMILY_FACTION)) {
         return 0;
+    }
+    if (!c) {
+        return uifac_read_decide(index, frame, ret);
     }
     unsigned slot = pstk_capture_slot;
     void *faction = NULL;
@@ -288,9 +325,11 @@ static int uifac_claim_decide(unsigned index, const uint64_t *frame, uint64_t *r
     static unsigned char record[UIFAC_RECORD_MAX];
     uifac_writer w = {record, 0, sizeof(record), NULL};
     uint32_t token = 0;
+    const unsigned answerer = uirep_answerer(); /* another PC makes this one for all, or has made it */
     uifac_put8(&w, (unsigned)(c - uifac_claims));
     if (c->pred == UIFAC_PRED_TOKEN) {
-        token = UIFAC_TOKEN | ((uint32_t)slot << 16) | ((uifac_token_seq % 0xffffu) + 1u);
+        token = answerer ? uifac_token_theirs(answerer, uirep_take_made())
+                         : uifac_token_of(slot, uifac_token_seq + 1u);
         uifac_put32(&w, token);
     }
     const char *why = NULL;
@@ -298,11 +337,19 @@ static int uifac_claim_decide(unsigned index, const uint64_t *frame, uint64_t *r
         uifac_note(c->name, w.why);
         return 1;
     }
-    if (!uifac_send(record, w.n, &why)) {
+    const int owners = uifac_owners_call(c, frame, slot, answerer);
+    /* as this PC's own answer: counted, and waiting before its window opens */
+    const int answerers = owners ? uirep_mute_slot(-1) : 0;
+    const int sent = uifac_send(record, w.n, &why);
+    if (owners) {
+        (void)uirep_mute_slot(answerers);
+        InterlockedIncrement64(&uifac_rules.owners);
+    }
+    if (!sent) {
         uifac_note(c->name, why);
         return 1;
     }
-    if (token) {
+    if (token && !answerer) {
         ++uifac_token_seq;
     }
     InterlockedIncrement64(&uifac_captured);

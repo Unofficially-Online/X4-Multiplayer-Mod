@@ -68,6 +68,13 @@ pub struct State {
 /// U::TranslationCameraMovementController vtable (9.00 RVA `0x2bae460`, 634655 `0x2bae990`),
 /// kept outside `State` so the C ABI layout of `pwcam_vtables` (`[Address; 3]`) is unchanged.
 pub static TRANSLATION_VTABLE: Cell<Address> = Cell::new(Address::new(0));
+/// Scopes whose chain held a hit jolt that came off with it (interlocked; the row's `cam_jolt`).
+pub static JOLTS: AtomicI64 = AtomicI64::new(0);
+/// Scopes whose effect links came off in front of a link of another class, which stayed (interlocked).
+pub static EFFECTS_OFF: AtomicI64 = AtomicI64::new(0);
+
+/// This slot's own shakes stand on the camera in the open scope (`own_shake`; frame thread).
+pub static OWN_PUT: Flag = Flag::new(false);
 
 /// The one state.
 pub static STATE: State = State {

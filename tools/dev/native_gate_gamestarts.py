@@ -90,9 +90,10 @@ MODULE_TEST = re.compile(r"player\.module\s*==\s*'([a-z0-9_]+)'")
 SPACESUIT = re.compile(r'_spacesuit_')
 # Where each player-level part of a start can go for slot k >= 2 (slot 1 plays the session base start, the save).
 #   money       factions: slot k's own account (set); coop: added to the one shared wallet
-#   reputation  factions: slot k's faction (after the mirror); coop: the one shared faction takes the better of what it
-#               has and what the start gives, per faction (a team with a Terran cadet is friendly with Terran and
-#               keeps the base start's friends; nobody's start makes the team worse off)
+#   reputation  factions: slot k's faction, the start's list over what X4 gives every new player (standings);
+#               coop: the one shared faction takes the better of what it has and what the start gives, per faction (a team
+#               with a Terran cadet is friendly with Terran and keeps the base start's friends; nobody's start makes the team
+#               worse off)
 #   blueprints, research
 #               coop: the one player library; factions: slot k's faction's own library (below)
 #   known       (map uncover) both modes: the one shared map. X4 keeps map knowledge for the player faction alone, and
@@ -106,6 +107,7 @@ SPACESUIT = re.compile(r'_spacesuit_')
 # default); map knowledge is the one shared map (a slot's start adds its sectors to it, as in coop).
 APPLIES = {'factions': {'blueprints', 'research', 'known', 'reputation', 'inventory'},
            'coop': {'blueprints', 'research', 'known', 'inventory', 'reputation'}}
+KIT_REPUTATION_MAX = 64   # native_gate_player_identity.py KIT_ITEMS
 OMITTABLE = ('blueprints', 'inventory', 'known', 'reputation', 'research')
 NEAR_KINDS = ('docked', 'on_foot')   # ship-only: the player's ship goes into open space near the start's zone
 SAME_START_OFFSET = 300   # metres along x between hulls of slots that take the same start
@@ -1075,6 +1077,28 @@ class Catalog:
             return {'blueprints': [], 'research': []}
         return {'blueprints': list(grants['blueprints']), 'research': list(grants['research'])}
 
+    def standings(self):
+        """{faction: standing} of X4's own player toward every other faction of this game data at a new game, before a
+        start's list changes any (libraries/factions.xml with the extensions' changes; 0 where neither side names the
+        other). Without the factions X4 locks (no script changes theirs: the pool companies' library has them). A company
+        of its own gets these with its start (slot_kit): it had player 1's, whose start had changed them (28 Dec)."""
+        if not hasattr(self, '_standings'):
+            root = None
+            for ext in extensions(self.libraries, self.extra):
+                path = self.libraries / ext / 'libraries' / 'factions.xml'
+                if not path.is_file():
+                    continue
+                try:
+                    tree = parse(path)
+                    if root is None and ext == BASE:
+                        root = tree
+                    elif root is not None:   # a DLC's change of another DLC's faction finds nothing without it: left out, as X4 does
+                        apply_diff(root, tree, f'{ext}/libraries/factions.xml', [])
+                except CatalogError as error:
+                    self.problems.append(str(error))
+            self._standings = standings_of(root)
+        return dict(self._standings)
+
     def story(self, sid):
         """The start's own story script, or None: the one root cue 'Start' with module="<id>" of an MD file gs_*.xml
         whose only condition is another cue's signal (every stock start has this shape). A per-player story
@@ -1192,11 +1216,37 @@ def not_copied(rec):
     return out
 
 
+def standings_of(root):
+    """Catalog.standings of a read factions library (None: {})."""
+    factions = {f.get('id'): f for f in root.iter('faction') if f.get('id')} if root is not None else {}
+    toward = {fid: {r.get('faction'): r.get('relation') for r in f.iter('relation')} for fid, f in factions.items()}
+    out = {}
+    for fid, faction in sorted(factions.items()):
+        relations = faction.find('relations')
+        if fid == 'player' or fid.startswith('x4lan_player') or not re.fullmatch(r'[a-z][a-z0-9_]*', fid) \
+                or relations is not None and relations.get('locked') in ('1', 'true'):
+            continue
+        try:
+            value = float(toward.get('player', {}).get(fid) or toward[fid].get('player') or 0)
+        except ValueError:   # a mod's: no number
+            continue
+        out[fid] = min(1.0, max(-1.0, value))
+    return out
+
+
+def kit_reputation(own, defaults, limit=KIT_REPUTATION_MAX):
+    """The kit's rows: the start's own list over the defaults ({} or None: the list alone). A game with more factions
+    than a kit holds (mods) leaves out defaults, those of 0 first."""
+    rest = sorted((f for f in defaults or {} if f not in own), key=lambda f: (defaults[f] == 0, f))[:max(0, limit - len(own))]
+    rows = {**{f: defaults[f] for f in rest}, **own}
+    return [{'faction': f, 'value': int(round(v * 1_000_000))} for f, v in sorted(rows.items())]
+
+
 def slot_kit(tpl, mode, slot, omit=(), defaults=None):
     """The identity plan kit of slot k (2..N) from a resolved template (native_gate_player_identity kits). Every
     non-empty part that cannot be applied for this mode must be named in omit; otherwise the start is refused,
     naming the slot, the start and the parts (a start is never applied in part without saying so). defaults: what X4
-    gives every new player beyond the start's lists (Catalog.defaults), added to the kit's blueprints and research
+    gives every new player beyond the start's lists (Catalog.defaults, standings), added to the kit's parts
     unless the part is omitted: in factions mode the slot's company would not have it otherwise (coop: X4's player,
     the one shared library, has it already)."""
     if mode not in APPLIES:
@@ -1214,8 +1264,11 @@ def slot_kit(tpl, mode, slot, omit=(), defaults=None):
         raise CatalogError(f"slot {slot} start {tpl['gamestart']} ({mode}): parts {', '.join(blocked)} cannot be applied for "
                            f"slot {slot} in {mode} mode; name them in --omit {slot}={','.join(blocked)} or choose another start")
     kit = {'slot': slot, 'gamestart': tpl['gamestart'], 'money': int(tpl['money']), 'omitted': omit}
-    if 'reputation' in APPLIES[mode] and 'reputation' not in omit and tpl['reputation']:
-        kit['reputation'] = [{'faction': f, 'value': int(round(v * 1_000_000))} for f, v in sorted(tpl['reputation'].items())]
+    whole = mode == 'factions' and bool((defaults or {}).get('reputation'))   # every faction's standing, not the start's list alone
+    if 'reputation' in APPLIES[mode] and 'reputation' not in omit and (tpl['reputation'] or whole):
+        kit['reputation'] = kit_reputation(tpl['reputation'], defaults['reputation'] if whole else None)
+        if whole:
+            kit['own_standings'] = True
     for part in ('blueprints', 'research'):
         wares = set(tpl[part] or ()) | set((defaults or {}).get(part) or ())
         if part in APPLIES[mode] and part not in omit and wares:

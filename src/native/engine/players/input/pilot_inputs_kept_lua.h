@@ -50,7 +50,7 @@ static int lua_pilot_handover(lua_State *L) {
                    slot <= PILOT_SLOTS && isfinite(tick) && floor(tick) == tick && tick > 0 &&
                    pilot_handover_apply((unsigned)slot, (uint64_t)tick, stats.issued);
     if (ok) {
-        rrc_join_signal(0, (uint64_t)tick + 1u);
+        rrc_join_signal(0, (unsigned)slot, (uint64_t)tick + 1u);
     }
     p_lua_pushnumber(L, ok);
     return 1;
@@ -60,7 +60,7 @@ static int lua_pilot_abort(lua_State *L) {
     const int ok = accept_ui() && stats.active && isfinite(slot) && floor(slot) == slot && slot >= 2 &&
                    slot <= PILOT_SLOTS && pilot_abort_apply((unsigned)slot, stats.issued, wire_lookahead);
     if (ok) {
-        rrc_join_signal(0, 0);
+        rrc_join_signal(0, (unsigned)slot, 0);
     }
     p_lua_pushnumber(L, ok);
     return 1;

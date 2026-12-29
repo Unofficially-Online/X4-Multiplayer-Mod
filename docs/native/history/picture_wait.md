@@ -31,8 +31,30 @@ table; no code of X4's is changed.
   picture is asked for for 1 s, then one try; slow again: 2, 4, 8 s. One slow show is nothing.
 - Nothing of this is read by the simulation: X4 draws the same frames, and what a frame shows or not changes no world.
 
+## The report of 26 December: the images built anew
+
+The same on 0.29.4 with the cure above switched on: 88 waits of one second, 79 of 80 distances four steps. Player 2 on Linux
+(GNOME on Wayland, Proton). PICTURE_WAIT of that PC had a longest ask of 0.2 s and a longest show of 0.008 s, so the second lay
+elsewhere.
+
+- MEASURED: two of the four hang notes have X4's main thread inside vkDestroySwapchainKHR (called at 0x10126fc), the other two
+  stand just behind it.
+- READING: a picture answered "suboptimal" or "out of date" makes X4 build all images of its window anew in the next frame, and it
+  gives the old ones up inside that frame. A new set of images takes four pictures before the desktop holds it back: four steps.
+- INFERENCE: through Xwayland a window nobody sees gets one picture a second, and the old images wait for theirs.
+- NOT KNOWN: which of the two answers it was. The row counts both now.
+- The report of 25 December has the same distances (160 of 165 were four steps), so it was most likely this as well.
+
+The cure: images that are "suboptimal" still show, by Vulkan's own word. X4 hears of them only after two seconds in a row in which
+every frame that asked got its image. While nobody sees the window that never happens, and the wait for images is the one above.
+Images that no longer fit within 10 s of such a building anew: it does not help on that desktop (a scaled screen, say), and X4
+hears of it no more until it has built its images for a reason of its own or the window was hidden in between. "Out of date" images cannot show, so X4 hears that
+at once; when giving the old ones up took longer than the limit, no picture is asked for for 1, 2, 4, 8 s.
+The row: `unfits`, `kept` (answers X4 did not hear), `told`, `vains`, `out_of_date`, `rebuilds`, `slow_rebuilds`, `longest_rebuild_us`.
+
 Not covered: X4's frame generation (FSR 3) and Streamline (DLSS) show pictures by calls of their own. A driver that hands an
 image out before the desktop has given it back makes X4 wait for the picture card instead (READING, no report of it).
+On a desktop that says "out of date" the one second comes back at each try, every 8 s at most.
 The native Linux gate has no twin yet and says PICTURE_WAIT_ABSENT.
 
 ## Tests
@@ -42,5 +64,6 @@ every `ms`, kind 2 makes each show take `ms`. With `native_gate_picture_limit = 
 second), with the default it runs on.
 
 `test_picture_wait` (synthetic): that desktop on a clock of its own, screens of 24 and 60 Hz that must never be held, slow
-shows, X4's table taken, taken again after X4 filled it anew, given back. `test_picture_native_image`: X4's own bytes round
-the two calls, each place changed once.
+shows, images that no longer fit (hidden, seen again, never fitting, out of date), X4's table taken, taken again after X4
+filled it anew, given back. `test_picture_native_image`: X4's own bytes round
+the three calls, each place changed once.

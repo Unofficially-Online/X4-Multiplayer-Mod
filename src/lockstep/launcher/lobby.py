@@ -49,6 +49,7 @@ class LobbyOptions:
     port: int = 47000          # the relay's UDP port on the host; the lobby shares TCP port
     bind: str = ''             # the host's address the other PCs reach (default: this PC's primary IPv4 address)
     lane: int = 1              # which local view and disposable profile this X4 uses (0: the first free one)
+    own_lobby: bool | None = None   # the player's own lobby, not a test lane (netlobby.own_lobby): noted in the first round, kept in the next
     load_wait: int = 30        # seconds from the last player's arrival to the common load
     width: int = 1280
     height: int = 720
@@ -125,7 +126,7 @@ def kit_id(overlay, snapshot_sha):
 
 
 def overlay_files(overlay):
-    return [line.strip() for line in (Path(overlay) / 'ui.xml.files').read_text().splitlines() if line.strip()]
+    return [line.strip() for line in (Path(overlay) / 'ui.xml.files').read_text(encoding='utf-8').splitlines() if line.strip()]
 
 
 def lua_list(names):
@@ -151,9 +152,10 @@ def lobby_config(files, show=False, server=False, netplay=False, single=False, p
 
 def test_page_picks(environ=None):
     """['KEY=CHOICE', ..] of X4LS_TEST_PAGE_PICKS (a test only): keys card, rule, budget, relations, loading;
-    dlcs=open and dlc=<DLC id> press the DLC packs' buttons."""
+    dlcs=open and dlc=<DLC id> press the DLC packs' buttons; the first saved game listed: addplayers=N, addstart=<start>,
+    addstart3=<start> .. for its new players and, behind all others, continue=press."""
     text = (os.environ if environ is None else environ).get('X4LS_TEST_PAGE_PICKS', '')
-    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading|dlcs?)=[^;|\'\\]{1,64}', p.strip())]
+    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading|dlcs?|addplayers|addstart[3-8]?|continue)=[^;|\'\\]{1,64}', p.strip())]
 
 
 def session_config(overlay, files, slot, port, token, clients, profile_id, arm_at, relay_host, adaptive=None, window=None,
@@ -285,7 +287,7 @@ def clipboard_set(text):
 
 def write_atomic(path, text):
     tmp = Path(str(path) + '.new')
-    tmp.write_text(text, encoding='utf-8')
+    tmp.write_text(text, encoding='utf-8', errors='replace')   # half a character of a file's name: '?', never an end
     for _ in range(50):   # the game may hold the file open for a read
         try:
             os.replace(tmp, path)
@@ -299,8 +301,8 @@ def install_lobby(overlay, extensions, clients, profile_id, show=False, server=F
     """The overlay as x4ls installs it, in lobby form: ui.xml runs config.lua, sha256.lua and the lobby file only."""
     target = extension.compose(overlay, extensions, 1, 0, '0' * 32, clients, extra={LOBBY_UI: LOBBY_LUA}, profile_id=profile_id)
     files = overlay_files(overlay)
-    (target / 'ui.xml').write_text(extension.ui_xml([*extension.BASE_UI, LOBBY_UI]))
-    (target / 'ui/config.lua').write_text(lobby_config(files, show, server, netplay, single))
+    (target / 'ui.xml').write_text(extension.ui_xml([*extension.BASE_UI, LOBBY_UI]), encoding='utf-8')
+    (target / 'ui/config.lua').write_text(lobby_config(files, show, server, netplay, single), encoding='utf-8')
     (target / 'lobby').mkdir()
     return target, files
 
@@ -311,6 +313,7 @@ class Request:
     in the profile, and none of its rows count; it is read once this X4 has written its own (29 Nov, #112: a LEAVE of an
     earlier session in that log made a joiner leave its new game about 20 s after joining)."""
     ROW = re.compile(rb'\[X4LAN\] LOBBY REQUEST ([^\r\n]*)')
+    ENDED = re.compile(rb'NATIVE_GATE RESYNC_END_SEEN slot=\d+ where=([0-9a-f:,-]{1,80})(?:\s|$)')
     STARTED = re.compile(rb'Logfile started, time ([^\r\n]+)')
     STARTED_SLACK_S = 5   # the log's start time is local wall time in whole seconds
 
@@ -318,6 +321,9 @@ class Request:
         self.path, self.offset, self.tail, self.queue = Path(path), 0, b'', []
         self.started_after, self.checked = started_after, started_after is None
         self.ids_refused = False   # a row of X4 refusing its runtime IDs was read (netlobby.Pump: its page's own LEAVE)
+        # the host's word a Resync ended this session with (rejoin.parse_where), and the one of the LEAVE poll() gave last: the
+        # ended page's own. Never in a log: it holds the game's code and the host's addresses.
+        self.ended_word = self.word = ''
 
     def fresh(self, data):
         """The log's first line names an X4 start no earlier than started_after (a log without that line counts as
@@ -357,10 +363,18 @@ class Request:
         for row in rows:
             if b'NATIVE_GATE ERROR' in row and b'runtime ids refused' in row:   # session.IDS_REFUSED
                 self.ids_refused = True
+            m = self.ENDED.search(row)
+            if m:
+                self.ended_word = m.group(1).decode('ascii')
             m = self.ROW.search(row)
             if m:
-                self.queue.append(m.group(1).decode('utf-8', 'replace').strip())
-        return self.queue.pop(0) if self.queue else None
+                text = m.group(1).decode('utf-8', 'replace').strip()
+                word = ''
+                if text == 'LEAVE':   # one LEAVE an ended page: a later one is its player's own
+                    word, self.ended_word = self.ended_word, ''
+                self.queue.append((text, word))
+        text, self.word = self.queue.pop(0) if self.queue else (None, '')
+        return text
 
 
 def key_proof(key, nonce, kit):
@@ -896,9 +910,9 @@ def process_identity(pid):
         if not pid_alive(pid):
             return None
         try:
-            stat = Path(f'/proc/{pid}/stat').read_text()
+            stat = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
             created = int(stat[stat.rindex(')') + 2:].split()[19])
-            image = Path(f'/proc/{pid}/comm').read_text().strip().lower()
+            image = Path(f'/proc/{pid}/comm').read_text(encoding='utf-8').strip().lower()
         except (OSError, ValueError, IndexError):
             created, image = 0, ''
         return created, image
@@ -988,7 +1002,7 @@ def lane_in_use(state, lane, log=print):
     if not state_file.exists():
         return False
     try:
-        record = json.loads(state_file.read_text())
+        record = json.loads(state_file.read_text(encoding='utf-8'))
     except ValueError:
         record = {}
     if not isinstance(record, dict):
@@ -1086,7 +1100,7 @@ def lobby_run(o: LobbyOptions, log=print):
                            adaptive=session.adaptive_window(o.overlay), own_window=own_settings(o) is not None)
     o.state.mkdir(parents=True, exist_ok=True)
     record = launcher_record(run_dir, [view])   # the pid with its stamp: a reused pid is not this launcher
-    state_file.write_text(json.dumps(record, indent=2) + '\n')
+    state_file.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
     proc = relay = relay_log = host = peer = None
     result = {'outcome': 'failed'}
     game_id, slot = '', 0   # a server's game: the salt of its token (the server files this launcher's logs under it)
@@ -1115,7 +1129,7 @@ def lobby_run(o: LobbyOptions, log=print):
         session.full_speed(proc)
         record['pids'].append(proc.pid)
         stamp_pid(record, proc.pid)
-        state_file.write_text(json.dumps(record, indent=2) + '\n')
+        state_file.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
         log(f'lobby: X4 pid {proc.pid}, profile {profile_id}, view {view}; choose Multiplayer in its main menu')
         session.wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{o.lane}.log', 'Entering startmenu', proc, 240)
         log(f'lobby: released {instance.freed(proc.pid)} instance mutex handle(s)')
@@ -1233,12 +1247,12 @@ def lobby_run(o: LobbyOptions, log=print):
                     arm_at = int(time.time()) + o.load_wait
                     play.remote_slots, play.bind = tuple(range(2, clients + 1)), host.address
                     play.allow_from = host.start(arm_at)
-                    relay_log = (run_dir / 'relay.log').open('w')
+                    relay_log = (run_dir / 'relay.log').open('w', encoding='utf-8')
                     priority.raise_own(log=log)   # priority.py: ahead of other programs on this PC
                     relay = subprocess.Popen(session.relay_command(play, o.port, host.token, run_dir), cwd=session.ROOT,
                                              stdout=relay_log, stderr=subprocess.STDOUT, creationflags=priority.relay_flags())
                     record['relay_pid'] = relay.pid
-                    state_file.write_text(json.dumps(record, indent=2) + '\n')
+                    state_file.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
                     chosen = (1, host.token, o.port, arm_at, host.address)
                     time.sleep(0.5)   # the start lines leave before the sockets close
                     host.close()
@@ -1299,7 +1313,7 @@ def lobby_run(o: LobbyOptions, log=print):
         if o.steam_fix and (o.state / 'steam-fix.json').exists():
             steam.restore(o.state / 'steam-fix.json')
         result.update(overlay=str(o.overlay), snapshot=str(o.snapshot), run_dir=str(run_dir))
-        (run_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
+        (run_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
         log(f"{result['outcome']}: {run_dir}")
         if server:   # every launcher's logs go to the kit's server, also after a failure
             try:

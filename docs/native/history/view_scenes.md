@@ -173,3 +173,29 @@ station's sector and gave B; the table made a lazy scene for it (view point 2 wa
 A went with player 1 and the station's floor stayed in A: player 2 fell through the station. While A is not pinned,
 slot 943 now answers A for A's anchor sector when a latched view point is still in it; the latch then pins A there.
 On by default; X4LS_SCENE_A_KEEP=0 restores the old answer. Status akeep:<on>/<answers>. C and Rust alike.
+
+## 28 Dec: a free scene for everybody who moves (X4LS_SCENE_SPARE)
+Two groups of 0.29.5.4 with four seats, both after a Resync: player 2 on foot stood without a floor, could look but not
+walk, for as long as he stayed there (`PILOT_INPUTS ground=2:1179/0/0`; the keys arrived and were replayed). Four seats
+had four scenes. The load had put every ship into its own sector, player 3 was gone at step 3, and at step 42 player 2
+was put back into a ship in another sector than his own: the scenes of the two sectors left rested (VSC_GRACE, their
+systems were not empty), so the new sector got none until step 608 (`blocked:566/0`). By then its rooms had asked for
+their bodies, once, as their level rose, and a scene that comes later does not bring them.
+
+Now the table starts with two scenes for every seat but the first, B among them, so everybody can leave their sector in
+one step; and the latch makes one more whenever none is free, up to 16 with B, and keeps one free for who arrives inside
+a step (the lazy rule, 3 Dec). The latch is the simulation's, so every client makes the same scenes at the same step. On
+by default; X4LS_SCENE_SPARE=0 restores the old number. Status made:<scenes>/<made after the first frame>/<went back>;
+blocked: counts the steps with a sector without a scene and must stay 0.
+
+A scene also keeps the sector it was left in: who comes back gets that one, not the first that is free (share-audit's
+question): what still stands there is in it and does not ask again. In both reports the scenes left were still full 560
+steps later, so a player who came back within ten seconds would have stood without a floor with any other scene.
+
+X4LS_SCENE_START=0 to 9 (tests only) is the number of new scenes at the first frame; the table grows as ever. A seat that
+is still open leaves the others one scene more than they can use up (28 Dec, three players, 7,580 steps: made:4/0), so a
+late join into a table that has grown could not be played on purpose: with 0 player 1 leaves two sectors, one after the
+other, while player 2 stays in the first, and sits in a grown scene when the friend asks. Every PC needs the same value.
+
+Not measured yet: what a scene costs in memory and time (an empty one is stepped like any other), and a put into a sector
+nobody holds while a scene is free (does what is there ask before the latch?).

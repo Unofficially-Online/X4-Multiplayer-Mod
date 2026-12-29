@@ -163,5 +163,6 @@ pub fn status_write(row: &mut Row<'_>) -> c_int {
     row.append_u64(contexts_sum(|c| &c.fine_checked, false));
     row.append_text(",would_skip:");
     row.append_u64(contexts_sum(|c| &c.fine_would_skip, false));
+    row.u64("flat", counter(&STATE.flats));
     row.end()
 }

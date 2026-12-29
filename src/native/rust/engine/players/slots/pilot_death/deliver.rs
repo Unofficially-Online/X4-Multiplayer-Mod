@@ -9,8 +9,16 @@ use super::state::STATE;
 use super::types::PLAYER_SLOTS;
 use super::{c_api, x4_needs};
 
-/// `U::TradeCompletedEvent::GetType()` (`0x1f2`).
-pub const TRADE_COMPLETED_TYPE: u32 = 0x1f2;
+/// What a company is told, not one player: a finished trade, and the library's five notices (research unlocked,
+/// production started, finished and cancelled, blueprint added; research_owner's notices). X4 tells its player,
+/// player 1: in a shared company every other seated player's own steps hear it as well, each as its player
+/// (`pvehk_company_types`).
+pub const COMPANY_TYPES: [u32; 6] = [0x1f2, 0x164, 0x175, 0x172, 0x171, 0x151];
+
+/// The event is one a company is told.
+fn company_event(kind: u32) -> bool {
+    COMPANY_TYPES.contains(&kind)
+}
 
 /// A negative slot means its scope was open already and belongs to the caller.
 pub fn enter(source: Opaque) -> i32 {
@@ -109,11 +117,8 @@ fn slot_is_coop(slot: u32) -> bool {
     if c_api::due_test() != 0 {
         return false;
     }
-    let p1_faction = if c_api::scope_slot() == 0 {
-        c_api::trade_player_faction()
-    } else {
-        c_api::trade_slot_faction(1)
-    };
+    let p1_faction =
+        if c_api::scope_slot() == 0 { c_api::trade_player_faction() } else { c_api::trade_slot_faction(1) };
     let slot_faction = c_api::trade_slot_faction(slot);
     !p1_faction.is_null() && !slot_faction.is_null() && slot_faction == p1_faction
 }
@@ -125,19 +130,19 @@ fn should_fan_out_trade(source_slot: u32, target_slot: u32, source_coop: bool, t
 }
 
 /// Check if `source` has at least one cue eligible under `(only_owner, skip_on)`.
-fn has_matching_trade_listener(source: Address, only_owner: u32, skip_on: Address) -> bool {
+fn has_matching_listener(kind: u32, source: Address, only_owner: u32, skip_on: Address) -> bool {
     let mut list = [Address::NULL; MAX];
-    let n = snapshot(listeners(source, TRADE_COMPLETED_TYPE, 0), &mut list);
+    let n = snapshot(listeners(source, kind, 0), &mut list);
     let cue_vt = image::address_in(c_api::native_base(), cue::global::VTABLE.rva);
     let testing = c_api::owner_test() != 0;
     for &c in &list[..n] {
-        if c.is_null() || !is_registered(source, c, TRADE_COMPLETED_TYPE) {
+        if c.is_null() || !is_registered(source, c, kind) {
             continue;
         }
         if c.read::<Address>() != Some(cue_vt) {
             continue;
         }
-        if !skip_on.is_null() && is_registered(skip_on, c, TRADE_COMPLETED_TYPE) {
+        if !skip_on.is_null() && is_registered(skip_on, c, kind) {
             continue;
         }
         if only_owner != 0 {
@@ -153,8 +158,9 @@ fn has_matching_trade_listener(source: Address, only_owner: u32, skip_on: Addres
     false
 }
 
-/// Notify matching `TradeCompletedEvent` listeners from `source`, delivering with event source `target`.
-fn notify_trade_listeners(
+/// Notify matching listeners of a company's notice from `source`, delivering with event source `target`.
+fn notify_listeners(
+    kind: u32,
     source: Address,
     target: Address,
     event: Address,
@@ -163,20 +169,20 @@ fn notify_trade_listeners(
     skip_on: Address,
 ) {
     let mut list = [Address::NULL; MAX];
-    let n = snapshot(listeners(source, TRADE_COMPLETED_TYPE, 0), &mut list);
+    let n = snapshot(listeners(source, kind, 0), &mut list);
     if n == 0 {
         return;
     }
     let cue_vt = image::address_in(c_api::native_base(), cue::global::VTABLE.rva);
     let testing = c_api::owner_test() != 0;
     for &c in &list[..n] {
-        if c.is_null() || !is_registered(source, c, TRADE_COMPLETED_TYPE) {
+        if c.is_null() || !is_registered(source, c, kind) {
             continue;
         }
         if c.read::<Address>() != Some(cue_vt) {
             continue;
         }
-        if !skip_on.is_null() && is_registered(skip_on, c, TRADE_COMPLETED_TYPE) {
+        if !skip_on.is_null() && is_registered(skip_on, c, kind) {
             continue;
         }
         if only_owner != 0 {
@@ -187,7 +193,7 @@ fn notify_trade_listeners(
                 continue;
             }
         }
-        x4_needs::notify(cue_vt, c, target, due, TRADE_COMPLETED_TYPE, event);
+        x4_needs::notify(cue_vt, c, target, due, kind, event);
     }
 }
 
@@ -210,8 +216,8 @@ fn with_slot_scope(k: u32, f: impl FnOnce()) {
     }
 }
 
-/// Post-delivery hook for `U::TradeCompletedEvent` (`0x1f2`): recovers owned cues on `P_1`
-/// after continue/hot-join and fans out shared-company co-op trades without crossing companies.
+/// Post-delivery hook for what a company is told (`COMPANY_TYPES`): recovers owned cues on `P_1`
+/// after continue/hot-join and fans out a shared company's notices without crossing companies.
 pub fn after(source: Opaque, event: Opaque, due: f64) {
     let first = c_api::first_player();
     if c_api::forward_on() == 0 || source.is_null() || event.is_null() || first.is_null() {
@@ -231,24 +237,25 @@ pub fn after(source: Opaque, event: Opaque, due: f64) {
         let Some(table) = ev.read::<Address>().filter(|p| !p.is_null()) else {
             return;
         };
-        if x4_needs::event_type(table, ev) != TRADE_COMPLETED_TYPE {
+        let kind = x4_needs::event_type(table, ev);
+        if !company_event(kind) {
             return;
         }
         // Step A: continue / hot-join recovery — owned slot k >= 2 cue left on P_1 (both modes).
         if source_slot >= 2
             && c_api::seated(source_slot) != 0
-            && has_matching_trade_listener(first, source_slot, src)
+            && has_matching_listener(kind, first, source_slot, src)
         {
             with_slot_scope(source_slot, || {
-                notify_trade_listeners(first, src, ev, due, source_slot, src);
+                notify_listeners(kind, first, src, ev, due, source_slot, src);
             });
         }
         // Step B: co-op fan-out (never crosses split-company boundaries).
         if !slot_is_coop(source_slot) {
             return;
         }
-        if source_slot >= 2 && has_matching_trade_listener(first, 1, Address::NULL) {
-            notify_trade_listeners(first, first, ev, due, 1, Address::NULL);
+        if source_slot >= 2 && has_matching_listener(kind, first, 1, Address::NULL) {
+            notify_listeners(kind, first, first, ev, due, 1, Address::NULL);
         }
         for m in 2..=PLAYER_SLOTS {
             if m == source_slot || c_api::seated(m) == 0 || !slot_is_coop(m) {
@@ -258,17 +265,17 @@ pub fn after(source: Opaque, event: Opaque, due: f64) {
             if player_m.is_null() {
                 continue;
             }
-            let own_has = has_matching_trade_listener(player_m, 0, Address::NULL);
-            let p1_has = source_slot != 1 && has_matching_trade_listener(first, m, player_m);
+            let own_has = has_matching_listener(kind, player_m, 0, Address::NULL);
+            let p1_has = source_slot != 1 && has_matching_listener(kind, first, m, player_m);
             if !own_has && !p1_has {
                 continue;
             }
             with_slot_scope(m, || {
                 if own_has {
-                    notify_trade_listeners(player_m, player_m, ev, due, 0, Address::NULL);
+                    notify_listeners(kind, player_m, player_m, ev, due, 0, Address::NULL);
                 }
                 if p1_has {
-                    notify_trade_listeners(first, player_m, ev, due, m, player_m);
+                    notify_listeners(kind, first, player_m, ev, due, m, player_m);
                 }
             });
         }
@@ -312,7 +319,7 @@ fn batch(entry: Address) -> Address {
 }
 
 /// Force batching only for a seated player with no listeners when the first player has some,
-/// or for `P_1`'s `TradeCompletedEvent` when a seated co-op slot has listeners.
+/// or for a company's notice on `P_1` when a seated co-op slot has listeners.
 pub fn lookup(source: Address, kind: u32, create: u8) -> Address {
     let entry = listeners(source, kind, create);
     let first = c_api::first_player();
@@ -320,7 +327,7 @@ pub fn lookup(source: Address, kind: u32, create: u8) -> Address {
         return entry;
     }
     if source == first {
-        if kind == TRADE_COMPLETED_TYPE && empty(entry) {
+        if company_event(kind) && empty(entry) {
             for k in 2..=PLAYER_SLOTS {
                 let player = c_api::slot_player(k);
                 if !player.is_null()

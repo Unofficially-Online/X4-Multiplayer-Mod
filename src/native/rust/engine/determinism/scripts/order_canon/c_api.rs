@@ -3,8 +3,8 @@
 //! kept C arming and loadout_order.h's macro names and candidate sort.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag};
 use x4::data::defensible;
 use x4::{Address, CText, Row};
 

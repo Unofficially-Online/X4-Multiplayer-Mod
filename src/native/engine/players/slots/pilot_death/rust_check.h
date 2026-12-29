@@ -575,6 +575,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_home), uint64_t (un
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_range), int (unsigned k, double meters)), "c_api.rs function pvehk_range: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_may), int (unsigned k)), "c_api.rs function pvehk_may: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_ask), int (unsigned k, uint64_t tick)), "c_api.rs function pvehk_ask: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_thrown_out), void (unsigned k, unsigned char *killed)), "c_api.rs function pvehk_thrown_out: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_seat_as), int (unsigned k, uint64_t runtime, const char *event, int standing)), "c_api.rs function pvehk_seat_as: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_seat), int (unsigned k, uint64_t runtime, const char *event)), "c_api.rs function pvehk_seat: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_seat_room), int (unsigned k, unsigned char *room, const char *event)), "c_api.rs function pvehk_seat_room: not the C prototype");

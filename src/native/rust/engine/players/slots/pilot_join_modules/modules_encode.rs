@@ -69,10 +69,15 @@ fn pack() {
     c_api::tx_dead(c_api::death_dead());
     c_api::tx_released(c_api::death_released());
     c_api::tx_retired(c_api::death_retired());
+    c_api::tx_suited(u32::from(c_api::suited() != 0));
+    c_api::tx_vehicle(c_api::vehicle_until());
+    c_api::tx_aboard(c_api::aboard_until());
     c_api::tx_foot(if c_api::foot_armed() != 0 { c_api::foot_state() } else { SEATED });
     c_api::tx_walking(walking_mask());
+    c_api::tx_dropped();
     posts_pack();
     for i in 0..SLOTS {
+        c_api::tx_drop_from(i);
         c_api::save_runtime(i, c_api::slot_runtime(i));
         c_api::death_copy(i);
         if c_api::shooting(i) != 0 {

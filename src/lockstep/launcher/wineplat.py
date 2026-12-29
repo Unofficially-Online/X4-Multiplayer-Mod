@@ -455,12 +455,12 @@ def selftest(folder=None, out=print):
         fake_game, view = root / 'game', root / 'view'
         (fake_game / 'data').mkdir(parents=True)
         (fake_game / 'extensions' / 'ego_dlc_test').mkdir(parents=True)
-        (fake_game / 'extensions' / 'ego_dlc_test' / 'content.xml').write_text('<content id="ego_dlc_test"/>')
-        (fake_game / 'data' / 'kept.txt').write_text('kept')
+        (fake_game / 'extensions' / 'ego_dlc_test' / 'content.xml').write_text('<content id="ego_dlc_test"/>', encoding='utf-8')
+        (fake_game / 'data' / 'kept.txt').write_text('kept', encoding='utf-8')
         (fake_game / 'X4.exe').write_bytes(b'MZ not a game')
         try:
             game.create_view(fake_game, view)
-            through = (view / 'data' / 'kept.txt').read_text()
+            through = (view / 'data' / 'kept.txt').read_text(encoding='utf-8')
             report(through == 'kept', 'view', f'junction + hard link made, read through: {through!r}')
         except (OSError, SystemExit) as error:
             report(False, 'view', f'a game view could not be made ({error}): Wine needs reparse points (Wine 10.19 or '

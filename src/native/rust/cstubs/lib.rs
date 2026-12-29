@@ -12,6 +12,17 @@
 
 include!(concat!(env!("OUT_DIR"), "/stubs.rs"));
 
+/// Stand-in for C's `x4c_try` where nothing faults: the body, which came to its end.
+#[unsafe(no_mangle)]
+pub extern "C" fn x4c_try(
+    _guard: *mut core::ffi::c_void,
+    body: extern "C" fn(*mut core::ffi::c_void),
+    context: *mut core::ffi::c_void,
+) -> i32 {
+    body(context);
+    1
+}
+
 /// Stand-in for C's `x4c_try_finally` where nothing faults: the body, then the cleanup.
 #[unsafe(no_mangle)]
 pub extern "C" fn x4c_try_finally(

@@ -26,6 +26,7 @@
 #define PRES_UI_ANCHOR 0x470u           /* Universe: the anchor, +0x478 the cutscene one */
 #define PRES_CAMERA_SCENE 0x428u        /* Universe: the camera's own scene, on the camera's anchor */
 #define PRES_PARENT 0x70u               /* Component */
+#define PRES_COVER 0x2c8u               /* Entity: the faction whose cover it wears, 0 for none */
 #define PRES_VECTOR 0x308u              /* Player: controlled-object vector (begin, end, capacity) */
 #define PRES_LAST_SHIP 0x6a30u          /* Player: last controlled ship ID (0xde5925, 0x1e4f2c) */
 #define PRES_POSITION 0x6ab8u           /* Player: control position */

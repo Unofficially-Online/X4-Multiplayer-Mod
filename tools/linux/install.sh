@@ -1,16 +1,19 @@
 #!/bin/sh
-# X4 Online for Linux players who run X4: Foundations through Steam's Proton (docs/LINUX-PROTON.md, README-LINUX.txt).
+# X4 Online for Linux players who run the Windows X4: Foundations through Proton: X4 from Steam, or X4 from GOG with Heroic
+# or Lutris (docs/LINUX-PROTON.md, README-LINUX.txt).
 # Installs for this user only: no root, no system packages, nothing downloaded.
 #
-#   ./install.sh [--steam-entry] [--data DIR] [--no-install-deps]
+#   ./install.sh [--x4 DIR] [--steam-entry] [--data DIR] [--no-install-deps]
 #
+#   --x4 DIR          play the X4 in this folder (the one that holds X4.exe). Only needed when X4 is neither in Steam nor in
+#                     Heroic or Lutris, or to choose between two; `x4-online folder DIR` changes it later.
 #   --steam-entry     also add "X4 Online" to the Steam library (Steam must be closed). Needed for the Flatpak and snap
 #                     Steam and for the Steam Deck's Game Mode: Steam then starts X4 Online inside its own sandbox.
 #   --data DIR        install into DIR instead of ~/.local/share/x4-online (or the Flatpak / snap Steam's own folder)
 #   --no-install-deps skip automatic installation of missing system helpers (python3, numactl on asymmetric NUMA CPUs)
 #
-# Exit status: 0 installed; 1 a problem with this package; 2 no usable python3; 10..16 what X4 Online needs from Steam
-# and X4 (linuxplat.CODES: 12 = Steam has the native Linux X4, not the Windows one); 5 Steam must be closed; 64 usage.
+# Exit status: 0 installed; 1 a problem with this package; 2 no usable python3; 10..16 what X4 Online needs from Steam, Heroic
+# or Lutris and X4 (linuxplat.CODES: 12 = the Linux X4 is installed, not the Windows one); 5 Steam must be closed; 64 usage.
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -19,10 +22,11 @@ steam_entry=0
 install_deps=1
 [ "${X4ONLINE_NO_INSTALL_DEPS:-0}" = "1" ] && install_deps=0
 data=''
+x4=''
 
 say() { printf '%s\n' "$*"; }
 fail() { code=$1; shift; printf 'X4 Online: %s\n' "$*" >&2; exit "$code"; }
-usage() { sed -n '5,11p' "$here/install.sh" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '6,14p' "$here/install.sh" | sed 's/^# \{0,1\}//'; }
 
 pkg_install_cmd() {
   pkg=$1
@@ -78,6 +82,8 @@ while [ $# -gt 0 ]; do
     --no-install-deps) install_deps=0 ;;
     --data) [ $# -ge 2 ] || fail 64 '--data needs a folder'; data=$2; shift ;;
     --data=*) data=${1#--data=} ;;
+    --x4) [ $# -ge 2 ] || fail 64 '--x4 needs a folder'; x4=$2; shift ;;
+    --x4=*) x4=${1#--x4=} ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; fail 64 "unknown option: $1" ;;
   esac
@@ -101,10 +107,20 @@ command -v "$PYTHON" >/dev/null 2>&1 ||
 "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' ||
   fail 2 "X4 Online needs Python 3.10 or newer; this PC has $("$PYTHON" -V 2>&1)."
 
-py() { PYTHONPATH="$kit/repo/src" PYTHONDONTWRITEBYTECODE=1 X4ONLINE_PLATFORM='' "$PYTHON" "$@"; }
+if [ -n "$x4" ]; then   # the folder of X4.exe, by its full name
+  [ -f "$x4" ] && x4=$(dirname -- "$x4")
+  [ -d "$x4" ] || fail 64 "there is no folder $x4 (--x4 names the folder that holds X4.exe)."
+  x4=$(CDPATH='' cd -- "$x4" && pwd)
+  X4ONLINE_GAME=$x4
+  export X4ONLINE_GAME
+fi
+
+py() {
+  PYTHONPATH="$kit/repo/src" PYTHONDONTWRITEBYTECODE=1 X4ONLINE_PLATFORM='' X4ONLINE_HOME="${data:-${X4ONLINE_HOME:-}}" "$PYTHON" "$@"
+}
 
 say "X4 Online $version for Linux (Proton)"
-say 'Looking for Steam, X4 (the Windows version), its Proton and its prefix:'
+say 'Looking for X4 (the Windows version, from Steam or from GOG), its Proton and its prefix:'
 status=0
 py -m lockstep.launcher.linuxplat check || status=$?
 [ "$status" -eq 0 ] || exit "$status"
@@ -124,6 +140,7 @@ else
   data=$(py -c 'from lockstep.launcher import linuxplat as m; print(m.data_home(m.discover()))')
 fi
 flavour=$(py -c 'from lockstep.launcher import linuxplat as m; print(m.discover().flavour)')
+program=$(py -c 'from lockstep.launcher import linuxplat as m; print(m.discover().program)')
 mkdir -p "$data"
 data=$(CDPATH='' cd -- "$data" && pwd)
 
@@ -262,7 +279,7 @@ cat > "$desktop.new" <<EOF
 [Desktop Entry]
 Type=Application
 Name=X4 Online
-Comment=Multiplayer for X4: Foundations through Steam's Proton (an unofficial fan project)
+Comment=Multiplayer for X4: Foundations through Proton (an unofficial fan project)
 Exec="$exec_path"
 Icon=applications-games
 Terminal=false
@@ -290,7 +307,14 @@ mv -f "$data/installed.txt.new" "$data/installed.txt"
 
 say ''
 say "X4 Online $version is installed in $data."
-say 'Start it: "X4 Online" in your applications menu, or the command x4-online (Steam must be running).'
+if [ -n "$x4" ]; then
+  "$data/x4-online" folder "$x4" || say "The folder was not kept (see above): x4-online folder /path/to/X4 sets it."
+fi
+if [ "$program" = Steam ]; then
+  say 'Start it: "X4 Online" in your applications menu, or the command x4-online (Steam must be running).'
+else
+  say 'Start it: "X4 Online" in your applications menu, or the command x4-online.'
+fi
 case ":$PATH:" in
   *":$bin:"*) ;;
   *) say "($bin is not in your PATH: the command is $bin/x4-online.)" ;;

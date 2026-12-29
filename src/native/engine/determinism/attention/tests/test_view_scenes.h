@@ -256,6 +256,148 @@ static void test_vsc_walk_clients(unsigned char *a, unsigned char *fpc, unsigned
     test_vsc_fresh(a);
     test_vsc_world();
 }
+/* Scenes whose sector is gone, but which no new sector may take yet, and scenes at all. */
+static unsigned test_vsc_count(uint64_t tick, int resting) {
+    unsigned n = 0;
+    for (unsigned k = 0; k < VSC_ENTRIES; k++) {
+        const vsc_entry_t *const e = &vsc_entries[k];
+        n += e->scene && (!resting || (!e->sector && e->released && tick < e->released + VSC_GRACE));
+    }
+    return n;
+}
+/* The view points of a game of four without player 3: player 2 on the ship `second`. */
+static void test_vsc_three(unsigned second) {
+    const unsigned ships[3] = {0, second, 3};
+    for (unsigned i = 0; i < 3; i++) {
+        view_points[i] = x4_component_from_pointer(test_vsc_ships[ships[i]]);
+        view_ids[i] = 0x5ca90u + ships[i];
+    }
+    view_count = 3;
+}
+/* A Resync of four players (0.29.5.4, 28 Dec, twice): each ship in a sector of its own, player 3 is not there any more
+ * (step 3), and player 2 is put back on foot into another ship in a fifth sector (step 42). Both scenes that were left
+ * still rest: without a spare one the fifth sector had none for 566 steps, and its rooms no floor for good. */
+static void test_view_scenes_spare(void *b) {
+    const unsigned saved_slots = pilot_slot_count, ships[3] = {1, 2, 4};
+    const uint64_t issued = stats.issued;
+    vsc_entry_t saved_entries[VSC_ENTRIES];
+    void *saved_extra[VSC_EXTRA];
+    memcpy(saved_entries, vsc_entries, sizeof(saved_entries));
+    memcpy(saved_extra, (const void *)vsc_extra, sizeof(saved_extra));
+    rid_allocate_native = test_vsc_allocate_more;
+    for (int spare = 0; spare < 2; spare++) {
+        assert(SetEnvironmentVariableA("X4LS_SCENE_SPARE", spare ? NULL : "0"));
+        test_vsc_world();
+        memset(vsc_entries, 0, sizeof(vsc_entries));
+        memset((void *)vsc_extra, 0, sizeof(vsc_extra));
+        memset(vsc_mock.more_store, 0, sizeof(vsc_mock.more_store));
+        vsc_mock.more_next = 0;
+        vsc_mock.ctors = 0;
+        vsc_created = 0;
+        vsc_grown = vsc_returns = vsc_assigns = vsc_blocked_ticks = 0;
+        pilot_slot_count = 4;
+        assert(vsc_create() && vsc_spare_on == spare && vsc_mock.ctors == (spare ? 5u : 2u));
+        assert(vsc_entries[0].scene == b);
+        test_vsc_views(0, 1, 2, 3);
+        vsc_latch(1);
+        assert(vsc_assigns == 3 && !vsc_blocked_now);
+        test_vsc_three(1);
+        vsc_latch(3);
+        assert(!vsc_entries[1].sector && vsc_entries[1].released == 3 && !vsc_blocked_now);
+        test_vsc_three(4);
+        vsc_latch(42);
+        assert(!vsc_entries[0].sector && vsc_entries[0].released == 42 && test_vsc_count(42, 1) == 2);
+        assert(vsc_blocked_now == (spare ? 0u : 1u) && vsc_blocked_ticks == (spare ? 0u : 1u));
+        if (!spare) {
+            vsc_latch(602);
+            assert(vsc_blocked_now == 1 && vsc_blocked_ticks == 2);
+            vsc_latch(603); /* the scene comes, 561 steps after the rooms have asked for it */
+            assert(!vsc_blocked_now && vsc_entries[1].sector == test_vsc_sectors[4] && !vsc_grown);
+            continue;
+        }
+        assert(vsc_entries[3].sector == test_vsc_sectors[4] && vsc_entries[3].view == 1 && !vsc_grown);
+        /* Back within the rest: the scene with what still stands there, at the latch as at X4's own question before
+         * it (slot 943), and not the first that is free. */
+        test_vsc_three(1);
+        vsc_latch(340);
+        assert(vsc_entries[0].sector == test_vsc_sectors[1] && vsc_entries[0].view == 1 && !vsc_entries[0].released);
+        assert(vsc_returns == 1 && !vsc_entries[3].sector && vsc_entries[3].left == test_vsc_sectors[4]);
+        test_vsc_three(4);
+        vsc_mock.native_answer = NULL;
+        InterlockedExchange(&vsc_active, 1);
+        stats.issued = 341;
+        assert(vsc_zone_scene(test_vsc_zones[4]) == vsc_entries[3].scene && vsc_returns == 2);
+        stats.issued = issued;
+        InterlockedExchange(&vsc_active, 0);
+        vsc_latch(341);
+        assert(vsc_entries[3].sector == test_vsc_sectors[4] && vsc_returns == 2 && !vsc_blocked_now && !vsc_grown);
+        assert(vsc_entries[0].left == test_vsc_sectors[1] && vsc_entries[0].released == 341);
+        /* From ship to ship, a sector each step, never the same one (left cleared): a scene more whenever none is free,
+         * until the table is full. */
+        uint64_t t = 342;
+        for (unsigned i = 0; !vsc_blocked_now; i++, t++) {
+            assert(i < 2u * VSC_ENTRIES);
+            const unsigned was = test_vsc_count(t, 0);
+            for (unsigned k = 0; k < VSC_ENTRIES; k++) {
+                vsc_entries[k].left = NULL;
+            }
+            test_vsc_three(ships[i % 3u]);
+            vsc_latch(t);
+            const unsigned free = test_vsc_count(t, 0) - test_vsc_count(t, 1) - (vsc_blocked_now ? 1u : 2u);
+            assert(test_vsc_count(t, 0) <= was + 1u && (free || test_vsc_count(t, 0) == VSC_ENTRIES));
+        }
+        assert(vsc_grown == VSC_ENTRIES - 6u && vsc_mock.ctors == VSC_EXTRA && vsc_extra[VSC_EXTRA - 1u]);
+        vsc_latch(t + VSC_GRACE); /* rested: no more are made */
+        assert(!vsc_blocked_now && vsc_mock.ctors == VSC_EXTRA);
+        InterlockedExchange(&vsc_active, 1);
+        vsc_steps = 0;
+        vsc_step(b, 15.0);
+        InterlockedExchange(&vsc_active, 0);
+        assert(vsc_steps == VSC_EXTRA);
+        /* X4 makes none: as without spare ones, and the next step tries again. */
+        memset(vsc_entries, 0, sizeof(vsc_entries));
+        vsc_entries[0].scene = b;
+        vsc_entries[1].scene = vsc_mock.more_store[VSC_EXTRA - 1u];
+        vsc_mock.ctor_fail = 1;
+        vsc_mock.more_next = 0;
+        test_vsc_views(0, 1, 2, 3);
+        vsc_latch(t + 3u * VSC_GRACE);
+        assert(vsc_blocked_now == 1 && test_vsc_count(0, 0) == 2);
+        vsc_mock.ctor_fail = 0;
+        vsc_latch(t + 3u * VSC_GRACE + 1u);
+        assert(!vsc_blocked_now && test_vsc_count(0, 0) == 4); /* its own, and the free one */
+    }
+    pilot_slot_count = 2;
+    assert(vsc_extra_count() == 2);
+    pilot_slot_count = 3;
+    assert(vsc_extra_count() == 3);
+    pilot_slot_count = 8;
+    assert(vsc_extra_count() == 13);
+    /* X4LS_SCENE_START, tests only: B alone at the first frame, and the latch makes what is needed. */
+    assert(SetEnvironmentVariableA("X4LS_SCENE_START", "12") && vsc_extra_count() == 13);
+    assert(SetEnvironmentVariableA("X4LS_SCENE_START", "9") && vsc_extra_count() == 9);
+    assert(SetEnvironmentVariableA("X4LS_SCENE_START", "0") && !vsc_extra_count());
+    test_vsc_world();
+    memset(vsc_entries, 0, sizeof(vsc_entries));
+    memset((void *)vsc_extra, 0, sizeof(vsc_extra));
+    memset(vsc_mock.more_store, 0, sizeof(vsc_mock.more_store));
+    vsc_mock.more_next = vsc_mock.ctors = 0;
+    vsc_created = 0;
+    vsc_grown = 0;
+    assert(vsc_create() && !vsc_mock.ctors && vsc_entries[0].scene == b && !vsc_entries[1].scene);
+    test_vsc_views(0, 1, 2, 3);
+    vsc_latch(1);
+    assert(!vsc_blocked_now && vsc_grown == 3 && vsc_entries[2].sector && vsc_entries[3].scene);
+    assert(!vsc_entries[3].sector && !vsc_entries[4].scene); /* three held, and the free one */
+    assert(SetEnvironmentVariableA("X4LS_SCENE_START", NULL) && vsc_extra_count() == 13);
+    pilot_slot_count = saved_slots;
+    assert(SetEnvironmentVariableA("X4LS_SCENE_SPARE", "0"));
+    vsc_spare_on = 0; /* the blocks behind this one fill their own tables */
+    vsc_grown = vsc_returns = 0;
+    vsc_blocked_now = 0;
+    memcpy(vsc_entries, saved_entries, sizeof(saved_entries));
+    memcpy((void *)vsc_extra, saved_extra, sizeof(saved_extra));
+}
 static void test_view_scenes(void) {
     const int saved_latch = vsc_anchor_latch;
     vsc_anchor_latch = 0; /* X4's camera call for A first ('native'); 'latch' at the end */
@@ -282,6 +424,8 @@ static void test_view_scenes(void) {
     vsc_steps = vsc_moves = vsc_rebases = vsc_assigns = vsc_releases = vsc_early = vsc_blocked_ticks =
             vsc_follows = vsc_pre = 0;
     vsc_blocked_now = 0;
+    /* A table without spare scenes (X4LS_SCENE_SPARE=0) down to the block that switches them on. */
+    assert(SetEnvironmentVariableA("X4LS_SCENE_SPARE", "0"));
     /* Creation: C and D with B's arguments, once; no scene B or a failed constructor refuses. */
     {
         void *none = NULL;
@@ -783,7 +927,7 @@ static void test_view_scenes(void) {
         pilot_slot_count = 3;
         assert(vsc_extra_count() == 2);
         pilot_slot_count = 8;
-        assert(vsc_extra_count() == 6 && VSC_EXTRA == 6u);
+        assert(vsc_extra_count() == 6 && VSC_EXTRA == 15u);
         test_vsc_world();
         for (unsigned i = 0; i < 5; i++) {
             view_points[i] = x4_component_from_pointer(test_vsc_ships[i]);
@@ -838,6 +982,7 @@ static void test_view_scenes(void) {
                !vsc_entries[3].sector);
         pilot_slot_count = saved_slots;
     }
+    test_view_scenes_spare(b);
     /* 'latch': X4's camera call for A is skipped whatever zone it names (a client's camera in the target view of a ship
      * elsewhere); the latch anchors A at view point 1's zone, the same on every client; and when view point 1 leaves a
      * sector another view point stays in, A is pinned to that sector by the camera call's rule instead. */
@@ -922,7 +1067,7 @@ static void test_view_scenes(void) {
             }
             char text[700];
             vsc_status(text, sizeof(text));
-            assert(strstr(text, ",akeep:1/"));
+            assert(strstr(text, ",akeep:1/") && strstr(text, ",made:"));
         } else {
             assert(answer && answer != keep_a && vsc_a_keeps == keeps && vsc_lazy == lazy + 1 &&
                    !vsc_a.sector && vsc_pins == pins);
@@ -1393,6 +1538,8 @@ static void test_view_scenes(void) {
     view_count = saved_count;
     rc_view_sector58 = saved_home;
     memcpy(X4P(VSC_SCENE_B), &saved_b, 8);
+    assert(SetEnvironmentVariableA("X4LS_SCENE_SPARE", NULL));
+    vsc_spare_on = 1;
     printf("view scenes table/anchors/slot 943/steps/create/stop tests PASS\n");
 }
 /* The code the group calls and answers for, as read from the build: B's constructor call, the step, the vtable entries. */

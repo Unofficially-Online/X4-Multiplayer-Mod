@@ -19,6 +19,7 @@
 
 /* ---- Samples and state ---- */
 
+#include "core/script_cuts.h"
 #include "determinism/scripts/ai/types.h"
 static ai_sample ai_samples[ACTOR_CAPACITY];
 #include "determinism/scripts/ai/c_shared.h"
@@ -190,7 +191,19 @@ static __attribute__((noinline)) uint64_t *ai_current_rng(void) {
     void **tls = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
     return tls && tls[0] ? (uint64_t *)((unsigned char *)tls[0] + X4_OFF_THREAD_STATE_RNG_STATE) : NULL;
 }
+/* Fast 30-pointer check (4 cache lines, branchless): 0 when no fixture actor is registered. */
+static int ai_has_any_actor(void) {
+    uintptr_t any = 0;
+    for (unsigned i = 0; i < ACTOR_CAPACITY; i++) {
+        any |= (uintptr_t)actor_components[i];
+    }
+    return any != 0;
+}
 static __attribute__((noinline)) void ai_run(void *exec) {
+    if (!(boot_options & 281474976710656ULL) && !ai_has_any_actor() && x4_script_cut(SCRIPT_CUT_RUN)) {
+        ((ai_run_fn)(X4P(AI_ORIGINAL)))(exec);
+        return;
+    }
     uintptr_t caller = (uintptr_t)__builtin_return_address(0);
     ai_origin_frame frame;
     int entered = ai_origin_begin(&frame, exec, caller);

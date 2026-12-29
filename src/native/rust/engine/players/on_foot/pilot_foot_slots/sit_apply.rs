@@ -110,6 +110,7 @@ pub fn sit_down_at(k: u32, position: i32, told: i32) -> bool {
         c_api::set_slot_dock_checked(k, 1);
         bump(&walk.sat);
         bump(&STATE.dock_sits);
+        c_api::vehicle_control(k, 1); // MD: its player took the controls, as X4 says it of a docked ship, too
         chair_apply::post(k, 0); // the chair plays as at X4's seat click (a failure stops after this pass)
         return true;
     }

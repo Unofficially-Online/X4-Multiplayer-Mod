@@ -85,6 +85,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(noct_max_pending), uint64
 _Static_assert(_Generic(&(noct_max_pending), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state noct_max_pending: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_held_deferred), uint64_t), "c_api.rs state noct_held_deferred: not the C type");
 _Static_assert(_Generic(&(noct_held_deferred), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state noct_held_deferred: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_asks_held), uint64_t), "c_api.rs state noct_asks_held: not the C type");
+_Static_assert(_Generic(&(noct_asks_held), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state noct_asks_held: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_ring), noct_row[NOCT_RING]), "c_api.rs state noct_ring: not the C type");
 _Static_assert(_Generic(&(noct_ring), volatile noct_row (*)[NOCT_RING]: 1, default: 0) == 0, "c_api.rs state noct_ring: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_rows), volatile int64_t), "c_api.rs state noct_rows: not the C type");

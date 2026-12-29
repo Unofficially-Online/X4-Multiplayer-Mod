@@ -104,6 +104,9 @@ static void adapt_reset(void) {
     memset(adapt_parts, 0, sizeof(adapt_parts));
     adapt_parts_hellos = adapt_parts_received = adapt_parts_joined = 0;
     adapt_lost_asked = adapt_ring_waits = 0;
+    if (lookahead_redundant > LOOKAHEAD_REDUNDANT) { /* the last session's line lost packets (NGCARRY) */
+        lookahead_redundant = LOOKAHEAD_REDUNDANT;
+    }
 }
 
 /* ---- Forwarding ---- */
@@ -863,6 +866,13 @@ static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
         }
         return 0;
     }
+    if (adapt_matches(reply, (size_t)count, "NGCARRY", &value)) {
+        /* this line loses packets, or no longer (1): what a new report takes along */
+        if (value && value <= ADAPT_CARRY_MAX) {
+            lookahead_redundant = (unsigned)value;
+        }
+        return 0;
+    }
     if (adapt_matches(reply, (size_t)count, "NGDROP", &value)) {
         adapt_why = "dropped";
         return ADAPT_STOP_DROPPED;
@@ -1213,7 +1223,8 @@ static int adapt_status(char *out, size_t capacity) {
             out, capacity,
             "adaptive kmax=%u epoch=%u k=%d lag=%u pilot=%u start=%llu cursor=%llu mask=%02x gaps=%llu pings=%llu ready=%llu "
             "ahead_max=%llu idle=%llu resends=%llu stale=%llu duplicates=%llu forward=%d window=%u final=%llu fwd_runs=%llu fwd_checked=%llu "
-            "fwd_received=%llu fwd_dupes=%llu fwd_stale=%llu why=%s replay=%d/%llu parts=%llu/%llu lost=%llu/%llu",
+            "fwd_received=%llu fwd_dupes=%llu fwd_stale=%llu why=%s replay=%d/%llu parts=%llu/%llu lost=%llu/%llu "
+            "carry=%u/%llu",
             adapt_kmax, adapt_epoch, e ? (int)e->lag - 1 : -1, e ? e->lag : 0u, e ? e->pilot : 0u,
             (unsigned long long)(e ? e->start : 0), (unsigned long long)adapt_cursor, adapt_mask,
             (unsigned long long)adapt_gaps, (unsigned long long)adapt_pings, (unsigned long long)adapt_ready,
@@ -1225,7 +1236,7 @@ static int adapt_status(char *out, size_t capacity) {
             (unsigned long long)adapt_fwd_dupes, (unsigned long long)adapt_fwd_stale, adapt_why, adapt_replay,
             (unsigned long long)adapt_replay_own, (unsigned long long)adapt_parts_received,
             (unsigned long long)adapt_parts_joined, (unsigned long long)adapt_lost_asked,
-            (unsigned long long)adapt_ring_waits);
+            (unsigned long long)adapt_ring_waits, lookahead_redundant, (unsigned long long)lookahead_copies);
     if (n > 0 && (size_t)n < capacity && adapt_recv_err >= 0) {
         n += snprintf(out + n, capacity - (size_t)n, " recv_err=%d", adapt_recv_err);
     }

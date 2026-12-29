@@ -4,8 +4,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::crt::CBlock;
 use x4::lua::LuaState;
 use x4::{Address, CText};
@@ -731,7 +731,10 @@ x4::c_api! {
         fn join_bootev_restore_c() = "join_bootev_restore()";
         fn join_pcf_restore_c() = "join_pcf_restore()";
         fn join_crowd_restore_c() = "join_crowd_restore()";
+        fn mnode_restore_c() -> c_int = "mnode_restore()";
+        fn libq_restore_c() -> c_int = "libq_restore()";
         fn shs_restore_c() -> c_int = "shs_restore()";
+        fn wback_restore_c() -> c_int = "wback_restore()";
         fn join_fmt_restore_c() = "join_fmt_restore()";
         fn join_fmt_stand_c() = "join_fmt_stand()";
         fn join_parse_restore_c() = "join_parse_restore()";
@@ -927,6 +930,7 @@ x4::c_api! {
         fn used_set_c() = "used = 1";
         fn boot_started_set_c() = "boot_started = GetTickCount64()";
         fn load_traffic_begin_c() = "rc_lt_begin()";
+        fn load_nodes_c() = "(void)mnode_load()";
         fn crash_note_armed_c() -> c_long = "InterlockedCompareExchange(&crash_note_armed, 0, 0)";
         fn pgone_install_c() = "(void)pgone_install()";
         fn stats_slot_c() -> c_uint = "stats.slot";
@@ -988,6 +992,7 @@ x4::c_api! {
         fn shape_total_calls_c(i: c_uint, j: c_uint) -> u64 = "shape_samples[i][j].total_calls";
         fn rmid_draw_due_c(force: c_int) = "rmid_draw_due(force)";
         fn sclock_frame_c() = "sclock_frame()";
+        fn speak_order_frame_c() = "speak_order_frame()";
         fn portable_counted_c() -> c_int = "portable_native_configured && boot_phase == 3";
         fn portable_finish_started_c() -> c_uint = "portable_wire_finish_started";
         fn portable_native_call_c() = "InterlockedIncrement64(&portable_native_calls)";
@@ -1456,6 +1461,7 @@ x4::c_api! {
         fn gdl_admit_refused_c() -> c_int =
             "gdl_armed && !gdl_admit() && (InterlockedIncrement64(&gdl_failures), 1)";
         fn gdl_stop_reason_c() -> c_uint = "GDL_STOP_REASON";
+        fn join_jobs_once_c() = "join_jobs_once()";
         fn join_admit_refused_c() -> c_int = "!join_admit()";
         fn join_stop_reason_c() -> c_uint = "JOIN_STOP_REASON";
         fn unowned_detail_set_c(text: CText) = "gate_unowned_detail = text";
@@ -1501,6 +1507,7 @@ x4::c_api! {
         fn nmesh_stop_reason_c() -> c_uint = "NMESH_STOP_REASON";
         fn rid_frame_refused_c() -> c_int = "!rid_frame(stats.completed)";
         fn rc_join_refused_c() -> c_int = "rc_installed && !rc_join_point(stats.completed)";
+        fn areaj_settle_c() = "areaj_settle(stats.completed)";
         fn join_boundary_c() = "join_boundary(stats.completed)";
         fn join_pool_step_c() = "join_pool_step(stats.issued)";
         fn psave_boundary_c() = "psave_boundary(stats.completed)";

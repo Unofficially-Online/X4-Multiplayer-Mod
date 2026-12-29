@@ -39,4 +39,7 @@ pub fn status(row: &mut Row<'_>) {
     row.append_i64(STATE.views_nested.load(SeqCst));
     row.append_text("/");
     row.append_i64(STATE.views_refused.load(SeqCst));
+    row.i64("reads", STATE.reads_mapped.load(SeqCst));
+    row.i64("friends", STATE.friends_rules.load(SeqCst));
+    row.i64("owners", STATE.owners_calls.load(SeqCst));
 }

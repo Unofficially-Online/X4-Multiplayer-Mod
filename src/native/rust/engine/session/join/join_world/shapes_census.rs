@@ -193,17 +193,33 @@ pub fn grav(g: &[GravRecord], c: &[GravcRecord], s: &[GravsRecord]) -> bool {
         return false;
     }
     for (i, r) in s.iter().enumerate() {
+        if r.kind == GRAVS_LISTED {
+            // Behind the cursor, counted from 0, in the order of their keys.
+            let Some(b) = i.checked_sub(1).map(|b| &s[b]) else { return false };
+            let index = if b.kind == GRAVS_LISTED { b.index.wrapping_add(1) } else { 0 };
+            if b.kind < GRAVS_CURSOR
+                || r.portable == 0
+                || r.value != 0
+                || r.flags != 0
+                || r.reserved != 0
+                || r.index != index
+                || (r.index != 0 && r.portable < b.portable)
+            {
+                return false;
+            }
+            continue;
+        }
         if r.kind == GRAVS_CURSOR {
             if r.portable != 0
                 || r.flags != 0
                 || r.reserved != 0
                 || r.index == 0
                 || r.value >= u64::from(r.index)
-                || i + 1 != s.len()
+                || s.get(i + 1).is_some_and(|b| b.kind != GRAVS_LISTED)
             {
                 return false;
             }
-            if i > 0 && s[i - 1].kind == GRAVS_CURSOR {
+            if i > 0 && s[i - 1].kind >= GRAVS_CURSOR {
                 return false;
             }
             continue;

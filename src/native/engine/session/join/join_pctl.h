@@ -157,10 +157,11 @@ static void jpctl_admit(void) {
     }
     (void)jpctl_apply_text(jpctl_text);
 }
-/* Refused once the session has stepped: the admission pass must be in place before the first step. */
+/* The admission pass must be in place before the first step. Later: yes when it is, for scripts that start
+ * again. */
 static int jpctl_arm(void) {
     if (stats.issued) {
-        return 0;
+        return jpctl_armed;
     }
     jpctl_armed = 1;
     jadmit_extra = jpctl_admit;

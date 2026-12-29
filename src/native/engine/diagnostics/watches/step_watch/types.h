@@ -53,6 +53,9 @@ typedef LONG(NTAPI *swatch_system_fn)(ULONG, PVOID, ULONG, PULONG);
 #define SWATCH_LOADERS 3u
 #define SWATCH_STAND_MS 1000u /* a stretch this long gets its STEP_HANG_STAND row */
 #define SWATCH_STAND_STACKS 48u /* the sleeping threads whose stacks a stand compares, at most */
+#define SWATCH_RELAY_MS 2000u /* a wait for the relay this long gets a STEP_HANG_RELAY row */
+#define SWATCH_RELAY_EVERY_MS 10000u /* one row at most this often; the next counts the others */
+#define SWATCH_RELAY_ROWS 512u /* a process writes at most (about 80 KB) */
 #define SWATCH_SYS_FIRST (4u << 20)
 #define SWATCH_SYS_MAX (64u << 20)
 typedef struct {

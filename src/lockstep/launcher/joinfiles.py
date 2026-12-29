@@ -34,6 +34,8 @@ import socketserver
 import threading
 import time
 
+from . import savereport
+
 PROTOCOL = 1
 NAME = re.compile(r'j\d{1,7}\.(?:xml\.gz|x4join(?:\.gz)?)|session\.json')
 SESSION_NAME = 'session.json'   # the session record (the module text)
@@ -231,7 +233,7 @@ class FileService:
             if offset > size:
                 return self.refuse(conn, address, 'offset')
             conn.sendall(f'OK|{size}|{digest}\n'.encode('ascii'))
-            with open(path, 'rb') as source:
+            with open(path, 'rb') as source, savereport.upload():   # no piece of a report beside it
                 source.seek(offset)
                 sent = offset
                 while sent < size and name.partition('.')[0] not in self.refusals:   # refused meanwhile: asked again, told

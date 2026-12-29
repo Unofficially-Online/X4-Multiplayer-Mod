@@ -10,7 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import masterclient, netplay  # noqa: E402
+from lockstep.launcher import masterclient, netjoin, netplay  # noqa: E402
 import netplay_fake_master  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 import test_launcher_netplay as rig  # noqa: E402
@@ -69,12 +69,55 @@ class JoinAsksAgain(rig.FlowCase):
         self.assertEqual(len(master.called('code')), 3)
         self.assertEqual(master.called('join'), [])
 
-    def test_an_answer_that_refuses_is_not_asked_again(self):
+    def quickly(self, for_s):
+        for patch in (mock.patch.object(netjoin, 'CODE_AGAIN_S', for_s, create=True), mock.patch.object(netjoin, 'HOST_OPEN_EVERY_S', 0.1)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_code_nobody_has_is_asked_again_for_a_while(self):
+        self.quickly(0.5)
         master, _host, joiner = self.hosted()
         joiner.request('JOINCODE|m8rt5hjk')
         self.wait_phase(joiner, 'error')
         self.assertEqual(joiner.state.lines[0], 'The master server does not know this game:')
-        self.assertEqual(len(master.called('code')), 1)
+        self.assertGreater(len(master.called('code')), 1)
+        asked = [lines for phase, lines in joiner.shown if phase == 'joining' and 'at the moment' in lines[0]]
+        self.assertIn('check the code with the host', asked[0][1])            # a mistyped code reads it at once
+        self.assertEqual(len([line for line in joiner.logs if 'nobody has this code' in line]), 1)
+
+    def test_a_code_that_is_free_while_the_host_reloads(self):
+        """28 Dec, one of our games: at every Resync the running game's code is nobody's for some seconds. A friend who asked just
+        then read that the game may have ended, and it went on without him."""
+        self.quickly(30)
+        master, _host, joiner = self.hosted()
+        game = next(iter(master.games.values()))
+        code, game['code'] = game['code'], 'M8RT-5HJK'
+        joiner.request('JOINCODE|k7qx3fna')
+        self.assertTrue(fakes.wait_for(lambda: len(master.called('code')) > 1, 10), joiner.state.lines)
+        game['code'] = code
+        theirs = joiner.take_start(timeout=20)
+        self.assertIsNotNone(theirs, (joiner.state.lines, joiner.logs[-6:]))
+        self.assertEqual(theirs.slot, 2)
+
+    def test_a_lobby_without_a_place_is_asked_again_for_a_while(self):
+        """The round after a Resync has a lobby for its own players first; its waiting room opens once it runs."""
+        self.quickly(30)
+        master, _host, joiner = self.hosted()
+        full = fakes.MasterError('full', 'every slot of the game is taken', 409)
+        with mock.patch.object(master, 'api_join', side_effect=full):
+            joiner.request('JOINCODE|k7qx3fna')
+            self.assertTrue(fakes.wait_for(lambda: len(master.called('join')) > 1, 10), joiner.state.lines)
+            self.assertTrue([lines for phase, lines in joiner.shown if phase == 'joining' and 'Every place' in lines[0]])
+        theirs = joiner.take_start(timeout=20)
+        self.assertIsNotNone(theirs, (joiner.state.lines, joiner.logs[-6:]))
+        self.assertEqual(theirs.slot, 2)
+
+    def test_a_refusal_is_not_asked_again(self):
+        master, _host, joiner = self.hosted()
+        with mock.patch.object(master, 'api_code', side_effect=fakes.MasterError('forbidden', 'not for you', 403)) as asked:
+            joiner.request('JOINCODE|k7qx3fna')
+            self.wait_phase(joiner, 'error')
+        self.assertEqual(asked.call_count, 1)
 
     def test_a_join_into_a_running_game_is_asked_once(self):
         """There the master need not take the second as the same one: a slot played before would be taken twice."""

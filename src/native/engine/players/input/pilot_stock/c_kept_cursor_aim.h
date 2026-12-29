@@ -7,6 +7,13 @@
  * values (zero before the first replayed record). With adaptive mouse steering the body asks the ship's
  * steering mode and the player's axis toggle: a client of slot 2..N gets its own slot's for the call. */
 static void pfresh_note(void *controller); /* players/input/pilot_fresh.h */
+/* X4's direct mouse steering is what its cursor read does now (0xdd240, and cursor steering, 0xdd200, is not). */
+static int pstk_direct_mode(void) {
+    unsigned char *input = NULL, b[0x10], over = 0; /* b: +0x9053..+0x9062 */
+    return read_local(X4B(pnat_base, PNAT_INPUT), &input, 8) && input &&
+           read_local(input + 0x9053, b, sizeof(b)) && read_local(input + 0x9128, &over, 1) && !b[3] &&
+           !b[4] && b[5] && b[0xf] && (!b[6] || over);
+}
 static void pstk_cursor_run(void *controller, unsigned scope) {
     volatile unsigned char *flight = PNAT_U8(PNAT_FLIGHT);
     unsigned char was = *flight;
@@ -28,9 +35,29 @@ static void pstk_cursor_run(void *controller, unsigned scope) {
             InterlockedIncrement64(&pstk_cursor_own);
         }
     }
+    /* Direct mouse steering, in the read the record takes: from this client's own way of the mouse, and X4's ramp goes on
+     * from its own last value (there stands what the last step replayed: six steps old, or another player's). */
+    const int direct = pstk_capturing &&
+                       (!scope || (scope == pstk_capture_slot && !pstk_cursor_live_set)) && pstk_direct_mode();
+    const int kept = direct && pstk_capture_slot >= 2;
+    if (kept) {
+        pstk_direct_swap();
+    }
+    if (direct) {
+        volatile float *out = PNAT_F32(0x2f4b738), *way = PNAT_F32(0x2f4b744);
+        for (unsigned i = 0; i < 3; i++) {
+            out[i] = pstk_cursor_live[i];
+        }
+        if (way[0] != 0.0f || way[1] != 0.0f || way[2] != 0.0f) {
+            InterlockedIncrement64(&pstk_direct_read);
+        }
+    }
     __try {
         pnat_fn.cursor_original(controller);
     } __finally {
+        if (kept) {
+            pstk_direct_swap();
+        }
         if (window) {
             *flight = was;
         }

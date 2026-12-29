@@ -147,6 +147,11 @@ static int view_attention_locked(view_attention_fn native, x4_component object) 
     view_roll();
     ++view_points_counts.calls;
     ++view_points_counts.frame_calls;
+    int noted;
+    if (view_neighbour_note(object, &noted)) {
+        view_kept_object = object;
+        return noted;
+    }
     if (view_rows_armed) {
         view_caller_note();
     }

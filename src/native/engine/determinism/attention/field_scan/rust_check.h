@@ -23,6 +23,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fsc_built), volatile int6
 _Static_assert(_Generic(&(fsc_built), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fsc_built: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fsc_grids), volatile int64_t), "c_api.rs state fsc_grids: not the C type");
 _Static_assert(_Generic(&(fsc_grids), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fsc_grids: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fsc_flats), volatile int64_t), "c_api.rs state fsc_flats: not the C type");
+_Static_assert(_Generic(&(fsc_flats), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fsc_flats: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fsc_no_class), volatile int64_t), "c_api.rs state fsc_no_class: not the C type");
 _Static_assert(_Generic(&(fsc_no_class), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fsc_no_class: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fsc_no_negative), volatile int64_t), "c_api.rs state fsc_no_negative: not the C type");

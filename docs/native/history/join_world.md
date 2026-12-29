@@ -138,6 +138,12 @@ registrations are the engine's own.
   The player's autopilot (PlayerAutoPilotBehaviour2) keeps its target's runtime ID, which is each process's own: the
   record says only whether it is the model's target, and the joiner writes its own number. A loaded EvasiveRoll takes
   the save's time as its start, as the other kinds with a start time do (load_steer).
+- 28 Dec: the point a CrazyIvan (0x2c4dcf0) flies at goes over too. Its step (0xed5aa0, slot 17) chooses it once, at the
+  second of its three times: 10,000 m to the ship's left or right from where it is then (+0x40..+0x4b), and sets the phase +0x18
+  to 1. The phase went over, the point did not: the joiner's ship flew at what the new behaviour's memory held. Test
+  game late-heat-0296m17: one ship of 730,988 objects, apart in the first step, wanted speed alone unlike (at the host
+  181.8 m/s ahead and growing, at the friend 178.8 and steady). In phase 0 the point is the memory's: zeros. All 47
+  kinds were read again for fields that their steps write and nobody carries: this was the only one.
 - 5 Dec: the model's two constructor draws (+0x33c, +0x340) are each process's own: in a three-client session two
   savers' packages differed in exactly these 8 bytes for 55 ships while the present clients stayed in step. The
   record holds zeros there and the joiner keeps its own draws, as each present client does.
@@ -197,6 +203,16 @@ switch from the save's jobs element. The joiner turns it off after every import 
 the admission sets the switch and the engine's flags as the session had them, with its schedule. The engine object
 outlives the main menu's game with its running flag set, so its update ran on the first frame after the load
 without any Init: that flag is held off as well.
+
+- 27 Dec: Init puts every finished ship on its job's active list, also the one that is finished and still on the
+  waiting list, where the session has it alone. The job then counts a ship more on the joiner and is full one ship
+  too early. Counted in the join at step 5,198: the session has 24 active ships of one job, its save 25 finished ones,
+  one of them on the waiting list; all other 1,210 jobs agree. 2 of 30 joins had such a job; in the other one the
+  host's war script ordered seven ships 4,100 steps later and the joiner's none (fits, not proven: its save is gone).
+  A session that began by a load (every Continue, every Resync) has the double on every PC, and for good: X4 puts the
+  ship on the active list again when it leaves its shipyard (`0xf07de0`), without looking. A guest cured alone would
+  have one less than they. So every PC takes the waiting ships off the active lists behind every load, before its first
+  step or its admission (`join_jobs_once`; status `job_ships=jobs:ships that stood twice:in so many jobs`).
 
 ## Pending events: EVQ, EVQT, ANIT (3 Nov; 19 Nov; 5 Dec)
 
@@ -511,6 +527,10 @@ buffer is cleared first because the macro reader writes only the name's bytes; t
   and each session tick is made as `0x1169a90` makes it: the listener registered for type 19, the event with the key of
   the state the listener waits for and the part template's name, posted at the session's time. With ANIT and the
   boot hold changes a late join was equal at the handover and in every census for about 8,400 ticks.
+- Storage ticks (on since 27 Dec): a ship that goes into a station's store, or comes out of it, holds its bay until the
+  animation's tick; the listener's end (`0x116e8e0` store, `0x116e930` retrieve) sets the bay free. The switch
+  native_gate_join_storage_ticks was made in December and stayed off, unplayed. Of our late joins two left a tick with
+  no known listener (JOIN_ANIT_OTHER listener=0 why=2), and both split: the bay stayed taken at the guest alone.
 
 # More from the first half's comments
 
@@ -1096,6 +1116,13 @@ parties (none or two: the record is left) and posts each event through the same 
   child without a portable ID at T (a part of a ship under construction, keyed only once built) is recorded by its
   runtime ID, which the joiner's load keeps.
 
+- 27 Dec, the second key: it is the number X4 gave the group's name on this PC, in the order names were first met.
+  A player's own loadouts are read before X4's station plans, so two PCs number them otherwise. The package carried
+  the session's number: a guest wrote the value into another group of the same station, or into none. In a test game
+  three turrets of one yard had 0 shield on the host and 9,500 on the guest from the first common step on. The package
+  now carries a key made of the name (`slotw_number_key`), and the session's number only for the count: ` shgr_names=`
+  in the status row, groups whose name has another number here, and groups without a readable name (0: none).
+
 ## Ship words: SHPW (5 Nov, off)
 
 A watch on four traders and miners showed their ship objects apart from the load on in +0x3b0..+0x3bf (four floats:
@@ -1432,3 +1459,249 @@ list goes to the crash notes by name (`JOIN_LSTN side=`), at most 64 an admissio
 
 NOT PROVEN: that this order is what parted that game. The next join shows it: `lstn_groups=` written above 0, and the
 `JOIN_LSTN` notes name whatever is still unlike.
+
+## 2026-12-27: the mining nodes of an asteroid beside a player
+
+MEASURED in late-field-0296b (player 1 parked in an asteroid field): 15 objects of the host were missing at the player who
+came in, all of them `U::MiningNode`, children of two asteroids whose attention was 9. READING: the asteroid's own step
+(slot 674, 0x36d5e0) makes nodes at random places while the player pilots and the attention is above 8, and takes them off
+otherwise; a save has none, and our admission writes the attention straight into the asteroid. So the joiner made its own
+nodes in its first step, with other draws, and the host kept the old ones.
+
+`x4/physics/mining_nodes.h`: the one call in that step which asks whether the player pilots answers "no" while the join is
+quiet (`mt_quiet`, T-6 to T+2) on every client. X4 takes the nodes off itself, and in T+3 all of them make new ones. The
+crash note `JOIN_NODES in=1` says the call is ours, `held=` in the next join's row how often it said no.
+A node somebody is drilling at that moment is gone for a third of a second and comes back whole at another place.
+
+The same day, late-field-0296lj2 and late-dockseat-0296lj2 (both into the busy test world): now the player who came in had
+80 and 51 nodes more than the host at the join's first step. MEASURED: `created_extra=80:0` in its row JOIN_ADMITTED, so
+they were there before the admission: X4's loading frames step the asteroids with player 1 in the seat, and the call was
+ours from the admission on only. `join_load_hold` takes the call before the load now, and while the load is held (the
+regions' own hold, until the admission) the answer is "no". JOIN_LOAD_HOLD says `nodes=`, how often. NOT PLAYED when
+written.
+
+## 27 Dec: two rocks touched beside a ship (x4/physics/write_back.h)
+
+A test on the busy field save: a friend came in at step 2,334, and in 2,336 one ship steered otherwise there. Both PCs
+wrote every body of 2,335 down: all alike but one. Two rocks had touched, and the second body of the faster one stood
+where the rock is behind the push at the friend, and where it would have been without the push at the host. Behind the
+physics step (0xba600) X4 asks for all bodies (0xb4540, the order of the slots) and writes each back (0xbfb00): for a
+body that can be pushed it tells the owner's controller the new speed, then it puts the body where its owner is. The
+second body, the one the steering's questions find, has no speed of its own; before the first one in the walk it gets the
+place from before the push. Slots are used again as bodies come and go: at the host 94 of 687 objects with two bodies had
+the second one first, at the friend, whose load had just made them all, none. A rock pushed by less than X4's own
+threshold keeps its second body's place on both.
+Now every PC walks the pushed bodies first, by their portable names (a pushed ship also asks for a new path, and those
+requests stand in a line), then the others that can be pushed, then all that only follow. X4's own first walk of the step
+(0xba6d0) only reads each owner's place and speed and needs no order. It changes a body's place by less than one step's
+push, in every session, on every PC alike.
+
+Shots that grow (27 Dec, late-walk-look-0296m13): a railgun's shot is a ray that grows out of its barrel. X4's save
+writes as the growth's start the start of the controller inside, which answers 0 for a shot that stands still, so
+every load makes a railgun's shot in flight as long as it can get at once. A friend who came in half a second after two
+such shots saw them strike a ship in its first step; at the host they were still on their way four steps later, and
+that ship was already gone. BULLET's record kept the start all along (motion +0x90) and carries the shot's place and
+turn now too (+0x60, 48 bytes that were 0 before); the joiner's shot takes both. `flight=` in JOIN_SHOTS counts them.
+
+Things on their way to the ship that picks them up (27 Dec, x4/join/picked_up.h; first written on 25 Dec by another hand
+as a new kind of LDC, which no lobby server lets through). READING, no game has shown it: X4's StopAndAlignController turns
+such a thing out in two seconds and glides it beside the ship in two more, and ships steer round it. The save writes where it
+began (+0x20), where its stop ended (+0xf0) and its place beside the ship (+0xb0) without coordinates below 0.1 mm and the turns
+as angles. The package's text part carries these numbers whole, with the spin, the clock and the byte that says the stop is
+over (records c_pickups); the joiner writes them over its load's. Until the stop is over X4's own getter writes +0xf0 anew
+with every question. Crash rows JOIN_PICKUPS_SAVED (host) and JOIN_PICKUPS (joiner): `other=` above 0 says that the case was
+there. C tests. C only.
+
+Whose turn it is among a ship's turrets (28 Dec, x4/join/turret_turns.h). MEASURED (door-look-0296m15-late, both logs): 36 steps
+behind a join that was alike in everything our sums hold, a gun of one ship of 310 turrets fired at the friend alone; its rows
+JOIN_LOOK_GUN say that the ship's turrets had chosen their targets five steps sooner and seven later there. A ship's turret pass
+(0x4f0bc0, from Defensible's and Container's Move) lets 25 of its turrets update a step and keeps the place in their row in the
+manager at +0x6b0, word +0xa8. Import starts it at 0, and no save has it. A turret's own next time (TURT) was carried all along,
+so it was due in the same step and got its turn in another. The package's text part carries the place of every ship that takes
+more than a step for a round, or stands elsewhere than at its first turret (records c_turret_turns); the joiner writes it, and 0
+for the rest. Beside it a sum of the turrets' portable IDs in their row's order: `unlike=` in the crash row JOIN_TURNS above 0
+says that a ship's row has another order at the joiner, which the place alone does not cure. Crash rows JOIN_TURNS_SAVED (host)
+and JOIN_TURNS (joiner); `other=` above 0 says that the case was there. C tests. C only.
+
+Every word of every object (28 Dec, x4/join/every_word.h, a diagnostic). The causes of late partings were found one at a time,
+each after it had done harm, because nothing we write holds a field we do not know of: the turrets' turn above had stood wrong
+at every late join. With X4MP_JOIN_LOOK every PC now writes, once after step T+1, x4lan-census-w.txt: for each place of each
+class of objects, and of the blocks of X4's allocator that its words point at, how many are not 0 and eight sums over the
+objects by portable ID. Addresses of objects and runtime IDs count as portable IDs, addresses in X4's image as places there, all
+others alike. Two files side by side name every field that stands otherwise at the joiner. Words X4 never wrote are unlike too,
+and each PC's own (view, sound). Read only; some seconds once.
+
+## 28 Dec: the nodes' dice, and the break-up's key
+
+MEASURED in late-field-0296m15 (a friend came in at 2,452 beside an asteroid field): in 2,454, the first step behind the quiet,
+one number too many at the friend, 101 mining nodes against 100, for about 14 rocks of seven or eight nodes each; everything else
+alike, the guns too. READING: X4 (0x36e990, called by the asteroid's step at 0x36d6ae) gives a node a share of the rock's wares
+by the thread's word until all is shared out, one rock behind the other. That word is set alike once a step; a joiner whose rocks
+stand in another order, or one draw more before them, deals otherwise. Where a node lies comes from the rock's own seed.
+`mnode_make` stands in that call now, armed with the other one: each rock's nodes draw from (step, portable ID), and the thread's
+word is as it was behind it. With X4MP_JOIN_LOOK the row JOIN_LOOKED says nodes=rocks:order, one sum over the names of the rocks
+in the order X4 took them. NOT PLAYED when written; whether the order differs too, that row will tell.
+
+READING, the same evening: the break-up of a rock (determinism/random/breakup_rng.h) was keyed by the parent's runtime ID. That
+is alike on PCs that loaded the same save, and another one at a player who came in later; so a piece's wares, and a miner's
+hold, would part there. Keyed by the portable ID now. Late-join test games had two to four break-ups each in ten thousand steps
+and no world compare that reads the pieces.
+
+When a missile asks whether it is to explode (28 Dec, x4/join/fuses.h). MEASURED (wall-0296m15-late-look-on, both
+logs, joined 3,291): a guided missile made in step 2,384 had the same steering on both PCs to its last step; at the
+friend it exploded in 3,412, at the host in 3,413, its turret's next one came a step apart too, and the shared numbers
+parted in 3,414. X4 (0x566d20, the Move of every explosive) asks at most every 0.05 s whether the target is near enough
+(0x606940, a look 0.25 s ahead) and keeps the time at +0x420; the constructor sets it to -1, neither save nor load has
+it. The session's clock grows by the same 0.05 each step (its bits, 11,295 steps of that game), and the time has to be
+above the last one + 0.05: every other step. A joiner's missiles all asked in the first one, the session's in the
+beat they had. The package's text part carries the time of all that asked in the last tenth of a second (c_fuses); the
+joiner writes it, and -1 for the rest, which ask in the next step everywhere. `other=` above 0 in the crash row
+JOIN_FUSES says that the case was there. C tests. C only.
+
+The order of a ship's parts (28 Dec, x4/join/part_rows.h). MEASURED (late-heat-0296m15-c, joined 2,345): of 1,682 hits
+out of sight one was unlike, step 2,439, 101.898 damage at the host and 1,470.65 at the friend; the ship's hull stayed
+apart and the friend was out in 2,874. READING: such a fight (0x4f2c10) takes the attacker's weapons in their row and
+throws one die for each, whether it counts at all: same dice, other weapons. The rows hang off a component's +0xb0 (0x30
+bytes a kind, at +0x18 the same kind one deeper); 0x3d79f0 adds a part to those of everything above it, always at the
+end (0x997de0), 0x3d7ef0 takes one out and leaves its place empty, 0x998000 closes the empty places. So their order is
+the order of the building, and a load's the save's. KIDS found that of the lists of children (in this game 366 of 827
+were in another order at the friend) and puts those right, not the rows. The host now names every row of a ship or
+station that does not stand by ascending portable ID, in the package's text part (c_part_rows); the joiner puts these
+so and every other by ascending ID, so nothing is assumed of a load. A named row costs two words and one for four
+parts (their places by ascending ID); with no room left (JOIN_ROWS_WORDS) the host says from which ship on, and the joiner
+leaves those as they are (over=). The room was 49,152 words at first, for a native Linux joiner refused a text of more than
+1 MB. MEASURED (txr-gone-new2, a new world nobody had loaded, third player joined 5,062): full behind 4,168 named rows,
+34,993 rows left as the load made them. In a loaded world most rows stand by ID; in a new one they stand by the building.
+Now it is 1,048,576 words, and the native Linux joiner takes 32 MB. A part's own note of its rows (+0x90) has the
+kind and the depth, no place. `other=` above 0 in the crash row JOIN_ROWS says that the case was there, weapons= that it
+was one for a fight. C tests. C only.
+
+The ships in a sector (28 Dec, the same file; C133). MEASURED (wall-0296m17-late, joined 3,291, parted 6,086): in all 82
+steps up to 3,890 in which a harmful field hit the same ships on both PCs it hit them in another order, zone after zone at
+the friend, as they had arrived at the host. READING: zones, sectors, clusters and the galaxy keep the same rows (+0xb0),
+of ships first (Space's slot 637), and 0x3d79f0 adds a ship to those of everything above it. A field's pass (0xee16a0, by
+0x7ee230 over the sector's row) works out one ship after the other on one row of dice, and the last throw sets when the
+next pass comes. MEASURED, the dice worked out again: at 3,849 the friend threw 41 before it, the host 40, with every hull
+and shield alike; next pass 3,870 against 3,871, and from there on other damage, until a ship died two steps sooner. So
+the rows of the five kinds of space go along too. A row held 4,096 parts at most; the galaxy's ships may be more: 16,384.
+Of the functions that call 0x7ee230 only the field throws dice; the others are the game's start, the player's own pass,
+the map and ventures. Who else reads the rows without it is not looked through. Save and package are of one step, so a
+ship that leaves the sector behind it leaves the same row on both PCs (its place stays empty, the others keep their
+order); a ship that only one of them has in the row leaves that row as the load made it: apart=, bare= names the space.
+spaces= counts rows of spaces that stood in another order, ships= those of ships.
+
+The physics of the other players' sectors (28 Dec, x4/join/scenes.h). MEASURED (late-drop-0296m15 T 2,274 and
+late-sat-0296m15 T 2,075, three players in three sectors, the third joins): 1,150 bodies at the host, 146 at the joiner,
+983 missing, and out of step in the first steps. READING: X4 makes a thing's body when its level rises over 7 (slot 701
+of U::Destructible, 0x51aa10, then slot 904, 0x51bb90), in the physics scene slot 943 answers for its zone; no scene, no
+body, and it is not asked again but for ships (0x7cc810). X4's own answer is scene A for player 1's sector only. Our table
+of scenes for the other players' sectors (view_scenes.h) was made in step T+1 and slot 943 put in at the end of the
+admission, both behind the levels. Two players in one sector never showed it: scene A serves both. The host now names
+the table in the package's text part (c_scenes): the sector and the anchor's zone of every scene, how long an empty one
+waits, and which view point held which. The joiner makes the table, anchors and slot 943 before it writes a level; a
+thing that rises over 7 beside another player goes through X4's own change; what is without a body behind it and has
+one in the session is made by X4's maker before the places are written. Where the session has player 1's sector in a
+scene of the table, the joiner exchanges it with scene A, where X4's load put player 1's bodies. All walks of the join
+over the physics scenes (shapes, contacts, pairs, places, look) knew X4's three only; they take ours too. Crash row
+JOIN_SCENES: others= above 0 says that the case was there, left= bodies still missing. A joiner who cannot do it, or has no
+such sector or zone, is refused (world:scenes_off, world:scenes_missing); a host whose scene hangs on a zone that is gone in
+T is busy in that step (scenes_anchor) and the relay asks for a later one, for the bodies' places are in that zone's
+frame; asked before X4's save, on every saver alike. a= says whether scene A hangs on the
+same zone at both, also with two players. C tests, no game yet. C only.
+
+A new scene stands still in its first step (28 Dec). READING X4 0xba600: a scene is made with the clock -1 (+0x28), and the
+first Step only writes the time into it and into its physics system (+0x678), nothing else. The host's scenes were stepped
+long ago; those the joiner makes in its admission were not, so in T+1 everything beside the players there kept its place,
+its pushes and its touches for one step. MEASURED (third-three-0296m17t2, T 2,371): 2 touches at the third player against
+14 at the host in T+1, 14 on both in T+2; 12 things out of step. With player 1 in the table's first scene (B) nothing
+showed: X4 steps B itself while it loads. Now the new scenes take the clock of the stepped ones at the end of the
+admission (`join_scenes_clocks`, row JOIN_SCENES_CLOCK: set= above 0 with the case there; waits= the parts of shapes that
+still wait for a file, 0 wanted, see shape_order.md). C only. No game yet.
+
+The table of scenes grows (28 Dec; found by share-audit in the joined lines, READING, never played). Since row 163 a session
+makes one more scene when every one is held or rests, while a joiner made the start's number only: a sector at a later place
+got no scene here, that is no floor and no hulls, and where it was player 1's own sector X4's word for scene A became empty.
+Now the package says of every place whether it has a scene, the joiner makes as many (JOIN_SCENES_CLOCK grown=), and where
+X4 makes none the join ends before a level is written (why=create). Also carried: which sector left a scene, for that
+sector gets it back (view_scenes.md); also when everybody is together at T but has parted before, so that who parts next gets the
+same scene on every PC: then the table is made at the end of the admission and not in the first own step. And the save waits while a scene that was left still has bodies in it (`scenes_rest:N`, some 60 steps): its sector
+is not in the table any more, so the joiner could make none of them. C tests. No game yet.
+
+The rocks around the players (28 Dec, x4/join/rock_cells.h). MEASURED (late-walk-look-0296m17t, joined 2,024): in step 2,822 a
+rock came out of its cell at the friend turned by 72.000 s of its own spin; late-dockseat and three games beside a field
+the same way. READING of X4: a region's rocks are records in the cells of a store around each player (0xeea8a0 fills them
+by distance, 0xee7290 makes a cell's records, 0xee6870 hands a field its list there); a record has the time it was made
+and its spin, so its turn at any time follows from both. When somebody is near, the record leaves the cell for good and
+becomes an object; when nobody is, the object goes back as a record. No save has the records and a load leaves the stores
+empty (join_zref_own, 0 in every game), so the joiner made all of them anew with the time of its own first pass. Rocks
+that were objects at T are saved and agreed; the others differed until somebody came near one. The first plan was that
+every PC empties and refills its cells at a join; that touches the players who play and is dropped. The session is only
+read: the host names each store in the package's text part (c_rock_cells): the grid, whom it is for, the cells in the
+order of X4's list, each cell's zone, fields and records, the resource area of a record by its sector and place. The
+joiner fills its empty stores in the admission, before the zones' holds, by X4's own hand-over of a list; a zone gets the
+pointer count and the hold X4 gives it. X4 lets every field with resource areas wait for them after a hand-over; so the
+fields that wait at the host are put in last and the tree is emptied before them. Then the stores are read once more as
+the saver reads them: `same=1` in the crash row JOIN_CELLS says word for word. No region pass, no wait for anybody. No
+room (JOIN_CELLS_WORDS): why=over, and the joiner makes its own as before. C tests. C only. No game yet.
+
+Two more reasons for the saver to wait (28 Dec). A dead player: MEASURED in txr-hz-new3 (0296m20), player 1 died in 4,404 and
+lived again in 4,419, the save was step 4,415; the friend loaded all of it, refused (death_at_T) and nobody asked again. The
+saver now asks what the joiner asks, before X4 saves: 'player_dead:N', busy, and the relay asks for a later step. A scene made
+behind the physics of the save's own step (vsc_create): X4's next step only sets its clock at the session, while the joiner's
+has one already (join_scenes_clocks), so its things would move a step early (READING, share-audit): 'scenes_new:N', busy.
+
+Ships that wake stay where they are (28 Dec, x4/join/stay.h). The third player's first two games on 0296m20t2, with the
+other sectors' physics, clocks and files as the session's, were still out in his first step. MEASURED (the whole world of
+T+1 on every PC): srv-far-6, 3 of 280,373 things unlike, third-three 10 of 729,221, all of them ships of one zone, in
+their motion alone; just these had a body elsewhere in the admission (JOIN_BODY_FAR, 725 to 4,299 m), at the same height
+to the last bit and two of them on one plane, as after a push out of a box. READING of X4: Ship::vfunc701, a ship's
+answer to a change of its level, looks for a free place around it (0x835b80) and puts it there when its byte +0xb58 is 1,
+the ship is free in space and X4 loads nothing (appStateFlags & 4). A load therefore leaves a ship inside a box of a
+station; our admission makes the same change when the load is over. The body was put back (JOIN_BODY), what the step
+computes the place from was not. The byte is X4's own: a script command sets it, the save keeps it, only the save and
+this one place read it. It is 0 while the admission's levels rise and gets its value back behind them (row JOIN_STAY:
+ships=, back=). Not touched: a common load and the safe join, where every PC wakes the other sectors behind the load and
+X4 moves the same ships on all of them. C only. No game yet.
+
+28 Dec, a third player while the second walks (third-foot-0296m20t2). MEASURED: player 2 was on foot in his ship at step 2,961,
+the save was made, the third player loaded it whole and stopped with number 91 (join_resume=foot_at_T); the two others
+played on. The notes say 'while one of them walks there is no save'; no such wait was ever written. The saver now asks
+what the joiner asks (join_player_on_foot) and answers busy (on_foot:k): players 2 to 8 on foot or at a post of another ship,
+player 1 between seat and floor. The relay asks 20 times at once as before, then every three seconds until two minutes
+after the first question, for every busy; the players read whom the friend waits for. To carry the walk itself is still open.
+Somebody who LEFT while on foot or dead stays so for good (share-audit, READING): nobody waits for them, the friend is sent
+away at once (`gone_on_foot:k`, `gone_player_dead:k`, reason unsupported_module). To end such a walk at the leaving is open.
+
+## 2026-12-28: the mining nodes at a load of all PCs together
+
+MEASURED (sj-field-0296m16safe, x4-ryzen3, a safe join beside an asteroid field): out of step at step 1 behind the
+common load. Of 726,934 things in the lists of the whole world one was unlike: a mining node, the seventh on one
+rock at the host, while the friend had six there; the other eight rocks beside player 1 had as many on both.
+
+READING: X4's loading frames step the asteroids too. With player 1 in his seat beside a field they make the nodes,
+and how much of the rock each holds comes from the thread's dice, which nothing of ours sets in a load. The cure of
+the late join (each rock from its own dice, nobody pilots while the join is quiet) was armed for a late join only.
+
+Now `gate.load_requested` arms it for every load of a session (`mnode_load`), and nobody pilots until the first step:
+the nodes are made in step 1, from the step and the rock's name. Not asked for in the frames themselves, because how
+many there are and when the names are there may differ. Rows: `LOAD_NODES in=1`, and behind the first step with nodes
+`NODES tick= rocks= order= held= unnamed=`, which must be alike but for held.
+
+## 2026-12-28: what a person does next (x4/join/next_clip.h)
+
+MEASURED (radar-0296m23-late, the main PC, both logs, joined 5,115): of 729,032 things in the lists of the whole world
+one was unlike at 7,200, a person at the station. CHARACTER_PLAY_ROW: at the host she began a clip of 84 steps in 5,085
+and one of 222 steps, standing, in 5,169, that one again and again; at the friend the short one began again in 5,169, with the
+same dice, and every 84 steps to the end.
+
+READING of X4: an animation is a row of clips (U::BodyClass's state, at an NPC's +0x5a0): +0x1f0 the row it is in, +0x200 the
+clip there, +0x1f8 the row a script has asked for next, +0x208 its first clip, +0x211 to +0x215 the marks. The Move
+(0x380dd0) goes over to the next row when the clip is at its end, else it begins the same row anew. The save (0x379d90)
+writes both rows, the load (0x3793b0) reads the running one only. Behind a load of everybody together all PCs lose the
+same; behind a late join the joiner alone.
+
+The package's text part carries what waits (c_next_clips), the joiner writes it for all who are in the same row of clips as in the
+session. X4's Move takes the waiting row's number without a look at how many there are, so nothing is written where the
+running rows differ (`apart=`) or no clip runs yet (`still=`). `other=` above 0 in the crash row JOIN_CLIPS says that the
+case was there. The load has begun the clips by then: in that game four people's clips ended in the same steps on both PCs.
+C tests. C only. Not played.

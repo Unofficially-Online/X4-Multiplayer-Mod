@@ -13,12 +13,14 @@ Every step comes from a real event: the restart's phases (rejoin.Watch: saving, 
 round, the continued session's own log lines (save read, missions, players placed, ships back), X4 started and its menu
 up (LobbyGame), the page's phases (preparing, joining, hosting, waiting, loading: the flow's state, with the players'
 rows and the load second), the X4 log's load rows ("Loading saved game ... first pass", "second pass"), the relay's
-STALL rows (who still loads) and the first game steps (a gate row at tick >= IN_GAME_TICK, or the relay's tick). The
-time inside a step is filled in from measured restarts (EXPECTED_S): the bar never runs on a timer alone and never moves
-back; a step that takes longer than measured says so (SLOW) instead of sitting at 99 %. The expected times grow with the
-save's size and the players, and this PC's own last load of the session replaces them (Feed.learn); once this PC's load
-is done the load step says whom everyone waits for, with a counter, and fills only as the others' loads finish (the
-relay's STALL / STALL_END rows, every player's board): never near the end while another PC still loads (14 Dec).
+STALL rows (who still loads) and the first game steps (a gate row at tick >= IN_GAME_TICK, or the relay's tick).
+
+The bar (28 Dec; loadtime.py) is the time gone / (the time gone + the time still expected). What is expected comes from
+what this PC needed before, for any save, by part of the load and by step (load-times.json, kept over weeks and
+updates), a PC's first time from other PCs' middle values; every event corrects what is still to come. While the others
+load, the slowest player's rest counts (every player's board). People are no part of it: while players join and the host
+has not pressed Start the bar stands. It never goes back, never leaps and never says 99 %; a step that takes far longer
+than usual says so.
 
 Measured (0.26.4, two PCs): a live restart on 9 Dec, host, 51 MB save, direct: saved 10 s, X4 closed and the
 next round 22 s, continued session 47 s, X4 up and the game open 32 s, players back 39 s, load until the game ran 108 s
@@ -35,7 +37,7 @@ import sys
 import threading
 import time
 
-from . import shop
+from . import loadtime, shop
 
 SWITCH = 'X4MP_PROGRESS'   # '0': no progress window
 VERSION = 1
@@ -49,7 +51,8 @@ RESYNC_PAGE_LINE = re.compile(r'Resync: (.+) \(\d+ s since the Resync\)\.$')   #
 TITLE_RESTART = 'The game went out of sync. It has been saved and is restarting for everyone.'
 SUB_RESTART = 'X4 closes and comes back by itself, straight into the game where you were. There is nothing to click.'
 
-# step: (label, measured seconds, the line when it takes longer than that)
+# step: (label, the seconds it may take before the window worries, the line then). What the bar expects: FIRST_S, then
+# this PC's own times.
 STEPS = {
     # X4 Online's own start (the X4 Online icon: helper.pyw --play, then x4ls lobby): measured 9 Dec on the owner's PC,
     # the lobby's first line to X4's menu 28 s (X4 pid 2 s after the lobby's start, its menu 26 s later)
@@ -115,6 +118,17 @@ KINDS = {
              'starts': 'X4 opens {n} more.'},
 }
 GAME_KINDS = ('host', 'continue', 'join')   # the waits a launch's 'later' line counts
+# what the bar expects of a step the first time on a PC (the middle of 205 players' waits, 28 Dec), where STEPS says how
+# long it may take: X4 mostly stays open and takes the game as it is
+FIRST_S = {'preparing': 14, 'joining': 14, 'host_wait': 10, 'x4': 10, 'players': 10}
+# a restart in an X4 that stays open (rejoin.inplace_words)
+STAYS_LABELS = {'closing': "X4 goes back to its menu", 'x4': 'X4 takes the game'}
+STAYS_SUB = 'X4 stays open and goes straight into the game where you were. There is nothing to click.'
+STAYS_NOTES = {'closing': 'X4 is still on its way to its menu.', 'x4': 'X4 is still taking the game.'}
+NO_WORD = 'Waiting for word'   # the time left when the player everyone waits for went silent
+TITLE_AGAIN = 'The game has been saved and loads again for everyone.'   # a restart of a game that was not out of sync
+SHORT_OUT = 'Out of sync: the game is restarting for everyone'
+SHORT_AGAIN = 'The game loads again for everyone'
 
 # step: (what the window waits for, what the player can do) when a step has had no event for STUCK_FACTOR times its
 # measured length (at least STUCK_MIN_S): the window never waits without saying so
@@ -197,6 +211,7 @@ PREPARE_ROWS = (
 )
 LOAD_FIRST = re.compile(r"Loading saved game '[^']*', first pass")
 LOAD_SECOND = re.compile(r"Loading saved game '[^']*', second pass")
+ENDED_IN_LOAD = re.compile(r'NATIVE_GATE SESSION_ENDED slot=\S+ cause=(?!resync)')   # a resync's end is no end of its wait
 GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d{1,18})\b')   # 20 digits: a gate that ends before its first step (no step)
 RELAY_TICK = re.compile(r'NATIVE_GATE tick=(\d+) ')
 RELAY_STALL = re.compile(r'NATIVE_GATE STALL slot=(\d+) tick=(\d+)')
@@ -240,29 +255,18 @@ def countdown_detail(left):
     return f'{max(1, seconds)}'
 
 
-TIME_CAP = 0.9   # time alone fills a step this far at most (its own events fill the rest)
-STEP_CAPS = {'loading': 0.42}   # the load: time fills it up to X4's first pass only (its rows fill the rest)
-
-# The load step's own places (14 Dec, load99-1: three players, 72 MB, one PC 3 minutes late: the bar sat at 93-96 % and
-# said "Almost there" while half the wait was still ahead). This PC's load (X4's passes) fills it up to OWN_LOADED;
-# the rest is the other players' loads, a share per player whose load the relay or the host saw finish; time alone
-# never fills it past the next real event, and nothing but every player loaded takes it past ALL_LOADED.
-FIRST_PASS = (0.45, 0.62)    # (floor, cap) from X4's first pass
-SECOND_PASS = (0.66, 0.76)   # ... from its second pass
-OWN_LOADED = 0.80
-ALL_LOADED = 0.95
 SETTLE_S = 1.0               # the relay writes the STALL rows of several late players together: then they count
+OTHERS_S = 20.0              # another player's load nothing is known of but that it goes on: at least this long still,
+OTHERS_SHARE = 0.5           # ... and half as long as it was waited for already (14 Dec: one PC was 3 minutes late)
+STARTS_S = 2.0               # everyone is loaded: the first steps
 
-# Expected times grow with what is known at the start (EXPECTED_S were measured on 42-51 MB saves with two players):
-# the save's size (the load and a joiner's download), every player past two (the load waits for the slowest PC), and
-# this PC's own earlier loads of the same session (LEARNED_FILE: the next load of the same save takes the last one's
-# measured times, scaled by the size if it changed).
+# How long a step may take before the window worries (Tracker.patience: slow, stuck) grows with the save's size (the load
+# and a joiner's download) and every player past two (the load waits for the slowest PC); measured on 42-51 MB saves.
 MEASURED_MB = 47.0
 SIZE_STEPS = ('loading', 'joining')
 SIZE_RANGE = (0.5, 4.0)
 PLAYER_SHARE = 0.15
-LEARNED_STEPS = ('preparing', 'host_wait', 'joining', 'loading')
-LEARNED_MAX_AGE_S = 12 * 3600
+TIMES_FILE = 'load-times.json'   # what this PC needed before (loadtime.Memory), beside the window's file
 SAVE_MB_ROWS = (re.compile(r'^continue: .*, (\d+(?:\.\d+)?) MB$'),           # the host's continued game
                 re.compile(r'unpacked to (\d+) bytes'))                         # a joiner's download of the host's save
 
@@ -283,25 +287,14 @@ def save_mb(text):
     return None
 
 
-def within(elapsed, expected):
-    """A step's progress from its time: 80 % at its measured length, then slowly towards 100 % (the caller caps it
-    below the step's next real event: TIME_CAP, or the cap of the step's sub-stage)."""
-    if expected <= 0:
-        return 1.0
-    if elapsed <= expected:
-        return 0.8 * elapsed / expected
-    over = (elapsed - expected) / expected
-    return 0.8 + 0.2 * (1.0 - 1.0 / (1.0 + over))
-
-
 class Tracker:
     """One wait's steps (KINDS[kind]), entered only forwards, with each step's real progress (floor) and detail; the
     snapshot is what the window draws. clock: time.time (tests pass their own)."""
 
-    def __init__(self, kind, clock=time.time, names=None, players=0, own_slot=0, started=None, learned=None, save_mb=None):
+    def __init__(self, kind, clock=time.time, names=None, players=0, own_slot=0, started=None, memory=None, save_mb=None):
         if kind not in KINDS:
             raise ValueError(f'unknown progress kind {kind!r}')
-        self.learned = dict(learned or {})   # step -> {'s', 'mb', 'players'}: this PC's last load of the session
+        self.memory = memory if memory is not None else loadtime.Memory()   # what this PC needed before
         self.save_mb = float(save_mb) if save_mb else None
         self.player_count = int(players or 0)
         self.stalled = set()       # the load: players the relay waits for (STALL rows) or the board says still load
@@ -310,22 +303,32 @@ class Tracker:
         self.own_loaded_at = None  # this PC's load finished (the relay or the host's board said so)
         self.stall_last = 0.0
         self.stall_first = None    # the load's first STALL row: this PC's own load was done (if the rows name others)
+        self.load = None           # this PC's load (loadtime.Load) from the 'loading' step on
+        self.late = False          # ... a join into a running game
+        self.rests = {}            # slot -> (seconds that player's load still takes, when the board said so)
+        self.silent = set()   # ... and whose launchers went silent
+        self.stays = False         # a restart in an X4 that stays open
+        self.again = False         # a restart of a game that was not out of sync (the host's Resync)
         self.kind = kind
         self.spec = KINDS[kind]
         self.clock = clock
         self.order = self.spec['steps']
         self.started = clock() if started is None else min(float(started), clock())   # a wait an earlier process began
+        self.foreign = started is not None
+        self.timed = set() if self.foreign else {self.order[0]}   # the steps this process saw begin (measured)
         self.current = 0
         self.entered = {self.order[0]: self.started}
         self.last_event = self.started   # the last real progress (a step entered, a step's own event): stuck()
-        self.floors = {}
-        self.caps = {}        # step -> how far time may fill it now (the next real event's place)
+        self.floors = {}      # step -> the share of it its own events say is done
+        self.floor_at = {}    # ... and the seconds the step had taken by then
         self.load_marks = set()   # the load's moments said in the launcher's log once each (Feed.load_mark)
         self.details = {}
-        self.best = 0.0
+        self.bar = loadtime.Bar()
+        self.trace = []       # (seconds gone, the bar): how true it was (truth)
         self.state = 'active'
         self.failure = None
-        self.hangs = False    # this PC's X4 went silent inside its load (Feed.load_hangs)
+        self.hangs = False    # this PC's X4 went silent inside its load (Feed.load_hangs), or the words of an X4 that is
+                              # late at its start menu (Feed.menu_late)
         self.ended_at = None
         self.names = {int(k): str(v) for k, v in (names or {}).items() if str(k).isdigit() and v}
         self.own_slot = int(own_slot or 0)
@@ -345,17 +348,31 @@ class Tracker:
     def index(self, step):
         return self.order.index(step) if step in self.order else -1
 
+    def people(self, step):
+        """A step that waits for people (friends join, the host presses Start): no part of the bar."""
+        return step == 'players' and not self.spec['restart']
+
+    def key(self, step):
+        return f'{self.kind}{".stays" if self.stays else ""}.{step}'
+
     def expected(self, step):
-        """The step's expected seconds: this PC's own last load of the session when it measured the step (scaled by
-        the save's size when that changed), else the measured restarts' time grown by the save's size and the players."""
-        seen = self.learned.get(step)
-        if isinstance(seen, dict) and isinstance(seen.get('s'), (int, float)) and seen['s'] > 0:
-            value = float(seen['s'])
-            if self.save_mb and seen.get('mb'):
-                value *= self.save_mb / float(seen['mb'])
-            if step == 'loading' and seen.get('players') and self.players_now() > int(seen['players']):
-                value *= self.player_factor() / self.player_factor(int(seen['players']))
-            return max(1.0, value)
+        """The seconds the bar expects of a step: what this PC needed before, else what other PCs did (FIRST_S)."""
+        if self.people(step):
+            return 0.0
+        if step == 'loading':
+            return sum((self.load.times if self.load is not None else self.load_times()).values())
+        seen = self.memory.step(self.key(step), self.clock())
+        if seen is not None:
+            return seen
+        if step in FIRST_S and not self.spec.get('until_menu'):
+            return float(FIRST_S[step])
+        return float(self.spec.get('expected', {}).get(step, STEPS[step][1]))
+
+    def load_times(self):
+        return self.memory.times(self.clock(), self.save_mb, self.late)
+
+    def patience(self, step):
+        """The seconds a step may take before it is called stuck, whatever this PC is used to."""
         base = self.spec.get('expected', {}).get(step, STEPS[step][1])
         if step in SIZE_STEPS and self.save_mb:
             base *= max(SIZE_RANGE[0], min(SIZE_RANGE[1], self.save_mb / MEASURED_MB))
@@ -371,17 +388,35 @@ class Tracker:
         return 1.0 + PLAYER_SHARE * max(0, players - 2)
 
     def measured(self):
-        """{step: {'s', 'mb', 'players'}} of this wait's steps that ran (entered and left), for the next load."""
+        """{step: seconds} of this wait's steps this process saw begin and end (a step that was not needed: 0)."""
         out = {}
-        for i, step in enumerate(self.order[:-1]):
-            nxt = self.order[i + 1]
-            if step in LEARNED_STEPS and step in self.entered and nxt in self.entered:
-                seconds = self.entered[nxt] - self.entered[step]
-                if seconds >= 1.0:
-                    out[step] = {'s': round(seconds, 1), 'mb': self.save_mb, 'players': self.players_now()}
+        for step, after in zip(self.order, self.order[1:]):
+            if step in self.timed and step in self.entered and after in self.entered:
+                out[step] = max(0.0, self.entered[after] - self.entered[step])
         return out
 
+    def measured_load(self, now):
+        """{part: seconds} of this PC's own load, None when it was not seen from its first pass on (a wait that ended while
+        the old game still ran is no load: such 'loads' of 1 to 13 s spoiled what the next one expected). Where the load
+        waited for another PC (X4 makes its first step only then), what this PC needed itself ends where its own load did."""
+        parts = self.load.parts(now) if self.load is not None else None
+        if parts and (self.stalled | self.loaded) - {self.own_slot}:
+            if self.own_loaded_at is not None:
+                parts['build'] = min(parts['build'], max(0.0, self.own_loaded_at - self.load.at['build']))
+            parts['prep'] = min(parts['prep'], 1.5 * self.load.times['prep'])
+        return parts
+
+    def truth(self):
+        """(mean, most) points the bar lay beside the true share of a wait that is over; None: too short to say."""
+        total = self.gone(self.ended_at) if self.ended_at is not None else 0.0
+        if total < 10 or len(self.trace) < 5:
+            return None
+        beside = [abs(shown - gone / total) * 100 for gone, shown in self.trace]
+        return sum(beside) / len(beside), max(beside)
+
     def label(self, step):
+        if self.stays and step in STAYS_LABELS:
+            return STAYS_LABELS[step]
         return self.spec.get('labels', {}).get(step, STEPS[step][0])
 
     def enter(self, step, detail=None):
@@ -393,8 +428,12 @@ class Tracker:
             now = self.clock()
             for skipped in self.order[self.current + 1:i + 1]:
                 self.entered.setdefault(skipped, now)
+                if skipped == step or not self.foreign:
+                    self.timed.add(skipped)
             self.current = i
             self.last_event = now
+            if step == 'loading':
+                self.load = loadtime.Load(self.load_times(), now)
             if step == 'back':
                 self.state = 'done'
                 self.ended_at = now
@@ -404,9 +443,34 @@ class Tracker:
             self.details[step] = detail
         return i == self.current
 
-    def floor(self, step, done, detail=None, cap=None):
-        """Real progress inside a step (a fraction its own events say; cap: how far time may fill it until the next
-        one); the step is entered first."""
+    def load_begins(self, at):
+        """The common load second (every player loads at it), as soon as it is known."""
+        if self.load is not None and self.load.part == 'menu':
+            self.load.at['menu'] = max(float(at), self.entered['loading'])
+
+    def load_late(self):
+        """This load is a join into a running game: its save is made and fetched first."""
+        if not self.late:
+            self.late = True
+            if self.load is not None and self.load.part == 'menu':
+                self.load = loadtime.Load(self.load_times(), self.load.at['menu'])
+
+    def load_part(self, part, detail=None):
+        """X4's log says that this PC's load reached `part`."""
+        if self.load is not None:
+            self.load.enter(part, self.clock())
+            self.last_event = self.clock()
+        self.detail('loading', detail)
+
+    def load_again(self, text):
+        """X4 starts again into the same load."""
+        now = self.clock()
+        self.entered['loading'] = self.last_event = now
+        self.load = loadtime.Load(self.load_times(), now)
+        self.detail('loading', text)
+
+    def floor(self, step, done, detail=None):
+        """Real progress inside a step (a fraction its own events say); the step is entered first."""
         if self.index(step) < self.current:
             return
         self.enter(step)
@@ -414,9 +478,8 @@ class Tracker:
             value = max(0.0, min(1.0, float(done)))
             if value > self.floors.get(step, 0.0):
                 self.last_event = self.clock()
-            self.floors[step] = max(self.floors.get(step, 0.0), value)
-            if cap is not None:
-                self.caps[step] = max(self.floors[step], min(1.0, float(cap)))
+                self.floors[step] = value
+                self.floor_at[step] = self.clock() - self.entered.get(step, self.clock())
             if detail:
                 self.details[step] = detail
 
@@ -492,7 +555,12 @@ class Tracker:
         self.load_moved()
 
     def board(self, rows):
-        """Every player's load as the board shows it (loadview.view rows): the others' loads once this PC's is done."""
+        """Every player's load as the board shows it (loadview.view rows): what each still takes, and the others' loads
+        once this PC's is done."""
+        now = self.clock()
+        self.rests = {row['slot']: (float(row['left']), now) for row in rows or () if isinstance(row, dict)
+                      and not row.get('you') and isinstance(row.get('left'), (int, float))}
+        self.silent = {row['slot'] for row in rows or () if isinstance(row, dict) and row.get('state') == 'silent'}
         mine = [row for row in rows or () if isinstance(row, dict) and row.get('you')]
         if not mine or mine[0].get('state') != 'ready':
             return
@@ -529,17 +597,36 @@ class Tracker:
     def load_moved(self):
         self.last_event = self.clock()
 
-    def load_place(self, now=None):
-        """The load step's place from who has finished (None until this PC's load is done): OWN_LOADED, then a share per
-        other player done up to ALL_LOADED; time alone adds nothing there (the next real event is another player's)."""
-        now = self.clock() if now is None else now
-        if self.state != 'active' or self.step != 'loading' or not self.own_loaded(now):
-            return None
-        if self.own_loaded_at is None:
+    def load_rest(self, now):
+        """Seconds until everybody has loaded: the slowest player's."""
+        return self.slowest(now)[0]
+
+    def no_word(self, now):
+        """The player everyone waits for has a launcher that went silent: nobody can say how long it still takes."""
+        return self.state == 'active' and self.step == 'loading' and self.slowest(now)[1] in self.silent
+
+    def told(self, now):
+        """Everybody waits for another player, and his launcher says how long his load still takes: that time is shown,
+        however long this PC's own load would have taken."""
+        if self.step != 'loading':
+            return False
+        slot = self.slowest(now)[1]
+        return slot != (self.own_slot or 0) and slot in self.rests and slot not in self.silent
+
+    def slowest(self, now):
+        """(seconds, slot) of the player whose load takes longest (what each launcher says of its own PC: the board's
+        rows)."""
+        done = self.own_loaded(now)
+        if done and self.own_loaded_at is None:
             self.own_loaded_at = self.stall_first if self.stall_first and self.own_slot not in self.loaded else now
-        others = [slot for slot in set(self.players) | self.stalled | self.loaded if slot != self.own_slot]
-        share = 1.0 - len(self.still_loading()) / float(len(others)) if others else 1.0
-        return OWN_LOADED + (ALL_LOADED - OWN_LOADED) * share
+        rests = [(STARTS_S if done else self.load.rest(now), self.own_slot or 0)]
+        for slot, (rest, at) in self.rests.items():
+            if slot not in self.loaded and self.players.get(slot) != 'dropped':
+                rests.append((rest - (now - at), slot))
+        if done:
+            waited = now - self.own_loaded_at
+            rests += [(max(OTHERS_S, OTHERS_SHARE * waited), slot) for slot in self.still_loading() if slot not in self.rests]
+        return max(rests)
 
     def name(self, slot):
         own = slot == self.own_slot
@@ -552,35 +639,48 @@ class Tracker:
 
     # ---- what the window draws ----
     def fraction(self, now=None):
+        """The bar: the time gone / (the time gone + the time still expected), smoothly (loadtime.Bar)."""
         now = self.clock() if now is None else now
         if self.state == 'done':
             return 1.0
-        weights = [self.expected(step) for step in self.order]
-        total = float(sum(weights)) or 1.0
-        before = sum(weights[:self.current])
+        if self.state != 'active':
+            return self.bar.shown
+        gone = self.gone(now)
+        shown = self.bar.stand(now) if self.no_word(now) else self.bar.move(gone, self.rest(now), now)
+        if not self.people(self.step):
+            self.trace.append((gone, shown))
+        return shown
+
+    def gone(self, now):
+        """The seconds this wait has taken, without the time it waited for people."""
+        people = 0.0
+        for step, after in zip(self.order, self.order[1:]):
+            if self.people(step) and step in self.entered:
+                people += self.entered.get(after, now) - self.entered[step]
+        return max(0.0, now - self.started - people)
+
+    def here(self, now):
+        """The seconds the step the wait is at still takes."""
         step = self.step
-        elapsed = now - self.entered.get(step, now)
-        cap = self.caps.get(step, STEP_CAPS.get(step, TIME_CAP))
-        inside = min(0.99, max(self.floors.get(step, 0.0), min(cap, within(elapsed, weights[self.current]))))
-        place = self.load_place(now)
-        if place is not None:
-            inside = min(0.99, max(inside, place))
-        self.best = max(self.best, min(0.995, (before + weights[self.current] * inside) / total))
-        return self.best
+        if step == 'loading':
+            return self.load_rest(now)
+        if self.people(step):
+            return 0.0
+        expected, done = self.expected(step), self.floors.get(step, 0.0)
+        if done > 0:   # its own events: the more of it they have seen, the more they say of its length
+            expected += done * (self.floor_at[step] / done - expected)
+        return loadtime.still(expected, now - self.entered.get(step, now))
+
+    def rest(self, now):
+        """The seconds until the game runs, without the time it waits for people."""
+        return self.here(now) + sum(self.expected(step) for step in self.order[self.current + 1:])
 
     def left_s(self, now=None):
         now = self.clock() if now is None else now
-        step = self.step
-        expected = self.expected(step)
-        elapsed = now - self.entered.get(step, now)
-        floor = self.floors.get(step, 0.0)
-        here = max(expected - elapsed, expected * (1.0 - floor) * 0.5 if floor else 0.0, 0.0)
-        if elapsed > expected:
-            here = max(here, min(30.0, 0.15 * expected))
-        later = self.order[self.current + 1:]
-        if self.until_x4():   # a first game: the time until X4 is up (then it is the player's turn)
-            later = later[:later.index('players')]
-        return here + sum(self.expected(s) for s in later)
+        if not self.until_x4():
+            return self.rest(now)
+        later = self.order[self.current + 1:]   # a first game: the time until X4 is up (then it is the player's turn)
+        return self.here(now) + sum(self.expected(step) for step in later[:later.index('players')])
 
     def until_x4(self):
         return not self.spec['restart'] and self.has('players') and self.index(self.step) < self.index('players')
@@ -588,7 +688,9 @@ class Tracker:
     def slow(self, now=None):
         now = self.clock() if now is None else now
         step = self.step
-        return self.state == 'active' and now - self.entered.get(step, now) > self.expected(step) * 1.25 + 5
+        if self.state != 'active' or self.people(step):
+            return False
+        return now - self.entered.get(step, now) > self.expected(step) * 1.5 + 15
 
     def stuck(self, now=None):
         """(what the window waits for, what the player can do) once the step has had no event for far longer than
@@ -600,7 +702,7 @@ class Tracker:
         if step == 'loading' and self.still_loading() and self.own_loaded(now):
             return None   # another player's load: the relay goes on without a PC whose launcher went silent
         since = max(self.entered.get(step, now), self.last_event)
-        if now - since > max(STUCK_MIN_S, STUCK_FACTOR * self.expected(step)):
+        if now - since > max(STUCK_MIN_S, STUCK_FACTOR * max(self.patience(step), self.expected(step))):
             return STUCK[step]
         return None
 
@@ -656,19 +758,29 @@ class Tracker:
             steps.append({'id': step, 'label': self.label(step), 'state': state})
         step = self.step
         slow = self.slow(now)
-        out = {'kind': self.kind, 'state': self.state, 'title': self.spec['title'], 'sub': self.spec['sub'],
+        title, sub, starts = self.spec['title'], self.spec['sub'], starts_text(self.kind)
+        if self.again:
+            title = TITLE_AGAIN
+        if self.stays:
+            sub, starts = STAYS_SUB, ''
+        out = {'kind': self.kind, 'state': self.state, 'title': title, 'sub': sub,
                'restart': self.spec['restart'], 'step': step, 'step_label': self.label(step),
                'detail': self.details.get(step, ''), 'fraction': round(self.fraction(now), 4), 'steps': steps,
                'elapsed': duration_text(now - self.started), 'show': self.visible(),
                'hide_when_x4': not self.spec['restart'] and not self.spec.get('until_menu'),
-               'starts': starts_text(self.kind),
+               'starts': starts,
                'players': [{'name': self.name(slot), 'state': state, 'you': slot == self.own_slot}
                            for slot, state in sorted(self.players.items())] if len(self.players) > 1 else []}
+        if self.spec['restart']:
+            out['short'] = SHORT_AGAIN if self.again else SHORT_OUT
         if self.state == 'active':
-            out['left'] = 'Taking longer than usual' if slow else left_text(self.left_s(now))
-            if not slow and self.until_x4() and out['left'] != 'Almost there':
+            out['left'] = 'Taking longer than usual' if slow and not self.told(now) else left_text(self.left_s(now))
+            out['rest'] = NO_WORD if self.no_word(now) else out['left']   # beside the rows, which say who is waited for
+            if self.people(step):
+                out['left'] = out['left'].replace(' left', ' to load after the start')
+            elif not slow and self.until_x4() and out['left'] != 'Almost there':
                 out['left'] = out['left'].replace(' left', ' until X4 is up')
-            out['note'] = STEPS[step][2] if slow else ''
+            out['note'] = '' if not slow else STAYS_NOTES[step] if self.stays and step in STAYS_NOTES else STEPS[step][2]
             if slow and step == 'players':
                 waiting = [self.name(slot) for slot, state in sorted(self.players.items()) if state == 'waiting']
                 if waiting:
@@ -676,7 +788,9 @@ class Tracker:
             if step == 'loading':
                 self.load_texts(out, now, slow)
             stuck = self.stuck(now)
-            if self.hangs and step == 'loading':
+            if isinstance(self.hangs, dict):
+                out.update(self.hangs, stuck=True)
+            elif self.hangs and step == 'loading':
                 out.update(LOAD_HANGS, stuck=True)
             elif stuck:
                 out['left'] = 'This is taking too long'
@@ -685,7 +799,7 @@ class Tracker:
         if self.failure:
             out['failure'] = self.failure
             if self.failure.get('tone') != 'info':
-                out['title'] = ('The restart after the desync did not finish on this PC.' if self.spec['restart']
+                out['title'] = ('The restart did not finish on this PC.' if self.spec['restart']
                                 else 'X4 Online could not start X4.' if self.kind in ('launch', 'page')
                                 else 'This did not work.')
             out['sub'] = ''
@@ -746,7 +860,6 @@ class Feed:
         self.written = None
         self.thread = None
         self.stopped = threading.Event()
-        self.learned = None      # step -> {'s', 'mb', 'players', 'at'}: this PC's last loads (learned_path), read once
         self.save_mb = None      # the save's size the last log row said (a later round of the session: the same save)
         self.resync_words = None  # a resync's round: the page's last 'Resync: <words> (...)' line's words (resync_line)
         # (19 Dec) the host's round after a resync waits in a new 'continue' wait (its restart_host wait ended with the
@@ -769,9 +882,12 @@ class Feed:
                 return t
             info = info or {}
             self.info = dict(info)
+            memory = loadtime.Memory(self.times_path)
+            if self.save_mb is None and memory.loads:   # the session's save, before a row of this wait says its size
+                self.save_mb = memory.loads[-1].get('mb')
             self.tracker = Tracker(kind, clock=self.clock, names=info.get('names'), players=info.get('players') or 0,
-                                   own_slot=info.get('slot') or 0, started=info.get('started'),
-                                   learned=self.learned_steps(), save_mb=self.save_mb)
+                                   own_slot=info.get('slot') or 0, started=info.get('started'), memory=memory,
+                                   save_mb=self.save_mb)
             self.wait_id = str(info.get('wait') or f'{kind}-{os.getpid()}-{int(self.tracker.started * 1000)}')
             if info.get('step'):
                 self.tracker.enter(info['step'], info.get('detail'))
@@ -813,9 +929,10 @@ class Feed:
             if t is None or t.state != 'active':
                 return
             ended = (result or {}).get('ended') if isinstance(result, dict) else None
+            ended_text = str(ended).rstrip('.')   # a whole sentence brings its own full stop
             error = isinstance(result, dict) and result.get('error')
             if t.spec['restart'] and t.visible():
-                t.fail([f'The launcher stopped: {ended}.' if ended else 'The launcher stopped.'])
+                t.fail([f'The launcher stopped: {ended_text}.' if ended else 'The launcher stopped.'])
             elif t.spec.get('until_menu') or error:   # X4 never reached its menu, or the launcher failed: say why
                 t.fail([plain_reason(ended) if ended else 'X4 Online stopped before X4 was ready.'])
             else:   # a first game's wait: the player closed X4 or left the page (the page said any failure)
@@ -848,6 +965,7 @@ class Feed:
                 t.enter('menu', "X4's window is open: it loads its main menu now.")
             elif name == 'x4_menu' and t.spec.get('until_menu'):
                 t.enter('back')
+                self.learn(t)
             elif name == 'x4_started':
                 t.enter('x4', 'X4 is starting with the game.')
             elif name == 'x4_menu':
@@ -872,11 +990,20 @@ class Feed:
     def load_hangs(self, on):
         """loadguard.Guard: this PC's X4 went silent inside its load (the window offers to start it again), or it writes
         again. An answer to an earlier offer is no answer to this one."""
+        self.offer(bool(on))
+
+    def menu_late(self, words):
+        """menuwait.MenuWait: X4 is late at its start menu: {left, note, ask} for the window, None when it came."""
+        self.offer(dict(words) if words else False)
+
+    def offer(self, on):
         with self.lock:
-            answer_file(self.path).unlink(missing_ok=True)
+            again = bool(on and self.tracker is not None and self.tracker.hangs)   # the same offer, other words
+            if not again:
+                answer_file(self.path).unlink(missing_ok=True)
             if self.tracker is not None and self.tracker.state == 'active':
-                self.tracker.hangs = bool(on)
-                if on:   # it asks for an answer: also when the player closed the window earlier in this wait
+                self.tracker.hangs = on
+                if on and not again:   # it asks for an answer: also when the player closed the window earlier in this wait
                     closed_marker(self.path).unlink(missing_ok=True)
                     self.dismissed = False
                 self.write_now()
@@ -901,10 +1028,7 @@ class Feed:
             t.hangs = False
             t.load_marks.clear()
             self.arm_at = None
-            for kept in (t.floors, t.caps):
-                kept.pop('loading', None)
-            t.entered['loading'] = t.last_event = t.clock()
-            t.detail('loading', text)
+            t.load_again(text)
             self.write_now()
 
     def rejoin(self, role, value, info=None):
@@ -919,7 +1043,10 @@ class Feed:
             elif phase == 'restarting':
                 if self.tracker is None or not self.tracker.spec['restart'] or self.tracker.state != 'active':
                     self.begin('restart_host' if role == 'host' else 'restart_join', info or {})
-                stays = 'stays open' in str((value or {}).get('text') or '')   # a resync in place (rejoin.inplace_words)
+                said = str((value or {}).get('text') or '')
+                stays = 'stays open' in said                                   # a resync in place (rejoin.inplace_words)
+                self.tracker.stays = stays
+                self.tracker.again = bool(said) and 'ut of sync' not in said and 'desync' not in said
                 self.tracker.enter('closing', 'The game is saved. The continued game loads in this X4: it stays open.'
                                    if stays else 'The game is saved. X4 closes now and comes back by itself.')
             elif phase in ('failed', 'cancelled') and self.active() and self.tracker.spec['restart']:
@@ -1000,14 +1127,19 @@ class Feed:
                     t.detail('players', first)
                 else:
                     t.detail('players', 'Press Start on X4\'s Multiplayer page when everyone is in.')
+            elif phase == 'session' and t.spec['restart'] and t.step in ('saving', 'closing'):
+                pass   # the page still tells of the round that is ending: no word of the next one's load
             elif phase in ('loading', 'session'):
                 if phase == 'loading' or t.index(t.step) < t.index('loading'):
                     t.enter('loading')
-                if fields.get('late') is True and not t.details.get('loading'):   # a drop-in join (add-player 3)
-                    t.detail('loading', LATE_LOADING)
+                if fields.get('late') is True:   # a drop-in join (add-player 3)
+                    t.load_late()
+                    if not t.details.get('loading'):
+                        t.detail('loading', LATE_LOADING)
                 load_in = fields.get('load_in')   # the 'session' state has it too until the load (9 Dec)
                 if isinstance(load_in, (int, float)) and not isinstance(load_in, bool) and self.arm_at is None:
                     self.arm_at = self.clock() + float(load_in)
+                    t.load_begins(self.arm_at)
             if self.launch:
                 try:
                     from . import discord_rpc
@@ -1045,10 +1177,16 @@ class Feed:
             with self.lock:
                 if LOAD_FIRST.search(line):
                     self.load_mark(t, 'first', "X4's first pass of the save begins")
-                    t.floor('loading', FIRST_PASS[0], 'X4 is loading the save.', cap=FIRST_PASS[1])
+                    t.load_part('read', 'X4 is loading the save.')
                 elif LOAD_SECOND.search(line):
                     self.load_mark(t, 'second', "X4's second pass of the save begins")
-                    t.floor('loading', SECOND_PASS[0], 'X4 is loading the save: the second pass.', cap=SECOND_PASS[1])
+                    t.load_part('build', 'X4 is loading the save: the second pass.')
+                self.write_now()
+            return
+        if ENDED_IN_LOAD.search(line):   # X4's own ended page says why and has the ways out: the window is done
+            with self.lock:
+                self.log("progress: the session ended while this X4 loaded: X4's page says so")
+                t.close()
                 self.write_now()
             return
         if 'tick=' in line and 'NATIVE_GATE' in line:
@@ -1056,7 +1194,9 @@ class Feed:
             tick = int(found.group(1)) if found else -1
             if tick >= 0 and 'second' in t.load_marks:
                 self.load_mark(t, 'step', f"this X4's first game step row (step {tick}): its load is done")
-            if tick >= IN_GAME_TICK and (t.floors.get('loading', 0.0) >= SECOND_PASS[0] or tick >= LATE_TICK):
+                if t.load is not None and t.load.part != 'prep':
+                    t.load_part('prep')
+            if tick >= IN_GAME_TICK and ('second' in t.load_marks or tick >= LATE_TICK):
                 self.event('in_game')
 
     def load_mark(self, t, key, words):
@@ -1096,11 +1236,8 @@ class Feed:
             if t is not None and t.state == 'active' and t.step == 'loading' and self.arm_at is not None:
                 left = self.arm_at - self.clock()
                 if left > 0:
-                    span = max(1.0, float(t.expected('loading')))
-                    t.floor('loading', min(0.25, max(0.0, 0.25 * (1.0 - left / min(span, 30.0)))),
-                            countdown_detail(left), cap=0.25)
-                elif t.floors.get('loading', 0.0) < 0.45:
-                    t.caps['loading'] = max(t.caps.get('loading', 0.0), 0.42)
+                    t.detail('loading', countdown_detail(left))
+                elif t.load is not None and t.load.part == 'menu':
                     t.detail('loading', 'X4 is loading the save.')
             self.write_now()
 
@@ -1132,47 +1269,30 @@ class Feed:
                 out['keep_s'] = KEEP_UNTIL_CLOSED if t.spec.get('until_menu') else FAILED_KEEP_S
         return out
 
-    # ---- this PC's own loads of the session: the next one's expected times ----
+    # ---- what this PC needed: what the next bar expects ----
     @property
-    def learned_path(self):
-        return self.path.with_name(self.path.stem + '-learned.json')
-
-    def learned_steps(self):
-        """The steps this PC measured on its last loads (read from learned_path once; LEARNED_MAX_AGE_S at most)."""
-        if self.learned is None:
-            self.learned = {}
-            try:
-                data = json.loads(self.learned_path.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                data = {}
-            if isinstance(data, dict):
-                self.learned = {k: v for k, v in data.items() if k in LEARNED_STEPS and isinstance(v, dict)}
-                if isinstance(data.get('mb'), (int, float)) and self.save_mb is None:
-                    self.save_mb = float(data['mb'])
-        now = self.clock()
-        return {k: v for k, v in self.learned.items() if now - float(v.get('at') or 0) <= LEARNED_MAX_AGE_S}
+    def times_path(self):
+        return self.path.with_name(TIMES_FILE)
 
     def learn(self, t):
-        """A wait reached the game: its steps' measured times are the next load's expectation (in memory and on disk)."""
-        measured = t.measured()
-        if not measured:
+        """A wait reached its end: what its steps and its load took, for the next one (loadtime.Memory), and in the log how
+        true the bar was."""
+        now, steps, load = self.clock(), t.measured(), t.measured_load(self.clock())
+        if not t.spec.get('until_menu') and load is None:
             return
-        if self.learned is None:
-            self.learned_steps()
-        now = round(self.clock(), 1)
-        for step, value in measured.items():
-            self.learned[step] = dict(value, at=now)
-        data = dict(self.learned)
-        if t.save_mb:
-            data['mb'] = t.save_mb
-        try:
-            tmp = self.learned_path.with_name(self.learned_path.name + '.new')
-            tmp.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
-            os.replace(tmp, self.learned_path)
-        except OSError:
-            pass
-        self.log('progress: measured ' + ', '.join(f'{step} {value["s"]:g} s' for step, value in measured.items())
+        memory = loadtime.Memory(self.times_path)   # read again: another launcher may have added to it
+        for step, seconds in steps.items():
+            if step != 'loading' and not t.people(step):
+                memory.add_step(now, t.key(step), seconds)
+        if load is not None:
+            memory.add_load(now, load, t.save_mb, t.late)
+        memory.save()
+        said = ', '.join(f'{step} {round(seconds, 1):g} s' for step, seconds in steps.items() if seconds >= 1)
+        self.log(f'progress: measured {said or "nothing"}'
                  + (f' ({t.save_mb:.1f} MB, {t.players_now()} players)' if t.save_mb else ''))
+        true = t.truth()
+        self.log('progress: ' + ('this load: ' + ', '.join(f'{part} {load[part]:.0f} s' for part in loadtime.PARTS) if load else 'no load')
+                 + (f'; the bar lay {true[0]:.1f} points beside the true time, {true[1]:.0f} at most' if true else ''))
 
     def resync_wait(self, t):
         """A wait of a resync's round: a restart's, or the host's 'continue' after it (19 Dec: the release pictures; the
@@ -1437,6 +1557,9 @@ def closed_marker(path):
 PLAIN = (
     (re.compile(r'Steam is not running|Steam runs as pid \d+ but ActiveProcess|expected exactly one steam\.exe', re.I),
      'Steam is not running, or you are not signed in to Steam.'),
+    # steamwhy.refused and steam.NOT_HERE, whole: the launcher's check prints more rows behind its Steam row (28 Dec)
+    (re.compile(r'(Steam has more rights than X4 Online on this PC, [^\r\n]+|Windows does not let X4 look at Steam, [^\r\n]+|'
+                r'Steam runs, but not yet for this Windows user\.[^\r\n]*)'), lambda m: m.group(1)),
     (re.compile(r'X4 exited \(-?\d+\) before "Entering startmenu"', re.I), 'X4 closed before its main menu came up.'),
     (re.compile(r'no "Entering startmenu" in .* after \d+ s', re.I),
      'X4 did not reach its main menu: a Steam or X4 message may be waiting in a window of its own.'),
@@ -1672,8 +1795,18 @@ def relay_line(line):
     _call('relay_line', line)
 
 
+def load_times():
+    """{part: seconds} this PC's load is expected to take (loadtime.Memory.times); a PC's first time without a feed."""
+    t = FEED.tracker if FEED is not None else None
+    return t.load_times() if t is not None else loadtime.Memory().times(time.time())
+
+
 def load_hangs(on):
     _call('load_hangs', on)
+
+
+def menu_late(words):
+    _call('menu_late', words)
 
 
 def load_asked():

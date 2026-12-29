@@ -2,10 +2,12 @@
  * (path_release). */
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (steps_run) */
 static void dclk_main_restore(void); /* presentation/render/display_clock.h */
+static void speak_order_frame(void); /* determinism/scripts/npc/speak_order.h */
 /* X4's FrameTick, once: for an admitted step and for every frame the gate does not hold. */
 static void gate_original_once(tick_fn original, void *frame, unsigned char loading) {
     rmid_draw_due(1); /* FrameTick flips the lists: a midstep picture still waiting is drawn first */
     sclock_frame(); /* speech_clock.h: the unpaused clock's start, right before tick 1's frame */
+    speak_order_frame(); /* spoken lines due at one moment, by their speakers' shared IDs */
     int counted = portable_native_configured && boot_phase == 3, claimed = 0;
     if (counted && portable_wire_enabled) {
         /* Claimed against a stop without a lock held across FrameTick: its Lua callbacks may stop the gate.
@@ -120,6 +122,11 @@ static __attribute__((unused)) int path_pipe_join(unsigned char *manager, int st
     ReleaseSemaphore(done, 1, NULL);
     InterlockedExchange(&path_pass_open, 0);
     return 1;
+}
+/* The radar joined behind the AI scripts or by one of them (X4MP_V4_RADAR), as path_release joins it otherwise. */
+#define PATH_PIPE_RADAR 1
+static __attribute__((unused)) void path_pipe_radar(void) {
+    path_join_radar(InterlockedCompareExchange(&gravidar_overlap, 0, 0));
 }
 /* The gate's work after that join; the stamps' walk was made at the release. */
 static __attribute__((unused)) void path_pipe_post(unsigned char *manager) {
@@ -316,7 +323,11 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         if (!made) {
             return result;
         }
-        path_join_radar(grav_mode);
+        /* X4MP_V4_RADAR: not before the scripts, with the shadow window alone (it is open to the pass's join). */
+        if (made != 1 || !stats.active || grav_mode != GRAVIDAR_OVERLAP_SHADOW || !ppar_pipe_radar()) {
+            path_join_radar(grav_mode);
+        }
+        ppar_radar_joined(); /* its kept events, unless the scripts come first */
         if (made == 1) {
             const int went = stats.active ? ppar_pipe_rest(manager) : 1;
             if (!went) {
@@ -347,6 +358,7 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         if (path_join_radar(grav_mode)) {
             QueryPerformanceCounter(&join_joined);
         }
+        ppar_radar_joined();
     }
     if (stamps) {
         post_at[0] = join_joined;
@@ -377,5 +389,8 @@ static __attribute__((unused)) int path_pipe_join(unsigned char *manager, int st
 }
 static __attribute__((unused)) void path_pipe_post(unsigned char *manager) {
     (void)manager;
+}
+#define PATH_PIPE_RADAR 0
+static __attribute__((unused)) void path_pipe_radar(void) {
 }
 #endif

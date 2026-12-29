@@ -153,6 +153,9 @@ static void test_dring_objects(unsigned char *victim, unsigned char *group, unsi
         memcpy(victim + 0x280, &h, 8);
         memcpy(bare + 0x280, &h, 8);
         memcpy(group + 0x68, &s, 8);
+        const uint64_t figures[5] = {0x28, 0, 0, 0x40, 0x48}, changed = 0x70;
+        memcpy(group + 0x28, figures, sizeof(figures));
+        memcpy(group + 0x70, &changed, 8);
         void *g = group;
         memcpy(victim + 0x290, &g, 8);
     }
@@ -182,7 +185,8 @@ static void test_dring_objects(unsigned char *victim, unsigned char *group, unsi
 static unsigned test_dring_area(unsigned char *victim, unsigned char *sensor, unsigned char *source) {
     unsigned char hit[2] = {0, 0};
     const double xmm[2] = {0.75, 1.5};
-    memset(source, 0, 16);
+    memcpy(source, &(void *){X4P(0x2b19700)}, 8);
+    memset(source + 8, 0x11, 40);
     stats.issued = 1935;
     /* through the site's stub and the asm entry, as the area handler's call makes it (its return
      * address taken for 0x87cd20's) */
@@ -206,6 +210,9 @@ static unsigned test_dring_area(unsigned char *victim, unsigned char *sensor, un
         memcpy(&h1, &e->hull[1], 8);
         assert(e->seq == 1 && e->tick == 1935 && e->victim == 0x5e121 && e->kind == DRING_AREA &&
                e->site == 0x87cd20u && h0 == 1900 && h1 == 1893.5 && e->shielded == 3 && e->factor == 0x3ec00000u);
+        assert(e->figures[0] == 0x28 && e->figures[1] == 0x40 && e->figures[2] == 0x48 && !e->figures[3]);
+        assert(e->changed[0] == 0x70 && e->source_vt == 0x2b19700u &&
+               e->strength[0] == 0x1111111111111111u && e->strength[4] == e->strength[0]);
         const dring_area *a = &dring_areas[0];
         double x6, x7, now;
         memcpy(&x6, &a->x6, 8);
@@ -453,7 +460,7 @@ static void test_damage_ring_native_image(const char *path) {
     /* the victim: hull 1900, a shield group of 500 */
     static unsigned char victim[0x300], group[0x100], bare[0x300], sensor[0x300], owner[0x40];
     test_dring_objects(victim, group, bare, sensor, owner);
-    unsigned char source[16];
+    unsigned char source[48];
     const unsigned area = test_dring_area(victim, sensor, source);
     const unsigned coll = test_dring_collision(victim, bare, source);
     const LONG64 kills = test_dring_removals(victim, bare);

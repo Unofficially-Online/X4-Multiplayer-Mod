@@ -131,9 +131,38 @@ static void test_shs_left(double *clock) {
     test_shs_break(&t, site);
     assert(test_shs_holds(&t, 391, 100) && !shs_settle_at(NULL, 500) && shs_self()->settled == settled);
 }
+/* The boost energy's getter, X4's own, on a stand-in ship: the same answer, and written `writes` times. */
+static unsigned test_shs_boost_writes;
+static float test_shs_boost_most(void) {
+    return 1000;
+}
+static double test_shs_boost_delay(void) {
+    return 5;
+}
+static float test_shs_boost_rate(void) {
+    return 10;
+}
+static void test_shs_boost_write(void) {
+    ++test_shs_boost_writes;
+}
+static void test_shs_boost(unsigned writes) {
+    typedef float (*look)(void *, double);
+    void *source[4] = {NULL, (void *)test_shs_boost_most, (void *)test_shs_boost_delay,
+                       (void *)test_shs_boost_rate};
+    void *const functions = source;
+    const float value = 391;
+    test_shs_shield t;
+    test_shs_make(&t, 7);
+    memcpy(t.group + X4_OFF_SHIELD_GROUP_VALUE, &value, 4);
+    t.write[3] = (void *)test_shs_boost_write;
+    *(const void **)(void *)(t.group + X4_OFF_SHIELD_GROUP_RECHARGE_SOURCE_78) = &functions;
+    test_shs_boost_writes = 0;
+    assert(((look)(void *)X4P(0x855aa0))(t.group + 0x88, 500) == 1000 && test_shs_boost_writes == writes);
+    assert(((look)(void *)X4P(0x855aa0))(t.group + 0x88, 150) == 841);
+}
 /* One changed byte at any of the places: refused, nothing of ours in. */
 static void test_shs_tampered(void) {
-    const unsigned places[SHS_SITES] = {0x79dec4, 0x4ce463, 0x3f5717, 0x4d65c0, 0x4ce58b};
+    const unsigned places[SHS_SITES] = {0x79dec4, 0x855bb1, 0x4ce463, 0x3f5717, 0x4d65c0, 0x4ce58b};
     for (unsigned i = 0; i < SHS_SITES; i++) {
         X4P(places[i])[1] ^= 1;
         assert(!shs_arm() && !shs_installed() && shs_self()->why[0] != '-');
@@ -156,6 +185,7 @@ static void test_shield_settle_image(void) {
     *clock = 500;
     *teb = slots;
     test_shs_apart();
+    test_shs_boost(1);
     pnat_base = NULL;
     assert(!shs_arm() && !strcmp(shs_self()->why, "no_image"));
     pnat_base = image;
@@ -163,13 +193,15 @@ static void test_shield_settle_image(void) {
     stats.active = 1;
     boot_phase = 3;
     assert(shs_arm() && shs_arm() && shs_installed() == SHS_SITES && shs_known());
+    test_shs_boost(0);
     test_shs_alike();
     test_shs_removed();
     test_shs_left(clock);
     assert(shs_status(row, sizeof(row)) &&
-           !strcmp(row, "sites=5/5 changes=12 settled=7 why=-") && !shs_status(row, 8));
+           !strcmp(row, "sites=6/6 changes=12 settled=7 why=-") && !shs_status(row, 8));
     assert(shs_restore() && !shs_installed() && shield_canonical_pins());
     test_shs_apart();
+    test_shs_boost(1);
     *teb = own;
     stats.active = active;
     boot_phase = phase;

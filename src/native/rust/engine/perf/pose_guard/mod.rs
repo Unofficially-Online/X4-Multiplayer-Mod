@@ -71,6 +71,8 @@ const BACK: u32 = 16;
 const ATTEMPTS: u32 = 50;
 /// Where a list keeps its first node: nothing there, nothing to empty (looked at in strangers' lists only).
 const FIRST: usize = 8;
+/// Looks at the holder before the lock itself is waited for: 10 to 60 us, by the processor.
+const AWAKE: u32 = 2_000;
 
 /// A hooked function of X4's: the 16 bytes it begins with (9.00's and 634655's are the same) and how many of them (whole
 /// instructions, none that says where it stands) go to the trampoline.
@@ -129,6 +131,8 @@ pub(crate) enum User {
     FightMove = 3,
     /// X4's UI move on its helper (X4MP_PIPE_HUD), beside slots 7..9 or the walk of the player's camera.
     UiMove = 4,
+    /// A save's helpers, which write the sectors' text (X4MP_SAVE_LANES, x4/save_lanes).
+    SaveLanes = 5,
 }
 
 /// Live and saved bytes of an entry.
@@ -367,6 +371,24 @@ pub(crate) fn during<R>(user: User, body: impl FnOnce() -> R) -> R {
     r
 }
 
+/// A moment awake while another thread is inside: it is done in about a microsecond. Wine's lock sleeps at the first
+/// touch, and to be woken takes a hundred times as long; Windows' own looks a few times first. Then the lock as ever.
+fn awake() {
+    for _ in 0..AWAKE {
+        if HELD_BY.load(Relaxed) == 0 {
+            return;
+        }
+        thread::yield_processor();
+    }
+}
+
+/// The saver's thread: a save's helpers want to begin (true: the lock is in, they may), or have ended.
+pub fn save_lanes(begin: bool) -> bool {
+    let go = begin && installed();
+    open(User::SaveLanes, go);
+    go
+}
+
 /// Another thread is inside.
 fn another_inside() -> bool {
     let holder = HELD_BY.load(Relaxed);
@@ -384,6 +406,9 @@ pub(crate) fn locked<R: Default>(body: impl FnOnce() -> R) -> R {
     // X4MP_OWN_TRIM part 16: thousands of asks a step, hardly one waits: the clock only while another thread is in.
     let timed = holder != 0 || !x4::own_trim::on(x4::own_trim::CLOCKS);
     let start = timed.then(os::now_ns);
+    if holder != 0 {
+        awake();
+    }
     LISTS.with_exclusive_finally(
         || {
             if let Some(start) = start {
@@ -667,6 +692,14 @@ mod tests {
         open(User::BankWriter, false);
         assert_eq!(OPEN.load(Relaxed) & 1, 0);
         assert_eq!(SEEN.load(Relaxed) & 1, 1);
+    }
+
+    /// No helper of a save begins without the lock.
+    #[test]
+    fn save_lanes_wait_for_the_lock() {
+        assert!(!installed() && !save_lanes(true));
+        assert!(!save_lanes(false));
+        assert_eq!(OPEN.load(Relaxed) & (1 << User::SaveLanes as u32), 0);
     }
 
     /// Routes stay X4's branch until the hooks are in.

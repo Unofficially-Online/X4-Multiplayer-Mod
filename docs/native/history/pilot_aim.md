@@ -222,3 +222,15 @@ bridge before: the soft target is then still the person they looked at, until X4
 test, X4's lock and the gimbal's turn could differ between clients. A person is now no target for a slot's guns.
 `persons=` in PILOT_AIM_STATUS counts the guns' questions this answered. That the target was a person is read from X4's
 code and fits the numbers (the spots centimetres apart, or a person's half height against zero); the counter proves it or not.
+
+## 26 Dec: a target beside the cone is not in the sum
+
+A players' game (0.29.4) parted in `PFIRE_1` alone, in every second step for 480 steps, while the world lists of both clients
+were equal byte for byte. The pilot's target was a medium ship far away, at about 156 degrees from the aim. The cone
+test asks X4's published copy of the places (`0x3dde10`), of which X4 keeps two in turn, so any one copy that is old on one
+client shows in every second step. Which place was unlike no row of that game says; the pilot's own ship was not it, because
+its place is in the sum of every aim, and the aims were alike again as soon as the target was dropped. Outside the
+cone the angle was folded and used for nothing: the guns' point is the pilot's own. Now the angle of a target
+outside the cone stays out of the sum. The path (inside or outside), the point and, inside, the angle are still in
+it, so a copy that changes an aim still parts the step. `no_angle=` in PILOT_AIM_STATUS counts the aims folded so.
+This takes away a false notice; the old copy itself is not cured by it.

@@ -75,7 +75,7 @@ def snapshot_fixture(path):
 
 
 def replay_plan(path):
-    report=json.loads(path.read_text())
+    report=json.loads(path.read_text(encoding='utf-8'))
     if report.get('protocol_version') != 2:
         raise ValueError('replay needs a native protocol 2 report')
     plans={1:{},2:{}}
@@ -409,7 +409,7 @@ def main(argv=None):
             if 'ids' not in actors:actors['ids']=fixture or snapshot_fixture(args.snapshot)
             saved=actors['ids'][int(match.group(2))-1]
             return player_orders.fixture_sector(args.snapshot,saved,_snapshot_starts) if match.group(1) else saved
-        try:player_order_lines=player_orders.overlay_config(json.loads(args.player_orders.read_text()),reference)
+        try:player_order_lines=player_orders.overlay_config(json.loads(args.player_orders.read_text(encoding='utf-8')),reference)
         except (ValueError,TypeError,KeyError,OSError,ET.ParseError) as error:p.error(str(error))
     if args.world_identities and (not args.snapshot or (args.mode!='battle' and not args.gate_so)):
         p.error('--world-identities requires a battle snapshot (or the Linux gate with a snapshot)')
@@ -652,7 +652,7 @@ def main(argv=None):
     else:
         ui_files = '\n'.join(session_defaults.ship_files(args.out, ui_files.split())) + '\n'
         print('DEFAULTS session overlay: the default stack (tools/dev/native_gate_defaults.lua) on top of these flags')
-    (args.out/'ui.xml.files').write_text(ui_files)
+    (args.out/'ui.xml.files').write_text(ui_files, encoding='utf-8')
     (args.out/'ui/config.lua.append').write_text(('X4LAN_CONFIG.native_gate_defaults = false  -- ' + bare_why + '\n' if bare_why else '') +
                                                  '''X4LAN_CONFIG.enabled = false
 X4LAN_CONFIG.native_gate_test = true
@@ -663,8 +663,8 @@ X4LAN_CONFIG.host = "127.0.0.1"
 X4LAN_CONFIG.port = @X4LANE_PORT@
 X4LAN_CONFIG.token = "@X4LANE_TOKEN@"
 X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
-''' % args.mode)
-    with (args.out / 'ui/config.lua.append').open('a') as config:
+''' % args.mode, encoding='utf-8')
+    with (args.out / 'ui/config.lua.append').open('a', encoding='utf-8') as config:
         if args.navmesh_post_observe is not None:
             config.write('X4LAN_CONFIG.native_gate_navmesh_post_observe = {%d,%d}\n' % tuple(args.navmesh_post_observe))
         if args.economy_watch is not None:
@@ -682,10 +682,10 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
         if args.probe_profile:
             config.write('X4LAN_CONFIG.native_gate_probe_profile = true\n')
     if args.session_clients:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_clients = @X4LANE_CLIENTS@\n')
     if args.command_test:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_command_test = "{args.command_test}"\n')
             config.write(f'X4LAN_CONFIG.native_gate_command_plan = "{args.command_plan}"\n')
             if replay:
@@ -698,35 +698,35 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             if args.travel_diag or args.command_plan == 'travel':
                 config.write('X4LAN_CONFIG.native_gate_travel_diag = true\n')
     if player_order_lines:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(player_order_lines)
     if args.order_state:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_order_state = true\n')
     if args.fleet_state:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_fleet_state = true\n')
     if args.trace_stride != 1:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_trace_stride = {args.trace_stride}\n')
     if args.trace_window:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_trace_window = {'+','.join(map(str,args.trace_window))+'}\n')
     if any((args.seed_rng, args.flight_rng, args.ai_rng, args.agent_rng, args.ship_rng,
             args.weapon_rng, args.nav_rng, args.shape_rng, args.bullet_rng, args.death_rng, args.attention_rng,args.npc_rng)):
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_rng_schema = 2\n')
     if args.snapshot:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_snapshot_sha = "'+(args.snapshot_sha or snapshot_checksum or hashlib.sha256(args.snapshot.read_bytes()).hexdigest())+'"\n')
             if fixture:config.write('X4LAN_CONFIG.native_gate_snapshot_fixture = {'+','.join(repr(saved) for saved in fixture)+'}\n')
     if args.serial_pathing:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_serial_pathing = true\n')
     if args.runtime_ids:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--runtime-ids needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_runtime_ids = true\n')
     if args.script_rng:
         if not args.gate_so or not args.snapshot or not args.world_identities:
@@ -742,7 +742,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             p.error('--script-rng-mask needs the AI or the MD bit')
         if args.md_timed_rng and not mask & 2:
             p.error('--md-timed-rng needs the MD bit of the mask')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_script_rng = '{args.script_rng}'\n")
             config.write(f'X4LAN_CONFIG.native_gate_script_rng_mask = {mask}\n')
             if args.script_rng_rows:
@@ -769,7 +769,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.nav_cadence:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--nav-cadence needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_nav_cadence = '{args.nav_cadence}'\n")
             if args.nav_params_init:
                 config.write('X4LAN_CONFIG.native_gate_nav_params_init = true\n')
@@ -784,7 +784,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.created_identities:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--created-identities needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_created_identities = true\n')
             if args.created_load:
                 config.write('X4LAN_CONFIG.native_gate_created_load = true\n')
@@ -795,37 +795,37 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.gravidar_wide:
         if not args.gravidar:
             p.error('--gravidar-wide needs --gravidar')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_gravidar_wide = '{args.gravidar_wide}'\n")
     if args.spawn_rng:
         if not args.gate_so or not args.snapshot:
             p.error('--spawn-rng needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_spawn_rng = '{args.spawn_rng}'\n")
     if args.weapon_fire_rng:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--weapon-fire-rng needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_weapon_fire_rng = true\n')
     if args.economy_load_rng:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--economy-load-rng needs --gate-so, snapshot boot and --world-identities')
-        with (args.out / 'ui/config.lua.append').open('a') as config:
+        with (args.out / 'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_economy_load_rng = true\n')
     if args.build_rng:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--build-rng needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out / 'ui/config.lua.append').open('a') as config:
+        with (args.out / 'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_build_rng = true\n')
     if args.engine_refresh_rng:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--engine-refresh-rng needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_engine_refresh_rng = true\n')
     if args.actor_rng_all:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--actor-rng-all needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_agent_rng = true\n')
             config.write('X4LAN_CONFIG.native_gate_ship_rng = true\n')
             config.write('X4LAN_CONFIG.native_gate_actor_rng_all = true\n')
@@ -836,12 +836,12 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.player_timer:
         if not args.gate_so or not args.snapshot:
             p.error('--player-timer needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_player_timer = true\n')
     if args.warp_rng:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--warp-rng needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_warp_rng = '{args.warp_rng}'\n")
     if args.tempzone_order:
         if not args.gate_so or not args.snapshot:
@@ -849,158 +849,158 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
         if not (args.travel_snapshot or args.travel_determinism):
             p.error('--tempzone-order needs --travel-snapshot or --travel-determinism '
                     '(complete pathing command-list splices)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write("X4LAN_CONFIG.native_gate_tempzone_order = 'order'\n")
     if args.warp_exit:
         if not args.gate_so or not args.snapshot:
             p.error('--warp-exit needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_warp_exit = true\n')
     if args.flight_limits:
         if not args.gate_so or not args.snapshot:
             p.error('--flight-limits needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_flight_limits = true\n')
     if args.body1_mass:
         if not args.gate_so or not args.snapshot:
             p.error('--body1-mass needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_body1_mass = '{args.body1_mass}'"+chr(10))
     if args.ik_wrap:
         if not args.gate_so or not args.snapshot:
             p.error('--ik-wrap needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_ik_wrap = true'+chr(10))
     if args.probes_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_probes_diag = true'+chr(10))
     if args.weave_phase:
         if not args.gate_so or not args.snapshot:
             p.error('--weave-phase needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_weave_phase = true'+chr(10))
     if args.sound_rng:
         if not args.snapshot or not (args.mass_traffic or args.region_pass):
             p.error('--sound-rng needs the snapshot boot and --mass-traffic or --region-pass (the region camera group)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_sound_rng = '{args.sound_rng}'"+chr(10))
     if args.death_all:
         if not args.snapshot:
             p.error('--death-all needs the snapshot boot (the world identities key the ships)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write("X4LAN_CONFIG.native_gate_death_rng = 'all'"+chr(10))
     if args.bullet_cadence:
         if not args.snapshot:
             p.error('--bullet-cadence needs the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_bullet_cadence = {args.bullet_cadence!r}'+chr(10))
     if args.ui_lazy:
         if not args.snapshot or not args.world_identities:
             p.error('--ui-lazy needs the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_ui_lazy = {args.ui_lazy!r}'+chr(10))
     if args.contact_orient:
         if not args.snapshot or not args.world_identities:
             p.error('--contact-orient needs the snapshot boot and --world-identities')
         value = 'true' if args.contact_orient == 'on' else repr(args.contact_orient)
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_contact_orient = {value}'+chr(10))
     if args.path_transforms:
         if not args.snapshot or not args.serial_pathing or not args.travel_determinism:
             p.error('--path-transforms needs the snapshot boot, --serial-pathing and --travel-determinism (the inline batch jobs)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_path_transforms = '{args.path_transforms}'"+chr(10))
     if args.wreck_clock_rows:
         first, last = args.wreck_clock_rows
         if not 1 <= first <= last:
             p.error('--wreck-clock-rows FIRST LAST needs 1 <= FIRST <= LAST')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_wreck_clock_rows = {{{first}, {last}}}'+chr(10))
     if args.death_all_rows:
         if not args.death_all:
             p.error('--death-all-rows needs --death-all')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_death_all_rows = true'+chr(10))
     if args.path_budget is not None:
         if not args.snapshot or not args.serial_pathing or args.path_budget < 1:
             p.error('--path-budget N needs N >= 1, the snapshot boot and --serial-pathing')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_path_budget = {args.path_budget}'+chr(10))
     if args.area_jobs:
         if not args.gate_so or not args.snapshot:
             p.error('--area-jobs needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_area_jobs = true'+chr(10))
     if args.contact_mass:
         if not args.gate_so or not args.snapshot:
             p.error('--contact-mass needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_contact_mass = true'+chr(10))
     if args.island_order:
         if not args.snapshot or not args.world_identities:
             p.error('--island-order needs the snapshot boot and the world identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_island_order = true'+chr(10))
     if args.constraint_diag:
         if not args.snapshot or args.mode != 'battle':
             p.error('--constraint-diag needs a battle snapshot (the fixture actors)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_constraint_diag = true'+chr(10))
     if args.pursuit_speed:
         if not args.gate_so or not args.snapshot:
             p.error('--pursuit-speed needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_pursuit_speed = true'+chr(10))
     if args.avoid_angle:
         if not args.gate_so or not args.snapshot:
             p.error('--avoid-angle needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_avoid_angle = true'+chr(10))
     if args.steer_roll:
         if not args.gate_so or not args.snapshot:
             p.error('--steer-roll needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_steer_roll = true'+chr(10))
     if args.ik_step:
         if not args.gate_so or not args.snapshot:
             p.error('--ik-step needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_ik_step = true'+chr(10))
     if args.ik_diag:
         if not args.gate_so or not args.snapshot:
             p.error('--ik-diag needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_ik_diag = true'+chr(10))
     if args.impulse_diag:
         if not args.gate_so or not args.snapshot:
             p.error('--impulse-diag needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_impulse_diag = true'+chr(10))
     if args.body_step_diag:
         if not args.gate_so or not args.snapshot:
             p.error('--body-step-diag needs --gate-so and the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_body_step_diag = true'+chr(10))
     if args.shape_refresh:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--shape-refresh needs --gate-so, the snapshot boot and --world-identities')
         if not args.mass_traffic and not args.region_pass:
             p.error('--shape-refresh needs --mass-traffic or --region-pass (a pass join)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_shape_refresh = '{args.shape_refresh}'" + chr(10))
     if args.mining_camera:
         if not args.gate_so or not args.snapshot:
             p.error('--mining-camera needs --gate-so and the snapshot boot')
         if not (args.mass_traffic or args.region_pass):
             p.error('--mining-camera needs --mass-traffic or --region-pass (a pass join)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write("X4LAN_CONFIG.native_gate_mining_camera = 'view'\n")
     if args.mass_traffic or args.region_pass or args.pass_stride is not None:
         if not args.gate_so or not args.snapshot:
             p.error('--mass-traffic, --region-pass and --pass-stride need --gate-so and the snapshot boot')
         if args.pass_stride is not None and (not 1 <= args.pass_stride <= 16 or 'sync' not in (args.mass_traffic, args.region_pass)):
             p.error('--pass-stride needs 1..16 and a synced pass')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             if args.mass_traffic:
                 config.write(f"X4LAN_CONFIG.native_gate_mass_traffic = '{args.mass_traffic}'\n")
             if args.region_pass:
@@ -1010,13 +1010,13 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.spline_join_all:
         if not args.gate_so or not args.snapshot or not args.serial_pathing:
             p.error('--spline-join-all needs --gate-so, the snapshot boot and --serial-pathing')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_spline_join = true\n')
             config.write('X4LAN_CONFIG.native_gate_spline_join_all = true\n')
     if args.find_order:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--find-order needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_find_order = '{args.find_order}'\n")
     if args.fork_save:
         ticks, _, name = args.fork_save.partition(':')
@@ -1035,7 +1035,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
                 (args.fork_save_slot is not None and not 1 <= args.fork_save_slot <= 8):
             p.error('--fork-save-budget-ms 1..2000, --fork-save-watchdog 2..3600, --fork-save-every 2..10^6, --fork-save-slot 1..8')
         every = (f', every = {args.fork_save_every}' if args.fork_save_every else '') + (f", slot = 'p{args.fork_save_slot}'" if args.fork_save_slot else '')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_fork_save = {{tick = {tick}, name = '{name}', budget_ms = {args.fork_save_budget_ms}, "
                          f"watchdog_s = {args.fork_save_watchdog}{every}}}\n")
     elif args.fork_save_budget_ms != 50 or args.fork_save_watchdog != 600 or args.fork_save_every is not None or args.fork_save_slot is not None:
@@ -1084,14 +1084,14 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
         # A joiner saves too once it plays (every present slot saves at a later join's SAVE_AT): in its own join mode, the
         # session's (run t1, 5 Dec: a joiner left at 'strict' refused the second joiner's save, reason unsupported_module).
         save = args.join or (args.join_mode if args.join_package or args.join_early else 'strict')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_join = {{save = '{save}'{joiner}{absent}{rejoin}}}\n")
     elif args.join_package_sha or args.join_mode != 'strict' or args.join_absent or args.join_rejoin or args.join_early:
         p.error('--join-package-sha, --join-mode, --join-absent and --join-rejoin need --join or --join-package')
     if args.attention_all:
         if not args.gate_so or not args.snapshot or not args.world_identities:
             p.error('--attention-all needs --gate-so, the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_attention_initial_refresh = true\n')
             config.write('X4LAN_CONFIG.native_gate_attention_all = true\n')
     if args.path_transform_observe:
@@ -1099,7 +1099,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
         if (not args.gate_so or not args.snapshot or not args.world_identities or
                 not args.travel_determinism or args.step_chain or first < 1 or last < first or last - first >= 600):
             p.error('--path-transform-observe needs Linux ordered pathing, identities, a window of at most 600 ticks, and no step chain')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_path_transform_observe = {{{first}, {last}}}\n')
     if args.step_trace:
         ids = [i.lower() for i in args.step_trace]
@@ -1107,7 +1107,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             p.error('--step-trace needs --gate-so, the snapshot boot, --world-identities and one to four 16-digit saved IDs')
         if not 1 <= args.step_trace_ticks <= 1000000:
             p.error('--step-trace-ticks: 1..600 (ticks 1..N), or N up to 1000000 for the 60 ticks ending at N')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_step_trace = {' + ', '.join(f"'{i}'" for i in ids) + '}\n')
             config.write(f'X4LAN_CONFIG.native_gate_step_trace_ticks = {args.step_trace_ticks}\n')
             if args.step_chain:
@@ -1126,7 +1126,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             p.error('--fp-redirect-watch: up to four 16-digit saved IDs, with --world-identities')
         if not 1 <= args.fp_redirect_ticks <= 600:
             p.error('--fp-redirect-ticks: 1..600')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_fp_redirect = '{args.fp_redirect}'\n")
             if ids:
                 config.write('X4LAN_CONFIG.native_gate_fp_redirect_watch = {' + ', '.join(f"'{i}'" for i in ids) + '}\n')
@@ -1136,12 +1136,12 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             if args.fp_redirect_drones:
                 config.write(f"X4LAN_CONFIG.native_gate_fp_redirect_drones = '{args.fp_redirect_drones}'\n")
     if args.tick_hz is not None:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_tick_hz = {args.tick_hz}'+chr(10))
     if args.worker_layout is not None:
         if not args.serial_pathing:
             p.error('--worker-layout needs --serial-pathing (the layout is applied in the pathing release)')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_worker_layout = {args.worker_layout}'+chr(10))
     if args.coverage or args.coverage_list or args.coverage_from is not None:
         # Both gates: the list is Linux virtual addresses for --gate-so, X4.exe image RVAs for --gate-dll.
@@ -1152,7 +1152,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             p.error('--coverage-from needs 1..--coverage')
         (args.out / 'native').mkdir(parents=True, exist_ok=True)
         shutil.copyfile(args.coverage_list, args.out / 'native' / 'coverage.txt')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_coverage = {args.coverage}\n')
             if args.coverage_from is not None:
                 config.write(f'X4LAN_CONFIG.native_gate_coverage_from = {args.coverage_from}\n')
@@ -1164,45 +1164,45 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             p.error('--loadout-order needs --gate-so and the snapshot boot (its rows --world-identities)')
         if rows and not (1 <= rows[0] <= rows[1] and rows[1] - rows[0] <= 600):
             p.error('--loadout-order-rows: 1 <= FROM <= TO, at most 600 ticks')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_loadout_order = '{args.loadout_order}'\n")
             if rows:
                 config.write(f'X4LAN_CONFIG.native_gate_loadout_order_rows = {{{rows[0]}, {rows[1]}}}\n')
     if args.runtime_id_callers:
         if not args.runtime_ids:
             p.error('--runtime-id-callers needs --runtime-ids')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_runtime_ids_callers = true\n')
     if args.runtime_id_removes:
         if not args.runtime_ids:
             p.error('--runtime-id-removes needs --runtime-ids')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_runtime_ids_removes = true\n')
     if args.world_controller_rows:
         first, last = args.world_controller_rows
         if not args.world_hash_watch or not 1 <= first <= last:
             p.error('--world-controller-rows FIRST LAST needs --world-hash-watch and 1 <= FIRST <= LAST')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_world_controller_rows = {{{first}, {last}}}\n')
     if args.runtime_ids_local:
         if not args.runtime_ids or not args.created_identities:
             p.error('--runtime-ids-local needs --runtime-ids and --created-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_runtime_ids_local = true\n')
     if args.travel_determinism:
-        with (args.out / 'ui/config.lua.append').open('a') as config:
+        with (args.out / 'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_travel_determinism = true\n')
     if args.travel_snapshot:
         if not args.gate_so or not args.snapshot or not args.serial_pathing or not args.path_determinism or not args.path_determinism & 2:
             p.error('--travel-snapshot needs --gate-so, the snapshot boot, --serial-pathing and path determinism bit 2')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_travel_snapshot = true\n')
     if args.gravidar_deadlines and not args.gravidar:
         p.error('--gravidar-deadlines needs --gravidar')
     if args.gravidar:
         if not args.gate_so or not args.snapshot or not args.world_identities or not args.serial_pathing:
             p.error('--gravidar needs --gate-so, the snapshot boot, --world-identities and --serial-pathing')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             for key in ('radar_serial', 'gravidar_key_all', 'gravidar_time_sync', 'ai_schedule', 'gravidar_load_pass', 'gravidar_sector_order'):
                 config.write(f'X4LAN_CONFIG.native_gate_{key} = true\n')
             if args.gravidar_deadlines:
@@ -1219,7 +1219,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.event_order:
         if not args.snapshot or not args.world_identities:
             p.error('--event-order needs the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_event_order = true\n')
             if args.event_rows is not None:
                 config.write(f'X4LAN_CONFIG.native_gate_event_rows = {args.event_rows}\n')
@@ -1232,14 +1232,14 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             first, last = args.event_rng_rows_window
             if first < 1 or last < first or last - first > 600:
                 p.error('--event-rng-rows-window needs 1 <= FIRST <= LAST, at most 600 apart')
-        with (args.out / 'ui/config.lua.append').open('a') as config:
+        with (args.out / 'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_event_rng = '{args.event_rng}'\n")
             if args.event_rng_rows_window:
                 config.write(f'X4LAN_CONFIG.native_gate_event_rng_rows = {{{first},{last}}}\n')
     if args.md_resume_rng or args.boot_hold:
         if not args.snapshot:
             p.error('--md-resume-rng and --boot-hold need the snapshot boot')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             if args.md_resume_rng:
                 config.write('X4LAN_CONFIG.native_gate_md_resume_rng = true\n')
             if args.boot_hold:
@@ -1247,23 +1247,23 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if args.ai_wait_rng:
         if not args.snapshot or not args.world_identities:
             p.error('--ai-wait-rng needs the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_ai_wait_rng = true\n')
     if args.region_rng:
         if not args.snapshot or not args.world_identities:
             p.error('--region-rng needs the snapshot boot and --world-identities')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f"X4LAN_CONFIG.native_gate_region_rng = '{args.region_rng}'\n")
     if args.path_determinism:
         if not args.snapshot or (args.path_determinism & 1 and not args.serial_pathing):
             p.error('--path-determinism needs the snapshot boot, and mask bit 1 needs --serial-pathing')
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write(f'X4LAN_CONFIG.native_gate_path_determinism = {args.path_determinism}\n')
     if args.seed_rng:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_seed_rng = true\n')
     if args.interrupt_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_interrupt_diag = true\n')
             config.write('X4LAN_CONFIG.native_gate_interrupt_steps = true\n')
             config.write('X4LAN_CONFIG.native_gate_nested_actions = true\n')
@@ -1279,7 +1279,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
                 config.write('X4LAN_CONFIG.native_gate_npc_provenance_origin = true\n')
                 if args.npc_pilot:config.write('X4LAN_CONFIG.native_gate_npc_pilot = 620203\nX4LAN_CONFIG.native_gate_npc_pilot_origin = true\n')
     if args.world_identities:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_world_identities = true\n')
             if args.world_hash_stride is not None:
                 config.write(f'X4LAN_CONFIG.native_gate_world_hash_stride = {args.world_hash_stride}\n')
@@ -1292,29 +1292,29 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             if args.fp_attack_capture:config.write('X4LAN_CONFIG.native_gate_fp_attack_capture = {%d,%d}\n' % tuple(args.fp_attack_capture))
             if args.fp_attack_watch:config.write('X4LAN_CONFIG.native_gate_fp_attack_watch = {'+','.join(repr(s) for s in args.fp_attack_watch)+'}\n')
     if args.registry_md_trace:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_registry_md_trace = true\n')
             config.write('X4LAN_CONFIG.native_gate_registry_origin_schema = 1\n')
             config.write('X4LAN_CONFIG.native_gate_registry_origin_identity_schema = 1\n')
     if args.damage_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_damage_diag = true\n')
     if args.contact_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_contact_diag = true\n')
             if not args.gate_so:   # the Linux gate has the CONTACT rows only, not the order or properties traces
                 config.write('X4LAN_CONFIG.native_gate_contact_order = true\n')
                 config.write('X4LAN_CONFIG.native_gate_contact_properties = true\n')
     if args.docking_shape_rng:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_docking_shape_rng = true\n')
             config.write('X4LAN_CONFIG.native_gate_docking_extra_shapes = true\n')
             if args.docking_shape_refresh:config.write('X4LAN_CONFIG.native_gate_docking_shape_refresh = true\n')
     if args.actor_diag or args.flight_diag or args.flight_rng or args.flight_full or args.ai_diag or args.ai_rng or agent or ship or weapon or nav or shape or death or attention or args.mass_diag or args.params_init or args.params_diag or args.strict_state or args.velocity_diag or args.body_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_actor_diag = true\n')
     if args.flight_diag or args.flight_rng or args.flight_full:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_flight_diag = true\n')
             if args.flight_rng:
                 config.write('X4LAN_CONFIG.native_gate_flight_rng = true\n')
@@ -1326,7 +1326,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
                 config.write('X4LAN_CONFIG.native_gate_steering_init = true\n')
                 config.write('X4LAN_CONFIG.native_gate_steering_schema = 2\n')
     if args.ai_diag or args.ai_rng:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_ai_diag = true\n')
             if args.radar_diag:
                 config.write('X4LAN_CONFIG.native_gate_radar_diag = true\n')
@@ -1340,7 +1340,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             if args.ai_rng:
                 config.write('X4LAN_CONFIG.native_gate_ai_rng = true\n')
     if args.spline_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_spline_diag = true\n')
             if args.spline_refresh:
                 config.write('X4LAN_CONFIG.native_gate_spline_refresh = true\n')
@@ -1349,70 +1349,70 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             if args.spline_join:
                 config.write('X4LAN_CONFIG.native_gate_spline_join = true\n')
     if agent:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_agent_diag = true\n')
             if args.agent_rng:
                 config.write('X4LAN_CONFIG.native_gate_agent_rng = true\n')
             if args.agent_full:
                 config.write('X4LAN_CONFIG.native_gate_agent_full = true\n')
     if ship:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_ship_diag = true\n')
             if args.ship_rng:
                 config.write('X4LAN_CONFIG.native_gate_ship_rng = true\n')
     if args.params_init:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_params_init = true\n')
     if weapon:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_weapon_diag = true\n')
             if args.weapon_rng:
                 config.write('X4LAN_CONFIG.native_gate_weapon_rng = true\n')
     if args.params_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_params_diag = true\n')
     if nav:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_nav_diag = true\n')
             if args.nav_rng:
                 config.write('X4LAN_CONFIG.native_gate_nav_rng = true\n')
             if args.nav_initial_refresh:
                 config.write('X4LAN_CONFIG.native_gate_nav_initial_refresh = true\n')
     if args.strict_state:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_strict_state = true\n')
             if args.shield_refresh:
                 config.write('X4LAN_CONFIG.native_gate_shield_refresh = true\n')
             if args.strict_physics:
                 config.write('X4LAN_CONFIG.native_gate_strict_physics = true\n')
     if attention:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_attention_diag = true\n')
             if args.attention_rng:
                 config.write('X4LAN_CONFIG.native_gate_attention_rng = true\n')
             if args.attention_initial_refresh:
                 config.write('X4LAN_CONFIG.native_gate_attention_initial_refresh = true\n')
     if args.mass_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_mass_diag = true\n')
     if death:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_death_diag = true\n')
             if args.death_rng:
                 config.write('X4LAN_CONFIG.native_gate_death_rng = true\n')
     if bullet:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_bullet_diag = true\n')
             if args.bullet_rng:
                 config.write('X4LAN_CONFIG.native_gate_bullet_rng = true\n')
     if args.velocity_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_velocity_diag = true\n')
     if args.body_diag:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_body_diag = true\n')
     if shape:
-        with (args.out/'ui/config.lua.append').open('a') as config:
+        with (args.out/'ui/config.lua.append').open('a', encoding='utf-8') as config:
             config.write('X4LAN_CONFIG.native_gate_shape_diag = true\n')
             if not args.gate_so:  # the lifetime rows are the Windows gate's (linux/gate_shape.h has the SHAPE rows only)
                 config.write('X4LAN_CONFIG.native_gate_shape_lifetimes = true\n')
@@ -1424,7 +1424,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
     if not args.no_manifest:
         manifest = {str(f.relative_to(args.out)): hashlib.sha256(f.read_bytes()).hexdigest()
                     for f in args.out.rglob('*') if f.is_file()}
-        (args.out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+        (args.out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     return 0
 
 

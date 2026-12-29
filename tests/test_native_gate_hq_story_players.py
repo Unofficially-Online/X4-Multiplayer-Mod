@@ -42,23 +42,36 @@ def given(k):
             f'({done(f"@md.Story_Yaki_P{k}.{GIVEN}.state", f"@md.GS_Terran2_P{k}.{PIONEER}.state")})')
 
 
+# player 1 was given it only in a game of a Terran start: the plot before it ends with this one for such a start alone
 FIRST_GIVEN = (f"@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' "
-               f"then ({done(f'@md.GS_Terran2.{PIONEER}.state')}) else ({done(f'@md.Story_Yaki.{GIVEN}.state')}))")
+               f"then ({done(f'@md.GS_Terran2.{PIONEER}.state')}) else (player.module == 'x4ep1_gamestart_terran1' and "
+               f"({done(f'@md.Story_Yaki.{GIVEN}.state')})))")
 
 
 class FormTests(unittest.TestCase):
     def setUp(self):
         self.diff = ET.parse(PATCH).getroot()
+        self.add = self.diff.find('add')
         self.ask = self.diff.find("add/cue[@name='X4LAN_StoryAsk']")
         self.take = self.diff.find("add/cue[@name='X4LAN_StoryTake']")
 
     def test_it_is_the_stock_scripts_only_patch_and_adds_two_cues_of_ours(self):
         self.assertEqual(defaults.MD_PATCHES[TARGET], PATCH.name)
         self.assertEqual(list(defaults.MD_PATCHES.values()).count(PATCH.name), 1)
-        # behind the cues: the story's last cue (test_native_gate_hq_usual_way.py)
-        self.assertEqual((self.diff.tag, [e.tag for e in self.diff]), ('diff', ['add', 'add', 'replace']))
-        self.assertEqual(self.diff[0].get('sel'), "/mdscript/cues/cue[@name='Start']/cues")
-        self.assertEqual([c.get('name') for c in self.diff[0]], ['X4LAN_StoryAsk', 'X4LAN_StoryTake'])
+        # behind our cues: the last cue's note and the story's last line (test_native_gate_hq_usual_way.py)
+        self.assertEqual((self.diff.tag, [e.tag for e in self.diff]), ('diff', ['replace', 'replace', 'add', 'add', 'replace']))
+        self.assertEqual(self.add.get('sel'), "/mdscript/cues/cue[@name='Start']/cues")
+        self.assertEqual([c.get('name') for c in self.add], ['X4LAN_StoryAsk', 'X4LAN_StoryTake'])
+
+    def test_the_story_also_begins_by_our_own_signal_and_then_answers_with_the_friends_start(self):
+        begins, variant = self.diff.findall('replace')[:2]
+        self.assertEqual(begins.get('sel'), "/mdscript/cues/cue[@name='Start']/conditions")
+        (either,) = begins.find('conditions')
+        self.assertEqual((either.tag, [e.tag for e in either]), ('check_any', ['check_all', 'event_cue_signalled']))
+        self.assertNotIn('cue', either[1].attrib)   # signalled by name: native_gate_session_start.py way_actions alone does it
+        self.assertEqual(variant.get('sel'), "/mdscript/cues/cue[@name='Start']/actions/set_value[@name='$PioneerVariant']/@exact")
+        self.assertIn('if @md.$X4LAN_TerranWay then md.$X4LAN_TerranWay else player.module', variant.text)
+        self.assertIn("'md.$X4LAN_TerranWay'", (ROOT / 'tools/dev/native_gate_session_start.py').read_text(encoding='utf-8'))
 
     def test_the_steps_name_is_the_one_the_gate_gives_a_whole_story_for(self):
         name = self.take.get('name')
@@ -73,12 +86,14 @@ class FormTests(unittest.TestCase):
     def test_only_a_player_who_was_given_the_mission_and_only_while_the_first_step_waits(self):
         conditions = self.ask.find('conditions')
         self.assertEqual(self.ask.get('checkinterval'), '1s')
-        self.assertEqual([c.tag for c in conditions], ['check_value'] * 3 + ['check_any'])
+        self.assertEqual([c.tag for c in conditions], ['check_value'] * 4 + ['check_any'])
         values = [c.get('value') for c in conditions.findall('check_value')]
         self.assertEqual(values[0], 'global.$X4LAN_Players? and global.$X4LAN_Players.count gt 1')
         # in a story that is slot k's already this check runs as slot k: it asks no more
         self.assertEqual(values[1], 'player.entity == global.$X4LAN_Players.{1}')
         self.assertTrue(values[2].startswith(f'{STEP}.state == cuestate.waiting and @$ScientistShip.exists'))
+        # with a company each players 2..N have a story of their own (native_gate_session_start.py way_actions): never this one
+        self.assertTrue(values[3].startswith('not (global.$X4LAN_Companies? and ') and '@md.$X4LAN_WayStation.keys.count' in values[3])
         alone, both = conditions.find('check_any')
         for block, first, asked in ((alone, f'not ({FIRST_GIVEN})', [given(k) for k in SLOTS]),
                                     (both, f'not ({reach(1)})', [f'{given(k)} and {reach(k)}' for k in SLOTS])):
@@ -121,10 +136,17 @@ class ApplyTests(unittest.TestCase):
 
     def test_it_adds_our_cues_last_and_changes_nothing_else(self):
         before = [ET.tostring(e) for e in self.root.find("cues/cue[@name='Start']/cues")]
+
+        def tests(conditions):   # without the comments, which say nothing to X4
+            return [(e.tag, sorted((n, v) for n, v in e.attrib.items() if n != 'comment')) for e in conditions]
+        asked = tests(self.root.find("cues/cue[@name='Start']/conditions"))
         gamestarts.apply_diff(self.root, ET.parse(PATCH).getroot(), PATCH.name)
         after = [e for e in self.root.find("cues/cue[@name='Start']/cues") if e.tag == 'cue']
         self.assertEqual([e.get('name') for e in after[-2:]], ['X4LAN_StoryAsk', 'X4LAN_StoryTake'])
         self.assertEqual(len(self.root.find("cues/cue[@name='Start']/cues")), len(before) + 2)
+        # X4's own conditions stand whole beside our signal
+        kept = self.root.find("cues/cue[@name='Start']/conditions/check_any/check_all")
+        self.assertEqual(tests(kept), asked)
 
     def test_the_names_it_reads_are_the_stocks_and_the_step_asks_the_same_question(self):
         start = self.root.find("cues/cue[@name='Start']")

@@ -8,6 +8,7 @@ use super::c_api;
 use super::owners_resolve::{own, slot_of};
 use super::state::STATE;
 use super::types::{HEADS_BYTES, LINKS, MODE_OBSERVE, MODE_OFF, MODE_ON};
+use crate::players::camera::pilot_walk_camera;
 
 /// The camera's head links as text, like "1+2"; "0" none, "-" unreadable, '?' not a player's (C's `heads[40]`).
 pub struct HeadsText {
@@ -153,6 +154,7 @@ pub fn status(row: &mut Row, heads: &HeadsText) {
     row.i64("pose", STATE.posed.load(Ordering::Relaxed))
         .append_text("/")
         .append_i64(STATE.gone.load(Ordering::Relaxed));
+    pilot_walk_camera::own_shake::status(row);
 }
 
 /// The head links for the HEAD_OWN row, a foreign one counted, before the row begins (hown_status's order).

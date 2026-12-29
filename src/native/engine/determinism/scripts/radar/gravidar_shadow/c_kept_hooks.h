@@ -1,6 +1,16 @@
 /* Gravidar shadow, kept C part (both builds; RESHAPE CORE-REQUESTS gravidar_shadow): the hooks that copy or
  * read the side table in a window (the refresh's lookup, the maker's create path, slot 7's copy on write). */
 
+/* This thread's stand-in, its lock made once. */
+static gshadow_standin_t *gshadow_standin_ready(void) {
+    gshadow_standin_t *s = &gshadow_standin;
+    if (!s->ready) {
+        memset(s->unit, 0, sizeof(s->unit));
+        InitializeCriticalSection((CRITICAL_SECTION *)(s->unit + 0x18));
+        s->ready = 1;
+    }
+    return s;
+}
 /* The refresh's lookup (the bucket lock held by the caller). */
 static void *gshadow_lookup(void *worker, uint64_t id) {
     gshadow_lookup_fn original = gshadow_original;
@@ -31,12 +41,7 @@ static void *gshadow_lookup(void *worker, uint64_t id) {
         gshadow_leave();
         return pin ? NULL : unit;
     }
-    gshadow_standin_t *s = &gshadow_standin;
-    if (!s->ready) {
-        memset(s->unit, 0, sizeof(s->unit));
-        InitializeCriticalSection((CRITICAL_SECTION *)(s->unit + 0x18));
-        s->ready = 1;
-    }
+    gshadow_standin_t *s = gshadow_standin_ready();
     const uint64_t *begin = e->ids, *end = e->ids + e->count;
     memcpy(s->unit, &vt, 8);
     memcpy(s->unit + 8, &id, 8);

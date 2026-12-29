@@ -391,7 +391,7 @@ def parse_ip_addr(text):
 
 def ip_command_rows():
     try:
-        completed = subprocess.run(['ip', '-o', '-4', 'addr', 'show', 'up'], capture_output=True, text=True,
+        completed = subprocess.run(['ip', '-o', '-4', 'addr', 'show', 'up'], capture_output=True, text=True, errors='replace',
                                    timeout=IP_COMMAND_TIMEOUT, check=False)
     except (OSError, subprocess.SubprocessError):
         return []

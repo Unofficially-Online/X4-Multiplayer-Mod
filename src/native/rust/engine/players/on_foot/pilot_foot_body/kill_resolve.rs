@@ -21,11 +21,15 @@ pub fn spare(component: Address) -> bool {
         return true;
     }
     let mask = STATE.mask.get();
-    // The room a walking slot went to is being killed: its pointer home (no pose change: that room goes).
+    // A walking slot: another ship than its own that dies around it throws it out (asked for the ship itself, before
+    // its rooms); the room it went to is being killed: its pointer home (no pose change: that room goes).
     let mut k = 2;
     while !component.is_null() && k <= LAST_SLOT {
-        if c_api::slot_walk_room(k) == component {
+        let room = c_api::slot_walk_room(k);
+        if room == component {
             walk_home(k, false);
+        } else if !room.is_null() {
+            c_api::death_thrown_out(k, component);
         }
         k += 1;
     }

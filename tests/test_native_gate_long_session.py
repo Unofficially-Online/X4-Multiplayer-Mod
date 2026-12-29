@@ -193,6 +193,23 @@ class LongSession(unittest.TestCase):
                 self.assertTrue(ended.text.startswith(words), ended.text)
                 self.assertNotIn('check', ended.text)
 
+    def test_a_host_who_left_during_the_load_comes_before_this_pcs_own_reason(self):
+        """28 Dec: the friend's page said "X4's window was closed on this PC"; the host had left 82 s before."""
+        self.lua.execute("issued, lobby_state = 0, {phase = 'session', host_gone = 'left'}; gate.poll = function() return {active = 0, issued = issued} end; "
+                         "loadfile = function() return function() return lobby_state end end")
+
+        def words(reason):
+            self.g.mp_menu.ended = None
+            return self.g.mp_menu.end_session('stop', reason).text
+        for reason in (6, 7, 8, 26):
+            self.assertEqual(words(reason), 'The host left the game, or ended it, while this PC was still loading.')
+        self.lua.execute("lobby_state.host_gone = 'lost'")
+        self.assertTrue(words(6).startswith('The host left the game, or the connection to it was lost, while'))
+        self.lua.execute("lobby_state.host_gone = nil")                # the host is there: the player's own close
+        self.assertTrue(words(6).startswith("X4's window was closed on this PC"))
+        self.lua.execute("lobby_state.host_gone = 'left'; issued = 400")   # the game had begun here: its own reasons
+        self.assertTrue(words(6).startswith("X4's window was closed on this PC"))
+
     def test_the_hosts_resync_ui_knows_the_long_session_and_a_press_in_sync_says_resync(self):
         ui = self.g.X4LAN_RESYNC_UI
         self.assertIsNone(ui.state().long)

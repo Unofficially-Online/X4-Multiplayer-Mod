@@ -71,3 +71,26 @@ The Linux gate includes this file with its own platform facts and thread access 
 ## 2026-12-06: the radar turn
 
 gravidar_turn's divisor enters the cursor model here (`ai_sched_divisor`, `ai_sched_turn`).
+
+## 2026-12-27: a sector the session's radar never heard of
+
+MEASURED in la-0296-three-m13 (three players, the third joined at 18,525): out of step after 12 steps. The joiner refused
+the session's place in the round, `gravs side=joiner why=cursor value=36 count=153 joiner_count=154`, and began at 0, so
+its ships' radars looked at other steps than everybody else's; the first script that ended elsewhere was a
+move.seekenemies, two steps behind the join.
+
+The sector too many is `cluster_black_sector01`. A stock script (cpu_ship_manager) makes this empty cluster in the running
+game, here between steps 2,480 and 2,540, with `create_presentation_cluster persistent="true"`. X4 fills the Gravidar's
+list in Init alone, at a load; a publish only reads its bounds. The session, which had begun as a new game, went round 153
+sectors to its end; a client that loads the save goes round 154. A Resync loads on every client, and all have it.
+
+The package now carries the round itself: behind the cursor one GRAVS record of the kind LISTED for each sector, its order
+key, in the order of the pass. At the admission `ai_sched_leave_out` compares: what the joiner's list has beside the
+session's sectors is left out. The entries stay in X4's list, which its index map needs; the plan puts them behind all
+others and for the pass the list ends before them. After the pass the end comes back together with the address order.
+Count, cursor and order hash are those of the session. `left_out=` in the status row says how many, `left_passes=` how
+many passes ran without them.
+
+NOT COVERED: the session has a sector which the joiner's load lacks. Then nothing is left out and the place is refused as
+before, with the same row. READING, not seen: two such clusters of one macro in one save have one key, and a plan with
+two equal keys stops the gate; left-out entries are free of that check, a load of everybody is not.

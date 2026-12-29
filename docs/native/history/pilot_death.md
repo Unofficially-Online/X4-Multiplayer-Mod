@@ -19,6 +19,19 @@ U::Player::vfunc9 `0x7046e0` ("Game Over - Player has been killed by"), which ca
 stock session a ship's death is the eject; the game over needs a player who dies with what it sits in. A later
 teleport away from a suit kills the suit (vfunc76).
 
+### 27 Dec: a script's destroy order leaves the hull whole (stop 161)
+
+MEASURED (md-0295ze-suit-e, md-0295ze-suit-h-b; two test games, both PCs alike): the mission director's
+`destroy_object` on the ship player 2 steered, and in the other game on the suit they floated in, ended the session for
+everybody in that step: 161 controller_lost. The hull never was at zero and the registry still knew the ship, so the two
+questions "is it dying" (`pdeath_dying`, `pslot_ship_dying`) said no, and the seat check found X4's controller gone.
+
+READING: X4's own stories hold that order for the player's ship once (the Paranid story's last chapter) and once in a
+Timelines scenario.
+
+Now both questions ask the life byte too (Component `+0xd3`: 1 dying, 2 dead): not 0 is dying, whatever the hull says.
+The death then goes its usual way, seat or suit. NOT MEASURED when this was written: a game with it.
+
 ## Slot 1 and slots 2..N
 
 Slot 1 is X4's own player: the eject runs inside the simulation on every client in the same tick, so its dead state is
@@ -511,3 +524,19 @@ the refusal kept out is kept out by the questions around it, which stay: a dead 
 returns before it; a suit is never boarded onto itself (the board's note and pass); another slot's ship is no way in.
 `no_home` counts, of the entries X4 ran (`x4`), those without a known ship. A slot that boards so has no ship of its own until
 it sits down in one; what it owns stays its own.
+
+## A guest whose ship is shot down (27 Dec)
+
+Player 1's half is in `pilot_foot.md` (315e78): X4 throws its own player into a spacesuit where the ship was. Slots 2
+to 8 have no player of X4's to throw: the kill guard put the pointer of a slot that stood in the dying room back under
+its own ship's cockpit, wherever in the universe that ship was, and a slot at a second seat of the dying ship kept that
+ship as the one it sits in. Now the guard notes the ship's ID first (`pvehk_thrown_out`; `out` 1, `ask` 1, the ID in
+`home`, no tick due), and the next pass goes the airlock's way with it: the event `thrown:k`, MD's suit in the place
+the wreck still has in that step (the probe reads it, row `PILOT_RESPAWN_WRECK`), up as a death's suit and 30 m a slot
+to its side (its own pilot's suit goes straight up; two bodies made in one place lie in each other until X4 parts them,
+for a late joiner at another step), five steps later the seat in it. There is no ship to start from, so no exit pose,
+no push, no hatch. A room that X4 takes away from a ship that lives on throws nobody out: the guard notes the slot when
+X4 asks for the SHIP (KillRecursive asks for it before its rooms). The ship's own marks do not say it: a shot ship is
+killed with +0xd3 left at 0, and its wreck state (+0x68) comes behind the walk; a first form that read +0xd3 threw
+nobody out (aboard-0295gs3-p2). The home stays the slot's own ship. Its own ship destroyed, or lost in the same step,
+is the death pass's as before.

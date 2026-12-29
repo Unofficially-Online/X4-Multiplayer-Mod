@@ -1,6 +1,6 @@
 //! The traffic_pass value as appended to the region camera and join rows.
-use x4::{Row, float};
 use x4::data::mass_traffic_object::proposed::{ON, RESTART};
+use x4::{Row, float};
 
 use super::c_api as c;
 use super::types::{EVENTS, OFF, VIEW};
@@ -42,6 +42,8 @@ fn pass(row: &mut Row<'_>) {
     row.append_text(",still:").append_i64(i64::from(c::still.get()));
     row.append_text("/").append_i64(c::render_kept());
     row.append_text("/").append_i64(c::render_met());
+    row.append_text(",own:").append_i64(c::render_own());
+    row.append_text("/").append_i64(c::render_refused());
 }
 
 /// The quiet window and the network states exchanged during the join.

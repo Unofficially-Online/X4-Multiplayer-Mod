@@ -15,7 +15,7 @@
 
 /* ---- State: the Rust fields under the C names ---- */
 
-mpp_owner_rec (*x4mpp_state_mpp_owners(void))[512];
+mpp_owner_rec (*x4mpp_state_mpp_owners(void))[2048];
 #define mpp_owners (*x4mpp_state_mpp_owners())
 unsigned *x4mpp_state_mpp_count(void);
 #define mpp_count (*x4mpp_state_mpp_count())
@@ -89,15 +89,19 @@ volatile int64_t *x4mpp_state_mpp_story_asked(void);
 #define mpp_story_asked (*x4mpp_state_mpp_story_asked())
 volatile int64_t *x4mpp_state_mpp_story_claimed(void);
 #define mpp_story_claimed (*x4mpp_state_mpp_story_claimed())
+volatile int64_t *x4mpp_state_mpp_story_passed(void);
+#define mpp_story_passed (*x4mpp_state_mpp_story_passed())
+volatile int64_t *x4mpp_state_mpp_most(void);
+#define mpp_most (*x4mpp_state_mpp_most())
 unsigned *x4mpp_state_mpp_first_count(void);
 #define mpp_first_count (*x4mpp_state_mpp_first_count())
-uint64_t (*x4mpp_state_mpp_first(void))[64];
+uint64_t (*x4mpp_state_mpp_first(void))[128];
 #define mpp_first (*x4mpp_state_mpp_first())
-uint8_t (*x4mpp_state_mpp_first_script_slot(void))[64];
+uint8_t (*x4mpp_state_mpp_first_script_slot(void))[128];
 #define mpp_first_script_slot (*x4mpp_state_mpp_first_script_slot())
-uint8_t (*x4mpp_state_mpp_first_script_tree(void))[64];
+uint8_t (*x4mpp_state_mpp_first_script_tree(void))[128];
 #define mpp_first_script_tree (*x4mpp_state_mpp_first_script_tree())
-size_t (*x4mpp_state_mpp_first_scripts(void))[64];
+size_t (*x4mpp_state_mpp_first_scripts(void))[128];
 #define mpp_first_scripts (*x4mpp_state_mpp_first_scripts())
 size_t (*x4mpp_state_mpp_first_not(void))[1024];
 #define mpp_first_not (*x4mpp_state_mpp_first_not())
@@ -201,6 +205,40 @@ int *x4mpp_state_mpp_faction_expr_installed(void);
 #define mpp_faction_expr_installed (*x4mpp_state_mpp_faction_expr_installed())
 int *x4mpp_state_mpp_faction_const_installed(void);
 #define mpp_faction_const_installed (*x4mpp_state_mpp_faction_const_installed())
+unsigned *x4mpp_state_mpp_hold_until(void);
+#define mpp_hold_until (*x4mpp_state_mpp_hold_until())
+volatile int64_t *x4mpp_state_mpp_held(void);
+#define mpp_held (*x4mpp_state_mpp_held())
+volatile int64_t *x4mpp_state_mpp_held_first(void);
+#define mpp_held_first (*x4mpp_state_mpp_held_first())
+volatile int64_t *x4mpp_state_mpp_ties(void);
+#define mpp_ties (*x4mpp_state_mpp_ties())
+volatile int64_t *x4mpp_state_mpp_tie_passes(void);
+#define mpp_tie_passes (*x4mpp_state_mpp_tie_passes())
+volatile int64_t *x4mpp_state_mpp_tie_left(void);
+#define mpp_tie_left (*x4mpp_state_mpp_tie_left())
+volatile int64_t *x4mpp_state_mpp_tie_over(void);
+#define mpp_tie_over (*x4mpp_state_mpp_tie_over())
+volatile int64_t *x4mpp_state_mpp_leaks(void);
+#define mpp_leaks (*x4mpp_state_mpp_leaks())
+volatile int64_t *x4mpp_state_mpp_leak_claims(void);
+#define mpp_leak_claims (*x4mpp_state_mpp_leak_claims())
+volatile int64_t *x4mpp_state_mpp_leak_none(void);
+#define mpp_leak_none (*x4mpp_state_mpp_leak_none())
+unsigned *x4mpp_state_mpp_mod_count(void);
+#define mpp_mod_count (*x4mpp_state_mpp_mod_count())
+unsigned *x4mpp_state_mpp_mod_rows(void);
+#define mpp_mod_rows (*x4mpp_state_mpp_mod_rows())
+unsigned *x4mpp_state_mpp_mod_said(void);
+#define mpp_mod_said (*x4mpp_state_mpp_mod_said())
+volatile int64_t *x4mpp_state_mpp_mod_object(void);
+#define mpp_mod_object (*x4mpp_state_mpp_mod_object())
+volatile int64_t *x4mpp_state_mpp_mod_param(void);
+#define mpp_mod_param (*x4mpp_state_mpp_mod_param())
+volatile int64_t *x4mpp_state_mpp_mod_scoped(void);
+#define mpp_mod_scoped (*x4mpp_state_mpp_mod_scoped())
+volatile int64_t *x4mpp_state_mpp_mod_held(void);
+#define mpp_mod_held (*x4mpp_state_mpp_mod_held())
 int *x4mpp_state_mpp_pay_installed(void);
 #define mpp_pay_installed (*x4mpp_state_mpp_pay_installed())
 volatile int64_t *x4mpp_state_mpp_pays(void);
@@ -259,6 +297,12 @@ volatile int64_t *x4mpp_state_mpp_ai_aboard(void);
 #define mpp_ai_aboard (*x4mpp_state_mpp_ai_aboard())
 volatile int64_t *x4mpp_state_mpp_ai_scrapped(void);
 #define mpp_ai_scrapped (*x4mpp_state_mpp_ai_scrapped())
+int *x4mpp_state_mpp_ai_company_on(void);
+#define mpp_ai_company_on (*x4mpp_state_mpp_ai_company_on())
+volatile int64_t *x4mpp_state_mpp_ai_company(void);
+#define mpp_ai_company (*x4mpp_state_mpp_ai_company())
+volatile int64_t *x4mpp_state_mpp_ai_company_thread(void);
+#define mpp_ai_company_thread (*x4mpp_state_mpp_ai_company_thread())
 volatile int64_t *x4mpp_state_mpp_ai_show_frames(void);
 #define mpp_ai_show_frames (*x4mpp_state_mpp_ai_show_frames())
 volatile int64_t *x4mpp_state_mpp_ai_show1_frames(void);
@@ -376,6 +420,10 @@ int x4mpp_mpp_claim_id(unsigned k, uint64_t cue_id);
 static inline int mpp_claim_id(unsigned k, uint64_t cue_id) {
     return x4mpp_mpp_claim_id(k, cue_id);
 }
+int x4mpp_mpp_room_for_made(void);
+static inline int mpp_room_for_made(void) {
+    return x4mpp_mpp_room_for_made();
+}
 int x4mpp_mpp_claim(unsigned k, uint64_t cue_id);
 static inline int mpp_claim(unsigned k, uint64_t cue_id) {
     return x4mpp_mpp_claim(k, cue_id);
@@ -432,6 +480,28 @@ void x4mpp_mpp_expect_cancel(uint64_t token);
 static inline void mpp_expect_cancel(uint64_t token) {
     x4mpp_mpp_expect_cancel(token);
 }
+int x4mpp_mpp_mod_add(const char *script);
+static inline int mpp_mod_add(const char *script) {
+    return x4mpp_mpp_mod_add(script);
+}
+int x4mpp_mpp_mod_word_begin(void *source, void *event);
+#define mpp_mod_word_begin x4mpp_mpp_mod_word_begin
+void x4mpp_mpp_mod_word_end(void);
+#define mpp_mod_word_end x4mpp_mpp_mod_word_end
+int x4mpp_mpp_mod_word(void);
+static inline int mpp_mod_word(void) {
+    return x4mpp_mpp_mod_word();
+}
+int x4mpp_mpp_mod_load_deaf(const uint8_t *cue);
+#define mpp_mod_load_deaf x4mpp_mpp_mod_load_deaf
+int x4mpp_mpp_mod_signal_deaf(const uint8_t *listener);
+static inline int mpp_mod_signal_deaf(const uint8_t *listener) {
+    return x4mpp_mpp_mod_signal_deaf(listener);
+}
+uint64_t x4mpp_mpp_offer_above(const uint8_t *step);
+static inline uint64_t mpp_offer_above(const uint8_t *step) {
+    return x4mpp_mpp_offer_above(step);
+}
 void x4mpp_mpp_created_root(const uint8_t *made);
 static inline void mpp_created_root(const uint8_t *made) {
     x4mpp_mpp_created_root(made);
@@ -467,6 +537,30 @@ static inline void mpp_faction_leave(unsigned k) {
 size_t x4mpp_mpp_faction_literal(size_t value);
 static inline size_t mpp_faction_literal(size_t value) {
     return x4mpp_mpp_faction_literal(value);
+}
+int x4mpp_mpp_hold_due(const uint8_t *cue);
+static inline int mpp_hold_due(const uint8_t *cue) {
+    return x4mpp_mpp_hold_due(cue);
+}
+int x4mpp_mpp_hold_back(unsigned kind, const uint8_t *cue);
+static inline int mpp_hold_back(unsigned kind, const uint8_t *cue) {
+    return x4mpp_mpp_hold_back(kind, cue);
+}
+int x4mpp_mpp_hold_set(unsigned until);
+static inline int mpp_hold_set(unsigned until) {
+    return x4mpp_mpp_hold_set(until);
+}
+size_t x4mpp_mpp_map_next(size_t node);
+static inline size_t mpp_map_next(size_t node) {
+    return x4mpp_mpp_map_next(node);
+}
+int x4mpp_mpp_ties_walk(void);
+static inline int mpp_ties_walk(void) {
+    return x4mpp_mpp_ties_walk();
+}
+int x4mpp_mpp_ties_run(void);
+static inline int mpp_ties_run(void) {
+    return x4mpp_mpp_ties_run();
 }
 int x4mpp_mpp_pay_named(const uint8_t *action, uint8_t *named);
 static inline int mpp_pay_named(const uint8_t *action, uint8_t *named) {

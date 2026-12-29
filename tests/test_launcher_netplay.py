@@ -153,6 +153,43 @@ class Beats(unittest.TestCase):
         self.assertTrue(fakes.wait_for(lambda: len(logs) >= 2, 5))
         beat.stop()
 
+    class Server:
+        """A lobby server that knows the game, or not."""
+        def __init__(self, knows=True):
+            self.knows = knows
+
+        def heartbeat(self, game_id, auth, tick=0, state='lobby'):
+            if not self.knows:
+                raise fakes.MasterError('not_found', 'no such game (it may have ended)', 404)
+
+    def test_a_server_that_was_started_again_is_told_of_once_and_asked_seldom(self):
+        """26 Dec: the system's updates restarted the lobby server: the host's log said 'no such game' twice a minute to its end."""
+        for state, words in (('session', 1), ('lobby', 0)):
+            server, logs, told = self.Server(), [], []
+            beat = netplay.Heartbeat(server, 'f' * 16, 's' * 32, (fakes.MasterError,), log=logs.append,
+                                     state=lambda: (state, 5), interval=0.05, on_forgotten=lambda: told.append(1))
+            self.assertTrue(fakes.wait_for(lambda: beat.beats >= 1, 5))
+            self.assertFalse(beat.forgotten or told or logs)
+            server.knows = False
+            self.assertTrue(fakes.wait_for(lambda: told, 5))
+            time.sleep(0.3)
+            self.assertEqual((told, beat.forgotten), ([1], True))
+            self.assertLess(beat.overdue(), 1)              # it is asked seldom, and it answered: nothing is late
+            self.assertLess(time.monotonic() - beat.answered_at, 5)
+            self.assertEqual(len([line for line in logs if 'heartbeat failed' in line]), 1, logs)
+            self.assertEqual(len([line for line in logs if 'does not know this running game any more' in line]), words, logs)
+            beat.stop()
+            beat.thread.join(2)
+            self.assertFalse(beat.thread.is_alive())   # the long wait ends at once too
+
+    def test_a_game_the_server_never_knew_is_not_forgotten(self):
+        logs, told = [], []
+        beat = netplay.Heartbeat(self.Server(False), 'f' * 16, 's' * 32, (fakes.MasterError,), log=logs.append, interval=0.05,
+                                 on_forgotten=lambda: told.append(1))
+        self.assertTrue(fakes.wait_for(lambda: len(logs) >= 2, 5))
+        beat.stop()
+        self.assertFalse(told or beat.forgotten)
+
     def test_a_shorter_period_counts_for_the_wait_that_runs(self):
         master = fakes.FakeMaster()
         game = master.api_create_game('x', False, 'rel-1', 2, 'a' * 64)
@@ -226,7 +263,9 @@ class FlowCase(unittest.TestCase):
     def session_files(self, players=2):
         return fakes.make_session(self.root / 'host-session', players)
 
-    def wait_phase(self, flow, phase, seconds=10):
+    WAIT_S = 90   # a wait ends with what it waits for; only a red one costs it whole, and a busy machine needs a part of it
+
+    def wait_phase(self, flow, phase, seconds=WAIT_S):
         reached = fakes.wait_for(lambda: flow.state.phase == phase, seconds)
         self.assertTrue(reached, f'phase {flow.state.phase} {flow.state.lines}, not {phase}; log: {flow.logs[-5:]}')
 
@@ -490,6 +529,12 @@ class ContinuedByAnyPlayer(FlowCase):
         flow.backend.chat_name = lambda: chat
         return flow, hashlib.sha256(body).hexdigest()[:16]
 
+    def both_ready(self, host):
+        """The friend stands in the lobby, ready. can_start alone is True before he comes, and a Start in the moment in which he
+        appears is not taken: he is not ready yet."""
+        fields = self.fields(host)
+        return fields.get('can_start') is True and [row.get('ready') for row in fields.get('players') or ()] == [True, True]
+
     def test_player_2_continues_and_player_1_joins_its_own_slot(self):
         master = fakes.FakeMaster()
         host, save_id = self.continuing('tobi', fakes.network(master, fakes.FakeNat(reachable=False)), 'Tobi', 2)
@@ -507,7 +552,7 @@ class ContinuedByAnyPlayer(FlowCase):
         joiner = self.flow('ana', fakes.network(master))
         joiner.backend.chat_name = lambda: 'Ana'
         joiner.request('JOINCODE|k7qx3fna')
-        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
+        self.assertTrue(fakes.wait_for(lambda: self.both_ready(host), 20), host.state.lines)
         host.request('START')
         mine, theirs = host.take_start(timeout=10), joiner.take_start(timeout=10)
         self.assertEqual((mine.slot, mine.host_slot, mine.stand_in), (2, 2, ()))
@@ -587,6 +632,7 @@ class ContinuedByAnyPlayer(FlowCase):
         self.assertEqual((asked, third.refused_saves), ([9000], set()))
 
     def test_player_2_continues_alone_on_its_own_relay(self):
+        from lockstep.launcher import nethost
         master = fakes.FakeMaster()
         host, save_id = self.continuing('tobi', fakes.network(master, fakes.FakeNat(reachable=False)), 'Tobi', 2)
         host.request(f'CONTINUE|0|{save_id}|')
@@ -599,6 +645,10 @@ class ContinuedByAnyPlayer(FlowCase):
         self.assertIsNotNone(start.relay)
         self.assertEqual(master.called('start'), [])         # no relay of the master: nobody can join a running continued game
         self.assertEqual(master.games, {})                   # and the game is gone from its list
+        # its page says so, and shows the ended game's code no more (27 Dec: a host waited for friends behind such a start)
+        self.assertTrue(fakes.wait_for(lambda: nethost.ALONE_LINE in host.state.lines, 10), host.state.lines)
+        self.assertFalse(self.fields(host).get('code'))
+        self.assertTrue(self.fields(host)['network']['alone'])
 
     def test_an_older_master_keeps_the_host_in_slot_1_and_says_so(self):
         master = fakes.FakeMaster(older=True)
@@ -680,7 +730,7 @@ class ContinuedByAnyPlayer(FlowCase):
         joiner = self.flow('ana', fakes.network(master))
         joiner.backend.chat_name = lambda: 'Ana'
         joiner.request('JOINCODE|k7qx3fna')
-        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
+        self.assertTrue(fakes.wait_for(lambda: self.both_ready(host), 20), host.state.lines)
         host.request('START')
         mine = host.take_start(timeout=15)
         self.assertEqual((mine.slot, mine.stand_in, mine.mode), (3, (2,), 'relay'))   # Tobi did not come: parked by the master's relay
@@ -862,11 +912,47 @@ class SlotSelect(FlowCase):
         self.wait_field(joiner, lambda f: f.get('slot') == 2)
         self.wait_field(host, lambda f: [row['slot'] for row in f['players']] == [1, 2])
         self.assertEqual(self.fields(host)['players'][1].get('name'), 'Cleo')
+        self.assertTrue(fakes.wait_for(lambda: joiner.game_now['slot'] == 2, 10), joiner.game_now)   # her reports name the place she plays
         self.assertTrue(any('Joined' in line and 'as player 2' in line for line in joiner.state.lines), joiner.state.lines)
         self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
         host.request('START')
         self.assertEqual(host.take_start(timeout=15).stand_in, (3,))   # nobody in Cleo's slot now: parked
         self.assertEqual(joiner.take_start(timeout=10).slot, 2)
+
+    def test_behind_a_resync_a_friend_has_his_name_and_the_fourth_place_again(self):
+        """28 Dec, a player's report: behind a Resync in place the launcher took itself for a test lane (its options say lane 1
+        by then), so it did not ask Steam for the player's name, and the friend from place 4 was put into the empty place 2."""
+        from lockstep.launcher import lobby, netlobby
+        master = fakes.FakeMaster()
+        host, save_id = self.continuing('ana', fakes.network(master, fakes.FakeNat(reachable=False)), 'Ana', 1, players=4,
+                                        names={'1': 'Ana', '2': 'Ben', '3': 'Cleo', '4': 'Dora'})
+        host.request(f'CONTINUE|0|{save_id}|')
+        self.wait_phase(host, 'hosting')
+        profile_id = netlobby.profile.PROFILES[0]
+        for patch in (mock.patch.dict(os.environ, {'X4LS_STEAM_NAME': '', 'X4LS_PLAYER_FILE': str(self.root / 'nobody.json')}),
+                      mock.patch('lockstep.launcher.playername.steam_persona_name', return_value='Dora'),
+                      mock.patch('lockstep.launcher.savedgames.profile_chat_name', return_value=''),
+                      mock.patch.object(netlobby.rejoin, 'ROUNDS', [0])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        o = fakes.round_begins(lobby.LobbyOptions(lane=0, runs=self.root / 'runs', player_closes=True))
+        self.assertEqual((o.lane, netlobby.player_name(o, profile_id)), (1, ('Dora', 'steam')))
+        ended = {'rejoin': {'role': 'join', 'where': {'code': 'K7QX-3FNA'}},
+                 'rejoin_info': {'role': 'join', 'mode': 'master', 'code': 'K7QX-3FNA', 'slot': 4, 'game_id': 'a' * 16}}
+        again = fakes.round_begins(netlobby.next_round_options(o, ended, lambda text: None), kept=mock.Mock())
+        joiner = self.flow('dora', fakes.network(master))
+        joiner.config.rejoin = again.rejoin
+        joiner.backend.chat_name = lambda: netlobby.player_name(again, profile_id)[0]
+        joiner.request('JOINCODE|k7qx3fna')
+        self.wait_phase(joiner, 'waiting', 20)
+        self.assertTrue(fakes.wait_for(lambda: self.fields(joiner).get('slot') == 4, 10), self.fields(joiner).get('slot'))
+        self.wait_field(joiner, lambda f: (4, 'Dora') in [(row['slot'], row.get('name')) for row in f.get('players') or ()])
+        self.assertEqual(joiner.game_now['slot'], 4)
+        page = fakes.round_begins(netlobby.next_round_options(again, {'to_page': True}, lambda text: None))   # and back on the page
+        self.assertEqual(netlobby.player_name(page, profile_id), ('Dora', 'steam'))
+        lane = fakes.round_begins(lobby.LobbyOptions(lane=2, runs=self.root / 'runs', player_closes=True))    # a test lane stays one
+        lane = fakes.round_begins(netlobby.next_round_options(lane, {'to_page': True}, lambda text: None))
+        self.assertEqual(netlobby.player_name(lane, netlobby.profile.PROFILES[1]), ('', 'none'))
 
     def test_two_players_racing_for_one_slot_the_second_is_told(self):
         master = fakes.FakeMaster()
@@ -1219,7 +1305,7 @@ class PreparedGame(FlowCase):
         """The fake build, with tamper(out, build number) after it (a file changed by hand after the build)."""
         inner = fakes.fake_build(self.builds)
 
-        def run(command, cwd=None, capture_output=True, text=True):
+        def run(command, cwd=None, capture_output=True, text=True, encoding=None, errors=None):
             result = inner(command, cwd=cwd, capture_output=capture_output, text=text)
             tamper(Path(command[command.index('--out') + 1]), len(self.builds))
             return result
@@ -1639,6 +1725,16 @@ class HostStarts(FlowCase):
         self.assertEqual((away['slot'], away['step']['what'], away['step']['why']),
                          (2, 'error', 'X4 did not start with the session.'))
 
+    def test_a_refusal_names_a_start_by_its_title(self):
+        joiner = self.flow('joiner', fakes.network(fakes.FakeMaster()))
+        joiner.host_starts = mock.Mock(rows=[{'id': 'x4ep1_gamestart_discover', 'label': 'The Untested Explorer'}],
+                                       labels={'x4ep1_gamestart_custom_budgeted': 'Custom Budgeted'})
+        joiner.job = job = mock.Mock(request=mock.Mock(kind='CONTINUE'))
+        joiner.failed(job, ['new players cannot start with x4ep1_gamestart_custom_budgeted: it begins docked.',
+                            'Try x4ep1_gamestart_discover, not mymod_gamestart_far (gamestart).'], report=False)
+        self.assertEqual(list(joiner.state.lines), ['new players cannot start with Custom Budgeted: it begins docked.',
+                         'Try The Untested Explorer, not mymod_gamestart_far (gamestart).', 'Cancel to go back.'])
+
     def test_a_wrong_code_is_said_on_the_page_and_no_problem_report_is_sent(self):
         joiner = self.flow('joiner', fakes.network(fakes.FakeMaster()))
         joiner.auto_report = mock.Mock()
@@ -1649,8 +1745,9 @@ class HostStarts(FlowCase):
             self.assertTrue(fakes.wait_for(lambda says=says: says in ' '.join(joiner.state.lines), 10), joiner.state.lines)
             joiner.request('CANCEL')
         joiner.auto_report.assert_not_called()
-        joiner.request('JOINCODE|k7qx3fna')   # a code of no game: that one is told
-        self.assertTrue(fakes.wait_for(lambda: joiner.auto_report.called, 20))
+        with mock.patch.object(netjoin, 'CODE_AGAIN_S', 0):
+            joiner.request('JOINCODE|k7qx3fna')   # a code of no game: that one is told
+            self.assertTrue(fakes.wait_for(lambda: joiner.auto_report.called, 20))
         joiner.auto_report.assert_called_with('error')
 
 
@@ -1677,7 +1774,8 @@ class JoinWithMaster(FlowCase):
         def upload(game_id, secret, name, path):
             asked.append(name)
             if name == 'session-save.xml.gz' and asked.count(name) <= times:
-                raise fakes.MasterError(codes[min(asked.count(name), len(codes)) - 1], 'the connection was aborted', 0)
+                code = codes[min(asked.count(name), len(codes)) - 1]
+                raise fakes.MasterError(code, f'{name} is being uploaded already' if code == 'busy' else 'the connection was aborted', 0)
             return real(game_id, secret, name, path)
         patched = mock.patch.object(master, 'api_upload', upload)
         patched.start()
@@ -1737,13 +1835,21 @@ class JoinWithMaster(FlowCase):
         self.assertTrue(fakes.wait_for(lambda: host.state.phase == 'idle', 10), host.state.phase)
         self.assertEqual(asked.count('session-save.xml.gz'), 1)
 
-    def test_a_server_that_receives_for_ever_ends_the_job_with_the_reason_of_the_break(self):
-        self.while_receiving(None)
-        with mock.patch('lockstep.launcher.nethost.UPLOAD_COMING_S', 0.1):
-            host, asked = self.host_whose_upload_breaks(9, 'unreachable', 'busy')
-            self.wait_phase(host, 'error', 20)
+    def test_a_round_given_up_names_what_broke_the_upload(self):
+        """Not the 'busy' behind it."""
+        host, asked = self.host_whose_upload_breaks(9, 'unreachable', 'busy')
+        self.wait_phase(host, 'error', 20)
         self.assertEqual(asked.count('session-save.xml.gz'), 2)
         self.assertIn('the connection was aborted', ' '.join(host.state.lines))
+
+    def test_a_game_that_is_gone_behind_the_break_is_said_at_once(self):
+        def gone(master, game_id, secret, name):
+            raise fakes.MasterError('not_found', 'no such game (it may have ended)', 404)
+        with mock.patch.object(fakes.FakeMaster, 'api_receiving', gone):
+            host, asked = self.host_whose_upload_breaks(1, again=60)
+            self.wait_phase(host, 'error', 5)
+        self.assertEqual(asked.count('session-save.xml.gz'), 1)
+        self.assertIn('no such game', ' '.join(host.state.lines))
 
     def upload_fails_after(self, code, tries):
         host, asked = self.host_whose_upload_breaks(9, code)
@@ -1836,8 +1942,9 @@ class JoinWithMaster(FlowCase):
         dead = master.api_join(game['game_id'], self.RELEASE, launcher=own)     # the first attempt, never left
         self.assertEqual(dead['slot'], 2)
         other = self.flow('other', fakes.network(master))
-        other.request('JOINCODE|k7qx3fna')
-        self.wait_phase(other, 'error', 20)
+        with mock.patch.object(netjoin, 'CODE_AGAIN_S', 0, create=True):
+            other.request('JOINCODE|k7qx3fna')
+            self.wait_phase(other, 'error', 20)
         self.assertIn('Every place in this game is taken', ' '.join(other.state.lines))
         joiner.request('JOINCODE|k7qx3fna')
         start = joiner.take_start(timeout=20)
@@ -2146,6 +2253,38 @@ class SaveOverTheCap(FlowCase):
         self.assertFalse(list(installed.parent.glob('*.pack')))
         self.assertTrue(any('came packed' in row for row in joiner.logs), joiner.logs[-6:])
 
+    def test_a_save_packed_by_another_zlib_is_the_hosts_and_other_mods_are_still_refused(self):
+        """28 Dec, a player's report: a Linux PC packs the same save into other bytes. Its log said 'save' differs in every
+        round, and the check ended there: other mods than the host's, which it refuses, were not looked for."""
+        import gzip
+        from lockstep.launcher import prepfinger, savepack
+        files = self.big_session('host-session')
+        master = fakes.FakeMaster(save_cap=512 << 20)
+        host, _game = self.host_with(files, master, pack_over=1024)
+        unpack = savepack.unpack
+
+        def elsewhere(pack, dest, **more):
+            unpack(pack, dest, **more)
+            xml = gzip.decompress(Path(dest).read_bytes())
+            Path(dest).write_bytes(gzip.compress(xml, 9, mtime=1))
+            return dest
+        with mock.patch.object(savepack, 'unpack', elsewhere):
+            joiner = self.flow('joiner', fakes.network(master))
+            joiner.request('JOINCODE|k7qx3fna')
+            start = joiner.take_start(timeout=20)
+        self.assertIsNotNone(start, (joiner.state.lines, joiner.logs[-6:]))
+        installed = joiner.backend.installed[0]
+        self.assertNotEqual(installed.snapshot.read_bytes(), files.snapshot.read_bytes())
+        self.assertFalse([row for row in joiner.logs if 'prepared games equal: no' in row])
+        job, theirs = joiner.job, prepfinger.of_session(files, joiner.config.release)
+        self.assertIsNone(prepfinger.first_difference(dict(prepfinger.of_session(installed, joiner.config.release),
+                                                           overlay=theirs['overlay'], config=theirs['config']), theirs, 2))
+        other = dict(theirs, mods=[{'id': 'ws_1', 'version': '100', 'folder': 'one', 'name': 'One'}])
+        self.assertEqual(job.prepared_difference(installed, {'prepared': other, 'slot': 2})[0], 'mods')
+        with gzip.open(installed.snapshot, 'wb') as handle:   # another save in the same place is another save
+            handle.write(b'<savegame/>')
+        self.assertEqual(job.prepared_difference(installed, {'slot': 2})[0], 'save')
+
     def host_with(self, files, master, environ=None, pack_over=None):
         from lockstep.launcher import nethost
         with mock.patch.dict('os.environ', environ or {}), \
@@ -2174,6 +2313,16 @@ class SaveOverTheCap(FlowCase):
         start = joiner.take_start(timeout=20)
         self.assertIsNotNone(start, (joiner.state.lines, joiner.logs[-6:]))
         self.assertEqual(joiner.backend.installed[0].snapshot.read_bytes(), files.snapshot.read_bytes())
+
+    def test_a_session_uploaded_a_second_time_is_packed_again(self):
+        """28 Dec: the first upload's pack was deleted behind it, and the second looked for the file."""
+        from lockstep.launcher import nethost
+        files = self.big_session('host-session')
+        host, _game = self.host_with(files, fakes.FakeMaster(save_cap=512 << 20), pack_over=1024)
+        folder = host.backend.work_folder() / 'upload'
+        with mock.patch.object(nethost, 'PACK_OVER', 1024):
+            again = host.job.save_for_upload(files.snapshot, files.snapshot.stat().st_size, 512 << 20, folder, files=files)
+        self.assertTrue(again.is_file() and again.read_bytes().startswith(b'X4MP-SAVE-PACK\n'))
 
     def test_turned_off_a_save_that_fits_goes_as_it_is(self):
         files = self.big_session('host-session')
@@ -2248,6 +2397,11 @@ class DropIn(FlowCase):
         self.assertEqual(netplay.drop_in_slots(2, 2), (3, 4))
 
     def drop_in_host(self, master, request='HOST|1|1+1|Drop', players=2, open_slots=(2,)):
+        """A host whose open places are at the master's relay (the switch at 0; tests/test_launcher_dropin_own_relay.py: the
+        default, his own relay)."""
+        at_the_master = mock.patch.dict(os.environ, {netplay.DROPIN_DIRECT_ENV: '0'})
+        at_the_master.start()
+        self.addCleanup(at_the_master.stop)
         nat = fakes.FakeNat(reachable=True)
         files = fakes.make_session(self.root / 'host-session', players, open_slots=open_slots)
         host = self.flow('host', fakes.network(master, nat), host_files=files)
@@ -2730,6 +2884,16 @@ class LanLobby(unittest.TestCase):
                 return sock, lines, answer
         self.fail('no answer')
 
+    def test_who_gave_up_before_the_host_answered_takes_no_place(self):
+        hello = {'join': 1, 'release': 'rel-1', 'kit': None, 'token': 'ab' * 16}
+        for _ in range(3):   # more than the game has places
+            sock = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+            lobby.send(sock, hello)
+            sock.close()
+        sock, _, answer = self.hello(hello)
+        self.addCleanup(sock.close)
+        self.assertEqual((answer['ok'], answer.get('slot'), sorted(self.host.players)), (True, 2, [2]))
+
     def test_private_public_releases_and_an_older_launcher(self):
         sock, _, answer = self.hello({'join': 1, 'release': 'rel-1', 'kit': None, 'token': None})
         self.assertEqual(answer, {'ok': False, 'why': "the invite code is not this game's"})
@@ -2937,6 +3101,57 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class OneHouse(unittest.TestCase):
+    """Several players behind one address, whose questions the server counts together."""
+
+    def test_an_upload_the_server_puts_off_is_sent_again(self):
+        """'slow down' is no word about the save, and its end was the end of the round for every player."""
+        from lockstep.launcher import masterclient, nethost
+        asked, rows = [], []
+
+        def upload(game_id, secret, name, path):
+            asked.append(name)
+            if len(asked) <= 3:
+                raise masterclient.MasterError('rate_limited', 'too many requests from your address; slow down', 429)
+        master = mock.Mock(upload=upload, receiving=lambda *a: False, stands=lambda *a: False)
+        game = {'game_id': 'a' * 16, 'secret': 's', 'host_ticket': 't'}
+        with mock.patch.object(nethost, 'UPLOAD_PAUSE_S', 0.01):
+            nethost.send_again(master, game, 'session-save.xml.gz', 'x', (masterclient.MasterError,), rows.append, lambda: None)
+        self.assertEqual((len(asked), len(rows)), (4, 3))
+        master.upload = mock.Mock(side_effect=masterclient.MasterError('rate_limited', 'too many new games from your address', 429))
+        with self.assertRaises(masterclient.MasterError):   # another limit stands, as before
+            nethost.send_again(master, game, 'session-save.xml.gz', 'x', (masterclient.MasterError,), rows.append, lambda: None)
+
+    def test_a_game_that_is_over_is_asked_about_now_and_then(self):
+        """The server holds no poll of an ended game, it answers at once, for up to ten minutes. Asked again and again without a
+        pause this used up what one address may ask, and the host in the same house could not send the next round's save."""
+        asked = []
+
+        def lobby(game_id, ticket, since=0, wait=25):
+            asked.append(since)
+            return {'stamp': 7, 'state': 'ended', 'players': []}
+        watch = netplay.LobbyWatch(mock.Mock(lobby=lobby), 'a' * 16, 'b' * 32, (fakes.MasterError,), log=lambda row: None)
+        self.addCleanup(watch.stop)
+        self.assertTrue(fakes.wait_for(watch.over, 5))
+        time.sleep(0.5)
+        self.assertLessEqual(len(asked), 2)
+
+    def test_the_polls_while_everybody_loads_are_counted_too(self):
+        """Behind the Start each PC tells its load every STEP_EVERY_S, and each of these ended the poll of every PC in the house:
+        three asked 8 times a second, 5 is what the server takes. The Start itself is heard at once."""
+        asked, stamp = [], [3]
+
+        def lobby(game_id, ticket, since=0, wait=25):
+            asked.append(since)
+            stamp[0] += 1   # (somebody's load moved on)
+            return {'stamp': stamp[0], 'state': 'started' if len(asked) > 20 else 'lobby', 'players': []}
+        watch = netplay.LobbyWatch(mock.Mock(lobby=lobby), 'a' * 16, 'b' * 32, (fakes.MasterError,), log=lambda row: None)
+        self.addCleanup(watch.stop)
+        self.assertTrue(fakes.wait_for(lambda: (watch.latest() or {}).get('state') == 'started', 5))
+        time.sleep(0.5)
+        self.assertEqual(len(asked), 21)
+
+
 class ServerCommand(unittest.TestCase):
     """x4ls server (netcli.server_request): the HOST request and the environment of a headless server."""
 
@@ -2948,13 +3163,14 @@ class ServerCommand(unittest.TestCase):
         return argparse.Namespace(**base)
 
     def test_slot_1_is_the_parked_server_and_every_other_slot_drops_in(self):
-        from lockstep.launcher import netcli
+        from lockstep.launcher import joinchoice, netcli
         env = {'X4LS_SERVER_PING_TARGET': 'stale'}
         self.assertEqual(netcli.server_request(self.args(draw=0, public=True), env), 'HOST|1|1+3|Srv')
-        self.assertEqual(env, {'X4LS_PARKED': '1:0', 'X4LS_SERVER_SLOT': '1', 'X4MP_DROP_IN': '1'})   # late joins always
-        env = {}
+        self.assertEqual(env, {'X4LS_PARKED': '1:0', 'X4LS_SERVER_SLOT': '1', 'X4MP_DROP_IN': '1'})
+        self.assertEqual(joinchoice.of_game(None, env), 'safe')   # late joins always, by the common reload
+        env = {'X4MP_JOIN_WAY': 'second'}   # (set by hand it stays: its first friend comes in while the server plays on)
         self.assertEqual(netcli.server_request(self.args(slots=2, ping_target=200), env), 'HOST|0|1+1|Srv')
-        self.assertEqual(env['X4LS_SERVER_PING_TARGET'], '200')
+        self.assertEqual((env['X4LS_SERVER_PING_TARGET'], env['X4MP_JOIN_WAY']), ('200', 'second'))
         for bad in (dict(slots=1), dict(slots=9), dict(draw=-1), dict(ping_target=401), dict(mode='factions')):
             with self.assertRaises(SystemExit, msg=str(bad)):
                 netcli.server_request(self.args(**bad), {})

@@ -65,21 +65,31 @@ static void rc_zone_test(void *component, float *out, void *camera) {
 }
 typedef void (*rc_activate_fn)(void *);
 static rc_activate_fn rc_activate_native; /* tests only: replaces 0x8aacb0 */
+#ifdef X4_RUST_BRIDGE
+extern void x4netg_launched(unsigned char *traffic); /* determinism/attention/network_groups: a test's row */
+#else /* a C build has no such rows */
+static void x4netg_launched(unsigned char *traffic) {
+    (void)traffic;
+}
+#endif
 /* A traffic object switched on: its lanes into the running sum; rows (diagnostic): +0x1d0 before and after, +0x228. */
 static void rc_activate(unsigned call, uint32_t site, unsigned char *traffic) {
     InterlockedIncrement64(&rc_stub_calls[call]);
     unsigned before = traffic ? *(volatile unsigned char *)(traffic + 0x1d0) : 0;
     (rc_activate_native ? rc_activate_native : (rc_activate_fn)(void *)(X4P(rc_calls[call].target)))(traffic);
+    const unsigned after = traffic ? *(volatile unsigned char *)(traffic + 0x1d0) : 0;
 #ifndef X4MP_RUST_TRAFFIC_ROWS
-    if (traffic && !before && *(volatile unsigned char *)(traffic + 0x1d0)) {
+    if (!before && after) {
         tp_lanes_note(traffic);
     }
 #endif
+    if (!before && after) {
+        x4netg_launched(traffic);
+    }
     if (rc_pick_rows_ticks && traffic) {
         rc_pick_note_ab(site, traffic, RC_OBJ_R12_TRAFFIC, rc_object_two(traffic, RC_OBJ_R12_TRAFFIC), before,
-                        *(volatile unsigned char *)(traffic + 0x1d0),
-                        *(volatile unsigned char *)(traffic + 0x228));
-        if (!before && *(volatile unsigned char *)(traffic + 0x1d0)) {
+                        after, *(volatile unsigned char *)(traffic + 0x228));
+        if (!before && after) {
             tp_build_dump(traffic); /* switched on just now ('view' only) */
         }
     }

@@ -16,6 +16,7 @@ player's ship. The other files, in the order a session meets them:
 | `patches_install.rs` | turns the module on: checks X4's code, takes our page, redirects X4's calls to us |
 | `viewpoints_latch.rs` | each step: which ships are view points |
 | `chains_refresh.rs` | when a view point moves, the levels around it are worked out again |
+| `neighbours.rs` | the zones beside the one a player comes into: they are asked for their level too |
 | `objects_filter.rs` | calls that only one PC makes (its camera, its menus) are kept out |
 | `kept_end.rs` | such a call ends there: X4 does not tell the object anew on that one PC |
 | `phantoms_arm.rs` | pretend players, for measuring a bigger game |

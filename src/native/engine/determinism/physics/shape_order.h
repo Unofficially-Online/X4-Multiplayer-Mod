@@ -132,9 +132,10 @@ static int sorder_fail(const char *why) {
     InterlockedIncrement64(&sorder_failures);
     return 0;
 }
-/* In-place moves and mass requests: every frame after arming, MoveWorker only. */
+/* In-place moves and mass requests: every frame after arming, MoveWorker only (at a late join's admission
+ * the main thread, runtime_ids/c_shared.h). */
 static int sorder_ready(void) {
-    return sorder_installed && stats.active && GetCurrentThreadId() == ui_thread &&
+    return sorder_installed && stats.active && step_makes_here() &&
            !InterlockedCompareExchange64(&sorder_failures, 0, 0);
 }
 /* Waiting and synchronous loads: admitted frames only. */

@@ -11,7 +11,7 @@ static int pstk_status(char *out, size_t capacity) {
             "replayed=%lld records=%lld staged=%lld space=%lld/%lld cursor=%lld injected=%lld unfocused=%lld overflows=%lld max_events=%lld settings=%016llx "
             "aim=%d/%lld/%lld/%lld/%lld/%lld/%lld local_keys=%s local_ranges=%lld local_pressed=%lld releases=%lld/%lld "
             "unfocused_drops=%lld/%lld/%lld menu_hold=%d/%lld/%lld axis=%lld/%lld/%lld held=%lld "
-            "quiet_kept=%lld",
+            "quiet_kept=%lld direct=%lld/%lld",
             pstk_capturing ? "capture" : "replay", pstk_capturing ? pstk_capture_slot : pstk_slot,
             pstk_slot_mask, pstk_flight, pstk_flight_known, (unsigned long long)pstk_capture_start,
             (unsigned long long)pstk_first_apply, (long long)pstk_recorded, (long long)pstk_dropped,
@@ -25,7 +25,8 @@ static int pstk_status(char *out, size_t capacity) {
             (long long)pstk_released_events, (long long)pstk_cursor_unfocused, (long long)pstk_aim_unfocused,
             (long long)pstk_local_unfocused, pstk_menu_hold_on, (long long)pstk_menu_holds,
             (long long)pstk_menu_hold_ends, (long long)pstk_axis_recorded, (long long)pstk_axis_zeroed,
-            (long long)pstk_cursor_own, (long long)pstk_held_back, (long long)pstk_quiet_kept);
+            (long long)pstk_cursor_own, (long long)pstk_held_back, (long long)pstk_quiet_kept,
+            (long long)pstk_direct_kept, (long long)pstk_direct_read);
     if (n <= 0 || (size_t)n >= capacity) {
         return 0;
     }

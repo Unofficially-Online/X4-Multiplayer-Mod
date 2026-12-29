@@ -81,14 +81,16 @@ def bot_md_files(folder):
 
 BOT_MD_FILES = bot_md_files(LUA.parent)
 UI_FILES = ('ui/native_gate_defaults.lua', 'ui/native_gate_inputs_core.lua', 'ui/native_gate_map_fresh_core.lua', 'ui/native_gate_player_identity_core.lua',
-            'ui/native_gate_player_identity.lua', 'ui/native_gate_ui_replay_core.lua') + BOT_FILES + (
+            'ui/native_gate_player_identity.lua', 'ui/native_gate_mod_options_core.lua',
+            'ui/native_gate_mod_answers_core.lua', 'ui/native_gate_ui_replay_core.lua') + BOT_FILES + (
             'ui/native_gate_ui_build_core.lua', 'ui/native_gate_ui_inventory_core.lua',
             'ui/native_gate_fleet.lua', 'ui/native_gate_orders.lua', 'ui/native_gate_chat_core.lua', 'ui/native_gate_chat.lua',
             'ui/native_gate_syncview.lua', 'ui/native_gate_nametags_core.lua', 'ui/native_gate_nametags.lua',
             'ui/native_gate_timelines.lua', 'ui/native_gate_transfer_core.lua',
             'ui/native_gate_transfer.lua')
 MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', 'md/native_gate_ui_replay.xml',
-            'md/native_gate_pilot_respawn.xml', 'md/native_gate_transfer.xml') + BOT_MD_FILES
+            'md/native_gate_pilot_respawn.xml', 'md/native_gate_transfer.xml', 'md/native_gate_mod_options.xml',
+            'md/native_gate_talk.xml') + BOT_MD_FILES
 # Patches of stock MD scripts (X4's own diff loading: the overlay's file has the stock file's name; our lines only):
 # a start's standings arrive quietly (native_gate_player_identity.xml's relation steps) and no autosave runs in a session
 # (native_gate_quiet_notifications.xml: each PC's own option, issue 120's audit); the new-game hint box leaves
@@ -106,7 +108,9 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # the first minute's grace (native_gate_player_targets.xml), an attacker blows its cover (native_gate_player_cover.xml),
 # traffic at war with its player attacks, evades or flees (native_gate_player_masstraffic.xml), a station's watchdog
 # prefers it and police traffic and watchdogs search that player's own inventory (native_gate_player_watchdog.xml,
-# native_gate_player_police.xml). And md/cover.xml's cover ability manager blows and ends the cover of the player whose ship it
+# native_gate_player_police.xml); and the order Police halts, scans and warns that ship as player 1's
+# (native_gate_player_police_order.xml), its words and the talk about contraband on that player's own screen
+# (native_gate_player_interaction.xml with md/native_gate_talk.xml). And md/cover.xml's cover ability manager blows and ends the cover of the player whose ship it
 # is, its voice lines in that player's scope (native_gate_player_cover_manager.xml, with the player groups and
 # native_gate_cover_slots). And the generic missions manager counts its sector limit per player, each player's own
 # selection its own player's offers (native_gate_generic_offers.xml, with the player groups; #57).
@@ -127,6 +131,8 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # And aiscripts/orders.base.xml has the NPC pilot of a ship wait for every player who just got up from its seat, as for player 1
 # (native_gate_player_waiting.xml; what it asks is kept by md/setup.xml's patch, native_gate_player_groups.xml), and
 # md/npc_state_machines.xml's pilot at its post does not free such a ship at once (native_gate_player_pilots.xml).
+# aiscripts/build.shiptrader.xml and aiscripts/order.build.equip.xml: a ship or a refit ordered by a player's own company waits
+# for the yard's wares as long as player 1's does (issue 61; native_gate_player_refit.xml, native_gate_player_equip_wait.xml).
 # aiscripts/move.undock.xml: a docked ship waits for each player on foot in the station or on board (native_gate_player_undockwait.xml).
 # And md/story_hyperion.xml's sighting call (the Hyperion Pack's only way into its story) waits 300 s after the ENTERING
 # player's own mentors spoke, not after any player's (native_gate_hyperion_quiet.xml, with native_gate_player_groups.xml's
@@ -138,8 +144,10 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # And md/story_timelines_epilogue.xml hands the ship it sells to the player who paid for it (native_gate_raceship_payer.xml).
 # And md/story_hq_discovery.xml, the Terran cadet's way to the headquarters (one per game, no offer to accept), is the player's
 # who was given it and brings it on, not always player 1's (native_gate_hq_story_players.xml, with the approach relays).
-# And md/x4ep1_mentor_subscription.xml, X4's usual headquarters script, goes on behind that story with the player who flew it
-# (native_gate_hq_usual_way.xml).
+# And md/story_split.xml, the Split war (one per game, begun in a talk), is the player's who begins it (native_gate_split_story_players.xml).
+# And md/story_paranid.xml, the Paranid war (as the Split war), is the player's who begins it (native_gate_paranid_story_players.xml).
+# And md/x4ep1_mentor_subscription.xml, X4's usual headquarters script, goes on with the player who flew the Terran story, when
+# that player has no copy of it yet (native_gate_hq_usual_way.xml; the copies: native_gate_plot_copies.py).
 MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml',
               'md/notifications.xml': 'native_gate_quiet_notifications.xml',
               'md/tutorial_global.xml': 'native_gate_hint_timeout.xml',
@@ -147,6 +155,7 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/guidance.xml': 'native_gate_player_guidance.xml',
               'md/conversations.xml': 'native_gate_player_askway.xml',
               'aiscripts/build.shiptrader.xml': 'native_gate_player_refit.xml',
+              'aiscripts/order.build.equip.xml': 'native_gate_player_equip_wait.xml',
               'aiscripts/order.fight.protect.ship.xml': 'native_gate_player_escort.xml',
               'aiscripts/move.seekenemies.xml': 'native_gate_player_seekenemies.xml',
               'aiscripts/lib.target.selection.xml': 'native_gate_player_targets.xml',
@@ -154,6 +163,9 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'aiscripts/masstraffic.generic.xml': 'native_gate_player_masstraffic.xml',
               'aiscripts/masstraffic.watchdog.xml': 'native_gate_player_watchdog.xml',
               'aiscripts/masstraffic.police.xml': 'native_gate_player_police.xml',
+              'aiscripts/order.move.recon.xml': 'native_gate_player_police_order.xml',
+              'aiscripts/player.interaction.xml': 'native_gate_player_interaction.xml',
+              'aiscripts/order.plunder.xml': 'native_gate_player_plunder.xml',
               'aiscripts/order.wait.xml': 'native_gate_player_staydocked.xml',
               'aiscripts/lib.request.orders.xml': 'native_gate_player_defaultorder.xml',
               'aiscripts/orders.base.xml': 'native_gate_player_waiting.xml',
@@ -171,7 +183,10 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
               'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
               'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml',
+              'extensions/ego_dlc_mini_02/md/story_unbihexium.xml': 'native_gate_envoy_article.xml',
               'extensions/ego_dlc_terran/md/story_hq_discovery.xml': 'native_gate_hq_story_players.xml',
+              'extensions/ego_dlc_split/md/story_split.xml': 'native_gate_split_story_players.xml',
+              'md/story_paranid.xml': 'native_gate_paranid_story_players.xml',
               'md/x4ep1_mentor_subscription.xml': 'native_gate_hq_usual_way.xml'}
 
 # Per-slot MD scripts of the cover (players/slots/cover_slots.h, native_gate_cover_slots): X4LAN_CoverP<k> for slots 2..8, each

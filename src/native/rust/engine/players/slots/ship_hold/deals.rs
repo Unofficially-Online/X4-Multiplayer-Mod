@@ -103,7 +103,8 @@ impl Deals {
                 continue;
             }
             let Order { deal, runs, .. } = known.order;
-            let moved = if deal.sells { known.held.saturating_sub(held) } else { held.saturating_sub(known.held) };
+            let moved =
+                if deal.sells { known.held.saturating_sub(held) } else { held.saturating_sub(known.held) };
             let amount = if runs { deal.amount } else { moved.min(deal.amount) };
             if !known.settled {
                 over(Deal { amount, ..deal });
@@ -115,8 +116,7 @@ impl Deals {
                 continue;
             }
             if let Some(free) = seen.iter_mut().find(|slot| slot.is_none()) {
-                *free =
-                    Some(Seen { order: *order, held: hold.amount(order.deal.ware), settled: false });
+                *free = Some(Seen { order: *order, held: hold.amount(order.deal.ware), settled: false });
             }
         }
     }
@@ -143,9 +143,9 @@ impl Deals {
             *done = None;
             return Settle::Right;
         }
-        let Some(order) = orders.iter().find(|order| {
-            order.deal.is(deal) && !self.is_settled(at, order.number)
-        }) else {
+        let Some(order) =
+            orders.iter().find(|order| order.deal.is(deal) && !self.is_settled(at, order.number))
+        else {
             return if deal.amount == 0 { Settle::Right } else { Settle::Move };
         };
         for known in self.seen[at].iter_mut().flatten().filter(|known| known.order.number == order.number) {

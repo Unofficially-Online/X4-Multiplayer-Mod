@@ -48,6 +48,25 @@ static int join_flight_put(unsigned char *at, unsigned element, const unsigned c
     }
     return 1;
 }
+/* A highway model takes the session's words, the ship it follows as this PC knows it; without that ship it
+ * keeps its own. */
+static void join_admit_highway(const join_tables *mine, unsigned char *model, const join_flight_rec *r,
+                               unsigned *rows) {
+    unsigned char words[JOIN_HWF_WORDS];
+    uint64_t leader = 0, runtime = 0;
+    memcpy(words, r->state, sizeof(words));
+    memcpy(&leader, words + JOIN_HWF_LEADER, 8);
+    if (leader && !(runtime = join_runtime_of(mine, leader))) {
+        ++join_rx.flight_missing;
+        join_world_row(rows, "flight side=session id=%016llx why=leader", (unsigned long long)r->portable);
+        return;
+    }
+    memcpy(words + JOIN_HWF_LEADER, &runtime, 8);
+    ++join_rx.flight_applied;
+    if (join_poke((uintptr_t)model + X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_TARGET, words, sizeof(words))) {
+        ++join_rx.flight_fixed;
+    }
+}
 /* FLIGHT and SPLINE into the joiner's models (boot phase 3: no pass runs). The model must be the session's
  * kind; a linear model gets the session's spline first, each segment with this process's BezierSpline vtable,
  * then its state. */
@@ -87,6 +106,10 @@ static int join_admit_flight(const join_tables *s, const join_tables *mine) {
             join_world_row(&rows, "flight side=joiner id=%016llx why=kind kind=%x/%llx",
                            (unsigned long long)r->portable, r->kind,
                            (unsigned long long)(model && vtable ? X4R(vtable) : 0));
+            continue;
+        }
+        if (r->kind == X4_RVA_HIGHWAY_FLIGHT_CONTROL_MODEL_VTABLE && !r->flags) {
+            join_admit_highway(mine, model, r, &rows);
             continue;
         }
         if (r->flags == JOIN_FLIGHT_OTHER && r->kind == JOIN_STEER_VTABLE && s->version >= 9) {

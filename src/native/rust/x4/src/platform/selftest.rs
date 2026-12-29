@@ -104,16 +104,7 @@ extern "C" fn sysv_rbx2_body(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, rbx
 }
 crate::rbx_entry!(x4_linux_selftest_rbx2, sysv_rbx2_body, 2);
 
-extern "C" fn sysv_rbx3_body(
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64,
-    e: u64,
-    f: u64,
-    g: u64,
-    rbx: &mut usize,
-) -> u64 {
+extern "C" fn sysv_rbx3_body(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, rbx: &mut usize) -> u64 {
     let old = *rbx as u64;
     *rbx = 0xBEEF;
     a + b + c + d + e + f + g + old
@@ -446,7 +437,8 @@ unsafe fn run(report: &mut Report) {
     report.check("mprotect code trampoline", tramp_ok);
 
     // SysV return_address_hook! (N=1 naked, N=4 tail r8, N=6 CFI frame, N=8 CFI frame).
-    let ra1: extern "C" fn(u64) -> u64 = core::mem::transmute(x4_linux_selftest_ra1 as unsafe extern "C" fn());
+    let ra1: extern "C" fn(u64) -> u64 =
+        core::mem::transmute(x4_linux_selftest_ra1 as unsafe extern "C" fn());
     let ra4: extern "C" fn(u64, u64, u64, u64) -> u64 =
         core::mem::transmute(x4_linux_selftest_ra4 as unsafe extern "C" fn());
     let ra6: extern "C" fn(u64, u64, u64, u64, u64, u64) -> u64 =

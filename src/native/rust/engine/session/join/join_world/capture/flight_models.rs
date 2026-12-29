@@ -3,6 +3,7 @@
 //! from a leg whose data cannot be carried.
 
 use x4::Address;
+use x4::data::highway_flight_control_model::proposed as highway_model;
 use x4::data::{composite_spline, linear_deceleration_controller, navigation_agent};
 use x4::data::{navigation_controller, pathing_state};
 use x4::image;
@@ -13,7 +14,10 @@ use super::super::agent_state::{
 use super::super::health_read::NAV_VTABLE;
 use super::super::nav_capture::NAVT_FROM;
 use super::super::records::*;
-use super::super::shapes_flight::{FLIGHT_BEZIER_AT, FLIGHT_LINEAR, STEER_VTABLE};
+use super::super::shapes_flight::{
+    FLIGHT_BEZIER_AT, FLIGHT_LINEAR, HIGHWAY_LEADER, HIGHWAY_UNWRITTEN, HIGHWAY_VTABLE, HIGHWAY_WORDS,
+    STEER_VTABLE,
+};
 use super::super::solver_capture::BULLET_LINEAR;
 use super::super::x4_needs::*;
 use super::super::{flight_read, route_capture, solver_capture, steer_capture};
@@ -387,6 +391,25 @@ fn capture_agent(t: Tables, agent: Address, portable: u64, caps: &mut Caps<'_>) 
     route_capture::capture_param(t, agent, portable, caps.param)
 }
 
+/// A highway model's words with the ship it follows by its portable ID; none when that ship has no such ID.
+fn highway_words(model: Address) -> Option<[u8; FLIGHT_STATE]> {
+    let mut state = [0; FLIGHT_STATE];
+    let words: [u8; HIGHWAY_WORDS] = c_api::reader().read(model.offset(highway_model::TARGET))?;
+    state[..HIGHWAY_WORDS].copy_from_slice(&words);
+    let place = &mut state[HIGHWAY_LEADER..HIGHWAY_LEADER + 8];
+    let leader = u64::from_le_bytes(place.try_into().ok()?);
+    if leader != 0 {
+        let key = c_api::portable_key(leader);
+        if key == 0 {
+            return None;
+        }
+        place.copy_from_slice(&key.to_le_bytes());
+    }
+    // X4 never writes it: each PC has what lay there before.
+    state[HIGHWAY_UNWRITTEN] = 0;
+    Some(state)
+}
+
 /// For non-linear models, capture steering and omega state or the model's own route before FLIGHT.
 fn capture_other(t: Tables, agent: Address, model: Address, mut r: FlightRecord, caps: Caps<'_>) -> bool {
     r.flags = FLIGHT_OTHER;
@@ -397,6 +420,12 @@ fn capture_other(t: Tables, agent: Address, model: Address, mut r: FlightRecord,
                 && c_api::capture_omega(t, agent, portable)
         }
         SPLINE_VTABLE => capture_splm(t, model, portable),
+        HIGHWAY_VTABLE => {
+            if let Some(state) = highway_words(model) {
+                (r.flags, r.state) = (0, state);
+            }
+            true
+        }
         _ => true,
     };
     ok && (t.push_flight(caps.flight, &r) || c_api::note_text(c"memory"))

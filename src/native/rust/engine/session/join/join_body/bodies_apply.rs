@@ -9,15 +9,32 @@ use x4::data::{jolt_body, physics_body_record};
 
 use super::bodies_find::find_body;
 use super::bodies_read::read_body;
-use super::c_api::{Tables, object_of, rid_body_add, rid_body_clear, row_missing, row_motion, row_written};
+use super::c_api::{
+    Tables, object_of, reader, rid_body_add, rid_body_clear, row_missing, row_motion, row_written,
+};
 use super::state::STATE;
-use super::types::{BODIES_MADE, BodyRecord};
+use super::types::{BODIES_MADE, BodyRecord, JOLT_SENSOR, SENSOR};
 
 /// A body the joiner has not made yet: its object named for the ID allocator when the switch is on (counted).
 pub fn apply_make(object: Address) {
     if STATE.make_on.is_set() && !object.is_null() && rid_body_add(object) != 0 {
         STATE.named.bump();
     }
+}
+
+/// A ship that docks touches others without an answer (order.dock.xml: disable_collision_response, 0xbf780): one bit
+/// of the body, in no save. True when `body` had it otherwise than the session's.
+pub fn apply_sensor(body: Address, own: u32, session: u32) -> bool {
+    if (own ^ session) & SENSOR == 0 {
+        return false;
+    }
+    let at = body.offset(jolt_body::proposed::FLAGS);
+    let Some(flags) = reader().read::<u8>(at) else {
+        return false;
+    };
+    at.store_plain(flags ^ JOLT_SENSOR);
+    STATE.sensor.bump();
+    true
 }
 
 /// Every session record `session` holds onto the joiner's body of the same object (`mine` maps portable IDs to
@@ -47,7 +64,7 @@ pub fn apply_bodies(session: Tables, mine: Tables) {
             STATE.missing.bump();
             continue;
         }
-        let mut changed = false;
+        let mut changed = apply_sensor(found.body, own.flags, r.flags);
         if own.pose != r.pose {
             found.body.offset(jolt_body::proposed::POSITION).store_plain(r.pose);
             STATE.pose.bump();
@@ -73,6 +90,7 @@ pub fn apply_bodies(session: Tables, mine: Tables) {
                 flag(own.pose != r.pose),
                 flag(!found.motion.is_null() && own.motion != r.motion),
                 flag(own.pre != r.pre || own.delta != r.delta),
+                flag((own.flags ^ r.flags) & SENSOR != 0),
             );
         } else {
             STATE.equal.bump();

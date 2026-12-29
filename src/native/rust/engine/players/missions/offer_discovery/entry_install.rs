@@ -59,8 +59,7 @@ fn absolute_jump(target: usize) -> [u8; ABSOLUTE_JUMP] {
 /// call rax; add rsp,0x28; mov r15,rax; test r15,r15; ret` (31 bytes).
 fn map_stub_bytes(target: usize) -> [u8; MAP_STUB_SIZE] {
     const HEAD_OP: [u8; 10] = [0x48, 0x83, 0xec, 0x28, 0x4a, 0x8d, 0x0c, 0x07, 0x48, 0xb8];
-    const TAIL_OP: [u8; 13] =
-        [0xff, 0xd0, 0x48, 0x83, 0xc4, 0x28, 0x49, 0x89, 0xc7, 0x4d, 0x85, 0xff, 0xc3];
+    const TAIL_OP: [u8; 13] = [0xff, 0xd0, 0x48, 0x83, 0xc4, 0x28, 0x49, 0x89, 0xc7, 0x4d, 0x85, 0xff, 0xc3];
     let mut bytes = [0u8; MAP_STUB_SIZE];
     bytes[..10].copy_from_slice(&HEAD_OP);
     bytes[10..18].copy_from_slice(&(target as u64).to_le_bytes());
@@ -106,8 +105,14 @@ pub fn install() -> bool {
     }
     let map_stub = Address::new(page.as_c() as usize + MAP_STUB);
     let base = Address::new(image::base() as usize);
-    if !add_unwind(base, c"offer_discovery map", map_stub, MAP_STUB_SIZE as u32, 0, &[UnwindOp::alloc(4, 0x28)])
-    {
+    if !add_unwind(
+        base,
+        c"offer_discovery map",
+        map_stub,
+        MAP_STUB_SIZE as u32,
+        0,
+        &[UnwindOp::alloc(4, 0x28)],
+    ) {
         c_api::why_set(CText::of(c"unwind"));
         return false;
     }

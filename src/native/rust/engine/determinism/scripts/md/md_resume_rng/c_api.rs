@@ -1,7 +1,7 @@
 //! What the C unit sees of MD resume RNG while C code still reads it (tools/dev/rust_shell.py).
+use crate::win_ffi::c_long;
 use x4::Address;
 use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
-use crate::win_ffi::c_long;
 use x4::data::md_cue;
 
 use super::state::STATE;

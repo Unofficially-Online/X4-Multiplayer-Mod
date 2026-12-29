@@ -40,3 +40,16 @@ cooldown and the "Cover active as" line were player 1's.
 - MD: md/cover.xml's cover ability manager hears every player's ship (the player groups); its lines for the player are
   slot k's in tools/dev/native_gate_player_cover_manager.xml (a diff), and the voice lines run in slot k's scope
   through a signal on P_k (pilot_death's due forward).
+
+## 27 Dec 2026: one player's cover took the others' ships from their menus
+
+While X4's player wears a cover, X4's menus take only the ship the player flies for the company's own (`0x3e88d0`:
+`isplayerowned`, so names, orders and everything a menu offers for an own ship), and the standings they show are the
+cover's (`0x9f7ef0`, the owner of the player object). The own view exchanged the player's room, ship, target and
+company, but not its cover (`+0x2c8`): with player 1 under a cover, player 2's menus knew none of player 2's other ships.
+Measured on 0.29.5 in three games, with a company each (md-0295ze-own-1, md-0295ze-own-c1-b) and in one shared company
+(md-0295ze-own-s): `isplayerowned` false on player 2's PC for player 2's ship while player 1 wore the cover. And a cover
+of player 2's own had no effect in player 2's menus.
+
+Now the scope holds slot k's own cover, like its target and its last ship, and gives slot 1's back at its end. `covers=`
+in the PILOT_PRESENT row counts the scopes in which the two were not the same: 0 in a game without a cover.

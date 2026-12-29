@@ -26,10 +26,11 @@ from test_launcher_netplay import FlowCase  # noqa: E402
 class DropInPlaces(FlowCase):
     def server(self, road='server', late=False):
         """The master; late: it reads this version's join package, else as the 0.29.1 server's files do."""
-        tmp = tempfile.TemporaryDirectory()
+        # (a request its close did not wait for may still write into the folder while that is cleared: WinError 145)
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         for patch in (mock.patch.dict(os.environ, {nethost.LOBBY_FIRST_ENV: '1'}),
-                      mock.patch.object(relays, 'lane_bytes', lambda: late)):
+                      mock.patch.object(relays, 'lane_bytes', lambda: late, create=True)):   # (an older server has none)
             patch.start()
             self.addCleanup(patch.stop)
         more = {}
@@ -202,6 +203,59 @@ class DropInPlaces(FlowCase):
         self.assertIsNotNone(mine, (host.state.lines, host.logs[-10:]))
         self.assertEqual((mine.clients, mine.open_slots), (2, (2,)))
 
+    def leaves_while_it_is_made(self, request, *stays):
+        """Start is pressed, the session is being made, and the friend who was there leaves."""
+        wait = mock.patch.object(nethost, 'GONE_WAIT_S', 0.3)
+        wait.start()
+        self.addCleanup(wait.stop)
+        url = self.server()
+        host = self.hosting(url, request)
+        stay = [self.comes(url, host, name, players=2 + k) for k, name in enumerate(stays)]
+        friend = self.comes(url, host, 'friend', players=2 + len(stays))
+        steps = self.slow_session(host)
+        host.request('START')
+        self.assertTrue(steps[0][0].wait(20), host.logs[-8:])
+        friend.request('LEAVE')
+        game = next(iter(self.master.games.values()))
+        self.assertTrue(fakes.wait_for(lambda: len(game.players) == 1 + len(stays), 10), friend.logs[-6:])
+        for _, go in steps:
+            go.set()
+        return url, host, steps, stay
+
+    def start_given_back(self, request):
+        url, host, steps, _ = self.leaves_while_it_is_made(request)
+        self.assertTrue(fakes.wait_for(lambda: host.state.phase == 'hosting' and 'left while the game was being made'
+                                       in host.state.lines[0], 15), (host.state.lines, host.logs[-10:]))
+        self.assertIsNone(host.take_start(timeout=1))   # the host decides anew, nothing starts by itself
+        self.assertFalse(steps[1][0].is_set())
+        return url, host
+
+    def test_a_friend_who_leaves_while_it_is_made_gives_the_start_back(self):
+        """The host waited for good: 'this session is made for 2 players'."""
+        url, host = self.start_given_back('HOST|0|1+1|Told')
+        self.assertIs(self.fields(host).get('can_start'), True, host.state.lines)
+        mine, theirs = self.starts(host, self.comes(url, host, 'again'))   # they come back: with everybody, as ever
+        self.assertEqual((mine.clients, mine.open_slots, theirs.slot), (2, (), 2))
+        self.assertFalse(getattr(theirs, 'late', False))
+
+    def test_the_host_goes_on_alone_after_that(self):
+        _, host = self.start_given_back('HOST|0|2|Told')
+        mine, = self.starts(host)
+        self.assertEqual((mine.clients, mine.open_slots), (2, (2,)))
+
+    def test_with_somebody_else_there_the_game_starts_without_who_left(self):
+        """As before: the place of the one who left is parked."""
+        _, host, _, (stays,) = self.leaves_while_it_is_made('HOST|0|3|Told', 'stays')
+        mine, theirs = host.take_start(timeout=20), stays.take_start(timeout=20)
+        self.assertEqual((mine.clients, mine.open_slots, mine.stand_in, theirs.slot), (3, (), (3,), 2))
+
+    def test_beside_an_open_place_the_game_is_made_again_without_who_left(self):
+        """The relay parks nobody beside a drop-in place: the host and the friend who stayed waited for good."""
+        _, host, _, (stays,) = self.leaves_while_it_is_made('HOST|0|4|Told', 'stays')
+        mine, theirs = host.take_start(timeout=30), stays.take_start(timeout=30)
+        self.assertIsNotNone(mine, (host.state.lines, host.logs[-10:]))
+        self.assertEqual((mine.clients, mine.open_slots, mine.stand_in, theirs.slot), (4, (3, 4), (), 2))
+
     def test_there_in_time_over_the_servers_relay(self):
         self.there_before_the_start('server', 'HOST|0|1+1|One and one', 'relay')
 
@@ -246,6 +300,30 @@ class DropInPlaces(FlowCase):
         mine, = self.starts(host)
         self.assertEqual((mine.clients, mine.open_slots), (2, (2,)))
         self.assertEqual(next(iter(self.master.games.values())).open_slots, (2,))
+
+    def told(self, road='server', late=False, request='HOST|0|1+1|Told'):
+        """What the page is told of players who come after the Start (it asks the host once before a Start alone)."""
+        host = self.hosting(self.server(road, late), request)
+        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 10), host.state.lines)
+        return self.fields(host).get('late_joins')
+
+    def test_the_page_is_told_that_nobody_can_come_later(self):
+        self.assertIs(self.told(), False)
+
+    def test_the_page_is_told_so_for_two_players_too(self):
+        self.assertIs(self.told(request='HOST|0|2|Told'), False)
+
+    def test_a_server_that_takes_late_players(self):
+        self.assertIs(self.told(late=True), True)
+
+    def test_a_game_on_the_hosts_own_line(self):
+        self.assertIs(self.told('direct'), True)
+
+    def test_a_host_whose_line_changes_its_address(self):
+        job = mock.Mock(config=mock.Mock(), safe_way=lambda: False, second_only=lambda _game: False)
+        game = {'line_changes': True, 'master': mock.Mock(last_health={'lane_bytes': 1}), 'network': {'mode': 'relay'}}
+        self.assertIs(nethost.HostJob.late_joins(job, game), False)
+        self.assertIs(nethost.HostJob.late_joins(job, {**game, 'line_changes': False}), True)
 
     def test_a_rigs_game_of_one_and_one_still_starts_by_itself(self):
         url = self.server(late=True)

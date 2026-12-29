@@ -2,9 +2,9 @@
 //! and counters (gate.c's stop 60, poll fields and observer row; the tests), the handler X4 calls (a
 //! return-address entry under its C name), the execute the tests call, the swap, install and restore, the Lua
 //! methods. The registry origin, the AI actor and script lookups and the fixture tables are imports.
+use crate::win_ffi::c_ulong;
 use x4::Address;
 use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, flag};
-use crate::win_ffi::c_ulong;
 
 use super::events_log::{execute, handler};
 use super::handler_install::{install, restore, swap};

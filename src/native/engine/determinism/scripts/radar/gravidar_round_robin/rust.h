@@ -63,6 +63,10 @@ void x4grr_ai_sched_publish(void *worker, uint8_t reset);
 static inline void ai_sched_publish(void *worker, uint8_t reset) {
     x4grr_ai_sched_publish(worker, reset);
 }
+int x4grr_ai_sched_leave_out(const uint64_t *session, unsigned n);
+static inline int ai_sched_leave_out(const uint64_t *session, unsigned n) {
+    return x4grr_ai_sched_leave_out(session, n);
+}
 int x4grr_ai_sched_settle(void);
 static inline int ai_sched_settle(void) {
     return x4grr_ai_sched_settle();

@@ -71,7 +71,9 @@ def release_instance_mutex(pid):
     ntdll, kernel32 = _api()
     process = kernel32.OpenProcess(PROCESS_DUP_HANDLE, False, pid)
     if not process:
-        raise OSError(f'cannot open process {pid}: {ctypes.get_last_error()}')
+        code = ctypes.get_last_error()   # 5: an X4 that Steam started has Steam's rights (steamwhy)
+        raise OSError(f'cannot open process {pid}: {code}' +
+                      (' (denied: it has more rights than X4 Online)' if code == 5 else ''))
     me, closed = kernel32.GetCurrentProcess(), 0
     try:
         for value in _handles(ntdll, pid):

@@ -57,6 +57,18 @@ class SyncView(unittest.TestCase):
     def texts(self):
         return [str(row.text) for row in lua_list(self.M.lines(self.M.read()))]
 
+    def test_names_in_sentences_are_the_drawn_ones_and_no_letter_is_cut_in_half(self):
+        far = '\u73a9\u5bb6'
+        self.g.far = far
+        self.lua.execute('''
+          X4LAN_CHAT = {section = {name_of = function(k) return k == 1 and far or 'Ana' end,
+                                   shown = function(k) return k == 1 and far .. ' (player 1)' or 'Ana' end}}''')
+        self.g.sync_text = TOKEN_FREE + '1400|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4|1:0,2:900||1:23'   # player 1 is held
+        self.assertIn(f'waiting for {far} (player 1): its game is busy (23 s)', self.texts())
+        self.assertEqual(self.M.cut('ab\u73a9\u5bb6', 6), 'ab\u73a9')
+        self.assertEqual(self.M.cut('abcdef', 4), 'abcd')
+        self.assertEqual(self.M.cut('\u73a9', 2), '')
+
     def test_the_relays_verdict_digests_and_round_trips(self):
         self.assertIn('SYNC UNKNOWN', self.texts()[0])                      # an older relay sends no sync view
         self.g.sync_text = TOKEN_FREE + '1195|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4'
@@ -391,6 +403,14 @@ class SyncView(unittest.TestCase):
         self.assertTrue(self.M.shown)
         self.assertGreaterEqual(self.M.ROWS, self.M.MIN_ROWS)
         self.assertNotIn('Waiting for', self.M.row_text(1))
+
+    def test_the_waiting_row_says_that_this_pcs_own_line_is_down(self):
+        """The relay's 'c' (to the host alone): the row 'Waiting' of the box and the page, no notice of its own."""
+        view = lambda tail: self.lua.eval('function(t) local M = X4LAN_SYNCVIEW; return M.busy_text({slot = 1, sync = M.parse(t)}) end')(
+            TOKEN_FREE + '1194|0|-|0|||5|7|||-|||' + tail)
+        self.assertEqual(view('c,1195,2'), 'your internet connection is down: waiting for it')
+        self.assertIsNone(view('b,1195,2'))
+        self.assertIsNone(view('c,1195,'))
 
     def test_stall_menu_echo_is_independent_of_the_notice_and_the_sync_toggle(self):
         self.lua.execute('''

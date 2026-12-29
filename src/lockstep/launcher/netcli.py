@@ -25,9 +25,9 @@ def add_netplay_options(parser, with_port=True):
                         help=f'hosting with the master: the game runs through the server\'s relay, no port mapping is tried on '
                              f'the router (NAT-PMP, PCP, UPnP) and no reachability probe; also {netplay.RELAY_ONLY_ENV}=1')
     parser.add_argument('--drop-in-direct', action='store_true',
-                        help=f'hosting drop-in slots with the master: this PC\'s own relay in direct mode when the server '
-                             f'reaches it (the join files from this PC), else the server\'s relay; also '
-                             f'{netplay.DROPIN_DIRECT_ENV}=1 (without a master a drop-in game is always on this PC\'s relay)')
+                        help=f'hosting drop-in slots with the master on this PC\'s own relay when the server reaches it, else the '
+                             f'server\'s: the default ({netplay.DROPIN_DIRECT_ENV}=0: always the server\'s). Asked for here or '
+                             f'with 1, a continued game leaves places open for later without asking the server')
     parser.add_argument('--state-mirror', type=Path, metavar='FILE', help='write the page\'s state here too')
     parser.add_argument('--base-start', default='', metavar='GAMESTART',
                         help=f'hosting: the start of every player, the session made here (default {netkit.HOST_SESSION_START}; '

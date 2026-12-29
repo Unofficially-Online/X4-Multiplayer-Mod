@@ -92,9 +92,12 @@ pub(crate) fn here() {
 
 /// The counts.
 pub(super) fn status(row: &mut Row<'_>) {
-    for (key, value) in
-        [("pipe_stood", &STOOD), ("pipe_stand_ns", &NS), ("pipe_stand_early", &EARLY), ("pipe_stand_let", &LET)]
-    {
+    for (key, value) in [
+        ("pipe_stood", &STOOD),
+        ("pipe_stand_ns", &NS),
+        ("pipe_stand_early", &EARLY),
+        ("pipe_stand_let", &LET),
+    ] {
         row.u64(key, value.load(Relaxed));
     }
 }

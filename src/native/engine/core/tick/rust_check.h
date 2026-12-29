@@ -33,6 +33,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(gate_sim_begin), void (vo
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_sim_end), void (void)), "c_api.rs function gate_sim_end: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_pace_debt_note), void (uint64_t tick)), "c_api.rs function gate_pace_debt_note: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_pace_slip), int (gate_pace_state *p, int64_t inputs_at, int64_t freq, unsigned hz)), "c_api.rs function gate_pace_slip: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(gate_pace_pay), int64_t (gate_pace_state *p, int64_t inputs_at, int64_t now, int64_t freq, unsigned hz)), "c_api.rs function gate_pace_pay: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_pace_deadline), int64_t (gate_pace_state *p, int64_t now, int64_t freq, unsigned hz)), "c_api.rs function gate_pace_deadline: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_pace_peek), int64_t (const gate_pace_state *p, int64_t now, int64_t freq, unsigned hz)), "c_api.rs function gate_pace_peek: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_pace_nap), void (int64_t left_us)), "c_api.rs function gate_pace_nap: not the C prototype");

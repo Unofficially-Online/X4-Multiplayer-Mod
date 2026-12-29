@@ -4,8 +4,8 @@
 //! view, the status registry.
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{component, first_person_controller as fpc_class, player, positional, universe};
 use x4::facts::Function;
 use x4::hook::Code;

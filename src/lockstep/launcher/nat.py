@@ -294,7 +294,7 @@ def default_gateway():
         if os.name == 'nt':
             return parse_forward_table(_windows_forward_table())
         if sys.platform.startswith('linux'):
-            return parse_proc_route(PROC_ROUTE.read_text())
+            return parse_proc_route(PROC_ROUTE.read_text(encoding='utf-8'))
     except OSError:
         return None
     return None
@@ -1246,6 +1246,25 @@ def public_endpoint(host, echo_port=ECHO_PORT, timeout=2.0, *, local_port=0, bin
             if answer is not None and answer[0] in sent:
                 rtt_ms = round((time.perf_counter() - sent[answer[0]]) * 1000.0, 1)
                 return answer[1], answer[2], rtt_ms
+
+
+LINE_SOCKETS = 4
+
+
+def line_addresses(host, echo_port=ECHO_PORT, timeout=2.0, sockets=LINE_SOCKETS):
+    """The public address each of `sockets` fresh UDP sockets is seen at (the echo; those that got an answer, all asked at
+    once: about one round trip). More than one address: the line gives every connection another one of a pool (a provider's
+    NAT, some VPNs), so nobody can know beforehand which address X4's own packets will come from."""
+    found = [None] * sockets
+
+    def ask(k):
+        found[k] = public_endpoint(host, echo_port, timeout)
+    threads = [threading.Thread(target=ask, args=(k,), name='x4mp-line', daemon=True) for k in range(sockets)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout + 1)
+    return [answer[0] for answer in found if answer]
 
 
 class _TcpStandIn:

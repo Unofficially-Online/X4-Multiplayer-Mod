@@ -2,6 +2,18 @@
 
 #define JOIN_SHAPE_UPDATE 0xbff80u /* both builds: the Rust's fact is checked against it */
 
+/* X4's three scenes (A, B, Navigation), then ours for more sectors with players (view_scenes.h). */
+#define JOIN_SCENES (3u + VSC_EXTRA)
+static const uint32_t join_shape_scenes[3] = {0x38f0748u, 0x38f0740u, 0x38f0738u};
+#ifndef X4MP_RUST_JOIN
+static unsigned char *join_shape_scene_test[3]; /* tests */
+#endif
+/* One of the scenes, NULL when there is none. */
+static unsigned char *join_shape_scene(unsigned s) {
+    unsigned char *scene = s < 3u ? join_shape_scene_test[s] : vsc_extra[s - 3u];
+    return scene || s >= 3u || join_read(X4P(join_shape_scenes[s]), &scene, 8) ? scene : NULL;
+}
+
 #ifndef X4MP_RUST_JOIN /* the part's C; Rust: src/native/rust/engine */
 /* ---- Shape refresh: the fixture holders forgotten after T+1 ---- */
 
@@ -31,7 +43,6 @@ static uint32_t join_shape_resets;
  * as it was built, for the rest of the game: both force.
  * A session client that learns T after the boundary of T-1 does what follows T alone.
  * Crash note JOIN_SHAPE_HOLD; status shape_hold=on:calls:forced:held. */
-static const uint32_t join_shape_scenes[3] = {0x38f0748u, 0x38f0740u, 0x38f0738u};
 static int join_shape_hold_on;
 static uint64_t join_shape_hold_calls, join_shape_hold_forced, join_shape_hold_held;
 static void join_shape_update_native(unsigned char *record, unsigned char force) {
@@ -40,7 +51,6 @@ static void join_shape_update_native(unsigned char *record, unsigned char force)
 static void (*join_shape_update)(unsigned char *,
                                  unsigned char) = join_shape_update_native; /* tests replace them */
 static unsigned char *(*join_shape_tls)(void) = join_tls_block;
-static unsigned char *join_shape_scene_test[3];
 static unsigned join_shape_forget(void) {
     unsigned held = 0;
     for (unsigned a = 0; a < ACTOR_CAPACITY; a++) {
@@ -63,12 +73,9 @@ static void join_shape_hold(uint64_t completed, double now, int force) {
         memcpy(&saved, tls + 0x300, 8);
         memcpy(tls + 0x300, &now, 8);
     }
-    for (unsigned s = 0; s < 3; s++) {
-        unsigned char *scene = join_shape_scene_test[s], *system = NULL, *frame = NULL, **list = NULL;
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
+        unsigned char *scene = join_shape_scene(s), *system = NULL, *frame = NULL, **list = NULL;
         uint64_t slots = 0;
-        if (!scene && !join_read(X4P(join_shape_scenes[s]), &scene, 8)) {
-            continue;
-        }
         if (!scene || !join_read(scene + 0x20, &system, 8) || !system ||
             !join_read(system + 0x10, &slots, 8) || slots > 0x800000u ||
             !join_read(system + 0x20, &list, 8) || !list) {

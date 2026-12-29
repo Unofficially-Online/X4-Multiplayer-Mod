@@ -42,8 +42,10 @@ use crate::determinism::navigation::path_transforms;
 pub(crate) mod inputs_probe;
 pub(crate) mod jitter;
 mod orders_keep;
+pub(crate) mod place_writes;
 pub(crate) mod reads_probe;
 pub(crate) mod stand;
+mod state_writes;
 mod weapon_writes;
 pub(crate) mod writers;
 
@@ -196,7 +198,7 @@ pub(crate) fn arm(boundary: bool) {
         Ok(_) if !posts_keep::arm() => "posts",
         Ok(ON..) if !orders_keep::arm() => "orders",
         Ok(mode @ ON..) if !writers::arm(mode >= STAND, mode == STAND) => "writers",
-        Ok(_) => "",
+        Ok(mode) => v3_scripts::arm_radar(mode == SCRIPTS),
     };
     let mode = if refused.is_empty() { asked.unwrap_or(OFF) } else { OFF };
     v3_scripts::arm(mode == SCRIPTS);
@@ -210,6 +212,14 @@ pub(crate) fn arm(boundary: bool) {
     inputs_probe::arm(mode != OFF);
     KEEP.store(false, Release);
     MODE.store(mode, Release);
+}
+
+/// The radar's copies are installed (gravidar_shadow, armed after the path): X4MP_V4_RADAR begins now, or is refused.
+pub(crate) fn radar_copies() {
+    let refused = v3_scripts::radar_copies();
+    if !refused.is_empty() {
+        REFUSED.set(refused);
+    }
 }
 
 /// The commands and posts of the released pass are kept (any thread of the pass).
@@ -234,7 +244,7 @@ fn over() -> bool {
 
 /// Move's writers and the taking of orders are ours or X4's (the tick check).
 pub(crate) fn owned() -> bool {
-    writers::owned() && orders_keep::owned()
+    writers::owned() && orders_keep::owned() && v3_scripts::owned()
 }
 
 /// The layout is announced only when the pass can no longer fall back to X4's inline one: with the switch on the
@@ -257,6 +267,9 @@ pub(crate) fn before_release() {
     }
     if mode == SCRIPTS && v3_scripts::no_place() {
         REFUSED.set("boot_hold"); // the next check stops the session: X4's place would be another simulation
+    }
+    if mode == SCRIPTS && gate::active() && v3_scripts::radar_missing() {
+        REFUSED.set("v4_shadow"); // the same: every other client has the scripts beside its radar
     }
     if mode == SCRIPTS && !v3_scripts::step_begin() {
         SWAP.store(false, Relaxed); // the scripts stay in X4's place: the release as without us
@@ -309,11 +322,16 @@ pub(crate) fn plain(manager: Address, done: Option<Handle>, ms: u32) -> i32 {
     }
 }
 
+/// path_release between `plain` (1) and the radar's join: true when the radar is joined behind the scripts (X4MP_V4_RADAR).
+pub(crate) fn radar_late() -> bool {
+    MODE.load(Acquire) == SCRIPTS && v3_scripts::radar_late()
+}
+
 /// path_release after the radar's join: X4's refresh for the rest; Move begins next, or the scripts run here and the
 /// pass is joined behind them. 0: the gate stopped; 1: the join is due at the swap; 2: the pass is joined.
 pub(crate) fn rest(manager: Address) -> i32 {
     if !publication::rest(manager) {
-        c_api::gate_finish(STOP_WALK);
+        c_api::gate_finish(STOP_WALK); // its first act is `stop`, the radar's join included
         return 0;
     }
     let scripts = MODE.load(Acquire) == SCRIPTS;
@@ -422,6 +440,7 @@ pub(crate) fn finish() {
 /// pass runs under the restore.
 pub(crate) fn stop() {
     stand::go();
+    v3_scripts::radar::stop();
     if MODE.load(Acquire) == OFF || !DUE.swap(false, AcqRel) {
         return;
     }

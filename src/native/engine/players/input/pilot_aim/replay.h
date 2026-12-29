@@ -235,6 +235,7 @@ static unsigned char paim_aim(void *controller, float *first, float *second, voi
                 return paim_turn(slot, controller, locked);
             }
             InterlockedIncrement64(&paim_cone_misses);
+            cosine = 0.0f; /* outside the cone the angle steers nothing: not in the fold (the Rust half says why) */
         }
     }
     memcpy(first, q, 16);

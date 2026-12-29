@@ -6,8 +6,9 @@ use x4::{Address, CText, Cell};
 
 use super::c_api::{EXTRA_SCENES, VIEW_POINTS_MAX};
 
-/// Table entries: B and one new scene per sector other than view point 1's (C's VSC_ENTRIES).
-pub const ENTRIES: usize = VIEW_POINTS_MAX - 1;
+/// Table entries: B and the new scenes, one per sector other than view point 1's and as many again that rest
+/// (C's VSC_ENTRIES).
+pub const ENTRIES: usize = EXTRA_SCENES + 1;
 /// Ticks a released scene waits before another sector may take it, unless it is empty (C's VSC_GRACE).
 pub const GRACE_TICKS: u64 = 600;
 /// The three sizes X4 passes when it makes a scene, used for the new ones (C's VSC_BODIES).
@@ -47,10 +48,12 @@ pub struct Entry {
     pub point: Cell<Address>,
     /// The tick it was given back (0: held or never used).
     pub released: Cell<u64>,
+    /// The sector it served last, from its release on.
+    pub left: Cell<Address>,
     /// The holder's view point index.
     pub view: Cell<u32>,
 }
-x4::cell_struct!(Entry { scene, sector, point, released, view });
+x4::cell_struct!(Entry { scene, sector, point, released, left, view });
 
 impl Entry {
     /// A zeroed entry (C's memset).
@@ -60,6 +63,7 @@ impl Entry {
             sector: Cell::new(Address::NULL),
             point: Cell::new(Address::NULL),
             released: Cell::new(0),
+            left: Cell::new(Address::NULL),
             view: Cell::new(0),
         }
     }
@@ -70,6 +74,7 @@ impl Entry {
         self.sector.set(Address::NULL);
         self.point.set(Address::NULL);
         self.released.set(0);
+        self.left.set(Address::NULL);
         self.view.set(0);
     }
 }
@@ -133,5 +138,5 @@ impl Ask {
     };
 }
 
-/// The table size as C's arrays declare it: VSC_EXTRA must be one less (contact.h's new scenes C, D, E..).
-const _: () = assert!(EXTRA_SCENES == ENTRIES - 1);
+/// A scene for every other view point and one more for each that moves away (contact.h's new scenes C, D, E..).
+const _: () = assert!(ENTRIES >= 2 * (VIEW_POINTS_MAX - 1));

@@ -143,6 +143,16 @@ class FastBuilds(unittest.TestCase):
         plain = release_kit.build(self.gate, self.base / 'kit2', built=BUILT)
         self.assertEqual([path for path in plain['files'] if path.startswith('native/')], ['native/x4lan_gate_64.dll'])
 
+    def test_the_big_pages_library_only_when_asked_and_only_a_linux_one(self):
+        library = self.base / 'lib.so'
+        library.write_bytes(b'\x7fELF\x02 a library')
+        manifest = release_kit.build(self.gate, self.base / 'kit', big_pages=library, built=BUILT)
+        self.assertIn('native/libx4mp_big_pages.so', manifest['files'])
+        library.write_bytes(b'MZ a Windows one')
+        with self.assertRaises(SystemExit):
+            release_kit.build(self.gate, self.base / 'kit2', big_pages=library, built=BUILT)
+        self.assertFalse((self.base / 'kit2').exists())
+
     def test_a_private_file_refuses_the_kit_and_nothing_stays(self):
         for name, text in (('.local/runs/relay.log', 'a run'), ('server.json', '{"host": "203.0.113.7", "key": "%s"}' % ('ab' * 32)),
                            ('snapshot/save_009.xml.gz', 'a save'), ('notes/keys.json', '{"secret": "%s"}' % ('cd' * 16))):

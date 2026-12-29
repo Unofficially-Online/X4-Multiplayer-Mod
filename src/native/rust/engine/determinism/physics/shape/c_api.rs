@@ -173,6 +173,15 @@ x4::c_api! {
         fn step_dt_c() -> f64 = "gate_step_dt()";
         fn play_mode_c() -> c_int = "gate_play_mode";
         fn wire_pair_c() -> c_int = "wire_pair()";
+        // The alignment in determinism/attention/region_camera/shape.h, for perf/shape_due.rs.
+        fn align_count_c() -> i64 = "rc_shape_count";
+        fn align_first_c(key: u64) -> c_int = "rc_shape_key_first(key)";
+        fn align_key_c(runtime: u64, owner: Address, holder: Address) -> u64 =
+            "({ unsigned rc_class; const uint64_t rc_key = runtime ? world_identity_key(runtime, &rc_class) : 0; rc_key ? rc_shape_record_key(rc_key, owner, holder) : 0; })";
+        fn align_known_c(key: u64) -> c_int =
+            "({ unsigned rc_at = (unsigned)(lockstep_mix(key) & (RC_SHAPE_KEYS - 1u)), rc_left = RC_SHAPE_KEYS / 2u; while (rc_left && rc_shape_keys[rc_at] && (uint64_t)rc_shape_keys[rc_at] != key) { rc_at = (rc_at + 1u) & (RC_SHAPE_KEYS - 1u); rc_left--; } rc_left && (uint64_t)rc_shape_keys[rc_at] == key; })";
+        fn align_lift_c(owner: Address, runtime: u64) -> c_int =
+            "pflift_shape_count && pflift_shape_match(owner, runtime)";
     }
     constants {
         SHAPE_ENTRY = body::proposed::pin::UPDATE_SHAPE_HEAD.rva;

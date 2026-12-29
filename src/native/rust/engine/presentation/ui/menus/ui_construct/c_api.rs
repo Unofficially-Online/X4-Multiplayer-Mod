@@ -4,8 +4,8 @@
 //! c_shared.h, C-owned); and the calls into X4 whose arguments are addresses of this module's buffers.
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{
     build_parent, build_task, component, component_definition, connection, construction_entry,
     construction_map_behavior, construction_plan, container, holo_map, lua, r#macro, macro_db, map_behavior,

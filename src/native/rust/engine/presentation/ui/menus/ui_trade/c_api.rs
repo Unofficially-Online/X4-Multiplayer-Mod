@@ -4,8 +4,8 @@
 //! the UI replay's wire and page, the neighbours' scopes, and X4's account functions (C tests fill fakes).
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::ffi::slice;
 use x4::guard;
 use x4::patch::CodePage;

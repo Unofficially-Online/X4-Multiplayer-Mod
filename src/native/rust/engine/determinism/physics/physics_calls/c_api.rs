@@ -5,8 +5,8 @@
 //! with the sites and the pages (types.h, c_shared.h, c_shared_test.h: C's in both builds).
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::{Address, CText};
 
 use super::state::STATE;

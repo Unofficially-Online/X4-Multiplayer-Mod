@@ -65,7 +65,7 @@ NOCT_LOOK = re.compile(r'NATIVE_GATE NAV_OCTREE_LOOKUP index=\d+ (?:(evicted)=1|
                        r'ask=(\d) result=(\w+) count=(\d+))')
 # The last nav_octree status per client (native_gate_nav_octree).
 NOCT_FIELDS = ('mode', 'pops', 'builds', 'join_builds', 'free_builds', 'deferrals', 'waited', 'max_build_us', 'joins', 'max_join_us',
-               'max_pending', 'held_deferred', 'snapshot', 'snap_captured', 'snap_used', 'snap_live', 'snap_waits', 'snap_gone', 'max_snap_us',
+               'max_pending', 'held_deferred', 'asks_held', 'snapshot', 'snap_captured', 'snap_used', 'snap_live', 'snap_waits', 'snap_gone', 'max_snap_us',
                'builder_view', 'main_view', 'stage', 'failures')
 NOCT_SNAPSHOT = re.compile(r' snapshot=(\d)')
 # The last shape_order status per client: whether the sync loads, in-place moves and mass requests happened.

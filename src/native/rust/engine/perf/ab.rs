@@ -10,7 +10,7 @@
 //! `X4MP_AB_OF=<names>` (comma separated, `Change::NAMES`) compares those changes only, the others stay on; unset
 //! compares `BY_DEFAULT`. Groups between slashes take turns: `pipe_path/pipe_hud,pipe_copy` has the first group off in
 //! the first off half, the second in the second, and so on: one game times every station against the same "all on".
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use super::step_breakdown::EMIT_EVERY;
 use super::switches;
@@ -25,7 +25,7 @@ static STEPS: AtomicU32 = AtomicU32::new(UNREAD);
 
 /// The changes that can go off between two steps. The value is its bit in `COMPARED` and `OFF`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
+#[repr(u64)]
 pub(crate) enum Change {
     /// The parentless components' short path (`perf::orphans`).
     Orphans = 1,
@@ -37,6 +37,8 @@ pub(crate) enum Change {
     Search = 8,
     /// `X4MP_SCRIPT_BYPASS`: turret modes and script comparisons (`m3_bypasses`).
     Script = 16,
+    /// `X4MP_TRADE_SEARCH`: stations without the wares left out of a trader's search (`perf::trade_search`).
+    TradeSearch = 1 << 39,
     /// `X4MP_PIPE_PATH`: the step does not wait for the path pass.
     PipePath = 32,
     /// `X4MP_PIPE_FAR`: far agents' paths every third step.
@@ -45,16 +47,22 @@ pub(crate) enum Change {
     PipeCopy = 128,
     /// `X4MP_PIPE_HUD`: X4's UI on a helper.
     PipeHud = 256,
+    /// `X4MP_V4_MENU`: the still parts of an open menu left out (`perf::v4_menu`).
+    V4Menu = 1 << 28,
     /// `X4MP_PIPE_CHECKS`: our own checks off the frame thread.
     PipeChecks = 512,
     /// `X4MP_PIPE_EVENTS`: per-thread event queues.
     PipeEvents = 1024,
     /// `X4MP_FIGHT_MOVE`: ship movement on workers.
     FightMove = 2048,
+    /// `X4MP_FIGHT_MOVE_STATIONS`: the stations of the walk on workers too (`perf::fight_move::stations`).
+    FightStations = 1 << 31,
     /// `X4MP_FIGHT_GUNS`: weapons and bullets on workers.
     FightGuns = 4096,
     /// Bits 8, 16 and 32 of `X4MP_FIGHT_GUNS`: its off half runs the guns as with 6.
     GunsMore = 1 << 29,
+    /// Bits 64 and 128 of `X4MP_FIGHT_GUNS`: the look at guns at rest.
+    GunsRest = 1 << 30,
     /// `X4MP_PIPE_VIEW`: a zone's children written into the view cache by the bank writer's jobs.
     PipeView = 8192,
     /// `X4MP_PIPE_SOUND`: X4's sound update behind the UI move on its helper (or left out, `pipe_line::out`).
@@ -69,6 +77,8 @@ pub(crate) enum Change {
     PipeWalk = 262_144,
     /// `X4MP_V3_SCRIPTS`: X4's AI scripts beside the path pass (value 3: a part of the simulation, solo only).
     V3Scripts = 1_048_576,
+    /// `X4MP_V4_RADAR`: the AI scripts beside the radar's pass too (`perf::v3_scripts::radar`).
+    V4Radar = 1 << 27,
     /// `X4MP_V3_FACTION_PICTURE`: the picture of a player with an own company on the helper.
     V3FactionPicture = 1 << 26,
     /// `X4MP_V3_REGISTER`: a far ship is touched only when it is due (`perf::v3_register`).
@@ -77,25 +87,45 @@ pub(crate) enum Change {
     V3Cuts = 0x100_0000,
     /// `X4MP_V3_PROBE`: two calls of the probe made cheaper (`perf::v3_probe`).
     V3Probe = 1 << 21,
+    /// `X4MP_PATH_SLEEP`: who waits long in a pathing pass sleeps (`path_parallel/sleep.rs`).
+    PathSleep = 1 << 22,
+    /// `X4MP_SHAPE_DUE`: a body's shape is looked at when its time has come (`perf::shape_due`).
+    ShapeDue = 1 << 42,
+    /// `X4MP_PARTICLES_BESIDE`: X4's particle step on a helper (`perf::particles_beside`).
+    ParticlesBeside = 1 << 51,
+    /// `X4MP_JOB_WAKE`: one wake for one job (`perf::job_wake`).
+    JobWake = 1 << 25,
+    /// `X4MP_SCRIPT_CUTS`: what our own code does around every script, but the guns' part (`perf::script_cuts`).
+    ScriptCuts = 1 << 23,
+    /// The guns' part of `X4MP_SCRIPT_CUTS`.
+    GunsEmpty = 1 << 32,
+    /// `X4MP_V3_CARRY`: a ship's time carried on in the steps in which one came or went (`perf::v3_register::carry`).
+    V3Carry = 1 << 33,
+    /// `X4MP_REGIONS_DUE`: regions of space only when something is due for them (`perf::regions_due`).
+    RegionsDue = 1 << 34,
 }
 
 impl Change {
     /// The names of `X4MP_AB_OF`.
-    const NAMES: [(&'static [u8], Change); 25] = [
+    const NAMES: &'static [(&'static [u8], Change)] = &[
         (b"orphans", Change::Orphans),
         (b"ui", Change::Ui),
         (b"move", Change::Move),
         (b"search", Change::Search),
         (b"script", Change::Script),
+        (b"trade_search", Change::TradeSearch),
         (b"pipe_path", Change::PipePath),
         (b"pipe_far", Change::PipeFar),
         (b"pipe_copy", Change::PipeCopy),
         (b"pipe_hud", Change::PipeHud),
+        (b"v4_menu", Change::V4Menu),
         (b"pipe_checks", Change::PipeChecks),
         (b"pipe_events", Change::PipeEvents),
         (b"fight_move", Change::FightMove),
+        (b"fight_stations", Change::FightStations),
         (b"fight_guns", Change::FightGuns),
         (b"guns_more", Change::GunsMore),
+        (b"guns_rest", Change::GunsRest),
         (b"pipe_view", Change::PipeView),
         (b"pipe_sound", Change::PipeSound),
         (b"pipe_anim", Change::PipeAnim),
@@ -103,33 +133,42 @@ impl Change {
         (b"own_trim", Change::OwnTrim),
         (b"pipe_walk", Change::PipeWalk),
         (b"v3_scripts", Change::V3Scripts),
+        (b"v4_radar", Change::V4Radar),
         (b"v3_faction_picture", Change::V3FactionPicture),
         (b"v3_register", Change::V3Register),
         (b"v3_cuts", Change::V3Cuts),
         (b"v3_probe", Change::V3Probe),
+        (b"path_sleep", Change::PathSleep),
+        (b"shape_due", Change::ShapeDue),
+        (b"particles_beside", Change::ParticlesBeside),
+        (b"job_wake", Change::JobWake),
+        (b"script_cuts", Change::ScriptCuts),
+        (b"guns_empty", Change::GunsEmpty),
+        (b"v3_carry", Change::V3Carry),
+        (b"regions_due", Change::RegionsDue),
     ];
 }
 
 /// Compared when `X4MP_AB_OF` is unset.
-const BY_DEFAULT: u32 = Change::Orphans as u32 | Change::Ui as u32;
+const BY_DEFAULT: u64 = Change::Orphans as u64 | Change::Ui as u64;
 /// The changes that are off in this step (`step_begin`).
-static OFF: AtomicU32 = AtomicU32::new(0);
+static OFF: AtomicU64 = AtomicU64::new(0);
 
 /// The changes `text` names (an unknown name is none).
-fn named(text: &[u8]) -> u32 {
+fn named(text: &[u8]) -> u64 {
     let one =
-        |word: &[u8]| Change::NAMES.iter().find(|(name, _)| *name == word).map_or(0, |(_, c)| *c as u32);
+        |word: &[u8]| Change::NAMES.iter().find(|(name, _)| *name == word).map_or(0, |(_, c)| *c as u64);
     text.split(|c| *c == b',').map(one).fold(0, |all, bit| all | bit)
 }
 
 /// The group of `text` (between slashes) whose turn it is in off half number `turn`.
-fn group(text: &[u8], turn: u64) -> u32 {
+fn group(text: &[u8], turn: u64) -> u64 {
     let groups = text.split(|c| *c == b'/').count() as u64;
     text.split(|c| *c == b'/').nth((turn % groups) as usize).map_or(0, named)
 }
 
 /// The changes under comparison in off half number `turn`, from the environment.
-fn compared(turn: u64) -> u32 {
+fn compared(turn: u64) -> u64 {
     let mut text = [0; 192];
     let length = switches::setting(c"X4MP_AB_OF", &mut text) as usize;
     if length == 0 { BY_DEFAULT } else { group(text.get(..length).unwrap_or(&[]), turn) }
@@ -152,7 +191,7 @@ pub(crate) fn step_begin(tick: u64) {
 /// `change` runs in this step (always, without a comparison).
 #[inline]
 pub(crate) fn on(change: Change) -> bool {
-    OFF.load(Relaxed) & change as u32 == 0
+    OFF.load(Relaxed) & change as u64 == 0
 }
 
 /// The steps of one half: '1'..='9' windows, or 't' and one to three digits of steps; then an optional 's' (staggered).
@@ -210,13 +249,21 @@ mod tests {
     /// The names pick the changes; an unknown one is none.
     #[test]
     fn the_names_pick_the_changes() {
-        assert_eq!(named(b"move"), Change::Move as u32);
-        assert_eq!(named(b"search,script"), Change::Search as u32 | Change::Script as u32);
+        assert_eq!(named(b"move"), Change::Move as u64);
+        assert_eq!(named(b"search,script"), Change::Search as u64 | Change::Script as u64);
         assert_eq!(
             (named(b""), named(b"nothing"), named(b"orphans,nothing")),
-            (0, 0, Change::Orphans as u32)
+            (0, 0, Change::Orphans as u64)
         );
         assert!(on(Change::Move) && on(Change::Orphans)); // no comparison: on
+    }
+
+    /// Every name has a bit of its own.
+    #[test]
+    fn no_bit_twice() {
+        let bits = Change::NAMES.iter().map(|(_, change)| *change as u64);
+        assert!(bits.clone().all(u64::is_power_of_two));
+        assert_eq!(bits.fold(0, |all, bit| all | bit).count_ones() as usize, Change::NAMES.len());
     }
 
     /// Groups take turns, a list without a slash is one group.
@@ -224,8 +271,11 @@ mod tests {
     fn the_groups_take_turns() {
         let text = b"pipe_path/pipe_hud,pipe_copy/fight_move";
         let turns = [0, 1, 2, 3].map(|turn| group(text, turn));
-        let second = Change::PipeHud as u32 | Change::PipeCopy as u32;
-        assert_eq!(turns, [Change::PipePath as u32, second, Change::FightMove as u32, Change::PipePath as u32]);
+        let second = Change::PipeHud as u64 | Change::PipeCopy as u64;
+        assert_eq!(
+            turns,
+            [Change::PipePath as u64, second, Change::FightMove as u64, Change::PipePath as u64]
+        );
         assert_eq!((group(b"move,search", 0), group(b"move,search", 7)), (12, 12));
     }
 
@@ -243,7 +293,10 @@ mod tests {
     #[test]
     fn halves_follow_the_steps() {
         assert_eq!((half(200, 199), half(200, 200), half(200, 399)), (Some(false), Some(true), Some(true)));
-        assert_eq!((half(600, 599), half(600, 1199), half(600, 1200)), (Some(false), Some(true), Some(false)));
+        assert_eq!(
+            (half(600, 599), half(600, 1199), half(600, 1200)),
+            (Some(false), Some(true), Some(false))
+        );
         assert_eq!((half(23, 22), half(23, 23), half(23, 46)), (Some(false), Some(true), Some(false)));
     }
 }

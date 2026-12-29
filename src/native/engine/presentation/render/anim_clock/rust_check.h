@@ -63,6 +63,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(animc_owner_test), uint8_
 _Static_assert(_Generic(&(animc_owner_test), uint8_t *(*volatile (*))(uint64_t): 1, default: 0) == 0, "c_api.rs state animc_owner_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(animc_context), unsigned (void)), "c_api.rs function animc_context: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(animc_uncache), void (uint8_t *sequence)), "c_api.rs function animc_uncache: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(animc_waits_for_next), int (void *unit)), "c_api.rs function animc_waits_for_next: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(animc_held_class), int (uint32_t vt)), "c_api.rs function animc_held_class: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(animc_definition_entry), animc_definition_t *(const void *unit, animc_definition_t *spare)), "c_api.rs function animc_definition_entry: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(animc_local_hold), int (void *unit, uint64_t function, animc_definition_t **held)), "c_api.rs function animc_local_hold: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(animc_hold_row_text), int (uint64_t index, char *out, size_t cap)), "c_api.rs function animc_hold_row_text: not the C prototype");

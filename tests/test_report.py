@@ -1,5 +1,6 @@
 """Send report (src/lockstep/launcher/report.py, docs/NETPLAY.md "Problem reports"): what the collector takes, what it
 takes out, the caps, the automatic queue (retry, drop, opt-out). Offline: made-up logs in a temporary folder."""
+import hashlib
 import json
 import os
 import sys
@@ -154,6 +155,15 @@ class Collector(unittest.TestCase):
         again = report.seeded(report.Scrubber(), report.scrubbed_ips(s))   # the game's next report: the same names
         self.assertEqual(again.apply('10.0.0.2 192.168.1.5'), 'lan-2 lan-1')
 
+    def test_the_vote_for_faster_time_in_a_receipt_is_no_address(self):
+        """session/seta.h writes |V<rule>.<running>.<held>.<non-voting>| into every step's receipt: 'V1.0.2.0' became ip-1 in
+        one player's report and ip-3 in the other's, so two reports of a pair in step did not read alike (28 Dec)."""
+        row = 'receipt=W2:0:0000|D0|V1.0.2.0|PUIREP_1:0:0'
+        self.assertEqual(report.Scrubber().apply(row), row)
+        s = report.Scrubber()
+        self.assertEqual(s.apply(f'D0|V1.1.12.4|P {OTHER_IP} |V{OTHER_IP}| V1.0.2.0 V8.8.8.8|'),
+                         'D0|V1.1.12.4|P ip-1 |Vip-1| Vip-2 Vip-3|')   # anything else of that shape still goes
+
     def test_join_codes_invites_and_secrets_never_leave(self):
         s = report.Scrubber()
         text = s.apply("netplay: page asked: JOINCODE text='K7QX-3FNA'\n"
@@ -168,6 +178,21 @@ class Collector(unittest.TestCase):
         self.assertIn("text='<invite>'", text)
         self.assertIn('1234ABCD-5678-90AB', text)
         self.assertIn('20261203-120000', text)
+
+    def test_secrets_leave_no_json_however_it_is_written(self):
+        """summary.json is written with indent=2, so a blank stands behind the colon: the ended game's secret and a LAN
+        game's token went up with every report of a host after a Resync."""
+        info = {'rejoin_info': {'secret': 'b' * 32, 'token': 'c' * 32, 'tick': 73627}, 'log_token': 'd' * 32}
+        for written in (json.dumps(info, indent=2), json.dumps(info), json.dumps(info, separators=(',', ':')),
+                        json.dumps({'inner': json.dumps(info)}, indent=2)):
+            s = report.Scrubber()
+            text = s.apply(written)
+            for secret in ('b', 'c', 'd'):
+                self.assertNotIn(secret * 32, text)
+            self.assertEqual(s.counts['token'], 3)
+            self.assertEqual(text.count('<token>'), 3)
+            self.assertIn('73627', text)
+            json.loads(text)   # the file is still one that can be read
 
     def test_player_names_become_slots(self):
         """The lobby's names, this PC's own name and the names the gate's rows give by slot become slot-K wherever they
@@ -266,6 +291,44 @@ class Collector(unittest.TestCase):
         self.assertEqual(manifest.runs, ['20261130-235959-hotjoin2', '20261203-120000-lobby1'])
         self.assertIn('live/client1/engine-output.log', names(out))
         self.assertIn("this game's X4 log", manifest.summary())
+
+    def test_a_census_record_goes_as_it_is_and_only_a_whole_one(self):
+        """28 Dec: a report with 10 to 16 census records took 19 to 40 s, nearly all of it the search for names in rows of
+        hex numbers. A text that is a record to its last sign goes as it is, also with a number in it that looks like the
+        player's Steam account (that broke the row); anything else in it, and all of it is cleaned as before."""
+        row = '0000000000015df4 02b518c8 0000000f 0000000000015df2 ' + ' '.join(['860fcd13c844775b'] * 4 + ['0000000000000000'] * 2
+                                                                                  + ['-' * 16]) + '\n'
+        self.assertEqual(len(row), report.CENSUS_ROW)
+        head = 'WORLD_RECORD_2 tick=7200 objects=3 changed=3 rows=3 state=WORLD_IMPORTED_2:7200:3'
+        head += ':63feb9709f0f78941d0e728748d011cf4f47bd2074babaf2842fa2337db2bad8' * 4 + '\n'
+        account = 0x2b518c8
+
+        def cleaned(text):
+            return report.Scrubber(user_names=['mara'], names=False, accounts=[account]).apply(text)
+        self.assertEqual(cleaned(head + row * 3), head + row * 3)
+        self.assertIsInstance(cleaned(head + row * 3), report.Clean)
+        cut = head + row + report.CUT_MARK.format(left=171) + row
+        self.assertEqual(cleaned(cut), cut)
+        for odd in (head + row * 2 + 'C:\\Users\\mara\\x\n',                                   # a line that is no row
+                    head + row + row[:100] + '\n' + row,                                        # a row of another width
+                    head + row.replace('860fcd13c844775b', 'mara 192.168.7.7', 1) + row,          # a word in a row
+                    head.replace('WORLD_IMPORTED_2', '\\Users\\mara\\x') + row,                  # a word in the head
+                    'x\n' + head + row):
+            with self.subTest(odd=odd[-60:]):
+                out = cleaned(odd)
+                self.assertNotIn('mara', out)
+                self.assertNotIn('192.168.7.7', out)
+                self.assertIn('<steamid>', out)      # through the whole cleaner
+
+    def test_a_text_that_fits_as_it_is_is_compressed_once(self):
+        writer = report.ZipWriter(self.root / 'once.zip', 1 << 20)
+        with mock.patch.object(report.io, 'BytesIO', side_effect=AssertionError('measured first')):
+            self.assertTrue(writer.add('a.txt', report.Clean('row\n' * 1000)))
+        self.assertTrue(writer.add('b.txt', report.Clean('row\n' * 400000)))           # 1.5 MB, a few KB packed: measured
+        noise = report.Clean(''.join(hashlib.sha256(str(k).encode()).hexdigest() for k in range(40000)))
+        self.assertFalse(writer.add('c.txt', noise))                                   # 2.4 MB, 1.3 MB packed: over the cap
+        writer.close()
+        self.assertEqual(sorted(names(self.root / 'once.zip')), ['a.txt', 'b.txt'])
 
     def test_the_newest_census_records_of_a_running_game(self):
         profile = self.root / 'profile'
@@ -524,7 +587,9 @@ class Queue(unittest.TestCase):
               'helper: identity steam=SteamPilot name=PilotOne\n'
               'kit C:\\Users\\alice\\AppData\\Local\\X4 Online lan 192.168.1.42 token=' + 'a' * 32 + '\n')
         write(self.local / 'runs' / '20261201-120000-lobby1' / 'launcher.log',
-              'netplay: identity steam=SteamPilot name=PilotOne slot=1\n')
+              'netplay: identity steam=SteamPilot name=PilotOne slot=1\n'
+              'the first save was not made: X4 ended itself, exit code 0; its log ends with: [=ERROR=] 5.13 no file '
+              '"C:\\Users\\alice\\Documents\\Egosoft\\X4\\save" beside 192.168.1.42 token=' + 'b' * 32 + '\n')
         write(self.local / 'runs' / '20261201-120000-lobby1' / 'client1' / 'engine-output.log',
               '[=ERROR=] NATIVE_GATE CHAT tick=5 slot=1 name=PilotOne text=secret%20chat\n')
         # keep_usernames=True (default REPORTNAME=ON): preserves Steam/player usernames in logs, summary.json, report.json
@@ -544,6 +609,10 @@ class Queue(unittest.TestCase):
             self.assertIn('token=<token>', hlog)
             llog = z.read('runs/20261201-120000-lobby1/launcher.log').decode('utf-8')
             self.assertIn('steam=SteamPilot name=PilotOne slot=1', llog)
+            # a row of X4's own log in the launcher's (session.capture_why) is cleaned like every other
+            self.assertIn('its log ends with: [=ERROR=] 5.13 no file "%USERPROFILE%\\Documents\\Egosoft', llog)
+            for leak in ('alice', '192.168.1.42', 'b' * 32):
+                self.assertNotIn(leak, llog)
             x4log = z.read('runs/20261201-120000-lobby1/client1/engine-output.log').decode('utf-8')
             self.assertIn('name=PilotOne text=-', x4log)
             self.assertNotIn('secret', x4log)

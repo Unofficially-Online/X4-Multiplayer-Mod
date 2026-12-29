@@ -1,7 +1,8 @@
 # X4 Online on Linux (Proton)
 
-X4 Online on Linux plays the **Windows version of X4: Foundations through Steam's Proton**, with the same files as the
-Windows installer. Linux and Windows players of the same X4 Online version play in one game.
+X4 Online on Linux plays the **Windows version of X4: Foundations through Proton**, with the same files as the
+Windows installer. X4 may be from Steam, or from GOG with the Heroic Games Launcher or Lutris. Linux and Windows
+players of the same X4 Online version play in one game, whichever shop their X4 is from.
 
 This is an unofficial fan project. It is not affiliated with, endorsed, or supported by Egosoft. You use it at your
 own risk.
@@ -12,6 +13,8 @@ and include the logs (see "Where things are").
 
 ## What you need
 
+With X4 from **GOG**, read "X4 from GOG" below instead of the first two points.
+
 - Steam (the native package, the Flatpak or the snap) with X4: Foundations, the same X4 version as the other players.
 - **X4 set to Proton.** In Steam, right-click X4: Foundations and open Properties..., then Compatibility. Tick
   "Force the use of a specific Steam Play compatibility tool" and choose **Proton 11.0** (or newer). Steam then
@@ -20,6 +23,35 @@ and include the logs (see "Where things are").
 - `python3`, version 3.10 or newer. Nearly every desktop Linux has it. If yours does not, install it with your
   system's package manager.
 - Nothing else. The installer needs no root, installs no system packages and downloads nothing.
+
+### X4 from GOG
+
+GOG's own launcher, GOG Galaxy, does not exist for Linux. X4 Online finds X4 where the **Heroic Games Launcher** or
+**Lutris** installed it (native package or Flatpak), and starts it in the same Wine prefix with the same Proton or Wine
+that is set for it there. Steam is not needed.
+
+1. Install the **Windows** version of X4: Foundations. GOG also has a Linux version, and both programs offer that one
+   first:
+   - Heroic: Install, then pick **Windows** under "Select Platform Version to Install".
+   - Lutris: pick the **Wine** version in the list of installers.
+   - Is the Linux version installed already? Uninstall it there and install the Windows one. Your saves from the Linux
+     version stay in `~/.config/EgoSoft/X4`; the Windows version starts with its own, empty list. To go on with one of
+     them, copy its file from the folder `save` there into the folder `save` of the Windows version
+     (`Documents/Egosoft/X4` in its Wine prefix).
+2. Choose a Proton for it (Heroic: Wine Manager, then the settings of X4; Proton 11 or a GE-Proton 10 or newer). A plain
+   Wine works too (tested with Wine 11.23; Wine-GE has not been tested).
+3. Start X4 once there, go to the main menu, then quit.
+
+X4 in a folder that neither program knows: `./install.sh --x4 /path/to/X4`, or later `x4-online folder /path/to/X4` (the
+folder that holds `X4.exe`; `x4-online folder -` forgets it again). X4 Online then runs it in a Wine prefix of its own
+(`~/.local/share/x4-online/gog-prefix`), with the newest Proton it finds. Your own keys, settings and custom starts are
+not known there.
+
+X4 Online only reads the files of Heroic and Lutris. In their prefix it writes nothing but its own numbered
+multiplayer profiles.
+
+With X4 from both shops on one PC, X4 Online plays Steam's unless you choose GOG's (`x4-online folder`, or the choice on
+the Multiplayer page).
 
 ## Install
 
@@ -33,9 +65,9 @@ cd X4-Online-<version>-linux-proton
 
 If you downloaded the `.run` file instead, run `sh X4-Online-<version>-linux-proton.run`. It does the same.
 
-The installer first checks for Steam, X4 (the Windows version), X4's Proton prefix, the Proton and the Steam Linux
-Runtime that Proton needs. Then it checks the package's files. When something is missing, it says what to do and stops
-without installing anything. If Steam has the native Linux X4, the installer prints the Steam steps above.
+The installer first looks for X4 (the Windows version; in Steam, Heroic and Lutris), X4's Proton prefix, the Proton and
+the Steam Linux Runtime that Proton needs. Then it checks the package's files. When something is missing, it says what to
+do and stops without installing anything. If the native Linux X4 is installed, the installer prints the steps above.
 
 It installs X4 Online for your user only:
 
@@ -53,7 +85,7 @@ To update, install the new version the same way. Your run folders and settings m
 
 ## Play
 
-1. Start Steam and sign in.
+1. X4 from Steam: start Steam and sign in. X4 from GOG needs neither Steam nor Heroic nor Lutris to run.
 2. Start "X4 Online" from your applications menu, from your Steam library, or with the command `x4-online`.
 
 X4 opens on its Multiplayer page in X4 Online's own multiplayer profile. Host and join from there, as on Windows. Your
@@ -68,7 +100,8 @@ own X4 profile and your saves are not used.
 If you added the Steam entry, close Steam first. The uninstaller removes exactly what the installer installed: the
 command, the menu entry, the Steam entry, X4 Online's folder, and the game views it made for X4. The views are links,
 and the uninstaller never changes X4 itself. The `logs/` folder stays unless you add `--purge`. X4 Online's
-multiplayer profiles stay in X4's Proton prefix, as they do on Windows.
+multiplayer profiles stay in X4's Proton prefix, as they do on Windows. A prefix of X4 Online's own (`gog-prefix`) stays
+too, unless you add `--purge`.
 
 ## Where things are
 
@@ -76,14 +109,18 @@ multiplayer profiles stay in X4's Proton prefix, as they do on Windows.
 - Run folders of each game (the launcher's and the relay's logs): `<X4 Online folder>/current/kit/repo/.local/`.
 - X4's profiles under Proton:
   `<Steam library>/steamapps/compatdata/392160/pfx/drive_c/users/steamuser/Documents/Egosoft/X4/`. The multiplayer
-  profiles are the numbered folders that X4 Online made. Each has X4's own log of the session.
+  profiles are the numbered folders that X4 Online made. Each has X4's own log of the session. With X4 from GOG they lie
+  in the same place of the prefix Heroic or Lutris uses for X4 (`x4-online check` names it).
 - Proton's own log: start with `X4ONLINE_PROTON_LOG=1 x4-online`. The log goes to `<X4 Online folder>/logs/`.
-- `x4-online check` shows what X4 Online found: Steam, X4, the Proton and runtime it uses, and the prefix.
+- `x4-online check` shows what X4 Online found: X4 and where it is from, the Proton and runtime it uses, and the prefix.
   `X4ONLINE_PROTON=/path/to/Proton x4-online` picks another Proton.
 
 ## Known limits
 
-- Steam must be running. X4 under Proton reaches Steam through it.
+- X4 from Steam: Steam must be running. X4 under Proton reaches Steam through it.
+- X4 from GOG: a Proton runs inside Valve's Steam Linux Runtime when umu (part of Heroic and Lutris) or Steam has put it on
+  the PC and the system lets it start; else without it, as Heroic does. Workshop mods cannot be downloaded with X4 from
+  GOG.
 - Only one X4 per Linux PC. There is no "second window". When you host a new game, X4 closes while X4 Online prepares
   the game (on Windows a second X4 does that beside yours) and opens again on the Multiplayer page when it is ready.
 - Join codes: the host's code goes to your clipboard, and "Use the code on my clipboard" reads it, through `wl-copy` /
@@ -104,7 +141,8 @@ multiplayer profiles stay in X4's Proton prefix, as they do on Windows.
   Linux Runtime that this Proton asks for (Proton 11.0 asks for a newer runtime than Proton 10's "sniper"; Steam
   installs it when you start X4 once from Steam).
 - **Not supported:** the native Linux version of X4 (X4 Online for it is being built separately; until then, X4 must
-  run through Proton), Wine outside Steam (Lutris, Bottles and similar), and mods other than X4 Online.
+  run through Proton), Bottles and other Wine programs than Heroic and Lutris (`x4-online folder` may do), and mods other
+  than X4 Online.
 - The Steam Deck has not been tested. Use `./install.sh --steam-entry` and start X4 Online from the Steam library in
   Game Mode; typing a join code needs the Deck's on-screen keyboard (Steam + X).
 - X4 has no anti-cheat, so Proton needs no anti-cheat support for it.

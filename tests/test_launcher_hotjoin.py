@@ -472,6 +472,30 @@ class RequestTests(unittest.TestCase):
         thread.start()
         return sock, seen
 
+    def test_the_relays_question_whether_this_pc_is_there_is_answered(self):
+        """27 Dec: a relay that does not know the address the request came from asks first (native_gate_relay.Strangers)."""
+        relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        relay.bind(('127.0.0.1', 0))
+        relay.settimeout(5)
+        got = []
+
+        def serve():
+            _, address = relay.recvfrom(2048)
+            for ping in (f'NGPING|5|{"b" * 32}|3|7', f'NGPING|5|{TOKEN}|2|7', f'NGPING|5|{TOKEN}|3|x', f'NGPING|5|{TOKEN}|3|77'):
+                relay.sendto(ping.encode(), address)
+            while not got or got[-1].startswith(b'NGJOIN|'):
+                got.append(relay.recvfrom(2048)[0])
+            f = join.parse(relay.recvfrom(2048)[0], TOKEN, 'NGJOIN', 2)
+            relay.sendto(join.message('NGJOINSTATE', TOKEN, f[0], f[1], 'saved', 600, 1, 4096, 'b' * 64, '-'), address)
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            state = hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=10, log=lambda *_: None, interval=0.05)
+            thread.join(5)
+        finally:
+            relay.close()
+        self.assertEqual((state['state'], got[-1]), ('saved', f'NGPONG|5|{TOKEN}|3|77|0'.encode()))
+
     def test_until_saved(self):
         relay, seen = self.fake_relay([('queued', 600, 0, 0, '-', '-'), ('saved', 600, 1, 4096, 'b' * 64, '-')])
         try:
@@ -501,9 +525,9 @@ class RequestTests(unittest.TestCase):
             self.assertEqual((asked[0], asked.count(old), len(set(asked)), state['nonce']), (old, 1, 2, asked[-1]), over)
             self.assertIn(f'that join is over ({over[0]} {over[5]})', lines[0])
         # the new one refused as well: said, not asked for a third time; one that still runs is resumed
-        relay, seen = self.fake_relay([('failed', 0, 0, 0, '-', 'joiner_lost:silent'), ('failed', 0, 0, 0, '-', 'busy')])
+        relay, seen = self.fake_relay([('failed', 0, 0, 0, '-', 'joiner_lost:silent'), ('failed', 0, 0, 0, '-', 'saver_lost')])
         try:
-            with self.assertRaisesRegex(SystemExit, 'refused the join: busy'):
+            with self.assertRaisesRegex(SystemExit, 'refused the join: saver_lost'):
                 hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=10, log=lambda *_: None,
                                 interval=0.05, nonce=old)
         finally:
@@ -516,6 +540,91 @@ class RequestTests(unittest.TestCase):
         finally:
             relay.close()
         self.assertEqual((state['nonce'], {f[1] for f in seen}), (old, {old}))
+
+    def test_a_relay_that_takes_no_join_now_is_asked_again(self):
+        busy, saved = ('failed', 0, 0, 0, '-', 'busy'), ('saved', 900, 1, 4096, 'b' * 64, '-')
+        for nonce in (None, '0d537d044f1f9b4a'):   # a first join; the one of the round before
+            relay, seen = self.fake_relay([busy, busy, busy, ('queued', 900, 0, 0, '-', '-'), saved])
+            lines = []
+            try:
+                state = hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=10, log=lines.append,
+                                        interval=0.05, nonce=nonce)
+            finally:
+                relay.close()
+            self.assertEqual((state['state'], {f[1] for f in seen}), ('saved', {state['nonce']}))   # one name for one join
+            self.assertEqual(state['nonce'], nonce or state['nonce'])
+            self.assertEqual(sum('takes no join now' in line for line in lines), 1)
+        relay, _ = self.fake_relay([busy])
+        try:
+            with self.assertRaisesRegex(SystemExit, r'no saved join after 0.4 s \(state busy\)'):
+                hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=0.4, log=lines.append, interval=0.05)
+        finally:
+            relay.close()
+
+    def timed_relay(self, *states):
+        """A relay on the clock: (seconds since the first ask, state)..., the last one stays; None: silence. Returns (socket, cancelled nonces)."""
+        sock, cancelled, began = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), [], []
+        sock.bind(('127.0.0.1', 0))
+        sock.settimeout(5)
+
+        def serve():
+            while True:
+                try:
+                    data, address = sock.recvfrom(2048)
+                except OSError:
+                    return
+                gone, f = join.parse(data, TOKEN, 'NGJOINCANCEL', 2), join.parse(data, TOKEN, 'NGJOIN', 2)
+                if gone:
+                    cancelled.append(gone[1])
+                if f:
+                    began.append(time.monotonic())
+                    state = next((s for until, s in states if began[-1] - began[0] < until), states[-1][1])
+                    time.sleep(.02)
+                    if state:
+                        sock.sendto(join.message('NGJOINSTATE', TOKEN, f[0], f[1], *state), address)
+        threading.Thread(target=serve, daemon=True).start()
+        return sock, cancelled
+
+    BUSY, QUEUED = ('failed', 0, 0, 0, '-', 'busy'), ('queued', 900, 0, 0, '-', '-')
+
+    def test_the_wait_begins_anew_once_the_relay_is_free(self):
+        relay, cancelled = self.timed_relay((.7, self.BUSY), (1.3, self.QUEUED), (9, ('saved', 900, 1, 4096, 'b' * 64, '-')))
+        try:
+            state = hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=1.0, log=lambda *_: None, interval=.1)
+        finally:
+            relay.close()
+        self.assertEqual((state['state'], cancelled), ('saved', []))
+
+    def test_a_silent_relay_is_named_once_and_the_wait_begins_anew_behind_it(self):
+        """The relay of 0296 answers nothing where an older one said 'busy' (srv-m14-1: a friend waited minutes, no word in his log)."""
+        relay, cancelled = self.timed_relay((.7, None), (1.3, self.QUEUED), (9, ('saved', 900, 1, 4096, 'b' * 64, '-')))
+        lines = []
+        try:
+            with mock.patch.object(hotjoin, 'RELAY_QUIET_S', .3):
+                state = hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=1.0, log=lines.append, interval=.1)
+        finally:
+            relay.close()
+        self.assertEqual((state['state'], cancelled), ('saved', []))
+        self.assertEqual(sum('no word of the relay' in line for line in lines), 1, lines)
+
+    def test_who_leaves_a_queued_join_tells_the_relay(self):
+        """Else the next try waits behind its own ghost, 'busy' until the relay's joiner timeout (900 s)."""
+        def leave():
+            raise KeyboardInterrupt
+        for how, over, error in (('its wait is over', None, SystemExit), ('the game ended', lambda: True, SystemExit),
+                                 ('broken off', leave, KeyboardInterrupt)):
+            with self.subTest(how), mock.patch.object(hotjoin, 'RELAY_QUIET_S', .2):
+                relay, cancelled = self.timed_relay((.1, self.QUEUED), (9, None))
+                try:
+                    with self.assertRaises(error):
+                        hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=1.0, log=lambda *_: None, interval=.1,
+                                        nonce='0d537d044f1f9b4a', over=over)
+                    until = time.monotonic() + 2
+                    while not cancelled and time.monotonic() < until:
+                        time.sleep(.02)
+                finally:
+                    relay.close()
+                self.assertEqual(set(cancelled), {'0d537d044f1f9b4a'})
 
     def test_refused(self):
         relay, _ = self.fake_relay([('failed', 0, 0, 0, '-', 'slot_not_absent')])

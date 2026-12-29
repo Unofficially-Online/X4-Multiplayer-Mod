@@ -9,6 +9,7 @@ field attention  0x1ec  type=i32  -- the attention level X4 last set (0..11)
 slot is_class  573  -- bool (component, class id): whether it is of that class
 slot compute_attention  703  -- int (component): its attention level from the viewers
 slot active_at  688  -- bool (component, level, 0: the simulation's parents / 1: the picture's): whether it is active at that level, worked out from its parents up to the sector
+slot camera_entered  366  -- void (component, component the camera came into): OnCameraEntered. A zone, asked about itself, asks every zone linked to it for its attention level, then itself (0x83a3d0)
 slot stored_active  689  -- bool (same arguments): the same question, answered by what the nearest ship or zone above stored when its own level was last set
 function set_attention  0x3d5660  pin=0x64  end=0x3d5880  -- SetAttention(component, level); end: its body before the parent propagation
 function connect_to  0x3d6e50  -- re-parents a component, then recomputes its attention

@@ -5,7 +5,12 @@
 static void sprof_sample(int busy) {
     LARGE_INTEGER a, b, f;
     QueryPerformanceCounter(&a);
+    if (!cprot_try_enter()) { /* the target halts all threads: no sample (code_protect.h) */
+        ++sprof_failed;
+        return;
+    }
     if (SuspendThread(sprof_target) == (DWORD)-1) {
+        cprot_leave();
         ++sprof_failed;
         return;
     }
@@ -37,6 +42,7 @@ static void sprof_sample(int busy) {
         ++sprof_failed;
     }
     ResumeThread(sprof_target);
+    cprot_leave();
     QueryPerformanceCounter(&b);
     QueryPerformanceFrequency(&f);
     const uint64_t us = f.QuadPart ? (uint64_t)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart) : 0;

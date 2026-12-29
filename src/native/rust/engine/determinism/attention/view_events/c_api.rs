@@ -4,8 +4,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::data::{event_base, event_source};
 use x4::hook::Code;
 use x4::{Address, CText};

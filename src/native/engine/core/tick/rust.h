@@ -61,6 +61,10 @@ int x4tick_gate_pace_slip(gate_pace_state *p, int64_t inputs_at, int64_t freq, u
 static inline int gate_pace_slip(gate_pace_state *p, int64_t inputs_at, int64_t freq, unsigned hz) {
     return x4tick_gate_pace_slip(p, inputs_at, freq, hz);
 }
+int64_t x4tick_gate_pace_pay(gate_pace_state *p, int64_t inputs_at, int64_t now, int64_t freq, unsigned hz);
+static inline int64_t gate_pace_pay(gate_pace_state *p, int64_t inputs_at, int64_t now, int64_t freq, unsigned hz) {
+    return x4tick_gate_pace_pay(p, inputs_at, now, freq, hz);
+}
 int64_t x4tick_gate_pace_deadline(gate_pace_state *p, int64_t now, int64_t freq, unsigned hz);
 static inline int64_t gate_pace_deadline(gate_pace_state *p, int64_t now, int64_t freq, unsigned hz) {
     return x4tick_gate_pace_deadline(p, now, freq, hz);

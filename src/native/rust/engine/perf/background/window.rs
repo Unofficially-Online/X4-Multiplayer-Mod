@@ -39,10 +39,10 @@ use x4::patch::{Site, Stub};
 use x4::{Cell, Row, call, gate, guard, os, thread};
 
 use super::{PENDING, parked_picture, picture, sound_entry, switches};
-use x4::perf_hooks;
 use crate::perf::pipe_hud;
 use crate::presentation::render::render_display;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
+use x4::perf_hooks;
 
 /// UniverseFrameUpdate -> the view cache's publish (the MoveWorker's bank swap), after the cache build and
 /// refill.
@@ -408,11 +408,8 @@ fn job(first: usize, end: usize) {
             PRES_PINNED_TID.store(tid, Relaxed);
         }
     }
-    let lease = if first == 0 && perf_hooks::pres_mode_raw() != 0 {
-        perf_hooks::pres_begin_present()
-    } else {
-        None
-    };
+    let lease =
+        if first == 0 && perf_hooks::pres_mode_raw() != 0 { perf_hooks::pres_begin_present() } else { None };
     guard::finally(
         || {
             picture::wait::window_run(first, end);

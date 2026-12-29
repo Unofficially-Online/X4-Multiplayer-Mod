@@ -661,7 +661,7 @@
      </actions>
     </cue>
     <!-- the step's end, 20 s after the first firing (a second firing meanwhile is counted) -->
-    <cue name="S_End">
+    <cue name="S_End" checkinterval="1s">
      <conditions><check_value value="$Fired gt 0"/></conditions>
      <delay exact="20s"/>
      <actions>

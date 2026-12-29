@@ -1,6 +1,7 @@
 /* Gravidar, kept C part (included by frame.h in the C build and by rust.h at its end in the Rust build): the
  * worker's wait (GetTickCount64 is not in x4::os yet) and the radar thread's TLS block found by its X4 thread
  * name (thread enumeration and descriptions are not in x4::os yet). RESHAPE CORE-REQUESTS: gravidar. */
+#include "determinism/scripts/radar/gravidar/still_working.h"
 
 /* The ready byte is read under the worker's lock, as the worker writes it. When the pass is still running
  * and X4's ready event (+0x6990 waiter flag, +0x6998 HANDLE) is valid, wait directly on that kernel event
@@ -13,13 +14,14 @@ static int gravidar_wait(void *worker, unsigned timeout) {
     ULONGLONG started = 0;
     int waited = 0;
     LARGE_INTEGER since = {0};
+    gravidar_work work = {0};
     for (unsigned iter = 0;; iter++) {
         const unsigned char ready_hint = iter == 0 ? 1u : *(volatile unsigned char *)(w + 0x6988);
         if (iter == 0 || ready_hint || (iter & 15u) == 0 || *(volatile uint32_t *)(w + 0x40) != 2) {
             if (!read_local(w, &vtable, 8) || vtable != X4P(X4_RVA_GRAVIDAR_VTABLE) ||
                 !read_local(w + 0x40, &running, 4) || running != 2 ||
                 !x4_gravidar_read_enabled_at(w, &enabled, 4) || enabled != 1) {
-                return 0;
+                return gravidar_wait_over(&work, 0, 0);
             }
         }
         int used_event = 0;
@@ -27,13 +29,9 @@ static int gravidar_wait(void *worker, unsigned timeout) {
             CRITICAL_SECTION *cs = (CRITICAL_SECTION *)(w + 0x6960);
             EnterCriticalSection(cs);
             unsigned char ready = *(unsigned char *)(w + 0x6988);
-            if (ready == 1) {
+            if (ready) {
                 LeaveCriticalSection(cs);
-                return 1;
-            }
-            if (ready != 0) {
-                LeaveCriticalSection(cs);
-                return 0;
+                return gravidar_wait_over(&work, waited ? GetTickCount64() - started : 0, ready == 1);
             }
             if (!waited) {
                 ++gravidar_waits;
@@ -42,10 +40,10 @@ static int gravidar_wait(void *worker, unsigned timeout) {
                 QueryPerformanceCounter(&since);
             }
             ULONGLONG elapsed = GetTickCount64() - started;
-            if (elapsed >= timeout) {
+            if (elapsed >= timeout) { /* asked for no time at all: a wait's end is found below */
                 LeaveCriticalSection(cs);
                 ++gravidar_timeouts;
-                return 0;
+                return gravidar_wait_over(&work, elapsed, 0);
             }
             HANDLE ev = NULL;
             if (read_local(w + 0x6998, &ev, 8) && ev && ev != INVALID_HANDLE_VALUE && ResetEvent(ev)) {
@@ -68,9 +66,10 @@ static int gravidar_wait(void *worker, unsigned timeout) {
             started = GetTickCount64();
             QueryPerformanceCounter(&since);
         }
-        if (GetTickCount64() - started >= timeout) {
+        const ULONGLONG so_far = GetTickCount64() - started;
+        if (!gravidar_waits_on(&work, so_far, timeout)) {
             ++gravidar_timeouts;
-            return 0;
+            return gravidar_wait_over(&work, so_far, 0);
         }
         gate_wait_pause(&since);
     }
@@ -87,45 +86,19 @@ typedef struct {
 _Static_assert(sizeof(thread_basic_info) == 48, "THREAD_BASIC_INFORMATION layout");
 static unsigned char *gravidar_find_slot(void) {
     typedef LONG(WINAPI * query_fn)(HANDLE, int, void *, ULONG, ULONG *);
-    typedef LONG(WINAPI * name_fn)(HANDLE, PWSTR *);
     query_fn query =
             (query_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread");
-    name_fn describe =
-            (name_fn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (!query || !describe || snap == INVALID_HANDLE_VALUE) {
+    HANDLE thread = gravidar_open_thread();
+    if (!thread) {
         return NULL;
     }
-    unsigned char *found = NULL;
-    unsigned matches = 0;
-    THREADENTRY32 entry;
-    entry.dwSize = sizeof(entry);
-    for (BOOL ok = Thread32First(snap, &entry); ok; ok = Thread32Next(snap, &entry)) {
-        if (entry.th32OwnerProcessID != GetCurrentProcessId()) {
-            continue;
-        }
-        HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
-        if (!thread) {
-            continue;
-        }
-        PWSTR name = NULL;
-        thread_basic_info basic; /* THREAD_BASIC_INFORMATION: exactly 48 bytes */
-        if (describe(thread, &name) >= 0 && name && !wcscmp(name, L"Gravidar") &&
-            query(thread, 0, &basic, sizeof(basic), NULL) >= 0) {
-            void **slots = NULL, *slot = NULL;
-            if (read_local((unsigned char *)basic.teb + 0x58, &slots, 8) && slots &&
-                read_local(slots, &slot, 8) && slot) {
-                found = slot;
-                ++matches;
-            }
-        }
-        if (name) {
-            LocalFree(name);
-        }
-        CloseHandle(thread);
-    }
-    CloseHandle(snap);
-    return matches == 1 ? found : NULL;
+    thread_basic_info basic; /* THREAD_BASIC_INFORMATION: exactly 48 bytes */
+    void **slots = NULL, *slot = NULL;
+    const int found = query && query(thread, 0, &basic, sizeof(basic), NULL) >= 0 &&
+                      read_local((unsigned char *)basic.teb + 0x58, &slots, 8) && slots &&
+                      read_local(slots, &slot, 8);
+    CloseHandle(thread);
+    return found ? slot : NULL;
 }
 
 /* The radar worker idle enough to write its thread's clock: no worker, a worker that is not Gravidar's or

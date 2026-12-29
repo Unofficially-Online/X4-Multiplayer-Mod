@@ -43,7 +43,7 @@ pub fn body_pose_refs(lua: &mut Lua) -> i32 {
 
 /// gate.body_pose_status(): the module's status row, or nil.
 pub fn body_pose_status(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 1536];
+    let mut out = [0u8; 2048];
     lua.push_status_row(c"body_pose_status", &mut out, |row| {
         if c_api::accept_ui() { status_write(row) } else { 0 }
     });

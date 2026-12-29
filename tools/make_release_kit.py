@@ -7,7 +7,7 @@
 
   repo/          this checkout's tracked files (git archive HEAD) but tests/ and reports/ (nothing a player's PC runs
                  reads them; REPO_LEFT_OUT): the launcher, the Lua pages, the tools
-  native/        x4lan_gate_64.dll (and x4mp_wire_crypto.dll with --crypto-dll)
+  native/        x4lan_gate_64.dll (and x4mp_wire_crypto.dll with --crypto-dll, libx4mp_big_pages.so with --big-pages)
   python/        python.org's Windows embeddable package (--python-embed), told where repo/src is
   steam-menu/    the menu extension the helper puts into X4 (lockstep.launcher.steamplay.write_menu)
   helper.pyw     the helper behind "Play in Steam, then Multiplayer"
@@ -55,6 +55,7 @@ SCHEMA = 'x4-online-release-kit-v1'
 CRLF = '\r\n'
 GATE_DLL = 'x4lan_gate_64.dll'
 CRYPTO_DLL = 'x4mp_wire_crypto.dll'
+BIG_PAGES_SO = 'libx4mp_big_pages.so'   # Linux players: tools/dev/build_big_pages.py, X4MP_BIG_PAGES
 MASTER_PORT = 47100
 RELEASE_PATTERN = re.compile(r'[0-9a-f]{12}-[0-9a-f]{12}')
 
@@ -612,7 +613,8 @@ def kit_text(release, master, python, crypto, sessions=()):
         '',
         'Problem reports are sent automatically after each game (on by default from 0.27.0, also after an update:',
         '  the mod is pre-alpha and the reports are how problems are found). They hold the logs, the players\' names, the',
-        '  save the game started from and the inputs with the chat. Windows user name, PC name, Steam ID and IP addresses',
+        '  save the game started from and the inputs with the chat. After an autosave the new part of the log goes while',
+        '  you play (at most once in ten minutes, never the save). Windows user name, PC name, Steam ID and IP addresses',
         '  are taken out of the logs. To opt out, use the switches on the Multiplayer page: Send logs automatically',
         '  (off: nothing is sent by itself), Include username in reports, Send save & inputs for replay tests.',
         'Problems: Send report on the Multiplayer page (or Escape, Multiplayer session) sends the logs and shows a code',
@@ -666,7 +668,7 @@ def remove_made(out, existed):
 
 
 def build(gate_dll, out, master=None, python_embed=None, crypto_dll=None, root=ROOT, built=None, sessions=None,
-          prebuild=(), session_options=None, make=None, clean=None, starts=(), table=None, version=None):
+          prebuild=(), session_options=None, make=None, clean=None, starts=(), table=None, version=None, big_pages=None):
     """The release kit in out (new or empty); its manifest. master is a URL or HOST[:PORT]. sessions, prebuild, starts:
     the ready-made host sessions (add_sessions)."""
     out = Path(out).resolve()   # absolute: the steam-menu step runs a child Python whose cwd is the kit
@@ -678,6 +680,10 @@ def build(gate_dll, out, master=None, python_embed=None, crypto_dll=None, root=R
     shipped = []
     try:
         release, python_sha = assemble(gate_dll, out, master, python_embed, crypto_dll, root, built, version=version)
+        if big_pages:
+            if Path(big_pages).read_bytes()[:5] != b'\x7fELF\x02':
+                refuse(f'{big_pages} is no 64-bit Linux library')
+            shutil.copyfile(big_pages, out / 'native' / BIG_PAGES_SO)
         if sessions or prebuild:
             shipped = add_sessions(out, sessions, prebuild, session_options, make=make, clean=clean, starts=starts,
                                    table=table)
@@ -735,6 +741,9 @@ def main(argv=None):
                         help="python.org's Windows embeddable package (64-bit): the kit then needs no Python on the PC")
     parser.add_argument('--crypto-dll', metavar='DLL',
                         help='x4mp_wire_crypto.dll, for a relay run with --wire-crypto (the launcher does not use it)')
+    parser.add_argument('--big-pages', metavar='SO',
+                        help='libx4mp_big_pages.so for Linux players (tools/dev/build_big_pages.py --zig); without it '
+                             'X4MP_BIG_PAGES does nothing')
     parser.add_argument('--sessions', metavar='DIR',
                         help='ready-made host sessions to ship: the host-* folders of DIR (an earlier kit\'s or an '
                              'install\'s sessions/), made with this --gate-dll and this checkout\'s code')
@@ -775,7 +784,8 @@ def main(argv=None):
     starts = start_names(args.prebuild_starts) if args.prebuild_starts else ()
     options = {'game': args.game, 'lanes': args.lanes, 'steam_fix': args.steam_fix, 'display': args.display}
     manifest = build(args.gate_dll, args.out, args.master, args.python_embed, args.crypto_dll, sessions=args.sessions,
-                     prebuild=prebuild, session_options=options, starts=starts, version=args.version)
+                     prebuild=prebuild, session_options=options, starts=starts, version=args.version,
+                     big_pages=args.big_pages)
     shipped = manifest.get('sessions') or []
     print(f'release {manifest["release"]}: {len(manifest["files"])} files in {args.out}'
           + (f'; ready-made sessions: {", ".join(shipped)}' if shipped else ''))

@@ -32,6 +32,15 @@ pub fn player_colours_set(lua: &mut Lua) -> i32 {
     1
 }
 
+/// gate.ui_function_env(function): the environment table a function of X4's Lua reads its globals from (a menu's file
+/// keeps its own, which no addon sees); nil when it is no function or Lua's own doors are not found.
+pub fn ui_function_env(lua: &mut Lua) -> i32 {
+    if c_api::accept_ui() == 0 || c_api::push_function_env(lua.state()) == 0 {
+        lua.push_nil();
+    }
+    1
+}
+
 /// gate.player_colours_status(): the PLAYER_COLOURS row, as srow_done keeps it (lua_player_colours_status).
 pub fn player_colours_status(lua: &mut Lua) -> i32 {
     let mut out = [0u8; c_api::STATUS_BYTES];

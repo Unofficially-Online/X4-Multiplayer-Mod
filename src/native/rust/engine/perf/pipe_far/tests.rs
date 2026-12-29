@@ -12,7 +12,8 @@ use super::parse;
 use super::quiet::asked;
 use crate::determinism::navigation::agent::FIXTURE_SLOTS;
 use crate::determinism::navigation::path_parallel::fast_cheap::{
-    AGENT_FORMATION_PARENT, AGENT_PENDING_EVENTS, ContextCache, FastCheapCtx, FastCheapOutcome, try_fast_cheap_linear,
+    AGENT_FORMATION_PARENT, AGENT_PENDING_EVENTS, ContextCache, FastCheapCtx, FastCheapOutcome,
+    try_fast_cheap_linear,
 };
 
 /// The flight model's table the made-up ship carries.
@@ -48,7 +49,8 @@ impl Ship {
         let bucket = Address::new(ship.block.as_mut_ptr() as usize).offset(0x20); // slot 5: bucket 1, entry 1
         bucket.offset(8).store_plain::<usize>(context.value());
         bucket.offset(universe_id_map_bucket::proposed::GENERATIONS + 2).store_plain::<u16>(0x12);
-        let shift = universe_id_map_bucket::proposed::FLAGS_FIRST_BIT + universe_id_map_bucket::proposed::FLAG_BITS;
+        let shift =
+            universe_id_map_bucket::proposed::FLAGS_FIRST_BIT + universe_id_map_bucket::proposed::FLAG_BITS;
         bucket.offset(universe_id_map_bucket::proposed::FLAGS).store_plain::<u32>(5 << shift);
         let block = ship.block.as_ptr() as usize;
         Address::new(ship.map.as_mut_ptr() as usize)
@@ -208,7 +210,10 @@ fn a_place_is_known_until_an_input_changes() {
 /// X4's 28 shape types.
 #[test]
 fn the_shapes_that_use_the_time_are_never_known() {
-    assert_eq!((kind(0), kind(2), kind(3), kind(28)), (Kind::Moving, Kind::Moving, Kind::Moving, Kind::Moving));
+    assert_eq!(
+        (kind(0), kind(2), kind(3), kind(28)),
+        (Kind::Moving, Kind::Moving, Kind::Moving, Kind::Moving)
+    );
     assert_eq!((kind(1), kind(4), kind(6), kind(9)), (Kind::Still, Kind::Distance, Kind::Round, Kind::Round));
     assert!((10..=27).all(|shape| kind(shape) == Kind::Distance));
 }

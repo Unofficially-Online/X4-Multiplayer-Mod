@@ -68,6 +68,11 @@ X4_API void x4c_cprot_enter(void) {
     pthread_mutex_lock(&gate_code_lock);
 }
 
+X4_API int x4c_cprot_try_enter(void);
+X4_API int x4c_cprot_try_enter(void) {
+    return pthread_mutex_trylock(&gate_code_lock) == 0;
+}
+
 X4_API void x4c_cprot_leave(void);
 X4_API void x4c_cprot_leave(void) {
     pthread_mutex_unlock(&gate_code_lock);

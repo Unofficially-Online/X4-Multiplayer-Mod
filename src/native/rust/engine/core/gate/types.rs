@@ -1,9 +1,9 @@
 //! The kept-pass table's record and limits (C's hash_kept_t and HASH_KEPT_* in core/gate/state.h).
 use core::ffi::CStr;
 
+use crate::win_ffi::c_ulong;
 use x4::Address;
 use x4::c::{c_char, c_int, c_uint};
-use crate::win_ffi::c_ulong;
 
 /// Slots of the kept-pass table (a power of two).
 pub const HASH_KEPT_SLOTS: usize = 4096;

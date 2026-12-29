@@ -7,6 +7,7 @@ use x4::data::{component, sound, sound_manager, universe_id, universe_id_map};
 use x4::{Address, gate, image, tls};
 
 use super::sites;
+use crate::players::camera::pilot_walk_camera::own_shake;
 use crate::presentation::ui::local_audio::c_api as laud_api;
 
 /// `Defensible` incoming-missile runtime ID vector begin pointer (`+0x618`, audited in `0x4e7090`).
@@ -576,6 +577,23 @@ pub(super) extern "C" fn effect_rumble_ctor_hook(
         RUMBLE_SILENCED.fetch_add(1, Relaxed);
     }
     orig(this, envelope, scaled, start_time)
+}
+
+/// X4's rumble as it is, past `effect_rumble_ctor_hook`: this client's own player's own one.
+extern "C" fn own_rumble(this: usize, envelope: usize, intensity: f32, start_time: f64) -> usize {
+    let orig = sites::effect_rumble_trampoline().expect("the hook that calls this was written with it");
+    orig(this, envelope, intensity, start_time)
+}
+
+/// Hook on an effect's `call` of X4's shake maker (`0xd799f7` / `0xd79b17`, in the step): X4 shakes player 1's camera
+/// on every client, then this client's own player is shaken by what hits him.
+pub(super) extern "C" fn effect_shake_hook(effect: usize) {
+    if let Some(shake) = image::address(own_shake::MAKER).as_c_fn::<sites::EffectShakeFn>() {
+        shake(effect);
+    }
+    if gate::active() {
+        own_shake::effect(Address::new(effect), own_player(), laud_api::own_slot(), own_rumble);
+    }
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use core::ffi::c_int;
 
 use x4::Row;
 
-use super::c_api::replay_flag;
+use super::c_api::{replay_flag, report_copies, report_copies_sent};
 use super::copies_resolve::window;
 use super::schedule_resolve::entry;
 use super::state::STATE;
@@ -44,6 +44,12 @@ pub fn write_status(row: &mut Row<'_>, capacity: usize) -> c_int {
     row.append_text("/").append_u64(STATE.parts_joined.get()); // kept / permits joined from them
     row.append_text(" lost=").append_u64(STATE.lost_asked.get());
     row.append_text("/").append_u64(STATE.ring_waits.get()); // asked again while running / waits for the ring
+    row.append_text(" carry=").append_uint(report_copies()); // older reports a new one takes along now / copies sent
+    row.append_text("/").append_u64(report_copies_sent());
+    if STATE.ports_opened.get() != 0 {
+        row.append_text(" ports=").append_u64(STATE.ports_opened.get()); // opened on a deaf line / the new one was heard
+        row.append_text("/").append_u64(STATE.ports_kept.get());
+    }
     let recv_err = STATE.recv_err.get();
     if recv_err >= 0 {
         row.append_text(" recv_err=").append_int(recv_err);

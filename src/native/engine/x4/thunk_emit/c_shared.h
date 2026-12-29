@@ -20,6 +20,8 @@ static const thunk_recipe thunk_recipes[] = {
     {RID_REMOVE_THUNK,64,THUNK_PAIR,RID_REMOVE_ENTRY,5,32,(void*)rid_remove,{0x48,0x89,0x5c,0x24,0x08}},
     {256,16,THUNK_JUMP,0,0,0,(void*)agent_update,{0}},   /* 256..271; 272..319 was its unused rest */
     {JOIN_SREF_THUNK,16,THUNK_JUMP,0,0,0,(void*)join_sref_hook,{0}},   /* 272..287: session/join/join_sref.h, the script <ref> writers and readers */
+    {SVL_UNIVERSE_THUNK,16,THUNK_JUMP,0,0,0,(void*)svl_universe_hook,{0}},   /* 288..303: x4/save_lanes/save.h, the save's call for the universe */
+    {SVL_CHILD_THUNK,16,THUNK_JUMP,0,0,0,(void*)svl_child_hook,{0}},   /* 304..319: its two calls for one object */
     {320,64,THUNK_UNWIND_TRAMPOLINE,PARAMS_ENTRY,15,0,NULL,{0x48,0x8b,0xc4,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57}},
     {384,64,THUNK_PAIR,SHAPE_ENTRY,5,32,(void*)shape_move,{0x48,0x89,0x5c,0x24,0x08}},
     /* 448..511 was unowned (between shape and mass); created identities. */
@@ -55,6 +57,9 @@ static const thunk_recipe thunk_recipes[] = {
     {3392,64,THUNK_PAIR,0x5e4cd0,7,32,(void*)creation_god_station_spawn,{0x48,0x8b,0xc4,0x48,0x89,0x58,0x20}},
     {3456,64,THUNK_PAIR,SPAWN_RNG_RESAREA_ENTRY,5,32,(void*)spawn_rng_resarea,{0x48,0x89,0x5c,0x24,0x10}},
     {3584,16,THUNK_JUMP,0,0,0,(void*)spawn_rng_mt_make_real,{0}},
+    {SVL_PASSING_THUNK,16,THUNK_JUMP,0,0,0,(void*)svl_passing_hook,{0}},   /* 3600..3615: x4/save_lanes/save.h, a zone's save and its waiting ships */
+    {SVL_REST_THUNK,16,THUNK_JUMP,0,0,0,(void*)svl_rest_hook,{0}},   /* 3616..3631: x4/save_lanes/save.h, the end of X4's Save */
+    {SVL_JOB_THUNK,16,THUNK_JUMP,0,0,0,(void*)svl_writer_job,{0}},   /* 3632..3647: x4/save_lanes/writer_job.h, the job that writes a save */
         // clang-format on
         {4032, 16, THUNK_JUMP, 0, 0, 0, (void *)md_resume_delay, {0}},
         {4048, 16, THUNK_JUMP, 0, 0, 0, (void *)travel_queue, {0}},

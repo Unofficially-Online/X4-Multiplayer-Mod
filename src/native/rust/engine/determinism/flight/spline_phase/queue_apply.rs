@@ -5,6 +5,7 @@ use x4::os::performance_counter;
 use x4::{CText, Ordering};
 
 use super::c_api;
+use super::long_waits;
 use super::queue_read::read_queued;
 use super::state::STATE;
 
@@ -23,7 +24,7 @@ fn jobs_run() -> i64 {
 
 /// Drain at phase `point`: true when both queues emptied (or nothing to do), false (stop) when a queue was
 /// unreadable or the drain passed its bound.
-pub fn apply_drain(_point: u32) -> bool {
+pub fn apply_drain(point: u32) -> bool {
     let Some(event) = STATE.phase.event.get().filter(|_| c_api::phase_on() != 0) else {
         return true;
     };
@@ -36,6 +37,7 @@ pub fn apply_drain(_point: u32) -> bool {
     let t0 = performance_counter();
     let jobs_before = jobs_run();
     STATE.phase.drains.fetch_add(1, Ordering::SeqCst);
+    long_waits::opens();
     event.set();
     let start = x4::net::tick_count_ms() as u32;
     loop {
@@ -60,5 +62,6 @@ pub fn apply_drain(_point: u32) -> bool {
     if us > STATE.phase.max_us.load(Ordering::SeqCst) {
         STATE.phase.max_us.store(us, Ordering::SeqCst);
     }
+    long_waits::closes(point, us);
     true
 }

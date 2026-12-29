@@ -90,13 +90,32 @@ fn relation(snapshot: &Snapshot) -> u32 {
     }
 }
 
-/// The timing preimage: attention, refresh, relation, parameters, then per role its bank's ETA, then per role
-/// its pending entry (state, saved ID, count).
+/// X4's refresh posts nothing for a waypoint time up to here.
+const WAYPOINT_LIMIT: f64 = -0.9999;
+
+/// X4's refresh has nothing to do for this ship in either bank: no pending entry, no waypoint time over the
+/// limit, no arrival not yet told. It leaves only its stamp then, which nothing but the refresh reads: who asked
+/// last where the ship is. A look from one PC's own view asks as well (C: world_nav_quiet).
+fn quiet(s: &Snapshot) -> bool {
+    s.banks.iter().zip(&s.pending).all(|(bank, pending)| {
+        let mut waypoint = [0; ETA_BYTES];
+        waypoint.copy_from_slice(bank_field(bank, pathing_state::APPROACHING_WAYPOINT_TIME, ETA_BYTES));
+        let untold = bank[pathing_state::ARRIVED] != 0 && bank[pathing_state::NOTIFIED.offset] == 0;
+        pending[0] == 0 && f64::from_le_bytes(waypoint) <= WAYPOINT_LIMIT && !untold
+    })
+}
+
+/// The timing preimage: attention, refresh, relation (both 0 for a quiet ship), parameters, then per role its bank's
+/// ETA, then per role its pending entry (state, saved ID, count).
 fn timing_encode(s: &Snapshot, roles: [usize; 2], timing: &mut [u8; TIMING_BYTES]) {
     let mut out = Preimage::over(timing);
     out.u32(s.links.attention);
-    out.bytes(&s.nav[..REFRESH_TIME_BYTES]);
-    out.u32(relation(s));
+    if quiet(s) {
+        out.bytes(&[0; NAV_REFRESH_BYTES]);
+    } else {
+        out.bytes(&s.nav[..REFRESH_TIME_BYTES]);
+        out.u32(relation(s));
+    }
     out.bytes(&s.nav[NAV_REFRESH_BYTES..NAV_BYTES]);
     for p in roles {
         bank_eta(&mut out, &s.banks[p]);
@@ -167,4 +186,44 @@ pub fn snapshot_encode(
     timing_encode(snapshot, roles, timing);
     motion_encode(snapshot, roles, motion, flags);
     raw_encode(snapshot, raw);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The timing preimage of a snapshot whose first bank waits for `waypoint`, stamped or as a new ship.
+    fn timing(waypoint: f64, pending: u64, untold: bool, stamped: bool) -> [u8; TIMING_BYTES] {
+        let mut s = Snapshot::ZERO;
+        for bank in &mut s.banks {
+            bank[pathing_state::APPROACHING_WAYPOINT_TIME..][..ETA_BYTES]
+                .copy_from_slice(&(-1.0f64).to_le_bytes());
+        }
+        s.banks[0][pathing_state::APPROACHING_WAYPOINT_TIME..][..ETA_BYTES]
+            .copy_from_slice(&waypoint.to_le_bytes());
+        s.banks[1][pathing_state::ARRIVED] = u8::from(untold);
+        s.pending[1][0] = pending;
+        s.links.write = 1;
+        let (time, bank) = if stamped { (4774.5f64, 1u32) } else { (-1.0, 2) };
+        s.nav[..REFRESH_TIME_BYTES].copy_from_slice(&time.to_le_bytes());
+        s.nav[REFRESH_TIME_BYTES..NAV_REFRESH_BYTES].copy_from_slice(&bank.to_le_bytes());
+        let mut out = [0; TIMING_BYTES];
+        timing_encode(&s, [0, 1], &mut out);
+        out
+    }
+
+    /// Who asked last where a ship is counts only where X4's refresh has something to do for it.
+    #[test]
+    fn a_quiet_ship_has_no_stamp() {
+        for quiet in [-1.0, WAYPOINT_LIMIT] {
+            assert!(timing(quiet, 0, false, true) == timing(quiet, 0, false, false));
+        }
+        for (waypoint, pending, untold) in
+            [(11.5, 0, false), (f64::NAN, 0, false), (-1.0, 101, false), (-1.0, 0, true)]
+        {
+            let (with, without) =
+                (timing(waypoint, pending, untold, true), timing(waypoint, pending, untold, false));
+            assert!(with != without);
+        }
+    }
 }

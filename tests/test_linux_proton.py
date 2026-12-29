@@ -239,6 +239,34 @@ class Running(unittest.TestCase):
         env_no = linuxplat.proton_environment(self.setup, {}, {}, ntsync_dev=self.home / 'missing_ntsync')
         self.assertNotIn('PROTON_USE_NTSYNC', env_no)
 
+    def test_big_pages_unless_switched_off_and_the_container_shows_the_library(self):
+        library = self.home / 'kit/native/libx4mp_big_pages.so'
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b'ELF')
+        base = {'X4ONLINE_BIG_PAGES_SO': str(library), 'LD_PRELOAD': '/usr/lib/other.so'}
+        for on in ({}, {'X4MP_BIG_PAGES': '1'}):
+            env = linuxplat.proton_environment(self.setup, base | on, {}, ntsync_dev=None)
+            self.assertEqual((env['LD_PRELOAD'], env['X4MP_BIG_PAGES']), (f'{library}:/usr/lib/other.so', '1'))
+            self.assertIn(str(library.parent), env['STEAM_COMPAT_MOUNTS'].split(':'))
+        for off in ({'X4MP_BIG_PAGES': '0'}, {'X4MP_BIG_PAGES': 'off'}):
+            env = linuxplat.proton_environment(self.setup, base | off, {}, ntsync_dev=None)
+            self.assertEqual(env['LD_PRELOAD'], '/usr/lib/other.so')
+            self.assertNotIn(str(library.parent), env['STEAM_COMPAT_MOUNTS'].split(':'))
+        # LD_PRELOAD is split at spaces: such a folder plays without the library, and the launcher says so
+        spaced = self.home / 'a kit/libx4mp_big_pages.so'
+        spaced.parent.mkdir()
+        spaced.write_bytes(b'ELF')
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            env = linuxplat.proton_environment(self.setup, {'X4MP_BIG_PAGES': '1', 'X4ONLINE_BIG_PAGES_SO': str(spaced)}, {},
+                                               ntsync_dev=None)
+        self.assertNotIn('LD_PRELOAD', env)
+        self.assertIn('not used', said.getvalue())
+        for part in (str(spaced), str(spaced.parent), spaced.parent.name, str(self.home)):   # it can hold a person's name
+            self.assertNotIn(part, said.getvalue())
+        # a kit without the library plays without it
+        env = linuxplat.proton_environment(self.setup, {'X4MP_BIG_PAGES': '1'}, {}, ntsync_dev=None)
+        self.assertNotIn('LD_PRELOAD', env)
+
     def test_wine_paths(self):
         self.assertEqual(linuxplat.wine_to_unix('Z:\\home\\a\\X4.exe', self.setup), '/home/a/X4.exe')
         self.assertEqual(linuxplat.wine_to_unix('C:\\users\\x', self.setup),
@@ -307,7 +335,7 @@ class PlayOptions(unittest.TestCase):
         def run(argv, cwd=None, env=None):
             calls.append(list(argv))
             return subprocess.CompletedProcess(argv, 0)
-        found = mock.Mock(flavour='native')
+        found = mock.Mock(flavour='native', program='Steam', own_prefix=False)
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(linuxplat, 'install'), mock.patch.object(linuxplat, 'setup', return_value=found), \
                 mock.patch.object(linuxplat, 'linux_x4s', return_value=[]), \

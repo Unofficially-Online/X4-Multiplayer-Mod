@@ -291,10 +291,11 @@ impl Frame {
         self.pad_end.set(0);
     }
 
-    /// Initialize only fields read on the fast path; skip zeroing 64-byte name and trace bounds
-    /// unless census/trace rows or a watch observer are active. Always NUL-terminates `id.name[0]`.
+    /// Initialize only fields read on the fast path; skip zeroing the 64-byte `name` array unless census rows
+    /// or a watch observer are active. When `need_trace_zero` is set (`draw_ring`), also zero the four trace
+    /// fields copied by `count_row`. Always NUL-terminates `id.name[0]`.
     #[inline]
-    pub fn init_fast(&self, need_full: bool) {
+    pub fn init_fast(&self, need_full: bool, need_trace_zero: bool) {
         if need_full {
             self.clear();
             return;
@@ -318,6 +319,12 @@ impl Frame {
         self.why.set(0);
         self.exec.set(0);
         self.mpp_slot.set(0);
+        if need_trace_zero {
+            self.pc_begin.set(0);
+            self.pc_end.set(0);
+            self.range_begin.set(0);
+            self.range_end.set(0);
+        }
     }
 }
 

@@ -9,6 +9,8 @@ use x4::image::address;
 use x4::os::{performance_frequency, thread_id};
 use x4::{CText, Ordering};
 
+use crate::determinism::flight::dock_pause;
+
 use super::c_api::{self, QueuePlaces};
 use super::entry_install::switch_entries;
 use super::page_write::{find_page, page_ok, write_page};
@@ -56,6 +58,7 @@ pub fn install() -> bool {
     for count in [&w.failures, &w.in_frame_calls, &w.calls, &STATE.obs.sorted, &STATE.obs.reordered] {
         count.store(0, Ordering::SeqCst);
     }
+    dock_pause::forget();
     STATE.restored.set(false);
     if !switch_entries(true) {
         return refuse(c"busy");

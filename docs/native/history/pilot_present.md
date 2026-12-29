@@ -296,3 +296,23 @@ exit read an empty cell, the fault's own clean-up read it again, and X4 closed (
 picture of the stop). Now a click on Leave only asks, and the probe's own step on the frame thread stops the gate, as it does for
 every other end; a stop on the helper takes both flags down; and `fpres_leave` with empty cells gives up its flag alone (why
 `left_empty`, counted as `broken`).
+
+## 28 Dec 2026: the ship a player had left stood elsewhere on another PC's radar (X4MP_SCOPE_ORDERS)
+
+Seen in every game of one scene that came far enough (eight of eight, the published 0.29.5.6 among them): player 1 leaves
+his ship in a suit behind a Resync, the ship flies on by itself, and from step 1,580 on the radar of its own player has it
+at two places on two PCs, 342 m to 1.8 km apart. The world stayed alike; the published copies did not.
+
+Rows of both PCs with the ship's orders, both copies and X4's counts (+0x1e8) showed it. The place order of step 1,488 was the
+same on both PCs. On client 1 it ran out after two builds, on client 2 it ran for 530 steps and wrote the copies every few
+steps. The count at the ship was 10 on client 1 and -1 on client 2 before that order, so 0 while it ran, and `BuildCache`
+0x3d4a80 goes into an object only when its count is not 0 or when something above it has an order. The parent writes the
+child's copies all the same, so the ship went on, but nobody counted its order down.
+
+Where the count went: client 2 minus client 1 was -1 at player 1's ship and +1 at player 2's from step 60 on, -3 and +3 from
+248, -11 and +10 at the end. The scope hangs X4's player (`+0x70`) under slot k's seat. Orders that began on him in there were
+counted up along that chain, and down along his own when they ran out outside of it.
+
+The scope's end now moves what the player's own count has grown by from the one chain to the other (`orders_moved.rs`). The
+first idea, a second order that keeps a place's order alive (`contrib/ferrite-place-ends`), was wrong: no second order came.
+The native Linux gate (linux/gate_pilot_present.h) lends the player the same way and does not have this yet.

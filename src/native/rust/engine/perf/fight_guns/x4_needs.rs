@@ -145,15 +145,84 @@ pub(super) const AIMING: usize = 0x354;
 pub(super) const BODY: usize = 0x268;
 /// Component: its animations (pointer, NULL none).
 pub(super) const ANIMATIONS: usize = 0x208;
-/// Animations: a second list of timelines (begin, end pointers), its entries this far apart, an entry's flags (byte) and
-/// the one that says it runs.
+/// Animations: its timelines (begin, end pointers), this far apart; a timeline's flags (byte, RUNS), the stage its last
+/// update showed, and the sample's own note: the stage it gave last and for what time (f64).
+pub(super) const TIMELINES: [usize; 2] = [0, 8];
+/// See TIMELINES.
+pub(super) const TIMELINE_STRIDE: usize = 0x90;
+/// See TIMELINES.
+pub(super) const TIMELINE_FLAGS: usize = 0x88;
+/// See TIMELINES.
+pub(super) const SHOWN_STAGE: usize = 0x70;
+/// See TIMELINES.
+pub(super) const SAMPLED: usize = 0x60;
+/// See TIMELINES.
+pub(super) const SAMPLED_AT: usize = 0x68;
+/// The flag of a timeline, or of an entry of the other two lists, that says it runs.
+pub(super) const RUNS: u8 = 4;
+/// Timeline: when its first stage starts (f64), what it shows before that; its stages: pointers, inside the timeline when
+/// STAGE_ROOM is ROOM_INSIDE, else behind the pointer there; how many; its control unit (pointer, NULL none).
+pub(super) const STARTS: usize = 0x8;
+/// See STARTS.
+pub(super) const BEFORE_START: usize = 0x40;
+/// See STARTS.
+pub(super) const STAGES: usize = 0x10;
+/// See STARTS.
+pub(super) const STAGE_ROOM: usize = 0x30;
+/// See STARTS.
+pub(super) const ROOM_INSIDE: usize = 4;
+/// See STARTS.
+pub(super) const STAGE_COUNT: usize = 0x38;
+/// See STARTS.
+pub(super) const UNIT: usize = 0x50;
+/// More stages than any timeline has.
+pub(super) const MOST_STAGES: usize = 64;
+/// Stage: its length (f32, seconds).
+pub(super) const STAGE_LENGTH: usize = 0xa0;
+/// The vtable of a control unit that goes from state to state, and in such a unit the state it goes to when every stage
+/// is over (pointer, NULL: it stays).
+pub(super) const SEQUENCE_UNIT: u32 = 0x2c80090;
+/// See SEQUENCE_UNIT.
+pub(super) const UNIT_NEXT: usize = 0x30;
+/// Animations: a third list, of parts, its entries this far apart, an entry's flags (byte, RUNS).
+pub(super) const THIRD_TIMELINES: [usize; 2] = [0x30, 0x38];
+/// See THIRD_TIMELINES.
+pub(super) const THIRD_STRIDE: usize = 0x40;
+/// See THIRD_TIMELINES.
+pub(super) const THIRD_FLAGS: usize = 0x30;
+/// Animations: how strongly it glows (f32), set in every step: 1 for a gun without a charge, 0 for one in GLOW_OFF.
+pub(super) const GLOW: usize = 0x78;
+/// Destructible: its stage (u32); GLOW_OFF: it does not glow.
+pub(super) const GLOW_STATE: usize = 0x244;
+/// See GLOW_STATE.
+pub(super) const GLOW_OFF: u32 = 1;
+/// The animations' block.
+pub(super) const ANIMATIONS_BYTES: usize = 0x80;
+/// Skeleton: every joint is back in its place (byte).
+pub(super) const IN_PLACE: usize = 0x8;
+/// The part of a gun that every class of guns has.
+pub(super) const GUN_BYTES: usize = 0x360;
+/// Weapon: its firing ends (byte).
+pub(super) const FIRING_ENDS: usize = 0x30e;
+/// The attention from which a gun that is no turret asks its ship whether its guns are jammed.
+pub(super) const ASKS_ITS_SHIP: i32 = 7;
+/// The class of a ship, and of what holds one (IsClass).
+pub(super) const SHIP: u32 = 0x23;
+/// See SHIP.
+pub(super) const HOLDER: u32 = 0x49;
+/// Object: the map of the effects on it (pointer, NULL none).
+pub(super) const EFFECTS: usize = 0x3d8;
+/// Vtable entries (byte offsets) that answer no for every gun: it has limbs to place, it has a navigation mesh.
+pub(super) const NEVER: [usize; 2] = [0x19d8, 0x1c08];
+/// The code of a function that answers no.
+pub(super) const NO: [u8; 3] = [0x32, 0xc0, 0xc3];
+/// Animations: a second list of timelines (begin, end pointers), its entries this far apart, an entry's flags (byte,
+/// RUNS).
 pub(super) const SECOND_TIMELINES: [usize; 2] = [0x18, 0x20];
 /// See SECOND_TIMELINES.
 pub(super) const SECOND_STRIDE: usize = 0x20;
 /// See SECOND_TIMELINES.
 pub(super) const SECOND_FLAGS: usize = 0x18;
-/// See SECOND_TIMELINES.
-pub(super) const SECOND_RUNS: u8 = 4;
 /// Positional: its movement controller (pointer, NULL none).
 pub(super) const MOVEMENT: usize = 0x200;
 /// A movement controller's vtable entry (byte offset): a step of it.

@@ -4,8 +4,9 @@
 /* ---- Entries: the group names, the generated table ---- */
 
 static const char *const uiguard_group_names[UIGUARD_GROUPS] = {
-        "flight",   "orders",   "fleet",  "trade",        "faction", "assets", "build",
-        "conflict", "missions", "events", "conversation", "session", "cheat",  "editor"};
+        "flight",   "orders", "fleet",        "trade",   "faction", "assets", "build", "conflict",
+        "missions", "events", "conversation", "session", "cheat",   "editor", "mods",
+        "reads"};
 #include "presentation/ui/replay/ui_guard_table.h"
 _Static_assert(UIGUARD_ENTRIES <= UIGUARD_MAX, "ui guard table larger than its arrays");
 
@@ -38,9 +39,9 @@ static unsigned uiguard_ring_head, uiguard_ring_tail;
 
 /* ---- Groups and claims ---- */
 
-/* The entry's group is armed. */
+/* The entry's group is armed. X4's readers change nothing: only a claim installs them; what it leaves runs. */
 static int uiguard_selected(const uiguard_entry *e) {
-    return (uiguard_groups >> e->group) & 1u;
+    return e->group != UIGUARD_G_READS && ((uiguard_groups >> e->group) & 1u);
 }
 /* Claims: replay families that capture in this hook (docs/LOCKSTEP-REGISTRY.txt section 3). Each entry holds
  * at most one family's handler. A claimed entry is installed whatever the groups say. In a local phase its

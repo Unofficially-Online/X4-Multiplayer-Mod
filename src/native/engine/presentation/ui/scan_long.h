@@ -39,6 +39,7 @@ static scl_slot_t scl_slots[PILOT_SLOTS];
 static scl_fns scl_fn;
 static int scl_pins_checked;
 static uint64_t scl_starts, scl_sends, scl_lost, scl_cancelled, scl_refused, scl_no_resource, scl_last_tick;
+static uint64_t scl_sound_starts, scl_sound_voices, scl_sound_stops, scl_sound_none;
 static float scl_last_power;
 static double
 rdisp_display_offset(void); /* presentation/render/render_display.h: the frame's display offset in steps */
@@ -61,6 +62,18 @@ static int scl_pins(void) {
         scl_pins_checked = ok ? 1 : -1;
     }
     return scl_pins_checked == 1;
+}
+/* X4's five functions of the charge's sound are the ones read; else a scan stays silent, as before. */
+static int scl_sound_pins(void) {
+    const x4_function *const need[] = {&x4_pin_player_lrs_ship_scanner, &x4_pin_player_lrs_equipment_macro,
+                                       &x4_fn_player_lrs_scanner_defaults, &x4_fn_player_lrs_charge_sound,
+                                       &x4_fn_player_lrs_charge_sound_stop};
+    for (unsigned i = 0; i < sizeof(need) / sizeof(need[0]); i++) {
+        if (!hash_ok(X4P(need[i]->rva), need[i]->size, need[i]->sha900)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 /* X4's own test for "this player can scan now" (in control of the ship it sits in, the ship's scanner). */
 static int scl_may_start(unsigned char *player) {
@@ -129,6 +142,66 @@ static float scl_power_at(double t, float duration, double window, int *lost) {
     return 0.0f;
 }
 
+/* ---- The charge's sound (scan_long/charge_sound.rs has the why) ---- */
+
+static uint32_t scl_voice(const unsigned char *player) {
+    uint32_t voice = 0;
+    return read_local(player + SCL_VOICE, &voice, 4) ? voice : 0;
+}
+/* The sound of the scanner aboard the ship this player flies: X4's charge start, the same four steps. */
+static unsigned char *scl_sound_of(const unsigned char *player) {
+    void **at = NULL, **end = NULL, *ship = NULL, *scanner, *macro = NULL;
+    unsigned char *holder = NULL, *defaults;
+    if (!read_local(player + X4_OFF_PLAYER_CONTROLLED_OBJECTS, &at, 8) ||
+        !read_local(player + X4_OFF_PLAYER_CONTROLLED_OBJECTS_END, &end, 8)) {
+        return NULL;
+    }
+    for (; at < end && !ship; at++) {
+        if (!read_local(at, &ship, 8)) {
+            return NULL;
+        }
+    }
+    if (!ship) {
+        return NULL;
+    }
+    scanner = scl_fn.scanner(ship);
+    if (scanner) {
+        macro = scl_fn.equipment_macro(scanner);
+    }
+    if (!macro) {
+        if (!read_local(X4B(pnat_base, SCL_DEFAULTS), &holder, 8) || !holder) {
+            return NULL;
+        }
+        macro = holder + SCL_DEFAULT_SCANNER;
+    }
+    defaults = (unsigned char *)scl_fn.defaults(macro);
+    return defaults ? defaults + SCL_SOUND : NULL;
+}
+static void scl_sound_begin(unsigned k, unsigned char *player) {
+    if (!scl_fn.sound_start) {
+        return;
+    }
+    unsigned char *sound = scl_sound_of(player); /* on every client alike */
+    if (!sound) {
+        ++scl_sound_none;
+        return;
+    }
+    if (k != stats.slot) {
+        return;
+    }
+    scl_fn.sound_start(player, sound);
+    ++scl_sound_starts;
+    if (scl_voice(player)) {
+        ++scl_sound_voices;
+    }
+}
+static void scl_sound_end(unsigned k, unsigned char *player) {
+    if (scl_fn.sound_start && k == stats.slot && scl_voice(player)) {
+        scl_fn.sound_stop(player);
+        ++scl_sound_stops;
+    }
+}
+
 /* ---- One slot per tick ---- */
 
 /* One slot's step at its replay of the tick: slot 1 canonical, slot k inside its scope. */
@@ -177,6 +250,7 @@ static int scl_frame_slot(unsigned k, double now) {
         }
         ++scl_starts;
         scl_last_tick = stats.issued;
+        scl_sound_begin(k, player);
         return 1;
     }
     if (!mode) { /* the mode left while charging: the charge is gone, nothing is sent */
@@ -189,6 +263,7 @@ static int scl_frame_slot(unsigned k, double now) {
             memcpy(X4B(pnat_base, SCL_START), &none, 8);
         }
         ++scl_cancelled;
+        scl_sound_end(k, player);
         return 1;
     }
     const double delay = scl_delay(), window = SCL_FULL + delay;
@@ -368,6 +443,8 @@ static int scl_look(char *out, size_t capacity, unsigned k, double now) {
         status_fixed(&row, "t", s->charging && s->start > -0.9999 ? now - s->start : -1.0, 3);
         status_fixed(&row, "duration", s->duration, 3);
         status_fixed(&row, "window", SCL_FULL + scl_delay(), 3);
+        const unsigned char *player = uirep_slot_player(k);
+        status_int(&row, "voice", player && scl_voice(player) != 0);
         return status_length(&row);
     }
 }
@@ -394,9 +471,20 @@ static int scl_arm(void) {
     }
     memset(scl_slots, 0, sizeof(scl_slots));
     scl_starts = scl_sends = scl_lost = scl_cancelled = scl_refused = scl_no_resource = scl_last_tick = 0;
+    scl_sound_starts = scl_sound_voices = scl_sound_stops = scl_sound_none = 0;
     scl_last_power = 0.0f;
     scl_fn.can = (unsigned char (*)(void *, void *))(X4P(SCL_CAN));
     scl_fn.send = (void (*)(void *))(X4P(SCL_SEND));
+    scl_fn.scanner = scl_fn.equipment_macro = scl_fn.defaults = NULL;
+    scl_fn.sound_start = NULL;
+    scl_fn.sound_stop = NULL;
+    if (scl_sound_pins()) {
+        scl_fn.scanner = (void *(*)(void *))(X4P(X4_RVA_PLAYER_LRS_SHIP_SCANNER));
+        scl_fn.equipment_macro = (void *(*)(void *))(X4P(X4_RVA_PLAYER_LRS_EQUIPMENT_MACRO));
+        scl_fn.defaults = (void *(*)(void *))(X4P(X4_RVA_PLAYER_LRS_SCANNER_DEFAULTS));
+        scl_fn.sound_start = (void (*)(void *, void *))(X4P(X4_RVA_PLAYER_LRS_CHARGE_SOUND));
+        scl_fn.sound_stop = (void (*)(void *))(X4P(X4_RVA_PLAYER_LRS_CHARGE_SOUND_STOP));
+    }
     scl_armed = 1;
     scl_why = "-";
     return 1;
@@ -440,6 +528,18 @@ static int scl_status(char *out, size_t capacity) {
     status_append_i64(&row, scl_ring_step_moved);
     status_append_text(&row, "/");
     status_append_i64(&row, scl_ring_step_still);
+    status_key(&row, "sound");
+    if (scl_fn.sound_start) {
+        status_append_u64(&row, scl_sound_starts);
+        status_append_text(&row, "/");
+        status_append_u64(&row, scl_sound_voices);
+        status_append_text(&row, "/");
+        status_append_u64(&row, scl_sound_stops);
+        status_append_text(&row, "/");
+        status_append_u64(&row, scl_sound_none);
+    } else {
+        status_append_text(&row, "-");
+    }
     return status_end(&row);
 }
 #else

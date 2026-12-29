@@ -48,7 +48,8 @@
 --            of slots 2..N at its save tick ride the join package as this family's state (S.join_state, the join
 --            core's provider 'inventory'); the joiner gives each of its new player entities what the session's holds as
 --            soon as that entity exists, before any event of the family runs (S.join_restore, S.join_give). Slot 1's
---            is X4's own player: the save has it.
+--            is X4's own player: the save has it. A slot's blueprints and research stand in the same entity when it has a
+--            faction of its own: the provider 'library' carries them (S.library_state, S.library_restore, S.library_give).
 --   sliders  the trade menu's amount sliders plan on a container's VIRTUAL cargo: AddCargo / RemoveCargo with their fourth
 --            argument true and AddAmmo / RemoveAmmo with their fifth (0x291e30: the flag goes to 0x3fb890 as "virtual", no
 --            cargo event is raised), and the menu computes with the amount the call answers. The UI guard refused them
@@ -793,7 +794,9 @@ function K.session(p)
    -- C.GetNumHQs, C.GetHQs, "player"), and takes its research modules from them. A client with its own faction asks for
    -- its own faction's, inside its faction view (S.own_view: X4 lists a faction's headquarters of the player kind only
    -- for the player faction of the moment). Every other list of the helper is as it was.
-   if p.research_own and p.factions and own_slot~=1 then
+   -- One company with several headquarters: the menu starts a research in the first free room of its list, so the station
+   -- of this client's own player ($X4LAN_HQ on the player's object, native_gate_hq_usual_way.xml) comes first.
+   do
     local orig=helper.x4lan_inventory_stock.ffiVLA or helper.ffiVLA
     if type(orig)=='function' then
      helper.x4lan_inventory_stock.ffiVLA=orig
@@ -803,6 +806,11 @@ function K.session(p)
       local hqs=n>=1 and select(n,...)=='player' and local_phase()
       if hqs then local ok,same=pcall(function() return sizefn==C.GetNumHQs end);hqs=ok and same end
       if not hqs then return orig(result,vlatype,sizefn,listfn,...) end
+      if not (p.research_own and p.factions and own_slot~=1) then
+       local found=pack(orig(result,vlatype,sizefn,listfn,...))
+       pcall(S.own_station_first,result)
+       return unpack(found,1,found.n)
+      end
       local args={...};args[n]=S.own_faction()
       S.hq_lists=S.hq_lists+1
       if S.hq_lists==1 then log('UI_INVENTORY_HQ_LIST faction='..args[n]) end
@@ -894,6 +902,56 @@ function K.session(p)
   end
   log('UI_INVENTORY_JOIN_STATE slots='..slots..' text='..tostring(text):sub(1,160))
   S.join_give()
+ end
+ -- The library beside it, own factions: a slot's own library (blueprints, research) is given ten ticks into the pilot window
+ -- or fourteen ticks after its handover, and a joiner that comes later was there for neither (slot_given travels and says it
+ -- was given). Until 26 Dec a third player's world parted in its first step (RSCH_2 in the receipt).
+ -- The saver: "slot:blueprint,...|research,...;slot:..." in the library's own order (the receipt's hash goes by it).
+ function S.library_state(slots)
+  if not (p.factions and p.research_own and gate.research_list) then return '' end
+  local parts={}
+  for slot=2,slots or 0 do
+   if slot_player(slot) then
+    local blueprints,_,what=gate.research_list(slot,1)
+    local research=gate.research_list(slot)
+    if what~='blueprints' then blueprints='' end   -- a gate without the list answers as without the 1
+    blueprints,research=tostring(blueprints or ''),tostring(research or '')
+    if blueprints..research~='' then parts[#parts+1]=slot..':'..blueprints..'|'..research end
+   end
+  end
+  return table.concat(parts,';')
+ end
+ local libraries
+ -- The joiner, in its first tick or as soon as it has that slot's player entity: inside slot k's scope, as the start's kit
+ -- (R.slot_library). A scope that does not open yet is asked again in the same tick's frame, before the receipt.
+ function S.library_give()
+  if not libraries then return end
+  local left=false
+  for slot=2,8 do
+   local kit=libraries[slot]
+   if kit and slot_player(slot) then
+    local done=R.slot_library and R.slot_library(S.tick,slot,'join',kit) or 'no_ui_replay'
+    if done~='no_scope' then libraries[slot]=nil end
+    if done=='given' then
+     if R.slot_known then R.slot_known(S.tick,slot,'join',kit.research) end
+    elseif p.loud and not kit.told then
+     kit.told=true
+     p.loud('UI_INVENTORY_JOIN_LIBRARY','slot='..slot..' refused='..tostring(done))
+    end
+   end
+   if libraries[slot] then left=true end
+  end
+  if not left then libraries=nil end
+ end
+ function S.library_restore(text)
+  local function wares(list) local out={};for ware in list:gmatch('[%w_]+') do out[#out+1]=ware end;return out end
+  libraries={}
+  local slots=0
+  for slot,blueprints,research in tostring(text):gmatch('(%d+):([^;|]*)|([^;]*)') do
+   libraries[tonumber(slot)]={blueprints=wares(blueprints),research=wares(research)};slots=slots+1
+  end
+  log('UI_INVENTORY_JOIN_LIBRARY slots='..slots..' bytes='..#tostring(text))
+  S.library_give()
  end
  -- A receipt's text: the same characters on every client (an error's text may name an address).
  local function plain(text) return (tostring(text):gsub('0x%x+','0x'):gsub('[^%w_=,.:%- ]','?'):sub(1,120)) end
@@ -1094,6 +1152,32 @@ function K.session(p)
   local ok,data=pcall(env.GetProductionModuleData,id)
   return ok and type(data)=='table' and data.state or '-'
  end
+ -- What the company knows already ('known'), or has in work in another of its research rooms ('runs_elsewhere'): with two
+ -- headquarters two players' menus offer the same thing in the same second, each for its own station, and X4 would run it twice
+ -- (goods and time lost; the second end adds nothing). X4's menu reads the rooms the same way. nil: neither.
+ local function research_taken(slot,ware)
+  pcall(p.ffi.cdef,'uint32_t GetNumHQs(const char* factionid);')
+  pcall(p.ffi.cdef,'uint32_t GetHQs(uint64_t* result, uint32_t resultlen, const char* factionid);')
+  pcall(p.ffi.cdef,'uint32_t GetNumResearchModules(uint64_t containerid);')
+  pcall(p.ffi.cdef,'uint32_t GetResearchModules(uint64_t* result, uint32_t resultlen, uint64_t containerid);')
+  pcall(p.ffi.cdef,'bool HasResearched(const char* wareid);')
+  if C.HasResearched(ware) then return 'known' end
+  local faction=p.factions and slot~=1 and 'x4lan_player'..slot or 'player'
+  local count=tonumber(C.GetNumHQs(faction)) or 0
+  if count<2 then return nil end
+  local stations=p.ffi.new('uint64_t[?]',count)
+  for i=0,(tonumber(C.GetHQs(stations,count,faction)) or 0)-1 do
+   local n=tonumber(C.GetNumResearchModules(stations[i])) or 0
+   local rooms=p.ffi.new('uint64_t[?]',math.max(n,1))
+   for j=0,(n>0 and tonumber(C.GetResearchModules(rooms,n,stations[i])) or 0)-1 do
+    local ok,data=pcall(env.GetProductionModuleData,env.ConvertStringTo64Bit(tostring(rooms[j])))
+    if ok and type(data)=='table' and data.blueprintware==ware and (data.state=='producing' or data.state=='waitingforresources') then
+     return 'runs_elsewhere'
+    end
+   end
+  end
+  return nil
+ end
  local function run_research(slot,args,n)
   if n~=2 or type(args[1])~='string' or args[2]==nil then return false,'arguments' end
   return player_faction(slot,function()
@@ -1103,6 +1187,11 @@ function K.session(p)
    -- whatever it holds, so the second would end the first one's research: it is skipped instead, alike everywhere.
    local state=module_state(args[2])
    if state~='empty' and state~='-' then return false,'busy_'..tostring(state) end
+   local taken=research_taken(slot,args[1])
+   if taken then
+    log('UI_INVENTORY_RESEARCH_REFUSED slot='..slot..' tech='..args[1]..' why='..taken)
+    return false,taken
+   end
    C.StartResearch(args[1],args[2])
    return true,args[1]
   end,p.research_own)
@@ -1340,6 +1429,7 @@ function K.session(p)
  R.extras[#R.extras+1]=function(tick)
   S.tick=tick
   S.join_give()
+  S.library_give()
   if not R.wraps_idle then wrap_menus() end
   if tick%600==0 then
    log('UI_INVENTORY_STATUS tick='..tick..' captured='..S.captured..' applied='..S.applied..' skipped='..S.skipped..' refused='..S.refused..' scopes='..S.scopes..' reads='..S.reads..'/'..S.read_failures..' known='..S.known..'/'..S.known_applied..' virtual='..S.virtual..' research_menu='..S.research_held..'/'..S.research_waits..'/'..S.research_redraws..
@@ -1374,6 +1464,19 @@ function K.session(p)
  function S.own_faction()
   if gate.faction_present_open and gate.faction_present_open()==1 then return 'player' end
   return p.factions and own_slot~=1 and 'x4lan_player'..own_slot or 'player'
+ end
+ -- The own player's station to the front of a list of the company's headquarters (this client's page alone).
+ function S.own_station_first(list)
+  if type(list)~='table' or #list<2 then return end
+  local id=gate.ui_inventory_player and gate.ui_inventory_player(own_slot)
+  local own=id and env.GetNPCBlackboard and env.GetNPCBlackboard(env.ConvertStringToLuaID(id),'$X4LAN_HQ')
+  own=own and tostring(env.ConvertIDTo64Bit(own))
+  for i=2,#list do
+   if tostring(list[i])==own then
+    table.insert(list,1,table.remove(list,i))
+    return
+   end
+  end
  end
  -- fn inside this client's faction view (players/factions/ui_faction.h: X4's player faction is this client's own for the call, as
  -- for its wrapped menus); without the faction family, or for the player faction itself, fn as it is.

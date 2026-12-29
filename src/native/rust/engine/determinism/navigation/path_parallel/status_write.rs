@@ -128,6 +128,7 @@ pub fn write_status(row: &mut Row<'_>) {
     }
     super::leavers::fields(row);
     super::long_job::fields(row);
+    super::sleep::fields(row);
     crate::perf::pipe_far::fields(row);
     crate::perf::pipe_path::status(row);
     crate::perf::v3_register::fields(row);
@@ -136,6 +137,8 @@ pub fn write_status(row: &mut Row<'_>) {
     crate::determinism::navigation::observe_speed::fields(row);
     crate::determinism::navigation::copy_counts::fields(row);
     crate::determinism::navigation::left_leader::fields(row);
+    crate::determinism::attention::network_groups::fields(row);
+    crate::determinism::flight::place_boxes::fields(row);
     crate::determinism::attention::network_mend::fields(row);
     crate::determinism::attention::none_saved::fields(row);
     crate::determinism::attention::plot_traffic::fields(row);

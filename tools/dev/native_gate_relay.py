@@ -1,6 +1,7 @@
 """Loopback coordinator for opt-in native FrameTick gates; no engine memory access."""
 import argparse
 from collections import deque
+import functools
 import hmac
 import importlib.util
 import heapq
@@ -10,10 +11,12 @@ import os
 from pathlib import Path
 import random
 import re
+import secrets
 import signal
 import socket
 import struct
 import sys
+import threading
 import time
 import traceback
 import zlib
@@ -518,8 +521,11 @@ class SplitAttentionForwarder:
         }
 
 
+@functools.cache
 def _tick_rate():
-    """tools/dev/native_gate_tick_rate.py (the dynamic step rate), imported when a relay or a test asks for it."""
+    """tools/dev/native_gate_tick_rate.py (the dynamic step rate), imported when a relay or a test asks for it. Kept from
+    then on: the relay's loop asks many times a step, and looking up this file's path is a question to the disk each time.
+    The module reads its switches whenever it is asked, so a setting changed later still counts."""
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
         sys.path.insert(0, here)
@@ -1506,7 +1512,7 @@ class Barrier:
         return {}, None, None
 
     def sync_waiting(self, now):
-        """Optional HUD hint b,report,slot[,slot...]. Only the first unreleased report
+        """Optional HUD hint b,report,slot[,slot...] (c,...: the host's own line is down). Only the first unreleased report
         counts. Past speed, stand-ins, the common load and deliberate holds say nothing."""
         tick = self.released + 1
         rows = self.states.get(tick)
@@ -1584,7 +1590,9 @@ class Barrier:
         self.sync_busy = self.busy_text(now)
         gone = getattr(self, 'dropped', {}) or {}
         waiting = self.sync_waiting(now)
-        return [(self.peers[s], self.sync_text(s, waiting)) for s in self.slots
+        down = getattr(self, 'own_line_down', None)   # the host's own page says that it is its line ('c' for 'b')
+        return [(self.peers[s], self.sync_text(s, 'c'+waiting[1:] if waiting and s == self.host_slot and down and down() else waiting))
+                for s in self.slots
                 if s in self.peers and s not in gone and (not ending or s not in self.left)]
 
     def prune(self, upto):
@@ -1928,7 +1936,8 @@ class LinkDelay:
     the spike's extra round trip while a spike lasts (every period seconds from the start, for its
     duration). With jitter datagrams may overtake each other, as on the internet.
     """
-    def __init__(self, round_trip_ms=0.0, jitter_ms=0.0, spike=None, seed=None, start=0.0, loss=0.0, slots=None, slot_of=None):
+    def __init__(self, round_trip_ms=0.0, jitter_ms=0.0, spike=None, seed=None, start=0.0, loss=0.0, slots=None, slot_of=None,
+                 loss_slots=None):
         self.half, self.jitter = round_trip_ms/2000.0, jitter_ms/2000.0
         # --latency-slot-ms: a round trip of its own per slot (an address the barrier has not tied to a slot yet: the default),
         # e.g. the relay on player 1's PC and player 2 far away (forwarding's live test).
@@ -1936,14 +1945,17 @@ class LinkDelay:
         self.slot_of = slot_of
         self.spike, self.start = spike, start
         self.loss = loss                  # --latency-loss: each datagram and direction is lost with this probability
+        self.slot_loss = dict(loss_slots or {})   # --latency-loss-slot: one of its own for these slots
         self.random = random.Random(seed)
         self.lost = 0
 
     def __bool__(self):
-        return bool(self.half or self.jitter or self.spike or self.loss or self.slot_half)
+        return bool(self.half or self.jitter or self.spike or self.loss or self.slot_half or any(self.slot_loss.values()))
 
-    def dropped(self):
-        if self.loss and self.random.random() < self.loss:
+    def dropped(self, address=None):
+        slot = self.slot_of(address) if self.slot_loss and self.slot_of and address is not None else None
+        loss = self.slot_loss.get(slot, self.loss)
+        if loss and self.random.random() < loss:
             self.lost += 1
             return True
         return False
@@ -2027,6 +2039,247 @@ class RelayTiming:
         self.next = (tick//self.every+1)*self.every
         self._clear()
         return out
+
+
+class Beat(threading.Thread):
+    """Tests only (X4LS_RELAY_BEAT=1): a second thread of the relay that sleeps STEP_S and looks at the clock, over and over. When
+    the loop stands and this thread went on, only the loop's own call was held (a write the disk kept waiting); when both were
+    silent, the PC gave the whole process nothing (no processor, or its memory was fetched back from the disk)."""
+    STEP_S = 0.005
+    SILENT_S = 0.03
+
+    def __init__(self):
+        super().__init__(name='relay-beat', daemon=True)
+        self.last, self.silent, self.over = time.perf_counter(), deque(maxlen=256), False
+
+    def run(self):
+        while not self.over:
+            time.sleep(self.STEP_S)
+            self.note(time.perf_counter())
+
+    def note(self, now):
+        if now-self.last >= self.SILENT_S:
+            self.silent.append((self.last, now))
+        self.last = now
+
+    def silence(self, since, until):
+        """The seconds between since and until in which this thread did not run (a silence that still lasts counts)."""
+        spans = [*self.silent]
+        if until-self.last >= self.SILENT_S:
+            spans.append((self.last, until))
+        return sum(max(0.0, min(b, until)-max(a, since)) for a, b in spans)
+
+
+class StandWatch:
+    """What the relay's loop did in a round of STAND_S and more (26 Dec: one round of a game on a busy PC lost 51 s in its
+    first 3,000 steps to such stands, everybody waiting, and no row said what held the relay). Every round's own calls are
+    timed by kind: the journal, the log (each printed row), the status file, the report, the looks at the control file, the sends;
+    so is the time a wait for datagrams lasted beyond what was asked for, and the thread's own processor time.
+
+      NATIVE_GATE RELAY STAND tick=T ms=G by=KIND journal=MS log=MS status=MS report=MS look=MS send=MS over=MS cpu=MS beat=MS|- at=UTC
+        by: the kind that took at least half of it (work: the relay's own computing; over: it woke late from a wait), else pc:
+        none of them, the PC gave the relay nothing. beat: how long the test's second thread was silent too ('-': not asked for).
+        At most one a second: the row is written by the very loop it watches, and where a write takes 60 ms each row would
+        be the next round's stand and bring the next row. A stand of a second and more always has its row.
+      NATIVE_GATE RELAY WRITES tick=T stands=N/MS KIND=CALLS/SUM_MS/LONGEST_MS ... by=KIND:N/MS,...
+        every ROW_TICKS released steps, all since the relay's start, the stands without a row too. aside=CALLS/SUM_MS/LONGEST_MS:
+        the files FileHelper wrote beside the loop (status and report then count only what it took to hand them over)."""
+    STAND_S = 0.06
+    ROW_S = 1.0
+    ROW_TICKS = 1200
+    KINDS = ('journal', 'log', 'status', 'report', 'look', 'send')
+
+    def __init__(self, beat=None, wall=time.time, cpu=time.thread_time, files=None):
+        self.beat, self.wall, self.cpu, self.files = beat, wall, cpu, files
+        self.last = self.last_cpu = None
+        self.round = {}                                       # this round's seconds by kind
+        self.idle = self.over = 0.0                           # ... of its wait: as asked, and beyond
+        self.calls = {kind: [0, 0.0, 0.0] for kind in self.KINDS}
+        self.stands = {}                                      # by -> [how many, seconds]
+        self.next = self.ROW_TICKS
+        self.told = None                                      # when the last STAND row went out
+
+    def took(self, kind, seconds):
+        self.round[kind] = self.round.get(kind, 0.0)+seconds
+        calls = self.calls[kind]
+        calls[0] += 1
+        calls[1] += seconds
+        calls[2] = max(calls[2], seconds)
+
+    def timed(self, kind, call, *args, **kw):
+        started = time.perf_counter()
+        try:
+            return call(*args, **kw)
+        finally:
+            self.took(kind, time.perf_counter()-started)
+
+    def waited(self, asked, took):
+        self.idle += min(asked, took)
+        self.over += max(0.0, took-asked)
+
+    def loop(self, now, tick):
+        """A round begins: the row of the one before when it stood, else None."""
+        cpu, row = self.cpu(), None
+        if self.last is not None and now-self.last-self.idle >= self.STAND_S:
+            row = self.stand(now-self.last-self.idle, now, cpu-self.last_cpu, tick)
+            if self.told is not None and now-self.told < self.ROW_S:
+                row = None
+            else:
+                self.told = now
+        self.last, self.last_cpu = now, cpu
+        self.idle = self.over = 0.0
+        if self.round:
+            self.round.clear()
+        return row
+
+    def stand(self, seconds, now, cpu, tick):
+        parts = {**self.round, 'over': self.over, 'work': cpu}
+        kind = max(parts, key=parts.get)
+        by = kind if parts[kind] >= 0.5*seconds else 'pc'
+        count = self.stands.setdefault(by, [0, 0.0])
+        count[0] += 1
+        count[1] += seconds
+        beat = '-' if self.beat is None else f'{1000*self.beat.silence(self.last, now):.0f}'
+        return (f'NATIVE_GATE RELAY STAND tick={tick} ms={1000*seconds:.0f} by={by} '
+                + ' '.join(f'{kind}={1000*self.round.get(kind, 0.0):.0f}' for kind in self.KINDS)
+                + f' over={1000*self.over:.0f} cpu={1000*cpu:.0f} beat={beat} at={wall_text(self.wall())}')
+
+    def row(self, tick, last=False):
+        if tick < self.next and not last:
+            return None
+        self.next = (tick//self.ROW_TICKS+1)*self.ROW_TICKS
+        stands = ','.join(f'{by}:{n}/{1000*s:.0f}' for by, (n, s) in sorted(self.stands.items())) or '-'
+        aside = ''
+        if self.files is not None:
+            n, s, most = self.files.calls
+            aside = f' aside={n}/{1000*s:.0f}/{1000*most:.1f}'
+        return (f'NATIVE_GATE RELAY WRITES tick={tick} stands={sum(n for n, _ in self.stands.values())}/'
+                f'{1000*sum(s for _, s in self.stands.values()):.0f} '
+                + ' '.join(f'{kind}={n}/{1000*s:.0f}/{1000*most:.1f}' for kind, (n, s, most) in self.calls.items())+aside
+                + f' by={stands}')
+
+
+class Traffic:
+    """How much goes over each player's line, to and from the relay:
+
+      NATIVE_GATE RELAY TRAFFIC tick=T s=SECONDS SLOT=IN_PACKETS/IN_BYTES/OUT_PACKETS/OUT_BYTES ... at=UTC
+        every ROW_TICKS released steps and at the end, all since the relay's start; '-': addresses that are no player's now.
+        The datagrams' contents alone (IPv4 and UDP add 28 bytes each). What a test loses on purpose (--latency-loss) counts:
+        it was sent."""
+    ROW_TICKS = 1200
+    ADDRESSES = 64                                            # a stranger's packets must not fill the memory
+
+    def __init__(self, now, wall=time.time):
+        self.start, self.wall, self.by, self.next = now, wall, {}, self.ROW_TICKS
+
+    def note(self, address, size, out):
+        if address not in self.by and len(self.by) >= self.ADDRESSES:
+            address = None
+        row = self.by.setdefault(address, [0, 0, 0, 0])
+        row[2 if out else 0] += 1
+        row[3 if out else 1] += size
+
+    def row(self, tick, peers, now, last=False):
+        if tick < self.next and not last:
+            return None
+        self.next = (tick//self.ROW_TICKS+1)*self.ROW_TICKS
+        slots, sums = {address: str(slot) for slot, address in peers.items()}, {}
+        for address, row in self.by.items():
+            total = sums.setdefault(slots.get(address, '-'), [0, 0, 0, 0])
+            for k, value in enumerate(row):
+                total[k] += value
+        return (f'NATIVE_GATE RELAY TRAFFIC tick={tick} s={now-self.start:.1f} '
+                + ''.join(f'{slot}={"/".join(map(str, row))} ' for slot, row in sorted(sums.items())) + f'at={wall_text(self.wall())}')
+
+
+class Strangers:
+    """Packets from addresses nobody named (--allow-from, --allow-file). The list holds the addresses a player's web calls came
+    from; a line whose provider hands every new connection another public address of its pool sends the game's UDP from one more,
+    and the relay threw all of it away without a word (27 Dec: a host's X4 waited a minute at step 0 and stopped).
+
+    look(): such an address is known once it has shown two things. That it knows the session: a report of protocol 5 or a join
+    request with this session's whole token and a slot of it. And that it is there: such a packet is not read further, it gets
+    one ping (NGPING, never longer than the packet itself), and the answer with the ping's own number (NGPONG) comes from the
+    same address and port. A player may write a stranger's address on a packet; the stranger gets NEW_ADDRESSES short pings a
+    slot and minute at most, and no step of the game. A slot that reports from one address is not asked for at another. The
+    launcher's word that its X4 lives is taken by its token (nothing is ever sent for it; AdaptiveBarrier.alive), its address
+    stays unknown. Nothing else of a stranger is read or answered. Sealed sessions (--wire-crypto) and X4MP_ADMIT_BY_TOKEN=0:
+    the list alone, as before.
+
+      NATIVE_GATE RELAY ADMITTED slot=S by=token kind=K addresses=N at=UTC
+      NATIVE_GATE RELAY UNKNOWN_ADDRESS packets=N addresses=M silent=K released=T at=UTC
+        what was thrown away for its address, once FIRST_S after the first one and at the end (silent: of the addresses, those
+        that knew the token and never answered). No address in either row."""
+    NEW_ADDRESSES = 2                                         # asked a slot and minute
+    ADDRESSES = 64                                            # a flood of addresses must not fill the memory
+    ASK_S, ANSWER_S, FIRST_S = 0.2, 10.0, 5.0
+
+    def __init__(self, token, clients, on=True, wall=time.time):
+        self.token, self.slots, self.on, self.wall = token.encode('ascii'), {str(k).encode(): k for k in range(1, clients+1)}, on, wall
+        self.asked = {}                                       # (IP, port) -> [slot, nonce, kind, first asked, last asked, packets]
+        self.times = {}                                       # slot -> when a new address was asked for it
+        self.admitted, self.packets, self.seen, self.silent, self.first, self.said, self.rows = 0, 0, set(), 0, None, False, []
+
+    def look(self, data, address, now, peers):
+        """(the packet for the barrier or None, a packet back to that address or None, the IP is known from now on)."""
+        self.expire(now)
+        part = data[:200].split(b'|', 5)
+        kind, slot = part[0], self.slots.get(part[3]) if self.on and len(part) >= 5 else None
+        if slot is None or not hmac.compare_digest(part[2], self.token):
+            return self.threw(address, now)
+        waits = self.asked.get(address)
+        if kind == b'NGPONG' and part[1] == b'5' and len(part) == 6 and waits and waits[0] == slot and part[4] == b'%d' % waits[1]:
+            del self.asked[address]
+            self.admitted += 1
+            self.rows.append(f'NATIVE_GATE RELAY ADMITTED slot={slot} by=token kind={waits[2]} addresses={self.admitted} '
+                             f'at={wall_text(self.wall())}')
+            return None, None, True
+        if kind == b'NGALIVE' and part[1:2]+part[4:] == [b'5', b'1']:
+            return data, None, False
+        peer = peers.get(slot)
+        if not (kind == b'NGSTATE' and part[1] == b'5' and (peer is None or peer[0] == address[0]) or kind == b'NGJOIN' and part[1] == b'1'):
+            return self.threw(address, now)
+        if waits is None or waits[0] != slot:
+            times = self.times[slot] = [at for at in self.times.get(slot, ()) if now-at < 60]
+            if len(times) >= self.NEW_ADDRESSES:
+                return self.threw(address, now)
+            times.append(now)
+            waits = self.asked[address] = [slot, secrets.randbelow(1 << 31)+1, kind.decode(), now, float('-inf'), 0]
+        waits[5] += 1
+        ping = b'NGPING|5|%s|%d|%d' % (self.token, slot, waits[1])
+        if now-waits[4] < self.ASK_S or len(ping) > len(data):
+            return None, None, False
+        waits[4] = now
+        return None, ping, False
+
+    def threw(self, address, now, packets=1):
+        self.packets += packets
+        if self.first is None:
+            self.first = now
+        if len(self.seen) < self.ADDRESSES:
+            self.seen.add(address[0])
+        return None, None, False
+
+    def expire(self, now, last=False):
+        """An address that knew the token and never answered: what it sent was thrown away."""
+        for address, waits in [(a, w) for a, w in self.asked.items() if last or now-w[3] >= self.ANSWER_S]:
+            del self.asked[address]
+            self.silent += 1
+            self.threw(address, now, waits[5])
+
+    def count(self):
+        return {'packets': self.packets+sum(w[5] for w in self.asked.values()), 'addresses': len(self.seen),
+                'silent': self.silent, 'admitted': self.admitted}
+
+    def take_rows(self, now, released, last=False):
+        if self.asked:
+            self.expire(now, last)
+        rows, self.rows = self.rows, []
+        if self.packets and (last or not self.said and now-self.first >= self.FIRST_S):
+            self.said = True
+            rows.append(f'NATIVE_GATE RELAY UNKNOWN_ADDRESS packets={self.packets} addresses={len(self.seen)} silent={self.silent} '
+                        f'released={released} at={wall_text(self.wall())}')
+        return rows
 
 
 class PaceWatch:
@@ -2183,18 +2436,126 @@ def parse_spike(text):
     return period, duration, extra
 
 
-def atomic_write(path, text):
-    # On Windows a reader of the old file (an indexer, a scanner, a tool) makes the replace
-    # fail for a moment, and p4-L lost its relay to that at tick 1164. These files are
-    # checkpoints, so a session must not end for one: the next checkpoint tries again.
+def write_checkpoint(path, text):
+    """One checkpoint file, written beside and swapped in: None, or the error that kept it from it.
+    On Windows a reader of the old file (an indexer, a scanner, a tool) makes the replace fail for a moment, and p4-L lost
+    its relay to that at tick 1164. A session must not end for a checkpoint: the next one tries again."""
     temporary = path.with_suffix('.tmp')
     try:
-        temporary.write_text(text)
+        temporary.write_text(text, encoding='utf-8')
         temporary.replace(path)
     except OSError as error:
+        return error
+    return None
+
+
+def atomic_write(path, text):
+    error = write_checkpoint(path, text)
+    if error is not None:
         print(f'NATIVE_GATE checkpoint not written: {error}', flush=True)
-        return False
-    return True
+    return error is None
+
+
+class FileHelper(threading.Thread):
+    """The checkpoints a running game rewrites over and over (the status file once a second, the journaled run's light report)
+    are written by this thread, not by the relay's loop: Windows holds such a write or its swap for up to 3.5 s now and then
+    (a scanner, a busy disk), and as long as the loop did it itself every player's game stood still with it (28 Dec: 84 stands
+    in 1.1 million steps of test games, 13 of them over a second). Only the newest text of a file counts: one that comes while
+    the last is still being written takes the place of any that waits.
+
+    now() is for what must be on the disk before the loop goes on (the end of a game): the loop writes it itself, and waits only
+    for a write of the same file that is under way, so an older text never lands on a newer one. hand() and now() are the
+    loop's alone. The thread prints nothing: its errors are the loop's rows (take_errors)."""
+    CLOSE_S = 5.0
+
+    def __init__(self, write=write_checkpoint):
+        super().__init__(name='relay-files', daemon=True)
+        self.write = write
+        self.wake = threading.Condition()
+        self.waiting = {}                 # path -> (text, seconds a test holds the write)
+        self.writing = None               # the path this thread writes just now
+        self.over = False
+        self.errors = deque(maxlen=16)
+        self.calls = [0, 0.0, 0.0]        # writes, seconds, the longest
+
+    def hand(self, path, text, held=0.0):
+        with self.wake:
+            self.waiting[path] = (text, held)
+            self.wake.notify_all()
+
+    def now(self, path, text, held=0.0):
+        with self.wake:
+            self.waiting.pop(path, None)
+            while self.writing == path:
+                self.wake.wait()
+        error = self.put(path, text, held)
+        if error is not None:
+            self.errors.append(error)
+        return error is None
+
+    def put(self, path, text, held):
+        started = time.perf_counter()
+        if held:
+            time.sleep(held)
+        try:
+            return self.write(path, text)
+        except Exception as error:   # noqa: BLE001 - a checkpoint's fault: told, the next one tries again
+            return error
+        finally:
+            took = time.perf_counter()-started
+            self.calls[0] += 1
+            self.calls[1] += took
+            self.calls[2] = max(self.calls[2], took)
+
+    def run(self):
+        while True:
+            with self.wake:
+                while not self.waiting and not self.over:
+                    self.wake.wait()
+                if not self.waiting:
+                    return
+                path = self.writing = next(iter(self.waiting))
+                text, held = self.waiting.pop(path)
+            error = self.put(path, text, held)
+            if error is not None:
+                self.errors.append(error)
+            with self.wake:
+                self.writing = None
+                self.wake.notify_all()
+
+    def take_errors(self):
+        out = []
+        while self.errors:
+            out.append(f'NATIVE_GATE checkpoint not written: {self.errors.popleft()}')
+        return out
+
+    def close(self):
+        """What still waits is written, then the thread ends; a disk that holds it longer than CLOSE_S keeps nobody."""
+        with self.wake:
+            self.over = True
+            self.wake.notify_all()
+        if self.is_alive():
+            self.join(self.CLOSE_S)
+
+
+class HeldWrites:
+    """Tests only (X4LS_TEST_FILE_HOLD=MS:STEPS): the status file's write is held for MS, the first one after every STEPS
+    released steps, as a scanner or a busy disk does it, wherever that write is done (FileHelper or the loop)."""
+    def __init__(self, text):
+        self.seconds, self.steps, self.next = 0.0, 0, 0
+        if text:
+            ms, _, steps = text.partition(':')
+            self.seconds, self.steps = int(ms)/1000, int(steps or 500)
+            if not (0 < self.seconds <= 10 and self.steps > 0):
+                raise ValueError('X4LS_TEST_FILE_HOLD outside 1..10000 ms, 1.. steps')
+            self.next = self.steps
+
+    def due(self, tick):
+        if not self.seconds or tick < self.next:
+            return 0.0
+        self.next = (tick//self.steps+1)*self.steps
+        print(f'NATIVE_GATE RELAY FILE_HOLD test ms={1000*self.seconds:.0f} tick={tick}', flush=True)
+        return self.seconds
 
 
 def never_dont_fragment(sock):
@@ -2336,6 +2697,7 @@ class SafeOut:
 
     def __init__(self, stream):
         self.stream, self.lost = stream, 0
+        self.took = None   # StandWatch.took: a row goes to the disk at its flush
 
     def write(self, text):
         try:
@@ -2345,10 +2707,13 @@ class SafeOut:
             return len(text)
 
     def flush(self):
+        started = time.perf_counter()
         try:
             self.stream.flush()
         except (OSError, ValueError):
             self.lost += 1
+        if self.took:
+            self.took('log', time.perf_counter()-started)
 
     def __getattr__(self, name):
         return getattr(self.stream, name)
@@ -2466,6 +2831,8 @@ def main():
     p.add_argument('--latency-spike', type=str, default='', metavar='PERIOD_S,DURATION_MS,EXTRA_MS',
                    help='test only: every PERIOD_S seconds from the start, for DURATION_MS, the round trip grows by EXTRA_MS')
     p.add_argument('--latency-seed', type=int, default=None, help='test only: seed of the jitter draws')
+    p.add_argument('--latency-loss-slot', type=str, default='', metavar='S=PCT[,S=PCT]',
+                   help='test only: a loss of their own for these slots instead of --latency-loss (e.g. 3=10: one bad line among good ones)')
     p.add_argument('--latency-slot-ms', type=str, default='', metavar='S=MS[,S=MS]',
                    help='test only: an emulated round trip of their own for these slots instead of --latency-ms (e.g. 1=0,2=200: the relay on '
                    'the PC of player 1, player 2 far away)')
@@ -2566,7 +2933,8 @@ def main():
                    help="the host's word to the relay, a line each, read when the file changes: 'kick K' (protocol 5) removes "
                         "player K (slot 2..N) at once (the host's Remove on its page; playtest 7 Dec); 'resync W' the restart "
                         "after a desync (protocol 5 and the drop-in relay, --join); 'resync-slot K W' the join resync: slot K alone ends "
-                        "its session and rejoins its slot of this session (a join game)")
+                        "its session and rejoins its slot of this session (a join game); 'ownline' this PC's own connection is down (protocol 5): the wait that runs lasts "
+                        "longer (native_gate_adaptive.OWN_LINE_S)")
     p.add_argument('--end-with-host', type=float, default=0, metavar='S',
                    help='protocol 5 (--adaptive) with --stall-drop-ms: once the host (--host-slot) is dropped, the others play on at '
                         'most S seconds (their clients save the game and leave), then every client still there is stopped '
@@ -2642,7 +3010,7 @@ def main():
     allowed = set(filter(None, (part.strip() for part in args.allow_from.split(','))))
     if args.bind != '127.0.0.1':
         # A remote relay (e.g. the dedicated server host) serves only the listed client
-        # addresses; everything else is dropped before parsing. The token still authenticates.
+        # addresses, and one that proves the session's token (Strangers); everything else is dropped before parsing.
         try:
             for address in allowed | {args.bind}: socket.inet_aton(address)
         except OSError: p.error('--bind and --allow-from need dotted IPv4 addresses')
@@ -2688,6 +3056,10 @@ def main():
             k, eq, v = item.partition('=')
             if not eq or not 1 <= int(k) <= args.clients or not 0 <= float(v) <= 2000: raise ValueError(item)
     except ValueError: p.error('--latency-slot-ms must be S=MS[,S=MS] with slots 1..clients and 0..2000 ms')
+    try:
+        slot_loss = {int(k): float(v)/100.0 for k, _, v in (item.partition('=') for item in args.latency_loss_slot.split(',') if item.strip())}
+        if not all(1 <= k <= args.clients and 0 <= v <= .5 for k, v in slot_loss.items()): raise ValueError(args.latency_loss_slot)
+    except ValueError: p.error('--latency-loss-slot must be S=PCT[,S=PCT] with slots 1..clients and 0..50 percent')
     if args.rendezvous_port and (not 1024 <= args.rendezvous_port <= 65534 or args.port in (args.rendezvous_port, args.rendezvous_port+1)):
         p.error('--rendezvous-port P needs 1024..65534 and P, P+1 apart from --port')
     if not 0 <= args.latency_jitter_ms <= 2000: p.error('--latency-jitter-ms must be 0..2000')
@@ -2926,6 +3298,7 @@ def main():
             if args.tick_dynamic_settle:
                 down, up, seconds = args.tick_dynamic_settle.split(':')
                 policy.update(down_settle=int(down), up_settle=int(up), settle_s=float(seconds))
+            policy['fine'] = tick_rate.rate_fine_enabled() and not (args.tick_dynamic_busy or args.tick_dynamic_settle)
             barrier.enable_tick_dynamic(lo, hi, **policy)
             barrier.rate_plan_hz = min(hi, args.tick_dynamic_plan or max(args.tick_hz, tick_rate.PLAN_HZ))
         except ValueError as error: p.error(f'--tick-dynamic: {error}')
@@ -2934,7 +3307,8 @@ def main():
               f'settle={barrier.rate_policy.down_settle}:{barrier.rate_policy.up_settle}:{barrier.rate_policy.settle_s:g} floor={barrier.rate_policy.floor or lo} '
               f'frames={barrier.rate_policy.frames:g} gentle={int(barrier.rate_policy.gentle)}'
               + (' rate_60hz=1' if barrier.rate_policy.rate_60hz else '')
-              + (' rate_120hz=1' if barrier.rate_policy.rate_120hz else ''), flush=True)
+              + (' rate_120hz=1' if barrier.rate_policy.rate_120hz else '')
+              + (' fine=1' if barrier.rate_policy.fine else ''), flush=True)
     elif (args.tick_dynamic_busy or args.tick_dynamic_settle or args.tick_dynamic_plan or args.tick_dynamic_gentle is not None
           or args.tick_dynamic_frames is not None):
         p.error('--tick-dynamic-busy, --tick-dynamic-settle, --tick-dynamic-plan, --tick-dynamic-frames and --tick-dynamic-gentle need --tick-dynamic')
@@ -2970,11 +3344,27 @@ def main():
     if wire: print(f'NATIVE_GATE RELAY WIRE_CRYPTO relay_key={wire.relay_public.hex()} clients={args.clients}', flush=True)
     print('NATIVE_GATE RELAY READY', flush=True)
     all_left = False
+    beat = Beat() if os.environ.get('X4LS_RELAY_BEAT') == '1' else None
+    if beat:
+        beat.start()
+    files = None if os.environ.get('X4MP_FILE_HELPER', '').strip() == '0' else FileHelper()   # 0: the loop writes them itself
+    stands = StandWatch(beat, files=files)   # what held a round of the loop (RELAY STAND rows)
+    held_writes = HeldWrites(os.environ.get('X4LS_TEST_FILE_HOLD', '').strip())
+    if files is None:
+        print('NATIVE_GATE RELAY FILE_HELPER off', flush=True)
+    else:
+        files.start()
+    traffic = Traffic(time.perf_counter())   # each player's packets and bytes (RELAY TRAFFIC rows)
+    strangers = Strangers(args.token, args.clients, not wire and os.environ.get('X4MP_ADMIT_BY_TOKEN', '').strip() != '0')
+    if isinstance(sys.stdout, SafeOut):
+        sys.stdout.took = stands.took
     def report_text(light=False):
         summary = barrier.summary(light)
         if wire: summary['wire_crypto'] = wire.summary()
         if sends.refused or receives.refused:   # datagrams the operating system refused (SendGuard, RecvGuard)
             summary['refused'] = {'sends': sends.refused, 'receives': receives.refused}
+        if strangers.packets or strangers.asked or strangers.admitted:   # addresses nobody named: thrown away, let in
+            summary['unknown_addresses'] = strangers.count()
         if light or len(barrier.states) <= REPORT_INDENT_TICKS:
             return json.dumps(summary, indent=2)+'\n'
         return json.dumps(summary, separators=(',', ':'))+'\n'
@@ -2985,8 +3375,12 @@ def main():
     def write_report(light):
         """The report (light: the journaled run's checkpoint), timed: a slow write is a RELAY BUSY row, and a hitch
         while it ran is the relay's own (PaceWatch)."""
+        text = report_text(light)
+        if light and files is not None:   # a checkpoint of the running game: beside the loop
+            stands.timed('report', files.hand, args.report, text)
+            return True
         started = time.perf_counter()
-        written = atomic_write(args.report, report_text(light))
+        written = stands.timed('report', files.now if files is not None else atomic_write, args.report, text)
         ended = time.perf_counter()
         pace.note_busy(started, ended)
         if ended-started >= 0.1:
@@ -3005,14 +3399,19 @@ def main():
     last = None
     last_report = float('-inf')  # perf_counter's origin is arbitrary (Linux: near boot); first report always writes
     last_status, final_written = 0, False
-    def write_status(now):
+    def write_status(now, wait=False):
+        """wait: the file is there when this returns (the first and the last of a game); else FileHelper writes it."""
         if not args.status_file:
             return
         status = barrier.status(now)
         if sends.refused:   # the launcher's page: 'the network refused N packets; the game continued'
             status['send_refused'] = sends.refused
-        atomic_write(args.status_file, json.dumps(status)+'\n')
-    write_status(time.perf_counter())
+        text, held = json.dumps(status)+'\n', held_writes.due(barrier.released)
+        if files is not None:
+            stands.timed('status', files.now if wait else files.hand, args.status_file, text, held)
+        else:
+            stands.timed('status', lambda: (time.sleep(held), atomic_write(args.status_file, text)))
+    write_status(time.perf_counter(), wait=True)
     # --input-journal: the proposals a permit releases are durable before it is sent, one
     # line per tick, without rewriting the history; the full report becomes a checkpoint.
     journal_mb = args.journal_mb if args.journal_mb is not None else JOURNAL_MB if args.keep_going else 0
@@ -3029,14 +3428,18 @@ def main():
     def slot_of(address):
         return next((s for s, a in getattr(barrier, 'peers', {}).items() if a == address), None)
     delay = LinkDelay(args.latency_ms, args.latency_jitter_ms, spike, args.latency_seed, time.perf_counter(),
-                      loss=args.latency_loss/100.0, slots=slot_ms, slot_of=slot_of)
+                      loss=args.latency_loss/100.0, slots=slot_ms, slot_of=slot_of, loss_slots=slot_loss)
     inbound, outbound, order = [], [], 0
     if args.latency_ms: print(f'NATIVE_GATE RELAY LATENCY round_trip_ms={args.latency_ms:g}', flush=True)
     if slot_ms: print('NATIVE_GATE RELAY LATENCY_SLOTS '+' '.join(f's{k}={v:g}' for k, v in sorted(slot_ms.items())), flush=True)
     if args.latency_jitter_ms or spike:
         print(f'NATIVE_GATE RELAY JITTER jitter_ms={args.latency_jitter_ms:g} spike={args.latency_spike or "none"}', flush=True)
     if args.latency_loss: print(f'NATIVE_GATE RELAY LOSS percent={args.latency_loss:g}', flush=True)
+    if slot_loss: print('NATIVE_GATE RELAY LOSS_SLOTS '+' '.join(f's{k}={100*v:g}' for k, v in sorted(slot_loss.items())), flush=True)
     if args.permit_copies > 1: print(f'NATIVE_GATE RELAY PERMIT_COPIES copies={args.permit_copies}', flush=True)
+    if os.environ.get('X4MP_LOSS_COPIES', '').strip() == '0' and getattr(barrier, 'loss', None):
+        barrier.loss = None     # one word for the PC whose relay runs the session, as X4MP_PERMIT_PARTS
+        print('NATIVE_GATE RELAY LOSS_COPIES off', flush=True)
     if args.permit_part_bytes is not None:
         barrier.part_over = args.permit_part_bytes
         print(f'NATIVE_GATE RELAY PERMIT_PART_BYTES over={args.permit_part_bytes}', flush=True)
@@ -3052,12 +3455,14 @@ def main():
         print('NATIVE_GATE RELAY SPLIT_ATTENTION on', flush=True)
 
     control = {'next': 0.0, 'mtime': None, 'done': CONTROL_DONE[0]}
+    hole = {'until': 0.0, 'slots': ()}   # test only ('hole S [K]'): those slots' packets are thrown away, both ways
 
     def read_control(now):
         """New lines of --control-file: 'kick K' (protocol 5's barrier.kick), 'resync W' (the restart after a desync:
-        barrier.resync_word), 'resync-slot K W' (the join resync: barrier.resync_slot_word). Each line acts once, in order."""
+        barrier.resync_word), 'resync-slot K W' (the join resync: barrier.resync_slot_word), 'ownline' (barrier.own_line_word),
+        'hole S [K]' (test only: S seconds without the guests' packets, or without slot K's). Each line acts once, in order."""
         try:
-            mtime = args.control_file.stat().st_mtime_ns
+            mtime = stands.timed('look', args.control_file.stat).st_mtime_ns
         except OSError:
             return []
         if mtime == control['mtime']:
@@ -3073,6 +3478,13 @@ def main():
             if len(words) == 2 and words[0] == 'kick' and words[1].isdigit() and hasattr(barrier, 'kick'):
                 print(f'NATIVE_GATE RELAY CONTROL kick slot={words[1]}', flush=True)
                 out += barrier.kick(int(words[1]), now)
+            elif words == ['ownline'] and hasattr(barrier, 'own_line_word'):   # this PC's own connection is down (launcher/ownline.py)
+                print(f'NATIVE_GATE RELAY CONTROL ownline taken={int(barrier.own_line_word(now))}', flush=True)
+            elif words and words[0] == 'hole' and len(words) in (2, 3) and all(w.isdigit() for w in words[1:]):
+                host = getattr(barrier, 'host_slot', 1)   # test only: as if the host's own line were gone (or slot K's)
+                hole.update(until=now+int(words[1]), slots=(int(words[2]),) if len(words) == 3 else tuple(k for k in barrier.slots if k != host))
+                print(f'NATIVE_GATE RELAY CONTROL hole seconds={words[1]} slots={",".join(map(str, hole["slots"]))} '
+                      f'all={int(len(words) == 2)}', flush=True)
             elif words == ['p2pcut'] and getattr(getattr(barrier, 'p2p', None), 'proxy', None) is not None:
                 print('NATIVE_GATE RELAY CONTROL p2pcut', flush=True)   # test only: the emulated direct links go quiet
                 barrier.p2p.proxy.cut()
@@ -3097,6 +3509,7 @@ def main():
 
     def deliver(packet, dest):
         nonlocal order, dropped_over
+        traffic.note(dest, len(packet), True)
         if args.drop_over and len(packet) > args.drop_over:
             dropped_over += 1
             if dropped_over == 1 or dropped_over % 1000 == 0:
@@ -3104,9 +3517,9 @@ def main():
                       f'slot={slot_of(dest)} tick={barrier.released}', flush=True)
             return
         if not delay:
-            sends.send(packet, dest, barrier.released)
+            stands.timed('send', sends.send, packet, dest, barrier.released)
             return
-        if delay.dropped():
+        if delay.dropped(dest):
             return
         order += 1
         heapq.heappush(outbound, (time.perf_counter()+delay(time.perf_counter(), dest), order, packet, dest))
@@ -3119,13 +3532,18 @@ def main():
     relay_cut = set()                  # test only (--p2p-relay-cut): the cut slot's addresses, once cut
     try:
         while True:
-            timing.loop(time.perf_counter())
+            began = time.perf_counter()
+            timing.loop(began)
+            stood = stands.loop(began, barrier.released)
+            if stood:
+                print(stood, flush=True)
+            wait = 0.1
             if delay or poll:
                 now = time.perf_counter()
                 while outbound and outbound[0][0] <= now:
                     due, _, packet, dest = heapq.heappop(outbound)
                     timing.sent(due, now)
-                    sends.send(packet, dest, barrier.released)
+                    stands.timed('send', sends.send, packet, dest, barrier.released)
                 # Protocol 5: pings, the plan once measured, stalls and the session policy run between datagrams.
                 wait = 0.005 if poll else 0.1
                 for queue in (inbound, outbound):
@@ -3136,13 +3554,16 @@ def main():
                 s.settimeout(0.0 if delay else max(0.0005, wait))
             # Larger than any UDP payload: an oversize datagram is read whole
             # and refused by the barrier instead of raising WSAEMSGSIZE here.
+            asked, began = 0.0 if delay else wait, time.perf_counter()
             try: data, address = s.recvfrom(65536)
             except (socket.timeout, BlockingIOError, ConnectionResetError):
                 # Windows reports a previous UDP send to a closed peer as an
                 # ICMP port-unreachable error here. It supplies no state report;
                 # keep serving the other peer and preserve the admission gate.
                 data = None
-                if delay and wait > 0: time.sleep(min(wait, 0.001))
+                if delay and wait > 0:
+                    asked = min(wait, 0.001)
+                    time.sleep(asked)
             except OSError as error:   # a transient refusal: counted, the loop goes on (any other still ends it)
                 if receives.failed(error, barrier.released):
                     raise
@@ -3150,12 +3571,22 @@ def main():
                 time.sleep(0.001)
             else:
                 receives.ok(barrier.released)
+            stands.waited(asked, time.perf_counter()-began)
             if data is not None and allowed and address[0] not in allowed:
                 allow_more(time.perf_counter())
-                if address[0] not in allowed: data = None
+                if address[0] not in allowed:
+                    data, asked_back, known = strangers.look(data, address, time.perf_counter(), barrier.peers)
+                    if known:
+                        allowed.add(address[0])
+                    if asked_back:
+                        deliver(asked_back, address)
+            for notice in strangers.take_rows(time.perf_counter(), barrier.released):
+                print(notice, flush=True)
+            if data is not None:
+                traffic.note(address, len(data), False)
             replies = poll(time.perf_counter()) if poll else []
             if delay:
-                if data is not None and not delay.dropped():
+                if data is not None and not delay.dropped(address):
                     order += 1
                     heapq.heappush(inbound, (time.perf_counter()+delay(time.perf_counter(), address), order, data, address))
                 data = None
@@ -3179,6 +3610,10 @@ def main():
                 relay_cut.update(['cut']+[a for a in (barrier.peers.get(cut_slot), (barrier.p2p.seen.get(cut_slot) or (None,))[0]) if a])
                 print(f'NATIVE_GATE RELAY P2P_TEST relay_cut slot={cut_slot} addresses={len(relay_cut)-1}', flush=True)
             if relay_cut and data is not None and address in relay_cut:
+                data = None
+            holed = {barrier.peers.get(k) for k in hole['slots']} if time.perf_counter() < hole['until'] else ()
+            if holed and data is not None and (address in holed or data.startswith(b'NGALIVE|')
+                                               and data.split(b'|')[3:4] in [[b'%d' % k] for k in hole['slots']]):
                 data = None
             if args.control_file and time.perf_counter() >= control['next']:   # the host's word (kick/resync)
                 control['next'] = time.perf_counter() + CONTROL_POLL_S
@@ -3223,8 +3658,9 @@ def main():
                     line = {'tick': tick, 'released_at': round(barrier.released_at.get(tick, 0), 6), 'rows': barrier.states.get(tick, {}),
                             'arrived': {s: round(at, 6) for s, at in barrier.slot_arrivals.get(tick, {}).items()}}
                     if wire: line['sigs'] = wire.journal_sigs(tick)  # every released record stays verifiable
-                    journal.write(tick, json.dumps(line, separators=(',', ':'))+'\n', barrier.mismatches[0] if barrier.mismatches else None)
-                journal.flush()
+                    stands.timed('journal', journal.write, tick, json.dumps(line, separators=(',', ':'))+'\n',
+                                 barrier.mismatches[0] if barrier.mismatches else None)
+                stands.timed('journal', journal.flush)
                 for notice in journal.notices:
                     print(notice, flush=True)
                 journal.notices.clear()
@@ -3241,9 +3677,10 @@ def main():
                 fed = barrier.released
                 for notice in pace.take_notices():
                     print(notice, flush=True)
-                timing_row = timing.row(barrier.released, bool(delay))
-                if timing_row:
-                    print(timing_row, flush=True)
+                for timing_row in (timing.row(barrier.released, bool(delay)), stands.row(barrier.released),
+                                   traffic.row(barrier.released, barrier.peers, time.perf_counter())):
+                    if timing_row:
+                        print(timing_row, flush=True)
             if args.sync_status and not wire:   # the sync view (presentation only): once a second
                 replies += barrier.sync_packets(time.perf_counter())
             if wire:
@@ -3253,6 +3690,8 @@ def main():
                 wire.prune(barrier.released)
             if relay_cut:
                 replies = [(dest, packet) for dest, packet in replies if dest not in relay_cut]
+            if holed:
+                replies = [(dest, packet) for dest, packet in replies if dest not in holed]
             for dest, packet in replies:
                 # A departed peer must not prevent the other peer's STOP or retry (deliver
                 # ignores its reset). Missing reports still cannot advance the gate.
@@ -3287,8 +3726,11 @@ def main():
             now = time.perf_counter()
             final = bool(barrier.failed or barrier.done)
             if args.status_file and (notices or (final and not final_written) or now-last_status >= 1):
-                write_status(now)
+                write_status(now, wait=final and not final_written)
                 last_status, final_written = now, final
+            if files is not None:
+                for row in files.take_errors():
+                    print(row, flush=True)
             # The host's resync with --sessions (the resync in place, test only): its end (RESYNC_END, every client left
             # or stopped) serves the next session on the same port, the continued game the same X4s load.
             if args.sessions and ((barrier.left and everyone_left(barrier)) or str(barrier.failed or '').startswith('resync_tick_')):
@@ -3296,6 +3738,16 @@ def main():
                 break
     finally:
         s.close()
+        if beat:
+            beat.over = True
+        if files is not None:
+            files.close()
+            for row in files.take_errors():
+                print(row, flush=True)
+        print(stands.row(barrier.released, last=True), flush=True)
+        print(traffic.row(barrier.released, barrier.peers, time.perf_counter(), last=True), flush=True)
+        for notice in strangers.take_rows(time.perf_counter(), barrier.released, last=True):
+            print(notice, flush=True)
         if journal:
             journal.close()
             if not full_written[0]:   # a journaled run's checkpoints are light: the full report once, at its end

@@ -54,12 +54,12 @@ pub fn fail(why: &'static CStr) -> bool {
     false
 }
 
-/// In-place moves and mass requests: every frame after arming, the MoveWorker only, no failure yet (C's
-/// sorder_ready).
+/// In-place moves and mass requests: every frame after arming, the MoveWorker only (and a late join's admission,
+/// where it stands), no failure yet (C's sorder_ready).
 pub fn ready() -> bool {
     STATE.installed.is_set()
         && c_api::stats_active() != 0
-        && x4::os::thread_id() == c_api::ui_thread()
+        && c_api::makes_here() != 0
         && STATE.failures.load(Ordering::SeqCst) == 0
 }
 

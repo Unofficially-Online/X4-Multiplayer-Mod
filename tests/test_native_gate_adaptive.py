@@ -1874,6 +1874,69 @@ class AdaptiveSimulationTests(unittest.TestCase):
                 self.assertEqual((sorted(b.dropped), b.summary()['verdict']), ([] if 1 in cut else [2, 3], 'pass'), (off, cut))
                 self.assertEqual({max(sim.clients[k].starts) for k in ((1, 2, 3) if 1 in cut else (1,))}, {400}, (off, cut))
 
+    def own_line(self, seconds, clients=3, word=20.0, cut=None, timeout=60.0):
+        """The host's own line (its relay hears no guest) is gone from 12.0 s on for `seconds`; its launcher's word comes `word` s
+        after that (None: never, today's launcher)."""
+        sim = AdaptiveSession(clients=clients, ticks=400, kmax=4, timeout=timeout, alive=range(1, clients+1), **self.PLAYED,
+                              cut=cut or {k: (12.0, 12.0+seconds) for k in range(2, clients+1)})
+        sim.taken, poll = [], sim.barrier.poll
+
+        def with_word(now):
+            if word is not None and now >= 12.0+word and not sim.taken:
+                sim.taken.append(sim.barrier.own_line_word(now))
+                sim.hints = {k: sim.barrier.sync_text(k, sim.barrier.sync_waiting(now)) for k in (1, 2)}
+                sim.hints['sent'] = dict(sim.barrier.sync_packets(now))
+            return poll(now)
+        sim.barrier.poll = with_word
+        return sim.run()
+
+    def test_the_hosts_own_line_down_for_50_seconds_costs_nobody_their_place(self):
+        """26 Dec: the relay on the host's PC hears nobody while that PC's own connection is down, and let every guest go after
+        30 s. The host's launcher asks the lobby server; silent too: 'ownline', and all go on together, in step."""
+        for clients in (2, 3, 4):
+            sim = self.own_line(50.0, clients, word=None)   # without the word: every guest gone
+            self.assertEqual(sorted(sim.barrier.dropped), list(range(2, clients+1)))
+            sim = self.own_line(50.0, clients)
+            b = sim.barrier
+            self.assertEqual((sim.taken, b.dropped, b.summary()['verdict']), ([True], {}, 'pass'), clients)
+            self.assertEqual({max(c.starts) for c in sim.clients.values()}, {400})
+            self.assert_exact(sim)
+            said = [n for n in sim.notices if n.startswith('NATIVE_GATE OWN_LINE ')]
+            self.assertEqual(len(said), 1)
+            self.assertIn(f"slots={','.join(map(str, range(2, clients+1)))} ", said[0])
+            self.assertIn(' drop_after_s=75 ', said[0])
+
+    def test_the_guests_come_back_one_after_the_other_behind_the_hosts_line(self):
+        cut = {2: (12.0, 57.0), 3: (12.0, 59.5), 4: (12.0, 61.0)}
+        sim = self.own_line(0, 4, cut=cut)
+        self.assertEqual((sim.barrier.dropped, sim.barrier.summary()['verdict']), ({}, 'pass'))
+        self.assertEqual({max(c.starts) for c in sim.clients.values()}, {400})
+        # one that is not back 30 s behind the first one is let go, the others play on
+        sim = self.own_line(0, 4, cut={**cut, 4: (12.0, 10**6)}, timeout=300)
+        self.assertEqual(sorted(sim.barrier.dropped), [4])
+        waited, _ = self.drop_of(sim, 4, sim.barrier.dropped[4])
+        self.assertLessEqual(waited, 76)
+        self.assertEqual({max(sim.clients[k].starts) for k in (1, 2, 3)}, {400})
+
+    def test_the_hosts_line_that_stays_down_ends_as_before(self):
+        sim = self.own_line(90.0, timeout=300)   # (the host's own X4 hears its relay all the time)
+        self.assertEqual(sorted(sim.barrier.dropped), [2, 3])
+        self.assertEqual(self.drop_of(sim, 2, sim.barrier.dropped[2]), (75, 'silent'))
+        self.assertEqual(max(sim.clients[1].starts), 400)
+
+    def test_the_word_is_refused_while_a_guest_is_heard(self):
+        """One guest's line is gone, the other is heard: it is not the host's line, whatever its launcher says."""
+        sim = self.own_line(0, 3, cut={2: (12.0, 62.0)})
+        self.assertEqual((sim.taken, list(sim.barrier.dropped)), ([False], [2]))
+        self.assertEqual(self.drop_of(sim, 2, sim.barrier.dropped[2]), (30, 'silent'))
+        self.assertFalse([n for n in sim.notices if ' OWN_LINE ' in n])
+
+    def test_only_the_hosts_page_is_told_that_its_line_is_down(self):
+        sim = self.own_line(50.0)
+        sent = {a[1]-10000: p for a, p in sim.hints['sent'].items()}
+        self.assertRegex(sent[1], rb'\|c,\d+,2,3$')
+        self.assertRegex(sent[2], rb'\|b,\d+,2,3$')
+
     def test_a_player_whose_pc_is_gone_is_dropped_after_twice_the_stall_bound(self):
         """A gone client is not busy: its launcher's word ends with its PC, so it is dropped after twice the stall drop's
         15 s, in the first steps' grace too (why=silent), and the others play on. A client that never said
@@ -1916,16 +1979,21 @@ class AdaptiveSimulationTests(unittest.TestCase):
         self.assertLess(adaptive.ALIVE_QUIET_S, session.PLAY_STALL_DROP_S)  # a gone client: the silent bound decides,
         self.assertLess(adaptive.SILENT_BOUNDS*session.PLAY_STALL_DROP_S, 60)  # before its own game gives up (relay_gone)
 
-    def test_alive_counts_from_the_slots_own_address_only(self):
+    def test_alive_counts_by_the_token_and_gone_from_the_slots_own_address_only(self):
         b, _, now = measured_barrier(clients=3, kmax=2, remote=True, **self.PLAYED)
         own_ip_other_port, other_ip = ('127.0.0.1', 50001), ('10.1.2.3', 10002)
-        b.receive(f'NGALIVE|5|{TOKEN}|2|1'.encode(), other_ip, now)
+        b.receive(f'NGALIVE|5|{TOKEN}|2|0'.encode(), other_ip, now)
+        self.assertNotIn(2, b.left)
         b.receive(f'NGALIVE|5|{"b"*32}|2|1'.encode(), own_ip_other_port, now)    # another token
         for bad in ('NGALIVE|5|{t}|2|2', 'NGALIVE|5|{t}|02|1', 'NGALIVE|4|{t}|2|1', 'NGALIVE|5|{t}|9|1', 'NGALIVE|5|{t}|2|1|x'):
             b.receive(bad.format(t=TOKEN).encode(), own_ip_other_port, now)
         self.assertEqual(b.alive_at, {})
         self.assertEqual(b.receive(f'NGALIVE|5|{TOKEN}|2|1'.encode(), own_ip_other_port, now), [])   # never answered
         self.assertEqual(b.alive_at, {2: now})
+        # a line that gives every socket another address: the launcher's is on the relay's list (its web calls), X4's is another
+        b.receive(f'NGALIVE|5|{TOKEN}|2|1'.encode(), other_ip, now+20)
+        self.assertEqual(b.drop_bound(2, now+20, now+25), (120.0, 'busy'))
+        b.alive_at = {2: now}
         fresh = adaptive.AdaptiveBarrier(TOKEN, clients=2, **self.PLAYED)            # before the slot's first report: its
         fresh.receive(f'NGALIVE|5|{TOKEN}|2|1'.encode(), address(2), 0.0)           # X4 still loads (loadui-1, 11 Dec):
         self.assertEqual(fresh.alive_at, {2: 0.0})                                   # the token alone says it
@@ -1957,6 +2025,46 @@ def game_rtt(slot, u):
         if u <= p1:
             return v0+(v1-v0)*(u-p0)/(p1-p0)
     return points[-1][1]
+
+
+class DeafLineTests(unittest.TestCase):
+    """A line dead on the way to a player only (three players' games, 26 and 28 Dec): his X4 waits and says so, no ping is
+    answered. The relay names it (why=deaf) and waits as long as for a busy one; his game then speaks from another port."""
+
+    def setUp(self):
+        self.b, _, self.now = measured_barrier(rtt=.02, remote=True, stall_drop_ms=15000, busy_drop_ms=120000)
+        self.tick = self.b.released
+
+    def wait(self, seconds, repeats, answers=False):
+        """Player 1 is a step ahead; player 2's launcher is heard, his X4 repeats its last report or says nothing."""
+        self.b.receive(state(1, self.tick+1, epoch=1), address(1), self.now)
+        until = self.now+seconds
+        while self.now < until:
+            self.now += .1
+            for slot in (1, 2):
+                self.b.receive(f'NGALIVE|5|{TOKEN}|{slot}|1'.encode(), ('127.0.0.1', 30000+slot), self.now)
+            if repeats:
+                self.b.receive(state(2, self.tick, epoch=1 if self.tick else 0), address(2), self.now)
+            for to, data in self.b.poll(self.now):
+                if data.startswith(b'NGPING|') and (answers or to == address(1)):
+                    f = data.decode().split('|')
+                    self.b.receive(f'NGPONG|5|{TOKEN}|{f[3]}|{f[4]}|0'.encode(), to, self.now)
+
+    def busy(self):
+        return [re.search(r' slot=(\d) .* why=(\w+) drop_after_s=(\d+) ', n).groups() for n in self.b.notices
+                if n.startswith('NATIVE_GATE BUSY ')]
+
+    def test_a_player_who_hears_nothing_is_called_deaf_and_waited_for(self):
+        self.wait(20, repeats=True)
+        self.assertEqual((self.busy(), self.b.dropped, self.b.failed), ([('2', 'deaf', '120')], {}, None))
+
+    def test_a_player_whose_x4_says_nothing_is_busy(self):
+        self.wait(20, repeats=False)
+        self.assertEqual((self.busy(), self.b.dropped, self.b.failed), ([('2', 'busy', '120')], {}, None))
+
+    def test_a_player_who_answers_the_pings_is_not_deaf(self):
+        self.wait(20, repeats=True, answers=True)
+        self.assertEqual(self.busy(), [('2', 'busy', '120')])
 
 
 class NewPortTests(unittest.TestCase):

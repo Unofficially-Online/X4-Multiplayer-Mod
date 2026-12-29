@@ -321,8 +321,8 @@ static void hbox_measure(void *element, double x, double y, const float before[2
 /* ---- One frame ---- */
 
 static int hbox_ui_held(void) {
-    return uirh_patched;
-} /* players/ui_reload_hold.h: no reload of the UI now */
+    return uirh_patched && stats.issued;
+} /* players/ui_reload_hold.h: no reload of the UI now, and the scripts have started for the last time */
 static void hbox_call(lua_State *L, unsigned char *scene);
 /* One slot 10 call (pres_render_call, before X4's own): every box to this frame's projection. */
 static void hbox_frame(void) {

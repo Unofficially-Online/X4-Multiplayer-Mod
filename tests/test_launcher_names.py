@@ -263,7 +263,7 @@ class Factions(unittest.TestCase):
         from lockstep.launcher import nethost
         job = mock.Mock(spec=['flow', 'config', 'own_slot', 'lan_candidates'])
         job.flow.session_info = {'game_name': 'g'}
-        job.config.port = 47000
+        job.config.port, job.config.rejoin = 47000, None
         job.own_slot.return_value = 1
         start = mock.Mock(mode='master', clients=3, token='', relay=None, stand_in=(), open_slots=(), gone_at_start=())
         game = {'seated': {2: 'Lobby2', 3: ''}, 'code': 'C', 'game_id': 'x', 'secret': 's'}

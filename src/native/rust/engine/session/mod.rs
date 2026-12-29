@@ -9,6 +9,7 @@ pub mod boot_hold;
 pub mod cutscene_keep;
 pub mod leave;
 pub mod periodic_save;
+pub mod quit_shapes;
 pub mod save_question;
 pub mod seta;
 pub mod snapshot_fixture;

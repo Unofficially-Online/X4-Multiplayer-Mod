@@ -36,10 +36,19 @@ const char **x4uitrade_state_uitrade_why_text(void);
 
 /* X4's functions and the arming: the UI thread, before the first tick. */
 static uirep_fns uirep_fn;
+/* A word of X4's scripts that is nobody's is being heard, and another PC gives the answer: a call about a
+ * thing of this player's own company goes out from here all the same (gate.ui_replay_mute's third). */
+static int uirep_owners_word;
 #ifndef X4MP_RUST_UI_REPLAY /* the state below; Rust: src/native/rust/engine (rust.h gives it) */
 static const char *uirep_stage_name = "off", *uirep_why = "-";
 static int uirep_installed, uirep_restored = 1, uirep_pins_checked;
 static volatile LONG uirep_replaying; /* the probe applies replayed calls now: they run as they are */
+static struct {
+    int slot; /* another PC gives this answer: this client's calls go nowhere; -1: this one gives it */
+    unsigned calls; /* taken there, or made here */
+    unsigned made; /* that answer has run already: its next create here is this rule there; 0: not yet */
+    unsigned creates; /* rules made in calls taken here */
+} uirep_mutes;
 static int uirep_stopped; /* past the window: every wrapper is stock again, wherever the patches still are */
 #endif /* X4MP_RUST_UI_REPLAY */
 /* The install: the frame thread's pass, and the stop (Rust: hooks_install.rs). */

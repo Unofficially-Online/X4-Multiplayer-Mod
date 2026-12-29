@@ -38,9 +38,9 @@ pub fn skip(ours: bool) -> bool {
     c::mode.get() == if ours { OBSERVE } else { VIEW }
 }
 
-/// Clear the thread seen by the hook before releasing the pass.
+/// Clear the mark seen by the hook before releasing the pass.
 fn leave() {
-    c::set_hook_thread(0);
+    c::set_hook_skip(0);
     c::pass_thread.set(0);
 }
 
@@ -86,15 +86,25 @@ fn update(network: Address, zone: Address, view: Address) {
         }
     }
     c::pass_thread.set(os::thread_id());
+    // The stubs know the pass by its stack (x4/ui/traffic_hook.h), on a Mac not by the thread's number.
+    let mark = core::ptr::from_ref(&times).addr() as i64;
     if c::mode.get() == OBSERVE {
-        c::set_hook_thread(c::pass_thread.get());
+        c::set_hook_skip(mark);
     } else {
-        c::set_hook_only(c::pass_thread.get());
+        c::set_hook_only(mark);
     }
     if c::render_inside() == network {
         c::count_met();
     }
+    // No render call in there and none begun until the end: what was kept back is the pass's own.
+    let calls = c::render_calls();
+    let alone = c::render_inside().is_null();
+    let before = c::render_kept();
     x4_needs::update(network, zone, view);
+    let kept = c::render_kept();
+    if alone && c::render_calls() == calls {
+        c::add_refused(kept - before);
+    }
     leave();
     if c::mode.get() == VIEW {
         c::set_hook_only(1);
@@ -132,8 +142,9 @@ pub fn render(network: Address, zone: Address, view: Address) {
         x4_needs::update(network, zone, view);
         return;
     }
-    c::count_render();
+    // In this order: for the pass no render call is about when `inside` is empty and `calls` stands still.
     let outer = c::enter_render(network);
+    c::count_render();
     if c::still.get() != HOLDS {
         x4_needs::update(network, zone, view);
         leave_render(outer);

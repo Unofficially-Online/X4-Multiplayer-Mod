@@ -11,6 +11,8 @@ use super::state::STATE;
 use super::status_write;
 use super::types::CREATED_BIT;
 use crate::determinism::creation::own_numbers;
+use crate::determinism::flight::dock_pause;
+use crate::determinism::flight::spline_phase::long_waits;
 use crate::determinism::scripts::radar::target_asks;
 
 /// The largest integer a double holds exactly (2^53): row indexes and stack minimums stay below it.
@@ -98,13 +100,20 @@ pub fn created_load(lua: &mut Lua) -> i32 {
 }
 
 /// gate.created_identities_status(): the CREATED status row, or nil; with 1 the row of X4's lists of numbers,
-/// with 3 the row of what the scripts are told of their targets.
+/// with 3 the row of what the scripts are told of their targets, with 4 that of the ships without a way to a dock,
+/// with 5 that of the steps that stood for the route calculator.
 pub fn created_identities_status(lua: &mut Lua) -> i32 {
     if lua.number(1) == 1.0 {
         return own_numbers::lua_status(lua);
     }
     if lua.number(1) == 3.0 {
         return target_asks::lua_status(lua);
+    }
+    if lua.number(1) == 4.0 {
+        return dock_pause::lua_status(lua);
+    }
+    if lua.number(1) == 5.0 {
+        return long_waits::lua_status(lua);
     }
     let mut out = [0u8; STATUS_BYTES];
     lua.push_status_row(c"created_identities_status", &mut out, |row| {

@@ -17,7 +17,7 @@
 //! History: docs/native/history/pilot_eye.md.
 mod anchor_rest;
 pub mod c_api;
-mod pose_compose;
+pub(in crate::players::camera) mod pose_compose;
 mod pose_live;
 mod scope_enter;
 mod scope_leave;
@@ -144,7 +144,7 @@ pub(crate) fn helper_enter(
             && anchor_saved != 0
             && let Some(anchor_pose) = Address::new(anchor_saved as usize).read::<Pose>()
         {
-            let mut rest = pose_compose::identity();
+            let mut rest = anchor_rest::rest_of(camera);
             for i in 0..4 {
                 rest[4 * i + 3] = anchor_pose[4 * i + 3];
             }

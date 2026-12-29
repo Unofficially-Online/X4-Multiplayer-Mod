@@ -105,3 +105,13 @@ canonical `(parent, position)` through `pfslot_seat_lookup_at` (safe inside pres
 slot k's) whenever `pilot_slots[0].object` does not match or answers no anchor: trying the occupied ship first, then the
 seat's own connection target (L/XL bridges and secondary posts). If player 1 is seated aboard a ship and neither answers
 an anchor, `fpcb_p1_base` returns `-1` (`kept`, `fpcb_at_seat=0`) and never runs X4's local-camera copy.
+
+## 27 Dec: player 2's map while player 1 stands on foot
+
+The UI camera's stillness asked whether player 1's base is its seat. In a presentation scope the picture is slot k's
+from slot k's own seat, and player 1's place says nothing about it: with player 1 on foot (its base not at a seat) every
+head, shake and jolt link left on the camera moved player 2's map. Now a scope's picture is still as well: the
+position asked there is slot k's (the scope puts it on X4's player), so slot k on foot still gets X4's pose.
+
+The base stays the seat, but a hit shakes the picture again (`own_shake::seat`, pilot_walk_camera.md): the first link on
+the camera then answers the UI camera with exactly that movement, every other one with none, as before.

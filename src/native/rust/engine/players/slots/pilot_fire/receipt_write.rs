@@ -160,7 +160,9 @@ fn refill_ship_groups(
         }
         let n = ((ids[1] - ids[0]) / GROUP_ID_BYTES).min(MAX_GROUP_IDS);
         for k in 0..n {
-            let Some(runtime) = Address::new(ids[0]).offset(k * GROUP_ID_BYTES).read::<u64>() else { continue };
+            let Some(runtime) = Address::new(ids[0]).offset(k * GROUP_ID_BYTES).read::<u64>() else {
+                continue;
+            };
             let gun = find(runtime);
             if gun.is_null() || !is_class(gun, weapon::global::VTABLE.rva) || !under(gun, ship) {
                 continue;

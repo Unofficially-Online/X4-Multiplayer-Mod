@@ -19,7 +19,21 @@ static int uifac_refuse(const char *why) {
     uifac_arm_why = why;
     return 0;
 }
-/* After gate.ui_replay (with the family) and gate.ui_guard, before the guard installs: the claims (1, or 0 and why). */
+/* X4's readers of a rule, behind the claims: one the table lacks stays X4's. */
+static void uifac_claim_reads(void) {
+    for (unsigned r = 0; r < UIFAC_READS; r++) {
+        uifac_rules.read_of[r] = UIGUARD_MAX;
+        for (unsigned i = 0; i < uiguard_count && i < UIGUARD_MAX; i++) {
+            const int ours = uiguard_tab[i].group == UIGUARD_G_READS;
+            if (ours && !strcmp(uiguard_tab[i].name, uifac_reads[r].name) &&
+                uiguard_claim(i, uifac_claim_decide)) {
+                uifac_rules.read_of[r] = (unsigned short)i;
+            }
+        }
+    }
+    uifac_rules.reads = uifac_rules.friends = uifac_rules.owners = 0;
+}
+/* After gate.ui_replay (with the family) and gate.ui_guard, before the guard installs: 1, or 0 and why. */
 static int uifac_arm_using(void) {
     if (uifac_armed) {
         return 1;
@@ -59,6 +73,7 @@ static int uifac_arm_using(void) {
         }
         uifac_claim_at[uifac_guard_of[c]] = &uifac_claims[c];
     }
+    uifac_claim_reads();
     memset(uifac_rx_slot, 0, sizeof(uifac_rx_slot));
     memset(uifac_map, 0, sizeof(uifac_map));
     uifac_map_count = uifac_map_next = 0;

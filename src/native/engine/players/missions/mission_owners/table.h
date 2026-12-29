@@ -6,8 +6,31 @@
 static mpp_owner_rec mpp_owners[MPP_OWNERS];
 static unsigned mpp_count;
 /* Counters of the status row: interlocked. */
-static volatile LONG64 mpp_claims, mpp_claim_gone, mpp_full, mpp_frames, mpp_entered, mpp_inside,
-        mpp_conflicts, mpp_refused, mpp_leave_failed, mpp_generations, mpp_generated, mpp_pruned, mpp_created;
+static struct {
+    volatile LONG64 claims, claim_gone, full, frames, entered, inside, conflicts, refused, leave_failed;
+    volatile LONG64 generations, generated, pruned, created, gen1_frames, gen1_claims;
+    volatile LONG64 story_asked, story_claimed, story_passed;
+    volatile LONG64 most;
+} mpp_counts;
+#define mpp_claims mpp_counts.claims
+#define mpp_claim_gone mpp_counts.claim_gone
+#define mpp_full mpp_counts.full
+#define mpp_frames mpp_counts.frames
+#define mpp_entered mpp_counts.entered
+#define mpp_inside mpp_counts.inside
+#define mpp_conflicts mpp_counts.conflicts
+#define mpp_refused mpp_counts.refused
+#define mpp_leave_failed mpp_counts.leave_failed
+#define mpp_generations mpp_counts.generations
+#define mpp_generated mpp_counts.generated
+#define mpp_pruned mpp_counts.pruned
+#define mpp_created mpp_counts.created
+#define mpp_gen1_frames mpp_counts.gen1_frames
+#define mpp_gen1_claims mpp_counts.gen1_claims
+#define mpp_story_asked mpp_counts.story_asked
+#define mpp_story_claimed mpp_counts.story_claimed
+#define mpp_story_passed mpp_counts.story_passed
+#define mpp_most mpp_counts.most /* the most claims at once */
 static struct {
     volatile LONG64 calls, refused, paused, resumed, failed;
     int lent;
@@ -25,11 +48,9 @@ static unsigned
         mpp_generating; /* the slot whose generic offers are being generated now (inside its scope), else 0 */
 static unsigned
         mpp_gen1_depth; /* frames of the generic missions manager's own generation on the MD stack (MPP_FRAME_GEN1) */
-static volatile LONG64 mpp_gen1_frames, mpp_gen1_claims;
 static unsigned mpp_story_slot; /* the slot whose start story is being begun now (inside its scope), else 0 */
 static uint64_t mpp_story_key; /* ...and the path key of the static cue that begins it */
 static int mpp_story_missed; /* the last ask claimed nothing (yet) */
-static volatile LONG64 mpp_story_asked, mpp_story_claimed;
 _Static_assert(PILOT_SLOTS <= MPP_SLOT_MASK, "a claim's slot fits its low bits");
 
 /* The slot that claimed this cue ID, 0 none. */

@@ -57,7 +57,10 @@ pub fn status(row: &mut Row<'_>) {
         row.append_text("-");
     }
     for (i, &(class, objects)) in by.iter().enumerate().take_while(|(_, by)| by.1 != 0) {
-        row.append_text(if i == 0 { "" } else { "," }).append_hex(class).append_text(":").append_uint(objects);
+        row.append_text(if i == 0 { "" } else { "," })
+            .append_hex(class)
+            .append_text(":")
+            .append_uint(objects);
     }
 }
 

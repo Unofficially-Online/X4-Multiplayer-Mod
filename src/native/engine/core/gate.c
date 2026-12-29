@@ -394,6 +394,7 @@ static int world_nav_live_prefixes(void) {
 #include "determinism/random/swarm_seed.h" /* swarm missiles in the same formation on every client */
 #include "determinism/physics/zone_pending.h" /* the frame's pending physics work on every frame */
 #include "x4/physics/shield_settle.h" /* a full shield is written down by the step, not by a menu */
+#include "x4/physics/write_back.h" /* pushed bodies first, behind every physics step */
 #include "determinism/threads/area_jobs.h" /* a sector's resource area job runs at the tick of its request */
 #include "players/on_foot/pilot_foot_body.h" /* slots 2..N in the world tree at their seats */
 #include "players/on_foot/pilot_foot_transport.h" /* slots 2..N take X4's transporter */
@@ -426,6 +427,7 @@ static int world_nav_live_prefixes(void) {
 #include "presentation/render/picture_wait.h" /* a step never waits for the desktop to give an image back */
 #include "presentation/render/minimize.h"
 #include "presentation/render/streamline.h"
+#include "session/quit_shapes.h" /* X4 closed behind a game: no collision file any more */
 #include "presentation/render/parked.h" /* a parked host draws nothing (native_gate_parked) */
 #include "players/slots/pilot_join_modules.h" /* the join inside the window: the per-slot modules at T */
 #include "determinism/attention/view_points/view_points.h"
@@ -461,7 +463,9 @@ static int world_nav_live_prefixes(void) {
 #include "diagnostics/census/sample_profile.h"
 #include "diagnostics/census/attention_census.h" /* what the universe holds at each attention level */
 #include "determinism/physics/mass_traffic.h"
+#include "x4/physics/mining_nodes.h" /* taken off and made anew around a late join */
 #include "diagnostics/watches/step_watch.h" /* STEP_HANG lines when X4 holds the main thread 2 s or longer */
+#include "x4/scripts/library_quiet.h" /* what a joiner is given is no news to its scripts */
 #include "x4/scripts/region_spawn.h" /* the store search's makes in one order: region_camera's mining group */
 #include "determinism/attention/region_camera.h"
 #include "determinism/physics/weapon_fire.h"
@@ -548,6 +552,7 @@ static void join_bootev_restore(void); /* session/join/join.h: a version 13 join
 static void
 join_pcf_restore(void); /* session/join/join.h: the keep-stamps hold's PropagateCacheFlags sites */
 #endif
+static void join_load_release(void); /* session/join/join.h: what a joiner's load leaves out */
 static void join_crowd_restore(void); /* session/join/join/crowd_hold.h: X4's lookup of a room's helper */
 static void join_fmt_restore(void); /* session/join/join_precise.h: the full-precision join save */
 static void join_fmt_stand(void);
@@ -666,6 +671,7 @@ static uint64_t gate_rate_frame_us(void) {
 #include "core/net/adaptive.h"
 #include "core/sha256.h" /* join packages need the digest even when NAT has its own */
 #include "session/join/join.h" /* hot join: join save, side table and gate state */
+#include "determinism/scripts/npc/speak_order.h" /* by the join's reading of X4's running lines */
 #include "determinism/random/load_steer.h"
 #include "determinism/random/load_keys.h"
 #include "session/periodic_save.h" /* every client saves at the same tick boundaries */
@@ -791,6 +797,7 @@ __attribute__((unused)) static int lua_index_arg(lua_State *L, int at, uint64_t 
 #include "determinism/physics/lua/island_order_lua.h"
 #include "x4/lua/code_protect_lua.h"
 #include "x4/lua/unwind_lua.h"
+#include "x4/lua/library_quiet_lua.h"
 #include "determinism/physics/lua/contact_orient_lua.h"
 #include "determinism/navigation/lua/tempzone_order_lua.h"
 #include "determinism/random/warp_rng/warp_rng_lua.h"
@@ -874,6 +881,7 @@ static int lua_fast_reads(lua_State *L) {
 #include "presentation/ui/lua/undock_screen_lua.h"
 #include "determinism/physics/lua/zone_pending_lua.h"
 #include "determinism/physics/lua/shield_settle_lua.h"
+#include "determinism/physics/lua/write_back_lua.h"
 #include "players/factions/faction_present/faction_present_lua.h"
 #include "players/factions/lua/company_accounts_lua.h"
 #include "players/factions/lua/price_owner_lua.h"
@@ -891,6 +899,8 @@ static int lua_fast_reads(lua_State *L) {
 #include "players/missions/lua/offer_discovery_lua.h"
 #include "players/missions/mission_owners/mission_owners_lua.h"
 #include "presentation/ui/replay/lua/conversation_owner_lua.h"
+#include "presentation/ui/replay/conversation_gone.h"
+#include "presentation/ui/replay/lua/conversation_gone_lua.h"
 #include "determinism/physics/lua/weapon_fire_lua.h"
 #include "determinism/scripts/lua/engine_event_lua.h"
 #include "determinism/float/lua/portable_math_lua.h"
@@ -1093,6 +1103,7 @@ static int lua_observer_status(lua_State *L) {
 #include "players/slots/virtual_players/virtual_players_lua.h"
 #include "determinism/physics/hit_native/hit_native_lua.h"
 #include "session/join/lua/join_kept_lua.h" /* hot join (session/join/join.h) */
+#include "determinism/scripts/npc/lua/speak_order_lua.h"
 #include "session/lua/periodic_save_lua.h"
 #include "players/factions/lua/research_owner_lua.h"
 #include "session/join/lua/join_passes_lua.h"
@@ -1149,6 +1160,7 @@ static int imr_unhook_session(int used_now, int active_now, int menu) {
     if (left >= 0) {
         crash_note_disarm();
         sl_setup_after_unhook();
+        quit_shapes_stand();
     }
     return left;
 }

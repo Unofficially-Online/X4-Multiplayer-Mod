@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An NPC's word to a player 2..N over the target monitor, as X4's player.interaction says it to player 1 (parameter
+     X4LAN_For: the player it is for; native_gate_player_police_order.xml gives it).
+
+     The script shows the speaker on the target monitor, says the line and, when asked to, waits for the player's click and
+     holds the talk. It runs in the NPC's frames, outside every player's scope: all of it was player 1's. With X4LAN_For the
+     picture, the line, the click and the talk are md.X4LAN_Talk's (native_gate_talk.xml), in that player's scope and on
+     that player's screen alone; this script keeps its own waits, its queue ($X4LAN_NextInteraction on that player's person
+     beside X4's global one) and its answer to the caller, which come from the same events. 'stopped' = the picture is
+     gone or the player is in another talk: no answer, as X4 has it. $X4LAN_TalkOf: the conversation that runs is another
+     player's (native_gate_talk.xml), so player 1 is not in one: they are called.
+     Without the parameter every line is the stock one. No blocking action is added, so X4 finds its place in the script of
+     a save made without this patch. Our own clauses only, patched in memory by X4's own diff loading. -->
+<diff>
+ <add sel="/aiscript/params">
+  <param name="X4LAN_For" default="null"/>
+ </add>
+ <add sel="/aiscript/attention/actions/do_if[@value='not $Cutscene']" pos="before">
+  <do_if value="@$X4LAN_For == player.entity"><set_value name="$X4LAN_For" exact="null"/></do_if>
+ </add>
+ <replace sel="/aiscript/attention/actions/set_value[@name='$queuedelay']/@exact">(if @$X4LAN_For then @$X4LAN_For.$X4LAN_NextInteraction else @global.$NextPlayerInteraction) - player.age</replace>
+ <add sel="/aiscript/attention/actions/do_if[@value='$queuedelay gt 0s']/set_value[@name='global.$NextPlayerInteraction']" pos="after">
+  <do_if value="@$X4LAN_For"><set_value name="$X4LAN_For.$X4LAN_NextInteraction" exact="$X4LAN_For.$X4LAN_NextInteraction + $Duration + 500ms"/></do_if>
+ </add>
+ <add sel="/aiscript/attention/actions/do_if[@value='$queuedelay gt 0s']/set_value[@name='global.$NextPlayerInteraction']" type="@chance">if @$X4LAN_For then 0 else 100</add>
+ <add sel="/aiscript/attention/actions/do_else/set_value[@name='global.$NextPlayerInteraction']" pos="after">
+  <do_if value="@$X4LAN_For"><set_value name="$X4LAN_For.$X4LAN_NextInteraction" exact="player.age + $Duration + 500ms"/></do_if>
+ </add>
+ <add sel="/aiscript/attention/actions/do_else/set_value[@name='global.$NextPlayerInteraction']" type="@chance">if @$X4LAN_For then 0 else 100</add>
+ <replace sel="/aiscript/attention/actions/do_elseif[@value='player.isinconversation']/@value">player.isinconversation and not @$X4LAN_For and not @global.$X4LAN_TalkOf</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='player.isinconversation']/@value">player.isinconversation and not @$X4LAN_For and not @global.$X4LAN_TalkOf</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='$interactive'][play_cutscene]/@value">$interactive and not @$X4LAN_For</replace>
+ <replace sel="/aiscript/attention/actions/do_elseif[@value='this.isinspeakrange']/@value">this.isinspeakrange and not @$X4LAN_For</replace>
+ <add sel="/aiscript/attention/actions/do_else/play_cutscene" type="@chance">if @$X4LAN_For then 0 else 100</add>
+ <add sel="/aiscript/attention/actions/do_if[@value='@$cutsceneid']" pos="before">
+  <do_if value="@$X4LAN_For">
+   <set_value name="$cutsceneid" exact="999999999"/>
+   <signal_objects object="player.galaxy" param="'x4lan_talk'" param2="table[$player = $X4LAN_For, $npc = this, $page = $Page, $line = $Line, $uitext = $UIText, $convparam = $ConversationParam, $duration = $Duration, $cutscene = $Cutscene, $caption = $caption, $interactive = $interactive]"/>
+  </do_if>
+ </add>
+ <replace sel="/aiscript/attention/actions/do_if[@value='@$cutsceneid']/wait/interrupt/conditions/event_cutscene_started">
+  <check_any><event_cutscene_started cutscene="$cutsceneid"/><event_object_signalled object="this" param="'x4lan_talk'"/></check_any>
+ </replace>
+ <add sel="/aiscript/attention/actions/do_if[@value='@$cutsceneid']/speak" type="@chance">if @$X4LAN_For then 0 else 100</add>
+ <add sel="/aiscript/attention/actions/do_if[@value='@$cutsceneid']/do_if[@value='$interactive']/wait/interrupt/conditions/check_any">
+  <event_object_signalled object="this" param="'x4lan_talk'" param2="'stopped'"/>
+ </add>
+ <replace sel="/aiscript/attention/actions/do_if[@value='@$cutsceneid']/do_if[@value='$interactive']/wait/interrupt/actions/do_if[@value=&quot;event.name == 'event_cutscene_stopped'&quot;]/@value">event.name == 'event_cutscene_stopped' or event.name == 'event_object_signalled'</replace>
+ <add sel="/aiscript/attention/actions/do_if[@value='@$cutsceneid']/do_if[@value='$interactive']/stop_cutscene" type="@chance">if @$X4LAN_For then 0 else 100</add>
+ <add sel="/aiscript/attention/actions/do_if[@value='$result?']/wait/interrupt/conditions/check_any">
+  <event_object_signalled object="this" param="'x4lan_talk'" param2="'stopped'"/>
+ </add>
+ <add sel="/aiscript/attention/actions/do_if[@value='$result?']/start_conversation" type="@chance">if @$X4LAN_For then 0 else 100</add>
+ <replace sel="/aiscript/attention/actions/do_if[@value='$result?']/do_if[@value='$openmenu?']/@value">$openmenu? and not @$X4LAN_For</replace>
+</diff>

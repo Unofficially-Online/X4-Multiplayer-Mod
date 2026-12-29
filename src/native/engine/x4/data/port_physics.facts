@@ -34,6 +34,8 @@ class jolt_body_interface
 pin notify_shape_changed_whole  0x14061e0  len=0x274  in=notify_shape_changed  status=proposed  -- NotifyShapeChanged, whole: the apply calls it with the update flags the gate's hook may raise
 
 class physics_scene
+pin step_write_back_walk  0xbafa5  len=0xa6  in=step  -- the walk behind the physics step: it asks for the list of all bodies (+0x680 count, +0x690 IDs) and writes each back
+site step_write_back_bodies_call  0xbafb0  in=step  kind=call  target=0xb4540  -- the walk's call for the list, in the order of the slots
 function end  0xba1d0  pin=0  status=proposed  -- X4's end of a scene: out of the cache's list, its physics system freed, its reference on the anchor zone let go; the caller frees the scene's bytes
 field holder_count  0x38  status=proposed  -- u64: entries of the scene's list of shape holders (+0x30)
 pin step_prepass_whole  0xbdc80  len=0x8ce  in=step_prepass  status=proposed  -- Scene::Step's pre-pass, whole: it applies the ready file requests; the gate repeats it while requests wait
@@ -121,3 +123,10 @@ pin update_shape_refresh_block  0xbff80  len=0x8a  in=update_shape  status=propo
 class bullet
 pin update_flight_head  0xd4f240  len=0x20  in=update_flight  status=proposed  -- the first 32 bytes of U::Bullet::UpdateFlight, the start of the hit-test path; checked before bullet cadence swaps the scheduling branch
 pin update_flight_schedule_block  0xd503ea  len=0x95  in=update_flight  status=proposed  -- UpdateFlight's hit-test scheduling block (149 bytes: the flag test, the jne over the camera branch at 0xd50414, the camera distance test, the drawn interval, the last/next test stores), hashed with X4's jne at the site
+
+class boost_energy
+pin current_value  0x855aa0  len=0x183  -- the float copy of the shield's getter (U::Recharger<float>, slot 5 through 0x86c9f8): a ship's boost energy
+site current_value_write_branch  0x855bb1  kind=branch  bytes=771d  -- ja past the write: a full energy's getter goes on to write value = maximum, time = 0
+
+class physics_body_record
+function write_back  0xbfb00  -- (record, time, seconds, all): tells the owner's controller a changed speed, then puts the body where its owner is

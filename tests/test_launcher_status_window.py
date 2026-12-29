@@ -293,6 +293,14 @@ class StarterTests(Base):
                          ('failed', 'X4 Online could not start X4.', 'X4 cannot be started for multiplayer.'))
         self.assertEqual(snap['failure']['lines'][0], 'Steam is not running, or you are not signed in to Steam.')
 
+    def test_a_report_can_say_why_no_x4_was_started(self):
+        """helper.log goes into a report, second-<pid>.log does not (28 Dec)."""
+        self.run_second(doctor=1, output='Documents: D\nSteam: it has more rights.\nno X4 started: Steam level=closed')
+        log = (self.folder / 'kit' / 'repo' / '.local' / 'helper.log').read_text(encoding='utf-8')
+        self.assertIn(': Steam: it has more rights.\n', log)
+        self.assertIn(': no X4 started: Steam level=closed\n', log)
+        self.assertNotIn('Documents', log)
+
     def test_a_lobby_that_ended_with_a_problem(self):
         code, stage, calls, told = self.run_second(lobby=1, output='lobby: ...\nSystemExit: the view could not be made')
         self.assertEqual((code, told), (1, []))

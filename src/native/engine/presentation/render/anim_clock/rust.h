@@ -85,6 +85,14 @@ void x4animc_animc_uncache(uint8_t *sequence);
 static inline void animc_uncache(uint8_t *sequence) {
     x4animc_animc_uncache(sequence);
 }
+int x4animc_animc_waits_for_next(void *unit);
+static inline int animc_waits_for_next(void *unit) {
+    return x4animc_animc_waits_for_next(unit);
+}
+int x4animc_animc_held_class(uint32_t vt);
+static inline int animc_held_class(uint32_t vt) {
+    return x4animc_animc_held_class(vt);
+}
 animc_definition_t *x4animc_animc_definition_entry(const void *unit, animc_definition_t *spare);
 static inline animc_definition_t *animc_definition_entry(const void *unit, animc_definition_t *spare) {
     return x4animc_animc_definition_entry(unit, spare);

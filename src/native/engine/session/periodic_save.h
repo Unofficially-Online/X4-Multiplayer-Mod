@@ -97,6 +97,7 @@ static int psave_arm(uint64_t tick, const char *folder, uint64_t drop, int raw, 
         tick <= stats.issued + 1 || tick > 0xffffffffu) {
         return 0;
     }
+    join_scripts_due(tick); /* the scripts' work of the save, also where the save itself fails */
     WCHAR wide[MAX_PATH];
     if (!folder || !join_wide(folder, wide, MAX_PATH - 48)) {
         return 0;
@@ -145,6 +146,7 @@ static psave_job *psave_job_of(uint64_t tick) {
 
 /* At the frame boundary after every step (beside join_boundary); the save after step T. */
 static void psave_boundary(uint64_t completed) {
+    join_scripts_boundary(completed); /* first, also on a client that cannot save: session/join/join/cues.h */
     if (psave.state != PSAVE_ARMED) {
         return;
     }

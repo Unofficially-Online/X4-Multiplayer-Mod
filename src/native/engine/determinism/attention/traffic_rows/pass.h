@@ -66,15 +66,24 @@ static void tp_run_view(void *network, void *zone, void *view) {
     }
     tp_thread = GetCurrentThreadId();
     if (tp_mode == TP_OBSERVE) {
-        tp_render_state.skip = tp_thread;
+        tp_render_state.skip = (LONG64)(uintptr_t)&n; /* the pass's mark on its stack */
     } else {
-        tp_render_state.only = tp_thread;
+        tp_render_state.only = (LONG64)(uintptr_t)&n;
     }
     if (tp_render_state.inside == network) {
         InterlockedIncrement64(&tp_render_state.met);
     }
+    /* No render call in there and none begun until the end: what was kept back is the pass's own. */
+    const LONG64 calls = tp_render_state.calls;
+    const int alone = !tp_render_state.inside;
+    const LONG64 kept = tp_render_state.kept;
     tp_update(network, zone, view);
-    tp_thread = tp_render_state.skip = 0;
+    const LONG64 back = tp_render_state.kept - kept;
+    if (alone && tp_render_state.calls == calls) {
+        InterlockedExchangeAdd64(&tp_render_state.refused, back);
+    }
+    tp_render_state.skip = 0;
+    tp_thread = 0;
     if (tp_mode == TP_VIEW) {
         tp_render_state.only = 1;
     }

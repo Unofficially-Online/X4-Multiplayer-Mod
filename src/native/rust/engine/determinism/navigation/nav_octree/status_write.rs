@@ -36,6 +36,7 @@ fn builds(row: &mut Row<'_>) {
     row.u64("last_pending", c_api::last_pending());
     row.u64("max_pending", c_api::max_pending());
     row.u64("held_deferred", c_api::held_deferred());
+    row.u64("asks_held", c_api::asks_held());
 }
 
 /// Visibility, assignment, agreement and per-frame lookup counts.

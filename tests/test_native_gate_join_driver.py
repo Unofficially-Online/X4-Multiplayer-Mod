@@ -665,6 +665,7 @@ class Overlays(unittest.TestCase):
             self.assertIn('native_gate_join_hold_boot_events', overlays.JOIN_DEFAULT_ON)   # j1-323..326: 635 without it
             self.assertIn('native_gate_join_resv', overlays.JOIN_DEFAULT_ON)   # w1z156, j1-337: the 1049/1860 split gone
             self.assertIn('native_gate_join_mute_load_npcs', overlays.JOIN_DEFAULT_ON)   # ca15: the T+2 NPC split at T=733 gone
+            self.assertIn('native_gate_join_mute_mod_load', overlays.JOIN_DEFAULT_ON)    # 27 Dec: a mod's set-up at the guest's load
             self.assertIn('native_gate_join_viewl', overlays.JOIN_DEFAULT_ON)   # hjs4v: a docking ship's live-view flag, its T+1 row
             self.assertIn('native_gate_join_shgr', overlays.JOIN_DEFAULT_ON)    # hq105/hq106: a finished ship's module group, the census of 12000
             self.assertIn('native_gate_join_dron', overlays.JOIN_DEFAULT_ON)    # hq106: pending and user drone modes, a miner's mode at 6120
@@ -827,6 +828,24 @@ class SavedIdKeys(unittest.TestCase):
 
     def package(self, ids):
         return {'sections': {'ids': [(0x1000+k, portable, klass, 0) for k, (portable, klass) in enumerate(ids)]}}
+
+    def test_a_player_new_to_the_game(self):
+        """Their ship was built in the session: its stand-in passes where the package says which object it is, and only there."""
+        late = "X4LAN_CONFIG.native_gate_late_slots = {[3]='7f4c415445000003'}"
+        config = self.CONFIG+'\n'+late
+        every = [(int(i, 16), 0) for ids in overlays.saved_id_keys(self.CONFIG).values() for i in ids]+[(0x80016fca7e54c78f, 1)]
+        ship = 0x1000+len(every)-1
+
+        def package(*lines):
+            made = self.package(every)
+            made['sections']['lua'] = list(lines)
+            return made
+        checked = overlays.check_saved_ids(config, package('fixture=v2|x', f'hulls_late=v1|3:{ship}', 'identity=v1|x'))
+        self.assertEqual(checked['native_gate_late_slots'], 1)
+        for lines in ((), ('hulls_late=v1|3:-',), (f'hulls_late=v1|4:{ship}',), ('hulls_late=v1|3:999999',), (f'hulls_late=v2|3:{ship}',)):
+            with self.assertRaises(ValueError) as refused:
+                overlays.check_saved_ids(config, package(*lines))
+            self.assertIn('native_gate_late_slots: 7f4c415445000003', str(refused.exception))
 
     def test_keys_and_refusals(self):
         named = overlays.saved_id_keys(self.CONFIG)

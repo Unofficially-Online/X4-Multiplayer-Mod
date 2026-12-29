@@ -161,12 +161,16 @@ static int join_load(const char *path, const char *sha_hex, int mode) {
     if (join_mute_load_npcs_on) {
         InterlockedExchange(&script_rng_mute_keyword, JOIN_NPC_CREATED_KEYWORD);
     }
+    if (script_rng_load.on) {
+        script_rng_load.deaf = mpp_mod_load_deaf;
+    }
     if (join_hold_fire_on) {
         InterlockedExchange(&wfire_hold, 1);
     }
     if (join_hold_bullets_on) {
         InterlockedExchange(&bullet_hold, 1);
     }
+    join_load_hold(); /* no region steps and no highway puts up signs in the load */
     join_sref_load_begin(
             &join_rx.t); /* the load's script positions and rotations take the session's bits (SREF) */
     x4own_join_arm(join_rx.t.gate.flags); /* what it loads keeps the save's numbers */

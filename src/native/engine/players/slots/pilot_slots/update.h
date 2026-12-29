@@ -425,11 +425,12 @@ static int pslot_authority(void *controller, unsigned char *answer) {
 
 /* ---- The slots' updates ---- */
 
-/* The seat's ship died earlier in this frame (pilot_death): gone from the registry or its hull at zero, the
- * same frame on every client. What would run in the seat's frame skips it; the next pass ends the seat or the
- * walk. */
+/* The seat's ship died earlier in this frame (pilot_death): gone from the registry, its hull at zero, or its
+ * life byte no longer 0 (a script's destroy order leaves the hull whole), the same frame on every client.
+ * What would run in the seat's frame skips it; the next pass ends the seat or the walk. */
 static int pslot_ship_dying(const pslot_slot *s) {
     double hull = 1.0;
+    unsigned char gone = 0;
     if (!pdeath_armed) {
         return 0;
     }
@@ -443,6 +444,7 @@ static int pslot_ship_dying(const pslot_slot *s) {
                !x4_component_read_in_universe_at(at, &in, 1) || !in;
     }
     return !pdeath_find || pdeath_find(pdeath_map, s->runtime, 4) != s->ship ||
+           (x4_component_read_lifecycle_at(s->ship, &gone, 1) && gone) ||
            (read_local(s->ship + PDEATH_HULL, &hull, 8) && fabs(hull) < PDEATH_HULL_EPSILON);
 }
 static int pslot_controller_has(unsigned char *ship, int cls, const void *which);

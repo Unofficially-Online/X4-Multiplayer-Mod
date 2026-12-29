@@ -62,3 +62,4 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pcol_status), int (char *
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_player_colours), int(lua_State *)), "c_api.rs lua lua_player_colours: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_player_colours_set), int(lua_State *)), "c_api.rs lua lua_player_colours_set: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_player_colours_status), int(lua_State *)), "c_api.rs lua lua_player_colours_status: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_function_env), int(lua_State *)), "c_api.rs lua lua_ui_function_env: not a Lua method");

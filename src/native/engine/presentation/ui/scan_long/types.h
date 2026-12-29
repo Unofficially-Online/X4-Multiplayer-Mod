@@ -11,6 +11,10 @@
 #define SCL_CAN 0x731830u
 #define SCL_CAN_ARG 0x38f0870u
 #define SCL_SEND 0x731bc0u
+#define SCL_VOICE 0x8a640u /* int32 in the player: the charge's sound while it plays */
+#define SCL_DEFAULTS 0x6cf17b8u /* its +0x18f0: the scanner macro of a ship that carries none */
+#define SCL_DEFAULT_SCANNER 0x18f0u
+#define SCL_SOUND 0x140u /* the charge's sound in a scanner's defaults */
 #define SCL_START 0x2f4b6c0u /* double, -1 while no charge runs */
 #define SCL_DURATION 0x2f4b6acu /* float */
 #define SCL_SETTINGS 0x6cf1538u /* +0x4d34 / +0x4d38: the duration's bounds */
@@ -38,4 +42,9 @@ typedef struct {
 typedef struct {
     unsigned char (*can)(void *, void *);
     void (*send)(void *);
+    void *(*scanner)(void *);
+    void *(*equipment_macro)(void *);
+    void *(*defaults)(void *);
+    void (*sound_start)(void *, void *);
+    void (*sound_stop)(void *);
 } scl_fns;

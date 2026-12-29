@@ -4,6 +4,7 @@ use x4::{Address, AtomicI64, CText, Cell, Flag, data};
 
 use super::c_api::{EntryFn, GUARD_ENTRIES_MAX, PLAYER_SLOTS, PinTablePointer};
 use super::claims::{CLAIMS, COUNT as CLAIM_COUNT};
+use super::reads_resolve::COUNT as READS;
 use super::types::{
     ARENA_BYTES, Claim, KINDS, Mapping, Pin, RECORD_MAX, RING, Refusal, Rx, STRING_MAX, TOKENS,
 };
@@ -46,10 +47,20 @@ pub struct State {
     pub claim_at: Cell<[Option<u8>; GUARD_ENTRIES_MAX as usize]>,
     /// Each claim's guard entry.
     pub guard_of: Cell<[u16; CLAIM_COUNT]>,
+    /// Each of X4's readers' guard entry (`reads_resolve`).
+    pub read_of: Cell<[u16; READS]>,
+    /// Reads answered by X4's own number of a rule.
+    pub reads_mapped: AtomicI64,
+    /// Records that named a list or rule of another player's company, by a mod that keeps one for all.
+    pub friends_rules: AtomicI64,
+    /// Calls about a thing of this player's company in a word that is nobody's: sent from here.
+    pub owners_calls: AtomicI64,
     /// The next record's sequence byte (capture).
     pub seq: Cell<u8>,
     /// Tokens answered so far (capture).
     pub token_seq: Cell<u32>,
+    /// Another slot's next create guessed last (`tokens_resolve::next_theirs`): the slot, the number, the step.
+    pub guess: Cell<(u32, u32, u64)>,
     /// Calls captured.
     pub captured: AtomicI64,
     /// Captures refused.
@@ -155,8 +166,13 @@ pub static STATE: State = State {
     arm_why: Cell::new(CText::of(c"-")),
     claim_at: Cell::new([None; GUARD_ENTRIES_MAX as usize]),
     guard_of: Cell::new([0; CLAIM_COUNT]),
+    read_of: Cell::new([GUARD_ENTRIES_MAX as u16; READS]),
+    reads_mapped: AtomicI64::new(0),
+    friends_rules: AtomicI64::new(0),
+    owners_calls: AtomicI64::new(0),
     seq: Cell::new(0),
     token_seq: Cell::new(0),
+    guess: Cell::new((0, 0, 0)),
     captured: AtomicI64::new(0),
     refused: AtomicI64::new(0),
     records_out: AtomicI64::new(0),

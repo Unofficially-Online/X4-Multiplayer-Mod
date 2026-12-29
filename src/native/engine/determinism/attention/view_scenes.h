@@ -60,7 +60,10 @@ static vsc_entry_t vsc_entries[VSC_ENTRIES];
 static volatile LONG vsc_active;
 static int vsc_armed, vsc_created, vsc_installed;
 static uint64_t vsc_steps, vsc_moves, vsc_rebases, vsc_assigns, vsc_releases, vsc_early, vsc_blocked_ticks,
-        vsc_follows, vsc_pre;
+        vsc_follows, vsc_pre, vsc_grown, vsc_returns;
+/* X4LS_SCENE_SPARE (on by default, =0 off; table.h): a scene that is free for every player who moves away.
+ * X4LS_SCENE_START=N (tests only; table.h vsc_extra_count): so many new scenes at the first frame. */
+static int vsc_spare_on = 1;
 /* Scene A while it is pinned to a sector view point 1 left (sector NULL: X4's own, with view point 1). */
 static vsc_entry_t vsc_a;
 static uint64_t vsc_pins, vsc_unpins, vsc_lazy, vsc_keeps, vsc_anchor_skips;

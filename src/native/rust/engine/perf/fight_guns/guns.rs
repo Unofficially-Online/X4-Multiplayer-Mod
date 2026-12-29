@@ -22,7 +22,7 @@ use crate::determinism::physics::hit_native::access_read;
 
 use super::batch::{self, Batch, CAP, Part};
 use super::escape::{self, Page};
-use super::{aim_trace, hooks, listeners, x4_needs as n};
+use super::{aim_trace, hooks, listeners, rest, x4_needs as n};
 
 /// X4's Move of a weapon.
 type Move = extern "C" fn(Opaque);
@@ -39,7 +39,7 @@ type AimAt = extern "C" fn(usize, usize, usize, usize);
 /// A controller's DropTarget(controller, weapon, target).
 type LetGo = extern "C" fn(usize, usize, usize) -> usize;
 /// A macro's data block.
-type Data = extern "C" fn(usize) -> usize;
+pub(super) type Data = extern "C" fn(usize) -> usize;
 
 /// Seed domain of a weapon's part 1 and of a due Turret's Move.
 const DOMAIN: u64 = 0x4647_5f47_554e_5331;
@@ -99,9 +99,20 @@ enum Why {
 
 /// Field names of the reasons.
 const REASONS: [&str; batch::REASONS] = [
-    "fg_w_ctrl", "fg_w_charge", "fg_w_stale", "fg_w_twice", "fg_w_shoot", "fg_w_firing", "fg_w_stop", "fg_w_aim",
-    "fg_w_rest", "fg_w_drop", "fg_w_player", "fg_w_anim",
-    "fg_w_prune", "fg_w_heat",
+    "fg_w_ctrl",
+    "fg_w_charge",
+    "fg_w_stale",
+    "fg_w_twice",
+    "fg_w_shoot",
+    "fg_w_firing",
+    "fg_w_stop",
+    "fg_w_aim",
+    "fg_w_rest",
+    "fg_w_drop",
+    "fg_w_player",
+    "fg_w_anim",
+    "fg_w_prune",
+    "fg_w_heat",
 ];
 
 /// The step's weapons.
@@ -379,7 +390,7 @@ extern "C" fn sound_stop(gun: usize) {
 
 /// What the tail would move besides the weapon: 0 nothing, 1 its movement controller (one that moves), 2 children, 3 a running timeline
 /// of the second list.
-fn company(gun: Address) -> u32 {
+pub(super) fn company(gun: Address) -> u32 {
     let held = |offset: usize| gun.offset(offset).load_plain::<Address>();
     let mover = held(n::MOVEMENT);
     if !mover.is_null() && entry(mover.value(), n::CONTROLLER_STEP) != image::address(n::NOTHING) {
@@ -397,7 +408,7 @@ fn company(gun: Address) -> u32 {
         return 0;
     }
     let [first, end] = n::SECOND_TIMELINES.map(|k| animations.offset(k).load_plain::<usize>());
-    let runs = |at: usize| Address::new(at + n::SECOND_FLAGS).load_plain::<u8>() & n::SECOND_RUNS != 0;
+    let runs = |at: usize| Address::new(at + n::SECOND_FLAGS).load_plain::<u8>() & n::RUNS != 0;
     if (first..end).step_by(n::SECOND_STRIDE).any(runs) { 3 } else { 0 }
 }
 
@@ -492,6 +503,15 @@ fn drop_stub(v: usize) -> Address {
     Address::new(f as *const () as usize)
 }
 
+/// Whether a gun with this bullet charges or shows a charge. It never starts on a worker, so nothing would prove it at
+/// rest either (rest.rs).
+pub(super) fn charges(bullet: usize) -> bool {
+    let data = Address::new(game::<Data>(n::MODE_DATA)(bullet));
+    let defaults = Address::new(game::<Data>(n::BULLET_DEFAULTS)(bullet));
+    data.offset(n::CHARGE_TIME).load_plain::<f64>() > 0.0
+        || defaults.offset(n::CHARGE_EFFECT).load_plain::<f64>() > -0.9999
+}
+
 /// Why a weapon cannot start on a worker at all.
 fn refused(gun: Address, i: usize) -> Option<Why> {
     if GUNS.twice(i) {
@@ -500,12 +520,7 @@ fn refused(gun: Address, i: usize) -> Option<Why> {
     if access_read::slot_of(gun) != 0 {
         return Some(Why::Player);
     }
-    let bullet = gun.offset(n::BULLET_MACRO).load_plain::<usize>();
-    let data = Address::new(game::<Data>(n::MODE_DATA)(bullet));
-    let defaults = Address::new(game::<Data>(n::BULLET_DEFAULTS)(bullet));
-    if data.offset(n::CHARGE_TIME).load_plain::<f64>() > 0.0
-        || defaults.offset(n::CHARGE_EFFECT).load_plain::<f64>() > -0.9999
-    {
+    if charges(gun.offset(n::BULLET_MACRO).load_plain()) {
         return Some(Why::Charge);
     }
     let controller = gun.offset(weapon::SHOOT_CONTROLLER).load_plain::<Address>();
@@ -532,15 +547,30 @@ fn work(k: usize, i: usize) {
     let object = GUNS.item(i).object;
     let gun = Address::new(object);
     GUNS.clear(i);
+    let look = rest::look(gun);
+    GUNS.note(i, look);
+    if look & rest::REST != 0 && !rest::proves() {
+        GUNS.note(i, batch::QUIET);
+        return;
+    }
     if let Some(why) = refused(gun, i) {
         GUNS.due(i, why as usize);
         return;
     }
     GUNS.turn(i, || {
+        let run = || {
+            if escape::run(k, weapon::function::MOVE.entry(), object, 0) || GUNS.state(i) & IN_TAIL != 0 {
+                GUNS.note(i, batch::QUIET);
+            }
+        };
         if MODE.load(Relaxed) != 2 {
             rehearse(k, i, gun);
-        } else if escape::run(k, weapon::function::MOVE.entry(), object, 0) || GUNS.state(i) & IN_TAIL != 0 {
-            GUNS.note(i, batch::QUIET);
+        } else if look & rest::REST != 0 {
+            const HELD: u32 = NOTED | SOUND_ON | SOUND_OFF;
+            let reached = || GUNS.state(i) & (batch::QUIET | HELD) != batch::QUIET;
+            rest::prove(gun, GUNS.item(i).key, run, reached);
+        } else {
+            run();
         }
     });
 }
@@ -551,7 +581,10 @@ fn rehearse(k: usize, i: usize, gun: Address) {
     const PARTS: [(bool, usize, usize); 3] = [(false, 0x2e0, 18), (true, 0x20, 8), (true, 0x80, 4)];
     let controller = gun.offset(weapon::SHOOT_CONTROLLER).load_plain::<Address>();
     let bullet = gun.offset(n::BULLET_MACRO).load_plain::<usize>();
-    if controller.is_null() || bullet == 0 || game::<extern "C" fn(usize) -> u8>(n::IS_FUNCTIONAL)(gun.value()) == 0 {
+    if controller.is_null()
+        || bullet == 0
+        || game::<extern "C" fn(usize) -> u8>(n::IS_FUNCTIONAL)(gun.value()) == 0
+    {
         return;
     }
     let mut held = [[0u64; 18]; 3];
@@ -564,7 +597,8 @@ fn rehearse(k: usize, i: usize, gun: Address) {
     let out = Cell::new(1u8);
     // The site's stub is not passed (the decision is called itself): its result is stored by `decided`.
     ANSWERS.set_at(i, 0);
-    let done = escape::run(k, Address::new(decided as *const () as usize), gun.value(), out.as_ptr() as usize);
+    let done =
+        escape::run(k, Address::new(decided as *const () as usize), gun.value(), out.as_ptr() as usize);
     for (words, (own, first, count)) in held.iter().zip(PARTS) {
         for (w, &word) in words.iter().take(count).enumerate() {
             of(own).offset(first + w * 8).store_plain(word);
@@ -593,12 +627,19 @@ fn jobs(k: usize, first: usize, end: usize) {
     }
 }
 
-/// Moved to the end on the worker, nothing held back: no more to do for this weapon.
+/// Moved to the end on the worker, or at rest, and nothing held back: no more to do for this weapon.
 fn over(state: u32) -> bool {
     const HELD: u32 = NOTED | TAIL | SOUND_ON | SOUND_OFF;
-    let done = state & batch::QUIET != 0 && state & MOVED != 0 && state & HELD == 0;
-    MOVED_THERE.fetch_add(u64::from(done), Relaxed);
+    rest::count(state);
+    let done = state & batch::QUIET != 0 && state & (MOVED | rest::REST) != 0 && state & HELD == 0;
+    MOVED_THERE.fetch_add(u64::from(done && state & MOVED != 0), Relaxed);
     done
+}
+
+/// What of a state is the same on every client: not who did the end of a quiet Move, nor whether it was done at all.
+fn told(state: u32) -> u32 {
+    let quiet = if state & (SHOOT | NOTED) == 0 { DECIDED | AIMABLE } else { 0 };
+    state & 0xffff & !(TAIL | quiet)
 }
 
 /// Part 2 for one weapon; true: it was quiet.
@@ -627,7 +668,14 @@ fn finish(i: usize) -> bool {
         if let Some(left) = LEFT.get((state >> COMPANY & 7).wrapping_sub(1) as usize) {
             left.fetch_add(1, Relaxed);
         }
-        GUNS.turn(i, || game::<One>(n::DESTRUCTIBLE_MOVE)(object));
+        let tail = || game::<One>(n::DESTRUCTIBLE_MOVE)(object);
+        GUNS.turn(i, || {
+            if state & rest::REST != 0 {
+                rest::prove(Address::new(object), GUNS.item(i).key, tail, || false);
+            } else {
+                tail();
+            }
+        });
     }
     MOVED_THERE.fetch_add(u64::from(state & MOVED != 0), Relaxed);
     true
@@ -655,7 +703,8 @@ pub(super) fn trace() {
 }
 
 /// After the walk: what is to be done.
-pub(super) const SIDE: batch::Side = batch::Side { batch: &GUNS, jobs, joined: listeners::give, over, finish };
+pub(super) const SIDE: batch::Side =
+    batch::Side { batch: &GUNS, jobs, joined: listeners::give, over, told, finish };
 
 /// A site's bytes and how many of them count.
 type Bytes = ([u8; 6], usize);
@@ -696,7 +745,16 @@ fn intact(page: Page) -> bool {
     }) && (0..n::CONTROLLERS.len()).all(|v| {
         image::mapped(n::CONTROLLERS[v])
             && drop_entry(v).read::<Address>() == Some(image::address(n::DROP_TARGET[v]))
-    }) && (0..n::MOVE_ENTRIES.len()).all(|e| image::mapped(n::MOVE_ENTRIES[e]) && (e >= n::TURRETS || free(e)))
+    }) && (0..n::MOVE_ENTRIES.len())
+        .all(|e| image::mapped(n::MOVE_ENTRIES[e]) && (e >= n::TURRETS || free(e)))
+}
+
+/// The guns of the vtable `table` answer no where the look at a gun at rest takes it for granted.
+fn never(table: u32) -> bool {
+    n::NEVER.iter().all(|&slot| {
+        let answer = image::address(table).offset(slot).read::<Address>();
+        answer.and_then(|code| code.read::<[u8; 3]>()) == Some(n::NO)
+    })
 }
 
 /// Move entry `e` holds X4's own Move.
@@ -714,6 +772,7 @@ pub(super) fn install(page: Page, mode: u32) -> bool {
     if !intact(page) {
         return false;
     }
+    rest::allow(n::MOVE_ENTRIES.iter().all(|&entry| never(entry - component::slot::MOVE.offset() as u32)));
     let Some(held) = patch::freeze() else { return false };
     let mut ok = true;
     for (i, &(site, _, _)) in n::SITES.iter().enumerate() {
@@ -775,8 +834,7 @@ pub(super) fn restore(page: Page) -> bool {
         let Some(held) = patch::freeze() else { return false };
         for (i, &(site, _, _)) in n::SITES.iter().enumerate() {
             let bit = 1 << i;
-            if ROUTED.get() & bit != 0
-                && bytes(page, i).is_some_and(|(x4, ours)| swap_site(site, &ours, &x4))
+            if ROUTED.get() & bit != 0 && bytes(page, i).is_some_and(|(x4, ours)| swap_site(site, &ours, &x4))
             {
                 ROUTED.set(ROUTED.get() & !bit);
             }
@@ -789,8 +847,18 @@ pub(super) fn restore(page: Page) -> bool {
 /// Fields fg_* of the guns.
 pub(super) fn fields(row: &mut Row<'_>) {
     const NAMES: [&str; 12] = [
-        "fg_steps", "fg_guns", "fg_quiet", "fg_gone", "fg_full", "fg_digest", "fg_ns_sort", "fg_ns_par", "fg_ns_ser",
-        "fg_ns_due", "fg_no_key", "fg_alike",
+        "fg_steps",
+        "fg_guns",
+        "fg_quiet",
+        "fg_gone",
+        "fg_full",
+        "fg_digest",
+        "fg_ns_sort",
+        "fg_ns_par",
+        "fg_ns_ser",
+        "fg_ns_due",
+        "fg_no_key",
+        "fg_alike",
     ];
     let load = |c: &AtomicU64| c.load(Relaxed);
     GUNS.fields(row, NAMES, &REASONS);
@@ -804,6 +872,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
         row.u64(name, load(count));
     }
     listeners::fields(row);
+    rest::fields(row);
     if MODE.load(Relaxed) == 1 {
         row.u64("fg_same", load(&SAME));
         row.u64("fg_diff", load(&DIFFERENT));

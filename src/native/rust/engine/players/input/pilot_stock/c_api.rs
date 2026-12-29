@@ -10,8 +10,8 @@
 //! in both builds (c_shared.h, c_kept_*.h, c_kept_lua.h).
 use core::ffi::{c_char, c_int, c_uint};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::{Address, CText, Ordering};
 
 use super::event_record::{merge_look, record_event};
@@ -747,6 +747,8 @@ x4::c_api! {
         fn axis_recorded() -> i64 = "pstk_axis_recorded";
         fn axis_zeroed() -> i64 = "pstk_axis_zeroed";
         fn cursor_own() -> i64 = "pstk_cursor_own";
+        fn direct_kept() -> i64 = "pstk_direct_kept";
+        fn direct_read() -> i64 = "pstk_direct_read";
         fn slots_armed_c() -> c_int = "pslot_armed != 0";
         fn present_armed_c() -> c_int = "pres_armed != 0";
         fn foot_body_armed_c() -> c_int = "pfbody_armed != 0";

@@ -19,7 +19,8 @@ const HULL_ZERO: f64 = 1e-7;
 const FIND_OBJECT: u32 = 4;
 
 /// The seat's ship (or a shipless passenger's room) died earlier in this frame (pilot_death armed): gone from
-/// the registry, off-universe, or hull at zero; the next pass ends the seat or walk (C's pslot_ship_dying).
+/// the registry, off-universe, hull at zero, or taken away by X4 with its hull whole (a script's order);
+/// the next pass ends the seat or walk (C's pslot_ship_dying).
 pub fn ship_dying(s: *const PslotSlot) -> bool {
     if c_api::death_armed() == 0 {
         return false;
@@ -35,6 +36,9 @@ pub fn ship_dying(s: *const PslotSlot) -> bool {
             || at.offset(component::IN_UNIVERSE.offset).read::<u8>().is_none_or(|in_u| in_u == 0);
     }
     if c_api::death_find_set() == 0 || c_api::death_find(c_api::record_runtime(s), FIND_OBJECT) != ship {
+        return true;
+    }
+    if ship.offset(component::LIFECYCLE).read::<u8>().is_some_and(|life| life != 0) {
         return true;
     }
     matches!(ship.offset(destructible::HULL).read::<f64>(), Some(hull) if hull.abs() < HULL_ZERO)

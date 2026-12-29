@@ -139,6 +139,15 @@ static void test_fpc_base_ui(void) {
     memcpy(player + FPCB_POSITION, &position, 4);
     fpcb_at_seat = 0;
     TEST_FPCB_UI(0, 0x1080, 0);
+    /* Player 1 on foot, slot k's picture from slot k's seat (a presentation scope): player 1's links stay out. */
+    InterlockedExchange(&pres_open, 1);
+    TEST_FPCB_UI(0, 0x1080, 1);
+    TEST_FPCB_UI(1, 0x2080, 1);
+    memcpy(player + FPCB_POSITION, &none, 4); /* slot k on foot as well: X4's pose */
+    TEST_FPCB_UI(1, 0x1080, 0);
+    memcpy(player + FPCB_POSITION, &position, 4);
+    InterlockedExchange(&pres_open, 0);
+    fpcb_ui_kept -= 2;
     fpcb_at_seat = 1;
     fpcb_mode = FPCB_OBSERVE;
     TEST_FPCB_UI(0, 0x1080, 0);

@@ -175,6 +175,33 @@ class DesyncRecordTests(unittest.TestCase):
         lua.execute('gate.created_identities_status = function() return nil end; rows = {}; ticklog.desync_asks(1000, rows)')
         self.assertEqual(list(lua.globals().rows.values()), [])
 
+    def test_the_orders_of_places_around_the_first_unlike_step(self):
+        body = re.search(r'^function ticklog\.desync_ships\(.*?^function ticklog\.desync_orders\(.*?^end$', PROBE, re.S | re.M).group(0)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+          ticklog = {}; rows = {}; orders = {}; sums = {'tick=16 every=16 sums=1/2,3/4,'}
+          function order(tick, object, thing) orders[#orders + 1] = string.format('tick=%d kind=7 object=%016x in=0 thing=%016x by=1', tick, object, thing) end
+          gate = {created_identities_status = function(what, n, list) return what == 3 and (list == 1 and orders[n] or list == 2 and sums[n]) or nil end}
+          function run(status, asked) rows = {}; ticklog.desync_orders(1000, rows, status .. ' ta_orders_rows=' .. #orders, asked) end
+          order(100, 0xabc, 1); order(200, 5, 5); order(300, 5, 0xdef); order(400, 0x77, 5); order(909, 6, 6); order(910, 6, 6); order(1010, 6, 6); order(1011, 0xabc, 6)
+        ''')
+        lua.execute(body)
+        steps = lambda: [int(r.split('tick=')[1].split()[0]) for r in lua.globals().rows.values() if r.startswith('DESYNC_PLACE_ORDER ')]
+        dead = 'ta_large=90/abc/700000201,0/0/0,0/0/0,0/0/0,'
+        unseen = 'tick=990 kind=4 owner=0000000000000001 target=0000000000000def state=0'
+        # near the step all orders; further back those of the large ship that died and of the one that was not seen
+        lua.globals().run(dead, lua.table(unseen))
+        self.assertEqual(steps(), [1010, 910, 300, 100])
+        self.assertEqual(list(lua.globals().rows.values())[-1], 'DESYNC_TARGET_SUMS tick=16 every=16 sums=1/2,3/4,')
+        # somebody that is seen, or was not seen long before, is no reason; and without a ship nothing older is read
+        for quiet in (unseen.replace('kind=4', 'kind=9'), unseen.replace('tick=990', 'tick=979')):
+            lua.globals().run('ta_large=0/0/0,0/0/0,0/0/0,0/0/0,', lua.table(quiet))
+            self.assertEqual(steps(), [1010, 910])
+        # the thick of a fight: the newest 1000, then the older ones of the ship, 400 at most
+        lua.execute('orders = {}; for n = 1, 1500 do order(500, 0xabc, 1) end; for n = 1, 1500 do order(1000, 6, 6) end')
+        lua.globals().run(dead, lua.table())
+        self.assertEqual((steps().count(1000), steps().count(500)), (1000, 400))
+
     def test_rings_not_armed_write_nothing(self):
         rows, dumps = self.lua('')
         self.assertEqual(dumps, [])

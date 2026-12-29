@@ -50,8 +50,9 @@ fn mode_name(mode: i32) -> &'static str {
     }
 }
 
-/// The GRAVIDAR_OVERLAP row: the mode and the joins' waits, then the shadow's tail ('shadow') and the scan's
-/// tail, written by their own functions at the row's end; 0 when a part does not fit or fails.
+/// The GRAVIDAR_OVERLAP row: the mode and the joins' waits, then the shadow's tail ('shadow'), the scan's and
+/// that of a wait that went on, written by their own functions at the row's end; 0 when a part does not fit or
+/// fails.
 pub fn overlap_status(row: &mut Row<'_>) -> c_int {
     let state = &STATE.overlap;
     let mode = state.mode.load(Ordering::SeqCst);
@@ -82,6 +83,14 @@ pub fn overlap_status(row: &mut Row<'_>) -> c_int {
         scanned
     });
     if scanned < 0 {
+        return 0;
+    }
+    let mut worked = 0;
+    row.write_part(|out| {
+        worked = c_api::work_status(out);
+        worked
+    });
+    if worked < 0 {
         return 0;
     }
     if state.first.load(Ordering::Relaxed) != 0 {

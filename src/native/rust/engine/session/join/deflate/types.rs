@@ -40,5 +40,9 @@ pub struct Out {
     pub nbits: u32,
     /// 1 once a reserve failed (sticky).
     pub failed: i32,
+    /// Chain positions tried at most, set before the first chunk; 0: CHAIN.
+    pub depth: u32,
+    /// Not used: the record's size as C has it.
+    pub pad: u32,
 }
-x4::plain_struct!(Out { data, size, cap, bits, nbits, failed });
+x4::plain_struct!(Out { data, size, cap, bits, nbits, failed, depth, pad });

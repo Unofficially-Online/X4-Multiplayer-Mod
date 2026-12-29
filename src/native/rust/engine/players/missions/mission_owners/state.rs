@@ -6,9 +6,10 @@ use x4::{Address, AtomicI64, CText, Cell, c::Opaque};
 
 use super::actor_apply::Changes;
 use super::types::{
-    CREATE_SITES, FACTION_EXPR_BYTES, FIRST, FIRST_SEEN, NOTICE_ROWS, NOTICE_SCRIPTS, NOTICE_SEEN, NoticeRow,
-    ORDER_MAX, OWNERS, OwnerRec, PLACE_DENIED_SCRIPTS, PLACE_SEEN, ROWS_TEXT_BYTES, SCHED_SITES, SHOWN,
-    SITE_BYTES, SLOTS, STATE_TEXT_BYTES, SWITCH_ROWS, ShownRec, SwitchRow, TREE_WATCH, TreeWatch,
+    CREATE_SITES, FACTION_EXPR_BYTES, FIRST, FIRST_SEEN, MOD_SEEN, MODS, NOTICE_ROWS, NOTICE_SCRIPTS,
+    NOTICE_SEEN, NoticeRow, ORDER_MAX, OWNERS, OwnerRec, PLACE_DENIED_SCRIPTS, PLACE_SEEN, ROWS_TEXT_BYTES,
+    SCHED_SITES, SHOWN, SITE_BYTES, SLOTS, STATE_TEXT_BYTES, SWITCH_ROWS, ShownRec, SwitchRow, TREE_WATCH,
+    TreeWatch,
 };
 
 /// The interlocked counters of the status row (C's volatile LONG64s; only counted and read).
@@ -64,6 +65,10 @@ pub struct Counters {
     pub story_asked: AtomicI64,
     /// ...answered by a claim.
     pub story_claimed: AtomicI64,
+    /// Stories somebody held that passed to another slot (STORY_PASS).
+    pub story_passed: AtomicI64,
+    /// The most claims at once.
+    pub most: AtomicI64,
     /// Frames that found a named script through the cache.
     pub first_kept: AtomicI64,
     /// Frames of an unowned script given to a slot by the event's object (shared groups).
@@ -114,6 +119,32 @@ pub struct Counters {
     pub pay_in: AtomicI64,
     /// ...cents they gave (`mpp_pay_out`).
     pub pay_out: AtomicI64,
+    /// Due entries put back because their player did not sit yet (`mpp_held`).
+    pub held: AtomicI64,
+    /// ...in the first step behind a load (`mpp_held_first`).
+    pub held_first: AtomicI64,
+    /// Waiting cues tied anew in their player's frame (`mpp_ties`).
+    pub ties: AtomicI64,
+    /// ...the passes (`mpp_tie_passes`).
+    pub tie_passes: AtomicI64,
+    /// ...cues whose player was not here or whose frame was refused (`mpp_tie_left`).
+    pub tie_left: AtomicI64,
+    /// ...a bound was met, must stay 0 (`mpp_tie_over`).
+    pub tie_over: AtomicI64,
+    /// Leaks opened that a mission's offer stands behind (`mpp_leaks`).
+    pub leaks: AtomicI64,
+    /// ...whose offer went to the player who opened it (`mpp_leak_claims`).
+    pub leak_claims: AtomicI64,
+    /// ...nobody's and left so, must stay 0 (`mpp_leak_none`).
+    pub leak_none: AtomicI64,
+    /// Frames of a mod's script given to whose company the event's object is (`mpp_mod_object`).
+    pub mod_object: AtomicI64,
+    /// ...its parameter is (`mpp_mod_param`).
+    pub mod_param: AtomicI64,
+    /// ...to the slot whose scope was open, or to player 1 behind their own word (`mpp_mod_scoped`).
+    pub mod_scoped: AtomicI64,
+    /// ...by the ships among what its parameters hold (`mpp_mod_held`).
+    pub mod_held: AtomicI64,
     /// Owned frames switched to their owner's scope.
     pub switched: AtomicI64,
     /// ...refused.
@@ -182,6 +213,10 @@ pub struct Counters {
     pub sched_calls: [AtomicI64; SCHED_SITES],
     /// Foreign mission completion/failure/aborted HUD banners suppressed (`mpp_remove_notify_held`).
     pub remove_notify_held: AtomicI64,
+    /// AI frames found by their company: a player 2+ company owns the entity and the controllable it serves.
+    pub ai_company: AtomicI64,
+    /// AI frames on another thread than the frame thread: not asked for their company (wanted 0).
+    pub ai_company_thread: AtomicI64,
 }
 
 /// The module's state (C's statics of players/missions/mission_owners and its Lua file).
@@ -233,6 +268,16 @@ pub struct State {
     pub first_trees: Cell<u32>,
     /// Names given (mpp_first_count).
     pub first_count: Cell<u32>,
+    /// Path keys of the scripts of the session's mods (mpp_mod_names); set at arming by the probe.
+    pub mod_names: Cell<[u64; MODS]>,
+    /// ...how many (mpp_mod_count).
+    pub mod_count: Cell<u32>,
+    /// Script objects once asked for, the lowest bit: a mod's (mpp_mod_seen).
+    pub mod_seen: Cell<[usize; MOD_SEEN]>,
+    /// MPP_NOTICE rows written for their frames (mpp_mod_rows).
+    pub mod_rows: Cell<u32>,
+    /// Player 1's own word to the scripts runs now (mpp_mod_said).
+    pub mod_said: Cell<u32>,
     /// Claims with SLOT_ONCE in the table (mpp_once_count).
     pub once_count: Cell<u32>,
     /// native_gate_notices_per_player (mpp_notices_on); set before step 1.
@@ -317,6 +362,8 @@ pub struct State {
     pub faction_const_patched: Cell<[u8; SITE_BYTES]>,
     /// 1 while our bytes are in (`mpp_faction_const_installed`).
     pub faction_const_installed: Cell<i32>,
+    /// The last step of the hold behind a load, 0 none (`mpp_hold_until`).
+    pub hold_until: Cell<u32>,
     /// 1 while the pay action's Execute is ours (`mpp_pay_installed`).
     pub pay_installed: Cell<i32>,
     /// The mission faction's lookup (mpp_faction_of; tests replace it).
@@ -345,6 +392,14 @@ pub struct State {
     pub switch_rows_read: Cell<u32>,
     /// native_gate_missions_per_player_ai_frames (mpp_ai_on); set before step 1.
     pub ai_on: Cell<i32>,
+    /// native_gate_company_ai_frames (mpp_ai_company_on); set before step 1.
+    pub company_on: Cell<i32>,
+    /// Slot k's own company (a pool faction) as read at `companies_step`, NULL none (mpp_ai_companies).
+    pub companies: Cell<[Opaque; SLOTS + 1]>,
+    /// Some slot 2..N has one (mpp_ai_companies_any).
+    pub companies_any: Cell<bool>,
+    /// The step they were read at + 1, 0 not read (mpp_ai_companies_step).
+    pub companies_step: Cell<u64>,
     /// Slot k's active mission ID while the manager holds another's (mpp_active).
     pub active: Cell<[u64; SLOTS + 1]>,
     /// The canonical ID while a scope is open (mpp_active_saved).
@@ -435,6 +490,11 @@ pub static STATE: State = State {
     first_not: Cell::new([0; FIRST_SEEN]),
     first_trees: Cell::new(0),
     first_count: Cell::new(0),
+    mod_names: Cell::new([0; MODS]),
+    mod_count: Cell::new(0),
+    mod_seen: Cell::new([0; MOD_SEEN]),
+    mod_rows: Cell::new(0),
+    mod_said: Cell::new(0),
     once_count: Cell::new(0),
     notices_on: Cell::new(0),
     groups_on: Cell::new(0),
@@ -477,6 +537,7 @@ pub static STATE: State = State {
     faction_const_original: Cell::new([0; SITE_BYTES]),
     faction_const_patched: Cell::new([0; SITE_BYTES]),
     faction_const_installed: Cell::new(0),
+    hold_until: Cell::new(0),
     pay_installed: Cell::new(0),
     faction_of: Cell::new(Some(super::faction_apply::faction_of_native)),
     faction_saved: Cell::new(Opaque::NULL),
@@ -491,6 +552,10 @@ pub static STATE: State = State {
     switch_rows_written: Cell::new(0),
     switch_rows_read: Cell::new(0),
     ai_on: Cell::new(0),
+    company_on: Cell::new(0),
+    companies: Cell::new([Opaque::NULL; SLOTS + 1]),
+    companies_any: Cell::new(false),
+    companies_step: Cell::new(0),
     changes: Changes::new(),
     active: Cell::new([0; SLOTS + 1]),
     active_saved: Cell::new(0),
@@ -547,6 +612,8 @@ pub static STATE: State = State {
         expect_dropped: ZERO,
         story_asked: ZERO,
         story_claimed: ZERO,
+        story_passed: ZERO,
+        most: ZERO,
         first_kept: ZERO,
         group_frames: ZERO,
         notice_frames: ZERO,
@@ -572,6 +639,19 @@ pub static STATE: State = State {
         pays: ZERO,
         pay_in: ZERO,
         pay_out: ZERO,
+        held: ZERO,
+        held_first: ZERO,
+        ties: ZERO,
+        tie_passes: ZERO,
+        tie_left: ZERO,
+        tie_over: ZERO,
+        leaks: ZERO,
+        leak_claims: ZERO,
+        leak_none: ZERO,
+        mod_object: ZERO,
+        mod_param: ZERO,
+        mod_scoped: ZERO,
+        mod_held: ZERO,
         switched: ZERO,
         switch_refused: ZERO,
         switch_back_fails: ZERO,
@@ -606,10 +686,14 @@ pub static STATE: State = State {
         order_left: ZERO,
         sched_calls: [ZERO; SCHED_SITES],
         remove_notify_held: ZERO,
+        ai_company: ZERO,
+        ai_company_thread: ZERO,
     },
 };
 
-/// C's InterlockedIncrement64 on a counter (the new value unused).
+/// Frame-thread counter increment (preserves C's volatile LONG64 ABI without a locked bus stall).
+#[inline]
 pub fn count(counter: &AtomicI64) {
-    counter.fetch_add(1, x4::Ordering::SeqCst);
+    let next = counter.load(x4::Ordering::Relaxed).wrapping_add(1);
+    counter.store(next, x4::Ordering::Relaxed);
 }

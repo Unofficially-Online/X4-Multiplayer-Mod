@@ -10,7 +10,10 @@
  * function, the unwind codes X4's unwinder applies at that site, read from the image's .pdata (chains
  * flattened, saves moved by the stub's own stack). From the stub's call a walk goes on to the function's
  * caller as it would from the site. The unwind information lives on arenas within reach of the stubs.
- * A return address's first full unwind is kept as a recipe (frame size, register saves) for later walks. */
+ * A return address's first full unwind is kept as a recipe (frame size, register saves) for later walks.
+ * A jumped-to stub needs a nop behind its call when an add rsp, a pop or a jmp follows it: Wine reads those as a
+ * function's end whatever the unwind information says (Windows does not, for version 2) and then takes a word of
+ * X4's frame for the return address. */
 
 /* Entry points (Windows gate):
  *   unwind_stub_add(name, begin, size, site, ops, n)  at arm, by each of 13 modules whose stubs call out

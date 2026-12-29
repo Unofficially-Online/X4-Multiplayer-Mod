@@ -6,13 +6,17 @@
  * waits stays: the cache's thread builds nothing before the first join, so every request of the load still waits.
  *
  * So the joiner would build it at T+1 or T+2. The session builds it when the ship goes up, or never; and its scripts put
- * people into the rooms when it does. Three rules make both sides build the same meshes in the same steps:
+ * people into the rooms when it does. Four rules make both sides build the same meshes in the same steps:
  *   the saver declines a T at which a request of the session's own waits (join_mesh_pending): no save holds it;
  *   the package names the builds of the meshes X4 holds at T, no others (join_mesh_held_terms): the joiner builds those
  *     again for the load's requests and leaves them out of its count; any other build is the session's too and counts;
  *   the admission takes a request back whose object does not want its mesh (join_mesh_requests_forget). X4's thread
  *     then stands before its take, since our gate keeps it there until the first join. If it held a build already, that
- *     request would stay (held). */
+ *     request would stay (held);
+ *   the admission asks for each mesh the session holds that the load did not ask for
+ *     (join_mesh_requests_ask): in every join measured at a big station that was the part a player stands
+ *     in, and the next rebuild of it did nothing at the joiner. */
+#include "x4/navigation/room_mesh.h"
 #define JOIN_MESH_WANTED 0x330u /* X4's sets of runtime IDs in the cache: a root at +8, the number at +0x28 */
 #define JOIN_MESH_WAITING 0x220u /* four, by priority, under the lock at +0x1f0 */
 #define JOIN_MESH_WAITING_EACH 0x40u
@@ -26,7 +30,7 @@
 #define JOIN_MESH_ERASE_CODE 0x8b4820ec83485340ull
 #define JOIN_MESH_ERASE_CODE_8 0xd98b4cd98b480841ull
 typedef struct {
-    uint32_t waiting, unwanted, erased, held, odd;
+    uint32_t waiting, unwanted, erased, held, odd, missing, asked;
 } join_mesh_counts;
 static join_mesh_counts join_mesh; /* the last admission's */
 static uint64_t join_mesh_ids[JOIN_MESH_MAX];
@@ -103,6 +107,14 @@ static int join_mesh_pending(char *why, size_t cap) {
     }
     return 0;
 }
+/* What the count of builds calls the first build of this object's mesh; 0: the session has no name for it. */
+static uint64_t join_mesh_term(uint64_t id) {
+    unsigned klass = WORLD_KEY_NONE;
+    const uint64_t key = join_key(id, &klass);
+    return klass == WORLD_KEY_NONE
+                   ? 0
+                   : nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, key), klass), NMESH_K_GENERATE);
+}
 /* The saver's package: of the n builds the session counted (known, sorted), those of the meshes X4 holds now, into out,
  * in the same order. A map we cannot read whole: all of them. */
 static uint32_t join_mesh_held_terms(const uint64_t *known, uint32_t n, join_nmesh_rec *out) {
@@ -122,11 +134,7 @@ static uint32_t join_mesh_held_terms(const uint64_t *known, uint32_t n, join_nme
         }
         whole = join_mesh.odd == odd;
         for (uint32_t i = 0; i < meshes; i++) {
-            unsigned klass = WORLD_KEY_NONE;
-            const uint64_t key = join_key(join_mesh_ids[i], &klass);
-            const int64_t k = nmesh_term_find(
-                    known, n,
-                    nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, key), klass), NMESH_K_GENERATE));
+            const int64_t k = nmesh_term_find(known, n, join_mesh_term(join_mesh_ids[i]));
             if (k >= 0) {
                 held[k] = 1;
             }
@@ -209,5 +217,59 @@ static void join_mesh_requests_forget(uint64_t tick) {
                            join_mesh.held, join_mesh.odd, names);
     if (n > 0 && n < (int)sizeof(row)) {
         crash_note_write(row, n);
+    }
+}
+
+/* Ask for the session's meshes nobody asked for: `term` names the n it holds, `asked` marks those the load
+ * wants. Only an object a player is near holds one, so the package's levels lead to them. */
+static void join_mesh_ask_each(unsigned char *cache, const uint64_t *term, uint32_t n,
+                               unsigned char *asked) {
+    const join_tables *s = &join_rx.t;
+    join_tables mine;
+    memset(&mine, 0, sizeof(mine));
+    if (join_world_ids(&mine)) {
+        if (mine.nids > 1) {
+            qsort(mine.ids, mine.nids, sizeof(*mine.ids), join_id_portable_cmp);
+        }
+        for (uint32_t i = 0; i < s->nattn; i++) {
+            const int close = s->attn[i].level >= JOIN_ATTN_NEAR;
+            const uint64_t id = close ? join_runtime_of(&mine, s->attn[i].portable) : 0;
+            const int64_t k = id ? nmesh_term_find(term, n, join_mesh_term(id)) : -1;
+            unsigned char *object = k >= 0 && !asked[k] ? join_object(id) : NULL;
+            if (object && rmesh_ask(object) && join_mesh_has(cache + JOIN_MESH_WANTED, id)) {
+                asked[k] = 1;
+                ++join_mesh.asked;
+            }
+        }
+    }
+    join_tables_free(&mine);
+}
+/* In the admission, behind join_mesh_requests_forget: what the session holds and the load does not want. */
+static void join_mesh_requests_ask(uint64_t tick, const uint64_t *term, uint32_t n) {
+    unsigned char *cache = join_mesh_cache(), *asked = n ? calloc(n, 1) : NULL;
+    if (!cache || !asked) {
+        free(asked);
+        return;
+    }
+    const uint32_t wanted = join_mesh_list(cache + JOIN_MESH_WANTED);
+    uint32_t found = 0;
+    for (uint32_t i = 0; i < wanted; i++) {
+        const int64_t k = nmesh_term_find(term, n, join_mesh_term(join_mesh_ids[i]));
+        if (k >= 0 && !asked[k]) {
+            asked[k] = 1;
+            ++found;
+        }
+    }
+    join_mesh.missing = n - found;
+    if (join_mesh.missing) {
+        join_mesh_ask_each(cache, term, n, asked);
+    }
+    free(asked);
+    char row[160];
+    const int len = snprintf(row, sizeof(row),
+                             "JOIN_MESH_ASKED tick=%llu session=%u load=%u missing=%u asked=%u\r\n",
+                             (unsigned long long)tick, n, wanted, join_mesh.missing, join_mesh.asked);
+    if (len > 0 && len < (int)sizeof(row)) {
+        crash_note_write(row, len);
     }
 }

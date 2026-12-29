@@ -2,16 +2,14 @@
 //! answered with NGPONG and the hold time, NGGO), the socket drained without blocking, and the wait for the next
 //! tick's permit. Time values decide only stops, resends and the pong's hold, never which inputs a tick gets.
 use x4::data::timer;
-use x4::net::{
-    RECV_TRANSIENT_LIMIT, is_idle_recv_error, is_recoverable_recv_error, recv_error_label,
-};
+use x4::net::{RECV_TRANSIENT_LIMIT, is_idle_recv_error, is_recoverable_recv_error, recv_error_label};
 use x4::{Row, image, math};
 
 use super::c_api::count_ready;
 use super::c_api::{
     completed_tick, decode_decimal, elapsed_us, own_slot, receive_bulk_lane, receive_sync_view,
-    relay_bytes_queued, relay_recv, relay_send, session_timeout_ms, session_token, set_wait_game_delta,
-    step_watch_wait, step_watch_waited, wait_game_delta, wait_game_time, window_closed,
+    relay_bytes_queued, relay_recv, relay_send, session_timeout_ms, session_token, set_report_copies,
+    set_wait_game_delta, step_watch_wait, step_watch_waited, wait_game_delta, wait_game_time, window_closed,
 };
 use super::copies_decode::receive_copy;
 use super::directs_read::{Ready, drain_direct, receive_addresses, wait_either};
@@ -21,11 +19,12 @@ use super::heads_encode::{encode_head, usable};
 use super::parts_join::receive_part;
 use super::permits_apply::take;
 use super::permits_decode::receive_permit;
+use super::ports_renew::Ports;
 use super::reports_write::{ask_lost, resend_overdue};
 use super::state::STATE;
 use super::types::{
-    DRAIN_MAX, FWD_TOP_MAX, HEAD_BYTES, PONG_BYTES, PONG_HELD_MAX_US, STOP_CLOCK_DRIFT, STOP_DROPPED,
-    STOP_RELAY, STOP_SOCKET, STOP_TIMEOUT, STOP_WINDOW_CLOSED,
+    CARRY_MAX, DRAIN_MAX, FWD_TOP_MAX, HEAD_BYTES, PONG_BYTES, PONG_HELD_MAX_US, STOP_CLOCK_DRIFT,
+    STOP_DROPPED, STOP_RELAY, STOP_SOCKET, STOP_TIMEOUT, STOP_WINDOW_CLOSED,
 };
 
 /// Whether `text` is exactly `<kind>|5|<token>|<slot>|<decimal>` (C's adapt_matches); the decimal into `value` when
@@ -86,6 +85,13 @@ pub fn read_datagram(reply: &mut [u8], count: usize, held_us: u64) -> u32 {
             && value <= u64::from(FWD_TOP_MAX)
         {
             STATE.forward_top.set(value as u32);
+        }
+        return 0;
+    }
+    if matches(text, "NGCARRY", &mut value) {
+        // this line loses packets, or no longer (1): what a new report takes along
+        if (1..=u64::from(CARRY_MAX)).contains(&value) {
+            set_report_copies(value as u32);
         }
         return 0;
     }
@@ -192,8 +198,17 @@ fn relay_gone(want: u64, pinged: bool, silent_ms: u64, timeout: u32) -> bool {
     (want <= 1 || pinged) && silent_ms > u64::from(timeout.min(SILENT_MS))
 }
 
-/// Waits for the permit of completed+1 and takes it (C's adapt_wait): 0 when taken, otherwise the stop reason.
+/// Waits for the permit of completed+1 and takes it (C's adapt_wait): 0 when taken, otherwise the stop reason. A line
+/// that is not heard any more gets a second port meanwhile (ports_renew.rs); one port is left behind the wait.
 pub fn wait(reply: &mut [u8]) -> u32 {
+    let mut ports = Ports::one();
+    let stop = wait_by(reply, &mut ports);
+    ports.end(completed_tick().wrapping_add(1), stop);
+    stop
+}
+
+/// The wait itself.
+fn wait_by(reply: &mut [u8], ports: &mut Ports) -> u32 {
     let want = completed_tick().wrapping_add(1);
     let start_ms = x4::net::tick_count_ms();
     let mut heard = (STATE.pings.get(), start_ms); // the pings answered, and when the newest one was
@@ -210,6 +225,7 @@ pub fn wait(reply: &mut [u8]) -> u32 {
         if window_closed() {
             return STOP_WINDOW_CLOSED;
         }
+        ports.look(want > 1 && heard.0 != 0, heard.1, now_ms);
         let reason = drain(reply);
         if reason != 0 {
             return reason;
@@ -296,9 +312,9 @@ fn silent_relay_ends_the_wait() {
 #[test]
 fn transient_recv_errors_continue_fatal_ones_stop() {
     use x4::net::{
-        WSA_IO_PENDING, WSAECONNABORTED, WSAECONNREFUSED, WSAECONNRESET, WSAEHOSTUNREACH, WSAEINTR, WSAEMSGSIZE,
-        WSAENETDOWN, WSAENETRESET, WSAENETUNREACH, WSAENOBUFS, WSAENOTSOCK, WSAETIMEDOUT, WSAEWOULDBLOCK,
-        is_transient_recv_error,
+        WSA_IO_PENDING, WSAECONNABORTED, WSAECONNREFUSED, WSAECONNRESET, WSAEHOSTUNREACH, WSAEINTR,
+        WSAEMSGSIZE, WSAENETDOWN, WSAENETRESET, WSAENETUNREACH, WSAENOBUFS, WSAENOTSOCK, WSAETIMEDOUT,
+        WSAEWOULDBLOCK, is_transient_recv_error,
     };
     for idle in [WSAETIMEDOUT, WSAEWOULDBLOCK, WSAEINTR] {
         assert!(is_transient_recv_error(idle));

@@ -9,6 +9,7 @@
  * other question gets X4's own answer.
  * Status: kept_ends=ended/unlike[@step:object:level] (this PC's own), owed=slot:count:object:level:stored:now,..
  * (around each player, up to the sector, the objects whose two answers differ: the same on every PC). */
+#ifndef X4MP_RUST_VIEW_POINTS
 
 /* X4's answer to "is it active at this level?": the object, the level, whose parents are asked (0: the
  * simulation's, 1: the picture's). X4 compares the low byte. */
@@ -132,3 +133,4 @@ static int view_owed_text(char *out, size_t capacity, int n) {
     out[n] = 0;
     return n;
 }
+#endif

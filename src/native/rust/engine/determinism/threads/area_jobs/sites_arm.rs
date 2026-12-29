@@ -5,7 +5,8 @@ use x4::CText;
 
 use super::c_api;
 use super::state::STATE;
-use super::types::SITES;
+use super::types::{PROBE_SITE, SITES};
+use crate::perf::probe_helpers;
 
 /// Why a site is not in: its pins differ (C's areaj_pin_why).
 const PIN_WHY: [CText; SITES] =
@@ -48,17 +49,21 @@ pub fn sites_arm() -> bool {
             STATE.why.set(*site_why);
         }
     }
+    if c_api::site_installed(PROBE_SITE) {
+        probe_helpers::install(c_api::site_body(PROBE_SITE));
+    }
     installed_count() == SITES as i32
 }
 
-/// gate.area_jobs_defer(on), after gate.area_jobs(1): true when the post site is ours (on) or deferral is off
-/// (C's areaj_defer_set).
+/// gate.area_jobs_defer(on), after gate.area_jobs(1): true when the post site is ours and PostEvent is the known
+/// one (on), or deferral is off (C's areaj_defer_set).
 pub fn defer_set(on: bool) -> bool {
     if !on {
         STATE.defer_on.set(0);
         return true;
     }
-    if installed_count() != SITES as i32 || !c_api::post_install() {
+    let answers = x4::require::pin_ok(&x4::data::event_source::function::POST_EVENT);
+    if installed_count() != SITES as i32 || !answers || !c_api::post_install() {
         return false;
     }
     STATE.defer_on.set(1);

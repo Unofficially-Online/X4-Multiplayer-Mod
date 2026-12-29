@@ -204,6 +204,38 @@ static void semantics(void) {
         }
     }
 }
+/* A ship that X4's refresh has nothing to do for: who asked last where it is does not count, the rest does. */
+static void quiet_stamp(void) {
+    world_nav_snapshot a, b;
+    unsigned char ta[79], tb[79], ma[190], mb[190], ra[99], rb[99];
+    const unsigned char none[12] = {0};
+    const double never = -1.0; /* a new ship: nobody has asked, no bank */
+    const uint32_t no_bank = 2;
+    fixture();
+    TEST(capture(&a));
+    for (unsigned loud = 0; loud < 8; loud++) { /* 1..6: one of the three things in one of the banks */
+        const int quiet = !loud || loud == 7;
+        for (unsigned p = 0; p < 2; p++) {
+            const int here = !quiet && (loud - 1u) % 2u == p;
+            const double waypoint = here && loud <= 2 ? 11.5 : loud == 7 ? WORLD_NAV_WAYPOINT_LIMIT : -1.0;
+            memcpy(a.banks[p] + X4_OFF_PATHING_STATE_APPROACHING_WAYPOINT_TIME, &waypoint, sizeof(waypoint));
+            a.banks[p][X4_OFF_PATHING_STATE_ARRIVED] = 1;
+            a.banks[p][X4_OFF_PATHING_STATE_NOTIFIED] = !(here && loud > 2 && loud <= 4);
+            a.pending[p][0] = here && loud > 4 ? 101 : 0;
+        }
+        encode(&a, ta, ma, ra);
+        b = a;
+        memcpy(b.nav, &never, sizeof(never));
+        memcpy(b.nav + sizeof(never), &no_bank, sizeof(no_bank));
+        encode(&b, tb, mb, rb);
+        TEST((memcmp(ta, tb, sizeof(ta)) == 0) == quiet);
+        TEST((memcmp(ta + 4, none, sizeof(none)) == 0) == quiet);
+        TEST(memcmp(ra, rb, sizeof(ra))); /* the raw sum keeps it */
+        b.links.attention ^= 1;
+        encode(&b, tb, mb, rb);
+        TEST(memcmp(ta, tb, sizeof(ta)));
+    }
+}
 static void failures(void) {
     world_nav_snapshot s;
     fixture();
@@ -592,6 +624,7 @@ int main(int argc, char **argv) {
     TEST(world_identity_record(101, 1001) && world_identity_record(102, 1002) &&
          world_identity_record(103, 1003) && world_identity_record(901, 1001));
     semantics();
+    quiet_stamp();
     failures();
     production_record();
     exports(argc == 3 ? argv[2] : NULL);

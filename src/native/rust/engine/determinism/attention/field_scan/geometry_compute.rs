@@ -2,11 +2,14 @@
 //! draw and its inverse, and the margins (C's fsc_take and fsc_build). Doubles in C's exact association.
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // C's `!(x < y)` keeps a NaN on the refusing side
 #![allow(clippy::needless_range_loop)] // C's index loops over parallel arrays, kept side by side with the C
-use core::sync::atomic::Ordering::SeqCst;
+use core::ffi::CStr;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering::{Relaxed, SeqCst};
 
 use x4::Address;
 use x4::data::{capsule_group, field_generate_frame as frame, region, spline_tube};
 use x4::math::sqrt;
+use x4::net;
 
 use super::c_api::{self, FALLOFF_EXCLUDED, FALLOFF_EXCLUDED_END, FALLOFF_INCLUDED, FALLOFF_INCLUDED_END};
 use super::c_api::{BOUNDARY_SHAPE, FALLOFF_MOVE, FALLOFF_ROTATION, FIELD_NEAR_SLOT, FIELD_OFFSET_SLOT};
@@ -15,7 +18,19 @@ use super::fault_latch::odd_latch;
 use super::shapes_read::vtable_entry;
 use super::shapes_read::{FLOAT_BYTES, POINTER_BYTES, abs3_compute, boundary_read, float_read, shape_read};
 use super::state::STATE;
-use super::types::{Context, GROUPS, INCLUDED, SHAPES_MAX, boundary, odd, why};
+use super::types::{Context, GROUPS, Group, INCLUDED, SHAPES_MAX, Shape, boundary, odd, why};
+
+/// The switch of the flat ends: 0 turns them off, and every shape is a capsule around its axis as before.
+const ENDS_SWITCH: &CStr = c"X4MP_FIELD_ENDS";
+/// See `ENDS_SWITCH`, as read at the last arming.
+static ENDS_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Read `ENDS_SWITCH` (C's fsc_reset).
+pub(super) fn ends_read() {
+    let mut value = [0; 4];
+    let is_off = net::environment_variable(ENDS_SWITCH, &mut value) == 1 && value[0] == b'0';
+    ENDS_OFF.store(is_off, Relaxed);
+}
 
 /// One capsule into the fill's list at `at`: 1 taken, 0 not a shape of ours, -1 not a number (C's fsc_take).
 fn shape_take(c: &Context, index: usize, at: usize, shape: Address, group: u32) -> i32 {
@@ -422,6 +437,7 @@ fn margins_compute(c: &Context, index: usize, at: usize, next: u32, size: f64, s
         h.r2.set(radius * radius);
         h.lo.set([0; 3]);
         h.hi.set([u32::MAX; 3]);
+        ends_compute(h, &c.group[h.group.get() as usize], size);
     }
     c.shapes.set(at as u32);
     c.groups.set(next);
@@ -430,9 +446,24 @@ fn margins_compute(c: &Context, index: usize, at: usize, next: u32, size: f64, s
     true
 }
 
+/// A shape's flat ends, each moved out by X4's float error (C's fsc_ends): a point before a or past b is outside
+/// whatever its distance. The error grows with the place, not with the radius: 2e-6 of the sizes it is made from
+/// (all of X4's roundings on the way come to 1.3e-6), twice that in a tube's own space. A sphere has d = 0 and no ends.
+fn ends_compute(h: &Shape, g: &Group, size: f64) {
+    if ENDS_OFF.load(Relaxed) {
+        return h.ends.set([f64::NEG_INFINITY, f64::INFINITY]);
+    }
+    let (a, d) = (h.a.get(), h.d.get());
+    let end = [a[0] + d[0], a[1] + d[1], a[2] + d[2]];
+    let places = size + g.size.get() + abs3_compute(&a) + abs3_compute(&end);
+    let error = 2e-6 * places * g.scale.get() * (if h.group.get() != 0 { 2.0 } else { 1.0 }) + 0.01;
+    let slack = error * sqrt(h.dd.get());
+    h.ends.set([-slack, h.dd.get() + slack]);
+}
+
 /// The inverse of the draws' matrix (its columns are col[0..2]): row k is col[k+1] x col[k+2] over the
 /// determinant; boxed 0 for a sheared or flat cell (the capsule test alone).
-fn inverse_compute(g: &super::types::Group, m: &[[f64; 3]; 3]) {
+fn inverse_compute(g: &Group, m: &[[f64; 3]; 3]) {
     let c0 = [
         m[1][1] * m[2][2] - m[1][2] * m[2][1],
         m[1][2] * m[2][0] - m[1][0] * m[2][2],

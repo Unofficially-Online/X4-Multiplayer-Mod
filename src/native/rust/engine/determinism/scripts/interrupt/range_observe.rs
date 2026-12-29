@@ -6,14 +6,14 @@ use core::cell::Cell as Local;
 use x4::c::Opaque;
 use x4::data::{ai_script_context, exec_state};
 use x4::guard::{self, Flow};
-use x4::{Address, Cell, Ordering, os, tls};
+use x4::{Address, Cell, Ordering, os, script_cuts, tls};
 
 use super::c_api;
 use super::sample_begin::{rng_value, sample_begin, sample_end, unwind_fault};
 use super::state::STATE;
 use super::types::{
-    FRAME_BYTES, FrameScope, KIND_RANGE, PilotScope, RANGE_MIX, RUN_THUNK, Run, RunFn, SCRIPT_TEXT,
-    SEED_DOMAIN,
+    FRAME_BYTES, FrameScope, KIND_RANGE, OPTION_NPC_DIAG, PilotScope, RANGE_MIX, RUN_THUNK, Run, RunFn,
+    SCRIPT_TEXT, SEED_DOMAIN,
 };
 
 /// X4's run-range call entered from `back` (C's interrupt_run: X4's own function through the slot's copied
@@ -35,6 +35,30 @@ pub extern "C" fn run_body(
 pub fn range_observe(original: RunFn, rng: Address, run: Run, caller: usize) -> usize {
     let frame = FrameScope(Cell::new([0; FRAME_BYTES]));
     let scoped = c_api::range_scope_enter(&frame, &run, rng);
+    // Normal play without NPC diag or fixture seeding: pilot_begin returns 0, sample_begin returns None,
+    // restore_rng is false, and interrupt_current is NULL, so collapse all three SEH frames into one and
+    // skip PilotScope, run_context guarded reads, and inner GetLastError/SetLastError.
+    if c_api::boot_options() & OPTION_NPC_DIAG == 0
+        && c_api::gate_play_mode() != 0
+        && STATE.seeded.get() == 0
+        && c_api::interrupt_current().is_null()
+        && script_cuts::taken(script_cuts::INTERRUPT)
+    {
+        return guard::finally_flow(
+            || Flow::Done(original(run.exec, run.program, run.begin, run.end, run.mode)),
+            |abnormal| {
+                if abnormal {
+                    unwind_fault(None, false);
+                }
+                if scoped != 0 {
+                    c_api::scope_leave(&frame, scoped, rng, abnormal);
+                }
+            },
+        );
+    }
+    if scoped == 0 && script_cuts::on(script_cuts::INTERRUPT) {
+        return range_observe_native(original, rng, run, caller);
+    }
     guard::finally_flow(
         || Flow::Done(range_observe_native(original, rng, run, caller)),
         |abnormal| c_api::scope_leave(&frame, scoped, rng, abnormal),

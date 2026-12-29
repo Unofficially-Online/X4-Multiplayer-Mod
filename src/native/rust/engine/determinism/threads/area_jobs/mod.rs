@@ -1,6 +1,7 @@
 //! Area jobs: three background jobs of the simulation take effect at the tick of their request on every PC. The
 //! three QueueJob calls (a resource area query, a construction sequence, a probe's scan) go through stubs on the
-//! slots' near page to our filter: the last two run at once on the asking thread with a job thread's context;
+//! slots' near page to our filter: the last two run at once on the asking thread with a job thread's context (the
+//! probe's scan leaves only its event at once, its number is worked out beside: perf/probe_helpers);
 //! the area job runs on X4's job thread and its one post is made 30 ticks after the request (stop 259 when it
 //! does not end). Kept C: the pinned site table, the post site's install on its own page.
 //! C twin: determinism/threads/area_jobs.h.
@@ -20,3 +21,5 @@ mod state;
 mod status_write;
 mod types;
 mod window_set;
+
+pub(crate) use jobs_apply::{at_step, in_job_context};

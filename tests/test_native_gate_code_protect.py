@@ -50,6 +50,38 @@ class CodeProtectTest(unittest.TestCase):
         self.assertLess(freeze.index('cprot_enter();'), freeze.index('SuspendThread('))
         self.assertIn(code('static void pmath_thaw(void) {pmath_resume();cprot_leave();}'), code(PMATH))
 
+    def test_nobody_halts_a_thread_without_the_lock(self):
+        """Two threads that halt each other in the same moment both stand for good (two games stood in step 1 behind a
+        load): whoever halts a thread has the freezer's lock, from before the halt until behind the resume."""
+        found = {}
+        for path in sorted(ENGINE.rglob('*.h')) + sorted(ENGINE.rglob('*.c')):
+            if {'tests', 'linux'} & set(path.relative_to(ENGINE).parts):
+                continue
+            text = path.read_text(encoding='utf-8')
+            for at in (m.start() for m in re.finditer(r'\bSuspendThread\(', text)):
+                start = max(text.rfind('\n}\n', 0, at), 0)   # the function it stands in, and what is said above it
+                body, here = text[start:text.index('\n}\n', at)], at - start
+                name = path.relative_to(ENGINE).as_posix()
+                found[name] = found.get(name, 0) + 1
+                took = max(body.rfind('cprot_enter();', 0, here), body.rfind('cprot_try_enter()', 0, here))
+                self.assertGreater(took, -1, name)
+                self.assertNotIn('cprot_leave();', body[took:here], name)
+                if name != 'determinism/float/portable_math/c_freezer.h':   # its thaw leaves it, the test above
+                    self.assertLess(body.index('ResumeThread(', here), body.rindex('cprot_leave();'), name)
+        self.assertEqual(found, dict.fromkeys(('determinism/float/portable_math/c_freezer.h',
+                                               'determinism/physics/mass_traffic/passes.h',
+                                               'diagnostics/census/sample_profile/sampler.h',
+                                               'diagnostics/watches/step_watch/stacks.h',
+                                               'session/join/join_watch/refwatch.h'), 1))
+        rust = ROOT / 'src/native/rust'
+        halts = [p.relative_to(rust).as_posix() for p in sorted(rust.rglob('*.rs'))
+                 if '.suspend()' in p.read_text(encoding='utf-8')]
+        self.assertEqual(halts, ['engine/diagnostics/census/sample_profile/sampler_run.rs', 'x4/src/patch/freeze.rs',
+                                 'x4/src/selftest/os.rs', 'x4/src/thread/find.rs'])   # os.rs: a test program's own thread
+        for name in (halts[0], halts[3]):
+            text = (rust / name).read_text(encoding='utf-8')
+            self.assertLess(text.index('HaltLock::try_take()'), text.index('.suspend()'), name)
+
     def test_stop_row_outside_frame(self):
         stopped = PROBE.index('function ticklog.stopped(reason)')
         row = PROBE.index("ticklog.write('CODE_PROTECT_STOP '..tostring(gate.code_protect_status()))")

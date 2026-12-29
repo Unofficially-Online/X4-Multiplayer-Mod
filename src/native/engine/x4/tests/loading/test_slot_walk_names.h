@@ -109,6 +109,29 @@ static void test_slotw_two_tables(test_slotw_pc *a, test_slotw_pc *b) {
     assert(test_slotw_walk_names(b, 0, two) == 7 && !strcmp(one, two) && slotw.numbers == numbers);
     slotw.menu = 0;
 }
+/* A late join's package names a shield group: every name has one key on both PCs, whatever its number. */
+static void test_slotw_keys(test_slotw_pc *a, test_slotw_pc *b) {
+    uint32_t of_a[TEST_SLOTW_NAMES + 1], key = 0;
+    test_slotw_use(a);
+    for (uint32_t i = 0; i <= TEST_SLOTW_NAMES; i++) {
+        assert(slotw_number_key(i, &of_a[i]));
+        for (uint32_t j = 0; j < i; j++) {
+            assert(of_a[i] != of_a[j]);
+        }
+    }
+    assert(!slotw_number_key(TEST_SLOTW_NAMES + 1, &key) && !key);
+    test_slotw_use(b);
+    unsigned moved = 0;
+    for (uint32_t i = 0, j; i <= TEST_SLOTW_NAMES; i++) {
+        for (j = 0; slotw_number_key(j, &key) && key != of_a[i]; j++) {
+        }
+        assert(j <= TEST_SLOTW_NAMES);
+        moved += i != j;
+    }
+    assert(moved > 3);
+    memset(X4P(SLOTW_STRINGS), 0, 8);
+    assert(!slotw_number_key(1, &key));
+}
 static void test_slotw_name_edges(test_slotw_pc *a) {
     static const unsigned char x4[TEST_SLOTW_NAMES] = {3, 2, 0, 1, 4, 5, 6, 7, 8, 9};
     char out[256];
@@ -233,6 +256,7 @@ static void test_slotw_by_name(void) {
     memcpy(&none, X4P(SLOTW_NO_NAME), 4);
     slotw.named = slotw.moved = slotw.unnamed = slotw.numbers = 0;
     test_slotw_two_tables(&a, &b);
+    test_slotw_keys(&a, &b);
     test_slotw_name_edges(&a);
     test_slotw_marks();
     test_slotw_stub_runs(&a);

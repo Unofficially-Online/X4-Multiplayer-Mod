@@ -148,6 +148,34 @@ class TheNameOnItsWay(Folder):
         data = landisco.encode('0123456789ab-0123456789ab', None, name, 47001, 1, 2, ['192.168.0.2'])
         self.assertEqual(landisco.decode(data, '192.168.0.2')['name'], NAME)
 
+class AnyFolder(Folder):
+    def test_a_game_folder_of_any_name_gets_its_view(self):
+        """A process whose own encoding is not UTF-8 (ASCII here, a code page on Windows): the view's marker file holds
+        the game folder's path."""
+        code = ('import os\nfrom pathlib import Path\nfrom lockstep.launcher import game\n'
+                'folder = Path(sys.argv[1]) / os.fsdecode(NAME.encode("utf-8"))\nfolder.mkdir()\n'
+                '(folder / "X4.exe").write_bytes(b"x")\nview = Path(sys.argv[1]) / "view"\n'
+                'game.create_view(folder, view, log=lambda text: None)\n'
+                'assert (view / game.MARKER).is_file() and (view / "X4.exe").is_file()\n')
+        env = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0', PYTHONDONTWRITEBYTECODE='1')
+        done = subprocess.run([sys.executable, '-c', HEAD + code, str(self.dir)], env=env, capture_output=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr.decode('ascii', 'replace')[-600:])
+
+    def test_no_text_file_is_written_in_the_pcs_code_page(self):
+        """Every write_text of the launcher names its encoding; json.dumps alone needs none (it is ASCII)."""
+        found = []
+        for path in sorted(LAUNCHER.glob('*.py')):
+            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'write_text'):
+                    continue
+                if isinstance(node.func.value, ast.Name) and node.func.value.id == 'steamlib' or len(node.args) > 1:
+                    continue
+                text = ast.unparse(node.args[0]) if node.args else ''
+                if any(k.arg == 'encoding' for k in node.keywords) or text.startswith('json.dumps(') and 'ensure_ascii' not in text:
+                    continue
+                found.append(f'{path.name}:{node.lineno}')
+        self.assertEqual(found, [])
+
 
 if __name__ == '__main__':
     unittest.main()

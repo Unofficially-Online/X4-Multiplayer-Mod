@@ -21,6 +21,7 @@ fn armed_fields(row: &mut Row<'_>) {
         .i64("claims", v(&c.claims))
         .i64("gone", v(&c.claim_gone))
         .i64("full", v(&c.full))
+        .i64("most", v(&c.most))
         .i64("frames", v(&c.frames))
         .i64("entered", v(&c.entered))
         .i64("inside", v(&c.inside))
@@ -61,12 +62,21 @@ fn faction_fields(row: &mut Row<'_>) {
         .append_i64(v(&c.faction_same))
         .append_text("/")
         .append_i64(v(&c.faction_changed));
-    row.key("story").append_i64(v(&c.story_asked)).append_text("/").append_i64(v(&c.story_claimed));
+    row.key("story").append_i64(v(&c.story_asked));
+    for counter in [&c.story_claimed, &c.story_passed] {
+        row.append_text("/").append_i64(v(counter));
+    }
     row.key("ai").append_int(STATE.ai_on.get());
     for counter in [&c.ai_frames, &c.ai_entered, &c.ai_inside, &c.ai_conflicts, &c.ai_refused, &c.ai_aboard] {
         row.append_text("/").append_i64(v(counter));
     }
     row.i64("ai_scrap", v(&c.ai_scrapped));
+    row.key("company")
+        .append_int(STATE.company_on.get())
+        .append_text("/")
+        .append_i64(v(&c.ai_company))
+        .append_text("/")
+        .append_i64(v(&c.ai_company_thread));
     let installed = STATE.sched_installed.get();
     row.key("sched").append_int(installed[0] + installed[1] + installed[2]);
     for counter in &c.sched_calls {
@@ -192,5 +202,17 @@ pub fn status(row: &mut Row<'_>) {
     }
     if row.fits() {
         super::pay_apply::status(row);
+    }
+    if row.fits() {
+        super::hold_apply::status(row);
+    }
+    if row.fits() {
+        super::ties_apply::status(row);
+    }
+    if row.fits() {
+        super::leak_latch::status(row);
+    }
+    if row.fits() {
+        super::mod_events_resolve::status(row);
     }
 }

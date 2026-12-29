@@ -47,11 +47,7 @@ pub(crate) fn needs_guidance_hud_refresh(
     if !was_guidance {
         return false;
     }
-    if now != put {
-        displayed_after != now
-    } else {
-        put != 0 && !put_still_present
-    }
+    if now != put { displayed_after != now } else { put != 0 && !put_still_present }
 }
 
 /// An MD (md) or AI frame begins outside every scope: slot 1's simulation value, or for a Guidance frame
@@ -87,20 +83,21 @@ pub fn a1_enter_cue(md: bool, cue_at: Address) -> u32 {
         STATE.active.set_at(1, active_keep(m, 1, STATE.active.at(1), now));
         count(&STATE.counts.a1_outside);
     }
-    let local = local_slot();
     let guidance = is_guidance_frame(
         md,
         md && frame_is_guidance(),
         md && !cue_at.is_null() && cue_of_module(cue_at, b"Guidance"),
     );
     STATE.a1_guidance.set(i32::from(guidance));
-    let want = if guidance { display(m, local) } else { STATE.active.at(1) };
+    let want = if guidance { display(m, local_slot()) } else { STATE.active.at(1) };
     if want != now {
         active_put(m, want);
         count(&STATE.counts.a1_swaps);
+        STATE.a1_put.set(want);
+        sample_into(m.offset(mission_manager::ACTIVE_ID), &STATE.a1_put);
+    } else {
+        STATE.a1_put.set(now);
     }
-    STATE.a1_put.set(want);
-    sample_into(m.offset(mission_manager::ACTIVE_ID), &STATE.a1_put);
     STATE.a1_open.set(1);
     if !guidance {
         course_look(m, 1);
@@ -147,9 +144,11 @@ pub fn a1_leave() {
     let out = if local == 1 { display(m, 1) } else { STATE.active.at(1) };
     if out != now {
         active_put(m, out);
+        STATE.a1_left.set(out);
+        sample_into(m.offset(mission_manager::ACTIVE_ID), &STATE.a1_left);
+    } else {
+        STATE.a1_left.set(now);
     }
-    STATE.a1_left.set(out);
-    sample_into(m.offset(mission_manager::ACTIVE_ID), &STATE.a1_left);
     if refresh_hud {
         if let Some(test) = STATE.hud_refresh_test.get() {
             test();

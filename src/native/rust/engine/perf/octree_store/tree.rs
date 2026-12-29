@@ -5,9 +5,7 @@ use x4::data::object_nav_octree_builder as builder;
 use x4::data::{allocator, memory, nav_octree_builder, std_string};
 use x4::{image, mem};
 
-use super::shapes::{
-    BOUNDS_AT, ENTRY, ENTRY_PLACE, GEOMETRY_MESH, GEOMETRY_NAME, Key, PART, PARTS_AT,
-};
+use super::shapes::{BOUNDS_AT, ENTRY, ENTRY_PLACE, GEOMETRY_MESH, GEOMETRY_NAME, Key, PART, PARTS_AT};
 
 /// Bytes of X4's octree: a count of its users, the origin at +0x10, the size at +0x20, the cells' vector at +0x28,
 /// the depth at +0x40. READING of the end of NavOctreeBuilder (0x1094220 to 0x109431e), as is the rest below.
@@ -170,7 +168,8 @@ pub(super) fn work_out(x4: &X4Side, key: &Key) -> Option<Tree> {
     let count = key.with(|words| (words.len() - PARTS_AT) / PART);
     let own = [builder::proposed::SIZE as usize / 8, count * ENTRY, count * GEOMETRY_WORDS];
     let block = CBlock::<u64>::allocate(own.iter().sum())?;
-    let [at, entries, geometries] = [0, own[0], own[0] + own[1]].map(|word| block.as_ptr() as usize + word * 8);
+    let [at, entries, geometries] =
+        [0, own[0], own[0] + own[1]].map(|word| block.as_ptr() as usize + word * 8);
     let [no, yes] = [nothing as Slot as usize, yes as Slot as usize];
     let table: [usize; SLOTS] = [no, no, x4.fill, yes, yes];
     block.with_mut(|all| {
@@ -246,7 +245,8 @@ struct StandIn {
 }
 
 /// See `StandIn`.
-static STAND_IN: StandIn = StandIn { table: &[copy_name; 0x12f0 / 8 + 1], id: 0, gap: [0; 4], named: &[give_name; 5] };
+static STAND_IN: StandIn =
+    StandIn { table: &[copy_name; 0x12f0 / 8 + 1], id: 0, gap: [0; 4], named: &[give_name; 5] };
 
 /// Slot 0x12f0 / 8: write the name to `out`.
 extern "C" fn copy_name(_: usize, out: usize) -> usize {

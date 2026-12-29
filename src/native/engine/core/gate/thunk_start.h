@@ -164,6 +164,9 @@ static int start_gate(unsigned slot, unsigned port, const char *token, unsigned 
         finish(20);
         return 20;
     }
+    if (boot) {
+        quit_shapes_stand();
+    }
     return 0;
 }
 #endif

@@ -50,10 +50,14 @@ fn adopted_same_ship_controller(
     prev_controller: Address,
     current_controller: Address,
 ) -> bool {
-    foot == 0
-        && !controller.is_null()
-        && controller != prev_controller
-        && current_controller == controller
+    foot == 0 && !controller.is_null() && controller != prev_controller && current_controller == controller
+}
+
+/// True in another ship's chair (`foot` 2) while the replayed flight control is still on and X4's byte is off:
+/// the map's Teleport takes slot 1 out of a chair without a SPACE edge, and `TakeControl` clears X4's byte in the
+/// next chair only.
+fn flight_left_on(foot: i32, seen: u32, replayed: u32) -> bool {
+    foot == 2 && replayed != 0 && seen == 0
 }
 
 /// Stock mode's part of a live pass: slot 1 on foot, the replayed flight control, the held objects.
@@ -79,8 +83,11 @@ fn check_stock(controller: Address, controls: &Controls) -> bool {
         // docked NPC conversation close): TakeControl -> ResetBank zeroes *PNAT_U8(PNAT_FLIGHT) on every
         // client identically without firing a SPACE callback when SPACE is already registered. Reconcile
         // flight control to 0 identically across all peers (as pveh_adopt does across ships) and re-edge
-        // SPACE on Client 1 when local controls remain active.
-        if adopted_same_ship_controller(foot, controller, prev_controller, c_api::controller()) {
+        // SPACE on Client 1 when local controls remain active. The same where another ship's chair finds the
+        // replayed flight control still on.
+        if adopted_same_ship_controller(foot, controller, prev_controller, c_api::controller())
+            || flight_left_on(foot, flight_seen(), stock_flight())
+        {
             image::store_value_in::<u8>(base(), &FLIGHT, 0);
             set_flight_seen(0);
             stock_flight_clear();
@@ -163,7 +170,15 @@ pub fn ui_hold() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Address, adopted_same_ship_controller};
+    use super::{Address, adopted_same_ship_controller, flight_left_on};
+
+    #[test]
+    fn follows_x4_only_in_another_ships_chair_with_flight_control_left_on() {
+        assert!(flight_left_on(2, 0, 1));
+        assert!(!flight_left_on(2, 1, 1) && !flight_left_on(2, 0, 0) && !flight_left_on(2, 1, 0));
+        // The same ship, walking or a failed check: a drift there still stops.
+        assert!(!flight_left_on(0, 0, 1) && !flight_left_on(1, 0, 1) && !flight_left_on(-1, 0, 1));
+    }
 
     #[test]
     fn reconciles_only_on_same_ship_new_controller_adoption() {

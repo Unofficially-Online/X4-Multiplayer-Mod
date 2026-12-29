@@ -267,8 +267,8 @@ pub(crate) fn parse_core_topology(bytes: &[u8], affinity_mask: u64) -> (u32, u32
     while offset + 8 <= bytes.len() {
         let rec = &bytes[offset..];
         let relation = u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]);
-        let size = u32::from_le_bytes([rec[AT_SIZE], rec[AT_SIZE + 1], rec[AT_SIZE + 2], rec[AT_SIZE + 3]])
-            as usize;
+        let size =
+            u32::from_le_bytes([rec[AT_SIZE], rec[AT_SIZE + 1], rec[AT_SIZE + 2], rec[AT_SIZE + 3]]) as usize;
         if size < 8 || offset.saturating_add(size) > bytes.len() {
             break;
         }
@@ -363,11 +363,7 @@ pub fn resolve_helpers_for_topology(requested: u32, topo: CpuTopology, env_overr
     } else {
         topo.logical_cores
     };
-    if cores == 0 {
-        DEFAULT_HELPERS
-    } else {
-        cores.saturating_sub(1).clamp(1, AUTO_HELPERS_MAX)
-    }
+    if cores == 0 { DEFAULT_HELPERS } else { cores.saturating_sub(1).clamp(1, AUTO_HELPERS_MAX) }
 }
 
 /// Auto-size helper threads from a logical CPU count alone (legacy fallback helper for unit tests).
@@ -451,12 +447,8 @@ pub(crate) fn clamp_helpers_to_sim_lane(
 pub fn arm(helpers: u32, order: i32) -> bool {
     let env_override = env_helpers_override();
     let resolved = resolve_helpers_for_topology(helpers, detect_cpu_topology(), env_override);
-    let helpers = clamp_helpers_to_sim_lane(
-        helpers,
-        resolved,
-        env_override,
-        x4::perf_hooks::sim_worker_core_count(),
-    );
+    let helpers =
+        clamp_helpers_to_sim_lane(helpers, resolved, env_override, x4::perf_hooks::sim_worker_core_count());
     if STATE.installed.is_set() {
         return gate::active() && helpers == STATE.helpers.get() && order == STATE.order.get();
     }

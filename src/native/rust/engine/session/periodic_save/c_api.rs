@@ -5,9 +5,9 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
+use crate::win_ffi::c_long;
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::c_long;
 use x4::data::game_class;
 
 use super::state::STATE;
@@ -78,6 +78,8 @@ x4::c_api! {
         fn join_pins_check_c(why: *mut c_char, capacity: usize) -> c_int = "join_pins_check(why, capacity)";
         fn save_with_tls_c(file: *const c_char, title: *const c_char) -> c_int =
             "join_save_with_tls(file, title, psave.mw_tls)";
+        fn scripts_due(tick: u64) = "join_scripts_due(tick)";
+        fn scripts_boundary(completed: u64) = "join_scripts_boundary(completed)";
         fn mpsave_folder_c(dir: *mut u16) -> c_int = "PSAVE_MPSAVE_FOLDER(dir, psave.folder)";
         fn level_begin_c(level: c_int) -> Opaque = "save_level_begin(level, &psave_level_saves, &psave_level_missing)";
         fn level_end_c(site: Opaque) = "save_level_end(site)";

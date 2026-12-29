@@ -484,6 +484,7 @@ x4::c_api! {
         fn cell_from_test() -> Address = "(unsigned char *)fpres_cell_test()";
         fn player_faction_cell() -> Address = "(unsigned char *)uitrade_player_faction()";
         fn trade_slot_faction(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
+        fn slot_player(k: c_uint) -> Address = "(unsigned char *)uirep_slot_player(k)";
         fn trade_owner(object: Opaque) -> Address = "(unsigned char *)uitrade_owner(object)";
         fn replay_component(runtime: u64) -> Address = "(unsigned char *)uirep_component(runtime)";
         fn research_view_enter(k: c_uint) = "rsch_view_enter(k)";

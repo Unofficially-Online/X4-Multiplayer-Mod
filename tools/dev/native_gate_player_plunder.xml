@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A pirate who stops the ship of a player 2..N speaks to that player, as to player 1 (rides with
+     native_gate_player_police_order.xml, native_gate_player_interaction.xml and native_gate_talk.xml).
+
+     X4's order Plunder (aiscripts/order.plunder.xml) asks "the ship the player flies" to drop its cargo: a word, a call to
+     click, time in the map to let go of it, and a second chance when it was too little. Any other ship is attacked a
+     moment later. The order runs outside every player's scope, where `player` is player 1, so a player 2..N was attacked
+     without a word. Here the ship any player controls ($X4LAN_Pilots, native_gate_player_groups.xml) is asked, and the
+     talk goes to the player who flies it (X4LAN_For). X4's wait behind "comply" also ends when that player is gone.
+     Without the table every line is the stock one. Our own clauses only, patched in memory by X4's own diff loading. -->
+<diff>
+ <add sel="//do_if[@value='$target == player.occupiedship']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="//do_if[@value='$target == player.occupiedship']/do_if[@value='not $table_preferredwares.keys.count']/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="//do_if[@value='$target == player.occupiedship']/do_else/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <add sel="//do_if[@value=&quot;$interested? and $target == player.occupiedship and @$response == 'comply'&quot;]/do_if/run_script">
+  <param name="X4LAN_For" value="@player.entity.$X4LAN_Pilots.{$target}"/>
+ </add>
+ <replace sel="//do_if[@value='$target == player.occupiedship']/do_else//event_conversation_finished">
+  <check_any><event_conversation_finished actor="this"/><event_object_signalled object="this" param="'x4lan_talk'" param2="'stopped'"/></check_any>
+ </replace>
+ <replace sel="//do_if[@value=&quot;$interested? and $target == player.occupiedship and @$response == 'comply'&quot;]/@value">$interested? and ($target == player.occupiedship or @player.entity.$X4LAN_Pilots.{$target}) and @$response == 'comply'</replace>
+ <replace sel="//do_if[@value='$target == player.occupiedship']/@value">$target == player.occupiedship or @player.entity.$X4LAN_Pilots.{$target}</replace>
+</diff>

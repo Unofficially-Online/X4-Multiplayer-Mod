@@ -5,6 +5,7 @@
 use x4::CText;
 use x4::c::*;
 use x4::lua::Lua;
+use x4::net::{INVALID_SOCKET, SocketAddress};
 
 use crate::core::net::wire::PERMIT_MAX;
 
@@ -22,12 +23,14 @@ use super::schedule_resolve::{first_affected, is_quiet, lag_of, next_source};
 use super::state::STATE;
 use super::status_write::write_status;
 use super::types::{
-    ENTRIES, EPOCH_MAX, Entry, FWD_RING, LOOK, PART_TEXT, PARTS_RING, PILOT_MAX, Permit, RESEND_MS, RING,
-    RateEntry, STOP_DROPPED, STOP_FORWARD, STOP_FORWARD_TWICE, STOP_PILOT, STOP_PLAN, STOP_QUIET,
-    STOP_SOURCE,
+    CARRY_FIRST, CARRY_MAX, ENTRIES, EPOCH_MAX, Entry, FWD_RING, LOOK, PART_TEXT, PARTS_RING, PILOT_MAX,
+    Permit, RESEND_MS, RING, RateEntry, STOP_DROPPED, STOP_FORWARD, STOP_FORWARD_TWICE, STOP_PILOT,
+    STOP_PLAN, STOP_QUIET, STOP_SOURCE,
 };
 use super::{frame, reset};
 
+/// The blocking receive of a new port, milliseconds (RECEIVE_TIMEOUT_MS in core/gate/gates_start.rs).
+const LINE_RECEIVE_MS: u32 = 25;
 /// Stop: a permit beyond the window or off the source window (lookahead's LOOKAHEAD_STOP_AHEAD).
 pub const STOP_AHEAD: u32 = 102;
 /// Stop: two different permits for one tick (lookahead's LOOKAHEAD_STOP_CONFLICT).
@@ -109,6 +112,21 @@ pub fn relay_send(data: &[u8], n: c_int) {
 pub fn relay_recv(reply: &mut [u8]) -> c_int {
     let room = (reply.len() as c_int).wrapping_sub(1);
     x4::net::recv_bytes(relay_socket(), reply, room)
+}
+
+/// A new UDP port towards the relay the gate speaks to, set up as the gate's first one (core/gate/gates_start.rs), or
+/// INVALID_SOCKET.
+pub fn line_open() -> usize {
+    let (mut relay, mut size) = (SocketAddress::ZERO, core::mem::size_of::<SocketAddress>() as i32);
+    if x4::net::peer_address(relay_socket(), &mut relay, &mut size) != 0 {
+        return INVALID_SOCKET;
+    }
+    x4::net::open_udp_to(&relay, LINE_RECEIVE_MS)
+}
+
+/// `socket` is the gate's from now on; the one that was (INVALID_SOCKET: the session's end took it).
+pub fn line_swap(socket: usize) -> usize {
+    line_swap_c(socket)
 }
 
 /// ioctlsocket(connection, FIONREAD, &queued) on the relay's socket: 0 with the bytes waiting, or SOCKET_ERROR.
@@ -337,6 +355,8 @@ x4::c_api! {
         fn set_first_timeout_ms(ms: u32) = "(void)(first_wait_ms = ms)";
         fn session_timeout_ms() -> u32 = "timeout_ms";
         fn relay_socket() -> usize = "(size_t)connection";
+        fn line_swap_c(s: usize) -> usize =
+            "(size_t)InterlockedExchange64((volatile LONG64 *)&connection, (LONG64)s)";
         fn started_c() -> c_int = "used";
         fn protocol5_on_c() -> c_int = "wire_adaptive";
         fn set_protocol5_on() = "(void)(wire_adaptive = 1)";
@@ -367,6 +387,9 @@ x4::c_api! {
         fn seal_c(tick: u64, packet: *const c_char, length: usize) -> c_int =
             "lookahead_seal(tick, packet, length, blob_proposal)";
         fn send_new_report(tick: u64, now: u64) = "lookahead_send_new(tick, now)";
+        fn report_copies() -> c_uint = "lookahead_redundant";
+        fn set_report_copies(n: c_uint) = "(void)(lookahead_redundant = n)";
+        fn report_copies_sent() -> u64 = "lookahead_copies";
         fn rate_field_c(s: *const c_char, n: usize, entry: &mut RateEntry) -> c_int = "trate_field(s, n, entry)";
         fn rate_note(entry: &RateEntry, completed: u64) -> u32 = "trate_note(entry, completed)";
         fn sync_view_receive_c(reply: *const c_char, length: usize) -> c_int = "sync_view_receive(reply, length)";
@@ -407,6 +430,8 @@ x4::c_api! {
         ADAPT_FWD_RING = FWD_RING;
         ADAPT_PART_TEXT = PART_TEXT;
         ADAPT_PARTS_RING = PARTS_RING;
+        ADAPT_CARRY_MAX = CARRY_MAX;
+        LOOKAHEAD_REDUNDANT = CARRY_FIRST;
         LOOKAHEAD_RING = RING;
         LOOKAHEAD_STOP_AHEAD = STOP_AHEAD;
         LOOKAHEAD_STOP_CONFLICT = STOP_CONFLICT;

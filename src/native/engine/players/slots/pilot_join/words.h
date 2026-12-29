@@ -150,6 +150,9 @@ static void pjoin_seat_unpack(unsigned k) {
     s->no_highway = f[4];
     memcpy(&s->throttle, f + 5, 4);
     memcpy(&s->length, f + 9, 4);
+    /* P_k's place for MD from the joiner's first step, as in the session, where a park keeps it. Without it the
+     * scripts here took another friend for gone until the bodies came back (PFBODY_SETTLE ticks). */
+    pfbody_place_seat(k);
 }
 /* P_k's offer discovery memory (player + PJOIN_OFD_MEMORY): carried in pilot_state as |ofd<k>=<hex> so
  * rebuilt guest players keep every offer they already discovered (and its exact expiry timestamp) without

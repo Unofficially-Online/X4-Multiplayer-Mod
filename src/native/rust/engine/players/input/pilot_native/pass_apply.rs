@@ -15,6 +15,11 @@ fn slot_modules(tick: u64, controller: Address) -> bool {
     if stock() && is(failed()) && !fail_stage().is_null() {
         return fail(fail_stage());
     }
+    // UI reloads wait from the session's first step to the stop: this pass comes before X4's test of the flag
+    // in the same frame.
+    if tick <= pilot_stop() && !on(reload_hold_pass(tick)) {
+        return fail(reload_hold_why());
+    }
     // A slot's ship died: before the pieces below rely on it.
     if stock() && on(death_armed()) && !on(death_pass(tick, controller)) {
         return fail(death_why());
@@ -138,9 +143,6 @@ fn go_live(tick: u64, controller: Address, controls: &Controls, present: bool) -
     if stock() && on(foot_armed()) && !on(foot_pass()) {
         return fail(foot_why()); // the FIRST_PERSON swap
     }
-    if !on(reload_hold_pass(tick)) {
-        return fail(reload_hold_why()); // live from here: UI reloads wait for the stop
-    }
     // Parked: flight control 0 on every client; records from this tick on.
     if stock() {
         stock_parked(tick);
@@ -254,9 +256,6 @@ pub fn pass(tick: u64, controller: Address, controls: Controls) -> bool {
     if tick > take.wrapping_add(1) && tick <= pilot_stop() {
         if stock() && on(foot_armed()) && !on(foot_pass()) {
             return fail(foot_why());
-        }
-        if !on(reload_hold_pass(tick)) {
-            return fail(reload_hold_why());
         }
         if !check(controller, controls) {
             return false;

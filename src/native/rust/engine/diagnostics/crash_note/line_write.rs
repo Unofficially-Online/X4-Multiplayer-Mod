@@ -29,6 +29,15 @@ pub fn text_as(label: &str, info: &ExceptionInfo, row: &mut Row<'_>) {
     row.hex_u64("r8", info.register(Register::R8));
     row.hex_u64("r9", info.register(Register::R9));
     row.hex_u64("rsp", info.register(Register::Rsp));
+    row.hex_u64("rbp", info.register(Register::Rbp));
+    row.hex_u64("r10", info.register(Register::R10));
+    row.hex_u64("r11", info.register(Register::R11));
+    row.hex_u64("r12", info.register(Register::R12));
+    row.hex_u64("r13", info.register(Register::R13));
+    row.hex_u64("r14", info.register(Register::R14));
+    row.hex_u64("r15", info.register(Register::R15));
+    let of_data = info.parameter_count() > 1;
+    row.text("mem", if of_data { os::memory_state(Address::new(info.parameter(1))) } else { "-" });
     row.ctext("pilot", c_api::pilot_stage());
     chain_write(info, row);
     if row.has_room(2) {

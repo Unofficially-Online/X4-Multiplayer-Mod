@@ -1556,13 +1556,18 @@ class ChainTests(unittest.TestCase):
         self.assertTrue(lua.eval("(function() for _,e in ipairs(X4LAN_UI_REPLAY_CORE.UNBLOCKED.queue) do if e=='MapMenu.buttonConfirmTradeLoop' then return true end end end)()"))
         # a fleet ship's question: the scripted key press is the UI's call with this client's interaction ID
         lua.execute('''made={};QUESTION=0
-          gate.md_media_question=function() return QUESTION end
+          HERE=0;gate.md_media_question=function(here) return here==1 and HERE or QUESTION end   -- 1: this player's own monitor
           tools.env.RaisePlayerInteractionEvent=function(id) made[#made+1]='raise:'..tostring(id) end
           rows=run({{0,'question_look'},{1,'question_answer'}},2)
-          QUESTION=4711;for _,r in ipairs(run({{0,'question_look'},{1,'question_answer'}},2)) do rows[#rows+1]=r end''')
+          QUESTION=4711;for _,r in ipairs(run({{0,'question_look'},{1,'question_answer'}},2)) do rows[#rows+1]=r end
+          -- another player's question is none here (27 Dec: player 1's test answered player 2's pirates)
+          for _,r in ipairs(run({{0,'question_look','here'},{1,'question_answer','here'}},2)) do rows[#rows+1]=r end
+          HERE=12;for _,r in ipairs(run({{0,'question_look','here'},{1,'question_answer','here'}},2)) do rows[#rows+1]=r end''')
         self.assertEqual(values(g.rows), ['0 question_look true question=0 ', '1 question_answer true no_question', '0 question_look true question=4711 ',
-                                          '1 question_answer true answered id=4711'])
-        self.assertEqual(values(g.made), ['raise:4711'])
+                                          '1 question_answer true answered id=4711',
+                                          '0 question_look true question=0 ', '1 question_answer true no_question',
+                                          '0 question_look true question=12 ', '1 question_answer true answered id=12'])
+        self.assertEqual(values(g.made), ['raise:4711', 'raise:12'])
         # a ware exchange between two ships of the player's: the other ship's buy offer takes what the first gives
         lua.execute('''made={}
           tools.env.GetWareExchangeTradeList=function(ship,other) made[#made+1]='list:'..tostring(ship)..':'..tostring(other)
@@ -1836,6 +1841,90 @@ class SeatWalkedTests(unittest.TestCase):
 
 STOCK_UI = ROOT.parent/'x4-re/gamelua/08/ui/addons'
 MENU_FILES = {'InteractMenu': 'ego_interactmenu/menu_interactmenu.lua', 'MapMenu': 'ego_detailmonitor/menu_map.lua'}
+
+
+class HandFlownTests(unittest.TestCase):
+    """The op hand_at: a ship flown by hand at a gate, by the stick's two axes alone."""
+    # One sector with a gate 9 km ahead and 1 km up, another behind it. The ship flies 300 m/s, turns 1 radian a second at a full
+    # stick, six ticks late as over a line; TURNS says which way an axis turns it. SHIP: place, yaw, pitch.
+    WORLD = r'''
+      TURNS,STICK,LATER,TIME,DT,HIGHWAY,HERE={1,1},{0,0},{},0,0.05,nil,'one'
+      SHIP={0,0,0,0,0};GATE={0,1000,9000}
+      gate.pilot_stock_inject=function(kind,id,v) INJECTED=(INJECTED or 0)+1;LATER[#LATER+1]={TIME+6*DT,id,v};return 1 end
+      tools.saved_id=function(s) return s end
+      tools.saved_lua=function(s) return s end
+      tools.C.GetPlayerOccupiedShipID=function() return 77 end
+      tools.C.GetCurrentGameTime=function() return TIME end
+      tools.C.GetObjectPositionInSector=function() return {x=SHIP[1],y=SHIP[2],z=SHIP[3]} end
+      tools.C.GetPositionalOffset=function()
+        local x,y,z,a,b=GATE[1]-SHIP[1],GATE[2]-SHIP[2],GATE[3]-SHIP[3],SHIP[4],SHIP[5]
+        x,z=x*math.cos(a)-z*math.sin(a),x*math.sin(a)+z*math.cos(a)
+        return {x=x,y=y*math.cos(b)-z*math.sin(b),z=y*math.sin(b)+z*math.cos(b)}
+      end
+      tools.env.ConvertStringToLuaID=function(s) return 'ship' end
+      tools.env.GetContextByClass=function(x,class) if class=='highway' then return x=='ship' and HIGHWAY or nil end;return x=='ship' and HERE or 'one' end
+      tools.env.GetComponentData=function(x) return x end
+      function world()
+        TIME=TIME+DT
+        while LATER[1] and LATER[1][1]<=TIME+1e-6 do local l=table.remove(LATER,1);STICK[l[2]]=l[3] end
+        SHIP[4],SHIP[5]=SHIP[4]+STICK[1]*TURNS[1]*DT,math.max(-1.5,math.min(1.5,SHIP[5]+STICK[2]*TURNS[2]*DT))
+        local v,c=300*DT,math.cos(SHIP[5])
+        SHIP[1],SHIP[2],SHIP[3]=SHIP[1]+v*c*math.sin(SHIP[4]),SHIP[2]+v*math.sin(SHIP[5]),SHIP[3]+v*c*math.cos(SHIP[4])
+        if HERE=='one' and math.abs(SHIP[3]-GATE[3])<v and math.abs(SHIP[1]-GATE[1])<300 and math.abs(SHIP[2]-GATE[2])<300 then HERE='two' end
+      end
+      function fly(steps,ticks)
+        local by=X4LAN_UI_REPLAY_CORE.script({{0,'chain',ticks,steps}},0,tools)
+        local rows={}
+        for t=0,ticks do
+          world()
+          for _,e in ipairs(by[t] or {}) do
+            local ok,result=pcall(e.call)
+            if not ok or result~=nil then rows[#rows+1]=t..' '..tostring(ok)..' '..tostring(result) end
+          end
+        end
+        return rows
+      end
+    '''
+
+    def fly(self, before, steps, ticks=6000):
+        lua, g = ChainTests.client(self)
+        lua.execute(self.WORLD + before)
+        lua.execute('rows=fly({%s},%d)' % (steps, ticks))
+        return g, '\n'.join(values(g.rows))
+
+    def test_the_stick_brings_the_ship_through_the_gate_whichever_way_the_axes_turn_it(self):
+        for turns in ('{1,1}', '{1,-1}', '{-1,1}', '{-1,-1}'):
+            with self.subTest(turns=turns):
+                g, text = self.fly('TURNS=%s SHIP[4]=0.9 ' % turns, "{'in','try','^there',1,3000,'hand_at','gate',{}}")
+                self.assertRegex(text, r'step=in n=1 at=\d+ ok=true there through t=[\d.]+ sector=two v=\d+')
+                self.assertIn('chain_end ok=true', text)
+                self.assertLess(g.INJECTED, 400)           # the stick, not a stream: a person's record
+
+    def test_it_turns_away_before_the_gate_flies_off_and_comes_back(self):
+        loop = ("{'at1','try','^there',1,3000,'hand_at','gate',{within=1500}},{'off1','try','^there',1,3000,'hand_at','gate',{to='off',sec=25}},"
+                "{'at2','try','^there',1,3000,'hand_at','gate',{sec=5}}")
+        g, text = self.fly('TURNS={1,-1} ', loop)
+        self.assertRegex(text, r'step=at1 n=1 at=\d+ ok=true there near .* d=1[45]\d\d ')
+        self.assertRegex(text, r'step=off1 n=2 at=\d+ ok=true there far .* d=7[56]\d\d ')
+        self.assertRegex(text, r'step=at2 n=3 at=\d+ ok=true there near .* d=1[45]\d\d ')
+        self.assertNotIn('through', text)
+        self.assertEqual(values(g.STICK), [0, 0])          # let go at the end of each: it flies straight on
+
+    def test_it_misses_the_gate_by_as_much_as_it_is_told(self):
+        g, text = self.fly('', "{'by','try','^there',1,3000,'hand_at','gate',{side=2000}}")
+        miss = re.search(r'there past .* d=(\d+) ', text)
+        self.assertGreater(int(miss.group(1)), 900, text)
+        self.assertEqual(g.HERE, 'one')
+
+    def test_looking_on_and_riding_a_highway_touch_no_stick(self):
+        g, text = self.fly('SHIP[5]=0.1 ', "{'see','try','^there',1,3000,'hand_at','gate',{to='see',within=3000}}")
+        self.assertRegex(text, r'step=see n=1 at=\d+ ok=true there near ')
+        self.assertIsNone(g.INJECTED)
+        g, text = self.fly("HIGHWAY='hw' local w=world world=function() w();if TIME>5 then HIGHWAY=nil end end ",
+                           "{'in','try','^there',1,30,'hand_at','gate',{}},{'ride','try','^there',1,3000,'hand_at','gate',{to='ride'}}")
+        self.assertRegex(text, r'step=in n=1 at=1 ok=true there through .* highway=hw')
+        self.assertRegex(text, r'step=ride n=2 at=9\d|step=ride n=2 at=10\d')
+        self.assertIsNone(g.INJECTED)
 
 
 class ElevatorTests(unittest.TestCase):
@@ -3901,7 +3990,7 @@ class OnFootTalkTests(unittest.TestCase):
       function gate.pilot_stock_inject(kind,id,value)
         INJECTED[#INJECTED+1]=kind..':'..id..':'..tostring(value)
         if kind=='state' then HELD[id]=value==1;if id==0x82 and value==1 then CLICKS[#CLICKS+1]='record' end
-        elseif id==0xd then ME.yaw=ME.yaw+value*0.016 elseif id==0xe then ME.pitch=ME.pitch+value*0.014 end
+        elseif id==0xd then ME.yaw=ME.yaw+value*(YAW_RATE or 0.016) elseif id==0xe then ME.pitch=ME.pitch+value*0.014 end
         return 1
       end
       function gate.pilot_stock_local(kind,id,value) if id==0x82 and value==1 then CLICKS[#CLICKS+1]='local' end;return 1 end
@@ -3978,6 +4067,25 @@ class OnFootTalkTests(unittest.TestCase):
         injected = values(g.INJECTED)
         self.assertTrue(all(i.split(':')[1] in ('26', '28', '29', '13', '14') for i in injected), injected[:20])
         self.assertTrue(all(not v for v in dict(g.HELD).values()))
+
+    def test_a_person_a_little_to_the_side_is_faced_whatever_a_fine_turn_is_worth(self):
+        # on foot one fine turn was 0.0709 rad: 0.179 beside the person, 40 of them swung past it and back (md-0295r-oberth-3s)
+        import math
+        import re
+        for rate in (0.016, 0.0709):
+            for side in (-0.9, -0.3, -0.179, 0.05, 0.179, 0.6):
+                with self.subTest(rate=rate, side=side):
+                    lua, g = self.client()
+                    # already near enough, so that no walk turns him first; the turn keys worth what a tap was (0.037)
+                    lua.execute('YAW_RATE=%r;PERSON.x=%r;PERSON.z=%r' % (rate, 1.1 * math.sin(side), 1.1 * math.cos(side)))
+                    lua.execute("sim=function() if HELD[29] then ME.yaw=ME.yaw+0.037 end if HELD[28] then ME.yaw=ME.yaw-0.037 end end")
+                    lua.execute("rows=run({{0,'person_talk',8,3000}},3000)")
+                    text = '\n'.join(values(g.rows))
+                    faced = re.search(r'talk_faces Clerk distance=\S+ error=(\S+) turns=\d+ fines=(\d+)', text)
+                    self.assertTrue(faced, text[-2000:])
+                    self.assertLess(abs(float(faced.group(1))), 0.045, text[-2000:])
+                    self.assertLess(int(faced.group(2)), 20)
+                    self.assertIn('talk_result clicked=local', text)
 
     def station(self):
         lua, g = self.client()
@@ -5055,3 +5163,252 @@ class ShiftDTransporterTests(unittest.TestCase):
         # no frame at all: the wanted row's index for the test tool's layout, and the menu's table fields
         self.assertIn(' want_row=3 norow=2:Dock_Area,3:Security_Office', g.F)
         self.assertTrue(g.F.endswith(' frames=0'), g.F)
+
+
+class CompanyAiTests(unittest.TestCase):
+    """Scenario company_ai (native_gate_company_ai_frames: the AI of an own company's NPC-crewed ships): its plan per
+    phase, its verdicts from made-up readings, the status row, and the script ops it adds."""
+    S = action_tests.CompanyAi
+    PHASES = {'off': ('factions', 'off'), 'on': ('factions', 'on'), 'coop': ('coop', 'on')}
+    ATTACK = 5000
+
+    def args(self, phase='on', *more):
+        s = argparse.ArgumentParser()
+        self.S.options(s)
+        mode, switch = self.PHASES[phase]
+        a = s.parse_args(['--company-ai', switch] + list(more))
+        a.mode = mode
+        return a
+
+    # -- the plan --
+    def test_each_phase_is_one_command_line(self):
+        self.assertEqual(self.S.more_sets(self.args('off')), [])
+        for phase in ('on', 'coop'):
+            self.assertEqual(self.S.more_sets(self.args(phase)), ['native_gate_company_ai_frames=true'])
+        for phase, owned in (('off', 3), ('on', 3), ('coop', 0)):
+            plans = action_tests.full_plan(self.S, self.args(phase))
+            for plan in plans:
+                own = [e for e in plan if e[1] == 'own_slot']
+                self.assertEqual(len(own), owned, phase)      # player 2's three ships become its company's, never in coop
+                self.assertEqual({e[2] for e in own}, {x[2] for x in (self.S.W, self.S.B, self.S.T)} if owned else set())
+                self.assertTrue(all(e[0] < self.S.WARP_AT for e in own))
+        self.assertIs(action_tests.SCENARIOS['company_ai'], self.S)
+        self.assertEqual([self.S.expect(k, self.args(p)) for p in ('off', 'on', 'coop') for k in (1, 2)], [True, False, True, True, True, True])
+
+    def test_both_clients_have_the_same_fixtures_and_read_every_ship_at_the_same_ticks(self):
+        plans = action_tests.full_plan(self.S, self.args())
+        rest = [[e for e in plan if e[1] != 'chain'] for plan in plans]
+        self.assertEqual(rest[0], rest[1])
+        self.assertEqual(sorted(e[2] for e in rest[0] if e[1] == 'sector_warp'), sorted([*self.S.W.values(), *self.S.B.values()]))
+        read = {op[1]: e[2] for e in rest[0] if e[1] == 'every' for op in e[4]}
+        self.assertEqual(read, {**{x: self.S.DENSE for x in self.S.W.values()},
+                                **{x: action_tests.WATCH_EVERY for x in [*self.S.B.values(), *self.S.T.values()]}})
+
+    def test_the_chain_gives_one_ship_the_blacklist_and_both_the_same_order(self):
+        for k in (1, 2):
+            chain = {step[0]: step[1:] for step in self.S.chain(k, self.args())}
+            names = list(chain)
+            order = ['l4_planned', 'l4_confirm', 'l1_known_way', 'l1_blacklist', 'l1_assign', 'l1_ship_wait', 'l1_base', 'l1_order', 'l1_ordered', 'l1_base_in', 'l2_response', 'l2_attack', 'l2_end', 'l3_restock']
+            self.assertEqual([n for n in names if n in order], order)
+            self.assertEqual(chain['l1_blacklist'][1:], ('fac_blacklist', 'X4LAN_CompanyAi_%d' % k, 'sectortravel', False, (self.S.FORBID,)))
+            self.assertEqual(chain['l1_assign'][1:], ('fac_blacklist_ship', 'sectortravel', self.S.W[k]))
+            self.assertEqual(chain['l1_order'][2:], (self.S.W[k],) + chain['l1_base'][3:])
+            self.assertIn(('internalorder', True), chain['l1_order'][4])
+            self.assertEqual(chain['l2_response'][1:], ('fac_ship_response', 'attacked', 'flee', self.S.W[k]))
+
+    # -- the verdicts --
+    def text(self, ship, sector='cluster_08_sector001_macro', orders='0', default='Wait', restock='-', missiles=8, hull=100, cargo=0,
+             params='-/-/-/-', planned='-', skill=6, acct='1000/2000'):
+        return ('id=%s sector=%s orders=%s default=%s io=true restock=%s bl=own:1:7/7 resp=own:1:flee loadout=1 missiles=%d hull=%d cargo=%d '
+                'params=%s planned=%s skill=%s acct=%s' % (ship, sector, orders, default, restock, missiles, hull, cargo, params, planned, skill, acct))
+
+    def clients(self, player_owned, baseline=True, sale=True):
+        """Two clients' rows: player k's ships took X4's player-owned branches where player_owned[k]."""
+        S, rows = self.S, []
+        for k in (1, 2):
+            good = player_owned[k]
+            for t, way in ((600, S.PUT), (1800, S.PUT if good else S.FORBID), (3000, S.PUT if good else S.FORBID)):
+                rows.append((t, True, self.text(S.W[k], way, '0' if t == 600 or good else '1,1,DockAndWait/started')))
+            rows.append((5060, True, self.text(S.W[k], S.PUT, '1,1,Flee/started' if good else '1,1,Attack/started', missiles=6, hull=80)))
+            rows.append((6000, True, self.text(S.W[k], S.PUT, '1,1,Repair/started' if good else '0', restock='Repair' if good else '-', missiles=6, hull=70)))
+            for t, way in ((600, S.PUT), (2400, S.FORBID if baseline else S.PUT)):
+                rows.append((t, True, self.text(S.B[k], way, '1,1,DockAndWait/started')))
+            cut = '0/2/0/2' if good else '0/5/0/5'
+            for t, cargo, gain in ((900, 0, 0), (4000, 40, 0), (8000, 0 if sale else 40, 500)):
+                money = [1000, 2000]
+                money[k - 1] += gain if sale else 0
+                rows.append((t, True, self.text(S.T[k], default='TradeRoutine', params=cut, cargo=cargo, acct='%d/%d' % tuple(money))))
+
+        def step(tick, text):
+            return [{'tick': tick, 'n': 1, 'at': 0, 'ok': True, 'text': text}]
+        return {n: {'ops': {'company_ai_look': list(rows)},
+                    'steps': {'l1_ordered': step(1500, self.text(S.W[n], orders='1,1,DockAndWait/ready')), 'l2_attack': step(self.ATTACK, 'lua'), 'l4_planned': step(500, self.text(S.T[n], planned='0/5/0/5'))}} for n in (1, 2)}
+
+    def results(self, clients, phase):
+        out, notes = {}, {}
+
+        class Check:
+            def __call__(self, name, ok, detail):
+                out[name] = (ok, detail)
+
+            def note(self, name, detail):
+                notes[name] = detail
+        self.S.report(Check(), clients, self.args(phase))
+        return out, notes
+
+    def bad(self, clients, phase):
+        return sorted(name for name, (ok, _) in self.results(clients, phase)[0].items() if not ok)
+
+    OWNED, NPC2 = {1: True, 2: True}, {1: True, 2: False}
+    P2 = ['l1_p2', 'l2_p2', 'l3_p2', 'l4_p2']
+
+    def test_on_and_coop_want_every_check_for_both_players(self):
+        for phase in ('on', 'coop'):
+            out, _ = self.results(self.clients(self.OWNED), phase)
+            self.assertEqual(sorted(out), sorted(['%s_p%d' % (t, k) for t in ('l1', 'l2', 'l3', 'l4', 'l4_money') for k in (1, 2)]))
+            self.assertEqual([n for n, (ok, _) in out.items() if not ok], [], phase)
+            self.assertEqual(self.bad(self.clients(self.NPC2), phase), self.P2, phase)      # player 2's ships still an NPC's
+
+    def test_off_is_the_control_that_fails_for_player_2_alone(self):
+        out, _ = self.results(self.clients(self.NPC2), 'off')
+        self.assertEqual([n for n, (ok, _) in out.items() if not ok], [])
+        for name in self.P2:
+            self.assertRegex(out[name][1], r'^player 2 .*: FAIL, .*; expected FAIL \(the control')
+            self.assertRegex(out[name[:-1] + '1'][1], r'^player 1 .*: PASS, .*; expected PASS')
+        self.assertIn('entered the forbidden sector at tick 1800', out['l1_p2'][1])
+        self.assertEqual(self.bad(self.clients(self.OWNED), 'off'), self.P2)                # the control told nothing apart
+        self.assertEqual(self.bad(self.clients({1: False, 2: False}), 'off'), ['l1_p1', 'l2_p1', 'l3_p1', 'l4_p1'])
+
+    def test_what_was_not_shown_is_void_and_never_ok(self):
+        for phase, owned in (('on', self.OWNED), ('off', self.NPC2)):
+            out, _ = self.results(self.clients(owned, baseline=False), phase)
+            self.assertFalse(out['l1_p1'][0])
+            self.assertIn('VOID, the baseline never entered', out['l1_p1'][1])
+            clients = self.clients(owned)
+            for c in clients.values():
+                c['steps'] = {}                 # the chain never came to the attack, the page's routine was never read
+            self.assertTrue({'l2_p1', 'l2_p2', 'l3_p1', 'l3_p2', 'l4_p1', 'l4_p2'} <= set(self.bad(clients, phase)))
+            out, _ = self.results(clients, phase)                   # no order seen in its queue: staying shows nothing
+            self.assertFalse(out['l1_p1'][0])
+            self.assertIn('never had the order', out['l1_p1'][1])
+        for old, new, why in (('bl=own:1:7/7', 'bl=own:0:-', 'never had the blacklist'), ('io=true', 'io=false', 'on an explicit order')):
+            clients = self.clients(self.NPC2)
+            for c in clients.values():
+                c['ops']['company_ai_look'] = [(t, ok, x.replace(old, new)) for t, ok, x in c['ops']['company_ai_look']]
+            out, _ = self.results(clients, 'off')
+            self.assertFalse(out['l1_p2'][0])                       # no FAIL the control could count
+            self.assertIn(why, out['l1_p2'][1])
+        reads = {self.S.W[1]: [(10, self.text(self.S.W[1])), (5060, self.text(self.S.W[1]))]}
+        self.assertEqual(self.S.l3(reads, 1, self.ATTACK)[0], 'void')                       # nothing lost: nothing to restock
+        trader = {self.S.T[1]: [(900, self.text(self.S.T[1], default='TradeRoutine', params='0/2/0/2'))]}
+        self.assertEqual(self.S.l4(trader, 1, self.text(self.S.T[1], planned='0/2/0/2'))[0], 'void')      # cut at the set already
+        trader = {self.S.T[1]: [(900, self.text(self.S.T[1], default='TradeRoutine', params='0/5/0/5', skill=15))]}
+        self.assertEqual(self.S.l4(trader, 1, self.text(self.S.T[1], planned='0/5/0/5'))[0], 'void')      # the pilot's range is 5
+
+    def test_the_missile_count_coming_back_is_a_restock_too(self):
+        reads = {self.S.W[2]: [(t, self.text(self.S.W[2], missiles=m, hull=90)) for t, m in ((10, 8), (5060, 3), (6000, 8))]}
+        self.assertEqual(self.S.l3(reads, 2, self.ATTACK), ('pass', 'its missiles recovered 3 -> 8'))
+
+    def test_clients_that_read_differently_fail(self):
+        clients = self.clients(self.OWNED)
+        clients[2] = self.clients(self.NPC2)[2]
+        out, _ = self.results(clients, 'on')
+        self.assertFalse(out['l1_p2'][0])
+        self.assertIn('the clients read differently', out['l1_p2'][1])
+
+    def test_the_sale_money_is_the_couriers_own_companys(self):
+        clients = self.clients(self.OWNED)
+        for c in clients.values():              # player 2's courier sold, player 1's account rose
+            c['ops']['company_ai_look'] = [(t, ok, x.replace('acct=1000/2500', 'acct=1500/2000')) for t, ok, x in c['ops']['company_ai_look']]
+        self.assertEqual(self.bad(clients, 'on'), ['l4_money_p2'])
+        out, notes = self.results(self.clients(self.OWNED, sale=False), 'on')
+        self.assertNotIn('l4_money_p1', out)
+        self.assertIn('sold nothing', notes['l4_money_p1'])
+
+    def test_the_status_row_tells_whether_the_switch_was_accepted_and_found_frames(self):
+        def verdict(phase, *rows):
+            got = []
+            with tempfile.TemporaryDirectory() as folder:
+                logs = [Path(folder) / ('%d.log' % k) for k in (1, 2)]
+                for log in logs:
+                    log.write_text('\n'.join('[X4LAN] NATIVE_GATE ' + r for r in rows), encoding='utf-8')
+                self.S.logs_report(lambda name, ok, detail: got.append((name, ok)), logs, self.args(phase))
+            self.assertEqual([n for n, _ in got], ['company_c1', 'company_c2', 'company_alike'])
+            return [ok for _, ok in got][:2]
+        row = 'MISSIONS_PER_PLAYER tick=%d armed=1 owners=2 ai=1/5/5/0/0/0/0 company=%s sched=3/3'
+        self.assertEqual(verdict('on', row % (300, '1/0/0'), row % (600, '1/37/0')), [True, True])     # the last row counts
+        self.assertEqual(verdict('on', row % (600, '1/0/0')), [False, False])                        # accepted, no frame found
+        self.assertEqual(verdict('on', row % (600, '1/37/1')), [False, False])                     # a frame on another thread
+        self.assertEqual(verdict('on', row % (600, '0/0/0')), [False, False])                        # not accepted
+        self.assertEqual(verdict('coop', row % (600, '1/0/0')), [True, True])                        # a shared company: nothing found
+        self.assertEqual(verdict('coop', row % (600, '1/3/0')), [False, False])
+        self.assertEqual(verdict('off', row % (600, '0/0/0')), [True, True])
+        self.assertEqual(verdict('off', 'nothing'), [False, False])                                # a gate without the field
+
+    def test_the_frames_not_opened_are_alike_on_every_client(self):
+        row = '[X4LAN] NATIVE_GATE MISSIONS_PER_PLAYER tick=%d armed=1 owners=2 ai=1/9/5/0/%d/%d/0 ai_scrap=0 company=1/7/0 sched=3/3'
+        def verdict(*clients):
+            got = {}
+            with tempfile.TemporaryDirectory() as folder:
+                logs = [Path(folder) / ('%d.log' % k) for k in range(1, len(clients) + 1)]
+                for log, rows in zip(logs, clients):
+                    log.write_text('\n'.join(row % r for r in rows), encoding='utf-8')
+                self.S.logs_report(lambda name, ok, detail: got.update({name: (ok, detail)}), logs, self.args('on'))
+            return got['company_alike']
+        self.assertTrue(verdict([(300, 0, 1), (600, 2, 1)], [(300, 0, 1), (600, 2, 1), (900, 5, 5)])[0])   # the last row is one client's
+        ok, detail = verdict([(300, 0, 1), (600, 2, 1)], [(300, 0, 1), (600, 2, 3)])
+        self.assertFalse(ok)
+        self.assertIn('unlike from tick 600', detail)
+        self.assertFalse(verdict([(300, 0, 0)], [(600, 0, 0)])[0])                                      # nothing to compare
+
+    # -- the script ops --
+    def lua(self):
+        lua, g = uirep.client()
+        lua.execute('ffi=require("ffi")')
+        lua.execute(WORLD)
+        return lua, g
+
+    def test_the_core_takes_the_plan_of_every_phase(self):
+        lua, _ = self.lua()
+        for phase in self.PHASES:
+            for plan in action_tests.full_plan(self.S, self.args(phase)):
+                lua.execute('X4LAN_UI_REPLAY_CORE.script(%s,0,tools)' % rig.lua(plan))
+
+    def test_a_saved_ship_is_put_in_a_sector(self):
+        lua, g = self.lua()
+        lua.execute('''EVENTS={}
+          tools.env.AddUITriggeredEvent=function(screen,control,v) EVENTS[#EVENTS+1]=control..':'..v.ship..'/'..v.slot..'/'..v.sector end
+          rows=run({{0,'sector_warp',2,'a_macro'},{1,'sector_warp','0a56bf','b_macro',3000}},2)''')
+        self.assertEqual(values(g.EVENTS), ['SectorWarp:ship2/2/a_macro', 'SectorWarp:lua0a56bf/0/b_macro'])
+
+    def test_the_reading_of_a_ship(self):
+        lua, g = self.lua()
+        lua.execute(r'''
+          for _,d in ipairs({'typedef struct { const char* state; const char* orderdef; } Order3;','typedef struct { const char* orderdef; } Order;',
+            'typedef struct { const char* macro; const char* ware; uint32_t amount; uint32_t capacity; } AmmoData;'}) do pcall(ffi.cdef,d) end
+          GONE=false
+          tools.slots=2
+          tools.gate={ui_replay_saved=function(s) return not GONE and '77' or nil end,ui_trade_money=function(k) return k*100000 end}
+          local data={sectorid='sec',macro='cluster_08_sector001_macro',hullpercent=81,cargo={ore=3,ice=4},assignedpilot='pilot',skills={{name='piloting',value=6}}}
+          tools.env={ConvertStringTo64Bit=function(s) return tonumber(s) end,ConvertStringToLuaID=function(s) return 'lua'..s end,
+            GetComponentData=function(c,key) return data[key] end,
+            GetOrderParams=function(c,i) if i==1 then return {{name='internalorder',value=true}} end
+              return {{name='minbuy',value=0},{name='maxbuy',value=i=='default' and 2 or 5},{name='minsell',value=0},{name='maxsell',value=2.5}} end}
+          tools.C={IsComponentOperational=function() return true end,GetNumOrders=function() return 2 end,GetOrderQueueCurrentIdx=function() return 1 end,
+            GetOrders3=function(b,n) b[0].orderdef='DockAndWait';b[0].state='started';b[1].orderdef='Repair';b[1].state='ready';return 2 end,
+            GetDefaultOrder=function(b) b.orderdef='TradeRoutine';return true end,GetPlannedDefaultOrder=function(b) return true end,
+            HasControllableOwnBlacklist=function() return true end,GetControllableBlacklistID=function(id,t,group) return group=='military' and 9 or 0 end,
+            GetDefaultResponseToSignalForControllable=function(sig) return sig=='attacked' and 'flee' or 'auto' end,HasControllableOwnResponse=function() return true end,
+            GetDefensibleLoadoutLevel=function() error('no such call') end,GetNumAllMissiles=function() return 2 end,
+            GetAllMissiles=function(b) b[0].amount=3;b[1].amount=4;return 2 end}
+          rows=run({{0,'company_ai_look','0a56bf'}},0)
+          tools.C.HasControllableOwnBlacklist=function() return false end
+          tools.C.HasControllableOwnResponse=function() return false end
+          none=run({{0,'company_ai_look','0a56bf'}},0)
+          GONE=true
+          gone=run({{0,'company_ai_look','0a56bf'}},0)''')
+        self.assertEqual(values(g.rows), [
+            '0 company_ai_look true id=0a56bf sector=cluster_08_sector001_macro orders=2,1,DockAndWait/started,Repair/ready default=TradeRoutine io=true '
+            'restock=Repair bl=own:1:9/0 resp=own:1:flee loadout=err missiles=7 hull=81 cargo=7 params=0/2/0/2.50 planned=0/5/0/2.50 skill=6 acct=1000/2000'])
+        self.assertIn(' bl=own:0:- resp=own:0:- ', values(g.none)[0])     # a company's default differs by its reader: not shown
+        self.assertEqual(values(g.gone), ['0 company_ai_look true id=0a56bf state=gone'])

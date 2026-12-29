@@ -77,6 +77,8 @@ static void test_join_passes(void) {
     assert(!jpass_arm() && !jpass_armed && !join_admit_passes);
     stats.issued = 0;
     assert(jpass_arm() && jpass_armed && join_admit_passes == jadmit_dispatch);
+    stats.issued = 2; /* the scripts start again behind a step: yes, it is armed already */
+    assert(jpass_arm() && jpass_armed);
     jpass_armed = 0;
     join_admit_passes = NULL;
     stats.issued = issued;

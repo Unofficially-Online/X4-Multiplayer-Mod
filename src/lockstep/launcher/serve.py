@@ -53,7 +53,7 @@ class ServeOptions:
 def idle_seconds(status_file, seen, now):
     """Seconds since the relay's step last moved; `seen` is [step, time of its change]."""
     try:
-        step = json.loads(Path(status_file).read_text()).get('tick')
+        step = json.loads(Path(status_file).read_text(encoding='utf-8')).get('tick')
     except (OSError, ValueError):
         step = None
     if step != seen[0]:
@@ -66,7 +66,7 @@ def players_alive(status_file):
     fails says nothing: on Windows one fails now and then beside the relay's write, and it must not end a living game (a
     file that is gone for good has no step either: idle_seconds then counts to idle_end)."""
     try:
-        status = json.loads(Path(status_file).read_text())
+        status = json.loads(Path(status_file).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return True
     return isinstance(status, dict) and bool(status.get('alive'))
@@ -97,7 +97,7 @@ def session_done(status_file):
     """True once the relay has released the session's last step. The relay goes on serving after that and does not
     end by itself (x4ls play ends it when its clients stopped), so the server ends the game on this."""
     try:
-        return bool(json.loads(Path(status_file).read_text()).get('done'))
+        return bool(json.loads(Path(status_file).read_text(encoding='utf-8')).get('done'))
     except (OSError, ValueError):
         return False
 
@@ -109,7 +109,7 @@ class RelayLog:
 
     def lines(self):
         try:
-            with self.path.open('r', errors='replace') as f:
+            with self.path.open('r', encoding='utf-8', errors='replace') as f:
                 f.seek(self.offset)
                 data = f.read()
                 self.offset = f.tell()
@@ -133,7 +133,7 @@ class DropIn:
         from . import joinfiles
         self.admissions, self.run_dir, self.log = admissions, Path(run_dir), log
         self.allow_file, self.allowed = self.run_dir / 'allow.txt', {'127.0.0.1', *addresses}
-        self.allow_file.write_text('')
+        self.allow_file.write_text('', encoding='utf-8')
         (self.run_dir / 'join').mkdir(exist_ok=True)   # there from a start that broke off (master/relays.py)
         self.taken, self.asked, self.lock = {}, {}, threading.Lock()   # slot -> state; tick -> (slot, saver, package sha)
         self.waits = {}   # tick -> since when its files are waited for (give_up)
@@ -273,7 +273,7 @@ def run(o: ServeOptions, log=print):
         tick = 0
         if joins:
             try:
-                tick = int(json.loads((joins.run_dir / 'desync-status.json').read_text()).get('tick') or 0)
+                tick = int(json.loads((joins.run_dir / 'desync-status.json').read_text(encoding='utf-8')).get('tick') or 0)
             except (OSError, ValueError, TypeError):
                 pass
         return {'running': live['salt'] is not None, 'clients': clients, 'here': len(admissions.players) + len(taken), 'tick': tick,
@@ -314,7 +314,7 @@ def run(o: ServeOptions, log=print):
                 command += ['--allow-file', str(joins.allow_file),
                             *hotjoin.relay_join_args(open_slots, present, given=('--join-max-pause', '--join-catchup-limit'), observe=True),
                             '--join-max-pause', str(join_pause_limit(o.join_max_pause)), '--join-catchup-limit', str(o.join_catchup)]
-            with (run_dir / 'relay.log').open('w') as relay_log:
+            with (run_dir / 'relay.log').open('w', encoding='utf-8') as relay_log:
                 priority.raise_own(log=log)   # priority.py: ahead of other programs on this PC
                 relay = subprocess.Popen(command, cwd=session.ROOT, stdout=relay_log, stderr=subprocess.STDOUT,
                                          creationflags=priority.relay_flags())
@@ -357,11 +357,11 @@ def run(o: ServeOptions, log=print):
             admissions.release()
             played += 1
             if relay.returncode and ended == 'the relay ended':   # it stopped by itself and not at the session's end: say why
-                tail = (run_dir / 'relay.log').read_text(errors='replace').strip().splitlines()[-3:]
+                tail = (run_dir / 'relay.log').read_text(encoding='utf-8', errors='replace').strip().splitlines()[-3:]
                 ended = f'the relay ended with code {relay.returncode}: ' + ' | '.join(tail)
             status_file = {}
             try:
-                status_file = json.loads((run_dir / 'desync-status.json').read_text())
+                status_file = json.loads((run_dir / 'desync-status.json').read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 pass
             log(f'serve: game {played} over ({ended}): step {status_file.get("tick")}, desync {status_file.get("desync")}, '

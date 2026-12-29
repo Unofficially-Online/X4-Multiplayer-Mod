@@ -215,6 +215,7 @@ pub fn anchor_compute(index: usize, point: Address, state: u64) {
             hi0[s] = h.hi.at(0);
             c.lo0.set(lo0);
             c.hi0.set(hi0);
+            along_compute(h, g);
             continue;
         }
         if !bounds.numbers {
@@ -229,6 +230,9 @@ pub fn anchor_compute(index: usize, point: Address, state: u64) {
         }
     }
     if !grid {
+        if c.shapes.get() == 1 && shapes[0].dd.get() > 0.0 && shapes[0].ends.get()[1] < f64::INFINITY {
+            STATE.flats.fetch_add(1, SeqCst);
+        }
         return;
     }
     if fine && !rows_fill(c, shapes) {
@@ -236,6 +240,22 @@ pub fn anchor_compute(index: usize, point: Address, state: u64) {
     }
     c.gridded.set(1);
     STATE.grids.fetch_add(1, SeqCst);
+}
+
+/// A candidate's (x - a) . d as a sum over its u32 draws (C's fsc_along).
+fn along_compute(h: &Shape, g: &Group) {
+    let (a, d, base, col) = (h.a.get(), h.d.get(), g.base.get(), g.col.get());
+    let mut along = [0.0f64; 4];
+    for i in 0..3 {
+        along[0] += (base[i] - a[i]) * d[i];
+        for k in 0..3 {
+            along[k + 1] += col[k][i] * d[i];
+        }
+    }
+    for k in 0..3 {
+        along[k + 1] *= DRAW_UNIT;
+    }
+    h.along.set(along);
 }
 
 /// A capsule's draws in its group's space: where its axis ends fall and how far its radius reaches per draw.

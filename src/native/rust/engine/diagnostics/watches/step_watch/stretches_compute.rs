@@ -120,6 +120,7 @@ pub fn poll() {
     let since = STATE.marks.since.load(Ordering::SeqCst);
     let now = os::performance_counter();
     let age = if since != 0 { ms(since, now) } else { 0 };
+    c_api::relay_wait(active, since, age);
     open_update(active, since, age);
     if !active {
         stretch.have_base.set(0);

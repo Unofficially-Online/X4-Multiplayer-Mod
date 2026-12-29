@@ -2,8 +2,8 @@
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr;
 
-use ::x4::c::{flag, get, put, row, slice_mut};
 use crate::win_ffi::{c_long, c_ulong};
+use ::x4::c::{flag, get, put, row, slice_mut};
 use ::x4::state::CText;
 
 use super::codes::{self, Operation};

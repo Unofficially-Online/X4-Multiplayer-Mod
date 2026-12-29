@@ -189,14 +189,10 @@ static void join_contact_stuck(unsigned char *system, uint64_t tick, int anew, j
     }
     c->odd += seen != count;
 }
-/* One of the three physics scenes, 0 when there is none. */
+/* The bodies of one physics scene, 0 when there is none. */
 static unsigned char *join_contact_system(unsigned s) {
-    static const uint32_t scenes[3] = {0x38f0748u, 0x38f0740u, 0x38f0738u}; /* as shape_hold.h's */
-    unsigned char *scene = join_shape_scene_test[s], *system = NULL;
-    if ((!scene && !join_read(X4P(scenes[s]), &scene, 8)) || !scene || !join_read(scene + 0x20, &system, 8)) {
-        return NULL;
-    }
-    return system;
+    unsigned char *scene = join_shape_scene(s), *system = NULL;
+    return scene && join_read(scene + 0x20, &system, 8) ? system : NULL;
 }
 /* After step T+1: the ships that touch, by name again. The session and the joiner must name the same ones with the
  * same time left. */
@@ -205,7 +201,7 @@ static void join_contacts_show(uint64_t tick) {
     if (!join_shape_hold_on) {
         return;
     }
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s);
         if (system) {
             join_contact_stuck(system, tick, 0, &c);
@@ -219,7 +215,7 @@ static void join_contacts_show(uint64_t tick) {
         crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
     }
 }
-/* The three physics scenes, between two steps (main thread, every physics job joined). Crash note JOIN_CONTACTS: odd
+/* The physics scenes, between two steps (main thread, every physics job joined). Crash note JOIN_CONTACTS: odd
  * must be 0, and on the joiner a push that was not 0 means its load had stepped the physics. JOIN_TOUCH names the ships
  * that touch, at most JOIN_STUCK_NAMED pairs; left= below 0: X4 was moving one of them at every step. */
 static void join_contacts_forget(uint64_t tick) {
@@ -227,7 +223,7 @@ static void join_contacts_forget(uint64_t tick) {
         return;
     }
     memset(&join_contacts, 0, sizeof(join_contacts));
-    for (unsigned s = 0; s < 3; s++) {
+    for (unsigned s = 0; s < JOIN_SCENES; s++) {
         unsigned char *system = join_contact_system(s);
         if (system) {
             join_contact_scene(system, &join_contacts);

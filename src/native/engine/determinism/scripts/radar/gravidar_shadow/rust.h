@@ -114,6 +114,18 @@ void x4gsh_gshadow_window_close(void);
 static inline void gshadow_window_close(void) {
     x4gsh_gshadow_window_close();
 }
+int x4gsh_gshadow_beside(size_t caller);
+static inline int gshadow_beside(size_t caller) {
+    return x4gsh_gshadow_beside(caller);
+}
+void x4gsh_gshadow_beside_join(void);
+static inline void gshadow_beside_join(void) {
+    x4gsh_gshadow_beside_join();
+}
+float x4gsh_gshadow_beside_factor(const void *unit);
+static inline float gshadow_beside_factor(const void *unit) {
+    return x4gsh_gshadow_beside_factor(unit);
+}
 void x4gsh_gshadow_note(size_t caller, const void *unit);
 static inline void gshadow_note(size_t caller, const void *unit) {
     x4gsh_gshadow_note(caller, unit);

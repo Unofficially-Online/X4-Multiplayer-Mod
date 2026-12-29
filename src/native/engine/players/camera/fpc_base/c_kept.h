@@ -21,9 +21,12 @@ static int fpcb_ui_installed, fpcb_ui_trans_installed;
 /* Written by the canonical player's update, read by the UI thread (interlocked). */
 static volatile LONG fpcb_at_seat; /* the canonical player's base is its seat (its last call) */
 static volatile LONG64 fpcb_ui_kept, fpcb_ui_now, fpcb_ui_max;
-/* The eye has no head movement: the canonical player's base is its seat and the picture is from there. */
+/* The eye has no head movement: the canonical player's base is its seat and the picture is from there. In a
+ * presentation scope the picture is slot k's from slot k's own seat (its position stands on the player there):
+ * every head, shake and jolt link on the camera is player 1's, whether player 1 sits or stands. */
 static int fpcb_ui_still(void) {
-    if (fpcb_mode != FPCB_ON || !InterlockedCompareExchange(&fpcb_at_seat, 0, 0) || !fpcb_ui_universe) {
+    if (fpcb_mode != FPCB_ON || !fpcb_ui_universe ||
+        (!InterlockedCompareExchange(&fpcb_at_seat, 0, 0) && !InterlockedCompareExchange(&pres_open, 0, 0))) {
         return 0;
     }
     const unsigned char *const universe = *fpcb_ui_universe, *player, *camera, *shown;
@@ -57,6 +60,8 @@ static __attribute__((noinline)) void *fpcb_ui_pose(unsigned which, void *link, 
         return answer;
     }
     memcpy(out, kept, sizeof(kept));
+    /* A shake of the picture in the seat (pilot_walk_camera, own_shake::seat): the first link takes exactly it off. */
+    (void)pwcam_seat_moved(link, (unsigned char *)out);
     const LONG64 um = moved >= 0 && moved < 1e12 ? (LONG64)moved : -1;
     InterlockedExchange64(&fpcb_ui_now, um);
     if (um > InterlockedCompareExchange64(&fpcb_ui_max, 0, 0)) {

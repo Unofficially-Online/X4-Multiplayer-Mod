@@ -18,9 +18,10 @@ use x4::thread::Handle;
 use x4::{Address, Cell, Ordering, gate, image, lockstep};
 
 use super::c_api;
-use super::groups_run::{ThreadContext, spin};
+use super::groups_run::ThreadContext;
 use super::keyed_turns::rank_order;
 use super::lists_walk::{BATCH_MEMBERS, NODE_NEXT};
+use super::sleep;
 use super::state::STATE;
 use super::tables_make::{TOKEN_AUX, fail_at, job, tls_here, token_index};
 use super::types::{List, MAX_BATCHES, Node, Rank, TRAVEL_DOMAIN, Task, UpdateFn};
@@ -67,7 +68,7 @@ fn pointer(at: Address) -> Address {
 }
 
 /// The list at `list` (all its nodes) moved to the end of the command queue `queue`; the list empty again.
-pub(super) fn move_list(list: Address, queue: Address) {
+pub(crate) fn move_list(list: Address, queue: Address) {
     let size = list.offset(offset_of!(List, size)).load_plain::<u64>();
     let mine = pointer(list.offset(offset_of!(List, head)));
     let first = pointer(mine.offset(offset_of!(Node, next)));
@@ -86,7 +87,7 @@ pub(super) fn move_list(list: Address, queue: Address) {
 }
 
 /// X4's command queue and its lock; `body` runs with the lock held and the queue marked dirty.
-pub(super) fn with_queue(body: impl FnOnce(Address)) {
+pub(crate) fn with_queue(body: impl FnOnce(Address)) {
     let queue = image::address(event_system::global::COMMAND_QUEUE.rva);
     X4Lock::at(image::address(event_system::global::COMMAND_QUEUE_LOCK.rva)).plain(|| {
         c_api::queue_dirty();
@@ -238,10 +239,7 @@ pub fn walk_check() -> bool {
             let aux = &TOKEN_AUX[idx];
             let _ = help_walk_check(t);
             let total = aux.check_total.load(Ordering::Relaxed);
-            let mut spins = 0u32;
-            while aux.check_done.load(Ordering::Acquire) < total {
-                spin(&mut spins);
-            }
+            sleep::joined(|| aux.check_done.load(Ordering::Acquire) >= total);
             let ok = aux.check_ok.load(Ordering::Acquire) != 0;
             aux.check_ready.store(0, Ordering::Release);
             return ok;

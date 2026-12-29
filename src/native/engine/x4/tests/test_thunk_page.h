@@ -74,7 +74,7 @@ static void test_thunk_native_image(void) {
     invalid.kind = 999;
     assert(!thunk_emit_slot(bounded, &invalid));
     assert(!memcmp(bounded, untouched, sizeof(bounded)));
-    assert(sizeof(thunk_recipes) / sizeof(*thunk_recipes) == 49);
+    assert(sizeof(thunk_recipes) / sizeof(*thunk_recipes) == 54);
     for (unsigned i = 0; i < sizeof(thunk_recipes) / sizeof(*thunk_recipes); i++) {
         const thunk_recipe *r = &thunk_recipes[i];
         assert(r->offset >= end && r->offset + r->size <= 4096 && thunk_slot_ready(r->offset));

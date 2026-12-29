@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
-from lockstep.launcher import loadview, netlan, netplay, progress, progresswin  # noqa: E402
+from lockstep.launcher import loadtime, loadview, netlan, netplay, progress, progresswin  # noqa: E402
 
 FIRST = "[Init   ] 0.00 Loading saved game 'save_009', first pass"
 SECOND = "[Init   ] 59.70 Loading saved game 'save_009', second pass"
@@ -80,13 +80,33 @@ class ThreePlayers(unittest.TestCase):
         self.board.take_master(answer((2, coded('prep', 5, 50, age=1), {}), (3, coded('read', 49, 50, age=1), {})),
                                self.clock.now)
         rows = self.rows()
-        self.assertEqual((rows[1]['phase'], rows[1]['done']), ('build', 2))
-        self.assertEqual((rows[2]['phase'], rows[2]['done']), ('prep', 3))
-        self.assertEqual((rows[3]['phase'], rows[3]['done'], rows[3]['time']), ('read', 1, '0:50 in this step'))
+        self.assertEqual([rows[k]['phase'] for k in (1, 2, 3)], ['build', 'prep', 'read'])
+        self.assertEqual(rows[3]['time'], '0:50 in this step')
+        self.assertTrue(rows[3]['share'] < rows[1]['share'] < rows[2]['share'] < 0.98, rows)
+        self.assertTrue(rows[3]['left'] > rows[1]['left'] > rows[2]['left'] > 0, rows)
         head = self.board.view()['head']
         self.assertTrue(head.startswith('Waiting for Slow: loading the saved game (reading, 1 of 2)'), head)
         self.assertIn('0:51 so far', head)
         self.assertTrue(rows[1]['you'] and rows[1]['name'] == 'You')
+
+    def test_whom_everyone_waits_for_in_words(self):
+        """28 Dec: 'Waiting for You, B: the load has not begun on that PC yet' stood in both windows."""
+        def head(own, *others):
+            board = loadview.Board(1, 1 + len(others), arm_at=self.clock.now, clock=self.clock)
+            board.names([{'slot': k, 'name': n} for k, n in enumerate('ABCD'[:1 + len(others)], 1)])
+            board.own(own)
+            board.take_master(answer(*((k, coded(p, 0, 0), {}) for k, p in enumerate(others, 2))), self.clock.now)
+            return board.view()['head'].split(', 0:0')[0]
+        self.assertEqual(head('menu', 'menu'), 'Waiting for you and B: the load has not begun on these PCs yet')
+        self.assertEqual(head('menu', 'menu', 'menu'), 'Waiting for you, B and C: the load has not begun on these PCs yet')
+        self.assertEqual(head('read', 'menu'), 'Waiting for B: the load has not begun on that PC yet')
+        self.assertEqual(head('read', 'menu', 'menu'), 'Waiting for B and C: the load has not begun on these PCs yet')
+        self.assertEqual(head('build', 'build'), 'Waiting for you and B: loading the saved game (building the world, 2 of 2)')
+        self.assertEqual(head('menu', 'read'), 'Waiting for you: the load has not begun on your PC yet')
+        self.assertEqual(head('read', 'build'), 'Waiting for you: your PC is loading the saved game (reading, 1 of 2)')
+        self.assertEqual(head('menu', 'ready'), 'Everyone else is further: the load has not begun on your PC yet')
+        self.assertEqual(head('build', 'ready'),
+                         'Everyone else is further: your PC is loading the saved game (building the world, 2 of 2)')
 
     def test_the_relay_says_who_is_loaded_and_the_load_time(self):
         self.clock.now += 70
@@ -95,7 +115,7 @@ class ThreePlayers(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([rows[k]['state'] for k in (1, 2, 3)], ['ready', 'ready', 'loading'])
         self.assertEqual(rows[2]['time'], 'loaded in 1:10')
-        self.assertEqual(rows[1]['done'], 5)
+        self.assertEqual((rows[1]['share'], rows[1]['left']), (1.0, 0.0))
         self.board.relay_line('NATIVE_GATE STALL slot=1 tick=139 waited_ms=1006')   # a later stall: not the load's
         self.assertEqual(self.rows()[1]['state'], 'ready')
 
@@ -109,7 +129,8 @@ class ThreePlayers(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([rows[k]['state'] for k in (1, 2, 3)], ['ready', 'loading', 'loading'])
         self.assertEqual(rows[2]['label'], loadview.LABELS['build'])
-        self.assertTrue(self.board.view()['head'].startswith('Waiting for Quick, Slow: '), self.board.view()['head'])
+        self.assertLess(rows[2]['share'], 0.98)                    # not full because the first row took it for loaded
+        self.assertTrue(self.board.view()['head'].startswith('Waiting for Quick and Slow: '), self.board.view()['head'])
         self.clock.now += 90
         self.board.take_master(answer((3, coded('build', 99, 160, age=1), {})), self.clock.now)   # still speaks
         self.board.relay_line('NATIVE_GATE STALL_END slot=2 tick=0 at=x')
@@ -134,6 +155,44 @@ class ThreePlayers(unittest.TestCase):
         # it speaks again: no longer silent
         self.board.take_master(answer((3, coded('build', 1, 65), {})), self.clock.now)
         self.assertEqual(self.rows()[3]['state'], 'loading')
+
+    def test_a_silent_players_bar_stands_and_goes_on_when_it_speaks(self):
+        self.clock.now += 20
+        self.board.take_master(answer((3, coded('read', 5, 20), {})), self.clock.now)
+        moving = []
+        for _ in range(60):
+            self.clock.now += 1
+            moving.append(self.rows()[3]['share'])
+        self.assertEqual(moving, sorted(moving))
+        self.assertGreater(moving[15], moving[0])
+        self.assertEqual(moving[int(loadview.SILENT_S) + 1], moving[-1])
+        self.board.take_master(answer((3, coded('build', 10, 80), {})), self.clock.now)
+        self.clock.now += 1
+        self.assertGreater(self.rows()[3]['share'], moving[-1])
+
+    def test_each_launcher_tells_its_own_share_and_an_older_one_is_taken_at_its_pace(self):
+        slow = loadview.Board(2, 3, arm_at=self.clock.now, clock=self.clock,
+                              times={'menu': 40, 'read': 60, 'build': 180, 'prep': 20})   # that PC knows itself
+        self.clock.now += 40
+        slow.client_line(FIRST)
+        self.clock.now += 20
+        step = slow.own_step()
+        self.assertEqual(step, netplay.clean_step(step))
+        self.assertEqual(step['done'], 0.2)
+        self.board.take_master(answer((2, dict(step, age_s=0), {}), (3, coded('read', 20, 60), {})), self.clock.now)
+        rows = self.rows()
+        self.assertAlmostEqual(rows[2]['left'], 240, delta=1)     # 60 s of its own 300
+        self.assertLess(rows[3]['left'], 150)                     # an older launcher: this PC's times, half again as slow
+        self.assertEqual(rows[2]['share'], 0.2)
+        self.assertIsNone(loadview.told_share(coded('read', 20, 60), 'read'))
+        for phase in loadtime.PARTS:                               # never taken for an older launcher's count
+            for share in (0.0, 0.25, 0.5, 0.75, 1.0):
+                told = loadview.step_for(phase, 1, 9, share)
+                self.assertAlmostEqual(loadview.told_share(told, phase), share, delta=0.0021)
+                self.assertEqual(loadview.parse_step(told), (phase, 1, 9, True))
+        joiner = loadview.Board(3, 3, arm_at=self.board.arm_at, clock=self.clock)
+        joiner.take_rows(self.board.export(), self.clock.now)      # the host's lobby passes it on
+        self.assertAlmostEqual({row['slot']: row for row in joiner.view()['rows']}[2]['left'], 240, delta=2)
 
     def test_an_old_ready_step_is_no_sign_of_life(self):
         """Before the load a joiner said 'ready' once (its age grows): at the menu, never 'silent' for that."""
@@ -208,6 +267,103 @@ class ShareTests(unittest.TestCase):
             self.assertEqual(len(sent), 3)                          # the game runs: nothing more
         finally:
             loadview.end()
+
+    def gone(self, answers, unknown=False, ask=None, joiner=True, seconds=60, lan=False):
+        """A friend's load in which the host goes: (share, the board's head line, the log)."""
+        clock, logs = Clock(), []
+
+        class Watch:
+            def latest(self):
+                return answers[-1]
+
+            def gone(self):
+                return unknown
+        board = loadview.begin(2, 3, arm_at=clock.now, clock=clock)
+        try:
+            share = loadview.Share(watch=None if lan else Watch(), ask=ask, clock=clock, log=logs.append, joiner=joiner)
+            loadview.client_line(1, FIRST)
+            for _ in range(seconds):
+                clock.now += 1
+                share.tick([{'slot': 1, 'name': 'Anna', 'host': True}, {'slot': 2, 'name': 'Ben'}])
+                if share.asking is not None:
+                    share.asking.join(5)
+            return share, board.view()['head'], logs
+        finally:
+            loadview.end()
+
+    def test_a_host_who_leaves_while_a_friend_loads_is_said_to_him(self):
+        """28 Dec, a player's game: the host left 57 s into the load, and the friend, who closed the window that stood
+        still, read "X4's window was closed on this PC"."""
+        share, head, logs = self.gone([{'state': 'ended', 'players': []}])
+        self.assertEqual(share.host_gone, 'left')
+        self.assertTrue(head.startswith('The host left the game, or ended it.'), head)
+        self.assertEqual(len([line for line in logs if 'while this PC still loads' in line]), 1)       # said once
+        share, head, _logs = self.gone([{'state': 'started', 'players': []}])
+        self.assertIsNone(share.host_gone)
+        self.assertNotIn('left', head)
+        share, _head, _logs = self.gone([{'state': 'ended', 'players': []}], joiner=False)               # the host's own board
+        self.assertIsNone(share.host_gone)
+
+    def test_a_server_that_forgot_the_game_is_no_host_who_left(self):
+        """The lobby server was started again: it knows no such game, and the host's own lobby still answers."""
+        share, _head, _logs = self.gone([{'state': 'started'}], unknown=True, ask=lambda step: [])
+        self.assertIsNone(share.host_gone)
+        share, _head, _logs = self.gone([{'state': 'started'}], unknown=True, ask=lambda step: None)
+        self.assertEqual(share.host_gone, 'left')
+        share, _head, _logs = self.gone([None], unknown=True)                                           # through the server's relay
+        self.assertEqual(share.host_gone, 'left')
+
+    def test_a_host_who_is_heard_of_again_has_not_left(self):
+        """A server that was started again answered 'not known' once; a host's line was cut for a while."""
+        clock, logs = Clock(), []
+
+        class Watch:
+            known, error = False, None
+
+            def latest(self):
+                return {'state': 'started'}
+
+            def gone(self):
+                return not self.known
+        watch, lobby = Watch(), [[]]
+        for share in (loadview.Share(watch=watch, clock=clock, log=logs.append, joiner=True),
+                      loadview.Share(ask=lambda step: lobby[0], clock=clock, log=logs.append, joiner=True)):
+            board = loadview.begin(2, 3, arm_at=clock.now, clock=clock)
+            try:
+                loadview.client_line(1, FIRST)
+
+                def seconds(n):
+                    for _ in range(n):
+                        clock.now += 1
+                        share.tick([{'slot': 1, 'name': 'Anna', 'host': True}, {'slot': 2, 'name': 'Ben'}])
+                        if share.asking is not None:
+                            share.asking.join(5)
+                    return share.host_gone, board.view()['warn']
+                seconds(10)
+                lobby[0] = None
+                self.assertEqual(seconds(40), ('left' if share.watch else 'lost', True))
+                if share.watch:                       # the server does not answer at all: that is no word that he is there
+                    watch.known, watch.error = True, OSError('timed out')
+                    self.assertEqual(seconds(5), ('left', True))
+                watch.known, watch.error, lobby[0] = True, None, []
+                self.assertEqual(seconds(5), (None, False))
+            finally:
+                loadview.end()
+        self.assertEqual(len([line for line in logs if 'the host is there after all' in line]), 2)
+
+    def test_a_game_without_the_server_waits_for_a_host_who_had_answered(self):
+        said = []
+
+        def once(step):
+            said.append(step)
+            return [] if len(said) == 1 else None
+        share, _head, _logs = self.gone([None], ask=once, lan=True, seconds=10)
+        self.assertIsNone(share.host_gone)
+        said.clear()
+        share, _head, _logs = self.gone([None], ask=once, lan=True)
+        self.assertEqual(share.host_gone, 'lost')
+        share, _head, _logs = self.gone([None], ask=lambda step: None, lan=True)                        # never reached at all
+        self.assertIsNone(share.host_gone)
 
     def test_the_hosts_step_on_an_older_server_turns_off(self):
         calls = []

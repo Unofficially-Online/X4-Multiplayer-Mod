@@ -85,6 +85,21 @@ fn dock_find(object: Address, record: Address) -> Option<(u32, u32)> {
     None
 }
 
+/// The objects whose records may be keyed (the fixture's ships, its docks with them) into `out`; their number.
+pub(crate) fn keyed_objects(out: &mut [usize]) -> usize {
+    let docks = if STATE.docking.get() != 0 { DOCKS } else { 0 };
+    let objects = (0..ACTOR_CAPACITY as u32)
+        .map(c_api::actor_component)
+        .chain((0..docks).map(|i| STATE.dock_objects.at(i)))
+        .filter(|object| !object.is_null());
+    let mut count = 0;
+    for (entry, object) in out.iter_mut().zip(objects) {
+        *entry = object.value();
+        count += 1;
+    }
+    count
+}
+
 /// Which keyed record `record` is: (actor, which), None for any other (C's search in shape_move).
 fn record_find(record: Address) -> Option<(u32, u32)> {
     if !in_frame() {

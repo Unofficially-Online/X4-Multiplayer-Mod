@@ -60,6 +60,9 @@ class FakeGame:
         self.log_path = self.folder / f'start{self.generation}' / 'x4ls-c1.log'
         self.log_path.write_bytes(b'')
 
+    def save_there(self, form):
+        return True
+
     def runs(self, form):
         return form.same(self.form)
 
@@ -448,6 +451,21 @@ class SessionStart(unittest.TestCase):
         self.assertIn('aiscripts/build.shiptrader.xml', seen)
         self.assertTrue(all(seen.values()), seen)
         self.assertEqual((target / 'aiscripts/build.shiptrader.xml').read_text(encoding='utf-8'), netlobby.PLACEHOLDER)
+
+    def test_an_x4_that_waits_has_no_save_of_a_session_in_its_folder(self):
+        game = netlobby.LobbyGame(self.options, self.folder.path / 'x4', self.folder.path / 'view', 1, self.run_dir,
+                                  {'views': []}, lambda: None, lambda text: None)
+        form = netlobby.Form(self.overlay, self.snapshot, 2)
+        for waits, save in ((False, self.snapshot), (True, None)):
+            with mock.patch.object(netlobby.game, 'create_view', lambda install, view, leave_out=(): None), \
+                    mock.patch.object(netlobby.lobby, 'install_lobby', lambda *a, **k: (self.folder.path / 'ext', [])), \
+                    mock.patch.object(netlobby, 'add_placeholders', lambda target: []), \
+                    mock.patch.object(game, 'leave_out', lambda form: ()), \
+                    mock.patch.object(netlobby.game, 'dlc_ids', lambda view: []), \
+                    mock.patch.object(netlobby.profile, 'prepare', side_effect=InterruptedError) as made, \
+                    self.assertRaises(InterruptedError):
+                game.launch(dataclasses.replace(form, waits=waits))
+            self.assertEqual(made.call_args.args[4], save)
 
     def test_the_config_is_written_before_the_page_hears_session(self):
         game = FakeGame(self.folder.path / 'game')

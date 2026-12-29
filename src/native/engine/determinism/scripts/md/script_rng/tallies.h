@@ -84,6 +84,12 @@ static void script_rng_push(const script_rng_frame *f, uint64_t exit, uint32_t d
     r->range_begin = f->range_begin;
     r->range_end = f->range_end;
 }
+/* The desync ring: outer AI runs that drew, and interrupt handlers that drew wherever they ran. */
+static int script_rng_ring_keeps(const script_rng_frame *f, uint32_t draws) {
+    return script_rng_draw_ring && draws && f->id.kind == SCRIPT_RNG_AI &&
+           (f->source == SR_EXEC ? f->state == SR_OUTER
+                                 : f->source == SR_RANGE && f->state >= SR_OUTER && f->state <= SR_SAME);
+}
 static void script_rng_record(const script_rng_frame *f, uint64_t exit) {
     uint32_t draws = script_rng_steps(f->seed, exit);
     if (f->state == SR_OUTER) {
@@ -104,8 +110,7 @@ static void script_rng_record(const script_rng_frame *f, uint64_t exit) {
         script_rng_now.exec_keyset += lockstep_mix(f->key);
     }
     script_rng_now.drawset += lockstep_mix(f->key ^ ((uint64_t)draws * 0x9e3779b97f4a7c15ULL));
-    if (script_rng_rows || (script_rng_draw_ring && draws && f->source == SR_EXEC && f->state == SR_OUTER &&
-                            f->id.kind == SCRIPT_RNG_AI)) {
+    if (script_rng_rows || script_rng_ring_keeps(f, draws)) {
         script_rng_push(f, exit, draws);
     }
 }

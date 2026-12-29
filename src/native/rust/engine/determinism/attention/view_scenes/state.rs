@@ -49,6 +49,12 @@ pub struct State {
     pub follows: Cell<u64>,
     /// Latches made before the attention refresh.
     pub pre: Cell<u64>,
+    /// Scenes made after the first frame, when every one was held or rested.
+    pub grown: Cell<u64>,
+    /// Scenes that went back to the sector they still rested from.
+    pub returns: Cell<u64>,
+    /// X4LS_SCENE_SPARE: a scene that is free for every player who moves away.
+    pub spare_on: Flag,
     /// Scene A while pinned to a sector view point 1 left (sector NULL: X4's own).
     pub a: Entry,
     /// A pinned.
@@ -140,6 +146,9 @@ pub static STATE: State = State {
     blocked_ticks: Cell::new(0),
     follows: Cell::new(0),
     pre: Cell::new(0),
+    grown: Cell::new(0),
+    returns: Cell::new(0),
+    spare_on: Flag::new(true),
     a: Entry::empty(),
     pins: Cell::new(0),
     unpins: Cell::new(0),

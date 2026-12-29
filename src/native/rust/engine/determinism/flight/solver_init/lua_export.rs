@@ -4,7 +4,7 @@ use x4::float::{floor, to_u32_c};
 use x4::lua::Lua;
 use x4::{Row, gate};
 
-use super::c_api::session_slot;
+use super::c_api::{session_slot, status_done};
 use super::sites_install::{arm, call_form};
 use super::state::STATE;
 use super::status_write::{row_text, site_text, status};
@@ -75,7 +75,7 @@ pub fn solver_init_row(lua: &mut Lua) -> i32 {
 
 /// gate.solver_init_status(): the SOLVER_INIT row, or nil.
 pub fn solver_init_status(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 512];
+    let mut out = [0u8; 1024];
     let n = if gate::accept_frame_thread() {
         let mut row = Row::begin(&mut out);
         status(&mut row);
@@ -83,6 +83,7 @@ pub fn solver_init_status(lua: &mut Lua) -> i32 {
     } else {
         0
     };
+    let n = status_done(&mut out, n);
     push_answer(lua, &out, n, 1);
     1
 }

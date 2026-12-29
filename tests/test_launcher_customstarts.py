@@ -388,6 +388,17 @@ class StockPathTest(unittest.TestCase):
         base.update(kw)
         return newsession.NewSessionOptions(**base)
 
+    def assert_standings(self, cat, kit, own):
+        """The company's standings are those X4 gives player 1 who starts with this card: X4's own of a new player toward every
+        faction, the card's list over them. With the list alone the company kept player 1's toward all others (28 Dec)."""
+        rows = {row['faction']: row['value'] for row in kit['reputation']}
+        self.assertEqual({faction: rows.get(faction) for faction in own}, own)
+        others = {faction: round(value * 1000000) for faction, value in cat.standings().items() if faction not in own}
+        self.assertEqual(others['antigone'], 0)
+        self.assertLess(others['split'], 0)   # X4's own: no friend of a new player, and the card does not name them
+        self.assertEqual(rows, {**others, **own})
+        self.assertTrue(kit['own_standings'])
+
     def test_a_joiners_card_becomes_its_slots_ship_place_and_kit(self):
         cat = gamestarts.Catalog(GAMEDATA, GAMEDATA)
         with tempfile.TemporaryDirectory() as tmp:
@@ -419,7 +430,7 @@ class StockPathTest(unittest.TestCase):
             self.assertEqual(omit, {2: 'world'})
             self.assertEqual(cards['2']['relations'], {'argon': 0.5})
             spec = session_start.build_spec(cat, 'custom_creative', 3, 'factions', starts, omit)
-            self.assertEqual(spec['slots']['2']['kit']['reputation'], [{'faction': 'argon', 'value': 500000}])
+            self.assert_standings(cat, spec['slots']['2']['kit'], {'argon': 500000})
             # the host's rule 'own relations: not allowed': the host's apply, with the notice
             notes = []
             o = self.options(tmp, mode='factions', card_rules={'cards': True, 'creative': True, 'budget': None,
@@ -428,6 +439,8 @@ class StockPathTest(unittest.TestCase):
             self.assertEqual(omit, {2: 'world,reputation'})
             self.assertIn('does not allow own faction relations', cards['2']['notice'])
             self.assertIn(cards['2']['notice'], notes)
+            kit = session_start.build_spec(cat, 'custom_creative', 3, 'factions', starts, omit)['slots']['2']['kit']
+            self.assertFalse({'reputation', 'own_standings'} & set(kit))   # a copy of player 1's, as the rule says
 
     def test_real_editor_saves_make_each_players_own_ship_place_money_and_relations(self):
         cat = gamestarts.Catalog(GAMEDATA, GAMEDATA)
@@ -447,7 +460,7 @@ class StockPathTest(unittest.TestCase):
         two = spec['slots']['2']
         self.assertEqual((two['hull']['macro'], two['hull']['sector']), ('ship_arg_s_scout_01_a_macro', 'cluster_14_sector001_macro'))
         self.assertEqual(two['kit']['money'], 234567)
-        self.assertEqual(two['kit']['reputation'], [{'faction': 'paranid', 'value': -320000}, {'faction': 'teladi', 'value': 320000}])
+        self.assert_standings(cat, two['kit'], {'paranid': -320000, 'teladi': 320000})
         # one shared company: the host's relations, the joiner's notice; its ship, place and money stay
         notes = []
         _, omit, cards = newsession.apply_cards(newsession.NewSessionOptions(**dict(vars(o2), mode='coop')), cat, log=notes.append)
@@ -670,6 +683,8 @@ class PageTest(unittest.TestCase):
         from lockstep.launcher import lobby
         env = {'X4LS_TEST_PAGE_PICKS': "card=My fighter; rule=creative;relations=on;bad=1;card=x'y"}
         self.assertEqual(lobby.test_page_picks(env), ['card=My fighter', 'rule=creative', 'relations=on'])
+        env = {'X4LS_TEST_PAGE_PICKS': 'addplayers=4;addstart=eod_x;addstart4=y;addstart9=y;continue=press'}
+        self.assertEqual(lobby.test_page_picks(env), ['addplayers=4', 'addstart=eod_x', 'addstart4=y', 'continue=press'])
         self.assertEqual(lobby.test_page_picks({}), [])
 
     def test_a_tests_first_request_waits_for_the_page_picks(self):
@@ -1338,7 +1353,7 @@ class CardRoundTest(unittest.TestCase):
         self.assertIn('Seat1', md)
         self.assertIn('77000Cr', md)
 
-        # Sector-only SCE card (no <position>, place['near']=True) places deterministically in open space without 'near'
+        # Sector-only SCE card (no <position>, place['near']=True): X4 finds the free place in that sector
         sce_xml = (ROOT / 'tests/fixtures/customstarts/editor_sce_host.xml').read_text(encoding='utf-8')
         c_sce = customstarts.make_card(sce_xml, 'SceSectorOnly')
         sess2 = copy.deepcopy(sess)
@@ -1358,8 +1373,9 @@ class CardRoundTest(unittest.TestCase):
         milestone.apply_continue_starts(sess2, {1: c_sce}, {}, cat, macros=sce_macros, log=lambda _: None)
         self.assertEqual(sess2['late_slot1']['hull']['sector'], 'cluster_29_sector001_macro')
         self.assertEqual((sess2['late_slot1']['hull']['x'], sess2['late_slot1']['hull']['y'], sess2['late_slot1']['hull']['z']),
-                         (5000, 2000, 5000))
-        self.assertFalse(sess2['late_slot1']['hull'].get('near'))
+                         (0, 0, 0))
+        self.assertTrue(sess2['late_slot1']['hull']['near'])
         self.assertIn('X4LAN_LateHulls.Ship1', session_start.late_hulls_md(sess2))
+        self.assertIn('<safepos value="position.[0m, 0m, 0m]"', session_start.late_hulls_md(sess2))
         from lockstep.launcher import __main__ as cli_main
         self.assertEqual(cli_main.slot_map(['1=a.json', '2=b.xml'], '--card', Path), {1: Path('a.json'), 2: Path('b.xml')})

@@ -470,6 +470,7 @@ class Master:
         return {'game_id': game_id, 'code': code, 'secret': game.secret, 'host_ticket': host.ticket, 'slot': game.host_slot,
                 'host_slot': game.host_slot, 'rejoin': 1, 'rejoin_slots': 1, 'lobby_first': 1,
                 **({'turn': True} if self.turn_broker.enabled else {}),
+                **({'token_address': True} if os.environ.get('X4MP_ADMIT_BY_TOKEN', '').strip() != '0' else {}),   # relay Strangers
                 'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max}
 
     def continued_code(self, continues):

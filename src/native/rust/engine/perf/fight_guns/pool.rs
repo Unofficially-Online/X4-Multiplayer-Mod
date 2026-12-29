@@ -24,8 +24,12 @@ const PATIENCE: u64 = 2_000_000;
 /// Pause rounds in the join before a yield.
 const JOIN_SPINS: u32 = 1024;
 /// X4's thread words a helper takes over from the frame thread.
-const WORDS: [usize; 4] =
-    [thread_state::GAME_TIME, thread_state::PREVIOUS_TIME, thread_state::RNG_STATE, thread_state::VIEW_SELECTOR];
+const WORDS: [usize; 4] = [
+    thread_state::GAME_TIME,
+    thread_state::PREVIOUS_TIME,
+    thread_state::RNG_STATE,
+    thread_state::VIEW_SELECTOR,
+];
 
 /// An atomic on its own cache line.
 #[repr(align(64))]

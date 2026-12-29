@@ -446,6 +446,9 @@ Messages (protocol 5 relay port):
                                     neither, and W stays 8. Relay --adaptive-forward-window 8..16 (default 16).
   NGFWD|5|<token>|<to>|<from>|<tick>|<blob>   relay -> every other client still in the session, at the report's first
                                     arrival and again with each resend of it; never a dropped slot's from its drop on.
+  NGCARRY|5|<token>|<slot>|<n>      relay -> client beside its pings, only while this client's line loses packets and 10 s
+                                    after (26 December 2026): every new report takes n (1..3) older ones along, 1 as
+                                    without the word. A client of an older release passes over it.
 Plan: k = the window for the slowest pair's path, half of each one's p90 round trip summed ((r_i + r_j)/2 + margin +
 frame); no slack (no raises: the relay makes no schedule change while forwarding); m = W - k. The relay takes reports up
 to m ticks past its newest permit.

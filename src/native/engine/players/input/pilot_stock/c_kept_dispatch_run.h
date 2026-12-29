@@ -4,6 +4,31 @@
 static int pstk_view_key(unsigned kind, int id) {
     return kind == PSTK_ACTION && (id == 0xb4 || id == 0xb5 || id == 0xb6 || id == 0x106 || id == 0x13e);
 }
+/* X4's direct mouse steering (key 0x144 turns it on): ranges 0x1d yaw, 0x1e pitch, 0x1f roll and 0x20, the adaptive one,
+ * leave the mouse's way at 0x2f4b744..74c, and X4's cursor read uses it up. A presenting client's handler runs in the scope,
+ * which puts those bytes back (they are a device's): without this copy players 2..N steered with a mouse that never moved.
+ * kept: ranges taken out of a scope; read: this client's cursor reads in direct mode with a way to turn. */
+static float pstk_direct[3];
+static volatile LONG64 pstk_direct_kept, pstk_direct_read;
+static void pstk_direct_swap(void) {
+    volatile float *way = PNAT_F32(0x2f4b744);
+    for (unsigned i = 0; i < 3; i++) {
+        const float was = way[i];
+        way[i] = pstk_direct[i];
+        pstk_direct[i] = was;
+    }
+}
+static void pstk_local_walk(unsigned kind, unsigned char *map, int id, uint32_t value, int scoped) {
+    const int direct = scoped && kind == PSTK_RANGE && id >= 0x1d && id <= 0x20;
+    if (direct) {
+        pstk_direct_swap();
+    }
+    pstk_walk(map + 0x40 * kind, kind, id, value);
+    if (direct) {
+        pstk_direct_swap();
+        InterlockedIncrement64(&pstk_direct_kept);
+    }
+}
 /* A presentation id through every handler X4 holds for it, as this client's own (in a presenting
  * client's scope). */
 static void pstk_local_run(unsigned kind, unsigned char *map, int id, uint32_t value) {
@@ -17,7 +42,7 @@ static void pstk_local_run(unsigned kind, unsigned char *map, int id, uint32_t v
                                ? cvo_talk_aside_view(pstk_capturing ? pstk_capture_slot : 1u, &talk)
                                : 0;
     InterlockedIncrement(&uirep_dispatch_depth);
-    pstk_walk(map + 0x40 * kind, kind, id, value);
+    pstk_local_walk(kind, map, id, value, presented);
     InterlockedDecrement(&uirep_dispatch_depth);
     cvo_talk_back(talk, state);
     if (fly) {

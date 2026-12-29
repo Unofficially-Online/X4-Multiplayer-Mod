@@ -163,8 +163,25 @@ static unsigned join_save_ready(void) {
     x4saveq_hold(); /* for good: X4 asks once more when it writes, some frames later */
     return join_fmt_install() ? (unsigned)(JOIN_FMT_SITES + JOIN_FMTF_SITES) - join_fmt_open(1) : 0;
 }
+static void join_scripts_last(uintptr_t worker); /* cues.h: the scripts X4's save would run, as the step's thread */
+#if defined(_WIN32) && !defined(JOIN_OWN_PLATFORM)
+#include "x4/save_lanes/crc_join.h"
+#include "x4/save_lanes/text_cut.h"
+#include "x4/save_lanes/line.h"
+#include "x4/save_lanes/sector.h"
+#include "x4/save_lanes/writer_job.h"
+#include "x4/save_lanes/known.h"
+#include "x4/save_lanes/save.h"
+#else
+static unsigned char svl_save(const char *file, const char *name, int notes, int swapped) {
+    (void)notes;
+    (void)swapped;
+    return join_save_call(file, name);
+}
+#endif
 /* X4's save with the MoveWorker's clock, view and RNG word copied onto this thread; 1 saved. */
 static int join_save_with_tls(const char *file, const char *name, uintptr_t worker_tls) {
+    join_scripts_last(worker_tls);
     unsigned char *mine = join_tls_block(), *worker = (unsigned char *)worker_tls, saved_time[8],
                   saved_view[4], saved_rng[8];
     int swap = mine && worker && mine != worker;
@@ -200,7 +217,8 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
     }
     const int shown = x4saveq_hold(); /* X4's Save asks 'may I save?' again before it writes */
     __try {
-        ok = join_save_call(file, name);
+        ok = join_save_call == join_save_native ? svl_save(file, name, sref, swap)
+                                                : join_save_call(file, name);
     } __finally {
         x4saveq_back(shown);
         if (controls_enabled) {

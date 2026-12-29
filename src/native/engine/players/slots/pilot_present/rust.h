@@ -98,6 +98,8 @@ int *x4pres_state_pres_walk_hud(void);
 #define pres_walk_hud (*x4pres_state_pres_walk_hud())
 volatile int64_t *x4pres_state_pres_walk_scopes(void);
 #define pres_walk_scopes (*x4pres_state_pres_walk_scopes())
+volatile int64_t *x4pres_state_pres_covers(void);
+#define pres_covers (*x4pres_state_pres_covers())
 void (*(*x4pres_state_pres_plan_fn(void))[2])(void *);
 #define pres_plan_fn (*x4pres_state_pres_plan_fn())
 int *x4pres_state_pres_plan_state(void);

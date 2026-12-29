@@ -361,7 +361,7 @@ fn npca_bnds(t: TablesOut, version: u32) -> Shaped {
     let shgr = each(t.shgr_records(), |before, a| {
         a.container != 0
             && a.ship != 0
-            && a.pad <= 1
+            && a.pad & 255 <= 1
             && before.is_none_or(|p| (p.container, p.ship, p.key) < (a.container, a.ship, a.key))
     });
     require(shgr, c"shgr_shape")?;

@@ -552,6 +552,7 @@ x4::c_api! {
         noct_last_pending: u64 = SHARED.builds.last_pending;
         noct_max_pending: u64 = SHARED.builds.max_pending;
         noct_held_deferred: u64 = SHARED.builds.held_deferred;
+        noct_asks_held: u64 = SHARED.builds.asks_held;
         noct_ring: [Shown; NOCT_RING] = TABLES.ring;
         noct_rows: Volatile<i64> = SHARED.rows.rows;
         noct_failures: Volatile<i64> = SHARED.rows.failures;
@@ -855,6 +856,7 @@ x4::c_api! {
         fn set_last_pending(count: u64) = "noct_last_pending = count";
         fn set_max_pending(count: u64) = "noct_max_pending = count";
         fn add_held_deferred() -> u64 = "++noct_held_deferred";
+        fn add_ask_held() -> u64 = "++noct_asks_held";
         fn add_passes(count: u64) = "noct_join_passes += count";
         fn add_inline() -> u64 = "++noct_inline";
         fn add_inline_us(us: u64) = "noct_inline_us += us";
@@ -1002,6 +1004,7 @@ x4::c_api! {
         fn last_pending() -> u64 = "noct_last_pending";
         fn max_pending() -> u64 = "noct_max_pending";
         fn held_deferred() -> u64 = "noct_held_deferred";
+        fn asks_held() -> u64 = "noct_asks_held";
         fn held() -> c_int = "noct_held";
         fn closed() -> c_int = "noct_closed";
         fn published() -> u64 = "noct_published";
@@ -1048,6 +1051,7 @@ x4::c_api! {
         build_total: u64 = "noct_builds";
         pop_total: u64 = "noct_pops";
         held_deferred_total: u64 = "noct_held_deferred";
+        asks_held_total: u64 = "noct_asks_held";
         join_duration: u64 = "noct_join_us";
         pass_total: u64 = "noct_join_passes";
         join_total: u64 = "noct_joins";

@@ -12,8 +12,9 @@
  * the slot's scope inside the bodies' guard (ptele_enter_room): the room's events as for player 1, no teleport event. A
  * player in a suit boards (board.h). A move that cannot be done yet (dead, dying, leaving the suit) waits PTELE_STORY_WAIT
  * steps, then it is given up: the story goes on without them, as the session does. Nobody else's move is touched.
- * Status story=installed/asked/moved/boarded/left: 1/0/0/0/0 where no such story ran. A late joiner whose save falls between
- * the note and the move does not know of it: not covered. The Linux gate has none of this. */
+ * Status story=installed/asked/moved/boarded/left: 1/0/0/0/0 where no such story ran, 2/... where leave_control_position's
+ * entry is held by the pathing pass beside the scripts, which asks ours (x4ppath_leave_over). A late joiner whose save falls
+ * between the note and the move does not know of it: not covered. The Linux gate has none of this. */
 #define PTELE_STORY_MOVE 0xbe9550u /* Scripts::AddActorToRoomAction, its Execute */
 #define PTELE_STORY_CALL 0xbe9ab2u /* there: the call for an actor that is no NPC */
 #define PTELE_STORY_CONNECT 0x55b840u /* (actor, room, place or NULL): 1 done */
@@ -165,21 +166,33 @@ static int ptele_story_call(int on) {
     memcpy(ptele_story_patched + 1, &rel, 4);
     return pview_cas(PTELE_STORY_CALL, original, ptele_story_patched, 5);
 }
-/* With the teleport's entry (ptele_install): both or none. */
-static int ptele_story_install(int on) {
-    if (on == ptele_story_installed || (on && !ptele_story_on)) {
-        return 1;
-    }
+/* leave_control_position's entry ours, or X4's again: 0 not done, 1 changed here, 2 the pathing pass holds it and asks ours. */
+static int ptele_story_entry(int on) {
     void *const own = (void *)ptele_story_leave, *const x4 = (void *)(X4P(PTELE_STORY_LEAVE));
     ptele_story_leave_original = (ptele_story_leave_fn)x4;
-    if (!script_rng_slot_swap(PTELE_STORY_LEAVE_ENTRY, on ? x4 : own, on ? own : x4)) {
+    if (x4ppath_leave_over(on ? own : NULL)) {
+        return 2;
+    }
+    if (script_rng_slot_swap(PTELE_STORY_LEAVE_ENTRY, on ? x4 : own, on ? own : x4)) {
+        return 1;
+    }
+    (void)x4ppath_leave_over(on ? NULL : own);
+    return 0;
+}
+/* With the teleport's entry (ptele_install): both or none. */
+static int ptele_story_install(int on) {
+    if (!on == !ptele_story_installed || (on && !ptele_story_on)) {
+        return 1;
+    }
+    const int entry = ptele_story_entry(on);
+    if (!entry) {
         return 0;
     }
     if (!ptele_story_call(on)) {
-        (void)script_rng_slot_swap(PTELE_STORY_LEAVE_ENTRY, on ? own : x4, on ? x4 : own);
+        (void)ptele_story_entry(!on);
         return 0;
     }
-    ptele_story_installed = on;
+    ptele_story_installed = on ? entry : 0;
     return 1;
 }
 /* gate.pilot_teleport's, before its entry is installed. */

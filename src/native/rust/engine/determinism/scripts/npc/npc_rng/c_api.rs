@@ -5,9 +5,9 @@
 //! provenance and trigger observers, the cue names, the program hash and nested action's words are imports.
 use core::ffi::c_char;
 
+use crate::win_ffi::c_ulong;
 use x4::Address;
 use x4::c::{Opaque, Word, c_int, c_uint, flag};
-use crate::win_ffi::c_ulong;
 
 use super::entry_observe::{entry, run};
 use super::lua_export;

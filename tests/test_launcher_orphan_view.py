@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import game, proctree, session  # noqa: E402
+from lockstep.launcher import game, proctree, session, steamwhy  # noqa: E402
 
 
 def make_view(path):
@@ -152,6 +152,72 @@ class OrphanView(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertTrue(made[0].name.startswith(f'capture-{os.getpid()}'))
         self.assertTrue(any('using' in row for row in self.logs))
+
+    def capture_that_ends(self, code, log_text, note='', box=None):
+        """The launcher's lines of a capture whose X4 (a stand-in) writes log_text and the note and ends with code."""
+        state, home = self.root / 'x4ls', self.root / 'profile'
+        state.mkdir()
+        home.mkdir()
+
+        class X4:
+            pid = 4
+
+            def __init__(self, *args, **kwargs):
+                (home / 'x4ls-capture.log').write_text(log_text)
+                if note:
+                    (home / 'x4lan-crash.txt').write_text(note)
+
+            def poll(self):
+                return code
+
+            def wait(self, timeout=None):
+                return code
+
+        for where, name, stand_in in (
+                (session, 'x4_running', lambda: False), (session.steam, 'status', lambda: (True, '')),
+                (session.steam, 'client_environment', dict), (session.game, 'verify_exe', mock.DEFAULT),
+                (session.game, 'x4_executables', list), (session.game, 'installed_dlcs', lambda *args: {}),
+                (session.game, 'dlc_ids', lambda *args: []),
+                (session.game, 'create_view', lambda install, at, **kw: make_view(Path(at))),
+                (session.game, 'remove_view', mock.Mock(side_effect=PermissionError(13, 'Access denied'))),
+                (session.extension, 'compose', mock.DEFAULT), (session.profile, 'prepare', mock.DEFAULT),
+                (session.profile, 'profile_dir', lambda *args, **kw: home), (session, 'client_command', lambda *args: ['X4', 'log']),
+                (session, 'release_beside', mock.DEFAULT), (session, 'head_shake_view', mock.DEFAULT),
+                (session, 'no_activate_startup', lambda: None), (session, 'yield_focus', mock.DEFAULT),
+                (session, 'kill', mock.DEFAULT), (session.subprocess, 'Popen', X4), (session.time, 'sleep', mock.DEFAULT),
+                (steamwhy, 'box', lambda pid: box), (steamwhy, 'facts', lambda: None),
+                (proctree, 'snapshot', dict)):
+            patch = mock.patch.object(where, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        outcome = session.capture_once(
+            self.root / 'out.xml.gz', 'x4ep1_gamestart_discover', str(self.root / 'game'), str(self.lanes), 60,
+            str(self.root / 'runs'), str(state), self.logs.append, 1, False, str(self.root / 'overlay'), False, None, False)
+        self.assertEqual(outcome, 'failed')
+        return [row for row in self.logs if row.startswith('the first save was not made: ')]
+
+    def test_a_capture_x4_that_ends_by_itself_is_named_as_the_reason(self):
+        """28 Dec, a Mac that hosted: its capture X4 ended after a minute and only the folder left behind was named."""
+        said = self.capture_that_ends(0xC0000005, '[General] 0.00 start\n[General] 0.00 loading galaxy\n')
+        self.assertEqual(len(said), 1, self.logs)
+        self.assertIn('an access violation', said[0])
+        self.assertIn('its log ends with: [General] 0.00 loading galaxy', said[0])
+        self.assertTrue(any('capture view kept for later cleanup' in row for row in self.logs))
+
+    def test_a_capture_x4_at_its_own_steam_box_ends_at_once_with_the_reason(self):
+        """28 Dec: it stood there for 107 s, and the page said only that the save was waited for."""
+        said = self.capture_that_ends(None, '', box='Steam client is required, please start the Steam client and try again.')
+        self.assertEqual(len(said), 1, self.logs)
+        self.assertIn('X4 does not reach Steam: Steam is open, but it does not answer X4. Close Steam completely', said[0])
+        self.assertTrue(any('its own box "X4 - Startup error": Steam client is required' in row for row in self.logs))
+
+    def test_another_box_ends_no_capture_but_is_the_reason_when_x4_ends(self):
+        said = self.capture_that_ends(1, '', box='Your graphics card has no Vulkan driver.')
+        self.assertIn('X4 says: "Your graphics card has no Vulkan driver."', said[0])
+
+    def test_a_capture_the_script_ended_names_the_scripts_own_row(self):
+        said = self.capture_that_ends(None, '[=ERROR=] 9.10 NATIVE_SNAPSHOT ERROR no player ship\n[General] 9.20 more\n')
+        self.assertEqual(said, ['the first save was not made: X4 wrote: [=ERROR=] 9.10 NATIVE_SNAPSHOT ERROR no player ship'])
 
     def test_remove_view_clears_readonly_file(self):
         import stat

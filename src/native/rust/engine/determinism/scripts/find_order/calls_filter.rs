@@ -13,7 +13,7 @@ pub fn filter_call(back: usize, expected: Address) -> bool {
         fail(&counters.foreign);
         return false;
     }
-    if STATE.install.active.load(Ordering::SeqCst) == 0
+    if STATE.install.active.load(Ordering::Acquire) == 0
         || !gate::active()
         || STATE.install.mode.get() == mode::OFF
     {

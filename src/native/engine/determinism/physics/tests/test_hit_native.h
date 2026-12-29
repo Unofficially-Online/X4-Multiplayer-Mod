@@ -117,6 +117,14 @@ static void test_hitn_kill(void *bullet, unsigned reason, void *killer, double t
     test_hitn_kill_killer = killer;
     test_hitn_kill_time = time;
 }
+/* X4's list was emptied: how often, and behind how many hits' ends. */
+static struct {
+    unsigned times, kills;
+} test_hitn_flushed;
+static void test_hitn_flush(void) {
+    ++test_hitn_flushed.times;
+    test_hitn_flushed.kills = test_hitn_kills;
+}
 static unsigned char *test_hitn_defaults_of(uintptr_t macro) {
     assert(macro == 0x1234);
     return test_hitn_defaults;
@@ -483,6 +491,7 @@ static void test_hit_native(void) {
                    {HITN_ONHIT, (void *)test_hitn_onhit},
                    {HITN_CANCEL, (void *)test_hitn_cancel},
                    {HITN_KILL, (void *)test_hitn_kill},
+                   {HITN_FLUSH, test_hitn_flush},
                    {HITN_DEFAULTS, (void *)test_hitn_defaults_of}};
     DWORD protection;
     for (unsigned i = 0; i < sizeof(entries) / sizeof(*entries); i++) {
@@ -786,6 +795,7 @@ static void test_hit_native(void) {
     ui_thread = GetCurrentThreadId();
     InterlockedExchange(&render_rng_in_slot, 1);
     const uint64_t stock_before = hitn_apply_stock;
+    const unsigned flushes = test_hitn_flushed.times;
     assert(uirep_local_phase() && hitn_apply_stock == stock_before);
     assert(hitn_resolve(11, receipt, sizeof(receipt)) && !strncmp(receipt, "HITS_1:11:1:", 12) &&
            strstr(receipt, "/applied"));
@@ -805,8 +815,11 @@ static void test_hit_native(void) {
     assert(hits == 1 && test_hitn_cancels == 1 && test_hitn_cancel_code == 0xeb && test_hitn_kills == 1 &&
            test_hitn_kill_reason == 2 && test_hitn_kill_killer == own.object &&
            test_hitn_kill_time == test_hitn_onhit_time && hitn_applied == 1);
+    /* the hit's end is with its shot */
+    assert(test_hitn_flushed.times == flushes + 1 && test_hitn_flushed.kills == 1);
     assert(hitn_resolve(12, receipt, sizeof(receipt)) &&
            !strncmp(receipt, "HITS_1:12:0:0000000000000000", 28));
+    assert(test_hitn_flushed.times == flushes + 1); /* no hit: X4's list is left alone */
     /* Tick 13: the outgoing claim; the bullet has flown 3 ticks (60 m) to the claimed point. */
     stats.issued = 13;
     hitn_now_override = 100.0 + 3.0 / 60.0;
@@ -922,6 +935,11 @@ static void test_hit_native(void) {
     assert(hitn_check());
     test_hitn_through(zone, weapon_npc, own.object, npc.object, stub_target);
     test_hitn_kept(zone, weapon_npc, weapon_own, own.object, npc.object, stub_target);
+    { /* a touched shot's new end is brought to it in the same step, once */
+        const unsigned settled = test_hitn_flushed.times;
+        assert(hitn_resolve(60, receipt, sizeof(receipt)) && test_hitn_flushed.times == settled + 1);
+        assert(hitn_resolve(61, receipt, sizeof(receipt)) && test_hitn_flushed.times == settled + 1);
+    }
     /* A changed call block or handler stops the gate; restore puts the bytes back. */
     char status[2048];
     assert(hitn_status(status, sizeof(status)) && strstr(status, "armed=1 installed=1") &&

@@ -91,6 +91,10 @@ pub struct State {
     pub replay_own: Cell<u64>,
     /// 1 when proposals also go direct to the other players (gate.adaptive_forward(2), UI thread before the start).
     pub p2p: Cell<c_int>,
+    /// Ports opened because nothing was heard any more, and waits in which the new one was heard (ports_renew.rs).
+    pub ports_opened: Cell<u64>,
+    /// The second of the two.
+    pub ports_kept: Cell<u64>,
     /// The P2P socket (paths_punch.rs): INVALID_SOCKET until its first use.
     pub p2p_socket: Cell<usize>,
     /// 1 once the P2P socket could not be opened: no direct paths in this X4 (everything relayed).
@@ -175,6 +179,8 @@ pub static STATE: State = State {
     recv_err_streak: Cell::new(0),
     replay_own: Cell::new(0),
     p2p: Cell::new(0),
+    ports_opened: Cell::new(0),
+    ports_kept: Cell::new(0),
     p2p_socket: Cell::new(INVALID_SOCKET),
     p2p_failed: Cell::new(0),
     p2p_told: Cell::new(0),

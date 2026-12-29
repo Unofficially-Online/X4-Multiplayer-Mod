@@ -83,6 +83,7 @@ static int pjoin_m5_refuse(const char *why) {
     return 0;
 }
 #include "players/slots/pilot_join_modules/c_shared.h"
+#include "x4/input/walker_floor.h"
 #include "players/slots/pilot_join_modules/walk.h"
 #include "players/slots/pilot_join_modules/hands.h" /* b1 */
 #include "players/slots/pilot_join_modules/targets.h" /* tg */
@@ -106,15 +107,16 @@ static void pjoin_m5_pack(pjoin_m5 *m) {
     m->death_dead = pdeath_dead;
     m->death_released = pdeath_released;
     m->death_retired = pdeath_retired;
+    m->vehicle_suit = pveh_in_suit != 0;
+    m->vehicle_until[0] = pveh_allow_until;
+    m->vehicle_until[1] = pveh_aboard_until;
     m->foot_state = pfoot_armed ? pfoot_state : PFOOT_SEATED;
-    for (unsigned k = 2; pfslot_armed && k <= PILOT_SLOTS; k++) {
-        if (pfslots[k].walking) {
-            m->walking |= 1u << (k - 1);
-        }
-    }
+    m->dropped = pilot_dropped;
+    memcpy(m->drop_from, pilot_drop_from, sizeof(m->drop_from));
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
-        if (pslots[k].aboard) {
-            m->walking |= 1u << (k - 1); /* at a post of another ship: not carried yet (foot_at_T) */
+        /* on foot, or at a post of another ship: not carried yet (foot_at_T) */
+        if ((pfslot_armed && pfslots[k].walking) || pslots[k].aboard) {
+            m->walking |= 1u << (k - 1);
         }
     }
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
@@ -641,11 +643,20 @@ static int pjoin_m5_adopt_ships(void) {
  * session staged them from earlier rows than any the joiner has). */
 static void pjoin_m5_apply(void) {
     const pjoin_m5 *m = &pjoin_m5_rx;
+    for (unsigned i = 0; i < PILOT_SLOTS; i++) {
+        if (m->dropped >> i & 1u) {
+            pilot_drop_from[i] = m->drop_from[i];
+            pilot_dropped |= 1u << i;
+        }
+    }
     if (pdeath_armed) {
         memcpy(pdeath_slots, m->death, sizeof(pdeath_slots));
         memcpy(pdeath_held, pjoin_dh_rx, sizeof(pdeath_held));
         pdeath_released = m->death_released;
         pdeath_retired = m->death_retired;
+        pveh_in_suit = m->vehicle_suit != 0;
+        pveh_allow_until = m->vehicle_until[0];
+        pveh_aboard_until = m->vehicle_until[1];
     }
     if (pfire_armed) {
         memcpy(pfire_slots, pjoin_fire_rx, sizeof(pfire_slots));

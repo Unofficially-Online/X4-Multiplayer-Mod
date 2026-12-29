@@ -4,19 +4,18 @@ use x4::Row;
 use super::dispatch::{
     BulletSnap, PF_19D8_FALSE, PF_19D8_TRUE, PF_A0_EMPTY, PF_A8_EMPTY, PF_ANIM_DORMANT, PF_HAS_ANIM_RIG,
     PF_NAVMESH_NONE, PositionalFastPlan, PositionalSnap, WF_A0_EMPTY, WF_A8_EMPTY, WF_ANIM_DORMANT,
-    WF_PHYS_SKIP, WF_SC_IDLE_AI, WF_VTABLE_PURE, WeaponSnap, bullet_bypass_eligible,
-    bullet_verify_unchanged, classify_f1a58_engine_bytes, classify_f1a58_short_bytes, classify_f1c08_bytes,
-    classify_f19d8_bytes, classify_f2090_bytes, classify_shoot_ctrl_bytes, decide_positional_plan,
-    decode_weapon_1a58_bullet_fn, decode_weapon_1a58_global_slot, parse_container_bucket_bounds,
-    positional_bypass_eligible, positional_own_verify_unchanged, positional_own_work_eligible,
-    positional_verify_unchanged, record_verify, reset, verify_checked, verify_diffs, weapon_bypass_eligible,
-    weapon_verify_unchanged,
+    WF_PHYS_SKIP, WF_SC_IDLE_AI, WF_VTABLE_PURE, WeaponSnap, bullet_bypass_eligible, bullet_verify_unchanged,
+    classify_f1a58_engine_bytes, classify_f1a58_short_bytes, classify_f1c08_bytes, classify_f19d8_bytes,
+    classify_f2090_bytes, classify_shoot_ctrl_bytes, decide_positional_plan, decode_weapon_1a58_bullet_fn,
+    decode_weapon_1a58_global_slot, parse_container_bucket_bounds, positional_bypass_eligible,
+    positional_own_verify_unchanged, positional_own_work_eligible, positional_verify_unchanged,
+    record_verify, reset, verify_checked, verify_diffs, weapon_bypass_eligible, weapon_verify_unchanged,
 };
 use super::sites::{
     ACTIVE_MASK, ALL_MASK, IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE, SITES, SPECS,
     wrapper,
 };
-use super::{fields, parse_mode};
+use super::{fields_with_mode, parse_mode};
 
 /// Validate a 64-character lowercase hexadecimal SHA-256 CStr digest.
 fn is_sha256_hex(s: &core::ffi::CStr) -> bool {
@@ -353,7 +352,7 @@ fn verify_counters_and_row_fields_behave_cleanly() {
     // Off-mode status row emits zero bytes when uninstalled and unrequested.
     let mut buf = [0u8; 256];
     let mut row = Row::begin(&mut buf);
-    fields(&mut row);
+    fields_with_mode(&mut row, 0);
     assert_eq!(row.len(), 0);
 
     reset();
@@ -414,8 +413,14 @@ fn container_bucket_bounds_and_nonleaf_plan_fail_closed_on_malformed() {
     assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x1000, 0x1000, 0)), Some(None));
     assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x1000, 0x1020, 0)), Some(None));
     // Valid 1-bucket (32 B = 0x20) and 3-bucket (96 B = 0x60) containers -> inclusive `(begin, last_bucket)`.
-    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2020, 2)), Some(Some((0x2000, 0x2000))));
-    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2060, 9)), Some(Some((0x2000, 0x2040))));
+    assert_eq!(
+        parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2020, 2)),
+        Some(Some((0x2000, 0x2000)))
+    );
+    assert_eq!(
+        parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2060, 9)),
+        Some(Some((0x2000, 0x2040)))
+    );
     // Corrupt headers (null begin, inverted range, non-32-byte stride) strictly fail closed (`None`).
     assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0, 0x20, 1)), None);
     assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2040, 0x2020, 1)), None);

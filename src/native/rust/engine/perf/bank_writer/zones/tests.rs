@@ -102,7 +102,8 @@ impl World {
         let count = 2 + children * 3;
         let mut tables = vec![vec![0usize; 660]; 3];
         for (i, table) in tables.iter_mut().enumerate() {
-            table[n::IS_CLASS_SLOT] = if i == 1 { of_class as *const () as usize } else { no_class as *const () as usize };
+            table[n::IS_CLASS_SLOT] =
+                if i == 1 { of_class as *const () as usize } else { no_class as *const () as usize };
             // table 2's transform is not known to be safe: such a ship is kept for the frame thread
             table[n::LOCAL_TRANSFORM_SLOT] = [BASE_FN, POSITIONAL_FN, 0x1003][i];
         }
@@ -240,8 +241,13 @@ fn a_taken_zone_ends_as_x4s_body_leaves_it() {
         let here = || COUNTERS.here.iter().map(|n| n.load(Relaxed)).collect::<Vec<_>>();
         let (before, kept) = (here(), COUNTERS.kept.load(Relaxed));
         assert!(super::take(taken.part(1), &res));
-        let in_place: Vec<usize> = WRITES.lock().unwrap().iter().map(|w| (w.0 - taken.part(0)) / SIZE).collect();
-        assert_eq!(in_place, [5, 7, 8][..if mode == ON { 3 } else { 2 }], "in X4's order, on the frame thread");
+        let in_place: Vec<usize> =
+            WRITES.lock().unwrap().iter().map(|w| (w.0 - taken.part(0)) / SIZE).collect();
+        assert_eq!(
+            in_place,
+            [5, 7, 8][..if mode == ON { 3 } else { 2 }],
+            "in X4's order, on the frame thread"
+        );
         let mut jobs = Walk::for_pass(0, NOW, &res);
         for job in (0..COUNT.get()).rev() {
             super::super::run(&mut jobs, job);
@@ -252,8 +258,15 @@ fn a_taken_zone_ends_as_x4s_body_leaves_it() {
         walk::apply_queued();
         let (mut found, found_ends) = taken.outcome();
         assert!(found.len() > early, "the kept ships are written after the jobs");
-        assert_eq!(here().iter().zip(&before).map(|(a, b)| a - b).collect::<Vec<_>>(), [1, 1, u64::from(mode == ON)]);
-        assert_eq!(COUNTERS.kept.load(Relaxed) - kept, 3, "children 5, 16, 27 and 38, but 5 is written in place");
+        assert_eq!(
+            here().iter().zip(&before).map(|(a, b)| a - b).collect::<Vec<_>>(),
+            [1, 1, u64::from(mode == ON)]
+        );
+        assert_eq!(
+            COUNTERS.kept.load(Relaxed) - kept,
+            3,
+            "children 5, 16, 27 and 38, but 5 is written in place"
+        );
         found.sort_unstable();
         assert_eq!(expected, found);
         assert_eq!(ends, found_ends);

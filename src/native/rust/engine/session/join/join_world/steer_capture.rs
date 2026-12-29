@@ -45,6 +45,8 @@ pub const UNDK_FROM: usize = 0x10;
 const HALF_LOOP: u32 = x4::data::half_loop_behaviour::global::VTABLE.rva;
 /// FullLoopBehaviour's vtable (C's JOIN_STEER_FULL_LOOP).
 const FULL_LOOP: u32 = x4::data::full_loop_behaviour::global::VTABLE.rva;
+/// CrazyIvanBehaviour's vtable (C's JOIN_STEER_CRAZY_IVAN).
+const CRAZY_IVAN: u32 = x4::data::crazy_ivan_behaviour::global::VTABLE.rva;
 /// ObserveBehaviour's vtable (C's JOIN_STEER_OBSERVE).
 const OBSERVE: u32 = x4::data::observe_behaviour::global::VTABLE.rva;
 /// What its constructor writes at +0x30 (C's JOIN_STEER_OBSERVE_FRESH).
@@ -117,9 +119,9 @@ pub fn steer_read(at: Address, ranges: &[SteerRange], out: &mut [u8]) -> bool {
     true
 }
 
-/// A behaviour's carried bytes, the same on every PC (C's join_steer_state). A loop's two angles and an observer's
-/// first vector hold the memory's old bytes until the first step sets them: zeros till then. The autopilot's runtime
-/// ID is this process's: 1 when it is its model's target, else 0 (X4 then looks the target up again in the next step).
+/// A behaviour's carried bytes, the same on every PC (C's join_steer_state). A loop's two angles, an observer's
+/// first vector and a CrazyIvan's point hold the memory's old bytes until a step sets them: zeros till then. The
+/// autopilot's runtime ID is this process's: 1 when it is its model's target, else 0 (X4 then looks it up again).
 fn steer_state(at: Address, class: &SteerClass, out: &mut [u8]) -> bool {
     let ranges = &class.r[..class.n as usize];
     if !steer_read(at, ranges, out) {
@@ -129,6 +131,7 @@ fn steer_state(at: Address, class: &SteerClass, out: &mut [u8]) -> bool {
     let fresh = |out: &[u8], offset, value: u32| out[found(offset)..][..4] == value.to_ne_bytes();
     match class.vtable {
         HALF_LOOP | FULL_LOOP if fresh(out, 0x18, 0) => out[found(0x1c)..][..8].fill(0),
+        CRAZY_IVAN if fresh(out, 0x18, 0) => out[found(0x40)..][..12].fill(0),
         OBSERVE if fresh(out, 0x30, OBSERVE_FRESH) => out[found(0x20)..][..12].fill(0),
         AUTOPILOT => {
             let own = found(AUTOPILOT_TARGET);

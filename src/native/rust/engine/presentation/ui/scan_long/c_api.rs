@@ -8,10 +8,11 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, flag, put, row, row_length};
 use x4::data::{constants, game_parameters, player};
+use x4::require::pin_ok;
 use x4::{Address, CText, Row, image};
 
 use super::state::STATE;
-use super::types::{FULL_SECONDS, PLAYER_SLOTS, Slot};
+use super::types::{CHARGE_SOUND_OFFSET, DEFAULT_SCANNER_OFFSET, FULL_SECONDS, PLAYER_SLOTS, Slot};
 use super::{
     charge_compute, charges_apply, lua_export, mode_read, module_arm, pins_verify, screens_restore,
     screens_set, status_write,
@@ -21,6 +22,10 @@ use super::{
 pub type CanFn = extern "C" fn(*mut c_void, *mut c_void) -> u8;
 /// X4's send of the long-range scan (player) (C: scl_fns.send).
 pub type SendFn = extern "C" fn(*mut c_void);
+/// One step of X4's way from a ship to its scanner's sound (object) -> object.
+pub type StepFn = extern "C" fn(*mut c_void) -> *mut c_void;
+/// X4's start of the charge's sound (player, sound) (C: scl_fns.sound_start).
+pub type SoundFn = extern "C" fn(*mut c_void, *mut c_void);
 /// A test's display offset in steps (C: scl_offset_test).
 pub type OffsetFn = extern "C" fn() -> f64;
 
@@ -35,19 +40,93 @@ pub struct Functions {
     pub can: Option<CanFn>,
     /// The scan's send (player); clears the charging byte.
     pub send: Option<SendFn>,
+    /// The long-range scanner a ship carries (0: none).
+    pub scanner: Option<StepFn>,
+    /// An equipment's macro (0: none).
+    pub equipment_macro: Option<StepFn>,
+    /// A scanner macro's defaults.
+    pub defaults: Option<StepFn>,
+    /// The charge's sound begins (player, sound); its voice goes into the player.
+    pub sound_start: Option<SoundFn>,
+    /// The charge's sound ends (player).
+    pub sound_stop: Option<SendFn>,
 }
 
 impl Functions {
     /// No functions (before arming).
-    pub const NONE: Self = Self { can: None, send: None };
+    pub const NONE: Self = Self {
+        can: None,
+        send: None,
+        scanner: None,
+        equipment_macro: None,
+        defaults: None,
+        sound_start: None,
+        sound_stop: None,
+    };
 
     /// The running image's functions (C: scl_arm's X4P casts).
     pub fn from_image() -> Self {
-        Self {
+        let mut functions = Self {
             can: Some(player::proposed::function::CAN_LONG_RANGE_SCAN.as_c_fn()),
             send: Some(player::proposed::function::SEND_LONG_RANGE_SCAN.as_c_fn()),
+            ..Self::NONE
+        };
+        if sound_pins() {
+            functions.scanner = Some(player::pin::LRS_SHIP_SCANNER.as_c_fn());
+            functions.equipment_macro = Some(player::pin::LRS_EQUIPMENT_MACRO.as_c_fn());
+            functions.defaults = Some(player::function::LRS_SCANNER_DEFAULTS.as_c_fn());
+            functions.sound_start = Some(player::function::LRS_CHARGE_SOUND.as_c_fn());
+            functions.sound_stop = Some(player::function::LRS_CHARGE_SOUND_STOP.as_c_fn());
         }
+        functions
     }
+}
+
+/// X4's five functions of the charge's sound are the ones read; else a scan stays silent, as before.
+pub fn sound_pins() -> bool {
+    pin_ok(&player::pin::LRS_SHIP_SCANNER)
+        && pin_ok(&player::pin::LRS_EQUIPMENT_MACRO)
+        && pin_ok(&player::function::LRS_SCANNER_DEFAULTS)
+        && pin_ok(&player::function::LRS_CHARGE_SOUND)
+        && pin_ok(&player::function::LRS_CHARGE_SOUND_STOP)
+}
+
+/// The sound's functions are set.
+pub fn sound_set() -> bool {
+    STATE.functions.get().sound_start.is_some()
+}
+
+/// The long-range scanner `ship` carries (null: none).
+pub fn ship_scanner(ship: Address) -> Address {
+    step(STATE.functions.get().scanner, ship)
+}
+
+/// The macro of `equipment` (null: none).
+pub fn equipment_macro(equipment: Address) -> Address {
+    step(STATE.functions.get().equipment_macro, equipment)
+}
+
+/// The defaults of a scanner's macro.
+pub fn scanner_defaults(scanner_macro: Address) -> Address {
+    step(STATE.functions.get().defaults, scanner_macro)
+}
+
+/// One of X4's three look-ups (set with sound_set).
+fn step(function: Option<StepFn>, object: Address) -> Address {
+    let function = function.expect("scl_fn's sound");
+    Address::new(function(object.as_c().cast()) as usize)
+}
+
+/// X4's start of the charge's sound for `player_object`.
+pub fn sound_start(player_object: Address, sound: Address) {
+    let start = STATE.functions.get().sound_start.expect("scl_fn.sound_start");
+    start(player_object.as_c().cast(), sound.as_c().cast());
+}
+
+/// X4's end of the charge's sound of `player_object`.
+pub fn sound_stop(player_object: Address) {
+    let stop = STATE.functions.get().sound_stop.expect("scl_fn.sound_stop");
+    stop(player_object.as_c().cast());
 }
 
 /// X4's can test is set (C's `scl_fn.can` non-NULL).
@@ -169,6 +248,31 @@ pub fn slot_count() -> u32 {
     slot_count_c()
 }
 
+/// The event X4 delivers now, null for none (event_order_now_event).
+pub fn event_now() -> Address {
+    event_now_c()
+}
+
+/// The slot whose player is the universe's now, 0 for none.
+pub fn scope_slot() -> u32 {
+    scope_slot_c()
+}
+
+/// Slot `k`'s player is the universe's until `scope_leave`; false: refused, nothing to leave (pslot_enter).
+pub fn scope_enter(k: u32) -> bool {
+    scope_enter_c(k) != 0
+}
+
+/// The universe's player is player 1 again (pslot_leave).
+pub fn scope_leave(k: u32) {
+    scope_leave_c(k);
+}
+
+/// The traffic is held at this step for the save of a player who comes in (mt_quiet): until two steps behind it.
+pub fn quiet_at_a_save(tick: u64) -> bool {
+    quiet_at_a_save_c(tick) != 0
+}
+
 /// C's `accept_ui()`.
 pub fn accept_ui() -> bool {
     accept_ui_c() != 0
@@ -198,6 +302,10 @@ x4::c_api! {
         scl_cancelled: u64 = STATE.cancelled;
         scl_refused: u64 = STATE.refused;
         scl_no_resource: u64 = STATE.no_resource;
+        scl_sound_starts: u64 = STATE.sound_starts;
+        scl_sound_voices: u64 = STATE.sound_voices;
+        scl_sound_stops: u64 = STATE.sound_stops;
+        scl_sound_none: u64 = STATE.sound_none;
         scl_last_tick: u64 = STATE.last_tick;
         scl_last_power: f32 = STATE.last_power;
         scl_offset_test: Option<extern "C" fn() -> f64> = STATE.offset_test;
@@ -263,6 +371,11 @@ x4::c_api! {
         fn stock_and_travel_c() -> c_int = "pnat_armed && pnat_mode == PNAT_MODE_STOCK && uirep_armed && (uirep_families & UIREP_FAMILY_TRAVEL)";
         fn code_pinned_c() -> c_int = "hash_ok(X4P(SCL_CAN), SCL_CAN_PIN, SCL_CAN_SHA) && hash_ok(X4P(SCL_SEND), SCL_SEND_PIN, SCL_SEND_SHA) && hash_ok(X4P(SCL_CHARGE), SCL_CHARGE_PIN, SCL_CHARGE_SHA) && hash_ok(X4P(SCL_POWER_SITE), SCL_POWER_SITE_PIN, SCL_POWER_SITE_SHA)";
         fn slot_count_c() -> c_uint = "pilot_slot_count";
+        fn event_now_c() -> Address = "event_order_now_event";
+        fn quiet_at_a_save_c(tick: u64) -> c_int = "mt_quiet(tick)";
+        fn scope_slot_c() -> c_uint = "pstk_scope_slot";
+        fn scope_enter_c(k: c_uint) -> c_int = "pslot_enter(k)";
+        fn scope_leave_c(k: c_uint) = "(void)pslot_leave(k)";
     }
     constants {
         SCL_ACTIVITY = player::ACTIVITY;
@@ -273,6 +386,10 @@ x4::c_api! {
         SCL_CAN = player::proposed::function::CAN_LONG_RANGE_SCAN.rva;
         SCL_CAN_ARG = player::global::LRS_CAN_ARGUMENT.rva;
         SCL_SEND = player::proposed::function::SEND_LONG_RANGE_SCAN.rva;
+        SCL_VOICE = player::LRS_CHARGE_VOICE;
+        SCL_DEFAULTS = player::global::LRS_DEFAULTS.rva;
+        SCL_DEFAULT_SCANNER = DEFAULT_SCANNER_OFFSET;
+        SCL_SOUND = CHARGE_SOUND_OFFSET;
         SCL_START = player::global::LRS_CHARGE_START.rva;
         SCL_DURATION = player::global::LRS_CHARGE_DURATION.rva;
         SCL_SETTINGS = game_parameters::global::INSTANCE.rva;
@@ -286,6 +403,7 @@ x4::c_api! {
     }
     layouts {
         type scl_slot_t = Slot { charging: charging, held: held, start: start, duration: duration };
-        type scl_fns = Functions { can: can, send: send };
+        type scl_fns = Functions { can: can, send: send, scanner: scanner, equipment_macro: equipment_macro,
+            defaults: defaults, sound_start: sound_start, sound_stop: sound_stop };
     }
 }

@@ -2083,6 +2083,43 @@ pub(crate) unsafe extern "C" fn bind<A>(socket: usize, address: *const A, length
     if c::bind(socket as c_int, address.cast(), length as u32) != 0 { socket_failed(-1) } else { 0 }
 }
 
+pub(crate) unsafe extern "C" fn connect<A>(socket: usize, address: *const A, length: i32) -> i32 {
+    if c::connect(socket as c_int, address.cast(), length as u32) != 0 { socket_failed(-1) } else { 0 }
+}
+
+/// SO_RCVTIMEO alone (a DWORD of milliseconds, here a timeval); any other option fails.
+pub(crate) unsafe extern "C" fn setsockopt(
+    s: usize,
+    level: i32,
+    name: i32,
+    value: *const u32,
+    _: i32,
+) -> i32 {
+    if level != 0xffff || name != 0x1006 {
+        return socket_failed(-1);
+    }
+    let time = [i64::from(*value / 1000), i64::from(*value % 1000) * 1000];
+    let (own_level, own_name) = (1, 20); // SOL_SOCKET, SO_RCVTIMEO
+    let failed = c::setsockopt(s as c_int, own_level, own_name, time.as_ptr().cast(), 16) != 0;
+    if failed { socket_failed(-1) } else { 0 }
+}
+
+/// SIO_UDP_CONNRESET is Windows' own: nothing to do here.
+#[expect(clippy::too_many_arguments, reason = "Winsock's own list")]
+pub(crate) unsafe extern "C" fn WSAIoctl(
+    _: usize,
+    _: u32,
+    _: *const i32,
+    _: u32,
+    _: *mut c_void,
+    _: u32,
+    _: *mut u32,
+    _: *mut c_void,
+    _: *mut c_void,
+) -> i32 {
+    0
+}
+
 pub(crate) unsafe extern "C" fn getpeername<A>(socket: usize, address: *mut A, length: *mut i32) -> i32 {
     if c::getpeername(socket as c_int, address.cast(), length.cast()) != 0 { socket_failed(-1) } else { 0 }
 }

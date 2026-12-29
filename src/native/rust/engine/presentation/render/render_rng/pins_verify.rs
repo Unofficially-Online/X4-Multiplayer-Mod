@@ -43,5 +43,6 @@ pub fn foreign_patch() -> bool {
     os::module_loaded(&FRAMEDIET_DLL)
         || image::load_value::<usize>(&game_client::proposed::global::RENDER_BANK_ENTRY)
             != image::address(game_client::proposed::function::RENDER.rva).value()
-        || (camera != image::address(camera::proposed::function::RENDER.rva).value() && !cameras::holds(camera))
+        || (camera != image::address(camera::proposed::function::RENDER.rva).value()
+            && !cameras::holds(camera))
 }

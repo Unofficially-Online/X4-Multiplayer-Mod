@@ -37,6 +37,8 @@
 --                                          (of FACTION when there is one); the stock offers are switched off and removed
 --                                          first, as gm_force does
 --   distress [DIFFICULTY]        library   md.WE_Distress_Call.Start
+--   xenon_carrier                visit     no cue: slot 1's ship 4 km beside the crisis script's Xenon carrier, which then
+--                                          flees into a sector of its own; slot 1 only
 -- Rows: the script row's result 'signalled md_signal NAME:ARG1 slot=K' (or why not), then the MD's MT_SIGNAL row.
 local BOT = X4LAN_MISSION_BOT
 
@@ -93,6 +95,7 @@ local NAMES = {
   leaks = {kind = 'instance'},
   coverage = {kind = 'library'},
   distress = {kind = 'library'},
+  xenon_carrier = {kind = 'visit', slot1_only = true},
 }
 
 BOT.MD_SIGNAL = {signal = SIGNAL_NAME, names = NAMES, guild_groups = GUILD_GROUPS, tutorials = TUTORIALS}
