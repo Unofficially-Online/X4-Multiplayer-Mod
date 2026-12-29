@@ -677,8 +677,8 @@ def join_target(text, normalize_code=None):
         return JoinTarget('invalid', why='Nothing to join: type or paste a join code, an invite code or an address.')
     invite = lobby.parse_invite(text)
     if invite:
-        address, udp_port, token = invite
-        return JoinTarget('invite', addresses=((address, udp_port),), token=token)
+        address, port, token = invite
+        return JoinTarget('invite', addresses=((address, port),), token=token)
     code = normalize_code(text) if normalize_code else None
     if code:
         return JoinTarget('code', code=code)
@@ -4804,7 +4804,7 @@ def plan_text(plan):
         return f'JOINCODE|{target.code}'
     if target.kind == 'invite':
         host, tcp_port = target.addresses[0]
-        return f'JOINCODE|{lobby.invite(host, tcp_port - 1, target.token)}'
+        return f'JOINCODE|{lobby.invite(host, tcp_port, target.token)}'
     return 'JOINCODE|' + ','.join(f'{host}:{port}' for host, port in target.addresses)
 
 

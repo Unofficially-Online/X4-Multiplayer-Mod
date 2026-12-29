@@ -76,6 +76,16 @@ class JoinTargets(unittest.TestCase):
     def target(self, text):
         return netplay.join_target(text, fakes.normalize_code)
 
+    def test_invite_hand_over_preserves_the_host_lobby_port(self):
+        token = 'ab' * 16
+        for port in (47000, 47861):
+            with self.subTest(port=port):
+                invite = lobby.invite('192.0.2.21', port, token)
+                plan = ('target', self.target(invite), None)
+                request = netplay.parse_request(netplay.plan_text(plan))
+                self.assertEqual(self.target(request.text),
+                                 netplay.JoinTarget('invite', addresses=(('192.0.2.21', port),), token=token))
+
     def test_codes_invites_and_addresses(self):
         self.assertEqual(self.target('k7qx3fna'), netplay.JoinTarget('code', code='K7QX-3FNA'))
         token = 'ab' * 16

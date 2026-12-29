@@ -2291,7 +2291,7 @@ def join_text(info, where):
     addresses = [a for a in [info.get('address'), *(where.get('addresses') or ())] if a]
     addresses = list(dict.fromkeys(addresses))
     if mode == 'lan' and info.get('token') and addresses and port:
-        return 'JOINCODE|' + lobby.invite(addresses[0], port - 1, info['token'])
+        return 'JOINCODE|' + lobby.invite(addresses[0], port, info['token'])
     code = where.get('code') or info.get('code') or ''
     if mode == 'direct' and addresses and port:
         return 'JOINCODE|' + ','.join(f'{a}:{port}' for a in addresses[:4])

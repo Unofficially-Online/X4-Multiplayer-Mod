@@ -1371,6 +1371,12 @@ class JoinWatchTests(unittest.TestCase):
                 host.close()
             self.assertFalse(look())                            # nobody listens there: the server's word stands
 
+    def test_lan_rejoin_without_a_new_address_keeps_the_previous_lobby_port(self):
+        info = {'mode': 'lan', 'token': 'cd' * 16, 'address': '192.0.2.21', 'tcp_port': 47000}
+        request = netplay.parse_request(rejoin.next_round({'rejoin': {'role': 'join'}}, info))
+        target = netplay.join_target(request.text)
+        self.assertEqual(target, netplay.JoinTarget('invite', addresses=(('192.0.2.21', 47000),), token=info['token']))
+
     def test_a_joiner_ends_with_the_session_and_joins_again(self):
         clock = Clock()
         shown = []
@@ -1398,9 +1404,10 @@ class JoinWatchTests(unittest.TestCase):
         self.assertEqual(r['where'], {'code': 'ABCDEFGH', 'port': 47861, 'addresses': ['192.0.2.21']})
         # a LAN game: its invite (the host keeps the token); a direct master game: the host's address; relay: the code
         token = 'cd' * 16
-        lan = rejoin.next_round({'rejoin': r}, {'mode': 'lan', 'token': token, 'address': '192.0.2.21', 'tcp_port': 47861})
+        # The host announced 47861 for the next round. Prefer it to the previous lobby's 47000.
+        lan = rejoin.next_round({'rejoin': r}, {'mode': 'lan', 'token': token, 'address': '192.0.2.21', 'tcp_port': 47000})
         target = netplay.join_target(netplay.parse_request(lan).text)
-        self.assertEqual((target.kind, target.addresses, target.token), ('invite', (('192.0.2.21', 47860),), token))
+        self.assertEqual((target.kind, target.addresses, target.token), ('invite', (('192.0.2.21', 47861),), token))
         direct = rejoin.next_round({'rejoin': r}, {'mode': 'direct', 'code': 'ABCDEFGH', 'address': '203.0.113.9'})
         self.assertEqual(direct, 'JOINCODE|203.0.113.9:47861,192.0.2.21:47861')
         self.assertEqual(rejoin.next_round({'rejoin': r}, {'mode': 'relay', 'code': 'OLDCODE1'}), 'JOINCODE|ABCDEFGH')
