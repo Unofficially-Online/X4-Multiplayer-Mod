@@ -12642,6 +12642,15 @@ T.MONEY={TransferPlayerMoneyTo=true,TransferMoneyToPlayer=true,SetMinBudget=true
 T.MONEY_NOTICE_TICKS=90
 function T.money_refusal(why)
  why=tostring(why)
+ if why:find('insufficient_funds source=station',1,true) then
+  return 'Multiplayer: not enough money left in that account. Nothing was withdrawn. Check the balance and try again.'
+ end
+ if why:find('insufficient_funds source=company',1,true) then
+  return 'Multiplayer: not enough money left in the shared wallet. Nothing was deposited. Check the balance and try again.'
+ end
+ if why:find('balance_unavailable',1,true) then
+  return 'Multiplayer: the balance could not be checked. Nothing was transferred.'
+ end
  if why:find('no_ship',1,true) or why:find('no_faction',1,true) then
   return 'Multiplayer: the money transfer did not happen - your player has no ship in the session to pay from right now.'
  end
@@ -12650,6 +12659,28 @@ function T.money_refusal(why)
  end
  if why:find('gone',1,true) then return 'Multiplayer: the money transfer did not happen - that station is gone.' end
  return 'Multiplayer: the money transfer could not be sent ('..why..') - nothing happened.'
+end
+-- The map can withdraw with a negative TransferPlayerMoneyTo. Stock silently clamps an overdraft
+-- to the remaining funds. Read the actual payer again in apply order, after the previous slot paid.
+function T.check_balance(gate,env,slot,name,args)
+ local amount=tonumber(args[1])
+ if not amount then return 'balance_unavailable' end
+ if name=='TransferMoneyToPlayer' then amount=-amount end
+ if amount==0 then return end
+ local source,available
+ if amount<0 then
+  source='station'
+  local id=env.ConvertStringToLuaID(T.id_text(env,args[2]))
+  available=tonumber((env.GetComponentData(id,'money')))
+ else
+  source='company'
+  local cents=tonumber((gate.ui_trade_money(slot)))
+  available=cents and cents/100
+ end
+ if not available then return 'balance_unavailable' end
+ if available<math.abs(amount) then
+  return 'insufficient_funds source='..source..' requested='..math.abs(amount)..' available='..available
+ end
 end
 T.SCRIPT_OPS={trade_to_ship=true,trade_from_ship=true,trade_loop=true,trade_buy=true,trade_sell=true,trade_price=true,trade_budget=true,trade_look=true,
  trade_exchange=true,exchange_look=true,exchange_vcargo=true}
@@ -12857,6 +12888,10 @@ function T.attach(S,p,refuse)
   end
   local no=R.authority(slot,args[T.SUBJECT[name]],name,args)
   if no then R.skipped=R.skipped+1;return false,name..' '..no end
+  if p.coop and (name=='TransferPlayerMoneyTo' or name=='TransferMoneyToPlayer') then
+   local ok,why=pcall(T.check_balance,gate,env,slot,name,args)
+   if not ok or why then R.skipped=R.skipped+1;return false,name..' '..(ok and why or 'balance_unavailable') end
+  end
   if name=='AddTradeToShipQueue' then
    local offer,why=T.resolve_offer(env,args[1],args[2])
    if not offer then R.skipped=R.skipped+1;return false,name..' '..why end
