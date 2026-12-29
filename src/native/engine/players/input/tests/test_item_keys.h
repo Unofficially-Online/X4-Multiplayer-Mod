@@ -11,6 +11,9 @@ typedef struct {
     int near_player; /* X4 plays the ship out in full here */
 } test_pkey_ship;
 static test_pkey_ship test_pkey_ships[2];
+static unsigned char *test_pkey_ship_data(test_pkey_ship *ship) {
+    return (unsigned char *)ship->object;
+}
 static uint64_t test_pkey_macros[4][16], test_pkey_data[4][0x200], test_pkey_wares[4][32],
         test_pkey_flare[0x100];
 static unsigned test_pkey_kinds[4];
@@ -126,7 +129,7 @@ static void test_pkey_x4(int id) {
 }
 static void test_pkey_played_out(test_pkey_ship *s) {
     unsigned char *none = NULL;
-    memcpy((unsigned char *)s->object + PKEY_RELEASES, &none, 8);
+    memcpy(test_pkey_ship_data(s) + PKEY_RELEASES, &none, 8);
 }
 static void test_pkey_macro(unsigned i, const char *name, unsigned kind, int64_t price) {
     unsigned char *macro = (unsigned char *)test_pkey_macros[i], *ware = (unsigned char *)test_pkey_wares[i];
@@ -165,8 +168,40 @@ static uint64_t test_pkey_launch(unsigned hook, uint64_t *args) {
     snprintf(test_pkey_sent_name, sizeof(test_pkey_sent_name), "%s", (const char *)(uintptr_t)args[1]);
     return 1;
 }
-static void test_pkey_again(void) {
+static void test_pkey_repeat_second(const unsigned char *x4, uint64_t ship_id, uint64_t *word,
+                                    uint64_t *second) {
+    /* Local presentation keeps the universe pointer on A. B has its own last beacon and ship. */
+    unsigned char *const player_was = pslots[2].player, *const ship_was = pslots[2].ship;
+    const LONG64 sent_was = uics_repeat_sent, none_was = uics_repeat_none;
+    pstk_capture_slot = 2;
+    pslots[2].player = (unsigned char *)second;
+    pslots[2].ship = test_pkey_ship_data(test_pkey_flown);
+    uint64_t *const own = &second[UICS_REPEAT_WORDS / 8];
+    const uint64_t tower = word[2];
+    assert(!own[2] && uics_repeat_key(x4, PSTK_REPEAT_FIRST + 2) && !test_pkey_sent_hook);
+    assert(word[2] == tower && !own[2]); /* no fallback to A's tower, no overwrite of A */
+    const uint64_t aid = word[1];
+    test_pkey_macro(1, "nav_beacon", 8, 14770);
+    own[1] = tower;
+    assert(uics_repeat_key(x4, PSTK_REPEAT_FIRST + 1) && test_pkey_sent_hook == UIREP_H_LAUNCH_NAVBEACON);
+    assert(test_pkey_sent_ship == ship_id && !strcmp(test_pkey_sent_name, "nav_beacon"));
+    test_pkey_sent_hook = 0;
+    pslots[2].ship = test_pkey_ship_data(&test_pkey_ships[0]);
+    assert(uics_repeat_key(x4, PSTK_REPEAT_FIRST + 1) && !test_pkey_sent_hook);
+    pslots[2].player = NULL;
+    assert(uics_repeat_key(x4, PSTK_REPEAT_FIRST + 2) && !test_pkey_sent_hook);
+    assert(word[1] == aid && word[2] == tower && own[1] == tower);
+    assert(uics_repeat_sent - sent_was == 1 && uics_repeat_none - none_was == 3);
+    own[1] = 0;
+    test_pkey_macro(1, "a_long_name_of_a_tower_macro", 1, 14770);
+    pslots[2].player = player_was;
+    pslots[2].ship = ship_was;
+    pstk_capture_slot = 1;
+}
+
+static void test_pkey_repeat_items(void) {
     static uint64_t universe[0x240 / 8], player[0x8a7e0 / 8];
+    static uint64_t second[sizeof(player) / sizeof(*player)];
     static const uint32_t stock[4] = {5, 2, 0, 1};
     unsigned char *const base_was = pnat_base;
     unsigned char *region = VirtualAlloc(NULL, 0x7000000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -187,7 +222,7 @@ static void test_pkey_again(void) {
     const LONG64 sent_was = uics_repeat_sent, none_was = uics_repeat_none;
     test_pkey_flown = &test_pkey_ships[1];
     test_pkey_stock(test_pkey_flown, stock);
-    memcpy((unsigned char *)test_pkey_flown->object + X4_OFF_COMPONENT_RUNTIME_ID, &ship_id, 8);
+    memcpy(test_pkey_ship_data(test_pkey_flown) + X4_OFF_COMPONENT_RUNTIME_ID, &ship_id, 8);
     uint64_t *const word = (uint64_t *)(void *)((unsigned char *)player + UICS_REPEAT_WORDS);
     word[0] = (uint64_t)(uintptr_t)test_pkey_macros[3]; /* the last of any kind: the mine */
     word[1] = (uint64_t)(uintptr_t)test_pkey_macros[2]; /* one that is not aboard any more */
@@ -205,6 +240,7 @@ static void test_pkey_again(void) {
     word[0] = 0;
     assert(uics_repeat_key(x4, 0x15e) == 1 && !test_pkey_sent_hook && !word[0]);
     assert(uics_repeat_sent - sent_was == 2 && uics_repeat_none - none_was == 2);
+    test_pkey_repeat_second(x4, ship_id, word, second);
     uirep_families = 0;
     assert(!uics_repeat_key(x4, 0x15e));
     /* the wing keys wait for the Lua core, the last one pressed */
@@ -222,6 +258,12 @@ static void test_pkey_again(void) {
     uics_repeat_sent = uics_repeat_none = 0;
     pnat_base = base_was;
     VirtualFree(region, 0, MEM_RELEASE);
+}
+static void test_pkey_again(void) {
+    const unsigned capture_was = pstk_capture_slot;
+    pstk_capture_slot = 1;
+    test_pkey_repeat_items();
+    pstk_capture_slot = capture_was;
 }
 /* Keys the session closes: the presser's PC refuses exactly them, a replayed one still runs. */
 static void test_pkey_closed(unsigned char *map, void *head, size_t head_bytes) {
