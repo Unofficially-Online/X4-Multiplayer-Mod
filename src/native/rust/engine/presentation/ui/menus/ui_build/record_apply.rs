@@ -12,7 +12,7 @@ use super::c_api::{self, Claim, RecordReader, What};
 use super::claims_refuse;
 use super::state::STATE;
 use super::types::{
-    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_LUA, KIND_PLOT, PLAYER_PAINT, PLOT_BOX_BYTES,
+    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_CALL, KIND_LUA, KIND_PLOT, PLAYER_PAINT, PLOT_BOX_BYTES,
     PLOT_XFORM_BYTES, RECORD_HEAD, RET_BOOL, RET_REASON, RET_STRUCT_REASON, RET_U64, RET_VOID, RX_IDLE,
     RX_LUA, RX_READY, SLOTS, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT,
 };
@@ -99,6 +99,83 @@ fn skipped(rx: Address, record: usize) {
     STATE.records_skipped.fetch_add(1, SeqCst);
 }
 
+/// Check all the map's contiguous native ship sales before giving Lua the one payment.
+/// The batch check already proved record bounds and claim indices. The frame keeps
+/// the exact hulls claimed even if X4 updates their ownership later in the step.
+fn check_sale(slot: u32, tick: u64, rx: Address, what: &What) -> Option<Step> {
+    let (mut at, mut next) = {
+        let x = c_api::rx_mut(rx);
+        (x.at as usize, x.record as usize + 1)
+    };
+    let first = next;
+    if STATE.sale_tick.get() != tick {
+        STATE.sale_tick.set(tick);
+        STATE.sale_count.set(0);
+    }
+    let mut count = STATE.sale_count.get();
+    let mut skip = CText::NULL;
+    loop {
+        let x = c_api::rx_mut(rx);
+        if next >= x.records as usize || x.buf[at] != KIND_CALL {
+            break;
+        }
+        let h = &x.buf[at..at + RECORD_HEAD];
+        let id = u32::from(h[1]);
+        let claim = c_api::claim(id);
+        if !claim.name.is(c"SellPlayerShip") {
+            break;
+        }
+        let n = u32::from(h[3]) | u32::from(h[4]) << 8;
+        let mut r = RecordReader::over(rx, at + RECORD_HEAD, n, true);
+        let mut args = [0u64; ARGS];
+        let mut marks = Marks::NONE;
+        if decode(c_api::claim_spec(id), &mut r, next as u32, &mut args, &mut marks) < 0 {
+            c_api::rx_mut(rx).state = RX_IDLE;
+            return Some(Step::stop(if r.why.is_null() { c"ui_ref_mismatch" } else { c"ui_build_record" }));
+        }
+        let scoped = STATE.factions.get() != 0 && slot >= 2;
+        let object =
+            if marks.gone == 0 && args[0] != 0 { c_api::component_of(args[0]) } else { Address::NULL };
+        if STATE.sale_ships.with_mut(|ships| ships[..count].contains(&args[0])) {
+            skip = CText::of(c"already_sold");
+        } else if count >= SLOTS * super::types::RECORDS_CAP {
+            skip = CText::of(c"sale_limit");
+        } else if object.is_null() || args[1] == 0 || c_api::component_of(args[1]).is_null() {
+            skip = CText::of(c"gone");
+        } else if scoped && c_api::trade_wanted() == 0 {
+            skip = CText::of(c"needs_trade");
+        } else if claims_refuse::other_ship(claim, &args, slot) {
+            skip = CText::of(c"other_slot_ship");
+        } else {
+            let own = if scoped { c_api::slot_faction(slot) } else { c_api::player_faction() };
+            if own.is_null() || c_api::owner_of(object) != own {
+                skip = CText::of(c"owner");
+            } else {
+                STATE.sale_ships.set_at(count, args[0]);
+                count += 1;
+            }
+        }
+        at += RECORD_HEAD + n as usize;
+        next += 1;
+    }
+    if next == first {
+        return None;
+    }
+    if skip.is_null() {
+        STATE.sale_end.set_at(slot as usize - 1, next);
+        return None;
+    }
+    for i in first - 1..next {
+        c_api::rx_mut(rx).results[i] = 0;
+        skipped(rx, i);
+    }
+    let x = c_api::rx_mut(rx);
+    x.record = next as u32;
+    x.at = at as u32;
+    what.row().word("SellPlayerShip").ctext("skipped", skip);
+    Some(Step::new(1))
+}
+
 /// The next record of slot `slot`'s ready batch at tick `tick`; its row into `what` where C writes one.
 pub fn step(slot: u32, tick: u64, what: &What) -> Step {
     if !(1..=SLOTS as u32).contains(&slot)
@@ -120,7 +197,16 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
     let record = x.record as usize;
     let data = at + RECORD_HEAD;
     x.at += RECORD_HEAD as u32 + n;
+    if record == 0 || kind == KIND_LUA {
+        STATE.sale_end.set_at(slot as usize - 1, 0);
+    }
     if kind == KIND_LUA {
+        if id == 2
+            && let Some(step) = check_sale(slot, tick, rx, what)
+        {
+            return step;
+        }
+        let x = c_api::rx_mut(rx);
         let mut step =
             Step { lua: id, payload: c_api::buf_address(rx, data), length: n, lua_set: true, ..Step::new(2) };
         x.state = RX_LUA;
@@ -260,6 +346,10 @@ fn call_run(
             skip = CText::of(c"depends");
         } else if claims_refuse::other_ship(claim, a, slot) {
             skip = CText::of(c"other_slot_ship");
+        } else if claim.name.is(c"SellPlayerShip")
+            && (record >= STATE.sale_end.at(slot as usize - 1) || c_api::rx_mut(rx).ran[record - 1] != 1)
+        {
+            skip = CText::of(c"unpaid");
         } else if flags & FLAG_AFTER != 0 && !after_ran(rx, record) {
             skip = CText::of(c"condition");
         } else if claim.name.is(c"ReserveBuildPlot") && !plot_faction_ok(slot, scoped, a[1]) {
@@ -284,6 +374,11 @@ fn call_run(
         }
         what.row().word_ctext(claim.name).ctext("skipped", skip);
         return Step::new(1);
+    }
+    if claim.name.is(c"SellPlayerShip") {
+        let count = STATE.sale_count.get();
+        STATE.sale_ships.set_at(count, a[0]);
+        STATE.sale_count.set(count + 1);
     }
     // The plot's size and centre as they are now: the menu read them before its ExtendBuildPlot ran.
     let fns = STATE.fns.get();

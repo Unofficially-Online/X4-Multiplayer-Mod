@@ -115,7 +115,7 @@ pub fn ui_build_part(lua: &mut Lua) -> i32 {
 }
 
 /// gate.ui_build_step(slot, tick): the next record of the slot's whole batch: 'ran', what | 'lua', id, hex, scope |
-/// 'done', what | nil, why (stopped).
+/// 'done', what | nil, why (stopped). Lua id 2 adds a flag for a checked sale.
 pub fn ui_build_step(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
     let tick = lua.number(2);
@@ -142,6 +142,10 @@ pub fn ui_build_step(lua: &mut Lua) -> i32 {
             lua.push_number(f64::from(step.lua));
             lua.push_text(c_api::hex_of(step.payload, step.length));
             lua.push_number(f64::from(step.scope));
+            if step.lua == 2 {
+                lua.push_flag(STATE.sale_end.at(to_u32_c(slot) as usize - 1) != 0);
+                return 5;
+            }
             4
         }
         0 => {

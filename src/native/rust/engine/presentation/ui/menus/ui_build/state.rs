@@ -121,6 +121,14 @@ pub struct State {
     pub rx: Cell<[Rx; SLOTS]>,
     /// The frame's tick.
     pub frame_tick: Cell<u64>,
+    /// Hulls already claimed by a sale in this frame, before X4 updates its ownership.
+    pub sale_ships: Cell<[u64; SLOTS * RECORDS_CAP]>,
+    /// Occupied entries for this frame.
+    pub sale_count: Cell<usize>,
+    /// Exclusive end of a checked sale in the slot's current batch, zero without a sale.
+    pub sale_end: Cell<[usize; SLOTS]>,
+    /// Only confirmed sales at the same tick share the list.
+    pub sale_tick: Cell<u64>,
     /// The batches through in the frame's tick, folded.
     pub frame_hash: Cell<u64>,
     /// The batches through in the frame's tick.
@@ -197,6 +205,10 @@ pub static STATE: State = State {
     own_leave: Cell::new(None),
     rx: Cell::new([Rx::EMPTY; SLOTS]),
     frame_tick: Cell::new(0),
+    sale_ships: Cell::new([0; SLOTS * RECORDS_CAP]),
+    sale_count: Cell::new(0),
+    sale_end: Cell::new([0; SLOTS]),
+    sale_tick: Cell::new(0),
     frame_hash: Cell::new(0),
     frame_batches: Cell::new(0),
     arena_used: Cell::new(0),

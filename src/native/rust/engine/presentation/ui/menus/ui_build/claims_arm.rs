@@ -109,6 +109,7 @@ fn counters_reset(factions: c_int) {
     STATE.ring_head.set(0);
     STATE.ring_tail.set(0);
     STATE.frame_tick.set(0);
+    STATE.sale_count.set(0);
     STATE.frame_batches.set(0);
     STATE.frame_hash.set(0);
     for counter in [

@@ -110,6 +110,7 @@ end
 -- Long transfers keep bounds for memory only (lockstep_ui_build.h UIBUILD_BATCH_CAP, UIBUILD_STRINGS_CAP, UIBUILD_RECORDS_CAP;
 -- lockstep_ui_construct.h UICONS_ENTRIES_CAP), far above any station: a change over them says the numbers.
 K.LONG_TOO_LARGE='Multiplayer: that station change is larger than multiplayer can send (at most 8192 modules, 16384 names, 255 calls and 512 KiB in one go) - nothing happened.'
+K.SALE_REFUSED='Multiplayer: ship sale cancelled. Check the owner and selected ships.'
 K.CANCEL_GONE='Multiplayer: the order is no longer in the queue - nothing was cancelled.'
 -- Another player's ship (a slot ship of a slot other than `slot`; p.slot_ships() -> {decimal=slot}): the native half's
 -- uibuild_other_ship for the Lua records. A value that is no component is no ship.
@@ -1064,7 +1065,7 @@ function K.session(p)
   end
  end
  -- A Lua record at its apply: the stock function with the decoded arguments (canonical, every client).
- local function run_lua(id,hex,slot)
+ local function run_lua(id,hex,slot,sale)
   local name=K.LUA[id]
   local args,n=core.decode_call(hex,R.ctx)
   if not args then
@@ -1072,6 +1073,12 @@ function K.session(p)
    return false,name..' '..tostring(n)
   end
   if not stock[name] then return false,name..' missing' end
+  -- The gate checks the following native sale records before the stock payment.
+  -- Do not pay a quote left alone when the selected ship was refused at capture.
+  if id==2 and ((args[3]=='sellship')~=(sale==1)) then
+   if slot==own_slot and args[3]=='sellship' then word(K.SALE_REFUSED) end
+   return false,name..' skipped=unpaired_sale'
+  end
   -- another player's ship is never this slot's to rename: refused at capture, skipped here on every client
   if name=='SetComponentName' and K.other_ship(p,args[1],slot) then return false,name..' skipped=other_slot_ship' end
   local ok,result=pcall(stock[name],unpack(args,1,n))
@@ -1108,12 +1115,14 @@ function K.session(p)
   S.applying=true
   local summary,ok,seen=nil,true,{}
   while true do
-   local kind,a,b,scope=gate.ui_build_step(slot,tick)
+   local kind,a,b,scope,sale=gate.ui_build_step(slot,tick)
    if kind=='ran' then
     log('UI_BUILD_APPLIED tick='..tick..' slot='..slot..' what='..tostring(a))
     -- a cancel whose order left the yard's queue before its step: nothing ran; the acting player is told
     if slot==own_slot and p.notify and tostring(a):find('CancelConstruction',1,true) and tostring(a):find('skipped=gone',1,true) then
      word(K.CANCEL_GONE)
+    elseif slot==own_slot and tostring(a):match('^SellPlayerShip skipped=') then
+     word(K.SALE_REFUSED)
     end
     local plot=tostring(a):match('^ReserveBuildPlot=(%d+)$')   -- the slot's newest plot (every client the same)
     if plot and plot~='0' then S.plots[slot]=plot end
@@ -1122,7 +1131,7 @@ function K.session(p)
     -- factions mode, a construction record of slot 2+: its stock call runs in the slot's faction scope (the trade family's)
     local done,what,opened=false,K.LUA[a]..' scope',nil
     if scope==1 then opened=gate.ui_trade_scope and gate.ui_trade_scope(slot) or -1 end
-    if not opened or opened>=0 then done,what=run_lua(a,b,slot) end
+    if not opened or opened>=0 then done,what=run_lua(a,b,slot,sale) end
     if opened and opened>=0 and gate.ui_trade_scope_end then gate.ui_trade_scope_end() end
     gate.ui_build_lua_done(slot,done and 1 or 0)
     log('UI_BUILD_APPLIED tick='..tick..' slot='..slot..' what='..tostring(what)..(opened==1 and ' scope' or '')..(done and '' or ' result=error'))

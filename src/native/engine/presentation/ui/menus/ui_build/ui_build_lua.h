@@ -127,7 +127,7 @@ static int lua_ui_build_part(lua_State *L) {
 /* gate.ui_build_step(slot, tick): the next record of the slot's whole batch. The answers:
  *   'ran', what             a claimed call ran or was skipped
  *   'lua', id, hex, scope   the Lua core runs it, inside gate.ui_trade_scope(slot) when scope is 1,
- *                           then calls gate.ui_build_lua_done
+ *                           then calls gate.ui_build_lua_done. For id 2 a fifth result flags a checked sale.
  *   'done', what            the batch is through
  *   nil, why                stopped */
 static int lua_ui_build_step(lua_State *L) {
@@ -155,6 +155,10 @@ static int lua_ui_build_step(lua_State *L) {
         p_lua_pushnumber(L, lua);
         p_lua_pushlstring(L, hex, 2 * length);
         p_lua_pushnumber(L, scope);
+        if (lua == 2) {
+            p_lua_pushnumber(L, uibuild_sales()->end[(unsigned)slot - 1] != 0);
+            return 5;
+        }
         return 4;
     }
     if (r == 0) {

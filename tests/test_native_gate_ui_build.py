@@ -329,6 +329,28 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(g.BYPASS, 0)
         self.assertFalse(lua.eval('B.applying'))
 
+    def test_sale_payment_needs_the_native_selection_and_other_payments_are_independent(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          B=new_build()
+          local pay=X4LAN_UI_REPLAY_CORE.encode_call
+          local offer=assert(pay({500,make_id('200'),'sellship'},3,R.ctx))
+          local other=assert(pay({500,make_id('200')},2,R.ctx))
+          PARTS={aa=1,bb=1,cc=1,dd=1}
+          STEPS={{'lua',2,offer,0,1},{'ran','SellPlayerShip'},{'done','batch seq=0 records=2'},
+                 {'ran','SellPlayerShip skipped=already_sold'},{'done','batch seq=1 records=2'},
+                 {'lua',2,offer,0,0},{'done','batch seq=2 records=1'},
+                 {'lua',2,other,0,0},{'done','batch seq=3 records=1'}}
+          DUE={[50]='1:80:aa;2:80:bb',[51]='1:80:cc',[52]='1:80:dd'}
+          R.apply(50);R.apply(51);R.apply(52)
+        ''')
+        self.assertEqual(uirep.values(g.lua_done), ['1:1', '1:0', '1:1'])
+        self.assertEqual(len(uirep.values(g.stock_calls)), 2)
+        self.assertIn('sellship', uirep.values(g.stock_calls)[0])
+        self.assertNotIn('sellship', uirep.values(g.stock_calls)[1])
+        # Only the local unpaired quote gets a notice. The rejected second player has their own screen.
+        self.assertEqual(uirep.values(g.notices), [g.X4LAN_UI_BUILD_CORE.SALE_REFUSED])
+
     def test_the_receipt_joins_the_replays_and_carries_the_wallet(self):
         lua, g = lua_client()
         lua.execute("B=new_build();MONEY=12345;receipt=R.frame(60)")

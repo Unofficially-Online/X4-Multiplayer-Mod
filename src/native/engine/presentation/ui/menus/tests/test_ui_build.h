@@ -11,9 +11,14 @@ static unsigned char *tub_region;
 static __attribute__((aligned(16))) unsigned char tub_components[8][0x100];
 static unsigned char tub_map_marker[16];
 static uint64_t tub_salt;
+enum {
+    TUB_FIRST = 0x7001,
+    TUB_SHIP = TUB_FIRST + 2,
+    TUB_YARD = TUB_FIRST + 3
+};
 static void *tub_find(void *map, uint64_t id, unsigned flags) {
     assert(flags == 4 && map == (void *)tub_map_marker);
-    return id >= 0x7001 && id <= 0x7006 ? tub_components[id - 0x7000] : NULL;
+    return id >= TUB_FIRST && id <= 0x7006 ? tub_components[id - 0x7000] : NULL;
 }
 static uint64_t tub_portable(uint64_t runtime) {
     return runtime >= 0x7001 && runtime <= 0x7006 ? (0xabc000 + runtime) ^ tub_salt : 0;
@@ -786,6 +791,54 @@ static void *tub_plot_owner_target;
 static void *tub_plot_owner_fake(void *object) {
     return object == tub_components[3] ? tub_plot_owner_target : (void *)tub_plot_player_faction;
 }
+/* Replay the map payment followed by its actual ship IDs, without altering the fake
+ * owner after a call. A second confirmation may arrive before X4 changes ownership. */
+static void tub_sell_selection(uint64_t a, uint64_t b) {
+    typedef void (*tub_sell_fn)(uint64_t, uint64_t);
+    const char *why = "";
+    static const unsigned char price[] = {4, 5};
+    tub_sell_fn sell = tub_entry("SellPlayerShip");
+    tub_capture_phase(1);
+    assert(uibuild_add_lua(2, price, sizeof(price), 1, &why));
+    sell(a, TUB_YARD);
+    if (b) {
+        sell(b, TUB_YARD);
+    }
+    tub_capture_phase(0);
+    assert(uibuild_flush("test"));
+    tub_take_queue();
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+}
+static void tub_test_sale(void) {
+    tub_plot_owner_target = tub_plot_player_faction;
+    const unsigned sell = tub_claim("SellPlayerShip");
+    tub_reset_counts();
+    tub_sell_selection(TUB_SHIP, 0);
+    assert(tub_apply(1, 551, NULL, NULL) == 1 && strstr(tub_rows, "lua2:0405|SellPlayerShip|done|"));
+    assert(tub_apply(2, 551, NULL, NULL) == 1 &&
+           !strcmp(tub_rows, "SellPlayerShip skipped=already_sold|done|"));
+    assert(tub_calls[sell] == 1);
+    /* One stale hull invalidates the entire bulk payment, leaving the other hull free. */
+    tub_sell_selection(TUB_FIRST, TUB_SHIP);
+    assert(tub_apply(2, 551, NULL, NULL) == 1 &&
+           !strcmp(tub_rows, "SellPlayerShip skipped=already_sold|done|"));
+    tub_sell_selection(TUB_FIRST, 0);
+    assert(tub_apply(2, 551, NULL, NULL) == 1 && strstr(tub_rows, "lua2:0405|SellPlayerShip|done|"));
+    assert(tub_calls[sell] == 2);
+    tub_plot_owner_target = tub_plot_other_faction;
+    tub_sell_selection(TUB_SHIP, 0);
+    assert(tub_apply(2, 552, NULL, NULL) == 1 && !strcmp(tub_rows, "SellPlayerShip skipped=owner|done|"));
+    assert(tub_calls[sell] == 2);
+    tub_plot_owner_target = tub_plot_player_faction;
+    tub_sell_selection(TUB_SHIP, TUB_SHIP);
+    assert(tub_apply(2, 553, NULL, NULL) == 1 && strstr(tub_rows, "skipped=already_sold|done|"));
+    assert(tub_calls[sell] == 2);
+    tub_sell_selection(TUB_SHIP, TUB_FIRST);
+    assert(tub_apply(2, 553, NULL, NULL) == 1 &&
+           strstr(tub_rows, "lua2:0405|SellPlayerShip|SellPlayerShip|done|"));
+    assert(tub_calls[sell] == 4);
+    tub_reset_counts();
+}
 static void tub_test_plot_move(void) {
     void *(*saved_owner)(void *) = uitrade_owner_fn;
     void *saved_pf = *uitrade_player_faction();
@@ -895,6 +948,7 @@ static void tub_test_plot_move(void) {
         assert(uibuild_refusals_text(ref, sizeof(ref)) > 0 && strstr(ref, "MoveBuildPlot:owner"));
     }
 
+    tub_test_sale(); /* Same fake owners and components as the plot. */
     uitrade_owner_fn = saved_owner;
     *uitrade_player_faction() = saved_pf;
     uibuild_plot_original_test = saved_apply;
