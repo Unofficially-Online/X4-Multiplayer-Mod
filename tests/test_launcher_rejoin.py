@@ -906,6 +906,25 @@ class ManualWatchTests(HostWatchTests):
         self.assertIn('Out of sync', self.shown[-1]['text'])               # apart stays apart
         self.assertEqual(self.words, [])
 
+    def test_lobby_checks_the_session_census_not_the_spread_window(self):
+        """Only a census digest is decisive at once. Neither the old default nor the scan length says when it runs."""
+        cfg = self.run / 'ui' / 'config.lua.append'
+        cfg.parent.mkdir()
+        base = ("X4LAN_CONFIG.native_gate_test = true\nX4LAN_CONFIG.slot = 'p1'\n"
+                "X4LAN_CONFIG.port = 5000\nX4LAN_CONFIG.token = '1234'\n")
+        start = types.SimpleNamespace(slot=1, clients=2, overlay=self.run, arm_at=0)
+        flow = types.SimpleNamespace(state=mock.Mock(), backend=None)
+        for extra, tick, apart in (('', 1800, False), ('', 3600, True),
+                                   ('X4LAN_CONFIG.native_gate_world_hash_stride = 180\n'
+                                    'X4LAN_CONFIG.native_gate_world_hash_spread = false\n', 180, True)):
+            with self.subTest(extra=extra, tick=tick):
+                cfg.write_text(base + extra, encoding='utf-8')
+                w = netlobby.rejoin_watch(flow, start, None, self.run, self.lines.append, {'players': 2})
+                w.relay_line(f'NATIVE_GATE DESYNC tick={tick} slots=2 first={tick} mismatches=1')
+                w.relay_line(f'NATIVE_GATE RESYNC tick={tick + 1} mismatches=1')
+                w.poll()
+                self.assertEqual(w.apart, {'start': tick, 'why': 'census'} if apart else None)
+
     def test_the_owners_one_step_splits_of_11_dec(self):
         """Rows of the owner's games: one step differed at 23392 (equal at 23393), again at 30561 (equal at 30562): in sync
         both times. A census step that differs (the census joins the digest at that one step only) is a real desync at
@@ -1429,6 +1448,14 @@ class PlayResyncTests(unittest.TestCase):
 
     def words(self):
         return [line.split(' ', 1)[1] for line in self.control.read_text(encoding='ascii').splitlines()]
+
+    def test_play_checks_the_requested_census_step(self):
+        w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock, census_stride=120)
+        w.relay_line('NATIVE_GATE DESYNC tick=120 slots=2 first=120 mismatches=1')
+        w.relay_line('NATIVE_GATE RESYNC tick=121 mismatches=1')
+        w.poll()
+        self.assertEqual(w.apart, {'start': 120, 'why': 'census'})
+        self.assertEqual(self.words(), [])
 
     def test_the_chats_resync_saves_ends_and_names_the_save_to_continue(self):
         w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock)

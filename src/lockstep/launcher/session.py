@@ -428,6 +428,18 @@ def overlay_effective(overlay, clients=2):
     return values
 
 
+def overlay_census_stride(overlay, clients=2):
+    """Use the interval the probe passes to X4LAN_SPLIT_JUDGE, including session defaults."""
+    if not overlay:
+        return None
+    try:
+        value = overlay_effective(overlay, clients).get('native_gate_world_hash_stride')
+    except (OSError, ValueError):
+        return None
+    text = str(value).strip()
+    return int(text) if text.isdecimal() else None
+
+
 def play_settings(overlay, clients=2):
     """(lookahead, tick rate, last pilot tick or None) of a play overlay, the session defaults included."""
     values = overlay_effective(overlay, clients)
@@ -1629,7 +1641,8 @@ def run(o: Options, log=print):
         hooks = (o.client_hook, o.relay_hook)   # before the resync's: a resync in place wraps them again for its next game
         if resync:   # the host's /resync: this launcher saves, ends and continues the game (rejoin.play_watch)
             from . import rejoin
-            o.rejoin = rejoin.play_watch(run_dir, o.control_file, arm_at, log, origin=o.restart_origin or o.snapshot)
+            o.rejoin = rejoin.play_watch(run_dir, o.control_file, arm_at, log, origin=o.restart_origin or o.snapshot,
+                                         census_stride=overlay_census_stride(o.overlay, o.clients))
             o.rejoin.tell_clients('play')   # every client's page names the save a /restart would take
             o.rejoin.after_stop = rejoin.AfterStop.from_env(log)   # a rig's restart after a stop (tests only)
             o.rejoin.inplace = bool(o.inplace and o.inplace_left > 0)   # its words: X4 stays open
@@ -1785,7 +1798,8 @@ def run(o: Options, log=print):
             moved = inplace.archive_saves(run_dir, log)   # the next game's steps count from 0: its saves alone are compared
             if o.restart_origin and Path(o.restart_origin) in moved:
                 o.restart_origin = moved[Path(o.restart_origin)]
-            o.rejoin = rejoin.play_watch(run_dir, o.control_file, int(time.time()), log, origin=o.restart_origin or o.snapshot)
+            o.rejoin = rejoin.play_watch(run_dir, o.control_file, int(time.time()), log, origin=o.restart_origin or o.snapshot,
+                                         census_stride=overlay_census_stride(o.overlay, o.clients))
             o.rejoin.inplace = o.inplace_left > 0
             o.rejoin.tell_clients('play')   # the steps of the change off every page; the save a /restart would take
             o.client_hook = rejoin.play_hook(o.rejoin, None, o.client_hook)

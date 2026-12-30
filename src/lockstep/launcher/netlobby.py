@@ -3710,6 +3710,7 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
             elif callable(info.get('tell_slot')):
                 tell_slot = info['tell_slot']
     return rejoin.Watch(role, run_dir, start.arm_at, log, tell=tell, where=info.get('where'),
+                        census_stride=session.overlay_census_stride(getattr(start, 'overlay', None), getattr(start, 'clients', 2)),
                         show=show, own_relay=relay is not None, off=info.get('off'), share=share, origin=origin,
                         echo=role == 'host' and bool(info.get('echo')),
                         # (a hosted continue's folder does not tell a restart's from a saved game's: the job does)
