@@ -513,7 +513,7 @@ PLAYER_SLOT_COLORS: tuple[str, ...] = (
     '#e879f9',  # Slot 8
 )
 
-_SLOT_RE = re.compile(r'^x4lan_player([2-8])$')
+_SLOT_RE = re.compile(r'^x4lan_player([1-8])$')
 
 
 def player_slot_for_owner(owner: str) -> int | None:

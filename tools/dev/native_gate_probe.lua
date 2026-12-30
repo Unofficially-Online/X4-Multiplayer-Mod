@@ -18411,6 +18411,30 @@ do
   end)
   return ok and place or (walking and 'on_foot' or 'unseated')
  end
+ -- Session reports only. Resolve the names X4 sees in this frame, including the player faction swap.
+ local wm_relations_declared = false
+ local function wm_visible(plan, me, other)
+  if not wm_log or plan.mode == 'coop' then return true end
+  if plan.mode ~= 'factions' or not plan.slots[me] then return false end
+  local mine, theirs = plan.slots[me].faction, plan.slots[other].faction
+  if not mine or not theirs then return false end
+  if mine == theirs then return true end
+  if not wm_relations_declared then
+   wm_relations_declared = true
+   pcall(ffi.cdef, 'bool IsFactionEnemyToFaction(const char*, const char*);')
+   pcall(ffi.cdef, 'bool IsFactionHostileToFaction(const char*, const char*);')
+  end
+  local ok, visible = pcall(function()
+   if gate.faction_present_open and gate.faction_present_open() == 1 then
+    mine = 'player'
+    theirs = X4LAN_TRANSFER_CORE.company_seen(plan, me, other)
+   end
+   local enemy, hostile = ffi.C.IsFactionEnemyToFaction, ffi.C.IsFactionHostileToFaction
+   return enemy(mine, theirs) == false and enemy(theirs, mine) == false
+      and hostile(mine, theirs) == false and hostile(theirs, mine) == false
+  end)
+  return ok and visible
+ end
  local function wm_write_direct(path, tick, hz, sync_state)
   local plan = type(cfg.native_gate_player_identity_plan) == 'table' and cfg.native_gate_player_identity_plan or nil
   local mode = (plan and plan.mode) or 'coop'
@@ -18483,7 +18507,7 @@ do
      local fac = srow.faction or (idx == 1 and 'player' or ('x4lan_player' .. tostring(idx)))
      if idx == local_slot then
       emit_slot(idx, local_ship, fac, location); emitted[idx] = true
-     elseif gate and type(gate.pilot_ship) == 'function' then
+     elseif gate and type(gate.pilot_ship) == 'function' and wm_visible(plan, local_slot, idx) then
       -- The identity plan contains a save key. The UI and position query require a live ID.
       local ok_id, runtime = pcall(gate.pilot_ship, idx)
       if ok_id and wm_nonzero(runtime) then emit_slot(idx, runtime, fac); emitted[idx] = true end
@@ -18495,11 +18519,11 @@ do
    emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)), location)
   end
   local payload = string.format(
-   '{"source_slot":%d,"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
+   '{"source_slot":%d,"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,%s"players":[%s]}',
    local_slot, wm_json_str(mode), tonumber(tick) or 0,
    hz and string.format('%.1f', tonumber(hz) or 0) or 'null',
    wm_json_str(sync_state or 'in_sync'),
-   table.concat(players_json, ','))
+   wm_log and '"company_filter":true,' or '', table.concat(players_json, ','))
   if wm_log then
    if type(DebugError) ~= 'function' then return false end
    DebugError('[X4LAN] WEBMAP_PAYLOAD ' .. payload)

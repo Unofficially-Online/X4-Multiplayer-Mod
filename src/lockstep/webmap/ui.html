@@ -501,9 +501,7 @@
 
   function rebuildPlayerShipIndex() {
     state.playerShipsBySector.clear();
-    const ships = (state.live && state.live.player_ships && state.live.player_ships.length)
-      ? state.live.player_ships
-      : (state.map && state.map.player_ships) || [];
+    const ships = state.live?.player_ships ?? state.map?.player_ships ?? [];
     for (const sh of ships) {
       if (!state.playerShipsBySector.has(sh.sector_id)) state.playerShipsBySector.set(sh.sector_id, []);
       state.playerShipsBySector.get(sh.sector_id).push(sh);
@@ -1285,7 +1283,9 @@
   // Search box
   const searchInput = document.getElementById('searchInput');
   const searchRes = document.getElementById('searchResults');
-  searchInput.addEventListener('input', () => {
+  searchInput.addEventListener('input', renderSearch);
+  function renderSearch() {
+    searchRes._hits = [];
     const q = searchInput.value.trim().toLowerCase();
     if (!q) { searchRes.classList.remove('open'); searchRes.innerHTML = ''; return; }
     const hits = [];
@@ -1316,7 +1316,7 @@
       searchRes._hits = hits.slice(0, 18);
     }
     searchRes.classList.add('open');
-  });
+  }
   searchRes.addEventListener('click', e => {
     const row = e.target.closest('[data-sr]');
     if (!row || !searchRes._hits) return;
@@ -1344,16 +1344,24 @@
   }
 
   let disconnected = null, misses = 0;
+  let liveRequest = 0;
   async function fetchLive() {
+    const request = ++liveRequest;
     try {
       const resp = await fetch(API_LIVE, { cache: 'no-store' });
       if (!resp.ok) throw new Error();
-      state.live = await resp.json();
+      const data = await resp.json();
+      if (request !== liveRequest) return;
+      state.live = data;
       misses = 0;
     } catch (_) {
       if (disconnected && ++misses >= 3) disconnected(false);
       return;
     }
+    if (state.followSlot != null && !state.live.players.some(p => p.slot === state.followSlot)) {
+      state.followSlot = null;
+    }
+    if (searchRes.classList.contains('open')) renderSearch();
     rebuildPlayerShipIndex();
     renderPlayersTab();
     renderLiveHeaderAndChat();

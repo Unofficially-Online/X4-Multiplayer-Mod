@@ -9,7 +9,7 @@ import secrets
 import threading
 import time
 
-from .extractor import _finite_number, _keep_local_observation, _merge_pilot_reports, _pilot_report
+from .extractor import _finite_number, _keep_local_observation, _merge_pilot_reports, _pilot_report, _read_json_safe
 from .server import WebMapOptions, create_server
 
 MARKER = '[X4LAN] WEBMAP_PAYLOAD '
@@ -18,10 +18,61 @@ CONTACTS = Path(__file__).resolve().parents[3] / '.local' / 'webmap'
 
 class PilotFeed:
     """Only keep the latest complete observation from each local client of this session."""
-    def __init__(self, slots):
+    def __init__(self, slots, plan=None):
         self.slots = slots
         self.latest = {}
         self.lock = threading.Lock()
+        # One browser view per launcher. Never switch companies if the first local client goes quiet.
+        self.viewer = slots[min(slots)] if slots else None
+        plan = plan or {}
+        self.mode = plan.get('mode') if plan.get('mode') in ('coop', 'factions') else None
+        rows = plan.get('slots')
+        rows = rows if isinstance(rows, list) and all(isinstance(s, dict) for s in rows) else []
+        self.companies = {k: row['faction'] for k, row in enumerate(rows, 1)
+                          if isinstance(row.get('faction'), str) and row['faction']}
+        self.company = self.companies.get(self.viewer)
+        # Initial ownership can change when X4 applies the plan. A future pilot's ship may still be an NPC.
+        self.foreign_ships = {row['ship'] for k, row in enumerate(rows, 1) if isinstance(row.get('ship'), str)
+                              and (not self.company or self.companies.get(k) != self.company)}
+        # Relations name the first slot in each company, not necessarily either pilot's slot.
+        heads = {}
+        for slot, faction in self.companies.items():
+            heads.setdefault(faction, slot)
+        self.head = heads.get(self.company)
+        # A missing or ambiguous pair grants nothing.
+        self.allowed = set()
+        relations = plan.get('relations')
+        if self.head and isinstance(relations, list):
+            for faction, other in heads.items():
+                a, b = sorted((self.head, other))
+                rules = [r.get('relation') for r in relations if isinstance(r, dict)
+                         and r.get('a') == a and r.get('b') == b]
+                if len(rules) == 1 and rules[0] in ('allied', 'neutral'):
+                    self.allowed.add(faction)
+
+    def saved_ship(self, owner, slot, ship_id):
+        """Return the viewer's company slot, the original NPC slot (None), or zero to omit a ship."""
+        if self.foreign_ships and ship_id.removeprefix('[0x').removesuffix(']').zfill(16) in self.foreign_ships:
+            return 0
+        if slot is None:
+            return None
+        if self.mode == 'coop':
+            return slot if owner == 'player' else 0
+        if self.mode == 'factions' and owner == self.company:
+            return self.head
+        return 0
+
+    def _visible(self, data, row):
+        if row['slot'] == self.viewer:
+            return True
+        faction = self.companies.get(row['slot'])
+        if self.mode != 'factions' or not self.company or not faction or row.get('faction') != faction:
+            return False
+        if faction == self.company:
+            return True
+        # Older probes sent all pilots. A start relation alone cannot authorize their live positions.
+        return (faction in self.allowed and data.get('company_filter') is True
+                and data['sync_state'] == 'in_sync')
 
     def line(self, lane, line):
         text = line.partition(MARKER)[2]
@@ -42,6 +93,14 @@ class PilotFeed:
             if any(_finite_number(row.get(key, 0)) is None for key in ('x', 'z', 'yaw')):
                 return
             seen.add(row['slot'])
+        mode = data.get('mode')
+        if mode not in ('coop', 'factions') or (self.mode and mode != self.mode):
+            return
+        if mode == 'factions':
+            if data['source_slot'] != self.viewer:
+                return
+            # A second lane must never reinsert an omitted pilot through the co-op report merger.
+            data['players'] = [row for row in data['players'] if self._visible(data, row)]
         with self.lock:
             old = self.latest.get(lane)
             if not old or data['tick'] > old[0]:
@@ -97,11 +156,10 @@ def open_current(folder=CONTACTS):
 
 
 @contextmanager
-def offer(snapshot, slots, log, progress, folder=CONTACTS):
+def offer(snapshot, slots, log, progress, folder=CONTACTS, *, overlay=None):
     """Never let an unavailable map prevent the game from running or swallow a game exception."""
     httpd = worker = marker = None
     stopped = threading.Event()
-    feed = PilotFeed(slots)
 
     def remove_contact():
         if marker:
@@ -113,6 +171,8 @@ def offer(snapshot, slots, log, progress, folder=CONTACTS):
 
     try:
         try:
+            plan = _read_json_safe(Path(overlay) / 'player-identity-plan.json') if overlay else None
+            feed = PilotFeed(slots, plan)
             options = WebMapOptions(save=Path(snapshot) if snapshot else None, port=0, local_stop=True)
             httpd, store = create_server(options, lazy=True)
             store.pilot_feed = feed

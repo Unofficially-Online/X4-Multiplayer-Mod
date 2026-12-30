@@ -216,8 +216,8 @@ class _WebMapHandler(BaseHTTPRequestHandler):
             self._send_bytes(
                 raw,
                 'application/json; charset=utf-8',
-                cache_control='public, max-age=5',
-                etag=etag,
+                cache_control='no-store' if self.server.session_map else 'public, max-age=5',
+                etag=None if self.server.session_map else etag,
             )
             return
 

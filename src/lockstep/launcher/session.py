@@ -2601,7 +2601,7 @@ def local_webmap(o, clients, log):
             from . import progress
             from ..webmap.playing import offer
             slots = o.alive_to[3] if o.alive_to else {k: k for k, _, _ in clients}
-            return offer(o.snapshot, slots, log, progress)
+            return offer(o.snapshot, slots, log, progress, overlay=o.overlay)
         except (ImportError, OSError) as exc:
             log(f'Local map unavailable ({exc})')
     return nullcontext()

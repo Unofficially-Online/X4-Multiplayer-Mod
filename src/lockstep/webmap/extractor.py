@@ -301,7 +301,7 @@ def _iter_xml_windows(path: Path, read_bytes: int = 1 << 20, lookahead_bytes: in
                 yield buf, len(buf)
 
 
-def extract_save(path: Path | str, max_npc_ships: int = 8000) -> dict:
+def extract_save(path: Path | str, max_npc_ships: int = 8000, *, pilot_feed=None) -> dict:
     """Parse an X4 .xml.gz (or .xml) save into a compact JSON-serializable galaxy map payload."""
     t0 = time.perf_counter()
     save_path = Path(path)
@@ -533,6 +533,11 @@ def extract_save(path: Path | str, max_npc_ships: int = 8000) -> dict:
                     continue
                 owner = (_battr(_ATTR_OWNER, attrs) or 'ownerless').lower()
                 slot = player_slot_for_owner(owner)
+                cid = _battr(_ATTR_ID, attrs)
+                if pilot_feed is not None:
+                    slot = pilot_feed.saved_ship(owner, slot, cid)
+                    if slot == 0:
+                        continue
                 scls = _SHIP_CLASSES[cls]
                 sectors[cur_sector_id]['ship_count'] += 1
                 if slot is None:
@@ -541,7 +546,6 @@ def extract_save(path: Path | str, max_npc_ships: int = 8000) -> dict:
                         continue
                 conn_attr = _battr(_ATTR_CONN, attrs)
                 docked = bool(conn_attr and conn_attr != 'space')
-                cid = _battr(_ATTR_ID, attrs)
                 macro = _battr(_ATTR_MACRO, attrs).lower()
                 code = _battr(_ATTR_CODE, attrs)
                 name = _battr(_ATTR_NAME, attrs)
@@ -739,7 +743,7 @@ def _read_json_safe(path: Path | None) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding='utf-8', errors='replace'))
         return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -955,7 +959,7 @@ class MapStore:
                 st = save_p.stat()
                 sig = (str(save_p.resolve()), st.st_mtime_ns, st.st_size)
                 if sig != self._save_sig:
-                    parsed = extract_save(save_p)
+                    parsed = extract_save(save_p, pilot_feed=self.pilot_feed)
                     encoded = json.dumps(parsed, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
                     etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
                     with self._lock:
@@ -1027,6 +1031,7 @@ class MapStore:
 
         mode = (
             (live_raw or {}).get('mode')
+            or (self.pilot_feed and self.pilot_feed.mode)
             or session_info.get('mode')
             or summary_info.get('mode')
             or ('factions' if map_data and any(s.get('slot', 1) > 1 for s in map_data.get('player_ships', ())) else 'coop')

@@ -792,6 +792,8 @@ class TestLuaOptInWebMapExporter(unittest.TestCase):
             '    IsStartmenu = function() return false end,\n'
             '    ReloadSaveList = function() end,\n'
             '    IsSaveListLoadingComplete = function() return true end,\n'
+            '    IsFactionEnemyToFaction = function() return false end,\n'
+            '    IsFactionHostileToFaction = function() return false end,\n'
             '    GetObjectPositionInSector = function(id)\n'
             '      if id == 101 then return { x = 4200.5, y = 0, z = -1800.0, yaw = 45.0 } end\n'
             '      return { x = -900.0, y = 0, z = 3100.0, yaw = 180.0 }\n'
@@ -844,6 +846,56 @@ class TestLuaOptInWebMapExporter(unittest.TestCase):
             '}\n'
             '_G._test_state = state\n'
         )
+
+    def test_session_probe_filters_current_enemies_in_both_directions_before_position_lookup(self):
+        from lupa.luajit21 import LuaRuntime
+
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(self.probe_harness() + """
+            X4LAN_CONFIG.native_gate_webmap_log = true
+            X4LAN_CONFIG.slot = 'p2'
+            _test_state.slot = 2
+            GetPlayerOccupiedShipID = function() return 202 end
+            gate.faction_present_open = function() return 1 end
+            ffi_mock.C.IsFactionEnemyToFaction = function(a,b)
+                -- Inside client 2's view its own faction is 'player'.
+                first_query = first_query or (a .. '/' .. b)
+                return enemy and a == 'x4lan_player2'
+            end
+            ffi_mock.C.IsFactionHostileToFaction = function(a,b) return war and a == 'player' end
+            local position = ffi_mock.C.GetObjectPositionInSector
+            lookups = 0
+            ffi_mock.C.GetObjectPositionInSector = function(id)
+                if id == 101 then lookups = lookups + 1 end
+                return position(id)
+            end
+            samples = {}
+            DebugError = function(row)
+                local text = row:match('WEBMAP_PAYLOAD (.*)')
+                if text then samples[#samples + 1] = text end
+            end
+            function step(tick, a, b)
+                enemy, war = a, b
+                _test_state.issued = tick
+                _probe_update()
+            end
+            function missing() ffi_mock.C.IsFactionEnemyToFaction = nil end
+        """)
+        for name in ('native_gate_transfer_core.lua', 'native_gate_probe.lua'):
+            lua.execute((ROOT / 'tools' / 'dev' / name).read_text(encoding='utf-8'))
+        lua.execute("""
+            step(60, false, false)
+            step(120, true, false)
+            step(180, false, true)
+            step(240, false, false)
+            missing()
+            step(300, false, false)
+        """)
+        self.assertEqual(lua.globals().first_query, 'player/x4lan_player2')
+        self.assertEqual(lua.globals().lookups, 2)
+        samples = [json.loads(v) for v in lua.globals().samples.values()]
+        self.assertTrue(all(s['company_filter'] for s in samples))
+        self.assertEqual([[p['slot'] for p in s['players']] for s in samples], [[1, 2], [2], [2], [1, 2], [2]])
 
     def test_probe_log_export_in_restricted_game_lua(self):
         from lupa.luajit21 import LuaRuntime

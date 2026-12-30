@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const page = readFileSync(join(__dirname, '../src/lockstep/webmap/ui.html'), 'utf8');
 const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function render(pilot) {
+function loadPage() {
   const elements = {};
   const context = {
     __X4_WEBMAP_CONFIG_JSON__: {},
@@ -17,7 +17,7 @@ function render(pilot) {
     document: {
       querySelectorAll: () => [],
       getElementById: id => elements[id] ??= {
-        style: {}, classList: { add() {}, remove() {} },
+        style: {}, classList: { add() {}, remove() {}, contains(name) { return name === 'open'; } },
         getContext: () => ({ setTransform() {} }),
         addEventListener(name, fn) { this[name] = fn; },
       },
@@ -25,8 +25,12 @@ function render(pilot) {
   };
   // Expose the page's actual renderers and stop before polling begins.
   vm.runInNewContext(script.replace('fetchMap(true).then(fetchLive);',
-    'globalThis.ui = {state, renderPlayersTab, updateTooltip, playerMarker}; return;'), context);
-  const ui = context.ui;
+    'globalThis.ui = {state, renderPlayersTab, updateTooltip, playerMarker, fetchLive}; return;'), context);
+  return { elements, context, ui: context.ui };
+}
+
+function render(pilot) {
+  const { elements, ui } = loadPage();
   const a = { slot: 1, name: 'Alpha', ship_code: 'ABC-001', x: 42000, z: -9000, docked: true, ...pilot };
   ui.state.live = { players: [a, { slot: 2, name: 'Bravo', online: true, speed: 0 }] };
   ui.renderPlayersTab();
@@ -62,4 +66,28 @@ test('legacy walking and speed reports remain readable', () => {
   const { card, galaxy } = render({ speed: 28, docked: false });
   assert.match(card, /Flying .*Speed: 28 m\/s/);
   assert.equal(galaxy, 'Alpha');
+});
+
+test('a removed pilot leaves search, fleet and follow even if an older poll arrives late', async () => {
+  const { elements, context, ui } = loadPage();
+  const pilot = { slot: 2, name: 'Bravo', sector_name: 'Argon Prime' };
+  const old = { players: [pilot], player_ships: [{ slot: 2, sector_id: 'A' }] };
+  ui.state.live = old;
+  ui.state.map = old;
+  ui.state.followSlot = 2;
+  elements.searchInput.value = 'bravo';
+  elements.searchInput.input();
+  assert.match(elements.searchResults.innerHTML, /Bravo/);
+
+  let finish;
+  context.fetch = () => new Promise(resolve => { finish = resolve; });
+  const slow = ui.fetchLive();
+  context.fetch = async () => ({ ok: true, json: async () => ({ players: [], player_ships: [] }) });
+  await ui.fetchLive();
+  finish({ ok: true, json: async () => old });
+  await slow;
+  assert.equal(ui.state.followSlot, null);
+  assert.equal(ui.state.playerShipsBySector.size, 0);
+  assert.equal(elements.searchResults._hits.length, 0);
+  assert.doesNotMatch(elements.searchResults.innerHTML + elements['tab-players'].innerHTML, /Bravo|Argon Prime/);
 });

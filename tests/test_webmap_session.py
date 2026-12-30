@@ -126,6 +126,101 @@ class TestSessionMap(unittest.TestCase):
             feed.line(3, line(dict(sample(2, 180), sync_state='out_of_sync')))
             self.assertEqual(live()['server']['sync_state'], 'out_of_sync')
 
+    def test_company_view_during_load_and_manual_inspection(self):
+        from test_webmap import SAMPLE_SAVE_XML
+
+        # Player two is on launcher lane three. The first pilot's future ship is still an NPC in this save.
+        self.save.write_text(SAMPLE_SAVE_XML, encoding='utf-8')
+        plan = dict(mode='factions', slots=[dict(faction='player', ship='0000000000000017'),
+                                           dict(faction='x4lan_player2')],
+                    relations=[dict(a=1, b=2, relation='hostile')])
+        (self.root/'player-identity-plan.json').write_text(json.dumps(plan))
+        opts = SimpleNamespace(overlay=self.root, snapshot=self.save, alive_to=('', 0, '', {3: 2}))
+        with session.local_webmap(opts, [], lambda text: None):
+            url = f'http://127.0.0.1:{progress.map_port}/api/'
+            with urlopen(url+'map.json', timeout=3) as response:
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                galaxy = json.load(response)
+            self.assertEqual(galaxy['stats']['player_ships'], 1)
+            self.assertEqual([s['code'] for s in galaxy['player_ships']], ['P2S-202'])
+            self.assertNotIn('NPC-900', json.dumps(galaxy))
+            self.assertNotIn('P1S-101', json.dumps(galaxy))
+            live = get(url+'live.json')
+            self.assertEqual(live['server']['mode'], 'factions')
+            self.assertEqual([p['slot'] for p in live['players']], [2])
+            self.assertEqual([s['code'] for s in live['player_ships']], ['P2S-202'])
+        # No plan, no saved pilot identity. A manual save inspection retains the original full view.
+        store = MapStore(save_path=self.save)
+        store.pilot_feed = playing.PilotFeed({3: 2})
+        store.refresh_once()
+        self.assertEqual(json.loads(store.get_map_bytes()[0])['player_ships'], [])
+        store = MapStore(save_path=self.save)
+        store.refresh_once()
+        self.assertEqual(len(json.loads(store.get_map_bytes()[0])['player_ships']), 4)
+
+    def test_split_companies_require_both_plan_and_current_relation(self):
+        from test_webmap import SAMPLE_SAVE_XML
+
+        self.save.write_text(SAMPLE_SAVE_XML, encoding='utf-8')
+        factions = ['player', 'x4lan_player2', 'x4lan_player2', 'x4lan_player4']
+        plan = dict(mode='factions', slots=[dict(faction=f) for f in factions],
+                    relations=[dict(a=1, b=2, relation='hostile'), dict(a=2, b=4, relation='neutral'),
+                               dict(a=1, b=4, relation='allied')])
+        # Slot 3 belongs to slot 2's company. A second local process must not restore a hostile marker.
+        feed = playing.PilotFeed({1: 3, 2: 1}, plan)
+        store = MapStore(save_path=self.save)
+        store.pilot_feed = feed
+        def report(source, tick, *slots):
+            return dict(sample(source, tick), mode='factions', company_filter=True, players=[
+                dict(sample(k)['players'][0], faction=factions[k-1]) for k in slots])
+        def visible():
+            store.refresh_once()
+            live = store.get_live_dict()
+            self.assertEqual([s['code'] for s in live['player_ships']], ['P2S-202'])
+            self.assertNotIn('ABC-001', json.dumps(live))
+            return [p['slot'] for p in live['players']]
+        with patch.object(playing, 'time', SimpleNamespace(monotonic=lambda: now)):
+            now = 100
+            feed.line(1, line(report(3, 60, 1, 2, 3, 4)))
+            feed.line(2, line(report(1, 60, 1, 2, 3, 4)))
+            self.assertEqual(visible(), [2, 3, 4])
+            feed.line(1, line(report(3, 120, 2, 3)))
+            self.assertEqual(visible(), [2, 3])
+            legacy = report(3, 180, 1, 2, 3, 4)
+            del legacy['company_filter']
+            feed.line(1, line(legacy))
+            self.assertEqual(visible(), [2, 3])
+            feed.line(1, line(report(3, 240, 2, 3, 4)))
+            self.assertEqual(visible(), [2, 3, 4])
+            now += 16
+            feed.line(2, line(report(1, 300, 1, 2, 3, 4)))
+            self.assertEqual(visible(), [2])
+
+    def test_allied_pilot_requires_a_current_matching_report(self):
+        plan = dict(mode='factions', slots=[dict(faction='player'), dict(faction='x4lan_player2')],
+                    relations=[dict(a=1, b=2, relation='allied')])
+        feed = playing.PilotFeed({3: 2}, plan)
+        other = dict(sample(1)['players'][0], faction='player')
+        for tick, (sync, faction, expected) in enumerate((
+                ('in_sync', 'player', [2, 1]), ('out_of_sync', 'player', [2]),
+                ('in_sync', 'x4lan_player2', [2]), ('in_sync', 'player', [2, 1])), 1):
+            report = dict(sample(2, tick), mode='factions', company_filter=True, sync_state=sync)
+            report['players'][0]['faction'] = 'x4lan_player2'
+            report['players'].append(dict(other, faction=faction))
+            feed.line(3, line(report))
+            self.assertEqual([p['slot'] for p in feed.read()['players']], expected)
+
+    def test_first_pool_faction_is_not_an_npc_or_the_vanilla_player(self):
+        from test_webmap import SAMPLE_SAVE_XML
+
+        self.save.write_text(SAMPLE_SAVE_XML.replace('owner="x4lan_player2"', 'owner="x4lan_player1"'))
+        plan = dict(mode='factions', slots=[dict(faction='x4lan_player1'), dict(faction='player')])
+        store = MapStore(save_path=self.save)
+        store.pilot_feed = playing.PilotFeed({1: 2}, plan)
+        store.refresh_once()
+        self.assertNotIn(b'P2S-202', store.get_map_bytes()[0])
+        self.assertEqual([p['slot'] for p in store.get_live_dict()['players']], [2])
+
     def test_monitor_uses_game_slot_even_on_another_local_lane(self):
         docs = self.root / 'docs'
         log = docs / str(profile.PROFILES[0]) / 'x4ls-c3.log'
