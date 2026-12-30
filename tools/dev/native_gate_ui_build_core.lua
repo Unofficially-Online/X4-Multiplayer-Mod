@@ -111,6 +111,7 @@ end
 -- lockstep_ui_construct.h UICONS_ENTRIES_CAP), far above any station: a change over them says the numbers.
 K.LONG_TOO_LARGE='Multiplayer: that station change is larger than multiplayer can send (at most 8192 modules, 16384 names, 255 calls and 512 KiB in one go) - nothing happened.'
 K.SALE_REFUSED='Multiplayer: ship sale cancelled. Check the owner and selected ships.'
+K.SALE_INCOMPLETE='Multiplayer: the ship sale could not be sent in full. Nothing was sold. Check the selection or sell fewer ships.'
 K.CANCEL_GONE='Multiplayer: the order is no longer in the queue - nothing was cancelled.'
 -- Another player's ship (a slot ship of a slot other than `slot`; p.slot_ships() -> {decimal=slot}): the native half's
 -- uibuild_other_ship for the Lua records. A value that is no component is no ship.
@@ -881,12 +882,40 @@ function K.has_all(mask,names)
  return true
 end
 
+-- Local capture only. The map quotes the rows that have no errors. Bind the credit to exactly those
+-- hulls and their yard before a hook can refuse one or split the selection. These runtime IDs never
+-- enter the network payload. The gate sends the usual portable references in its native records.
+local function sale_selection(S,env,price,yard)
+ local ffi=require('ffi')
+ local function id(value)
+  if type(value)=='userdata' then value=env.ConvertIDTo64Bit(value) end
+  if type(value)=='string' then value=env.ConvertStringTo64Bit((value:gsub('ULL$',''))) end
+  assert(type(value)=='cdata' and value~=0)
+  return value
+ end
+ local list={id(yard)}
+ if S.scope=='script.sell' then
+  list[2]=id(S.sale_ship)
+ else
+  local quote=S.sale_menu and S.sale_menu.contextMenuData
+  assert(S.scope=='MapMenu.buttonSellShips' and quote and quote.totalprice==price and id(quote.shipyard)==list[1])
+  for _,row in ipairs(quote.ships) do
+   if #row[2]==0 then list[#list+1]=id(row[1]) end
+  end
+ end
+ assert(#list>=2 and #list<=255)
+ local ids=ffi.new('uint64_t[?]',#list)
+ for i,v in ipairs(list) do ids[i-1]=v end
+ return ffi.string(ids,ffi.sizeof(ids))
+end
+
 -- p: gate, C (ffi.C), env (the Lua globals), log, mask, replay (the replay core's session: codec context, ops, extras),
 -- own_slot, factions (factions mode) or nil, notify(text) or nil, local_mark or nil, script (by absolute tick) or nil,
 -- fund {tick, amount} or nil, menus() -> the stock menu tables (Menus).
 function K.session(p)
  local gate,env,log,R=p.gate,p.env,p.log,p.replay
  local build,assets=K.parts(p.mask)
+ local function native_linux() return type(gate.platform)=='function' and gate.platform()=='linux' end
  local core=assert(X4LAN_UI_REPLAY_CORE,'ui build: the replay core first')
  local S={applying=false,captured=0,refused=0,scopes=0,batches=0,wrapped={},guarded={},build=build,assets=assets,plots={},p=p}
  local function on(id) local f=K.LUA_FAMILY[id];return (f=='build' and build) or (f=='assets' and assets) end
@@ -916,7 +945,7 @@ function K.session(p)
   env.X4LAN_UI_BUILD_STOCK=stock
  end
  S.stock=stock
- local notice_at
+ local notice_at,sale_notice_at
  -- this client's batch that went out (gate.ui_build_flush): one of many parts is being sent (K.SEND_NOTICE_PARTS)
  local function sent()
   if not gate.ui_build_sent then return end
@@ -938,6 +967,15 @@ function K.session(p)
  local function refuse(what,why,tick)
   S.refused=S.refused+1
   log('UI_BUILD_REFUSED tick='..tostring(tick or '-')..' op='..what..' why='..tostring(why))
+  if what=='SellPlayerShip' or why=='incomplete_sale' or why=='sale_limit' then
+   -- One rejected confirmation can produce a refusal for every selected ship.
+   local at=tick or S.tick or 0
+   if sale_notice_at~=at then
+    sale_notice_at=at
+    word(why=='other_slot_ship' and K.OTHER_SHIP_REFUSED or K.SALE_INCOMPLETE)
+   end
+   return
+  end
   if p.long and X4LAN_UI_REPLAY_CORE.LENGTH_WHY[tostring(why)] then   -- long transfers: only the memory bounds, with their numbers
    word(K.LONG_TOO_LARGE)
    return
@@ -955,7 +993,13 @@ function K.session(p)
  local function add(id,...)
   local hex,why=core.encode_call({...},select('#',...),R.ctx)
   if not hex then return refuse(K.LUA[id],why) end
-  local ok,native_why=gate.ui_build_add(id,hex,S.scope and K.CONSTRUCTION[S.scope] and 1 or 0)
+  local scope=S.scope and K.CONSTRUCTION[S.scope] and 1 or 0
+  local ok,native_why
+  if id==2 and select(3,...)=='sellship' and not native_linux() then
+   local valid,selection=pcall(sale_selection,S,env,...)
+   if not valid then return refuse(K.LUA[id],'incomplete_sale',S.tick) end
+   ok,native_why=gate.ui_build_add(id,hex,scope,selection)
+  else ok,native_why=gate.ui_build_add(id,hex,scope) end
   if ok==1 then S.captured=S.captured+1 else refuse(K.LUA[id],native_why) end
  end
  S.add=add
@@ -1002,7 +1046,7 @@ function K.session(p)
   end
   local results=X4LAN_UI_REPLAY_CORE.held(env,fn,...)   -- a frame of ours stays under it (X4's restricted functions)
   for global,f in pairs(saved) do env[global]=f end
-  S.scope=nil
+  S.scope,S.sale_ship=nil,nil
   gate.ui_build_flush()
   sent()
   if not results[1] then error(results[2],0) end
@@ -1015,7 +1059,7 @@ function K.session(p)
    local names=type(menu)=='table' and K.SCOPES[menu.name]
    if names and not S.wrapped[menu.name] then
     S.wrapped[menu.name]=true
-    if build and menu.name=='MapMenu' then K.watch_plot_pick(S,p,menu) end
+    if build and menu.name=='MapMenu' then S.sale_menu=menu;K.watch_plot_pick(S,p,menu) end
     local count=0
     for _,name in ipairs(names) do
      local orig=menu[name]
@@ -1077,7 +1121,7 @@ function K.session(p)
   -- Do not pay a quote left alone when the selected ship was refused at capture.
   -- The native Linux gate only replays Lua records. Its four-value step has no
   -- native selection to pair. Windows and Proton must still supply the marker.
-  local lua_only=sale==nil and type(gate.platform)=='function' and gate.platform()=='linux'
+  local lua_only=sale==nil and native_linux()
   if id==2 and not lua_only and ((args[3]=='sellship')~=(sale==1)) then
    if slot==own_slot and args[3]=='sellship' then word(K.SALE_REFUSED) end
    return false,name..' skipped=unpaired_sale'
@@ -1085,6 +1129,8 @@ function K.session(p)
   -- another player's ship is never this slot's to rename: refused at capture, skipped here on every client
   if name=='SetComponentName' and K.other_ship(p,args[1],slot) then return false,name..' skipped=other_slot_ship' end
   local ok,result=pcall(stock[name],unpack(args,1,n))
+  -- The stock credit normally returns nothing. An explicit refusal must not release the ships.
+  if ok and id==2 and sale==1 and result==false then return false,name..' skipped=payment_refused' end
   return ok,ok and name..'('..tostring(args[1])..','..tostring(args[2])..')' or name..' '..tostring(result)
  end
  -- A part at its apply (the replay core's S.apply, every client, slot and call order): the batch runs when whole.
@@ -1117,6 +1163,7 @@ function K.session(p)
   end
   S.applying=true
   local summary,ok,seen=nil,true,{}
+  local sale_notified=false
   while true do
    local kind,a,b,scope,sale=gate.ui_build_step(slot,tick)
    if kind=='ran' then
@@ -1124,7 +1171,8 @@ function K.session(p)
     -- a cancel whose order left the yard's queue before its step: nothing ran; the acting player is told
     if slot==own_slot and p.notify and tostring(a):find('CancelConstruction',1,true) and tostring(a):find('skipped=gone',1,true) then
      word(K.CANCEL_GONE)
-    elseif slot==own_slot and tostring(a):match('^SellPlayerShip skipped=') then
+    elseif slot==own_slot and not sale_notified and tostring(a):match('^SellPlayerShip skipped=') then
+     sale_notified=true   -- a refused payment can skip a whole list of ships
      word(K.SALE_REFUSED)
     end
     local plot=tostring(a):match('^ReserveBuildPlot=(%d+)$')   -- the slot's newest plot (every client the same)
@@ -1295,8 +1343,10 @@ function K.script(plan,start,tools)
      pcall(tools.ffi.cdef,'void SellPlayerShip(UniverseID shipid, UniverseID shipyardid);')
      local station=tools.saved_id(e[3])
      -- a slot's ship as the 64-bit ID the Lua calls take (slot_id's FFI value gives GetTotalValue nothing: no payment)
-     local ship=type(e[4])=='number' and tools.env.ConvertStringTo64Bit(string.format('%.0f',tonumber(tools.slot_id(e[4])))) or tools.saved_id(e[4])
+     local ship=type(e[4])=='number' and tools.slot_id(e[4]) or tools.saved_id(e[4])
+     if type(e[4])=='number' then ship=tools.env.ConvertStringTo64Bit((tostring(ship):gsub('ULL$',''))) end
      local price=tools.env.GetTotalValue(ship,true,station)
+     S.sale_ship=ship
      tools.env.TransferMoneyToPlayer(price,station,'sellship')
      tools.C.SellPlayerShip(ship,station)
      return string.format('sold price=%.0f',tonumber(price) or -1)

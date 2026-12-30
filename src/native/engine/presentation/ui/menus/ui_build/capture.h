@@ -283,6 +283,10 @@ static int uibuild_other_ship(const uibuild_claim *c, const uint64_t *a, unsigne
 static int uibuild_flush(const char *reason);
 static int uibuild_append(unsigned kind, unsigned id, unsigned flags, const unsigned char *payload,
                           unsigned length, uibuild_writer *strings) {
+    /* A different record closes this selection first, leaving unrelated calls in their own batch. */
+    if (uibuild_stream.sale_records && (kind != 'N' || strcmp(uibuild_claims[id].name, "SellPlayerShip"))) {
+        return -1;
+    }
     const unsigned limit = uibuild_batch_limit(), head = uibuild_record_head();
     if ((!uibuild_stream.enabled && length > UINT16_MAX) || head + length > limit - UIBUILD_HEAD) {
         return 0;

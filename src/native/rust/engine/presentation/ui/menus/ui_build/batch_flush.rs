@@ -15,6 +15,13 @@ pub fn flush() -> bool {
     if STATE.open_records.get() == 0 || STATE.flushing.get() != 0 {
         return false;
     }
+    if !STATE.open_sale.get().ready(STATE.open_records.get()) {
+        note(CText::of(c"SellPlayerShip"), CText::of(c"incomplete_sale"));
+        STATE.dropped.fetch_add(1, SeqCst);
+        open_reset();
+        STATE.seq.set(STATE.seq.get().wrapping_add(1));
+        return false;
+    }
     let length = STATE.open_length.get() as usize;
     let total = HEAD + length;
     let parts = total.div_ceil(PART_DATA);

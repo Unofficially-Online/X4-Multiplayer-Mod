@@ -57,6 +57,11 @@ pub fn append(
     length: u32,
     strings: Option<&Writer>,
 ) -> i32 {
+    if STATE.open_sale.get().pending()
+        && (kind != u32::from(KIND_CALL) || !c_api::claim(id).name.is(c"SellPlayerShip"))
+    {
+        return -1; // Close the selection first. Unrelated records keep their own batch.
+    }
     let room = BATCH_MAX - HEAD;
     let length = length as usize;
     if RECORD_HEAD + length > room {
@@ -136,6 +141,15 @@ pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
         note(claim.name, why);
         Some(neutral)
     };
+    let sale = claim.name.is(c"SellPlayerShip");
+    if sale {
+        let mut quote = STATE.open_sale.get();
+        let matched = quote.take(c_api::arg(frame, 0), c_api::arg(frame, 1));
+        STATE.open_sale.set(quote);
+        if !matched {
+            return refuse(CText::of(c"unquoted_ship"));
+        }
+    }
     let slot = c_api::capture_slot();
     let argument = if claim.slots == SLOTS_INVENTORY_ARG || claim.slots == SLOTS_TASK6_PAINT {
         c_api::arg(frame, usize::from(claim.arg))
@@ -193,7 +207,7 @@ pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
         if appended > 0 {
             break;
         }
-        if appended == 0 || attempt != 0 || records == 0 {
+        if sale || appended == 0 || attempt != 0 || records == 0 {
             return refuse(CText::of(c"too_long"));
         }
         // the open batch is full: it goes out first, this call starts the next one (a reference into it is lost:

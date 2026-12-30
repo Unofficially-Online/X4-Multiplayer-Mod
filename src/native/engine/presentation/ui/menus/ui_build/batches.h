@@ -64,11 +64,22 @@ static int uibuild_lane_out(const unsigned char *stream, unsigned n) {
     ++uibuild_seq;
     return 1;
 }
+static int uibuild_drop_open(const char *what, const char *why) {
+    uibuild_note(what, why);
+    InterlockedIncrement64(&uibuild_dropped);
+    uibuild_reset_open();
+    ++uibuild_seq;
+    return 0;
+}
 /* Queue the complete batch, or drop it on every client. */
 static int uibuild_flush(const char *reason) {
     (void)reason;
     if (!uibuild_open_records || uibuild_flushing) {
         return 0;
+    }
+    if (uibuild_stream.sale_records &&
+        (!uibuild_stream.sale_ids[0] || uibuild_open_records != uibuild_stream.sale_records)) {
+        return uibuild_drop_open("SellPlayerShip", "incomplete_sale");
     }
     const unsigned head = uibuild_stream.enabled ? UIBUILD_LONG_HEAD : UIBUILD_PART_HEAD,
                    data = UIREP_EVENT_FIT - head, check = uibuild_stream.enabled ? UIBUILD_LONG_CHECK : 0u;
@@ -98,11 +109,7 @@ static int uibuild_flush(const char *reason) {
         why = "queue_full";
     }
     if (why) {
-        uibuild_note("batch", why);
-        InterlockedIncrement64(&uibuild_dropped);
-        uibuild_reset_open();
-        ++uibuild_seq;
-        return 0;
+        return uibuild_drop_open("batch", why);
     }
     uibuild_flushing = 1;
     unsigned pushed = uibuild_push_parts(stream, head, check + total, parts);

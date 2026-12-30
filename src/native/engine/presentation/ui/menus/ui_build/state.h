@@ -32,6 +32,10 @@ static struct {
     uint64_t part_tick;
     volatile LONG64 dropped;
     unsigned sent_parts, sent_seq, sent_new, sent_bytes;
+    /* Local quote, never sent. The yard occupies the payment's position, then one ID per sale.
+     * A matched hull is cleared. A cleared yard invalidates the entire selection. */
+    unsigned sale_records;
+    uint64_t sale_ids[UIBUILD_RECORDS_CAP];
 } uibuild_stream;
 static unsigned uibuild_batch_limit(void) {
     return uibuild_stream.enabled ? UIBUILD_BATCH_CAP : UIBUILD_BATCH_MAX;
@@ -89,6 +93,7 @@ static void uibuild_note(const char *what, const char *why) {
 }
 /* The open batch emptied. */
 static void uibuild_reset_open(void) {
+    uibuild_stream.sale_records = 0;
     uibuild_open_length = uibuild_open_records = uibuild_open_strings = uibuild_open_pool_length = 0;
     memset(uibuild_open_claim, 0, sizeof(uibuild_open_claim));
 }

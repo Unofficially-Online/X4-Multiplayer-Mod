@@ -10,6 +10,7 @@ use core::sync::atomic::AtomicI64;
 use x4::{CText, Cell};
 
 use super::c_api::{ClaimRef, NO_CLAIM};
+use super::sale_quote::Quote;
 use super::types::{
     ARENA_BYTES, Arena, BATCH_CAP, BATCH_MAX, CLAIMS, FACTION_ID_BYTES, Fns, GUARD_MAX, HIDDEN_BYTES, Hidden,
     RECORDS_CAP, RING, Refusal, Rx, SLOTS, STRINGS_CAP,
@@ -93,6 +94,8 @@ pub struct State {
     pub open_length: Cell<c_uint>,
     /// The open batch's record count.
     pub open_records: Cell<c_uint>,
+    /// The local confirmation's yard and selected ships, only while capturing a sale.
+    pub(super) open_sale: Cell<Quote>,
     /// The open batch's string literals.
     pub open_strings: Cell<c_uint>,
     /// Each open record's claim: 1 + claim index, 0 a Lua record.
@@ -191,6 +194,7 @@ pub static STATE: State = State {
     open: Cell::new([0; BATCH_CAP]),
     open_length: Cell::new(0),
     open_records: Cell::new(0),
+    open_sale: Cell::new(Quote::EMPTY),
     open_strings: Cell::new(0),
     open_claim: Cell::new([0; RECORDS_CAP]),
     open_string_at: Cell::new([0; STRINGS_CAP]),

@@ -7,7 +7,7 @@
 /* Entry points: gate.* methods on the UI thread. Callers in tools/dev/: the probe is native_gate_probe.lua,
  * the build core native_gate_ui_build_core.lua, the replay core native_gate_ui_replay_core.lua.
  *   gate.ui_build(factions, ids)         the probe, at arming after gate.ui_replay and gate.ui_guard
- *   gate.ui_build_add(id, hex, scoped)   the build core, a Lua record into the open batch, in the local phase
+ *   gate.ui_build_add(id, hex, scoped[, sale])   a Lua record into the open batch, in the local phase
  *   gate.ui_build_flush()                the build core, at a commit scope's end and in the probe's frame
  *   gate.ui_build_part(slot, hex)        the build core, one batch part at its apply, every client
  *   gate.ui_build_step(slot, tick)       the build core, the next record of a whole batch at the apply
@@ -60,19 +60,22 @@ static int lua_ui_build(lua_State *L) {
 
 /* ---- Batches: add, flush, parts, steps ---- */
 
-/* gate.ui_build_add(id, hex[, scoped]): a Lua record, the replay codec's bytes, into this client's batch.
+/* gate.ui_build_add(id, hex[, scoped[, sale]]): a Lua record in this client's batch.
+ * sale: the local yard and quoted hull IDs as 64-bit words. They are never appended to the record.
  * scoped 1: made inside a station construction scope, with its budget, plot and builder fee.
  * 1, or 0 and why. */
 static int lua_ui_build_add(lua_State *L) {
     double id = p_lua_tonumber(L, 1), scoped = p_lua_tonumber(L, 3);
-    size_t length = 0;
+    size_t length = 0, size = 0;
     const char *text = p_lua_tolstring(L, 2, &length);
+    const char *sale = id == 2 ? p_lua_tolstring(L, 4, &size) : NULL;
     static unsigned char data[UIBUILD_BATCH_MAX];
     unsigned n = 0;
     const char *why = "arguments";
     int ok = accept_ui() && uibuild_armed && isfinite(id) && floor(id) == id && id >= 1 &&
              id <= UIBUILD_LUA_MAX && text && pstk_unhex(text, length, data, sizeof(data), &n) &&
-             uibuild_add_lua((unsigned)id, data, n, scoped == 1, &why);
+             (sale ? scoped == 1 && uibuild_add_sale(data, n, sale, size, &why)
+                   : uibuild_add_lua((unsigned)id, data, n, scoped == 1, &why));
     if (!ok && uibuild_armed) {
         uibuild_note(id == 1   ? "TransferPlayerMoneyTo"
                      : id == 2 ? "TransferMoneyToPlayer"

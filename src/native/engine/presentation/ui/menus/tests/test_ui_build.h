@@ -436,7 +436,8 @@ static int tub_own_leave(unsigned k) {
     tub_cat(tub_own_log, sizeof(tub_own_log), "l%u:%u;", k, (unsigned)tub_calls[tub_claim("InstallShipMod")]);
     return tub_own_fail != 2;
 }
-static int tub_apply(unsigned slot, uint64_t tick, unsigned *lua_ids, unsigned *lua_count) {
+static int tub_apply_credit(unsigned slot, uint64_t tick, unsigned *lua_ids, unsigned *lua_count,
+                            int decline) {
     tub_rows[0] = 0;
     if (lua_count) {
         *lua_count = 0;
@@ -480,7 +481,8 @@ static int tub_apply(unsigned slot, uint64_t tick, unsigned *lua_ids, unsigned *
                 if (lua_ids) {
                     lua_ids[(*lua_count)++] = lua;
                 }
-                assert(uibuild_lua_done(slot, 1));
+                assert(!decline || (lua == 2 && !strcmp(hex, "0405")));
+                assert(uibuild_lua_done(slot, !decline));
                 continue;
             }
             tub_cat(tub_rows, sizeof(tub_rows), "%s|", what);
@@ -488,6 +490,9 @@ static int tub_apply(unsigned slot, uint64_t tick, unsigned *lua_ids, unsigned *
     }
     InterlockedExchange(&uirep_replaying, 0);
     return result;
+}
+static int tub_apply(unsigned slot, uint64_t tick, unsigned *lua_ids, unsigned *lua_count) {
+    return tub_apply_credit(slot, tick, lua_ids, lua_count, 0);
 }
 static void tub_reset_counts(void) {
     memset(tub_calls, 0, sizeof(tub_calls));
@@ -791,15 +796,68 @@ static void *tub_plot_owner_target;
 static void *tub_plot_owner_fake(void *object) {
     return object == tub_components[3] ? tub_plot_owner_target : (void *)tub_plot_player_faction;
 }
+typedef void (*tub_sell_fn)(uint64_t, uint64_t);
+/* Exercise the actual Lua entry. Only "0405" should ever appear as the payment on the wire. */
+typedef struct {
+    char ids[(UIBUILD_RECORDS_CAP + 1) * sizeof(uint64_t)];
+    size_t size;
+    int result;
+    const char *error;
+} tub_quote_args;
+static tub_quote_args *tub_offer(void) {
+    static tub_quote_args args;
+    return &args;
+}
+static double tub_quote_number(lua_State *L, int index) {
+    (void)L;
+    assert(index == 1 || index == 3);
+    return index == 1 ? 2 : 1;
+}
+static const char *tub_quote_text(lua_State *L, int index, size_t *length) {
+    (void)L;
+    assert(index == 2 || index == 4);
+    *length = index == 2 ? 4 : tub_offer()->size;
+    return index == 2 ? "0405" : tub_offer()->ids;
+}
+static void tub_quote_push(lua_State *L, double value) {
+    (void)L;
+    tub_offer()->result = value == 1;
+}
+static void tub_quote_reason(lua_State *L, const char *text, size_t n) {
+    (void)L;
+    const char *error = tub_offer()->error;
+    assert(error && strlen(error) == n && !memcmp(text, error, n));
+    tub_offer()->error = NULL;
+}
+static void tub_quote(const uint64_t *ids, unsigned count, const char *error) {
+    __typeof__(p_lua_tonumber) number = p_lua_tonumber;
+    __typeof__(p_lua_tolstring) string = p_lua_tolstring;
+    __typeof__(p_lua_pushnumber) push = p_lua_pushnumber;
+    __typeof__(p_lua_pushlstring) reason = p_lua_pushlstring;
+    p_lua_tonumber = tub_quote_number;
+    p_lua_tolstring = tub_quote_text;
+    p_lua_pushnumber = tub_quote_push;
+    p_lua_pushlstring = tub_quote_reason;
+    tub_quote_args *args = tub_offer();
+    args->size = count * sizeof(*ids);
+    assert(args->size <= sizeof(args->ids));
+    memcpy(args->ids, ids, args->size);
+    args->error = error;
+    args->result = -1;
+    assert(lua_ui_build_add(NULL) == (error ? 2 : 1));
+    assert(args->result == !error && !args->error);
+    p_lua_tonumber = number;
+    p_lua_tolstring = string;
+    p_lua_pushnumber = push;
+    p_lua_pushlstring = reason;
+}
 /* Replay the map payment followed by its actual ship IDs, without altering the fake
  * owner after a call. A second confirmation may arrive before X4 changes ownership. */
 static void tub_sell_selection(uint64_t a, uint64_t b) {
-    typedef void (*tub_sell_fn)(uint64_t, uint64_t);
-    const char *why = "";
-    static const unsigned char price[] = {4, 5};
+    const uint64_t ids[] = {TUB_YARD, b ? b : a, a}; /* the hooks arrive in reverse order */
     tub_sell_fn sell = tub_entry("SellPlayerShip");
     tub_capture_phase(1);
-    assert(uibuild_add_lua(2, price, sizeof(price), 1, &why));
+    tub_quote(ids, b ? 3 : 2, NULL);
     sell(a, TUB_YARD);
     if (b) {
         sell(b, TUB_YARD);
@@ -809,10 +867,83 @@ static void tub_sell_selection(uint64_t a, uint64_t b) {
     tub_take_queue();
     memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
 }
+static void tub_test_sale_limits(void) {
+    uint64_t many[UIBUILD_RECORDS_CAP + 1];
+    for (unsigned i = 0; i <= UIBUILD_RECORDS_CAP; ++i) {
+        many[i] = (UINT64_C(1) << 60) + i;
+    }
+    tub_quote(many, UIBUILD_RECORDS_MAX, NULL);
+    assert(!uibuild_flush("missing") && !uirep_queue_count);
+    tub_quote(many, UIBUILD_RECORDS_MAX + 1, "sale_limit");
+#ifndef X4MP_RUST_UI_BUILD
+    int was = uibuild_stream.enabled;
+    uibuild_stream.enabled = 1;
+    tub_quote(many, UIBUILD_RECORDS_CAP, NULL);
+    assert(!uibuild_flush("missing") && !uirep_queue_count);
+    tub_quote(many, UIBUILD_RECORDS_CAP + 1, "sale_limit");
+    uibuild_stream.enabled = was;
+#endif
+}
+static void tub_test_sale_capture(void) {
+    const uint64_t ids[] = {TUB_YARD, TUB_FIRST, TUB_SHIP};
+    tub_sell_fn sell = tub_entry("SellPlayerShip");
+    const char *why = "";
+    unsigned char credit[] = {7};
+    tub_capture_phase(1);
+    assert(!uibuild_open_records && !uirep_queue_count);
+    tub_quote(ids, 1, "incomplete_sale");
+    const uint64_t duplicate[] = {TUB_YARD, TUB_FIRST, TUB_FIRST};
+    tub_quote(duplicate, 3, "incomplete_sale");
+    sell(TUB_FIRST, TUB_YARD); /* no accepted payment */
+    assert(!uibuild_open_records);
+    /* A half-full batch of independent credits must survive both an early and a late refusal. */
+    for (unsigned i = 0; i < UIBUILD_RECORDS_MAX / 2; ++i) {
+        assert(uibuild_add_lua(2, credit, sizeof(credit), 1, &why));
+    }
+    pilot_slot saved_slots[2];
+    memcpy(saved_slots, pilot_slots, sizeof(saved_slots));
+    unsigned saved_count = pilot_slot_count;
+    pilot_slot_count = 2;
+    pilot_slots[0].object = NULL;
+    pilot_slots[1].object = tub_components[3];
+    for (unsigned i = 0; i < 2; ++i) {
+        tub_quote(ids, 3, NULL);
+        sell(ids[1 + i], ids[0]);
+        sell(ids[2 - i], ids[0]);
+        assert(uibuild_open_records == 2 && !uibuild_flush("partial") && !uibuild_open_records);
+    }
+    memcpy(pilot_slots, saved_slots, sizeof(saved_slots));
+    pilot_slot_count = saved_count;
+    tub_capture_phase(0);
+    tub_take_queue();
+    unsigned lua[UIBUILD_RECORDS_MAX], count = 0;
+    assert(tub_apply(1, 550, lua, &count) == 1 && count == UIBUILD_RECORDS_MAX / 2);
+    assert(!tub_calls[tub_claim("SellPlayerShip")] && !strstr(tub_rows, "lua2:0405"));
+    tub_capture_phase(1);
+    /* Wrong yard, replaced hull and a repeated row must all cancel the whole payment. */
+    for (unsigned i = 0; i < 3; ++i) {
+        tub_quote(ids, 3, NULL);
+        sell(ids[1], ids[0]);
+        sell(i == 0 ? ids[2] : i == 1 ? TUB_FIRST + 1 : ids[1], i == 0 ? TUB_YARD + 1 : ids[0]);
+        assert(!uibuild_flush("wrong") && !uirep_queue_count);
+    }
+    /* Even an unexpected third call after both matches cancels the credit. */
+    tub_quote(ids, 3, NULL);
+    sell(ids[1], ids[0]);
+    sell(ids[2], ids[0]);
+    sell(ids[1], ids[0]);
+    assert(!uibuild_flush("extra") && !uirep_queue_count);
+    tub_test_sale_limits();
+    char rows[2048];
+    assert(uibuild_refusals_text(rows, sizeof(rows)) && strstr(rows, ":SellPlayerShip:other_slot_ship") &&
+           strstr(rows, ":SellPlayerShip:incomplete_sale"));
+    tub_capture_phase(0);
+}
 static void tub_test_sale(void) {
     tub_plot_owner_target = tub_plot_player_faction;
     const unsigned sell = tub_claim("SellPlayerShip");
     tub_reset_counts();
+    tub_test_sale_capture();
     tub_sell_selection(TUB_SHIP, 0);
     assert(tub_apply(1, 551, NULL, NULL) == 1 && strstr(tub_rows, "lua2:0405|SellPlayerShip|done|"));
     assert(tub_apply(2, 551, NULL, NULL) == 1 &&
@@ -830,13 +961,26 @@ static void tub_test_sale(void) {
     assert(tub_apply(2, 552, NULL, NULL) == 1 && !strcmp(tub_rows, "SellPlayerShip skipped=owner|done|"));
     assert(tub_calls[sell] == 2);
     tub_plot_owner_target = tub_plot_player_faction;
-    tub_sell_selection(TUB_SHIP, TUB_SHIP);
+    /* A sender now refuses duplicates. Still check a duplicate arriving from an older sender. */
+    tub_sell_selection(TUB_SHIP, TUB_FIRST);
+    const unsigned start = UIBUILD_PART_HEAD + UIBUILD_HEAD + UIBUILD_RECORD_HEAD + 2;
+    assert(tub_wire_count == 1 && tub_wire[0].length > start);
+    unsigned char *ship = tub_wire[0].data + start;
+    unsigned size = UIBUILD_RECORD_HEAD + ship[3] + (ship[4] << 8);
+    assert(ship[0] == 'N' && ship[1] == sell && start + 2 * size == tub_wire[0].length);
+    memcpy(ship + size, ship, size);
     assert(tub_apply(2, 553, NULL, NULL) == 1 && strstr(tub_rows, "skipped=already_sold|done|"));
     assert(tub_calls[sell] == 2);
     tub_sell_selection(TUB_SHIP, TUB_FIRST);
     assert(tub_apply(2, 553, NULL, NULL) == 1 &&
            strstr(tub_rows, "lua2:0405|SellPlayerShip|SellPlayerShip|done|"));
     assert(tub_calls[sell] == 4);
+    /* A failed credit does not authorize either hull or consume a reservation in this step. */
+    tub_sell_selection(TUB_SHIP, TUB_FIRST);
+    assert(tub_apply_credit(1, 554, NULL, NULL, 1) == 1 &&
+           !strcmp(tub_rows, "lua2:0405|SellPlayerShip skipped=unpaid|SellPlayerShip skipped=unpaid|done|"));
+    assert(tub_calls[sell] == 4);
+    assert(tub_apply(2, 554, NULL, NULL) == 1 && tub_calls[sell] == 6);
     tub_reset_counts();
 }
 static void tub_test_plot_move(void) {
