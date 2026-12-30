@@ -709,6 +709,7 @@ function K.plan_wait(S,menu)
 end
 -- One line for an own Confirm whose plan is not the station's plan (K.plan_wait): by what its commit did on every client.
 K.PLAN_SKIPPED={plan_changed='the station\'s plan changed before yours arrived',plot_changed='the plot changed before your plan arrived',
+ plan_pending='a plan for this station was already accepted this tick',plan_limit='too many plans were accepted this tick',
  owner='the station is not your company\'s',gone='the station is gone',plan_off='station plans are not shared in this session',
  macro='a module of it is unknown to another player\'s game',connection='a module connection of it is unknown to another player\'s game'}
 function K.plan_kept_text(task,why)

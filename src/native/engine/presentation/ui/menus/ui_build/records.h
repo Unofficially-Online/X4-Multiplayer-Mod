@@ -43,6 +43,14 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         *why = "ui_build_step";
         return -1;
     }
+    /* Build storage takes an accepted task on its next simulation turn. Until then two
+     * confirmations of the same station can both match the old planned sequence.
+     * The frame thread finishes each batch before opening the next one. */
+    static uint64_t accepted_plans[PILOT_SLOTS * UIBUILD_RECORDS_CAP];
+    static unsigned accepted_count;
+    if (!x->record && uibuild_frame_tick != tick) {
+        accepted_count = 0;
+    }
     if (x->record >= x->records) {
         status_row row = status_begin(what, capacity);
         status_word(&row, "batch");
@@ -208,6 +216,17 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
             skip = "faction";
         }
     }
+    if (plan && !skip && !uibuild_factions) {
+        for (unsigned i = 0; i < accepted_count; i++) {
+            if (accepted_plans[i] == a[0]) {
+                skip = "plan_pending";
+                break;
+            }
+        }
+        if (!skip && accepted_count == PILOT_SLOTS * UIBUILD_RECORDS_CAP) {
+            skip = "plan_limit";
+        }
+    }
     /* Factions mode, slots 2+: the call runs with X4's player faction = the slot's (the trade family's
      * scope). */
     if (!skip && scoped) {
@@ -329,6 +348,9 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         return 1;
     }
     if (plan) {
+        if (result && !uibuild_factions) {
+            accepted_plans[accepted_count++] = a[0];
+        }
         x->results[record] = result;
         x->ran[record] = 1;
         uibuild_fold(x, result, 1);
