@@ -296,6 +296,16 @@ function K.shown_menu(p,name)
   if type(menu)=='table' and menu.name==name then return menu.shown and menu or nil end
  end
 end
+-- The build receipt and the general replay counter can both request a redraw before the
+-- assigned builder is visible. Keep one pending request for the page it came from.
+function K.station_refresh(S,m,when)
+ if m.haschanges or m.loadoutMode then
+  S.station_deferred={menu=m,container=m.container}
+ else
+  S.station_deferred=nil
+  m.refresh=m.refresh or when
+ end
+end
 -- The builders of the open station page. The stock page counts them only while it is drawn, and it opens again in the click
 -- that sends one. In a session the order lands some steps later, and X4 notes the ship as this station's builder only in the
 -- first turn of its order's script, which no call tells us: the page went on saying that there is none, and the player hired
@@ -558,16 +568,10 @@ function K.applied(S,p,slot,seen,dropped)
    K.plan_row(S,p,station,slot,seen)
    if id and not own and id~=K.menu_station(p,station) then   -- another player's plan of another station: this one is as it was
    elseif own and S.plan_waiting then                          -- the shared wait opened at the click reloads (K.plan_wait)
-   elseif own or not station.haschanges then K.plan_settle_begin(S,p,station,slot,seen,now)
-   elseif task~='0' then
-    if task=='1' and not p.factions and p.gate.ui_build_planned and not S.old_draft then
-     S.old_draft={menu=station,station=id,base=base}
-    end
-    if p.notify and not (dropped and dropped==id) then
-     pcall(p.notify,'Multiplayer: another player changed the plan of this station. Cancel your module changes to see it.')
-    end
+   elseif own or not K.keep_draft(S,p,station,id,task,base,dropped) then
+    K.plan_settle_begin(S,p,station,slot,seen,now)
    end
-  elseif other then station.refresh=station.refresh or now end
+  elseif other then K.station_refresh(S,station,now) end
  end
  local map=K.shown_menu(p,'MapMenu')
  if map and own and plot and plot~='0' and map.mode=='selectbuildlocation' and type(map.updatePlotData)=='function' then
@@ -776,6 +780,20 @@ function K.plan_row(S,p,station,slot,seen)
  p.log(string.format('UI_BUILD_PLAN_APPLIED tick=%s slot=%d station=%s task=%s base=%s planned=%s/%s map=%d shown=%s',tostring(S.tick),slot,id,task,base,
   tostring(fp),tostring(count),entries,tostring(K.menu_station(p,station)==id)))
 end
+-- The loadout page has its own haschanges flag. The player can also start editing
+-- between the peer's commit and the build storage script taking the new plan.
+function K.keep_draft(S,p,m,id,task,base,dropped)
+ if not (m.haschanges or m.loadoutMode) then return false end
+ if task=='0' then return true end
+ local old=S.old_draft
+ if task=='1' and not p.factions and p.gate.ui_build_planned and not (old and old.menu==m and old.station==id) then
+  S.old_draft={menu=m,station=id,base=base}
+ end
+ if p.notify and not (dropped and dropped==id) then
+  pcall(p.notify,'Multiplayer: another player changed the plan of this station. Cancel your module changes to see it.')
+ end
+ return true
+end
 -- Another player's commit of the station this menu shows (this player has no unconfirmed changes), from its apply: the
 -- shared wait opened at the apply (landed=false: the commit has run), the planned sequence no longer the commit's base.
 -- Without the replay core's menus, a cancel, a plan X4 refused (no task), another station or no reader: the reload at
@@ -789,7 +807,10 @@ function K.plan_settle_begin(S,p,station,slot,seen,now)
   after=function() local fp=planned(id);return fp==nil or fp~=base end,
   redraw=function()
    local m=K.shown_menu(p,'StationConfigurationMenu')
-   if m and K.menu_station(p,m)==id then m.updatePlan=p.env.getElapsedTime and p.env.getElapsedTime() or 0 end
+   if m and K.menu_station(p,m)==id then
+    if slot~=(p.own_slot or 1) and K.keep_draft(S,p,m,id,task,base) then return end
+    m.updatePlan=p.env.getElapsedTime and p.env.getElapsedTime() or 0
+   end
   end}
 end
 -- The open menus read a plot again (K.applied's plot_settle): the stock menus do it right after ExtendBuildPlot and
@@ -801,7 +822,7 @@ function K.plot_settled(S,p,now)
  if station and type(station.plotData)=='table' and station.plotData.component and station.holomap and station.holomap~=0 then
   p.C.UpdateConstructionMapBuildPlot(station.holomap)
   station.updatePlotData(station.plotData.component)
-  station.refresh=station.refresh or now
+  K.station_refresh(S,station,now)
  end
  local map=K.shown_menu(p,'MapMenu')
  if map and map.infoTableMode=='plots' and type(map.plotData)=='table' and map.plotData.placed and map.plotData.component and map.holomap and map.holomap~=0 then
@@ -1116,6 +1137,7 @@ function K.session(p)
        if not ok then log('UI_BUILD_MENU_ERROR tick='..tostring(S.tick or '-')..' confirm why='..tostring(why)) end
       end
       if S.old_draft and S.old_draft.menu==menu then S.old_draft=nil end
+      if S.station_deferred and S.station_deferred.menu==menu then S.station_deferred=nil end
       return close_orig(...)
      end
     end
@@ -1272,10 +1294,19 @@ function K.session(p)
    local ok,settled,why=pcall(K.as_click,p,K.plot_settled,S,p,env.getElapsedTime())
    if not ok or not settled then log('UI_BUILD_MENU_ERROR tick='..tick..' plot why='..tostring(ok and why or settled)) end
   end
+  local pending=S.station_deferred
+  if pending then
+   local m=K.shown_menu(p,'StationConfigurationMenu')
+   if m~=pending.menu or m.container~=pending.container then S.station_deferred=nil
+   elseif not m.haschanges and not m.loadoutMode then
+    -- Give builders_frame the same chance to request an immediate update as after a normal replay.
+    K.station_refresh(S,m,env.getElapsedTime and env.getElapsedTime()+0.2 or 0)
+   end
+  end
   if R and R.applied_world~=S.world_seen then
    S.world_seen=R.applied_world
    local station=K.shown_menu(p,'StationConfigurationMenu')
-   if station and env.getElapsedTime then station.refresh=station.refresh or (env.getElapsedTime()+0.2) end
+   if station and env.getElapsedTime then K.station_refresh(S,station,env.getElapsedTime()+0.2) end
   end
   local read,rwhy=pcall(K.plot_reader,S,p)
   if not read then log('UI_BUILD_MENU_ERROR tick='..tick..' plot_reader why='..tostring(rwhy)) end

@@ -293,10 +293,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(any('UI_BUILD_APPLIED tick=51 slot=2 what=TransferPlayerMoneyTo scope result=error' in line for line in logs), logs)
         self.assertTrue(any('what=SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab' in line for line in logs))
 
-    def test_another_players_commit_reloads_the_menu_once_x4_took_the_build(self):
-        # the game of 7 Dec 2026: the reload at the apply read the plan from before the commit (X4's build storage script
-        # takes the build task over at its next turn); another player's commit of the station shown waits through the
-        # shared menu wait opened at the apply (landed=false) until the planned sequence is no longer the commit's base
+    def peer_plan(self):
         lua, g = lua_client()
         lua.execute(r"""
           PLANNED={fp='00000000000000aa',n=0}
@@ -314,6 +311,38 @@ class CoreTests(unittest.TestCase):
           PARTS={aa=1,bb=1,cc=1,dd=1}
           R.frame(49)
           STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab base=00000000000000aa station=777'},{'done','batch seq=0 records=1'}}
+        """)
+        return lua, g
+
+    def test_peer_reload_rechecks_for_edits_and_loadouts_while_the_station_takes_over(self):
+        for case in ('loadout_at_apply', 'edit_after_apply', 'loadout_after_apply', 'edit_at_timeout'):
+            with self.subTest(case=case):
+                lua, g = self.peer_plan()
+                g.CASE = case
+                lua.execute("""
+                  STATION.loadoutMode=CASE=='loadout_at_apply'
+                  DUE={[50]='2:80:aa'};R.frame(50)
+                  DUE=nil;NOW=10.5;R.frame(51)
+                  STATION.haschanges=CASE:find('edit')~=nil
+                  STATION.loadoutMode=not STATION.haschanges
+                  if CASE=='edit_at_timeout' then NOW=10+X4LAN_UI_BUILD_CORE.PLAN_SETTLE_LIMIT+1
+                  else NOW=11;PLANNED.fp='00000000000000cc' end
+                  R.frame(52)
+                  STATION.loadoutMode=false;STATION.haschanges=true
+                  PLANNED.fp='00000000000000cc'
+                  R.frame(53)
+                """)
+                self.assertIsNone(g.STATION.updatePlan)
+                self.assertEqual(g.B.old_draft.base, '00000000000000aa')
+                self.assertEqual(g.B.old_draft.station, '777')
+                self.assertEqual(len(g.notices), 1)
+
+    def test_another_players_commit_reloads_the_menu_once_x4_took_the_build(self):
+        # the game of 7 Dec 2026: the reload at the apply read the plan from before the commit (X4's build storage script
+        # takes the build task over at its next turn); another player's commit of the station shown waits through the
+        # shared menu wait opened at the apply (landed=false) until the planned sequence is no longer the commit's base
+        lua, g = self.peer_plan()
+        lua.execute(r"""
           DUE={[50]='2:80:aa'};R.frame(50);at_apply=STATION.updatePlan
           DUE=nil;NOW=10.5;R.frame(51);waiting=STATION.updatePlan
           PLANNED.fp='00000000000000cc';PLANNED.n=3

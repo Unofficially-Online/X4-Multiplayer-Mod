@@ -1147,6 +1147,7 @@ class LongTransferTests(unittest.TestCase):
             assert(storage==77);reads=reads+1;return 1
           end
           commit(1,5001,1,40)
+          R.applied_world=1 -- the replay core counted the construction call
           PLANNED='00000000000000cc';B.frame(41)
           SM.buttonConfirm()
           draft_size=#SM.constructionplan
@@ -1158,6 +1159,27 @@ class LongTransferTests(unittest.TestCase):
         self.assertEqual(list(uirep.values(g.confirms)), [20])
         self.assertEqual((g.draft_size, g.reads_before_cancel, g.refresh_before_cancel), (23, 0, None))
         self.assertEqual((g.reads, g.SM.refresh), (1, 6))
+
+    def test_builder_fee_waits_for_the_same_station_to_leave_the_loadout_page(self):
+        for switch in (False, True):
+            with self.subTest(switch=switch):
+                lua, g = self.confirm_session()
+                g.SWITCH = switch
+                lua.execute("""
+                  SM.loadoutMode=true;SM.haschanges=false;SM.refresh=nil
+                  env.getElapsedTime=function() return 7 end
+                  X4LAN_UI_BUILD_CORE.applied(B,B.p,1,{'TransferPlayerMoneyTo=50000'})
+                  R.applied_world=1;B.frame(41)
+                  during=SM.refresh
+                  SM.refresh=nil;SM.loadoutMode=false
+                  if SWITCH then SM.container=make_id('5002') end
+                  B.frame(42)
+                """)
+                self.assertIsNone(g.during)
+                if switch:
+                    self.assertIsNone(g.SM.refresh)
+                else:
+                    self.assertIsNotNone(g.SM.refresh)
 
     def test_only_a_changed_shared_station_with_the_old_draft_still_open_is_held(self):
         for case in ('unrelated', 'rejected', 'factions', 'unchanged', 'reopened'):
