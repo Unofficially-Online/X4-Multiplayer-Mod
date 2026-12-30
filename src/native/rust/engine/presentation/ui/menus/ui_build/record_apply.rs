@@ -22,6 +22,10 @@ use super::types::{
 const REASON_TEXT: usize = 47;
 /// The claim that commits a plan (UIBUILD_PLAN_CLAIM).
 const PLAN_CLAIM: &core::ffi::CStr = c"SetConstructionSequenceFromConstructionMap";
+// Build storage may still expose the previous sequence for the rest of the apply tick.
+const PLAN_CAP: usize = SLOTS * super::types::RECORDS_CAP;
+static ACCEPTED_PLANS: x4::Cell<[u64; PLAN_CAP]> = x4::Cell::new([0; PLAN_CAP]);
+static ACCEPTED_COUNT: x4::Cell<usize> = x4::Cell::new(0);
 
 /// A claimed function taking one float (C's uibuild_float1_fn).
 type Float1Fn = extern "C" fn(u64, f32);
@@ -109,6 +113,9 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
     }
     let rx = c_api::rx_address(slot as usize - 1);
     let x = c_api::rx_mut(rx);
+    if x.record == 0 && STATE.frame_tick.get() != tick {
+        ACCEPTED_COUNT.set(0);
+    }
     if x.record >= x.records {
         what.row().word("batch").uint("seq", u32::from(x.seq)).uint("records", x.records);
         done(tick, rx);
@@ -280,6 +287,14 @@ fn call_run(
         } else if claim.name.is(c"ReserveBuildPlot") && !plot_faction_ok(slot, scoped, a[1]) {
             // the plot's faction: "player", in factions mode slot k's own
             skip = CText::of(c"faction");
+        }
+    }
+    if plan && skip.is_null() && STATE.factions.get() == 0 {
+        let count = ACCEPTED_COUNT.get();
+        if ACCEPTED_PLANS.with_mut(|ids| ids[..count].contains(&a[0])) {
+            skip = CText::of(c"plan_pending");
+        } else if count == PLAN_CAP {
+            skip = CText::of(c"plan_limit");
         }
     }
     // Factions mode, slots 2+: the call runs with X4's player faction = the slot's (the trade family's scope).
@@ -483,6 +498,11 @@ fn plan_row(
         let skip = if skip.is_null() { CText::of(c"plan") } else { skip };
         what.row().word_ctext(claim.name).ctext("skipped", skip);
         return Step::new(1);
+    }
+    if result != 0 && STATE.factions.get() == 0 {
+        let at = ACCEPTED_COUNT.get();
+        ACCEPTED_PLANS.set_at(at, station);
+        ACCEPTED_COUNT.set(at + 1);
     }
     let x = c_api::rx_mut(rx);
     x.results[record] = result;

@@ -160,6 +160,65 @@ class LayoutTests(unittest.TestCase):
 
 
 class CoreTests(unittest.TestCase):
+    def test_builder_assignment_after_the_order_draw_asks_the_stock_menu_to_refresh(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local count,now=0,5
+          env.getElapsedTime=function() return now end
+          local m={name='StationConfigurationMenu',shown=true,container=11,buildstorage=77,
+                   holomap=2,constructionvessels={}}
+          MENUS={m}
+          local B=new_cons({slot=2})
+          local step=12
+          C.GetNumAssignedConstructionVessels=function(storage) assert(storage==77);return count end
+          R.applied_world=1
+          B.frame(step)
+          m.refresh=nil -- X4 drew the old list after the call, before the order started
+          B.frame(2*step);assert(not m.refresh)
+          count=1
+          now=8
+          m.refresh=18 -- the progress read scheduled a much later redraw
+          B.frame(3*step)
+          first=m.refresh
+          still=#m.constructionvessels
+          m.refresh=nil
+          B.frame(4*step)
+          repeated=m.refresh
+          m.constructionvessels={123}
+          B.frame(9*step)
+          equal=m.refresh
+          count=0
+          now=13
+          B.frame(10*step)
+          fired=m.refresh
+        ''')
+        self.assertEqual((g.first, g.still, g.repeated, g.equal, g.fired), (7, 0, None, None, 12))
+        self.assertFalse(uirep.values(g.build_added))
+        self.assertEqual(sum('UI_BUILD_BUILDERS' in item for item in uirep.values(g.logs)), 2)
+
+    def test_builder_refresh_defers_to_edits_and_never_uses_another_storage(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local K=X4LAN_UI_BUILD_CORE
+          local B=new_cons()
+          env.getElapsedTime=function() return 7 end
+          local m={name='StationConfigurationMenu',shown=true,holomap=3,buildstorage=45,constructionvessels={}}
+          MENUS={m}
+          reads={}
+          C.GetNumAssignedConstructionVessels=function(storage) reads[#reads+1]=storage;return 1 end
+          for _,k in ipairs({'noupdate','loadoutMode','haschanges','updatePlan','activatemap','contextMenuMode','contextMode'}) do
+           m[k]=true;K.builders_frame(B,B.p,12);m[k]=nil
+          end
+          m.shown=false;K.builders_frame(B,B.p,24);m.shown=true
+          m.holomap=0;K.builders_frame(B,B.p,36);m.holomap=3
+          m.refresh=6;K.builders_frame(B,B.p,48);assert(m.refresh==6)
+          m.refresh=nil;K.builders_frame(B,B.p,60)
+          m.buildstorage=46;m.refresh=nil;K.builders_frame(B,B.p,72)
+          newest=m.refresh
+        ''')
+        self.assertEqual(uirep.values(g.reads), [45, 46])
+        self.assertEqual(g.newest, 6)
+
     def test_construction_scopes_mark_their_money_and_the_plan_confirm_is_a_scope(self):
         lua, g = lua_client()
         lua.execute(r'''
@@ -234,10 +293,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(any('UI_BUILD_APPLIED tick=51 slot=2 what=TransferPlayerMoneyTo scope result=error' in line for line in logs), logs)
         self.assertTrue(any('what=SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab' in line for line in logs))
 
-    def test_another_players_commit_reloads_the_menu_once_x4_took_the_build(self):
-        # the game of 7 Dec 2026: the reload at the apply read the plan from before the commit (X4's build storage script
-        # takes the build task over at its next turn); another player's commit of the station shown waits through the
-        # shared menu wait opened at the apply (landed=false) until the planned sequence is no longer the commit's base
+    def peer_plan(self):
         lua, g = lua_client()
         lua.execute(r"""
           PLANNED={fp='00000000000000aa',n=0}
@@ -255,6 +311,38 @@ class CoreTests(unittest.TestCase):
           PARTS={aa=1,bb=1,cc=1,dd=1}
           R.frame(49)
           STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab base=00000000000000aa station=777'},{'done','batch seq=0 records=1'}}
+        """)
+        return lua, g
+
+    def test_peer_reload_rechecks_for_edits_and_loadouts_while_the_station_takes_over(self):
+        for case in ('loadout_at_apply', 'edit_after_apply', 'loadout_after_apply', 'edit_at_timeout'):
+            with self.subTest(case=case):
+                lua, g = self.peer_plan()
+                g.CASE = case
+                lua.execute("""
+                  STATION.loadoutMode=CASE=='loadout_at_apply'
+                  DUE={[50]='2:80:aa'};R.frame(50)
+                  DUE=nil;NOW=10.5;R.frame(51)
+                  STATION.haschanges=CASE:find('edit')~=nil
+                  STATION.loadoutMode=not STATION.haschanges
+                  if CASE=='edit_at_timeout' then NOW=10+X4LAN_UI_BUILD_CORE.PLAN_SETTLE_LIMIT+1
+                  else NOW=11;PLANNED.fp='00000000000000cc' end
+                  R.frame(52)
+                  STATION.loadoutMode=false;STATION.haschanges=true
+                  PLANNED.fp='00000000000000cc'
+                  R.frame(53)
+                """)
+                self.assertIsNone(g.STATION.updatePlan)
+                self.assertEqual(g.B.old_draft.base, '00000000000000aa')
+                self.assertEqual(g.B.old_draft.station, '777')
+                self.assertEqual(len(g.notices), 1)
+
+    def test_another_players_commit_reloads_the_menu_once_x4_took_the_build(self):
+        # the game of 7 Dec 2026: the reload at the apply read the plan from before the commit (X4's build storage script
+        # takes the build task over at its next turn); another player's commit of the station shown waits through the
+        # shared menu wait opened at the apply (landed=false) until the planned sequence is no longer the commit's base
+        lua, g = self.peer_plan()
+        lua.execute(r"""
           DUE={[50]='2:80:aa'};R.frame(50);at_apply=STATION.updatePlan
           DUE=nil;NOW=10.5;R.frame(51);waiting=STATION.updatePlan
           PLANNED.fp='00000000000000cc';PLANNED.n=3
@@ -389,6 +477,29 @@ class CoreTests(unittest.TestCase):
         self.assertIn('X4 made no build task from it', notices[1])
         logs = uirep.values(g.logs)
         self.assertTrue(any('UI_BUILD_PLAN_KEPT' in x and 'task=skipped why=plan_changed' in x for x in logs), logs)
+
+    def test_another_pilots_new_plan_is_not_proof_that_my_skipped_plan_was_taken(self):
+        lua, g = lua_client()
+        lua.execute(r"""
+          PLANNED='00000000000000aa'
+          gate.ui_build_planned=function(id) return PLANNED,2 end
+          STATION={name='StationConfigurationMenu',shown=true,container=make_id('777'),haschanges=true,constructionplan={1,2,3}}
+          MENUS={STATION}
+          local mask=4096+8192+4+128
+          R=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=mask,slot_ships=function() return SLOT_SHIPS end,own_slot=1,
+            menus=function() return MENUS end})
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=mask,replay=R,own_slot=1,menus=function() return MENUS end,
+            notify=function(text) notices[#notices+1]=text end}
+          R.frame(49)
+          assert(X4LAN_UI_BUILD_CORE.plan_wait(B,STATION))
+          PARTS={aa=1}
+          PLANNED='00000000000000cc'
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap skipped=plan_changed'},{'done','batch seq=0 records=1'}}
+          DUE={[50]='1:80:aa'};R.frame(50);DUE=nil;R.frame(51)
+        """)
+        self.assertIsNone(g.STATION.updatePlan)
+        self.assertEqual(len(g.notices), 1)
+        self.assertIn("the station's plan changed", g.notices[1])
 
     def test_an_own_confirm_reloads_through_the_shared_menu_wait(self):
         # the replay core's X4LAN_UI_MENUS wait, opened at the click: the commit of this station lands, then X4 takes it

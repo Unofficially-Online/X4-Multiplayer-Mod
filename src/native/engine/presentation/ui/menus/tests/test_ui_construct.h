@@ -1088,6 +1088,13 @@ static void test_ui_construct(void) {
     assert(tco_apply(1, 604) == 1 && tco_tasks == 1 && tco_cleanup.deleted == 1 &&
            strstr(tub_rows, "task=0 plan=0000000000000000"));
     tco_invalid = 0;
+    /* A rejected task leaves the way open. For an accepted one, keep exposing the original plan
+     * until build storage runs on the next tick, as seen when two editors are open on one HQ. */
+    tco_planned[0] = tco_planned_a.seq;
+    assert(tub_apply(2, 604, NULL, NULL) == 1 && tco_tasks == 2 && strstr(tub_rows, "task=1"));
+    tco_planned[0] = tco_planned_a.seq;
+    assert(tub_apply(1, 604, NULL, NULL) == 1 && tco_tasks == 2 && strstr(tub_rows, "skipped=plan_pending"));
+    assert(tub_apply(1, 605, NULL, NULL) == 1 && tco_tasks == 3 && strstr(tub_rows, "task=1"));
     tco_macro_wrong = 1;
     tco_tasks = 0;
     tco_apply(1, 605);

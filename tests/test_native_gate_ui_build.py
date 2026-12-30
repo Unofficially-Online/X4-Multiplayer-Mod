@@ -943,9 +943,10 @@ class LongTransferTests(unittest.TestCase):
                 lua.execute("SENT={300,3};B.frame(1300);SWEPT=2;B.frame(1301)")   # another slot's batch swept: not this sender's
                 self.assertIsNotNone(lua.eval('B.sending'))
 
-    def confirm_session(self):
+    def confirm_session(self, factions=False):
         # player 2 at its station menu; every press of Confirm is the stock function (counted with its plan's size)
         lua, g = lua_client()
+        g.FACTIONS = factions
         lua.execute(r'''
           SENT=nil;SWEPT=0;confirms={};MARKS={}
           gate.ui_build_sent=function() local s=SENT;SENT=nil;if s then return s[1],s[2] end;return nil end
@@ -962,8 +963,9 @@ class LongTransferTests(unittest.TestCase):
           end
           function plan(n) local t={};for i=1,n do t[i]=module(i,i%3==0 and 'struct_arg_cross_01_macro' or 'prod_gen_energycells_macro') end;return t end
           MENUS={SM}
-          R=new_session({mask=4096+8192+4})
-          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=4096+8192+4,replay=R,own_slot=2,
+          local mask=4096+8192+4+(FACTIONS and 1024 or 0)
+          R=new_session({mask=mask})
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=mask,replay=R,own_slot=2,factions=FACTIONS,
             notify=function(text) notices[#notices+1]=text end,menus=function() return MENUS end,
             local_mark=function(on) MARKS[#MARKS+1]=on end,present=function(on) return true end}
           B.frame(10)
@@ -1066,6 +1068,149 @@ class LongTransferTests(unittest.TestCase):
         self.assertEqual(lua.eval('#notices'), 0)                              # no line on the screen
         lua.execute("B.frame(131)")
         self.assertEqual(list(uirep.values(g.confirms)), [129, 132])          # once
+
+    def held_plan(self, factions=False):
+        lua, g = self.confirm_session(factions)
+        lua.execute("""
+          SM.haschanges=true
+          SM.constructionplan=plan(20);SENT={9,3};SM.buttonConfirm()
+          SM.constructionplan=plan(23);SM.buttonConfirm()
+          assert(B.confirm_held)
+          PARTS={aa=1}
+          function commit(slot,station,task,tick)
+            local result=task and ('task='..task..' plan=00000000000000ab base=00000000000000aa station='..station)
+              or 'skipped=plan_changed'
+            STEPS={{'ran','SetConstructionSequenceFromConstructionMap '..result},{'done','batch seq=3 records=1'}}
+            assert(B.apply_part(slot,'aa',tick))
+          end
+        """)
+        return lua, g
+
+    def test_another_pilots_commit_drops_an_older_held_confirm_even_on_close(self):
+        for close in (False, True):
+            with self.subTest(close=close):
+                lua, g = self.held_plan()
+                lua.execute("commit(1,5002,1,39);assert(B.confirm_held);commit(8,5001,1,40)")
+                if close:
+                    lua.execute("SM.cleanup()")
+                lua.execute("commit(2,5001,nil,43);B.frame(43)")
+                self.assertEqual(list(uirep.values(g.confirms)), [20])
+                self.assertEqual(lua.eval('#notices'), 1)
+                self.assertIn('queued', g.notices[1])
+                self.assertTrue(any('UI_BUILD_CONFIRM_DROPPED' in row and 'station=5001 why=plan_changed slot=8' in row
+                                    for row in uirep.values(g.logs)))
+                if not close:
+                    lua.execute("SM.constructionplan=plan(25);SM.buttonConfirm()")
+                    self.assertEqual(list(uirep.values(g.confirms)), [20, 25])
+
+    def test_held_confirm_survives_unrelated_and_unsuccessful_plans(self):
+        for station, task, factions in ((5002, 1, False), (5001, 0, False), (5001, None, False), (5001, 1, True)):
+            with self.subTest(station=station, task=task, factions=factions):
+                lua, g = self.held_plan(factions)
+                g.commit(8, station, task, 40)
+                lua.execute("commit(2,5001,1,43);B.frame(43)")
+                self.assertEqual(list(uirep.values(g.confirms)), [20, 23])
+
+    def test_still_open_editor_does_not_submit_old_edits_against_a_new_station_base(self):
+        lua, g = self.confirm_session()
+        lua.execute("""
+          PLANNED='00000000000000aa'
+          gate.ui_build_planned=function(id) return PLANNED,2 end
+          SM.haschanges=true;SM.constructionplan=plan(3)
+          PARTS={aa=1}
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab base=00000000000000aa station=5001'},
+                 {'done','batch seq=0 records=1'}}
+          assert(B.apply_part(1,'aa',89));B.frame(89)
+          PLANNED='00000000000000cc';B.frame(90)
+          SM.buttonConfirm()
+          SM.loadoutMode=true;SM.haschanges=false;B.frame(91)
+          SM.loadoutMode=false;SM.haschanges=true;SM.constructionplan=plan(4);SM.buttonConfirm()
+        """)
+        self.assertEqual(list(uirep.values(g.confirms)), [])
+        self.assertIsNone(g.SM.updatePlan)
+        self.assertIsNone(g.B.confirm_held)
+        self.assertIn('Cancel', g.notices[len(g.notices)])
+        self.assertTrue(any('UI_BUILD_CONFIRM_STALE' in row for row in uirep.values(g.logs)))
+        # X4's Cancel confirmation discards the old draft, refreshes the map and clears haschanges.
+        lua.execute("SM.haschanges=false;B.frame(92);SM.haschanges=true;SM.constructionplan=plan(5);SM.buttonConfirm()")
+        self.assertEqual(list(uirep.values(g.confirms)), [5])
+
+    def test_new_builder_waits_until_a_superseded_draft_has_been_discarded(self):
+        lua, g = self.held_plan()
+        lua.execute("""
+          PLANNED='00000000000000aa'
+          gate.ui_build_planned=function(id) return PLANNED,2 end
+          env.getElapsedTime=function() return 7 end
+          SM.buildstorage=77;SM.holomap=2;SM.constructionvessels={};SM.refresh=nil
+          reads=0
+          C.GetNumAssignedConstructionVessels=function(storage)
+            assert(storage==77);reads=reads+1;return 1
+          end
+          commit(1,5001,1,40)
+          R.applied_world=1 -- the replay core counted the construction call
+          PLANNED='00000000000000cc';B.frame(41)
+          SM.buttonConfirm()
+          draft_size=#SM.constructionplan
+          refresh_before_cancel=SM.refresh
+          reads_before_cancel=reads
+          SM.haschanges=false;B.frame(42)
+        """)
+        self.assertIsNone(g.B.confirm_held)
+        self.assertEqual(list(uirep.values(g.confirms)), [20])
+        self.assertEqual((g.draft_size, g.reads_before_cancel, g.refresh_before_cancel), (23, 0, None))
+        self.assertEqual((g.reads, g.SM.refresh), (1, 6))
+
+    def test_builder_fee_waits_for_the_same_station_to_leave_the_loadout_page(self):
+        for switch in (False, True):
+            with self.subTest(switch=switch):
+                lua, g = self.confirm_session()
+                g.SWITCH = switch
+                lua.execute("""
+                  SM.loadoutMode=true;SM.haschanges=false;SM.refresh=nil
+                  env.getElapsedTime=function() return 7 end
+                  X4LAN_UI_BUILD_CORE.applied(B,B.p,1,{'TransferPlayerMoneyTo=50000'})
+                  R.applied_world=1;B.frame(41)
+                  during=SM.refresh
+                  SM.refresh=nil;SM.loadoutMode=false
+                  if SWITCH then SM.container=make_id('5002') end
+                  B.frame(42)
+                """)
+                self.assertIsNone(g.during)
+                if switch:
+                    self.assertIsNone(g.SM.refresh)
+                else:
+                    self.assertIsNotNone(g.SM.refresh)
+
+    def test_only_a_changed_shared_station_with_the_old_draft_still_open_is_held(self):
+        for case in ('unrelated', 'rejected', 'factions', 'unchanged', 'reopened'):
+            with self.subTest(case=case):
+                lua, g = self.confirm_session(case == 'factions')
+                g.CASE = case
+                lua.execute("""
+                  PLANNED='00000000000000aa'
+                  gate.ui_build_planned=function(id) return PLANNED,2 end
+                  SM.haschanges=true;SM.constructionplan=plan(3)
+                  PARTS={aa=1}
+                  local task=CASE=='rejected' and 0 or 1
+                  local id=CASE=='unrelated' and 5002 or 5001
+                  STEPS={{'ran','SetConstructionSequenceFromConstructionMap task='..task..
+                          ' plan=00000000000000ab base=00000000000000aa station='..id},{'done','batch seq=0 records=1'}}
+                  assert(B.apply_part(1,'aa',89));B.frame(89)
+                  if CASE~='unchanged' then PLANNED='00000000000000cc' end
+                  if CASE=='reopened' then SM.cleanup();SM.shown=true;SM.constructionplan=plan(3) end
+                  B.frame(90);SM.buttonConfirm()
+                """)
+                self.assertEqual(list(uirep.values(g.confirms)), [3])
+
+    def test_other_pilots_skipped_confirmation_is_not_a_station_change(self):
+        lua, g = self.confirm_session()
+        lua.execute("""
+          SM.haschanges=true;SM.constructionplan=plan(3);PARTS={aa=1}
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap skipped=plan_pending'},{'done','batch seq=0 records=1'}}
+          assert(B.apply_part(1,'aa',89));B.frame(89)
+        """)
+        self.assertEqual(list(uirep.values(g.notices)), [])
+        self.assertIsNone(g.SM.updatePlan)
 
     def test_a_press_back_to_the_plan_on_its_way_drops_the_held_one(self):
         lua, g = self.confirm_session()
