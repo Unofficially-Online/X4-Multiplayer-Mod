@@ -178,6 +178,33 @@ class BackgroundWindowTests(unittest.TestCase):
                 self.keeper.front(X4)
                 self.assertEqual(self.pc.at_front, X4)
 
+    def test_never_focus_returns_both_scripted_clients_even_after_explicit_selection(self):
+        self.own.append(11)
+        self.keeper = background.Keeper(lambda: self.own, api=self.pc, clock=lambda: self.now, never_focus=True)
+        self.pc.open(X4)
+        self.pc.open(X4_B)
+        self.pass_time(1)
+        self.pc.alt_tab = True
+        self.pass_time()
+        self.pc.alt_tab = False
+        self.pc.x4_takes_the_front(X4)
+        self.keeper.front(X4)
+        self.assertEqual((self.pc.at_front, self.pc.mouse, self.pc.held), (EDITOR, (700, 700), None))
+
+        self.pass_time(1)
+        self.pc.window_at = lambda at: X4_B
+        self.pass_time()
+        self.pc.down = True
+        self.pc.x4_takes_the_front(X4_B)
+        self.pass_time()  # polling fallback when the foreground event was missed
+        self.assertEqual((self.pc.at_front, self.pc.held), (EDITOR, None))
+        self.pc.down = False
+        self.pc.goes_to(TASKBAR)
+        self.keeper.front(TASKBAR)
+        self.pc.x4_takes_the_front(X4)
+        self.keeper.front(X4)
+        self.assertEqual((self.pc.at_front, self.keeper.choices, self.keeper.returned), (EDITOR, 0, 3))
+
     def test_the_taskbar_is_never_the_persons_window(self):
         self.pc.open(X4)
         self.pass_time(1)

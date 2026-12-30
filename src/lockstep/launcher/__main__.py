@@ -155,12 +155,12 @@ def main(argv=None):
                     help='while the clients start, a client window that takes the keyboard focus gives it back to the window '
                          'the person was working in (click a client window after that to play in it)')
     pl.add_argument('--never-focus', action='store_true',
-                    help='--no-focus for the whole session: a client window never keeps the keyboard focus or the cursor '
-                         '(scripted test clients beside a person at work; such a window cannot be played in)')
+                    help='give focus back throughout the session, even after a click or Alt+Tab with --background. '
+                         'Input can still arrive before focus returns')
     pl.add_argument('--background', action='store_true',
                     help='a game that runs while you work: its windows open behind your other windows and stay there, never '
-                         'take the keyboard or the mouse, are muted and run below normal priority. Click one to look at it; '
-                         'it goes back behind when you go to another window')
+                         'take the keyboard or the mouse, are muted and run below normal priority. Unless --never-focus '
+                         'is set, click one to look at it until you go to another window')
     pl.add_argument('--tile-skip', type=int, default=0,
                     help="the first client window's cell on the tiling grid (two columns): for a second session beside a "
                          'running one, whose windows hold the cells before it')

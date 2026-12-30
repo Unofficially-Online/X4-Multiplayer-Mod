@@ -1371,7 +1371,8 @@ def start_placer(o, clients, stop):
     import threading
 
     def loop():
-        while o.never_focus or not stop.is_set():
+        # Background games already have a Keeper for the entire session, including --never-focus.
+        while (o.never_focus and not o.background) or not stop.is_set():
             pids = [proc.pid for _, _, proc in list(clients)]
             try:
                 if pids and o.display and not o.borderless and not stop.is_set():
@@ -1590,7 +1591,8 @@ def run(o: Options, log=print):
     save_state(o, state)
     clients, relay, relay_log, files, save_dirs = [], None, None, None, {}
     config_tails = {}   # each client's ui/config.lua tail (a resync in place composes the continued game's with it)
-    behind = background.Keeper(lambda: [proc.pid for _, _, proc in list(clients)], log) if o.background else None
+    behind = background.Keeper(lambda: [proc.pid for _, _, proc in list(clients)], log,
+                               never_focus=o.never_focus) if o.background else None
     # Every client arms and loads at the same UTC second (native_gate_arm_at in the probe): after the load the
     # gate adopts X4's new UI thread only once the first tick is issued, which needs all clients.
     arm_at = int(time.time()) + o.startup * len(local) + 20 + (o.join_wait if remote else 0) if o.snapshot else None

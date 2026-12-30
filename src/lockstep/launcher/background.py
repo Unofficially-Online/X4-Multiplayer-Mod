@@ -12,7 +12,7 @@ own (lanes): the X4 a person plays next is another path and has its sound.
 
 Only the windows of the processes it is given are touched, by process ID. A person who wants to look clicks the window
 (or picks it on the taskbar or with Alt+Tab): then it stays in front until they go to another window, and is at the
-bottom again after that.
+bottom again after that. With --never-focus even a deliberate selection gives the foreground back.
 
 A normal player's game never uses this: its window comes to the front as ever.
 
@@ -46,7 +46,7 @@ def lanes(root):
 class Keeper(threading.Thread):
     """Keeps the windows of pids() (a call: the process IDs known so far) at the bottom until stop()."""
 
-    def __init__(self, pids, log=None, api=None, clock=time.monotonic, mute=True):
+    def __init__(self, pids, log=None, api=None, clock=time.monotonic, mute=True, *, never_focus=False):
         super().__init__(daemon=True, name='x4-background')
         self.pids, self.log, self.clock = pids, log or (lambda _line: None), clock
         self.api = api
@@ -55,6 +55,7 @@ class Keeper(threading.Thread):
         self.person = None        # the window the person works in
         self.other_x4 = (None, 0.0)
         self.chosen = False       # the person put an own window in front
+        self.never_focus = never_focus
         self.cursor = None        # where the mouse was while another window had the front, and the window under it
         self.under = None
         self.keys_at = self.shell_at = self.guard_until = float('-inf')
@@ -78,7 +79,7 @@ class Keeper(threading.Thread):
             return
         if self.chosen:
             return
-        if self.by_the_person(now, own):
+        if not self.never_focus and self.by_the_person(now, own):
             self.chosen = True
             self.choices += 1
             return
