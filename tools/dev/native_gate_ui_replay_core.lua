@@ -260,11 +260,19 @@ function K.encode_call(...)
  if not ok then return nil,'error('..tostring(hex)..')' end
  return hex,why
 end
-function encode_call(args,n,ctx,limit)
+function encode_call(args,n,ctx,limit,numeric_id)
  if n>ITEMS_MAX then return nil,'count' end
  local out={byte_hex(n)}
  for i=1,n do
-  local h,why=encode_value(args[i],ctx,0)
+  local h,why
+  if i==numeric_id and type(args[i])=='number' then
+   -- The menu gave us a component as a Lua number. Use the same ID tag as uint64_t,
+   -- never silently round the runtime or reuse it without a portable identity.
+   local v=args[i]
+   local ref=v>0 and v<2^53 and v%1==0 and ctx.ref(v)
+   if not ref or ref:sub(-8)=='00000000' then return nil,'unmapped' end
+   h=byte_hex(TAG.id)..ref
+  else h,why=encode_value(args[i],ctx,0) end
   if not h then return nil,why end
   out[#out+1]=h
  end
@@ -12793,7 +12801,8 @@ function T.attach(S,p,refuse)
   pcall(p.notify,T.money_refusal(why));S.say(T.money_refusal(why))
  end
  local function capture(id,name,args,n)
-  local hex,why=K.encode_call(args,n,S.ctx)
+  -- The second argument is the executing ship. Offer fields, prices and amounts remain numbers.
+  local hex,why=K.encode_call(args,n,S.ctx,nil,name=='AddTradeToShipQueue' and T.SUBJECT[name] or nil)
   if not hex then R.refused=R.refused+1;R.tell_money(name,why);return refuse(name,why) end
   if gate.ui_replay_push(T.OP_LUA,trade_hex(id)..hex)==1 then S.captured=S.captured+1;R.captured=R.captured+1
   else R.refused=R.refused+1;R.tell_money(name,'native');log('UI_REPLAY_REFUSED what='..name..' why=native') end   -- UI_REPLAY_REFUSED_NATIVE says why

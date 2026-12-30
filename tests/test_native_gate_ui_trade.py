@@ -213,6 +213,91 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(values(g.stock_calls), [])
 
 
+class NumericTradeShipTests(unittest.TestCase):
+    """ConvertStringTo64Bit returns a Lua number for the map's executing freighter."""
+    @staticmethod
+    def world(slot):
+        lua, g = client(coop=True)
+        lua.execute("""
+          env.ConvertStringTo64Bit=function(v) return tonumber(v) end
+          KNOWN['925745']='abc12345';OWNERS['925745']='player'
+          -- Model the gate's second lookup by portable identity after a load.
+          gate.ui_replay_resolve=function(ref)
+            for id,check in pairs(KNOWN) do if check==ref:sub(17) then return id end end
+            return nil,'gone'
+          end
+          local trade_data=env.GetTradeData
+          env.GetTradeData=function(offer)
+            if DEC(offer)=='9500' then return {station=make_id('400'),ware='energycells'} end
+            return trade_data(offer)
+          end
+          env.GetWareExchangeTradeList=function(ship,partner)
+            PAIR=DEC(ship)..'/'..DEC(partner)
+            return {{ware='energycells',id=make_id('9500'),isbuyoffer=true,amount=10}}
+          end
+        """)
+        lua.execute(f"S=trade_session({slot},{{coop=true}})")
+        return lua, g
+
+    def order(self, setup="", ship="env.ConvertStringTo64Bit('925745')"):
+        lua, g = self.world(1)
+        lua.execute(f"""
+          {setup}
+          LOCAL=1
+          local offer=env.GetWareExchangeTradeList(make_id('925745'),make_id('400'))[1]
+          env.AddTradeToShipQueue(offer.id,{ship},4,false)
+          LOCAL=0
+        """)
+        return [p[2] for p in values(g.pushed)]
+
+    def test_numeric_exchange_reloads_the_freighter_by_identity_not_reused_number(self):
+        word, = self.order()
+        for slot, runtime in ((1, '925745'), (2, '925877')):
+            lua, g = self.world(slot)
+            if slot == 2:
+                lua.execute("KNOWN['925745']='13572469';KNOWN['925877']='abc12345';OWNERS['925877']='player'")
+            lua.execute(f"DUE={{[50]='1:88:{word}'}};S.apply(50)")
+            self.assertEqual(values(g.stock_calls), [f'AddTradeToShipQueue(id:9500;{runtime};4;false)@player'])
+            self.assertEqual(g.PAIR, runtime+'/400')
+        # The existing 64-bit component form and the stock numeric form now agree byte for byte.
+        self.assertEqual([word], self.order(ship="925745ULL"))
+
+    def test_reused_number_after_sale_and_change_of_owner_cannot_trade(self):
+        word, = self.order()
+        for changed, reason in (("KNOWN['925745']='13572469'", "gone"), ("OWNERS['925745']='argon'", "not_owner")):
+            lua, g = self.world(2)
+            lua.execute(f"{changed};DUE={{[50]='1:88:{word}'}};S.apply(50)")
+            self.assertFalse(values(g.stock_calls))
+            self.assertIsNone(g.PAIR)
+            self.assertTrue(any("what=AddTradeToShipQueue "+reason in line for line in values(g.logs)))
+
+    def test_only_the_ship_moves_in_a_market_order_and_old_records_stay_readable(self):
+        lua, g = self.world(1)
+        lua.execute("""
+          local K=X4LAN_UI_REPLAY_CORE
+          LOCAL=1
+          env.AddTradeToShipQueue(make_id('9001'),925745,925745,false,true)
+          env.SetContainerWarePriceOverride(make_id('400'),'ore',true,925745)
+          LOCAL=0
+          local args,n=K.decode_call(pushed[1][2]:sub(3),S.ctx)
+          local old=assert(K.encode_call(args,n,S.ctx)) -- plain numbers in a legacy recording
+          KNOWN['925745']='13572469';KNOWN['925877']='abc12345'
+          legacy=K.decode_call(old,S.ctx)
+          order,count=K.decode_call(pushed[1][2]:sub(3),S.ctx)
+          price=K.decode_call(pushed[2][2]:sub(3),S.ctx)
+        """)
+        self.assertEqual(g.legacy[2], 925745)
+        self.assertEqual(g.count, 5)
+        self.assertEqual([g.order[i] for i in range(2, 6)], [925877, 925745, False, True])
+        self.assertEqual(g.price[4], 925745)
+
+    def test_reject_invalid_or_unidentified_numeric_ships_without_rounding(self):
+        for value in ("0", "-1", "925745.25", "2^53", "0/0", "math.huge"):
+            self.assertEqual(self.order(ship=value), [])
+        self.assertEqual(self.order("KNOWN['925745']=nil"), [])
+        self.assertEqual(self.order("KNOWN['925745']='00000000'"), [])
+
+
 class ExchangeMenuTests(unittest.TestCase):
     def test_the_exchange_menu_reads_its_wares_again_once_its_virtual_cargo_modes_landed(self):
         # the game of 7 Dec 2026: the ware exchange menu read its list before the replayed SetVirtualCargoMode had run
