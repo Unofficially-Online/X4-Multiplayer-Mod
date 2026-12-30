@@ -784,6 +784,23 @@ class WholeGame(Game):
         self.assertIsNotNone(start, self.why(host))
         self.assertEqual((start.clients, start.stand_in, start.open_slots), (3, (2, 3), ()))
 
+    def test_a_prepared_kit_starts_alone_only_for_explicit_later_places(self):
+        host = self.player('Ana', own=self.session_files(2), auto_start=True)
+        host.request('HOST|0|1+1|Friday')
+        start = host.take_start(timeout=WAIT_S)
+        self.assertIsNotNone(start, self.why(host))
+        self.assertEqual((start.clients, start.stand_in, start.open_slots), (2, (2,), ()))
+
+    def test_a_prepared_kit_waits_for_the_requested_first_players(self):
+        host = self.player('Ana', own=self.session_files(3), auto_start=True)
+        host.request('HOST|0|2+1|Friday')
+        self.wait_phase(host, 'hosting')
+        self.assertIsNone(host.take_start(timeout=0.25), self.why(host))
+        tom = self.asks(self.player('Tom'), self.fields(host)['code'])
+        start = host.take_start(timeout=WAIT_S)
+        self.assertIsNotNone(start, self.why(host, tom))
+        self.assertEqual((start.clients, start.stand_in, start.open_slots), (3, (3,), ()))
+
     def test_a_friend_more_beside_another_player(self):
         again, asked, tom, back = self.with_ben()
         mine, his, bens = again.take_start(timeout=WAIT_S), tom.take_start(timeout=WAIT_S), back.take_start(timeout=WAIT_S)

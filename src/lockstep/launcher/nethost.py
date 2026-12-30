@@ -2441,16 +2441,18 @@ class HostJob(netplay.Job):
             # - With seamless hot-join on a fresh lobby-first game, host can start immediately with whoever is ready
             #   (even alone): unfilled slots up to players_max are promoted to dormant open hot-join slots on Start.
             # - Otherwise, any game without drop-in/rejoin slots may start with unfilled slots parked via stand_in
-            #   once every joined player is ready (continued games may start alone; fresh games need >= 1 other player).
+            #   once every joined player is ready. A prepared kit skips session_pending, so count its explicit
+            #   later places here too, without relaxing the required starting party.
             auto_open = (self.opens_places() and not game.get('continued') and self.own_slot() == 1
                          and bool(game.get('session_pending')) and not game.get('joinable')
                          and not (game.get('line_changes') and others))
             # The safe way to join: the host begins alone, his friends come in by the waiting room (in_session).
-            alone_ok = self.safe_way() and not others and bool(game.get('session_pending') or game.get('made_alone'))
+            later_start = self.begins_without(game, len(ready), len(others))
+            alone_ok = self.safe_way() and not others and bool(game.get('session_pending') or game.get('made_alone') or later_start)
             partial_ok = ((not game['open'] and not game.get('joinable') and all_joined_ready
                            and (bool(game.get('continued')) or bool(others) or alone_ok))
                           or (auto_open and all_joined_ready))
-            if partial_ok and not pending and self.begins_without(game, len(ready), len(others)):
+            if partial_ok and not pending and later_start:
                 game['start_asked'] = True
             game['late_joins'] = self.late_joins(game)
             late = () if full or pending else self.places_to_open(
@@ -3091,11 +3093,13 @@ class HostJob(netplay.Job):
             all_lan_ready = all(player.ready for player in lobby_host.players.values())
             auto_open_lan = (self.opens_places() and not game.get('continued') and self.own_slot() == 1
                              and bool(game.get('session_pending')) and not joinable)
-            alone_ok = self.safe_way() and bool(game.get('session_pending'))   # (host_master: his friends come in by the waiting room)
+            # As at the master, a prepared kit can have later places without a pending session.
+            later_start = self.begins_without(game, len(lobby_host.ready_slots()), len(lobby_host.players))
+            alone_ok = self.safe_way() and bool(game.get('session_pending') or later_start)
             partial_lan = ((not opened and not joinable and all_lan_ready
                             and (bool(game.get('continued')) or bool(lobby_host.players) or alone_ok))
                            or (auto_open_lan and all_lan_ready))
-            if partial_lan and not pending_takeover and self.begins_without(game, len(lobby_host.ready_slots()), len(lobby_host.players)):
+            if partial_lan and not pending_takeover and later_start:
                 game['start_asked'] = True
             game['late_joins'] = self.late_joins(game)
             late = () if full or pending_takeover or joinable else self.places_to_open(
