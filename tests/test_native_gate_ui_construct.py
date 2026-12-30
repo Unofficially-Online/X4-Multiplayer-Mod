@@ -390,6 +390,29 @@ class CoreTests(unittest.TestCase):
         logs = uirep.values(g.logs)
         self.assertTrue(any('UI_BUILD_PLAN_KEPT' in x and 'task=skipped why=plan_changed' in x for x in logs), logs)
 
+    def test_another_pilots_new_plan_is_not_proof_that_my_skipped_plan_was_taken(self):
+        lua, g = lua_client()
+        lua.execute(r"""
+          PLANNED='00000000000000aa'
+          gate.ui_build_planned=function(id) return PLANNED,2 end
+          STATION={name='StationConfigurationMenu',shown=true,container=make_id('777'),haschanges=true,constructionplan={1,2,3}}
+          MENUS={STATION}
+          local mask=4096+8192+4+128
+          R=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=mask,slot_ships=function() return SLOT_SHIPS end,own_slot=1,
+            menus=function() return MENUS end})
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=mask,replay=R,own_slot=1,menus=function() return MENUS end,
+            notify=function(text) notices[#notices+1]=text end}
+          R.frame(49)
+          assert(X4LAN_UI_BUILD_CORE.plan_wait(B,STATION))
+          PARTS={aa=1}
+          PLANNED='00000000000000cc'
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap skipped=plan_changed'},{'done','batch seq=0 records=1'}}
+          DUE={[50]='1:80:aa'};R.frame(50);DUE=nil;R.frame(51)
+        """)
+        self.assertIsNone(g.STATION.updatePlan)
+        self.assertEqual(len(g.notices), 1)
+        self.assertIn("the station's plan changed", g.notices[1])
+
     def test_an_own_confirm_reloads_through_the_shared_menu_wait(self):
         # the replay core's X4LAN_UI_MENUS wait, opened at the click: the commit of this station lands, then X4 takes it
         lua, g = lua_client()

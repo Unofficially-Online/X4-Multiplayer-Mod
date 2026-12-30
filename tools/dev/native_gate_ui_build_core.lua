@@ -179,6 +179,17 @@ end
 function K.confirm_hold(S,menu,scope,args)
  local p=S.p
  local station=K.menu_station(p,menu)
+ -- A dirty editor is still showing its old map. The native capture would otherwise
+ -- stamp that draft with the *current* station base and allow it to replace a peer's work.
+ local draft=S.old_draft
+ if draft and draft.menu==menu and draft.station==station and menu.haschanges then
+  local fp=p.gate.ui_build_planned(station)
+  if fp and fp~=draft.base then
+   p.log('UI_BUILD_CONFIRM_STALE tick='..tostring(S.tick)..' station='..station..' base='..draft.base..' planned='..fp)
+   if p.notify then pcall(p.notify,'Multiplayer: another pilot changed this station. Cancel your module changes to load the new plan before confirming.') end
+   return true
+  end
+ end
  local text=K.plan_text(menu)
  if S.confirm_release or not S.sending then
   S.last_plan={station=station,text=text}
@@ -499,12 +510,14 @@ end
 -- player has no unconfirmed changes, and is told to this player when it has (its own Confirm would replace that plan
 -- with one that does not hold the other player's modules). Money and builders: the plan side is drawn again. The
 -- map's plot list: this player's new plot is selected as the stock map selects it when ReserveBuildPlot answers.
-function K.applied(S,p,slot,seen)
+function K.applied(S,p,slot,seen,dropped)
  local own=slot==(p.own_slot or 1)
  local now=p.env.getElapsedTime and p.env.getElapsedTime() or 0
  local plan,other,plot,mod_changed=false,false,nil,false
  for _,what in ipairs(seen) do
-  if what:find('^SetConstructionSequenceFromConstructionMap') or what:find('^CancelConstruction') then plan=true
+  if what:find('^SetConstructionSequenceFromConstructionMap') then
+   if own or not what:find(' skipped=',1,true) then plan=true end
+  elseif what:find('^CancelConstruction') then plan=true
   elseif what:find('^ReserveBuildPlot=') then plot=what:match('^ReserveBuildPlot=(%d+)$')
   else
    other=true
@@ -536,12 +549,19 @@ function K.applied(S,p,slot,seen)
  if station then
   if plan then
    if own then S.plan_pending=nil end
-   local id=K.plan_station(seen)
+   local id,task,base=K.plan_station(seen)
    K.plan_row(S,p,station,slot,seen)
    if id and not own and id~=K.menu_station(p,station) then   -- another player's plan of another station: this one is as it was
    elseif own and S.plan_waiting then                          -- the shared wait opened at the click reloads (K.plan_wait)
    elseif own or not station.haschanges then K.plan_settle_begin(S,p,station,slot,seen,now)
-   elseif p.notify then pcall(p.notify,'Multiplayer: another player changed the plan of this station. Cancel your module changes to see it.') end
+   elseif task~='0' then
+    if task=='1' and not p.factions and p.gate.ui_build_planned and not S.old_draft then
+     S.old_draft={menu=station,station=id,base=base}
+    end
+    if p.notify and not (dropped and dropped==id) then
+     pcall(p.notify,'Multiplayer: another player changed the plan of this station. Cancel your module changes to see it.')
+    end
+   end
   elseif other then station.refresh=station.refresh or now end
  end
  local map=K.shown_menu(p,'MapMenu')
@@ -646,9 +666,12 @@ end
 K.PLAN_WHAT='^SetConstructionSequenceFromConstructionMap task=(%d) plan=(%x+) base=(%x+) station=(%d+)'
 -- The station of the batch's plan commit (its apply's row), or nil; the open station menu's station as decimal digits.
 function K.plan_station(seen)
- local id
- for _,what in ipairs(seen) do local _,_,_,s=what:match(K.PLAN_WHAT);id=s or id end
- return id
+ local id,task,base
+ for _,what in ipairs(seen) do
+  local t,_,b,s=what:match(K.PLAN_WHAT)
+  if t then id,task,base=s,t,b end
+ end
+ return id,task,base
 end
 function K.menu_station(p,station)
  return station and station.container and (tostring(p.env.ConvertIDTo64Bit(station.container)):gsub('ULL$','')) or nil
@@ -691,7 +714,7 @@ function K.plan_wait(S,menu)
   redraw=function()
    if S.plan_waiting==w then S.plan_waiting=nil end
    local fp=planned(id)
-   local taken=fp~=nil and fp~=base
+   local taken=task=='1' and fp~=nil and fp~=base
    -- the stock reload (the station's planned sequence into the editor) only when it shows what the player confirmed:
    -- X4 took the plan, or the player had no changes. Else the editor keeps the player's changes and one line says why
    -- (the owner's game of 19 Dec 2026, player 2: the reload drew the station's old plan over his edits, 'reset the plan')
@@ -741,11 +764,7 @@ function K.plan_late(p,U,id,base,planned)
 end
 -- The measurement at every plan apply this menu sees: its station's planned sequence then, the plan the map shows.
 function K.plan_row(S,p,station,slot,seen)
- local task,base,id
- for _,what in ipairs(seen) do
-  local t,_,b,s=what:match(K.PLAN_WHAT)
-  if t then task,base,id=t,b,s end
- end
+ local id,task,base=K.plan_station(seen)
  if not id or not p.gate.ui_build_planned then return end
  local fp,count=p.gate.ui_build_planned(id)
  local entries=type(station.constructionplan)=='table' and #station.constructionplan or -1
@@ -757,11 +776,7 @@ end
 -- Without the replay core's menus, a cancel, a plan X4 refused (no task), another station or no reader: the reload at
 -- once, as before.
 function K.plan_settle_begin(S,p,station,slot,seen,now)
- local task,base,id
- for _,what in ipairs(seen) do
-  local t,_,b,s=what:match(K.PLAN_WHAT)
-  if t then task,base,id=t,b,s end
- end
+ local id,task,base=K.plan_station(seen)
  local U=p.replay and p.replay.menus
  local planned=p.gate.ui_build_planned
  if not task or task~='1' or not planned or not (U and U.wait) or id~=K.menu_station(p,station) or K.PLAN_SETTLE_OFF then station.updatePlan=now;return end
@@ -1095,6 +1110,7 @@ function K.session(p)
        local ok,why=pcall(K.confirm_release,S,'close')
        if not ok then log('UI_BUILD_MENU_ERROR tick='..tostring(S.tick or '-')..' confirm why='..tostring(why)) end
       end
+      if S.old_draft and S.old_draft.menu==menu then S.old_draft=nil end
       return close_orig(...)
      end
     end
@@ -1151,6 +1167,7 @@ function K.session(p)
    return false,'dropped '..tostring(why)
   end
   if whole==0 then return true,'part' end
+  local dropped  -- station whose queued confirmation this batch invalidates
   -- the batch is whole on every client at this step: its data bytes, parts and steps from its first part
   local tail=' bytes='..rx.bytes..' first='..rx.first..' steps='..(tick-rx.first)
   log('UI_BUILD_WHOLE tick='..tick..' slot='..slot..' seq='..tostring(why)..' parts='..rx.parts..tail)
@@ -1171,6 +1188,16 @@ function K.session(p)
     end
     local plot=tostring(a):match('^ReserveBuildPlot=(%d+)$')   -- the slot's newest plot (every client the same)
     if plot and plot~='0' then S.plots[slot]=plot end
+    -- A held Confirm has no native base yet. Releasing it now (on landing or close) would
+    -- capture the other pilot's new base for an edit made before that pilot's commit.
+    if S.confirm_held and slot~=own_slot and not p.factions then
+     local task,_,_,id=tostring(a):match(K.PLAN_WHAT)
+     if task=='1' and id==S.confirm_held.station then
+      S.confirm_held=nil
+      dropped=id
+      log('UI_BUILD_CONFIRM_DROPPED tick='..tick..' station='..id..' why=plan_changed slot='..slot)
+     end
+    end
     seen[#seen+1]=tostring(a)
    elseif kind=='lua' then
     -- factions mode, a construction record of slot 2+: its stock call runs in the slot's faction scope (the trade family's)
@@ -1186,9 +1213,10 @@ function K.session(p)
   end
   S.applying=false
   S.batches=S.batches+1
+  if dropped then word('Multiplayer: another pilot changed this station. Your queued confirmation was cancelled. Reload the plan before confirming again.') end
   -- each call of the batch to the menus' waits (the replay core's X4LAN_UI_MENUS: a page waiting for its own call)
   if R and R.menus then for _,what in ipairs(seen) do pcall(R.menus.applied,slot,K.OP_PART,true,what,tick) end end
-  local shown,why=pcall(K.applied,S,p,slot,seen)
+  local shown,why=pcall(K.applied,S,p,slot,seen,dropped)
   if not shown then log('UI_BUILD_MENU_ERROR tick='..tick..' slot='..slot..' why='..tostring(why)) end
   return ok,summary
  end
@@ -1216,6 +1244,10 @@ function K.session(p)
  -- The families' part of the probe's frame (the replay core's S.frame, after its own): the receipt joins the pilot receipt.
  function S.frame(tick)
   S.tick=tick
+  -- The stock Cancel confirmation reloads the construction map. A loadout page has
+  -- its own haschanges flag and cannot acknowledge a new station plan.
+  local draft=S.old_draft
+  if draft and not draft.menu.loadoutMode and draft.menu.haschanges==false then S.old_draft=nil end
   if not (R and R.wraps_idle) then wrap_menus() end
   fund(tick)
   -- an order or another replayed call landed (a builder sent to the station, a builder fired): the open station menu
