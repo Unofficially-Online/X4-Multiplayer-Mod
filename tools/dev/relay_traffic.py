@@ -4,8 +4,9 @@ python tools/dev/relay_traffic.py RUN/relay.log
 
 TRAFFIC is cumulative since startup, including intentionally dropped datagrams. The first interval
 includes loading. Later intervals use differences. A reconnect can reassign an address's entire
-history, so total rates survive reattribution but those intervals do not report per-slot rates.
-The '-' bucket contains addresses which have no current slot. No addresses or payloads are printed.
+history. Keep totals but omit per-slot estimates if any counter decreases or the unassigned '-'
+bucket changes. Logs cannot reveal every reassignment, including a swap between occupied slots.
+No addresses or payloads are printed.
 """
 import argparse
 import json
@@ -45,10 +46,10 @@ def intervals(lines):
         total = tuple(map(sum, zip(*diff.values()))) if diff else EMPTY
         if seconds < 0 or ticks < 0 or min(total) < 0:
             raise ValueError('TRAFFIC counters restarted, supply one relay session at a time')
-        moved = any(min(row) < 0 for row in diff.values())
+        uncertain = diff.get('-', EMPTY) != EMPTY or any(min(row) < 0 for row in diff.values())
         yield dict(from_tick=last_tick, tick=tick, seconds=seconds, total=rates(total, seconds, ticks),
-                   attribution_changed=moved,
-                   slots=None if moved else {s: rates(row, seconds, ticks) for s, row in diff.items()})
+                   attribution_uncertain=uncertain,
+                   slots=None if uncertain else {s: rates(row, seconds, ticks) for s, row in diff.items()})
         before, last_tick, last_s = current, tick, elapsed
 
 

@@ -33,10 +33,27 @@ class TrafficReport(unittest.TestCase):
         traffic.note(peers[1], 41, True)
         b = traffic.row(1200, peers, 40, last=True)
         _, end = intervals([a, b])
-        self.assertTrue(end['attribution_changed'])
+        self.assertTrue(end['attribution_uncertain'])
         self.assertIsNone(end['slots'])
         self.assertEqual(end['total']['out_bytes'], 41)
         self.assertIsNone(end['total']['out_bytes_per_step'])
         self.assertIsNone(end['total']['out_bytes_per_s'])
         with self.assertRaises(ValueError):
             list(intervals([b, a]))
+
+    def test_port_change_can_hide_behind_a_larger_new_counter(self):
+        traffic = Traffic(0)
+        peers = {1: ('localhost', 100)}
+        traffic.note(peers[1], 100, True)
+        a = traffic.row(1200, peers, 40)
+        peers[1] = ('localhost', 101)
+        traffic.note(peers[1], 200, True)
+        b = traffic.row(2400, peers, 80)
+        traffic.note(peers[1], 25, True)
+        c = traffic.row(3600, peers, 120)
+        _, changed, stable = intervals([a, b, c])
+        self.assertEqual(changed['total']['out_bytes'], 200)
+        self.assertTrue(changed['attribution_uncertain'])
+        self.assertIsNone(changed['slots'])
+        self.assertFalse(stable['attribution_uncertain'])
+        self.assertEqual(stable['slots']['1']['out_bytes'], 25)
