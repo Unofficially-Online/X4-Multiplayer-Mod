@@ -3560,7 +3560,11 @@ function K.session(p)
    if S.menus then S.menus.applied(tonumber(slot),tonumber(op),ok,what,tick) end   -- this client's menus catch up (X4LAN_UI_MENUS)
    if tonumber(slot)==(p.own_slot or 1) then
     if not ok and K.ORDER_OPS[tonumber(op)] then S.tell_order(what) end
-    if not ok and not S.split_apart then S.say(K.skipped_words(tonumber(op),what)) end   -- out of sync: that has its own line
+    if not ok and not S.split_apart then   -- out of sync: that has its own line
+     if tonumber(op)==0x59 and tostring(what):match(' setting_changed$') then
+      if S.offer_told~=tick then S.offer_told=tick;S.say('Another pilot changed this station offer. Check it and try again.') end
+     else S.say(K.skipped_words(tonumber(op),what)) end
+    end
     if tonumber(op)==K.OP_QUEUE_PARAM or tonumber(op)==K.OP_QUEUE_LIST then S.params_applied=(S.params_applied or 0)+1 end
    end
  end
@@ -3636,13 +3640,14 @@ function K.session(p)
  -- The input section (every client stages every slot's; the proposal is this client's own).
  function S.section()
   return {
-   apply=function(_,inputs)
+   apply=function(tick,inputs)
     local staged=0
     for slot=1,#inputs do
      local payload=inputs[slot]
      if payload and payload~='' then
       local ok,why=gate.ui_replay_stage(slot,payload)
       assert(ok==1,'ui replay section refused slot='..slot..' why='..tostring(why))
+      if p.coop and S.trade then S.trade.stage_offers(slot,tick,payload) end
       staged=staged+1
      end
     end
@@ -12837,14 +12842,77 @@ function T.attach(S,p,refuse)
    return list
   end
  end
+ -- The stock overview clears the limit and disables an offer together. Moving
+ -- its slider sets the limit and enables it. Both calls edit the same offer.
+ -- Hooks 1..6 in ui_trade/c_shared.h alternate buy and sell for each pair.
+ local offer_hooks={'SetContainerWareIsBuyable','SetContainerWareIsSellable','SetContainerBuyLimitOverride',
+                    'SetContainerSellLimitOverride','ClearContainerBuyLimitOverride','ClearContainerSellLimitOverride'}
+ local staged,changes,ring={},{},31 -- PILOT_DELAY_MAX + 1
+ function R.stage_offers(slot,tick,payload)
+  -- The gate admitted this v1 section. Retain the capture tick only for its
+  -- offer calls, including repetitions. The wire clock wraps at 16 bits.
+  if payload:sub(1,2)~='01' or not payload:find('59..0[1-6]') then return end
+  local source=tonumber(payload:sub(3,4),16)+256*tonumber(payload:sub(5,6),16)
+  source=tick-(tick-source)%65536
+  local inputs=staged[slot] or {}
+  staged[slot]=inputs
+  local i=source%ring
+  if inputs[i] and inputs[i].source==source then return end -- an identical retransmission
+  local frame,at={source=source},9
+  for j=1,tonumber(payload:sub(7,8),16) do
+   local op,n=tonumber(payload:sub(at,at+1),16),tonumber(payload:sub(at+2,at+3),16)
+   at=at+4
+   if op==T.OP_FFI and offer_hooks[tonumber(payload:sub(at,at+1),16)] then
+    local hex=payload:sub(at,at+2*n-1)
+    frame[hex]=(frame[hex] or 0)+1
+   end
+   at=at+2*n
+  end
+  inputs[i]=frame
+ end
+ local function offered_at(slot,tick,hex)
+  local inputs=staged[slot]
+  if inputs then
+   -- Delivery is ordered per slot. The same bytes may be in flight again.
+   for source=tick-ring+1,tick-1 do
+    local frame=inputs[source%ring]
+    if frame and frame.source==source and (frame[hex] or 0)>0 then
+     frame[hex]=frame[hex]-1
+     return source
+    end
+   end
+  end
+  return tick -- same-step conflicts also apply to local calls
+ end
  -- One due event (the probe's frame, every client): ok, what happened.
  function R.run(slot,op,hex,tick)
   if op==T.OP_FFI then
+   local hook=tonumber(hex:sub(1,2),16)
+   local source=p.coop and offer_hooks[hook] and offered_at(slot,tick,hex)
    local subject,gone=gate.ui_trade_subject(hex)
    if not subject then R.skipped=R.skipped+1;return false,gone end   -- a mismatch or a decode error stops natively
    local no=R.authority(slot,subject,'ffi',{})
    if no then R.skipped=R.skipped+1;return false,'ffi '..no end
+   local key
+   if source then
+    -- ui_trade_subject validated the container reference and length-prefixed ware.
+    local at=3+K.REF_HEX
+    local n=tonumber(hex:sub(at,at+1),16)
+    key=subject..'/'..hex:sub(at,at+1+2*n)..'/'..(hook%2)
+    for when=source,tick do
+     local prior=changes[when%ring]
+     if prior and prior.tick==when and prior[key] and prior[key]~=slot then
+      R.skipped=R.skipped+1
+      return false,offer_hooks[hook]..' setting_changed'
+     end
+    end
+   end
    local ok,what=gate.ui_trade_run(slot,hex)
+   if ok==1 and key then
+    local i=tick%ring
+    if not changes[i] or changes[i].tick~=tick then changes[i]={tick=tick} end
+    changes[i][key]=slot
+   end
    if ok==1 then R.applied=R.applied+1 else R.skipped=R.skipped+1 end
    return ok==1,what
   end
