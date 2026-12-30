@@ -48,16 +48,18 @@ pub fn manager() {
     count(&STATE.k1_manager_fixed);
 }
 
-/// Whether slot `k` wants CONTEXT_GET_UP held: None while slot 1 is leaving or for out-of-range slots.
-pub(crate) fn getup_wanted(k: u32, slot1_state: FootState, slot_k_seated: bool) -> Option<bool> {
+/// Whether slot `k` wants CONTEXT_GET_UP held: None while slot 1 is leaving or for out-of-range slots. `seated`:
+/// slot k has a seat; for slot 1, X4's own player holds a control position (a chair that is no post counts as
+/// walking).
+pub(crate) fn getup_wanted(k: u32, slot1_state: FootState, seated: bool) -> Option<bool> {
     if k == 1 {
         match slot1_state {
             FootState::SEATED | FootState::DOCKED | FootState::POST => Some(true),
-            FootState::WALKING => Some(false),
+            FootState::WALKING => Some(seated),
             _ => None,
         }
     } else if (2..=LAST_SLOT).contains(&k) {
-        Some(slot_k_seated)
+        Some(seated)
     } else {
         None
     }
@@ -76,7 +78,8 @@ pub fn getup() {
     if c_api::scope_slot() != 0 {
         return;
     }
-    let Some(want) = getup_wanted(k, STATE.state.get(), k >= 2 && c_api::slot_seated(k) != 0) else {
+    let seated = if k >= 2 { c_api::slot_seated(k) != 0 } else { c_api::canon_seated() != 0 };
+    let Some(want) = getup_wanted(k, STATE.state.get(), seated) else {
         return;
     };
     let held = context_held(input::proposed::CONTEXT_GET_UP, input::proposed::REQUESTER_PLAYER_CONTROLLER);
@@ -190,10 +193,12 @@ mod tests {
         assert_eq!(getup_wanted(1, FootState::POST, false), Some(true));
     }
 
-    /// Slot 1 walking withdraws CONTEXT_GET_UP; slot 1 leaving defers to X4's stand-up transition.
+    /// Slot 1 walking withdraws CONTEXT_GET_UP, in a chair that is no post it keeps the key; slot 1 leaving
+    /// defers to X4's stand-up transition.
     #[test]
     fn slot1_walking_withdraws_and_leaving_defers() {
-        assert_eq!(getup_wanted(1, FootState::WALKING, true), Some(false));
+        assert_eq!(getup_wanted(1, FootState::WALKING, false), Some(false));
+        assert_eq!(getup_wanted(1, FootState::WALKING, true), Some(true));
         assert_eq!(getup_wanted(1, FootState::LEAVING, true), None);
     }
 

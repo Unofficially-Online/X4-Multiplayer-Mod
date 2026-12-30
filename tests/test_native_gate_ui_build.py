@@ -498,6 +498,47 @@ class StationMenuTests(unittest.TestCase):
         rows = [r for r in uirep.values(g.logs) if 'BUILDERS' in r or 'MENU_ERROR' in r]
         self.assertEqual(rows, ['UI_BUILD_BUILDERS tick=44 shown=0 now=1', 'UI_BUILD_BUILDERS tick=48 shown=1 now=0'])
 
+    def test_the_menus_read_a_plot_with_the_size_that_is_on_its_way(self):
+        """Players' games, 29 Dec: the slider jumped back to the size from before, the growth was drawn and added again, and past
+        20 km X4 throws the station's build menu away for good."""
+        lua, g = lua_client()
+        lua.execute("""
+          env.ConvertStringTo64Bit=function(s) return s end
+          env.GetComponentData=function(id,what) assert(id=='77' and what=='owner');return 'x4lan_player2' end
+          C.GetMinimumBuildPlotSize=function(id) return {x=1000,y=9000,z=0} end
+          C.GetMinimumBuildPlotCenterOffset=function(id) return {x=0,y=500,z=0} end
+          C.GetBuildPlotPayment=function(id) return 100 end
+          C.GetBuildPlotPrice=function(sector,position,x,y,z,owner) assert(sector==5 and owner=='x4lan_player2');return (x+y+z)/10 end
+          local function stock(station,plots,map)
+            read=(read or 0)+1;with=tostring(plots)..'/'..tostring(map)
+            return {sector=5,position={},isinownedspace=true,fullypaid=true,price=0,affordable=true,size={x=4,y=4,z=4},
+                    dimensions={posX=2,negX=2,posY=2,negY=2,posZ=2,negZ=2},minimumdimensions={posX=1}}
+          end
+          env.Helper={getPlotData=stock}
+          local function look()
+            local d=env.Helper.getPlotData('77',nil,9)
+            local o=d.dimensions
+            return table.concat({o.posX,o.negX,o.posY,o.negY,o.posZ,o.negZ,d.size.x,d.size.y,d.size.z,d.price,tostring(d.affordable),tostring(d.fullypaid),d.minimumdimensions.posX},' ')
+          end
+          B=new_build();B.frame(40)
+          before=look()                                  -- a gate without the method: the stock record
+          gate.ui_build_plot=function(id,...) asked=id..' '..table.concat({...},' ');return unpack(PLOT) end
+          PLOT={0,2000,2000,2000,2000,2000,2000};B.frame(41);B.frame(42);stands=look()
+          PLOT={1,2000,12000,2500,2000,2000,2500};MONEY=1000;way=look()
+          PLOT={2,2000,18000,2000,2000,2000,2000};cut=look()
+          PLOT={nil};off=look()
+          first=env.Helper.getPlotData;B.frame(43);same=env.Helper.getPlotData==first
+          B=new_build();B.frame(44);read=0;PLOT={1,2000,12000,2500,2000,2000,2500};MONEY=1000;again=look();once=read
+          env.Helper.getPlotData=function(...) mod=true;return stock(...) end;B.frame(45);after_mod=look()
+        """)
+        stock = '2 2 2 2 2 2 4 4 4 0 true true 1'
+        self.assertEqual((g.before, g.stands, g.off), (stock, stock, stock))
+        self.assertEqual(g.way, '2 2 12 2 3 2 4 14 5 2200 false false 1')
+        self.assertEqual((g.again, g.once, g.after_mod, g.mod), (g.way, 1, g.way, True))
+        self.assertEqual(g.cut, '2 2 18 2 2 2 4 20 4 2700 false false 1')
+        self.assertEqual((g.asked, g['with'], g.same), ('77 1000 5000 0 500 4000 0', 'nil/9', True))
+        self.assertEqual([r for r in uirep.values(g.logs) if 'MENU_ERROR' in r], [])
+
     def test_a_page_that_does_not_count_again_is_drawn_once(self):
         lua, g = lua_client()
         lua.execute("""
@@ -576,7 +617,7 @@ class StationMenuTests(unittest.TestCase):
     OVERVIEW_WORLD = r'''
       K=X4LAN_UI_BUILD_CORE;now=10;step=0;queue={};calls=0;world={buy=300,sell=900,stock=1000,price=50,on=true};draws=0;said={}
       local function order(name,f) calls=calls+1;queue[#queue+1]={at=step+DELAY,f=f} end
-      Cw={GetContainerBuyLimit=function() return world.buy end,GetContainerSellLimit=function() return world.sell end,
+      Cw={GetContainerBuyLimit=function() return math.min(world.buy or 200,world.cap or 1000) end,GetContainerSellLimit=function() return world.sell end,
         HasContainerBuyLimitOverride=function() return world.buy~=nil end,HasContainerSellLimitOverride=function() return true end,
         GetContainerWareIsBuyable=function() return world.on end,GetContainerWareIsSellable=function() return true end}
       node={properties={slider1=300,slider2=900,max=1000},customdata={nodedata={ware='w'}}}
@@ -584,7 +625,7 @@ class StationMenuTests(unittest.TestCase):
       function node:updateSlider2(v) self.properties.slider2=v end
       H={}
       local function cell(start) return {type='slidercell',id=1,properties={min=0,max=1000,start=start}} end
-      function H.setBuyLimit(m,c,w,v) order('buy',function() world.buy=v end);node:updateSlider1(world.buy) end
+      function H.setBuyLimit(m,c,w,v) order('buy',function() world.buy=v;world.on=true end);node:updateSlider1(world.buy) end
       function H.setSellLimit(m,c,w,v) order('sell',function() world.sell=v end);node:updateSlider2(world.sell) end
       function H.clearBuyLimit() order('clear',function() world.buy=nil end) end
       function H.clearSellLimit() end
@@ -596,11 +637,14 @@ class StationMenuTests(unittest.TestCase):
       function H.onSliderChangedLSOStorageNode(c,n,d,i,v) order('drag',function() world.buy=v end) end
       function H.updateLSOStorageNode(m,n,c,w) n:updateSlider1(world.buy);n:updateSlider2(world.sell) end
       function H.onExpandLSOStorageNode(m,c,_,t,_,d)
-        draws=draws+1
-        if world.on then H.setBuyLimit(m,c,d.ware,world.buy) end
+        draws=draws+1;t.button=world.on and 'remove' or 'create'
+        if world.on then H.setBuyLimit(m,c,d.ware,math.max(1,Cw.GetContainerBuyLimit())) end
         H.LSOStorageNodeBuySlider={ware=d.ware,widget=cell(world.buy)};H.LSOStorageNodeSellSlider={ware=d.ware,widget=cell(world.sell)}
         t.rows={{rowdata='autostorageslider',cell(world.stock)},{rowdata='autobuylimitslider',H.LSOStorageNodeBuySlider.widget},
           {rowdata='autoselllimitslider',H.LSOStorageNodeSellSlider.widget},{rowdata='autobuypriceslider',cell(world.price)}}
+      end
+      function H.buttonStorageBuyProductWare(m,c,w)      -- the page's 'remove buy offer': its two calls, then it is drawn at once
+        H.clearBuyLimit(m,c,w);order('off',function() world.on=false end);m.updateExpandedNode()
       end
       page={name='StationOverviewMenu',shown=true,expandedNode=node,table={},updateExpandedNode=function()
         H.onExpandLSOStorageNode(page,7,nil,page.table,nil,node.customdata.nodedata) end,display=function() end}
@@ -612,7 +656,7 @@ class StationMenuTests(unittest.TestCase):
         for _=1,steps do
           step=step+1;now=now+0.05
           while queue[1] and queue[1].at<=step do table.remove(queue,1).f();R.applied_station=R.applied_station+1 end
-          K.overview_frame(S,p,R,now)
+          K.overview_frame(S,p,R,now,step)
           H.updateLSOStorageNode(page,node,7,'w')
           if page.refreshnode and page.refreshnode<now then page.refreshnode=nil;page.updateExpandedNode() end
         end
@@ -655,6 +699,34 @@ class StationMenuTests(unittest.TestCase):
         ''')
         self.assertEqual((g.a, g.b, g.c), (420, 61, 1))
 
+    def test_a_removed_buy_offer_stays_away(self):
+        # The page is drawn right after the click, while its two calls are on their way and the world still buys the product:
+        # what it writes then would bring the offer back (a player's note on 0.29.5.6, player 2). X4 writes at least 1, so
+        # a limit of 0 in the world, set just now or held there by the storage, is never the value it writes.
+        for delay in (1, 3, 8):
+            for name, before in (('a limit', 'world.buy=300'), ('a limit of 0 set just now', 'world.buy=0'), ('no room', 'world.cap=0;page.updateExpandedNode();run(100)')):
+                with self.subTest(delay=delay, world=name):
+                    lua, g = lua_client()
+                    g.DELAY = delay
+                    lua.execute(self.OVERVIEW_WORLD)
+                    lua.execute(before + ";was=calls;H.buttonStorageBuyProductWare(page,7,'w');run(200)")
+                    self.assertEqual((g.world.on, g.world.buy, g.calls - g.was), (False, None, 2))
+                    lua.execute("H.setBuyLimit(page,7,'w',250);H.buttonStorageBuyProductWare(page,7,'w');H.setBuyLimit(page,7,'w',40);run(200)")
+                    self.assertEqual((g.world.on, g.world.buy), (True, 40))     # what the player asks for himself always goes out
+
+    def test_the_page_is_drawn_again_however_late_its_call_lands(self):
+        # An autosave stops the steps for seconds, a slow line takes more of them: the button kept its old word, and the
+        # next click made the offer again instead of taking it away (rbo-green-0296f12-one, 29 Dec: a save of 4.2 s).
+        for delay, held in ((6, 0), (26, 0), (6, 4.2), (1, 9)):
+            with self.subTest(delay=delay, held=held):
+                lua, g = lua_client()
+                g.DELAY = delay
+                lua.execute(self.OVERVIEW_WORLD)
+                lua.execute(f"H.buttonStorageBuyProductWare(page,7,'w');now=now+{held};run(500);first=page.table.button..tostring(world.on);n=draws")
+                self.assertEqual(g.first, 'createfalse')
+                lua.execute("run(100);H.slidercellStorageWarePriceOverride(7,'w',true,61);run(500)")
+                self.assertEqual(g.draws, g.n)                 # a slider's step long after it is no reason to draw
+
     def test_a_limit_the_world_refused_shows_the_worlds_value_again(self):
         lua, g = lua_client()
         g.DELAY = 6
@@ -668,7 +740,7 @@ class StationMenuTests(unittest.TestCase):
         lua, g = lua_client()
         g.DELAY = 3
         lua.execute(self.OVERVIEW_WORLD)
-        lua.execute("world.on=false;now=now+5;H.slidercellStorageLevelOverride(page,7,'w',500);run(10);low=0;for _,v in ipairs(told) do if v==500 then low=low+1 end end")
+        lua.execute("world.on=false;run(100);H.slidercellStorageLevelOverride(page,7,'w',500);run(10);low=0;for _,v in ipairs(told) do if v==500 then low=low+1 end end")
         self.assertEqual((g.world.sell, g.low, g.draws), (500, 1, 1))   # without a draw
 
     def test_a_page_without_x4s_functions_is_left_alone(self):

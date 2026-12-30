@@ -29,7 +29,7 @@ local core={'sha256','start','boot','load_requested','report','poll','stop','fra
  'ui_guard_pins','ui_guard','ui_guard_status','ui_guard_refusals','ui_compslot','ui_compslot_talk','ui_compslot_seat_hint','ui_compslot_picker','pilot_suited','ui_reload_hold','ui_reload_leave','ended_note','ui_bulk','ui_bulk_hold','ui_bulk_count','ui_bulk_take','ui_bulk_commit','ui_bulk_release','ui_bulk_part','ui_bulk_event_ok','ui_bulk_sweep','ui_bulk_status','ui_plan_events',
  'ui_codes','ui_codes_status',
  'ui_trade_pins','ui_trade_subject','ui_trade_run','ui_trade_scope','ui_trade_scope_end','ui_trade_money','ui_trade_account','ui_trade_frame','ui_trade_status',
- 'ui_build_long','ui_build','ui_build_add','ui_build_flush','ui_build_part','ui_build_step','ui_build_lua_done','ui_build_plan','ui_build_planned','ui_build_frame','ui_build_status','ui_build_refusals','ui_build_sweep','ui_build_sent','ui_build_transfer',
+ 'ui_build_long','ui_build','ui_build_add','ui_build_flush','ui_build_part','ui_build_step','ui_build_lua_done','ui_build_plan','ui_build_planned','ui_build_plot','ui_build_frame','ui_build_status','ui_build_refusals','ui_build_sweep','ui_build_sent','ui_build_transfer',
  'ui_missions','ui_missions_push','ui_missions_run','ui_missions_cue_ref','ui_missions_cue_resolve','ui_missions_frame','ui_missions_state','ui_missions_status','ui_missions_rows',
  'ui_faction_pins','ui_faction','ui_faction_part','ui_faction_run','ui_faction_frame','ui_faction_state','ui_faction_status','ui_faction_refusals','ui_faction_view','player_settings',
  'ui_inventory','ui_inventory_scope','ui_inventory_player','ui_inventory_kinds','ui_inventory_status',

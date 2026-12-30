@@ -3,7 +3,7 @@
 use x4::data::input;
 
 use super::ids_resolve::id;
-use super::posts_resolve::seated_off_controls;
+use super::posts_resolve::{in_chair, seated_off_controls};
 use super::state::{STATE, count};
 use super::types::{FootState, ReplayId, kind};
 use super::{c_api, fail_async, input_object};
@@ -70,6 +70,10 @@ pub fn note_replay(kind_of: u32, id_of: u32, tick: u64) {
             }
             STATE.state.set(FootState::LEAVING);
             STATE.leave_tick.set(tick);
+            STATE.transition_tick.set(tick);
+        } else if in_chair() {
+            // It stays walking: X4 stands it up a moment later.
+            count(&STATE.chair_leaves);
             STATE.transition_tick.set(tick);
         }
     }

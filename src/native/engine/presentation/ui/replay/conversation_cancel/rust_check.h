@@ -21,6 +21,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_phase_hits), volatile
 _Static_assert(_Generic(&(cvc_phase_hits), volatile int64_t (*)[CVC_PHASES]: 1, default: 0) == 1, "c_api.rs state cvc_phase_hits: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_dialog), volatile int64_t[12]), "c_api.rs state cvc_dialog: not the C type");
 _Static_assert(_Generic(&(cvc_dialog), volatile int64_t (*)[12]: 1, default: 0) == 1, "c_api.rs state cvc_dialog: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvc_page_until), uint64_t), "c_api.rs state cvc_page_until: not the C type");
+_Static_assert(_Generic(&(cvc_page_until), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state cvc_page_until: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvc_page_kept), volatile int64_t), "c_api.rs state cvc_page_kept: not the C type");
+_Static_assert(_Generic(&(cvc_page_kept), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state cvc_page_kept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_skip_applied), volatile int64_t), "c_api.rs state cvc_skip_applied: not the C type");
 _Static_assert(_Generic(&(cvc_skip_applied), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state cvc_skip_applied: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_skip_refused), volatile int64_t), "c_api.rs state cvc_skip_refused: not the C type");
@@ -37,5 +41,6 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_install), int (void))
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_intact), int (void)), "c_api.rs function cvc_intact: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_restore), void (void)), "c_api.rs function cvc_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_pins), int (void)), "c_api.rs function cvc_pins: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvc_page_asked), void (void)), "c_api.rs function cvc_page_asked: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_rule), int (size_t ret_rva)), "c_api.rs function cvc_rule: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvc_dispatch), uint8_t (size_t ret_rva, void *manager, uint8_t force)), "c_api.rs function cvc_dispatch: not the C prototype");

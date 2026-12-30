@@ -238,6 +238,6 @@ x4::c_api! {
     layouts {
         type phelm_fns = Functions { occupant: occupant, room_occupant: room_occupant, aipilot: aipilot, at_work: at_work, other_post: other_post, param: param, value: value, signal: signal, allocate: allocate, post: post };
         type phelm_due_entry = Due { npc: npc, id: id, kind: kind };
-        type phelm_slot = HelmSlot { left: left, returned: returned, waited: waited, refused: refused, kept: kept, held: held, due: due, dues: dues };
+        type phelm_slot = HelmSlot { left: left, returned: returned, first: first, refused: refused, kept: kept, held: held, due: due, dues: dues };
     }
 }

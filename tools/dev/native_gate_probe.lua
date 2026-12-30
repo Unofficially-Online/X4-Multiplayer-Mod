@@ -434,6 +434,16 @@ do
   DebugError('[X4LAN] NATIVE_GATE PICTURE_DESK_TEST kind='..desk[1]..' ms='..desk[2]..' from='..desk[3]..' to='..desk[4])
  end
 end
+-- Frame generation rests while the window is left (presentation/render/framegen_left.h; ON BY DEFAULT in sessions; false: an A/B
+-- switch). This PC's picture only. A gate without it says so.
+do
+ local rest=cfg.native_gate_framegen_left
+ if rest~=nil and rest~=false then
+  assert(rest==true,'native_gate_framegen_left must be true or false')
+  if gate.framegen_left then assert(gate.framegen_left(1)==1,'framegen left refused')
+  else DebugError('[X4LAN] NATIVE_GATE FRAMEGEN_LEFT_ABSENT (this gate has none: frame generation goes on behind a left window)') end
+ end
+end
 -- The HUD boxes of an earlier UI of this X4 (presentation/ui/hud_boxes.h): a UI loaded again after the player left the game
 -- (the Escape menu's Exit to main menu) says whether its target system's Lua state ended under the module (closed=: the
 -- sentinel's finalizer) or was found gone (gone=). Logged only after an injection.
@@ -3566,7 +3576,15 @@ do
   if w:sub(1,18)=='is_saving_possible' then return math.min(tonumber(w:match('^is_saving_possible_(%d+)$')) or 0,250) end
   return 255
  end
+ -- X4's reason 9 is two things: a full-screen scene (SCENE, a code of the reports alone) and a video call or a line somebody
+ -- speaks (9). TRIES: second tries behind a call, 3600 ticks in all; count: the tries a call has asked for (row calls=).
+ ticklog.call={SCENE=249,TRIES=12,count=0}
+ function ticklog.call.code(code)
+  local ok,row=pcall(function() return code==9 and gate.md_fullscreen_status and gate.md_fullscreen_status() end)
+  return ok and row and (tonumber(tostring(row):match(' live=(%d+)')) or 0)>0 and ticklog.call.SCENE or code
+ end
  local function refusal_word(code)
+  if code==ticklog.call.SCENE then return 'is_saving_possible_9' end
   if code==251 then return 'engine_save_pending' elseif code==252 then return 'arm' elseif code==255 then return 'failed' end
   return code==0 and 'is_saving_possible' or 'is_saving_possible_'..code
  end
@@ -3608,15 +3626,18 @@ do
   end
  end
  -- Slot k could not make the save of tick T (code: refusal_code), applied at tick on every client alike: again RETRY ticks on,
- -- unless somebody made it. Five times at most. A talk or a call (X4's codes 6 and 7) or a scene (9; 10 is a question on
- -- one's own monitor) leaves this autosave out, for good and for everybody, whatever another client says of it: the next one
- -- comes at its time (main, 26 Dec). Row PERIODIC_SAVE left_out, once. Behind a talk that this autosave has ended itself
- -- (X4LAN_TALK.ended) 6 and 7 are refusals like any other: its last words are still spoken.
+ -- unless somebody made it. Five times at most. A talk (X4's codes 6 and 7) or a full-screen scene (ticklog.call.SCENE; 10
+ -- is a question on one's own monitor) leaves this autosave out, for good and for everybody, whatever another client says of
+ -- it: the next one comes at its time (main, 26 Dec). Row PERIODIC_SAVE left_out, once. Behind a talk that this autosave has
+ -- ended itself (X4LAN_TALK.ended) 6 and 7 are refusals like any other: its last words are still spoken. A video call or a
+ -- spoken line (9) is over in seconds and no try disturbs it: tried again like any other refusal, ticklog.call.TRIES times,
+ -- and only then left out (main, 29 Dec: a call of 1,000 ticks had cost a whole interval).
  -- Which reports come first is no matter: any of them can start the retry, and tries moves only when a save is prepared.
  local function refusal_heard(k,T,code,tick)
-  local busy=(code==6 or code==7) and not X4LAN_TALK.ended and 'talk' or (code==9 or code==10) and 'scene' or nil
+  local busy=(code==6 or code==7) and not X4LAN_TALK.ended and 'talk' or
+   (code==ticklog.call.SCENE or code==10) and 'scene' or code==9 and tries>=ticklog.call.TRIES and 'call' or nil
   local why=code==255 and 'no_use' or holds.T and holds.T>=T and 'made' or tick>T+SETTLED and 'late' or X4LAN_TALK.out==T and 'left_out' or
-   not busy and tries>=5 and 'tries' or nil
+   not busy and code~=9 and tries>=5 and 'tries' or nil
   if busy and not why then
    if again==T+RETRY then again,tries=nil,0 end   -- (another client's own refusal, heard first)
    X4LAN_TALK.out,X4LAN_TALK.count=T,X4LAN_TALK.count+1
@@ -3625,9 +3646,12 @@ do
   end
   if why=='left_out' and busy then return end
   -- (a retry that has just been, heard of at once without the input wire, is none that comes; one behind a join comes sooner)
-  if not why and (not again or again<=tick+1 or again>T+RETRY) then again=T+RETRY end
+  if not why and (not again or again<=tick+1 or again>T+RETRY) then
+   again=T+RETRY
+   if code==9 then ticklog.call.count=ticklog.call.count+1 end
+  end
   ticklog.write('PERIODIC_SAVE_RETRY tick='..T..' to='..(why and 0 or again)..(why and ' for='..why or '')..' slot='..k..
-   ' why='..refusal_word(code)..' tries='..tries..' at='..tick)
+   ' why='..refusal_word(code)..' tries='..tries..' at='..tick..(code==9 and ' calls='..ticklog.call.count or ''))
  end
  local function u32le(v) return string.format('%02x%02x%02x%02x',v%256,math.floor(v/256)%256,math.floor(v/65536)%256,math.floor(v/16777216)%256) end
  local function u32at(hex,i) local b=function(j) return tonumber(hex:sub(2*j-1,2*j),16) end;return b(i)+256*b(i+1)+65536*b(i+2)+16777216*b(i+3) end
@@ -3636,13 +3660,14 @@ do
   for slot,v in pairs(holds) do if slot~='T' then parts[#parts+1]=slot..':'..v end end
   table.sort(parts)
   return next_ok..'|'..tostring(holds.T or 0)..'|'..(#parts>0 and table.concat(parts,',') or '-')..'|'..tostring(every or '-')..
-   '|'..tostring(again or '-')..'|'..tries..'|'..(ticklog.save_multiple or 0)
+   '|'..tostring(again or '-')..'|'..tries..'|'..(ticklog.save_multiple or 0)..'|'..ticklog.call.count
  end
  function ticklog.save_adapt_restore(text)
-  local n,T,list,now,retry,count,multiple=tostring(text):match('^(%d+)|(%d+)|([^|]*)|([%d%-]+)|([%d%-]+)|(%d+)|(%d+)$')
+  local n,T,list,now,retry,count,multiple,calls=tostring(text):match('^(%d+)|(%d+)|([^|]*)|([%d%-]+)|([%d%-]+)|(%d+)|(%d+)|(%d+)$')
   assert(n,'periodic save: join state '..tostring(text))
   next_ok=tonumber(n);holds={T=tonumber(T)~=0 and tonumber(T) or nil}
   every,again,tries,ticklog.save_multiple=tonumber(now),tonumber(retry),tonumber(count),tonumber(multiple)
+  ticklog.call.count=tonumber(calls)
   for k,v in list:gmatch('(%d+):(%d+)') do holds[tonumber(k)]=tonumber(v) end
  end
  -- A report of slot k, whatever it says, applied at tick on every client alike.
@@ -3746,10 +3771,10 @@ do
    else
     -- X4's own refusal: every client hears of it and decides alike (refusal_heard)
     local T=armed
-    local code=refusal_code(why)
+    local code=ticklog.call.code(refusal_code(why))
     local waits=report(T,REFUSED+code,tick)
-    -- (a talk or a scene is nobody's fault: one row, left_out, no error)
-    if not (code==6 or code==7 or code==9) then ticklog.loud('PERIODIC_SAVE_FAILED','tick='..T..' state='..tostring(state)..' why='..tostring(why)..
+    -- (a talk, a call or a scene is nobody's fault: no error row)
+    if not (code==6 or code==7 or code==9 or code==ticklog.call.SCENE) then ticklog.loud('PERIODIC_SAVE_FAILED','tick='..T..' state='..tostring(state)..' why='..tostring(why)..
      ' retry='..(waits and 'asked' or again==T+RETRY and again or 0)..' at='..tick,false) end
    end
    armed=nil

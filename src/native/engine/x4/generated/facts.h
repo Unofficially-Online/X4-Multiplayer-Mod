@@ -3401,6 +3401,9 @@ static const x4_function x4_pin_player_lrs_ping_met = {0x6d0f70u, 0xa9u, "d3bc34
 /* audited: a long-range memory takes an object's ID (memory, ID, seconds it lasts, -1 for good): 1 when it was new */
 #define X4_RVA_PLAYER_LRS_MEMORY_ADD 0x727d80u
 static const x4_function x4_fn_player_lrs_memory_add = {0x727d80u, 0x26au, "611f3b1e98ca8c6a0ecee1795403c2a1ec79ab969d2aea0229120fddb30afd0a", "player.lrs_memory_add"};
+/* audited: what a player's long-range scans found within a place (player, list, place, filter): only reads */
+#define X4_RVA_PLAYER_LRS_FOUND_WITHIN 0x728f20u
+static const x4_function x4_pin_player_lrs_found_within = {0x728f20u, 0xcu, "b6a6d00d9ef9d366b2550e6bc12e1dc51113d64d06a21bbef286e0bfa975a631", "player.lrs_found_within"};
 /* audited: a player remembers an object a ping met (player, object, seconds) and hears of it when it is new */
 #define X4_RVA_PLAYER_LRS_REMEMBER 0x728e40u
 static const x4_function x4_pin_player_lrs_remember = {0x728e40u, 0xd4u, "63fe5fa72137bdb8def8d4d9412845b1e150ff8fc91df716cdfb80e4a89d6028", "player.lrs_remember"};
@@ -20949,6 +20952,9 @@ static const x4_site x4_site_player_control_panel_hack_memory_flush_call = {0x72
 /* audited: the ping's object goes into the player's memory (e8 rel32) */
 #define X4_RVA_PLAYER_LRS_PING_MET_CALL 0x6d1009u
 static const x4_site x4_site_player_lrs_ping_met_call = {0x6d1009u, 0u, NULL, NULL, 0x728e40u, X4_SITE_CALL, 0x00};
+/* audited: the map's drawing asks what the player at it has found (e8 rel32) */
+#define X4_RVA_PLAYER_LRS_MAP_ASKS_CALL 0xdc728eu
+static const x4_site x4_site_player_lrs_map_asks_call = {0xdc728eu, 0u, NULL, NULL, 0x728f20u, X4_SITE_CALL, 0x00};
 #define X4_RVA_PLAYER_LRS_PING_POST_1 0x732a9du /* audited: the scan's post of a ping (e8 rel32) */
 static const x4_site x4_site_player_lrs_ping_post_1 = {0x732a9du, 0u, NULL, NULL, 0x99a3f0u, X4_SITE_CALL, 0x00};
 #define X4_RVA_PLAYER_LRS_PING_POST_2 0x732cf8u /* audited: the scan's post of a ping (e8 rel32) */

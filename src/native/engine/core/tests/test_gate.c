@@ -1397,6 +1397,7 @@ static void test_actor_registry_roles(void) {
 #include "presentation/ui/tests/test_scan_mode.h"
 #include "session/tests/test_seta.h"
 #include "presentation/render/tests/test_picture_wait.h"
+#include "presentation/render/tests/test_framegen_left.h"
 #include "presentation/render/tests/test_parked.h"
 #include "players/slots/tests/test_pilot_deliver.h"
 #include "players/slots/tests/test_pilot_place.h" /* a slot's place events for the scripts nobody owns */
@@ -2082,6 +2083,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_display_clock_main();
     test_scan_mode();
     test_picture_wait();
+    test_framegen_left();
     test_scan_mode_hud();
     test_seta();
     test_park();

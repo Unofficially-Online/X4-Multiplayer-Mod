@@ -1226,6 +1226,20 @@ function K.friendly_passenger_check(p,S,id,why)
  end
  return true,nil
 end
+-- What a refused click says to this PC's player. A fast travel out of a seat is no missing feature: up first.
+function K.refused_text(p,name)
+ local gate,slot=p.gate,p.own_slot or 1
+ if name=='TeleportPlayerTo' and gate.pilot_foot_walking then
+  local sits
+  if slot<2 then
+   pcall(ffi.cdef,'bool CanPlayerStandUp(void);')
+   local ok,can=pcall(function() return p.C.CanPlayerStandUp() end)
+   sits=ok and can
+  else sits=gate.pilot_foot_walking(slot)~=1 and not (gate.pilot_suited and gate.pilot_suited(slot)==1) end
+  if sits then return 'Stand up first (Get Up, Shift+D), then travel.',true end
+ end
+ return 'Multiplayer: '..name..' is not shared between the players yet - nothing happened.'
+end
 function K.map_teleport(p,S)
  for _,decl in ipairs({'const char* CanTeleportPlayerTo(UniverseID,bool,bool);',
    'bool TeleportPlayerTo(UniverseID,bool,bool,bool);','bool CanPlayerStandUp(void);','bool GetUp(void);',
@@ -1256,13 +1270,18 @@ function K.map_teleport(p,S)
   if not ref then report(S.tick,id,'missing','Teleport destination unavailable.');return end
   pending={id=id,ref=ref,expires=S.tick+120}
  end
+ -- On foot, and not in a chair: in one that is no post (the captain's quarters of a parked ship, a station's room) the
+ -- gate still says player 1 walks, and X4's own player, theirs, can stand up.
+ local function walks()
+  return gate.pilot_foot_walking(slot)==1 and not (slot==1 and C.CanPlayerStandUp())
+ end
  local function frame(tick)
   local q=pending
   if not q then return end
   if tick>=q.expires then
    pending=nil;report(tick,q.id,'timeout','Could not stand up to teleport.');return
   end
-  if q.standing and gate.pilot_foot_walking(slot)~=1 then return end
+  if q.standing and not walks() then return end
   pending=nil
   local ok,result=S.click(function()
    if S.ctx.ref(q.id)~=q.ref then return 'changed' end
@@ -1273,7 +1292,7 @@ function K.map_teleport(p,S)
     if not allow then return 'denied_'..tostring(reason or why) end
     force=true
    end
-   if gate.pilot_foot_walking(slot)==1 then
+   if walks() then
     return C.TeleportPlayerTo(q.id,false,true,force) and 'sent' or 'refused'
    end
    if not q.standing and gate.pilot_suited and gate.pilot_suited(slot)==1 then
@@ -4313,8 +4332,9 @@ function K.session(p)
    end
    if last and p.notify and (not notice_at or tick-notice_at>=K.GUARD_NOTICE_TICKS) then
     notice_at=tick
-    pcall(p.notify,'Multiplayer: '..last..' is not shared between the players yet - nothing happened.')
-    S.say('That is not shared between the players yet: nothing happened.')
+    local words,seated=K.refused_text(p,last)
+    pcall(p.notify,words)
+    S.say(seated and words or 'That is not shared between the players yet: nothing happened.')
    end
   end
   if tick%120==0 then log('UI_GUARD_STATUS tick='..tick..' '..tostring(gate.ui_guard_status())) end

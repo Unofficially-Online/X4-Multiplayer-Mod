@@ -60,6 +60,8 @@ static void pfbody_status_room(status_row *row) {
     status_append_text(row, "/");
     status_append_i64(row, pfbody_room_notices);
     status_int(row, "attn", pfbody_drive_attention);
+    status_key(row, "room_sat"); /* a transporter's changes X4's player at the controls stayed out of */
+    status_append_i64(row, pfbody_rooms_sat);
     status_key(row, "travel");
     status_append_int(row, pftr_installed);
     status_append_text(row, "/");

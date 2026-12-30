@@ -50,6 +50,7 @@ fn docks(row: &mut Row<'_>) {
     row.append_i64(n(&STATE.dock_sits)).append_text("/").append_i64(n(&STATE.dock_getups));
     row.i64("dock_inside", n(&STATE.dock_inside));
     row.key("reseat").append_i64(n(&STATE.reseats)).append_text("/").append_i64(n(&STATE.foreign));
+    row.i64("carrier_seat", n(&STATE.carrier_seats));
     row.i64("docked_seats", c_api::docked_seats());
     row.i64("dock_left", n(&STATE.dock_leftovers));
     row.i64("giveback", n(&STATE.giveback_drops));

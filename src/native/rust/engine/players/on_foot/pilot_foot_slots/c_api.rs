@@ -8,7 +8,8 @@ use x4::{Address, CText, Row};
 
 use super::state::STATE;
 use super::types::{
-    CHAIR_DOMAIN, ChairSlot, FootSlot, LAST_SLOT, Pose, RECEIPT_DOMAIN, SEAT_CLICK, SEAT_TOLD, TextView,
+    CHAIR_DOMAIN, ChairSlot, FootSlot, LAST_SLOT, Pose, RECEIPT_DOMAIN, SEAT_ABOARD, SEAT_CLICK, SEAT_TOLD,
+    TOLD_ABOARD, TextView,
 };
 use super::{
     bank_apply, chair_apply, docks_resolve, fail_async, lua_export, pass_apply, pins_verify, posts_apply,
@@ -438,6 +439,7 @@ x4::c_api! {
         pfslot_owner_test: Option<extern "C" fn(*mut u8, *mut u8) -> c_int> = STATE.owner_test;
         pfslot_reseats: Volatile<i64> = STATE.reseats;
         pfslot_foreign: Volatile<i64> = STATE.foreign;
+        pfslot_carrier_seats: Volatile<i64> = STATE.carrier_seats;
         pfslot_post_sits: Volatile<i64> = STATE.post_sits;
         pfslot_post_getups: Volatile<i64> = STATE.post_getups;
         pfslot_aboard_sits: Volatile<i64> = STATE.aboard_sits;
@@ -475,7 +477,9 @@ x4::c_api! {
         fn pfslot_ship_docked(ship: *mut u8) -> c_int = docks_resolve::ship_docked(at(ship));
         fn pfslot_seat_docked(ship: *mut u8) -> c_int = docks_resolve::seat_docked(at(ship));
         fn pfslot_ship_of(c: *mut u8) -> *mut u8 = ships_resolve::ship_of(at(c)).as_c();
-        fn pfslot_ship_at(k: c_uint, own: c_int) -> *mut u8 = ships_resolve::ship_at(k, own != 0).as_c();
+        fn pfslot_ship_aboard(k: c_uint) -> *mut u8 = ships_resolve::ship_aboard(k).as_c();
+        fn pfslot_carrier(k: c_uint) -> *mut u8 = ships_resolve::carrier(k).as_c();
+        fn pfslot_ship_at(k: c_uint, probe: c_int) -> *mut u8 = ships_resolve::ship_at(k, probe != 0).as_c();
         fn pfslot_ship_here(k: c_uint) -> *mut u8 = ships_resolve::ship_here(k).as_c();
         fn pfslot_at_controls(j: c_uint, ship: *mut u8) -> c_int = flag(ships_resolve::at_controls(j, at(ship)));
         fn pfslot_p1_place() -> *mut u8 = ships_resolve::p1_place().as_c();
@@ -637,6 +641,7 @@ x4::c_api! {
             "fpres_named(faction, \"player\") || fpres_pool_faction(faction)";
         fn own_companies() -> c_int = "uibuild_factions";
         fn player_faction_now() -> Address = "(unsigned char *)*uitrade_player_faction()";
+        fn death_event(kind: CText, k: c_uint) = "pdeath_event(kind, k)";
         fn helm_sit(k: c_uint, told: c_int) -> c_int = "phelm_sit(k, told)";
         fn helm_stand(k: c_uint) = "phelm_stand(k)";
         fn helm_failed() -> c_int = "phelm_failed";
@@ -651,6 +656,8 @@ x4::c_api! {
         PFOOT_GET_UP = data::input::proposed::ACTION_GET_UP;
         PFOOT_SEAT_CLICK = SEAT_CLICK;
         PFOOT_SEAT_TOLD = SEAT_TOLD;
+        PFOOT_SEAT_ABOARD = SEAT_ABOARD;
+        PFOOT_TOLD_ABOARD = TOLD_ABOARD;
         PFOOT_BANK = data::walking_bank::global::INSTANCE.rva;
         PFOOT_BANK_SIZE = BANK_SIZE;
         PFOOT_COUNTER = data::walking_bank::global::SEAT_COUNT.rva;

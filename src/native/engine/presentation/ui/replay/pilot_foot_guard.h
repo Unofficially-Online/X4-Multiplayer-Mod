@@ -36,8 +36,7 @@ static int pfoot_claim_decide(unsigned index, const uint64_t *frame, uint64_t *r
         return 1;
     }
     /* Slot 1 sitting, in this client's local phase: the click becomes this tick's GET_UP key. */
-    if (pnat_is_live() && pstk_capturing && pstk_capture_slot == 1 &&
-        (pfoot_state == PFOOT_SEATED || pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST) &&
+    if (pnat_is_live() && pstk_capturing && pstk_capture_slot == 1 && pfoot_sits() &&
         pstk_record_event(0u, PFOOT_GET_UP, 0u)) {
         InterlockedIncrement64(&pfoot_getups_claimed);
         *ret = 1;

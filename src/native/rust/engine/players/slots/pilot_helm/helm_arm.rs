@@ -41,7 +41,7 @@ fn refuse(why: CText) -> bool {
 fn slots_clear() {
     let empty = Due { npc: x4::Address::NULL, id: 0, kind: Signal(0), pad: 0 };
     for helm in &STATE.slots {
-        for counter in [&helm.left, &helm.returned, &helm.waited, &helm.refused, &helm.kept, &helm.held] {
+        for counter in [&helm.left, &helm.returned, &helm.first, &helm.refused, &helm.kept, &helm.held] {
             counter.store(0, Ordering::Relaxed);
         }
         helm.due.set([empty; DUES]);

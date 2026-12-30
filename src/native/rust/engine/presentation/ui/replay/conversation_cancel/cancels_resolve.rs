@@ -5,7 +5,7 @@ use x4::os;
 
 use super::c_api;
 use super::state::{STATE, bump};
-use super::types::{CancelFn, RULE_KEPT, RULE_OWNER, RULE_PASSED, SITES, TRAMPOLINE};
+use super::types::{CancelFn, PAGE_STEPS, RULE_KEPT, RULE_OWNER, RULE_PASSED, SITES, TRAMPOLINE};
 
 /// The menu site of this cancel, if any.
 fn site_of(ret_rva: usize) -> Option<usize> {
@@ -31,6 +31,17 @@ pub fn owned_elsewhere() -> bool {
     owner != own
 }
 
+/// The talk of this client's player asks for its page (conversation_owner's menu slot). X4 only notes that; its Lua shows the
+/// page behind the step, and shuts the menu that stood there.
+pub fn page_asked() {
+    STATE.page_until.set(c_api::step_now() + PAGE_STEPS);
+}
+
+/// An end of the talk by `site` in step `now` comes from that menu's closing: it opens X4's small menu, by Lua's OpenMenu.
+fn page_comes(site: Option<usize>, now: u64, until: u64) -> bool {
+    until != 0 && now <= until && site == Some(0)
+}
+
 /// The owner's menu can open only after its cancel has entered replay.
 fn queue_cancel(rule: i32, send: impl FnOnce() -> i32) -> bool {
     rule == RULE_OWNER && send() != 0
@@ -48,6 +59,10 @@ pub fn resolve_cancel(ret_rva: usize, manager: Opaque, force: u8) -> u8 {
     }
     if rule == RULE_KEPT {
         bump(&STATE.kept);
+        return 1;
+    }
+    if rule == RULE_OWNER && page_comes(site_of(ret_rva), c_api::step_now(), STATE.page_until.get()) {
+        bump(&STATE.page_kept);
         return 1;
     }
     if queue_cancel(rule, || c_api::send_kind(super::types::KINDS[1])) {
@@ -75,7 +90,15 @@ fn trampoline() -> CancelFn {
 
 #[cfg(test)]
 mod tests {
-    use super::{RULE_KEPT, RULE_OWNER, RULE_PASSED, queue_cancel};
+    use super::{RULE_KEPT, RULE_OWNER, RULE_PASSED, page_comes, queue_cancel};
+
+    /// Only Lua's OpenMenu, only while the page comes up, and never without a page.
+    #[test]
+    fn the_talks_own_page_ends_no_talk() {
+        assert!(page_comes(Some(0), 100, 102) && page_comes(Some(0), 102, 102));
+        assert!(!page_comes(Some(0), 103, 102) && !page_comes(Some(0), 0, 0));
+        assert!(!page_comes(Some(1), 100, 102) && !page_comes(None, 100, 102));
+    }
 
     /// The other menu paths must never attempt to send a cancel.
     #[test]

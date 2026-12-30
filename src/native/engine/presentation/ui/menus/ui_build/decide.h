@@ -91,6 +91,7 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
     }
     uibuild_writer w;
     unsigned flags = 0;
+    float want[UIBUILD_HALVES], stands[UIBUILD_HALVES];
     for (int attempt = 0; attempt < 2; attempt++) {
         uibuild_writer_start(&w);
         if (!uibuild_encode(c, frame, &w)) {
@@ -98,6 +99,9 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
             *ret = neutral;
             return 1;
         }
+        const uint64_t station = uiguard_arg(frame, 0);
+        const int wish = uibuild_is_resize(c) && uibuild_plot_wish(station, &w, want, stands);
+        const unsigned reach = wish ? UIBUILD_FLAG_REACH : 0;
         flags = 0;
         if (c->after && uibuild_open_records) {
             unsigned k = uibuild_open_claim[uibuild_open_records - 1];
@@ -105,8 +109,11 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
                 flags |= UIBUILD_FLAG_AFTER;
             }
         }
-        int appended = uibuild_append('N', (unsigned)(c - uibuild_claims), flags, w.b, w.n, &w);
+        int appended = uibuild_append('N', (unsigned)(c - uibuild_claims), flags | reach, w.b, w.n, &w);
         if (appended > 0) {
+            if (wish) {
+                x4plot_sent(station, want, stands, stats.issued);
+            }
             break;
         }
         if (appended == 0 || attempt || !uibuild_open_records) {
@@ -176,8 +183,8 @@ static int uibuild_add_lua(unsigned id, const unsigned char *payload, unsigned l
 /* A native HoloMap build-plot move (BuildPlotPlacementMapBehavior::apply_build_plot_placement) captured in a
  * local UI phase: station, target sector, plot box (48B) and sector-relative transform (64B) into the open
  * batch. 1 = queued, 0 = refused (noted in the refusal ring). */
-static int uibuild_capture_plot(uint64_t station_id, uint64_t sector_id,
-                                const unsigned char *plot_box, const unsigned char *transform) {
+static int uibuild_capture_plot(uint64_t station_id, uint64_t sector_id, const unsigned char *plot_box,
+                                const unsigned char *transform) {
     if (!uibuild_armed || !(uirep_families & UIREP_FAMILY_BUILD)) {
         return 0;
     }

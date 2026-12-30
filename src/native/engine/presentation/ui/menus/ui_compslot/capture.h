@@ -13,16 +13,17 @@ static int uics_refuse(unsigned index, uint64_t *ret) {
 /* Slot k's click on its own seat into its stock record (header, seat): GET_UP marked as the seat's, never the
  * key. The value carries the seat's control position, plus one, above the low byte (0: the pilot's seat), so
  * a secondary post's seat sits the slot at that post (players/on_foot/pilot_foot_slots.h pfslot_sit_down).
- * With sector loading on the pilot's seat goes as this PC has it (c_kept_seat.h). */
-static int uics_seat_record_at(int position, int fallback) {
+ * With sector loading on the pilot's seat goes as this PC has it (c_kept_seat.h). carried: a seat of the ship that
+ * carries the slot's own (uics_seat_carried). */
+static int uics_seat_record_at(int position, int fallback, int carried) {
     if (!pnat_is_live()) {
         return 0;
     }
-    const int walked = uics_seat_walked(position, fallback); /* in another ship: an event of its own */
+    const int walked = uics_seat_walked(position, fallback, carried); /* another ship: an event of its own */
     if (walked) {
         return walked > 0;
     }
-    const uint32_t value = PFOOT_SEAT_CLICK | (uics_seat_word(position) << 8);
+    const uint32_t value = PFOOT_SEAT_CLICK | (uics_seat_word(position, carried) << 8);
     /* The target action and the pick can arrive in either order in this record.
      * A real action takes priority over a fallback. A plain GET_UP is a key. */
     for (unsigned i = 0; i < pstk_build.count; i++) {
@@ -38,8 +39,8 @@ static int uics_seat_record_at(int position, int fallback) {
     }
     return pstk_record_event(PSTK_ACTION, PFOOT_GET_UP, value);
 }
-static int uics_seat_record(void) {
-    return uics_seat_record_at(uics_seen_position, 0);
+static int uics_seat_record(int carried) {
+    return uics_seat_record_at(uics_seen_position, 0, carried);
 }
 /* What a peeked action of this client's slot becomes: slot k's own seat its sit-down, an allowed class the
  * event. ok is the caller's answer for "done": the export's true, the Lua function's no results. */
@@ -49,7 +50,7 @@ static int uics_capture(unsigned index, uint64_t *ret, uint64_t ok, uint64_t com
     if (pstk_capture_slot >= 2 && klass == UICS_CLASS_CONTROL) {
         const unsigned char *component = uirep_component(component_id);
         const char *term = uics_seat_term(pstk_capture_slot, klass, component);
-        if (!term && uics_seat_record()) {
+        if (!term && uics_seat_record(uics_seat_carried(pstk_capture_slot, component))) {
             uiguard_detail[0] = 0;
             InterlockedIncrement64(&uics_seat_clicks);
             *ret = ok;

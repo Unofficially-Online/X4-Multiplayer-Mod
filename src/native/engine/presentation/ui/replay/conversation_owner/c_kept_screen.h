@@ -15,15 +15,20 @@ static void cvo_dialog_start(void *listener, void *source, double time) {
     InterlockedIncrement64(&cvo_dialogs_shown);
     cvo_dialog_original(listener, source, time);
 }
+/* The menu slot lets a call through: the talk's own page is counted, and the end rule is told that it comes. */
+static void cvo_menu_pass(uintptr_t return_address) {
+    if (return_address == (uintptr_t)X4P(CVO_MENU_RET)) {
+        InterlockedIncrement64(&cvo_menus_shown);
+        cvc_page_asked();
+    }
+}
 static uint64_t cvo_menu_open(void *ui, void *name, void *c, void *d) {
     const uintptr_t from = (uintptr_t)__builtin_return_address(0);
     if (cvo_menu_hide(from)) {
         InterlockedIncrement64(&cvo_menus_hidden);
         return 0;
     }
-    if (from == (uintptr_t)X4P(CVO_MENU_RET)) {
-        InterlockedIncrement64(&cvo_menus_shown);
-    }
+    cvo_menu_pass(from);
     return cvo_menu_original(ui, name, c, d);
 }
 

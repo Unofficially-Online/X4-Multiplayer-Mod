@@ -242,3 +242,12 @@ X4's own yes, or the export's call that is not instant, waits in `uics_go`; the 
 (gate.ui_compslot_talk's third value, S.talk_click), stands the player up if they sit, asks X4 again and sends the
 instant event. Slot 1's address needs no table row: 0x3664e0 does not read the action, so its pointer (0x38f06f8) is not
 asked. Rows: UI_TELEPORT_KEY, UI_MAP_TELEPORT; `teleport_keys=asked/refused` in the item_keys part of PILOT_INPUTS.
+
+## Player 1's first click on the pilot's seat (29 Dec 2026)
+
+X4's click on the seat of the ship's NPC pilot tells him to leave and seats nobody. uics_seat_way now answers that click
+with two calls in the same step, on every PC: X4's click as it is, then once more with the action's seat type set to one
+nobody has, which finds no occupant and seats the player by the control position (the way built on 24 December for a
+seat the clicking player's PC had seen free). Only X4's pilot position is treated so; every other seat, a free one and a
+pilot who refuses are X4's click alone. The second of two quick clicks finds the player seated and is X4's click alone
+as well. Counted in `helm_first=` (docs/native/history/pilot_helm.md).

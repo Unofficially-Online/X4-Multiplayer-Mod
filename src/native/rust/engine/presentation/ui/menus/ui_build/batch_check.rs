@@ -6,8 +6,8 @@ use x4::{Address, CText};
 use super::arguments_decode::{Marks, decode};
 use super::c_api::{self, RecordReader};
 use super::types::{
-    ARGS, CLAIMS, FAMILY_BUILD, FLAG_AFTER, FLAG_SCOPED, HEAD, KIND_CALL, KIND_LUA, KIND_PLOT, LUA_MAX,
-    PLOT_BOX_BYTES, PLOT_XFORM_BYTES, RECORD_HEAD, RECORDS_MAX, VERSION,
+    ARGS, CLAIMS, FAMILY_BUILD, FLAG_AFTER, FLAG_REACH, FLAG_SCOPED, HEAD, KIND_CALL, KIND_LUA, KIND_PLOT,
+    LUA_MAX, PLOT_BOX_BYTES, PLOT_XFORM_BYTES, RECORD_HEAD, RECORDS_MAX, VERSION,
 };
 
 /// The batch of the received batch at `rx`, walked: true when well-formed, else false with `why`.
@@ -33,7 +33,7 @@ pub fn batch_ok(rx: Address, why: &mut CText) -> bool {
         let n = usize::from(head[3]) | usize::from(head[4]) << 8;
         at += RECORD_HEAD;
         if n > length.wrapping_sub(at)
-            || (kind == KIND_CALL && flags & !FLAG_AFTER != 0)
+            || (kind == KIND_CALL && flags & !(FLAG_AFTER | FLAG_REACH) != 0)
             || (kind == KIND_LUA && flags & !FLAG_SCOPED != 0)
             || (kind == KIND_PLOT && flags != 0)
         {
@@ -67,6 +67,10 @@ pub fn batch_ok(rx: Address, why: &mut CText) -> bool {
         } else if kind == KIND_CALL {
             if id as usize >= CLAIMS || c_api::families() & c_api::claim(id).family == 0 {
                 *why = CText::of(c"ui_build_claim");
+                return false;
+            }
+            if flags & FLAG_REACH != 0 && !c_api::claim(id).name.is(c"ExtendBuildPlot") {
+                *why = CText::of(c"ui_build_batch");
                 return false;
             }
             let mut r = RecordReader::over(rx, at, n as u32, false);

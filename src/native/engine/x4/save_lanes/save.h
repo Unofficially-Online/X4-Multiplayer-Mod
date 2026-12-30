@@ -51,7 +51,7 @@ static const uint32_t svl_site[SVL_SITES] = {SVL_X4_UNIVERSE_AT, SVL_X4_CHILD_AT
 static const uint32_t svl_site_entry[SVL_SITES] = {SVL_X4_UNIVERSE, SVL_X4_CHILD, SVL_X4_CHILD,
                                                    SVL_X4_PASSING, SVL_X4_PASSING,
                                                    SVL_X4_VALUES_END, SVL_X4_VALUES_END};
-static const unsigned svl_site_thunk[SVL_SITES] = {SVL_UNIVERSE_THUNK, SVL_CHILD_THUNK, SVL_CHILD_THUNK,
+static const unsigned svl_site_slot[SVL_SITES] = {SVL_UNIVERSE_THUNK, SVL_CHILD_THUNK, SVL_CHILD_THUNK,
                                                    SVL_PASSING_THUNK, SVL_PASSING_THUNK,
                                                    SVL_REST_THUNK, SVL_REST_THUNK};
 static int32_t svl_site_original[SVL_SITES], svl_site_patched[SVL_SITES];
@@ -197,8 +197,8 @@ static void svl_sites_give(void) {
 /* 1: all of the calls come to us. */
 static int svl_sites_take(void) {
     unsigned on = 0;
-    for (unsigned i = 0; i < SVL_SITES && thunk && thunk_slot_ready(svl_site_thunk[i]); i++) {
-        on += join_precise_take(&svl_site[i], 1, svl_site_entry[i], svl_site_thunk[i], &svl_site_original[i],
+    for (unsigned i = 0; i < SVL_SITES && thunk && thunk_slot_ready(svl_site_slot[i]); i++) {
+        on += join_precise_take(&svl_site[i], 1, svl_site_entry[i], svl_site_slot[i], &svl_site_original[i],
                                 &svl_site_patched[i], &svl_site_taken[i], 1);
     }
     if (on != SVL_SITES) {

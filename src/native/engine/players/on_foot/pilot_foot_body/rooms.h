@@ -6,13 +6,15 @@
  * does; the step posts the room changes. The Player's room handler is wrapped: a walking, parked slot's
  * player changes rooms by its upward pointer and X4's own rebase of its controller. Without the wrapper (a
  * pin differs) the step does not run either: X4's handler would connect the player with no guard.
+ * X4's player at the pilot's seat is not taken along by a transporter: whoever took the seat from afar is still
+ *   where they stood, and the ship's pilot on his way out took them with him into another room.
  * Limits: the room notices to the rooms and other ancestors are not posted; a room change with an offset
  *   is dropped for a slot's player; the Universe's set at +0x240 is not asked. */
 static pfbody_rebase_fn pfbody_rebase; /* the image's at the arming, a test's */
 /* The wrapper installed; the attention of the last driven player (X4's driver wants 5 or more). */
 static int pfbody_room_installed, pfbody_drive_attention = -1;
 static volatile LONG64 pfbody_drives, pfbody_drive_skips, pfbody_rooms_held, pfbody_rooms_passed,
-        pfbody_rooms_moved, pfbody_rooms_home;
+        pfbody_rooms_moved, pfbody_rooms_home, pfbody_rooms_sat;
 static uint64_t pfbody_room_asked; /* the runtime ID of the room the last event for a slot's player named */
 static unsigned char *pfslot_walking_fpc(unsigned k); /* players/on_foot/pilot_foot_slots.h */
 /* X4's own routine on a walking slot's controller: its pose from one parent's frame into another's. */
@@ -126,7 +128,14 @@ static void pfbody_walk_home(unsigned k, int rebase) {
     }
     InterlockedIncrement64(&pfbody_rooms_home);
 }
-/* The Player's room handler: a seated slot's player is moved here or held; any other goes to X4's. */
+/* `player` holds X4's pilot position. */
+static int pfbody_at_controls(const unsigned char *player) {
+    int position = 0, pilot = 0;
+    return x4_player_read_control_position_at(player, &position, 4) &&
+           read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), &pilot, 4) && pilot && position == pilot;
+}
+/* The Player's room handler: a seated slot's player is moved here or held; X4's player at the controls stays when
+ * a transporter would take them along (a change with an offset); any other goes to X4's. */
 static void pfbody_room(void *self, void *target, double time, void *room, void *extra, unsigned char a,
                         unsigned char b) {
     for (unsigned k = 2; self && k <= PILOT_SLOTS; k++) {
@@ -147,6 +156,10 @@ static void pfbody_room(void *self, void *target, double time, void *room, void 
             InterlockedIncrement64(&pfbody_rooms_held);
             return;
         }
+    }
+    if (self && target == self && room && extra && pfbody_at_controls(self)) {
+        InterlockedIncrement64(&pfbody_rooms_sat);
+        return;
     }
     InterlockedIncrement64(&pfbody_rooms_passed);
     ((pfbody_room_fn)(X4P(PFBODY_ROOM_HANDLER)))(self, target, time, room, extra, a, b);

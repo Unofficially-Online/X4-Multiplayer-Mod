@@ -1036,6 +1036,8 @@ int64_t x4pfslot_const_PSTK_ACTION(void);
 int64_t x4pfslot_const_PFOOT_GET_UP(void);
 int64_t x4pfslot_const_PFOOT_SEAT_CLICK(void);
 int64_t x4pfslot_const_PFOOT_SEAT_TOLD(void);
+int64_t x4pfslot_const_PFOOT_SEAT_ABOARD(void);
+int64_t x4pfslot_const_PFOOT_TOLD_ABOARD(void);
 int64_t x4pfslot_const_PFOOT_BANK(void);
 int64_t x4pfslot_const_PFOOT_BANK_SIZE(void);
 int64_t x4pfslot_const_PFOOT_COUNTER(void);
@@ -3487,6 +3489,7 @@ int64_t x4cvc_const_CVC_ID_CLOSE(void);
 int64_t x4cvc_const_CVC_ID_SKIPLINE(void);
 int64_t x4cvc_const_CVC_DIALOG_KEYS(void);
 int64_t x4cvc_const_CVC_OUTCOMES(void);
+int64_t x4cvc_const_CVC_PAGE_STEPS(void);
 int64_t x4cvc_const_CVC_PHASES(void);
 int64_t x4cvc_const_UIMIS_C_BACK(void);
 int64_t x4cvc_const_UIMIS_C_CANCEL(void);
@@ -13686,8 +13689,8 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
-    if (x4phelm_layout_phelm_slot(3u) != (uint64_t)(offsetof(phelm_slot, waited))) {
-        printf("rust shells: players/slots/pilot_helm: phelm_slot: offsetof(phelm_slot, waited) differs\n");
+    if (x4phelm_layout_phelm_slot(3u) != (uint64_t)(offsetof(phelm_slot, first))) {
+        printf("rust shells: players/slots/pilot_helm: phelm_slot: offsetof(phelm_slot, first) differs\n");
         abort();
     }
     ++checked;
@@ -16606,6 +16609,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pfslot_const_PFOOT_SEAT_TOLD() != X4_RUST_CONST_BITS(PFOOT_SEAT_TOLD)) {
         printf("rust shells: players/on_foot/pilot_foot_slots: PFOOT_SEAT_TOLD differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pfslot_const_PFOOT_SEAT_ABOARD() != X4_RUST_CONST_BITS(PFOOT_SEAT_ABOARD)) {
+        printf("rust shells: players/on_foot/pilot_foot_slots: PFOOT_SEAT_ABOARD differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pfslot_const_PFOOT_TOLD_ABOARD() != X4_RUST_CONST_BITS(PFOOT_TOLD_ABOARD)) {
+        printf("rust shells: players/on_foot/pilot_foot_slots: PFOOT_TOLD_ABOARD differs from C's\n");
         abort();
     }
     ++checked;
@@ -36805,6 +36818,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4cvc_const_CVC_OUTCOMES() != X4_RUST_CONST_BITS(CVC_OUTCOMES)) {
         printf("rust shells: presentation/ui/replay/conversation_cancel: CVC_OUTCOMES differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4cvc_const_CVC_PAGE_STEPS() != X4_RUST_CONST_BITS(CVC_PAGE_STEPS)) {
+        printf("rust shells: presentation/ui/replay/conversation_cancel: CVC_PAGE_STEPS differs from C's\n");
         abort();
     }
     ++checked;

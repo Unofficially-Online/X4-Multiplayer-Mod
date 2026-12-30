@@ -207,6 +207,8 @@ pub const PLOT_XFORM_BYTES: usize = 64;
 pub const FLAG_AFTER: u32 = 1;
 /// A Lua record's flag: made inside a construction scope (UIBUILD_FLAG_SCOPED).
 pub const FLAG_SCOPED: u32 = 2;
+/// A resize of a plot ('N'): its two sizes are what the plot shall reach, not what is added (plot_size.rs).
+pub const FLAG_REACH: u32 = 4;
 /// A claim's answer: nothing (UIBUILD_RET_VOID).
 pub const RET_VOID: u8 = 0;
 /// A claim's answer: a bool in the low byte (UIBUILD_RET_BOOL).

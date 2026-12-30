@@ -190,6 +190,10 @@ static int pfslot_get_up(unsigned k, double now, uint32_t value) {
             const int told = seat > PFOOT_SEAT_TOLD && seat - PFOOT_SEAT_TOLD <= 3u
                                      ? (int)(seat - PFOOT_SEAT_TOLD)
                                      : 0;
+            if (!told && seat >= PFOOT_SEAT_ABOARD && seat < 2u * PFOOT_SEAT_ABOARD) {
+                const int named = (int)(seat - PFOOT_SEAT_ABOARD);
+                return pfslot_sit_down_at(k, named ? named - 1 : 0, PFOOT_TOLD_ABOARD);
+            }
             /* Sector loading on: this click means the slot's own ship (another one's goes as an event, ui_compslot),
              * whatever room this PC has it in. */
             if (x4perf_satt_mode() == 2u && pfslot_ship_here(k)) {

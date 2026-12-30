@@ -238,19 +238,19 @@ static void test_phelm_two_worlds(void) {
     phelm_armed = 0;
     assert(!phelm_ask(ship, ship));
     phelm_armed = 1;
-    /* Told: the player sits, or stays on foot, whatever this PC's world is. The NPC here is told to leave. */
+    /* Told: the player sits, or stays on foot at a refusal, whatever this PC's world is. The NPC here is told to leave. */
     for (int world = PHELM_FREE; world <= PHELM_REFUSES; world++) {
         for (int told = PHELM_FREE; told <= PHELM_REFUSES; told++) {
-            const LONG64 apart = phelm_apart, waited = phelms[4].waited, refused = phelms[4].refused;
+            const LONG64 apart = phelm_apart, first = phelms[4].first, refused = phelms[4].refused;
             test_phelm_world(world);
             test_phelm_count = 0;
             pstk_scope_slot = 4;
-            assert(phelm_sit(4, told) == (told == PHELM_FREE));
+            assert(phelm_sit(4, told) == (told != PHELM_REFUSES));
             pstk_scope_slot = 0;
             assert(phelm_flush(4) &&
                    test_phelm_count == (unsigned)(world != PHELM_FREE && told != PHELM_REFUSES));
             assert(phelm_apart == apart + (told != world) &&
-                   phelms[4].waited == waited + (told == PHELM_TAKEN) &&
+                   phelms[4].first == first + (told == PHELM_TAKEN) &&
                    phelms[4].refused == refused + (told == PHELM_REFUSES));
         }
     }
@@ -262,23 +262,20 @@ static void test_phelm_two_worlds(void) {
     test_phelm_asking = 1;
     test_phelm_world(PHELM_TAKEN);
     cvo_talk_local_test = 0;
-    assert(!uics_seat_word(0) && uics_seat_word(pilot) == (uint32_t)pilot + 1u);
+    assert(!uics_seat_word(0, 0) && uics_seat_word(pilot, 0) == (uint32_t)pilot + 1u);
     cvo_talk_local_test = 1;
-    assert(uics_seat_word(0) == PFOOT_SEAT_TOLD + PHELM_TAKEN &&
-           uics_seat_word(pilot) == PFOOT_SEAT_TOLD + PHELM_TAKEN &&
-           uics_seat_word(pilot + 7) == (uint32_t)pilot + 8u);
+    assert(uics_seat_word(0, 0) == PFOOT_SEAT_TOLD + PHELM_TAKEN &&
+           uics_seat_word(pilot, 0) == PFOOT_SEAT_TOLD + PHELM_TAKEN &&
+           uics_seat_word(pilot + 7, 0) == (uint32_t)pilot + 8u);
     test_phelm_world(PHELM_FREE);
-    assert(uics_seat_word(pilot) == PFOOT_SEAT_TOLD + PHELM_FREE);
+    assert(uics_seat_word(pilot, 0) == PFOOT_SEAT_TOLD + PHELM_FREE);
     test_phelm_asking = 0;
     /* ...and out of the value again: on foot as told, although the seat is free here. */
     {
         const pfslot_slot was = pfslots[4];
-        const LONG64 waited = phelms[4].waited, refused = phelms[4].refused, posts = pfslot_post_sits,
-                     clicks = pfslot_seat_clicks;
+        const LONG64 refused = phelms[4].refused, posts = pfslot_post_sits, clicks = pfslot_seat_clicks;
         pfslots[4].walking = 1;
         pstk_scope_slot = 4;
-        assert(pfslot_get_up(4, 1.0, PFOOT_SEAT_CLICK | (PFOOT_SEAT_TOLD + PHELM_TAKEN) << 8) &&
-               phelms[4].waited == waited + 1 && pfslots[4].walking);
         assert(pfslot_get_up(4, 1.0, PFOOT_SEAT_CLICK | (PFOOT_SEAT_TOLD + PHELM_REFUSES) << 8) &&
                phelms[4].refused == refused + 1 && pfslots[4].walking);
         pstk_scope_slot = 0;
@@ -286,7 +283,7 @@ static void test_phelm_two_worlds(void) {
         pfslots[4] = was;
         pfslot_seat_clicks = clicks;
     }
-    /* Player 1: the event's action byte, then X4's click in each world. */
+    /* Player 1: the event's action byte, then X4's click in each world. Told 0 is also sector loading off. */
     {
         static _Alignas(16) unsigned char container[0x40], action[0x20];
         unsigned char *actions[4] = {NULL, NULL, NULL, action};
@@ -319,6 +316,7 @@ static void test_phelm_two_worlds(void) {
         uics_seat_pinned = 1;
         uics_export_test = test_phelm_click_export;
         uics_perform_test[1] = test_phelm_click_perform;
+        uics_seat_sat_test = -1;
         test_phelm_click.container = container;
         for (int world = PHELM_FREE; world <= PHELM_REFUSES; world++) {
             for (int told = 0; told <= PHELM_REFUSES; told++) {
@@ -327,11 +325,13 @@ static void test_phelm_two_worlds(void) {
                 test_phelm_world(world);
                 test_phelm_click.world = world;
                 test_phelm_click.seated = test_phelm_click.left = 0;
+                const LONG64 first = phelms[1].first;
+                const int seat = told ? told : world;
                 const unsigned index = uics_seat_heard(UICS_CLASS_CONTROL, 3u | (unsigned)told << 6, ship);
                 assert(index == 3 && uics_call(UICS_APPLY, 1, "con", index, UICS_CLASS_CONTROL) && uics_ran);
-                assert(test_phelm_click.seated == (told ? told == PHELM_FREE : world == PHELM_FREE));
-                assert(test_phelm_click.left ==
-                       (world == PHELM_TAKEN && (!told || told == PHELM_TAKEN || told == PHELM_FREE)));
+                assert(test_phelm_click.seated == (seat != PHELM_REFUSES));
+                assert(test_phelm_click.left == (world == PHELM_TAKEN && seat != PHELM_REFUSES));
+                assert(phelms[1].first == first + (seat == PHELM_TAKEN));
                 memcpy(&now, action, 8);
                 memcpy(&type, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, 4);
                 memcpy(&position, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION, 4);
@@ -339,6 +339,42 @@ static void test_phelm_two_worlds(void) {
                 assert(uics_seat_way() == UICS_SEAT_CLICK); /* what was told is for one click */
             }
         }
+        /* Sector loading off, nothing told: the first click on the seat its pilot holds sends the pilot away and
+         * seats the player. Another control position in the same ship is X4's click alone. */
+        cvo_talk_local_test = 0;
+        for (int world = PHELM_FREE; world <= PHELM_REFUSES; world++) {
+            const LONG64 first = phelms[1].first;
+            test_phelm_world(world);
+            test_phelm_click.world = world;
+            test_phelm_click.seated = test_phelm_click.left = 0;
+            assert(uics_seat_heard(UICS_CLASS_CONTROL, 3, ship) == 3 &&
+                   uics_call(UICS_APPLY, 1, "con", 3, UICS_CLASS_CONTROL) &&
+                   test_phelm_click.seated == (world != PHELM_REFUSES) &&
+                   test_phelm_click.left == (world == PHELM_TAKEN) &&
+                   phelms[1].first == first + (world == PHELM_TAKEN));
+        }
+        {
+            const LONG64 first = phelms[1].first;
+            const int other = pilot + 7;
+            test_phelm_world(PHELM_TAKEN);
+            test_phelm_click.world = PHELM_TAKEN;
+            test_phelm_click.seated = test_phelm_click.left = 0;
+            memcpy(action + X4_OFF_CONTROL_POSITION_ACTION_POSITION, &other, 4);
+            assert(uics_seat_heard(UICS_CLASS_CONTROL, 3, ship) == 3 &&
+                   uics_call(UICS_APPLY, 1, "con", 3, UICS_CLASS_CONTROL) && !test_phelm_click.seated &&
+                   test_phelm_click.left == 1 && phelms[1].first == first);
+            memcpy(action + X4_OFF_CONTROL_POSITION_ACTION_POSITION, &pilot, 4);
+            /* The second of two quick clicks, the player in the seat and the pilot still in it: nobody sits twice. */
+            uics_seat_sat_test = 1;
+            test_phelm_click.left = 0;
+            assert(uics_seat_heard(UICS_CLASS_CONTROL, 3, ship) == 3 &&
+                   uics_call(UICS_APPLY, 1, "con", 3, UICS_CLASS_CONTROL) && !test_phelm_click.seated &&
+                   test_phelm_click.left == 1 && phelms[1].first == first);
+            uics_seat_sat_test = -1;
+        }
+        assert(phelm_status(text, sizeof(text)) > 0 && strstr(text, " helm_first="));
+        phelms[1].first = 0;
+        cvo_talk_local_test = 1;
         /* A fault inside the call: the type comes back, once. */
         assert(uics_seat_hide(action));
         memcpy(&type, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, 4);
@@ -348,6 +384,7 @@ static void test_phelm_two_worlds(void) {
         assert(type == PHELM_PILOT_TYPE && !uics_seat_hide(NULL));
         uics_seat_unhide();
         test_phelm_asking = 0;
+        uics_seat_sat_test = 0;
         uics_seat_pinned = pinned;
         uics_export_test = export_was;
         uics_perform_test[1] = perform_was;
@@ -468,14 +505,14 @@ static void test_pilot_helm(void) {
     test_phelm_scoped(4, 0);
     phelm_board = 0;
     assert(phelm_flush(4) && !test_phelm_count && phelms[4].held == 1 && phelms[4].left == 1);
-    /* (b) a sit-down on the seat its NPC holds: the slot stays on foot, the NPC leaves (X4's click) */
+    /* (b) a sit-down on the seat its NPC holds: the NPC is told to leave and the slot sits, at the first click */
     test_phelm_count = 0;
     test_phelm_seated = test_phelm_npcs[2];
     test_phelm_aipilot = test_phelm_npcs[2];
     test_phelm_working = 1;
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         const unsigned before = test_phelm_count;
-        assert(test_phelm_scoped(k, 1) == 0 && phelms[k].waited == 1 && phelm_flush(k) &&
+        assert(test_phelm_scoped(k, 1) == 1 && phelms[k].first == 1 && phelm_flush(k) &&
                test_phelm_count == before + 1 && test_phelm_rows[before].target == test_phelm_npcs[2] &&
                test_phelm_rows[before].value == test_phelm_leave_value);
     }
@@ -496,8 +533,8 @@ static void test_pilot_helm(void) {
         memcpy(test_phelm_ships[8] + PHELM_ORDERS + 8, &end, 8);
         memcpy(test_phelm_ships[8] + PHELM_ORDER_NOW, &now, 8);
         assert(test_phelm_scoped(8, 1) == 0 && phelms[8].refused == 1 && phelm_flush(8) && !test_phelm_count);
-        definition[0x115] = 1; /* the player may cancel it: the NPC leaves */
-        assert(test_phelm_scoped(8, 1) == 0 && phelms[8].waited == 2 && phelm_flush(8) &&
+        definition[0x115] = 1; /* the player may cancel it: the NPC leaves, the player sits */
+        assert(test_phelm_scoped(8, 1) == 1 && phelms[8].first == 2 && phelm_flush(8) &&
                test_phelm_count == 1);
         definition[0x115] = 0;
         state = 1;
@@ -547,8 +584,8 @@ static void test_pilot_helm(void) {
     test_phelm_scoped(6, 2);
     assert(phelm_flush(6) && !test_phelm_count && phelms[6].returned == 1);
     /* An L ship's bridge (a class 0x54 room P_k is seated in): the ship's own seat lookup finds nobody, the room's does
-     * (X4's click on the Argon destroyer's commander terminal, 27 Nov). The seat sends that NPC away; a sit-down waits for
-     * it, as the click does; the room is asked only when the ship's lookup finds none and the room is not the ship. */
+     * (X4's click on the Argon destroyer's commander terminal, 27 Nov). The seat sends that NPC away, and so does a
+     * sit-down, which seats the player in the same step; the room is asked only when the ship's lookup finds none and the room is not the ship. */
     {
         void *vt = test_phelm_bridge_vt;
         memset(test_phelm_bridges[6], 0, sizeof(test_phelm_bridges[6]));
@@ -559,11 +596,11 @@ static void test_pilot_helm(void) {
         test_phelm_working = 0;
         test_phelm_count = 0;
         test_phelm_room_asks = 0;
-        const LONG64 left6 = phelms[6].left, waited6 = phelms[6].waited;
+        const LONG64 left6 = phelms[6].left, first6 = phelms[6].first;
         test_phelm_scoped(6, 0);
         assert(phelm_flush(6) && test_phelm_count == 1 && test_phelm_rows[0].target == test_phelm_npcs[3] &&
                phelms[6].left == left6 + 1);
-        assert(test_phelm_scoped(6, 1) == 0 && phelms[6].waited == waited6 + 1 && phelm_flush(6) &&
+        assert(test_phelm_scoped(6, 1) == 1 && phelms[6].first == first6 + 1 && phelm_flush(6) &&
                test_phelm_count == 2 && test_phelm_rows[1].target == test_phelm_npcs[3]);
         assert(test_phelm_room_asks == 2);
         test_phelm_seated = test_phelm_npcs[0];

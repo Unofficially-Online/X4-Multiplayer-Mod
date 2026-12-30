@@ -21,6 +21,7 @@ const LOAD_REPORT: usize = 176;
 
 /// C's gate_original_once: X4's FrameTick once, counted as a native call while the portable wire is set up.
 pub fn original_once(original: TickFn, frame: Opaque, loading: u8) {
+    c_api::framegen_frame_c(); // a left window: no frame generation, before any picture of this frame is begun
     c_api::rmid_draw_due_c(1); // FrameTick flips the lists: a midstep picture still waiting is drawn first
     c_api::sclock_frame_c(); // the unpaused speech clock's start, right before tick 1's frame
     c_api::speak_order_frame_c(); // spoken lines due at one moment, by their speakers' shared IDs

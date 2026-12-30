@@ -435,7 +435,7 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     are copied in (ownsettings.py); last_note says what came over. game: the game folder X4 runs from (a view): the table of
     spoken line lengths from its English text goes into the profile (speechlengths.py; speech_lines: its lines, 0 none)."""
     global last_note
-    from . import dlcs, ownsettings
+    from . import dlcs, framegen, ownsettings
     path = profile_dir(profile, root)
     if root is None:
         refuse_in_use(profile)   # the real profiles only: a test's own folder has no X4 on it
@@ -457,6 +457,8 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     ui_memory = kept_ui_memory(path, source) if own is not None else {}
     options_note = keep_mod_options(path, source, ui_memory) if own is not None else ''
     libraries, library_notes = kept_libraries(path, source) if own is not None else ({}, [])
+    held_off, held_words = framegen.kept_off(path) if player else ([], '')   # read before the last game's config.xml goes
+    settings = held_off + list(settings)
     custom_starts = kept_custom_starts(path) if own is not None else {}
     # X4's station editor saves reusable layouts in this multiplayer profile, outside the game save.
     # Leave the player's file in place even if a restart fails halfway through. Never import plans
@@ -485,6 +487,8 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
             last_note = ownsettings.keep_without_own(path, kept, settings)
         elif own is not None:
             last_note = 'own settings: none (X4LS_OWN_SETTINGS=0)'
+        if held_off:
+            framegen.wrote_off()
         if player and is_onedrive_path(path):
             # a cloud-synced Documents folder: two PCs of one account share this profile folder, and each start rewrites it
             last_note += '; the multiplayer profile is in a OneDrive folder'
@@ -512,6 +516,8 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
         raise ProfileFolderError(profile_folder_error(path, error)) from error
     if pressed:
         library_notes.append(dlcs.told(pressed))
+    if held_words:
+        library_notes.append(held_words)
     if library_notes or locked_notes:
         last_note = '; '.join(filter(None, [*locked_notes, last_note] + library_notes))
     if options_note:

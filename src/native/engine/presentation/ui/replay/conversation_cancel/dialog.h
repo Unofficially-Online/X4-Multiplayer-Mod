@@ -12,6 +12,8 @@ static void cvc_counts_reset(void) {
         }
     }
     cvc_skip_applied = cvc_skip_refused = 0;
+    cvc_page_until = 0;
+    cvc_page_kept = 0;
 }
 
 static int cvc_conv_current(void) {
@@ -84,5 +86,6 @@ static int cvc_status_more(char *out, size_t cap) {
     status_i64(&row, "skip", cvc_skip_applied);
     status_append_text(&row, "/");
     status_append_i64(&row, cvc_skip_refused);
+    status_i64(&row, "page", cvc_page_kept);
     return status_end(&row);
 }

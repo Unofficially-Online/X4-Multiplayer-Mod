@@ -108,6 +108,8 @@ pub struct State {
     pub rooms_moved: AtomicI64,
     /// Walks home to the seat's room.
     pub rooms_home: AtomicI64,
+    /// A transporter's changes that X4's player at the controls stayed out of.
+    pub rooms_sat: AtomicI64,
     /// The runtime ID of the room the last event for a slot's player named.
     pub room_asked: Cell<u64>,
     /// Room notices posted for MD.
@@ -180,6 +182,7 @@ pub static STATE: State = State {
     rooms_passed: AtomicI64::new(0),
     rooms_moved: AtomicI64::new(0),
     rooms_home: AtomicI64::new(0),
+    rooms_sat: AtomicI64::new(0),
     room_asked: Cell::new(0),
     room_notices: AtomicI64::new(0),
 };

@@ -2,9 +2,9 @@
 //! slot's player changes rooms by its upward pointer and X4's own rebase of its controller.
 //! Limits: room notices to the rooms and other ancestors are not posted; a room change with an offset is dropped
 //! for a slot's player; the Universe's set at +0x240 is not asked.
-use x4::data::{class_id, component, first_person_controller};
+use x4::data::{class_id, component, first_person_controller, player};
 use x4::guard::{Filter, catch};
-use x4::{Address, CText, Ordering};
+use x4::{Address, CText, Ordering, image};
 
 use super::c_api;
 use super::state::STATE;
@@ -131,8 +131,18 @@ pub fn walk_home(k: u32, rebase: bool) {
     STATE.rooms_home.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Whether `object` holds X4's pilot position (pfbody_at_controls).
+fn at_controls(object: Address) -> bool {
+    let position = object.offset(player::CONTROL_POSITION).read::<i32>();
+    let pilot_at = image::address_in(c_api::image_base(), player::global::CONTROL_POSITION_PILOT.rva);
+    let pilot = pilot_at.read::<i32>().filter(|&pilot| pilot != 0);
+    pilot.is_some() && position == pilot
+}
+
 /// The Player's room handler (entity slot 24): a seated slot's player is moved here or held; any other object
 /// goes to X4's own handler (pfbody_room).
+/// X4's player at the controls stays when a transporter would take them along (a change with an offset): whoever
+/// took the seat from afar is still where they stood, and the ship's pilot on his way out took them with him.
 pub fn room(object: Address, target: Address, time: f64, room: Address, extra: Address, a: u8, b: u8) {
     let mut k = 2;
     while !object.is_null() && k <= LAST_SLOT {
@@ -155,6 +165,10 @@ pub fn room(object: Address, target: Address, time: f64, room: Address, extra: A
             return;
         }
         k += 1;
+    }
+    if !object.is_null() && target == object && !room.is_null() && !extra.is_null() && at_controls(object) {
+        STATE.rooms_sat.fetch_add(1, Ordering::SeqCst);
+        return;
     }
     STATE.rooms_passed.fetch_add(1, Ordering::SeqCst);
     c_api::room_handler(object, target, time, room, extra, a, b);

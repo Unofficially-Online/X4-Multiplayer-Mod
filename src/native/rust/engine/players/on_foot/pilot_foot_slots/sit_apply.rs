@@ -1,15 +1,16 @@
 //! Sitting down: a walking slot's seat click takes its ship's controls again (or seats it at a docked ship, a post, or
 //! another own ship in the next pass); a docked slot whose ship is free again takes its controls in the pass.
 use x4::data::{component, first_person_controller, player, walking_bank};
+use x4::{Address, CText};
 
 use super::c_api;
 use super::chair_apply;
 use super::docks_resolve::ship_docked;
 use super::posts_apply::{sit_post, sit_post_aboard};
-use super::ships_resolve::{may_post, may_sit, ship_here};
+use super::ships_resolve::{carrier, may_post, may_sit, ship_aboard, ship_here};
 use super::state::{STATE, bump, slot};
 use super::take_apply::{Take, take};
-use super::types::{FIRST_SLOT, LAST_SLOT};
+use super::types::{FIRST_SLOT, LAST_SLOT, TOLD_ABOARD};
 use super::{at, fail_with};
 
 /// X4's pilot control position (runtime), read guarded; None unreadable or 0.
@@ -27,11 +28,25 @@ fn end_walk(k: u32) {
     c_api::set_slot_walking(k, 0);
 }
 
+/// A seat taken in the ship that carries slot k's own: counted, and a row of its own (pfslot_carrier_seat).
+fn carrier_seat(k: u32, here: Address) {
+    if here == carrier(k) {
+        bump(&STATE.carrier_seats);
+        c_api::death_event(CText::of(c"carrierseat"), k);
+    }
+}
+
 /// Another ship than the seat's: a post there aboard, a seat change due in the pass, or nothing (foreign). None when
-/// slot k stands in its seat's ship (pfslot_sit_down_at's first block).
-fn sit_elsewhere(k: u32, position: i32) -> Option<bool> {
+/// slot k stands in its seat's ship, or names no seat aboard the ship that carries it (pfslot_sit_down_at's first
+/// block).
+fn sit_elsewhere(k: u32, position: i32, told: i32) -> Option<bool> {
     let walk = slot(k);
-    let here = ship_here(k);
+    let here = if told == TOLD_ABOARD { ship_aboard(k) } else { ship_here(k) };
+    if told == TOLD_ABOARD && here.is_null() {
+        bump(&walk.ignored); // no longer aboard it: never another ship's seat instead
+        bump(&STATE.foreign);
+        return Some(true);
+    }
     if !here.is_null() && position != 0 {
         let Some(pilot) = pilot_position() else {
             return Some(fail_with(c"slot_pilot_position"));
@@ -42,6 +57,7 @@ fn sit_elsewhere(k: u32, position: i32) -> Option<bool> {
                 bump(&STATE.foreign);
                 return Some(true);
             }
+            carrier_seat(k, here);
             return Some(sit_post_aboard(k, position, here));
         }
     }
@@ -64,16 +80,18 @@ fn sit_elsewhere(k: u32, position: i32) -> Option<bool> {
         bump(&STATE.foreign);
         return Some(true);
     };
+    carrier_seat(k, here);
     walk.reseat.set(here);
     walk.reseat_id.set(id);
     Some(true) // the seat changes in the pass (reseat_apply)
 }
 
 /// Slot k sits down at the clicked seat's control position (0: the pilot's seat), as X4's own sit-down
-/// (pfslot_sit_down_at). `told`: that seat as the clicking player's PC had it (pilot_helm's sit), 0 not told.
+/// (pfslot_sit_down_at). `told`: that seat as the clicking player's PC had it (pilot_helm's sit), 0 not told,
+/// TOLD_ABOARD a seat of the ship they stand in, also where that ship carries the one they flew last.
 /// False only on a failure.
 pub fn sit_down_at(k: u32, position: i32, told: i32) -> bool {
-    if let Some(answer) = sit_elsewhere(k, position) {
+    if let Some(answer) = sit_elsewhere(k, position, told) {
         return answer;
     }
     if c_api::slot_ship(k).is_null() {

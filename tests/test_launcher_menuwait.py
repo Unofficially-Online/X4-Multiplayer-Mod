@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import instance, menuwait, netlobby, progress, progresswin, session  # noqa: E402
+from lockstep.launcher import instance, menuwait, netlobby, progress, progresswin, session, stuckstart  # noqa: E402
 
 REFUSED = "[Init   ] 0.00 DLC 'X4: %s' is not owned, ignoring installed Egosoft extension '%s'\n"
 FIGURE = ("[=ERROR=] 0.00 Failed to create macro 'x4lan_figure_character_player_custom_m_terran_afr_macro' - no template "
@@ -90,8 +90,11 @@ class Lobby(netlobby.LobbyGame):
         self.log, self.run_dir, self.lane = self.lines.append, Path(folder) / 'run', 1
         self.lock, self.form, self.record = threading.RLock(), object(), {'pids': []}
         self.closed_here, self.tried_again, self.start_wait, self.texts = None, False, 0.3, list(texts)
-        self.started = []
+        self.started, self.stuck = [], None
         self.proc = self.spawn(self.form)
+
+    def stuck_watch(self):
+        return self.stuck
 
     def spawn(self, form):
         self.spawned_at = time.monotonic()
@@ -104,7 +107,7 @@ class Lobby(netlobby.LobbyGame):
 
 
 class Starts(unittest.TestCase):
-    def run_with(self, texts, asked=lambda: False):
+    def run_with(self, texts, asked=lambda: False, stands=None):
         shown = []
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(netlobby, 'NEVER_BEGAN_PAUSE_S', 0), \
                 mock.patch.object(menuwait, 'STEAM_PAUSE_S', 0), mock.patch.object(netlobby.lobby, 'stamp_pid'), \
@@ -112,6 +115,8 @@ class Starts(unittest.TestCase):
                 mock.patch.object(netlobby.progress, 'menu_late', shown.append), \
                 mock.patch.object(netlobby.progress, 'load_asked', asked):
             game = Lobby(folder, texts)
+            if stands:
+                game.start_wait, game.stuck = 30, stuckstart.StuckStart(1, game.log, stands(game), clock=iter(range(0, 10**9, 5)).__next__)
             try:
                 try:
                     answer = game.wait_start_menu()
@@ -135,6 +140,17 @@ class Starts(unittest.TestCase):
         answer, game, _shown, _kept = self.run_with([bad, bad, 'Entering startmenu\n'])
         self.assertIn('Steam does not confirm these X4 expansions', answer)
         self.assertEqual(len(game.started), 2)                          # once more, never twice
+
+    def test_an_x4_that_never_begins_is_started_once_more(self):
+        def stands(game):   # what /proc says: a start that did nothing since it began
+            return lambda pid, profile: stuckstart.Work(pid, 5.0, frozenset({pid}), 0.4, 1.0, 900, False)
+        answer, game, shown, kept = self.run_with(['', 'Entering startmenu\n'], stands=stands)
+        self.assertIs(answer, True)
+        self.assertEqual((len(game.started), ''.join(kept), shown), (2, '', []))
+        self.assertIsNotNone(game.started[0].returncode)
+        told = [line for line in game.lines if 'never_began=1' in line]
+        self.assertEqual(len(told), 1)
+        self.assertRegex(told[0], r'X4 pid \d+ is ended before its start menu and started again: it has no row in its log')
 
     def test_a_log_that_is_held_a_moment_and_one_that_stays_held(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(menuwait, 'LOG_PAUSE_S', 0):

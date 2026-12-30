@@ -86,6 +86,8 @@ pub struct State {
     pub posts: AtomicI64,
     /// Posts left.
     pub post_leaves: AtomicI64,
+    /// Replayed GET_UPs out of a chair that is no post.
+    pub chair_leaves: AtomicI64,
     /// Tests: in place of X4's player.
     pub post_player_test: Cell<Option<PostPlayerFn>>,
     /// Posts of another player's ship.
@@ -213,6 +215,7 @@ pub static STATE: State = State {
     clock_calls: AtomicI64::new(0),
     posts: AtomicI64::new(0),
     post_leaves: AtomicI64::new(0),
+    chair_leaves: AtomicI64::new(0),
     post_player_test: Cell::new(None),
     posts_other: AtomicI64::new(0),
     docks: AtomicI64::new(0),

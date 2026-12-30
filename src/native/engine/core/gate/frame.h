@@ -5,6 +5,7 @@ static void dclk_main_restore(void); /* presentation/render/display_clock.h */
 static void speak_order_frame(void); /* determinism/scripts/npc/speak_order.h */
 /* X4's FrameTick, once: for an admitted step and for every frame the gate does not hold. */
 static void gate_original_once(tick_fn original, void *frame, unsigned char loading) {
+    framegen_frame(); /* a left window: no frame generation, before any picture of this frame is begun */
     rmid_draw_due(1); /* FrameTick flips the lists: a midstep picture still waiting is drawn first */
     sclock_frame(); /* speech_clock.h: the unpaused clock's start, right before tick 1's frame */
     speak_order_frame(); /* spoken lines due at one moment, by their speakers' shared IDs */

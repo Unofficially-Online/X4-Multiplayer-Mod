@@ -968,6 +968,16 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                 pfoot_state = PFOOT_DOCKED;
                 pfoot_k1_reconcile();
                 assert(!region[PFOOT_FP_REQUESTED]);
+                /* Slot 1 walking by its state but in a chair that is no post (X4's player holds a position): its
+                 * walking keys stay off, whatever the menus say, until it is up. */
+                pfoot_state = PFOOT_WALKING;
+                memcpy(p1 + PFSLOT_POSITION, &seat, 4);
+                for (unsigned i = 0; i < 2 * PFOOT_STALE_PASSES; i++) {
+                    *holds = i & 1;
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED] && !pfoot_menus_note(0));
+                }
+                memcpy(p1 + PFSLOT_POSITION, &none, 4);
                 /* Slot 1 walking with count=0 (e.g. after walking_start healed count 1->0) and requested=0: refreshes immediately. */
                 pfoot_state = PFOOT_WALKING;
                 *holds = 0;
@@ -1148,9 +1158,25 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                test_pfslot_rebase_singleton == p2 && test_pslot_singleton() == p1 && !pstk_scope_slot &&
                pfbody_rooms_held == held + 3);
         assert(pfslot_check(2) && !pfslot_failed && !pslot_failed);
+        /* X4's player at the pilot's seat, and a transporter that would take them along: they stay. */
         {
-            char row[512];
-            assert(pfbody_status(row, sizeof(row)) && strstr(row, " room=") && strstr(row, "/1/0/0 attn="));
+            const LONG64 sat = pfbody_rooms_sat, passed = pfbody_rooms_passed;
+            int was = 0, pilot = 0;
+            assert(pfslot_read_pilot(&pilot) && pilot);
+            memcpy(&was, p1 + PFSLOT_POSITION, 4);
+            memcpy(p1 + PFSLOT_POSITION, &pilot, 4);
+            assert(pfbody_at_controls(p1));
+            pfbody_room(p1, p1, 1.0, other, other, 0, 0);
+            assert(pfbody_rooms_sat == sat + 1 && pfbody_rooms_passed == passed);
+            ++pilot; /* another post, or on foot: as X4 has it */
+            memcpy(p1 + PFSLOT_POSITION, &pilot, 4);
+            assert(!pfbody_at_controls(p1));
+            memcpy(p1 + PFSLOT_POSITION, &was, 4);
+        }
+        {
+            char row[1024];
+            assert(pfbody_status(row, sizeof(row)) && strstr(row, " room=") && strstr(row, "/1/0/0 attn=") &&
+                   strstr(row, " room_sat="));
         }
         (void)pfbody_kill_query(other); /* X4 kills that room */
         assert(*(void **)(p2 + 0x70) == room && !s->walk_room && pfbody_rooms_home == home + 1 &&

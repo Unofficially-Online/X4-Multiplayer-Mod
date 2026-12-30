@@ -158,6 +158,19 @@ def game_of(context, saved_game=None):
     return out
 
 
+def own_release():
+    """The release this launcher is (its kit's release.json), as the sidecars of its saves name it: 'checkout' for code
+    that lies in no kit, '' when the kit's file cannot be read."""
+    from . import netkit
+    kit = netkit.kit_root_of_checkout()
+    if kit is None:
+        return 'checkout'
+    try:
+        return str(json.loads((kit / netkit.RELEASE_FILE).read_text(encoding='utf-8'))['release'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ''
+
+
 def overlay_context(overlay):
     """What a milestone's sidecar names of the session a play overlay runs: its recipe, the registered session.json and the
     spec beside the session save when it is that session's (x4ls new-session writes OUT/spec.json). {} without a recipe."""
@@ -822,6 +835,7 @@ class Collector:
         self.made, self.refused, self.uneven = {}, {}, set()                         # tick -> clients; ticks already named
         self.context = context or {}
         self.game = game_of(self.context, saved_game)
+        self.release = own_release()   # who made these saves: savedgames.keep_start
         self.milestones, self.milestone_pending = {}, []   # name -> what its sidecar says; saves to collect (both kinds)
         self.players = {}                                  # a person's saves: name -> what its sidecar says
         self.slot_rows, self.reached = {}, {}              # (client, name, tick) -> {slot: row}; name -> reached row
@@ -1098,7 +1112,7 @@ class Collector:
                'clients': clients or {str(client): {'sha256': sha, 'bytes': size, 'verified': verified, 'tick': tick}},
                'slots': {str(k): v for k, v in sorted(slots.items())}, 'prepared': bool(slots),
                'session': self.context.get('session'), 'spec': self.context.get('spec'), 'recipe': self.context.get('recipe'),
-               'overlay': self.context.get('overlay'), 'run': str(self.folder.parent), 'collected': time.strftime('%Y-%m-%d %H:%M:%S')}
+               'release': self.release, 'overlay': self.context.get('overlay'), 'run': str(self.folder.parent), 'collected': time.strftime('%Y-%m-%d %H:%M:%S')}
         if description:
             out['description'] = description
         return out

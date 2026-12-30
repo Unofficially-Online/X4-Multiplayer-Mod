@@ -576,9 +576,11 @@ static void test_scan_long_native_image(const char *path) {
         static const x4_function *const read[] = {
                 &x4_pin_player_lrs_ping_post_1_block, &x4_pin_player_lrs_ping_post_2_block, &x4_fn_player_lrs_ping_zone,
                 &x4_pin_player_lrs_ping_met,          &x4_pin_player_lrs_remember,          &x4_fn_player_lrs_memory_add,
-                &x4_pin_long_range_scan_ping_event_get_type};
+                &x4_pin_long_range_scan_ping_event_get_type,
+                &x4_pin_player_lrs_found_within};
         static const x4_site *const calls[] = {&x4_site_player_lrs_ping_post_1, &x4_site_player_lrs_ping_post_2,
-                                               &x4_site_player_lrs_ping_post_3, &x4_site_player_lrs_ping_met_call};
+                                               &x4_site_player_lrs_ping_post_3, &x4_site_player_lrs_ping_met_call,
+                                               &x4_site_player_lrs_map_asks_call};
         static unsigned char copy[0x800];
         assert(x4_require(read, sizeof(read) / sizeof(read[0]), copy, sizeof(copy)));
         for (unsigned i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {

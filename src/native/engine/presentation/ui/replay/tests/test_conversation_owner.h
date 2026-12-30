@@ -1068,8 +1068,23 @@ static void test_cvc_owner_menu(unsigned char *manager) {
         assert(uimis_conv_captured[UIMIS_C_CANCEL] == conv_was + 1);
         assert(cvc_dispatch(cvc_sites[0], manager, 0) == 1 && cvc_sent == 2 && uirep_queue_count == 2);
 
+        /* the talk asks for its own page: the menu that closes for it ends no talk, for two steps; every other end is sent */
+        cvo_menu_pass((uintptr_t)X4P(CVO_MENU_RET) + 1);
+        assert(!cvc_page_until);
+        cvo_menu_pass((uintptr_t)X4P(CVO_MENU_RET));
+        assert(cvc_page_until == 102 && cvc_dispatch(cvc_sites[0], manager, 0) == 1 && cvc_page_kept == 1 && cvc_sent == 2);
+        assert(cvc_dispatch(cvc_sites[1], manager, 0) == 1 && cvc_page_kept == 1 && cvc_sent == 3);
+        stats.issued = 102;
+        assert(cvc_dispatch(cvc_sites[0], manager, 0) == 1 && cvc_page_kept == 2 && cvc_sent == 3 && uirep_queue_count == 3);
+        stats.issued = 103;
+        assert(cvc_dispatch(cvc_sites[0], manager, 0) == 1 && cvc_page_kept == 2 && cvc_sent == 4 && uirep_queue_count == 4);
+        assert(!test_cvc_calls);
+        cvc_page_until = 0;
+        cvc_page_kept = 0;
+        cvo_menus_shown = 0;
+
         stats.issued = 2000;
-        assert(cvc_dispatch(cvc_sites[0], manager, 0) == 0 && cvc_refused == 4 && uirep_queue_count == 2);
+        assert(cvc_dispatch(cvc_sites[0], manager, 0) == 0 && cvc_refused == 4 && uirep_queue_count == 4);
 
         uirep_families = families_was;
         uimis_armed = mis_was;

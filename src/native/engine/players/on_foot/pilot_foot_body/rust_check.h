@@ -83,6 +83,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_rooms_moved), vola
 _Static_assert(_Generic(&(pfbody_rooms_moved), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_rooms_moved: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_rooms_home), volatile int64_t), "c_api.rs state pfbody_rooms_home: not the C type");
 _Static_assert(_Generic(&(pfbody_rooms_home), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_rooms_home: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_rooms_sat), volatile int64_t), "c_api.rs state pfbody_rooms_sat: not the C type");
+_Static_assert(_Generic(&(pfbody_rooms_sat), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_rooms_sat: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_room_asked), uint64_t), "c_api.rs state pfbody_room_asked: not the C type");
 _Static_assert(_Generic(&(pfbody_room_asked), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfbody_room_asked: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_arm_using), int (void)), "c_api.rs function pfbody_arm_using: not the C prototype");

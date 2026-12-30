@@ -3995,6 +3995,25 @@ class MapTeleportTests(unittest.TestCase):
         self.assertEqual((g.stands, values(g.sent)), (2, ['5001']))
         self.assertIn('result=denied_range', values(g.logs)[-1])
 
+    def test_player_1_in_a_chair_that_is_no_post_gets_up_first(self):
+        """Report of 29 Dec: in the captain's quarters of a parked ship the gate says player 1 walks, and X4 refuses to
+        send a player who sits. X4's own answer (can they stand up) tells the chair."""
+        lua, g = self.arm()
+        lua.execute("""
+          OWN=1;SITS=true
+          C.CanPlayerStandUp=function() return SITS end
+          S=X4LAN_UI_REPLAY_CORE.session{gate=gate,C=C,env=env,log=log,mask=7,own_slot=1,
+            slot_ships=function() return {['5001']=1,['5002']=2} end,compslot=true,
+            notify=function(text) notices[#notices+1]=text end,menus=function() return MENUS end,
+            local_mark=function() end,present=function(on) in_scope=on and SCOPED;return in_scope end}
+          in_scope=true;S.tick=40;S.teleport.request(6001);step(41);step(45)
+        """)
+        self.assertEqual((g.stands, values(g.sent)), (1, []))
+        lua.execute('SITS=false;in_scope=true;step(50);step(51)')
+        self.assertEqual((g.stands, values(g.sent)), (1, ['6001']))
+        lua.execute('S.teleport.request(6002);in_scope=true;step(60)')   # on foot: at once
+        self.assertEqual((g.stands, values(g.sent)), (1, ['6001', '6002']))
+
     def test_reused_id_during_getup_is_no_longer_the_selected_target(self):
         lua, g = self.arm()
         lua.execute("WALK=0;ask(5001);step(41);generation='b';WALK=1;step(48)")

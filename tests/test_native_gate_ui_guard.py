@@ -295,6 +295,33 @@ class GuardLogTests(unittest.TestCase):
                                                    'Multiplayer: AbortMission is not shared between the players yet - nothing happened.',
                                                    'Multiplayer: SignalObject is not shared between the players yet - nothing happened.'])
 
+    def test_a_fast_travel_out_of_a_seat_says_stand_up(self):
+        lua, g = uirep.client()
+        lua.execute(GUARD + '''
+          C.CanPlayerStandUp=function() return SITS end
+          gate.pilot_foot_walking=function() return WALK end
+          gate.pilot_suited=function() return SUIT end
+          function said(slot) return (X4LAN_UI_REPLAY_CORE.refused_text({gate=gate,C=C,own_slot=slot},'TeleportPlayerTo')) end
+        ''')
+        up = 'Stand up first (Get Up, Shift+D), then travel.'
+        other = 'Multiplayer: TeleportPlayerTo is not shared between the players yet - nothing happened.'
+        for slot, state, text in ((1, 'SITS=true;WALK=1;SUIT=0', up), (1, 'SITS=false;WALK=1;SUIT=0', other),
+                                  (2, 'SITS=true;WALK=1;SUIT=0', other), (2, 'SITS=false;WALK=0;SUIT=0', up),
+                                  (8, 'SITS=false;WALK=0;SUIT=0', up), (3, 'SITS=true;WALK=0;SUIT=1', other)):
+            with self.subTest(slot=slot, state=state):
+                lua.execute(state)
+                self.assertEqual(g.said(slot), text)
+        # In the game: the info line and the player's chat line are the same words there.
+        lua.execute('''
+          SITS=true;WALK=1;SUIT=0;told={}
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=1,slot_ships=function() return {} end,guard=65535,
+            own_slot=1,notify=function(text) notices[#notices+1]=text end,say=function(kind,text) told[#told+1]=text end})
+          GUARD_ROWS='60:TeleportPlayerTo:flight:refused:-';S.frame(60)
+          SITS=false;GUARD_ROWS='260:TeleportPlayerTo:flight:refused:-';S.frame(260)
+        ''')
+        self.assertEqual(uirep.values(g.notices), [up, other])
+        self.assertEqual(uirep.values(g.told), [up, 'That is not shared between the players yet: nothing happened.'])
+
     def test_without_the_guard_nothing_is_asked(self):
         lua, g = uirep.client()
         lua.execute("gate.ui_guard_refusals=function() error('asked') end;S=new_session();S.frame(120)")

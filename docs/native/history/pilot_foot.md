@@ -338,3 +338,13 @@ ship and has its own way; the walking pass knew other vehicles only behind an ai
 spacesuit X4's player controls is now slot 1's vehicle whatever they flew before (`pveh_thrown`, event `thrown:1` in
 front of `suit1:1`). Their own ship stays theirs, as after an airlock. Any other vehicle without an action before it still
 stops the game.
+
+## A chair that is no post (29 Dec)
+
+Player 1 sat down in the captain's quarters of a parked ship and could not get up; a fast travel was refused with "not
+shared between the players yet", and only a Resync freed them (0.29.5.6). Any other ship's post has counted as walking
+since 5 Dec: so K1 took the get-up key's context back, the docked menu's Get Up was refused, and the fast travel asks X4
+whether its player sits. Player 1 now sits there for these questions (`pfoot_in_chair`: the state says walking, X4's
+player holds a control position): the key and the menu's Get Up are theirs, their walking keys stay off, the map's
+Teleport gets up first, and a fast travel out of a seat says so. The state itself stays walking, so receipts, saves,
+resumes and the rule of a dead ship are as before. Counted in `chair_leaves=`.

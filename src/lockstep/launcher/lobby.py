@@ -164,7 +164,8 @@ def session_config(overlay, files, slot, port, token, clients, profile_id, arm_a
     adaptive: the relay's window is planned from measured round trips (None: session.adaptive_window of the overlay, as
     a relay on a player's PC decides it; the master's relay says so in its start).
     chat_name: this player's name in the chat (x4ls lobby --chat-name; without it the name the profile kept).
-    chat_keys: this player's chat key lines (chatkeys.session_lines: its own keys, keys its controls bind swapped).
+    chat_keys: this player's own chat lines (chatkeys.session_lines: its own keys, keys its controls bind swapped; a release's
+    hosted game adds framegen.chat_line).
     timelines: this player's own Timelines progress (timelines.own_line: a player path reads its own profile).
     hosted_rows: a release's hosted game, with the thinner log and the PHASES rows (session.log_rows_line, phase_rows_line).
     host_slot: the slot of the PC that hosts, when it is not 1 (a continued game hosted by its player K: the probe's

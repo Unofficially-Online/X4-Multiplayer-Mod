@@ -40,6 +40,12 @@ static int uics_pilot_position(int *pilot) {
     return read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), pilot, sizeof(*pilot));
 }
 static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
+/* The seat is one of the ship slot k stands in while that ship carries the one they flew last: the click names it
+ * (PFOOT_SEAT_ABOARD), for it is not a seat of that docked ship. */
+static int uics_seat_carried(unsigned k, const unsigned char *component) {
+    unsigned char *carrier = pfslot_carrier(k);
+    return carrier && component && pfslot_ship_of((unsigned char *)component) == carrier;
+}
 /* Slot k's click is on a seat of its own ship while it walks: its sit-down (header, seat). Or on a seat of
  * another ship of its faction it stands in: a secondary post's (players/on_foot/pilot_foot_slots.h
  * pfslot_may_post), or the pilot's seat of a ship it may sit in (pfslot_may_sit: a ship it just claimed,
@@ -57,7 +63,7 @@ static const char *uics_seat_term_at(unsigned k, uint32_t klass, const unsigned 
         return uitrade_ship_given(k, pslots[k].ship) ? "owner" : NULL;
     }
     int pilot = 0;
-    unsigned char *here = pfslot_ship_here(k);
+    unsigned char *here = uics_seat_carried(k, component) ? pfslot_carrier(k) : pfslot_ship_here(k);
     if (!here) {
         return "no_ship_here";
     }
@@ -85,7 +91,7 @@ __attribute__((unused)) static int uics_slot_seat(unsigned k, uint32_t klass,
 static void uics_seat_note(const char *term, unsigned k, const unsigned char *component) {
     int pilot = 0;
     uint64_t here = 0, at = 0;
-    unsigned char *ship = k >= 2 && k <= PILOT_SLOTS ? pfslot_ship_here(k) : NULL;
+    unsigned char *ship = k >= 2 && k <= PILOT_SLOTS ? pfslot_ship_aboard(k) : NULL;
     if (pnat_base) {
         (void)uics_pilot_position(&pilot);
     }

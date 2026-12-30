@@ -647,6 +647,7 @@ x4::c_api! {
         lua_ui_build_lua_done = lua_export::ui_build_lua_done;
         lua_ui_build_plan = lua_export::ui_build_plan;
         lua_ui_build_planned = lua_export::ui_build_planned;
+        lua_ui_build_plot = lua_export::ui_build_plot;
         lua_ui_build_frame = lua_export::ui_build_frame;
         lua_ui_build_status = lua_export::ui_build_status;
         lua_ui_build_refusals = lua_export::ui_build_refusals;

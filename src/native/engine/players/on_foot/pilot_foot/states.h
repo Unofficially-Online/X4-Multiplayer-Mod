@@ -10,6 +10,16 @@ static int pfoot_walking(void) {
 static int pfoot_seated_off_controls(void) {
     return pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST;
 }
+/* Slot 1 counts as walking, but sits: a chair that is no post of a ship a player flies (the captain's
+ * quarters of a parked ship, a station's room). Read from X4's player, the same on every client. */
+static int pfoot_in_chair(void) {
+    return pfoot_state == PFOOT_WALKING && pfslot_canon_seated();
+}
+/* Slot 1 in a seat of any kind: it can get up. */
+static int pfoot_sits(void) {
+    return pfoot_state == PFOOT_SEATED || pfoot_seated_off_controls() || pfoot_in_chair();
+}
+static volatile LONG64 pfoot_chair_leaves; /* replayed GET_UPs out of such a chair */
 static volatile LONG64 pfoot_posts, pfoot_post_leaves;
 static const unsigned char *(*pfoot_post_player_test)(void); /* tests: in place of X4's player */
 /* X4's player at a control position of `ship`, a parent within PFOOT_POST_DEPTH: want_pilot 1 the pilot's

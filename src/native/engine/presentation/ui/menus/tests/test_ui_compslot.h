@@ -2243,9 +2243,9 @@ static void test_ui_compslot(void) {
             cvo_talk_local_test = 0; /* sector loading off: the click says nothing of the seat */
             memset(&pstk_build, 0, sizeof(pstk_build));
             pnat_live = 0;
-            assert(!uics_seat_record() && !pstk_build.count);
+            assert(!uics_seat_record(0) && !pstk_build.count);
             pnat_live = 1;
-            assert(uics_seat_record() && pstk_build.count == 1 && pstk_build.events[0].kind == PSTK_ACTION &&
+            assert(uics_seat_record(0) && pstk_build.count == 1 && pstk_build.events[0].kind == PSTK_ACTION &&
                    pstk_build.events[0].id == PFOOT_GET_UP && pstk_build.events[0].value == PFOOT_SEAT_CLICK);
             cvo_talk_local_test = talk_was;
             pnat_live = live;

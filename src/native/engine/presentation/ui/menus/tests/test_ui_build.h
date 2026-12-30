@@ -1173,6 +1173,64 @@ static void test_ui_build(void) {
     assert(tub_apply(1, 504, NULL, NULL) == 1 &&
            strstr(tub_rows, "ReserveBuildPlot=0|PayBuildPlotSize skipped=depends"));
     tub_plot_answer = 0x7003;
+#ifdef X4_RUST_BRIDGE
+    /* A slider drawn on before its first steps have landed (each step is an addition to the one before): the sizes to
+     * reach go out, so each apply adds what is missing where the plot stands then, and never past X4's 20 km. */
+    {
+        static char status_text_out[512];
+        float old_size[3], old_center[3], none[3] = {0, 0, 0}, up[3] = {0, 8000, 0}, more[3] = {0, 5000, 0};
+        memcpy(old_size, tub_plot_size, 12);
+        memcpy(old_center, tub_plot_center, 12);
+        for (int i = 0; i < 3; i++) {
+            tub_plot_size[i] = 4000;
+            tub_plot_center[i] = 0;
+        }
+        x4plot_forget(); /* the resize further up was of the same station, and of a plot of another size */
+        tub_reset_counts();
+        tub_capture_phase(1);
+        const float *const steps[3] = {up, up, more}; /* 2 km stand: 10, 18, 23 km */
+        const float reached[3] = {8000, 16000, 16000}; /* the stand-in adds nothing: from 2 km each time */
+        for (int i = 0; i < 3; i++) {
+            tub_capture_phase(1);
+            assert(((tub_extend_fn)tub_entry("ExtendBuildPlot"))(0x7003, steps[i], none, 1) == 1);
+            tub_capture_phase(0);
+            assert(uibuild_flush("test"));
+            tub_take_queue();
+            memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+            tub_reset_counts();
+            assert(tub_apply(1, 505 + (unsigned)i, NULL, NULL) == 1 && strstr(tub_rows, "ExtendBuildPlot=1"));
+            uint32_t bits;
+            memcpy(&bits, &reached[i], 4);
+            char want[64];
+            snprintf(want, sizeof(want), "7003;C00000000,%08x,00000000;C00000000,00000000,00000000;", bits);
+            assert(!strncmp(tub_seen[tub_claim("ExtendBuildPlot")], want, strlen(want)));
+        }
+        /* A plot that is too long already, 32 km up and 2 down, on a station that needs 3 km up: the menus show 18 and 2;
+         * a wider plot puts the height right with it. */
+        const float least[UIBUILD_HALVES] = {0, 3000, 0, 0, 0, 0}, wider[3] = {1000, 0, 0};
+        float stands[UIBUILD_HALVES], shown[UIBUILD_HALVES];
+        tub_plot_size[1] = 34000;
+        tub_plot_center[1] = 15000;
+        x4plot_forget();
+        assert(uibuild_plot_stands(0x7003, stands) && stands[1] == 32000 && stands[4] == 2000);
+        assert(x4plot_show(0x7003, stands, least, stats.issued, shown) == 2 && shown[1] == 18000 &&
+               shown[4] == 2000);
+        tub_capture_phase(1);
+        assert(((tub_extend_fn)tub_entry("ExtendBuildPlot"))(0x7003, wider, none, 1) == 1);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        tub_reset_counts();
+        assert(tub_apply(1, 508, NULL, NULL) == 1);
+        assert(!strncmp(tub_seen[tub_claim("ExtendBuildPlot")],
+                        "7003;C447a0000,c65ac000,00000000;C00000000,00000000,", 51));
+        assert(uibuild_status(status_text_out, sizeof(status_text_out)) &&
+               strstr(status_text_out, " plot_cut=1/1 "));
+        memcpy(tub_plot_size, old_size, 12);
+        memcpy(tub_plot_center, old_center, 12);
+    }
+#endif
     tub_test_plot_move();
     /* ---- crew: the exchange answers with X4's own answer to the same call as a query, the apply runs it for real ---- */
     tub_reset_counts();
@@ -1568,7 +1626,8 @@ static void test_ui_build(void) {
     tub_salt = 1;
     memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
     tub_reset_counts(); /* another object has the container's ID here: gone, the same everywhere */
-    assert(tub_apply(1, 510, NULL, NULL) == 1 && !tub_calls[0] && strstr(tub_rows, "AddBuildTask6 skipped=gone"));
+    assert(tub_apply(1, 510, NULL, NULL) == 1 && !tub_calls[0] &&
+           strstr(tub_rows, "AddBuildTask6 skipped=gone"));
     tub_salt = 0;
     {
         unsigned char saved[0x100];

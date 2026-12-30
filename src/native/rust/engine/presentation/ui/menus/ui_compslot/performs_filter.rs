@@ -115,7 +115,7 @@ pub fn perform(which: u32, container: Address, index: u32) -> u8 {
         return call_or_fault(original, container, index);
     }
     let mut done = 0;
-    let way = c_api::seat_way(); // WAY_CLICK: X4's click, always so with sector loading off
+    let way = c_api::seat_way(); // the pilot in the seat: X4's click sends him away, the hidden one seats
     if way & WAY_CLICK != 0 {
         done = perform_seat(original, container, index, which as i32);
     }

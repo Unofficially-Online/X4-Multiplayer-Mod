@@ -21,6 +21,8 @@ every run folder: no copy is made, a save is where its session put it.
   gets it back by its name in the lobby, and a player missing at the start stays parked in its ship for that session.
 - **Keeping the last few:** tidy() deletes a game's older autosaves beyond KEEP_AUTOSAVES (its named saves and milestones
   stay), across the runs of that game.
+- **The way back to the release before:** an autosave another release made is kept like a named save from the moment this
+  one goes on with it (keep_start): a newer release's saves need not open in the older one.
 """
 import datetime
 import hashlib
@@ -34,6 +36,7 @@ import time
 from . import playername
 
 KEEP_AUTOSAVES = 3
+START_LABEL = 'Before the update'   # what the page calls the autosave of another release that was gone on with (keep_start)
 ROWS_MAX = 12                 # games the page's state carries (the newest)
 SAVES_MAX = 16                # saves per game the page's state carries (the newest; x4ls saved-games --all lists all)
 SAVE_ID = re.compile(r'[0-9a-f]{16}')
@@ -480,6 +483,30 @@ def tidy(runs, keep=KEEP_AUTOSAVES, log=print, spare=()):
     if gone:
         log(f'saved games: {gone} older autosave(s) deleted (each game keeps its newest {keep})')
     return gone
+
+
+def keep_start(save, log=print, release=None):
+    """A Continue begins with this save: when it is an autosave another release made than `release` (None: this one), its
+    sidecar calls it a named save from now on (START_LABEL). Neither this release nor an older one deletes those, so the
+    player can go back to that release and to this point: the new release's three autosaves took the last ones the older
+    could open (29 Dec). A sidecar without a release: one up to 0.29.5.6. Left alone: this release's own, all when the own
+    release is not known, and a file that is not the one its sidecar notes (saves.only_renamed asks for an autosave).
+    The file itself is not touched. True when it was done now."""
+    from . import milestone, saves as _saves
+    release = _saves.own_release() if release is None else release
+    try:
+        sidecar = milestone.sidecar_of(save)
+        data = json.loads(sidecar.read_text(encoding='utf-8'))
+        if (not release or not isinstance(data, dict) or data.get('format') != SIDECAR_FORMAT or data.get('kind') != 'periodic'
+                or data.get('release') == release or file_sha(Path(save)) != data.get('sha256')):
+            return False
+        data.pop('description', None)   # it is made of the label (saves.save_description)
+        _saves.write_record(sidecar, dict(data, kind='player', save_name=START_LABEL, save_file='before-update'))
+    except (OSError, ValueError, milestone.ContinueError) as error:
+        log(f'saved games: the save this game goes on from could not be marked to be kept ({error})')
+        return False
+    log(f'saved games: {Path(save).name} was made by another version and is kept from now on ("{START_LABEL}")')
+    return True
 
 
 LUA_STRING = r'"((?:[^"\\]|\\.)*)"'

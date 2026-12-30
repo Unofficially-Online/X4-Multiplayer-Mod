@@ -6,6 +6,7 @@ use core::sync::atomic::Ordering::SeqCst;
 use x4::Row;
 
 use super::c_api;
+use super::plot_size;
 use super::state::STATE;
 use super::types::{CLAIMS, FAMILIES, RING};
 
@@ -73,5 +74,6 @@ pub fn status(row: &mut Row<'_>) -> c_int {
     row.append_text(if STATE.cid_on.get() != 0 { "kept" } else { "off" }).append_text("/");
     row.append_i64(STATE.plan_ids_rewinds.load(SeqCst)).append_text("/");
     row.append_i64(STATE.plan_ids_rewound.load(SeqCst));
+    plot_size::fields(row);
     row.end()
 }

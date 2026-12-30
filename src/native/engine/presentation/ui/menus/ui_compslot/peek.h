@@ -108,7 +108,7 @@ static unsigned char uics_perform(unsigned which, unsigned char *container, unsi
         return original(container, index);
     }
     unsigned char done = 0;
-    const int way = uics_seat_way(); /* UICS_SEAT_CLICK: X4's click, always so with sector loading off */
+    const int way = uics_seat_way(); /* the pilot in the seat: X4's click sends him away, the hidden one seats */
     if (way & UICS_SEAT_CLICK) {
         done = uics_perform_seat(original, container, index, (int)which);
     }

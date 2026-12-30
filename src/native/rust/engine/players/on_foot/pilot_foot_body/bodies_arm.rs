@@ -61,6 +61,7 @@ fn counters_clear() {
     STATE.drives.store(0, Ordering::Relaxed);
     STATE.room_notices.store(0, Ordering::Relaxed);
     STATE.rooms_home.store(0, Ordering::Relaxed);
+    STATE.rooms_sat.store(0, Ordering::Relaxed);
     STATE.rooms_moved.store(0, Ordering::Relaxed);
     c_api::ground_reset();
 }

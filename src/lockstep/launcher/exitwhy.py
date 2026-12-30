@@ -27,6 +27,12 @@ REPORTING = re.compile(r'NATIVE_GATE STEP_HANG tick=(\d+) ms=(\d+) [^\n]*?\b(?:m
 CRASH = re.compile(r'NATIVE_GATE CRASH (?:.*?\bcode=(?:0x)?([0-9a-fA-F]+))?(?:.*?\bat=(\S+))?')
 TEARDOWN = re.compile(r'NATIVE_GATE TEARDOWN_SAMPLE n=(\d+) ms=(\d+)')
 
+# X4's own end asked for inside AMD's frame generation: Proton's Vulkan layer in the exit row's chain and, further out, the
+# two places in X4 that hand a made picture over (the row gives X4's places as build 9.00 has them, on every build).
+MADE_PICTURE = re.compile(r'EXIT_NOTE what=process_exit [^\n]*winevulkan\.dll\+[0-9a-f]+>[^\n]*>1771cfc>1773c4a\b')
+# On Windows the driver itself falls there (29 Dec 2026, our own game with an AMD card: a view of a picture already given
+# back): the same places in the chain of the fault X4 ended with, whatever the driver's file is called.
+MADE_PICTURE_FAULT = re.compile(r' chain=\S*>1771cfc>1773c4a\b')
 CALLBACK = 0xC000041D   # STATUS_FATAL_USER_CALLBACK_EXCEPTION: Windows ends the program itself; the fault's own code is another
 # NTSTATUS codes an X4 that crashed ends with (the process's exit code is the exception's code).
 EXCEPTIONS = {
@@ -102,6 +108,20 @@ def fell(note):
     return bool(CRASH.search(note) or hung_reporter(note))
 
 
+def in_frame_generation(note, code=None):
+    """X4 ended while its own frame generation (AMD FSR 3) called the graphics driver (framegen.py): ended by Proton's layer,
+    or by a fault there. A fault counts only as the one X4 ended with: nobody handled it, X4's crash reporter stands behind
+    it, or the exit code is its own."""
+    note = note or ''
+    if MADE_PICTURE.search(note):
+        return True
+    hung, rows = hung_reporter(note), list(FAULT.finditer(note))
+    step = str(hung[0]) if hung else rows[-1].group(2) if rows else None
+    nobody = bool(hung or CRASH.search(note))
+    return any(MADE_PICTURE_FAULT.search(note[row.end():].partition('\n')[0])
+               for row in rows if row.group(2) == step and (nobody or unsigned(code) in (int(row.group(3), 16), CALLBACK)))
+
+
 def reason(code, note):
     """One plain sentence: who ended X4 (X4 itself, a crash, this launcher, or something outside) and why."""
     code = unsigned(code)
@@ -112,28 +132,31 @@ def reason(code, note):
     left = LEFT in note
     if code is None:
         return 'X4 ended; its exit code is not known'
+    inside = ' inside its own frame generation (AMD FSR 3)' if in_frame_generation(note, code) else ''
     if crash:
         fault, at = crash.group(1), crash.group(2)
         named = EXCEPTIONS.get(int(fault, 16), f'exception {fault}') if fault else 'a fault'
-        return (f'X4 crashed (exit code {code:#x}): {named}' + (f' at {at}' if at else '') +
+        return (f'X4 crashed{inside} (exit code {code:#x}): {named}' + (f' at {at}' if at else '') +
                 '; the crash note has its CRASH row')
     hung = hung_reporter(note) if not exit_row else None
     if hung:
         step, fault, at, ms = hung
         named = EXCEPTIONS.get(fault, f'exception {fault:x}')
         if code in (1, OURS):
-            return (f'X4 crashed: {named} at {at} in step {step}; its own crash reporter then hung for at least '
+            return (f'X4 crashed{inside}: {named} at {at} in step {step}; its own crash reporter then hung for at least '
                     f'{ms // 1000} s, and X4 was ended from outside (code {code})')
-        return (f'X4 crashed: {named} at {at} in step {step}; its own crash reporter was at work for at least '
+        return (f'X4 crashed{inside}: {named} at {at} in step {step}; its own crash reporter was at work for at least '
                 f'{ms // 1000} s, then X4 ended (exit code {f"{code:#x}" if code in EXCEPTIONS else code})')
     if code in EXCEPTIONS:
         row = fault_row(note)   # the fault X4 ended with
         where = f'; its last fault row: at {row[2]} in step {row[0]}' if row and code in (row[1], CALLBACK) else ''
-        return (f'X4 crashed with {EXCEPTIONS[code]} (exit code {code:#x}); the gate wrote no CRASH row (its filter '
+        return (f'X4 crashed{inside} with {EXCEPTIONS[code]} (exit code {code:#x}); the gate wrote no CRASH row (its filter '
                 f'was not the one that ran, or the end was a fail-fast){where}')
     if exit_row:
         how = (' after the player quit (Quit or Exit to main menu)' if left else
                ' after its own quit (its window was closed, Alt+F4 or Quit)' if exit_row.group(2) == '1' else '')
+        if not how and inside:
+            how = f'{inside}, in a call to the graphics driver'
         return f'X4 ended itself{how}, exit code {code}'
     if not note.strip():
         return (f'X4 ended with exit code {code} and wrote no crash note (the gate never armed, or the note is '

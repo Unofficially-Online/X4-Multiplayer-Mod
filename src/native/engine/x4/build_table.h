@@ -8,8 +8,8 @@
  * build X4.exe size 55360544 sha256 22841f9b5a657073e4bf985e868c1ff03bd42409710d5ba2be59518ec83a2568
  * by hand for gog (tools/dev/x4_build_hand_gog.txt): 26 changed functions read, 8 pins, 1 windows, 8 places
  * What it took from the sources (tests/test_x4_build_table_sources.py fails when they change: run --write):
- * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 1e69740c153e171b512bc43fc7425602eb21b48b957f62875cdabee01b6fb914
- * placed in the base sha256 812c565fb4f8e1b4b0310fd0f2fa590b3a1c0ba65d1c1971e334aa2cc18340b4 */
+ * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 03e8102c36d66be78380f6c015dfe34b1dd5c07dd89f8244cec3d53b1b0baa03
+ * placed in the base sha256 394f1df0a30cc7109a68893952df33e90ea4b147d21e67d47d3f3a65abc1955d */
 #pragma once
 #define X4B1_ROWS 8982u
 #define X4B1_PINS 3863u
@@ -8987,6 +8987,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * b579179c7bb6cd4516dfc2e66e3d5821074d15ecf5814ec4621bb3e84a2ff672
  * b58d656e721db3d3697d87c2ea6e72ea3f8e4661fe7cc18cb6563d44ae322559
  * b66fa04e14632869d5330bf1c9b91e4fe31e4e1838f640d3820b209b9f4d7105
+ * b6a6d00d9ef9d366b2550e6bc12e1dc51113d64d06a21bbef286e0bfa975a631
  * b6cbececf1b07e74f37d57710c68c31f0b92cb08d51093252b321b07542e177b
  * b6dc6ff2203e3d0d927ab062bb52b72dd4015bbfea4f7cd8b943675883c6213d
  * b7217cf64eecbc09931e473bd1ad2eecc9fb32c6fcf5ed940484233f954a06b2
@@ -19177,6 +19178,7 @@ static const unsigned short x4b2_pin_order[X4B2_PINS]={
  * b2f9352e8770022e5f4f53684e661cddb5b653ecf1ef4987d5d94d27acc1dee9
  * b3f408963cba30530f611b218a74cd4496f8c5622750d0f458a357e13dae4e52
  * b512d37e15c7d8d1e3deba7ae50e18cf3b94e93805668bea8a7834fb8eee22e3
+ * b6a6d00d9ef9d366b2550e6bc12e1dc51113d64d06a21bbef286e0bfa975a631
  * b6cbececf1b07e74f37d57710c68c31f0b92cb08d51093252b321b07542e177b
  * b6dc6ff2203e3d0d927ab062bb52b72dd4015bbfea4f7cd8b943675883c6213d
  * b7217cf64eecbc09931e473bd1ad2eecc9fb32c6fcf5ed940484233f954a06b2

@@ -73,6 +73,7 @@ static int uibuild_status(char *out, size_t capacity) {
     status_append_i64(&row, uibuild_stream.enabled);
     status_append_text(&row, "/");
     status_append_i64(&row, uibuild_stream.dropped);
+    status_counted(&row, x4plot_text(status_at(&row), (unsigned)status_room(&row)));
     return status_end(&row);
 }
 
@@ -95,6 +96,7 @@ static int uibuild_pins(void) {
 }
 static void uibuild_reset_batches(void) {
     uibuild_reset_open();
+    x4plot_forget();
     uibuild_seq = 0;
     memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
     uibuild_ring_head = uibuild_ring_tail = 0;

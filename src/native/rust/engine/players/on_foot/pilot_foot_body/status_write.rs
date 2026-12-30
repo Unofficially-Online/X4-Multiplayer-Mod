@@ -35,6 +35,7 @@ fn rooms(row: &mut Row) {
     row.append_text("/").append_i64(n(&STATE.rooms_moved)).append_text("/").append_i64(n(&STATE.rooms_home));
     row.append_text("/").append_i64(n(&STATE.room_notices));
     row.int("attn", STATE.drive_attention.get());
+    row.i64("room_sat", n(&STATE.rooms_sat));
     let mut travel = [0i64; 4];
     let installed = c_api::transport_installed();
     c_api::transport_counts(&mut travel);

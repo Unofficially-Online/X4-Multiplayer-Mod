@@ -6,14 +6,28 @@ static int pfslot_sit_down_at(unsigned k, int position, int told);
 __attribute__((unused)) static int pfslot_sit_down(unsigned k) {
     return pfslot_sit_down_at(k, 0, 0);
 } /* the pilot's seat (tests, teleport) */
+static void pdeath_event(const char *kind, unsigned k); /* players/slots/pilot_death.h */
+/* A seat taken in the ship that carries slot k's own: counted, and named in the frame's row. */
+static void pfslot_carrier_seat(unsigned k, const unsigned char *here) {
+    if (here == pfslot_carrier(k)) {
+        InterlockedIncrement64(&pfslot_carrier_seats);
+        pdeath_event("carrierseat", k);
+    }
+}
 /* position: the clicked seat's control position (0: the pilot's seat, as before). told: that seat as the PC of
- * the player who clicked had it (sector loading on; players/slots/pilot_helm.h phelm_sit), 0 not told. */
+ * the player who clicked had it (sector loading on; players/slots/pilot_helm.h phelm_sit), 0 not told, or
+ * PFOOT_TOLD_ABOARD: a seat of the ship they stand in, also where that ship carries the one they flew last. */
 static int pfslot_sit_down_at(unsigned k, int position, int told) {
     pslot_slot *s = &pslots[k];
     pfslot_slot *f = &pfslots[k];
     {
-        unsigned char *here = pfslot_ship_here(k);
+        unsigned char *here = told == PFOOT_TOLD_ABOARD ? pfslot_ship_aboard(k) : pfslot_ship_here(k);
         uint64_t id = 0; /* another ship than its seat's */
+        if (told == PFOOT_TOLD_ABOARD && !here) { /* no longer aboard it: never another ship's seat instead */
+            InterlockedIncrement64(&f->ignored);
+            InterlockedIncrement64(&pfslot_foreign);
+            return 1;
+        }
         if (here && position) { /* a secondary post there: aboard, its own ship kept */
             int pilot = 0;
             if (!pfslot_read_pilot(&pilot) || !pilot) {
@@ -25,6 +39,7 @@ static int pfslot_sit_down_at(unsigned k, int position, int told) {
                     InterlockedIncrement64(&pfslot_foreign);
                     return 1;
                 }
+                pfslot_carrier_seat(k, here);
                 return pfslot_sit_post_aboard(k, position, here);
             }
         }
@@ -34,6 +49,7 @@ static int pfslot_sit_down_at(unsigned k, int position, int told) {
                 InterlockedIncrement64(&pfslot_foreign);
                 return 1;
             }
+            pfslot_carrier_seat(k, here);
             f->reseat = here;
             f->reseat_id = id;
             return 1; /* the seat changes in the pass (pfslot_reseat) */

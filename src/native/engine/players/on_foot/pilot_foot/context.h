@@ -59,6 +59,9 @@ static void pfoot_note_replay(unsigned kind, unsigned id, uint64_t tick) {
             pfoot_state = PFOOT_LEAVING;
             pfoot_leave_tick = tick;
             pfoot_transition_tick = tick;
+        } else if (pfoot_in_chair()) { /* it stays walking: X4 stands it up a moment later */
+            InterlockedIncrement64(&pfoot_chair_leaves);
+            pfoot_transition_tick = tick;
         }
     }
     if (kind == 2u && pfoot_id(kind, (int)id) == PFOOT_SPLIT_ID) {

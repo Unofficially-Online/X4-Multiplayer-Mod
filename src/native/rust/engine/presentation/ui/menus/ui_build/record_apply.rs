@@ -10,9 +10,10 @@ use x4::{Address, CText, Row};
 use super::arguments_decode::{Marks, decode};
 use super::c_api::{self, Claim, RecordReader, What};
 use super::claims_refuse;
+use super::plot_size;
 use super::state::STATE;
 use super::types::{
-    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_LUA, KIND_PLOT, PLAYER_PAINT, PLOT_BOX_BYTES,
+    ARGS, FLAG_AFTER, FLAG_REACH, FLAG_SCOPED, HASH_SEED, KIND_LUA, KIND_PLOT, PLAYER_PAINT, PLOT_BOX_BYTES,
     PLOT_XFORM_BYTES, RECORD_HEAD, RET_BOOL, RET_REASON, RET_STRUCT_REASON, RET_U64, RET_VOID, RX_IDLE,
     RX_LUA, RX_READY, SLOTS, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT,
 };
@@ -156,7 +157,21 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
         x.state = RX_IDLE;
         return Step::stop(if r.why.is_null() { c"ui_ref_mismatch" } else { c"ui_build_record" });
     }
+    if flags & FLAG_REACH != 0 && slot == c_api::capture_slot() {
+        plot_size::landed(a[0], c_api::tick());
+    }
     call_run(slot, id, claim, flags, record, &a, &marks, rx, what)
+}
+
+/// The halves to reach in the arguments `a` become what X4 has to add; true when there is nothing to add.
+fn plot_reached(a: &[u64; ARGS]) -> bool {
+    let Some(stands) = super::calls_capture::plot_stands(a[0]) else { return true };
+    let at = |n: usize| Address::new(a[1 + n / 3] as usize).offset(4 * (n % 3));
+    let change = plot_size::reach(&core::array::from_fn(|n| at(n).load_plain::<f32>()), &stands);
+    for (n, half) in change.iter().enumerate() {
+        at(n).store_plain(*half);
+    }
+    change == [0.0; 6]
 }
 
 /// A native HoloMap build-plot move record decoded, skipped or run; its row into `what`.
@@ -294,6 +309,8 @@ fn call_run(
         c_api::coord_call(size, a[1], a[0]);
         c_api::coord_call(center, a[2], a[0]);
     }
+    // A plot that has the asked size already: X4 has nothing to add.
+    let reached = flags & FLAG_REACH != 0 && plot_reached(a);
     let entry = if plan { Address::NULL } else { entry_of(id) };
     let mut plan_skip = CText::NULL;
     let mut plan_ran = 0;
@@ -344,9 +361,11 @@ fn call_run(
         (Address::NULL, Address::NULL, false)
     };
     let float_call = c_api::claim_spec(id).contains(&b'f');
-    let expected = if plan { 0 } else { c_api::expect_push(slot, claim.name) };
+    let expected = if plan || reached { 0 } else { c_api::expect_push(slot, claim.name) };
     let ran = catch(Filter::AccessViolation, || {
-        if plan {
+        if reached {
+            Some(1)
+        } else if plan {
             // X4's commit path with the carried plan
             Some(c_api::plan_apply(slot, a[0], &mut plan_skip, &mut plan_ran))
         } else if float_call {

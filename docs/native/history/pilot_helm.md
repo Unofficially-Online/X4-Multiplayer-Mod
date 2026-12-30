@@ -84,3 +84,19 @@ first such click. The left and returned counts of `helm<k>=` may differ between 
 may not. With sector loading off nothing is told and nothing changes.
 
 Covered by unit tests with both worlds against all three answers; no game has played it yet.
+
+## The first click seats (29 Dec 2026)
+
+A player back from the spacesuit clicked the pilot's seat and stayed on foot; the second click seated him. The same in
+0.29.5.6, for player 1 and player 2, in a battleship and in a courier, home by a flight or by the suit's own dock. The
+ship's pilot takes the seat whenever the player gets up or goes out, and X4's click on a taken seat only tells him to
+leave. That is X4's own rule, and phelm_sit had copied it.
+
+Now a sit-down on a taken seat does both in the same step: the pilot is told to leave and the player sits. That is the
+order X4 itself uses at a teleport to a ship's seat, and the order used here since 24 December where the clicking
+player's PC had seen the seat free. A pilot under a critical order still refuses. So the answer "taken" above no longer
+leaves the player on foot, with sector loading on or off. For player 1 the same is made of X4's own click
+(docs/native/history/ui_compslot.md).
+
+The third number of `helm=` and `helm<k>=` counted the sit-downs that waited for the pilot; it counts now those that
+sent him away and sat. `helm_first=<player 1>/<players 2 to 8>` stands in every PILOT_INPUTS row.

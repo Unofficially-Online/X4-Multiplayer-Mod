@@ -403,8 +403,9 @@ x4::c_api! {
         fn uics_seat_hover(player: *mut u8) = chair_pick::hover(Address::new(player as usize));
         fn uics_seat_hint_take() -> c_int = flag(chair_pick::take());
         fn uics_seat_pick(player: *mut u8) = chair_pick::click(Address::new(player as usize));
-        fn uics_seat_record_at(position: c_int, fallback: c_int) -> c_int = flag(clicks_encode::seat_record_at(position, fallback != 0));
-        fn uics_seat_record() -> c_int = flag(clicks_encode::seat_record());
+        fn uics_seat_carried(k: c_uint, component: *const u8) -> c_int = flag(seats_resolve::seat_carried(k, Address::new(component as usize)));
+        fn uics_seat_record_at(position: c_int, fallback: c_int, carried: c_int) -> c_int = flag(clicks_encode::seat_record_at(position, fallback != 0, carried != 0));
+        fn uics_seat_record(carried: c_int) -> c_int = flag(clicks_encode::seat_record(carried != 0));
         fn uics_hack_question(component: u64, connection: *const c_char) -> c_int = flag(clicks_encode::hack_question(component, text_arg(connection)));
         fn uics_talk_click(slot: c_uint, walking: c_int, klass: u32, action: *mut u8, person: u64) -> c_int = flag(clicks_encode::talk_click(slot, is(walking), klass, Address::new(action as usize), person));
         fn uics_talk_take() -> u64 = clicks_encode::talk_take();
@@ -555,14 +556,14 @@ x4::c_api! {
         fn replace_seat(i: c_uint, value: u32) = "(void)(pstk_build.events[i].value = value)";
         fn seat_click_record(value: u32) -> c_int = "pstk_record_event(PSTK_ACTION, PFOOT_GET_UP, value)";
         // the pilot's seat as the clicking player's PC had it (c_kept_seat.h)
-        fn seat_word(position: c_int) -> u32 = "uics_seat_word(position)";
+        fn seat_word(position: c_int, carried: c_int) -> u32 = "uics_seat_word(position, carried)";
         fn seat_tell(klass: u32, action: c_uint, component: Address) -> c_uint = "uics_seat_tell(klass, action, component)";
         fn seat_heard(klass: u32, action: c_uint, component: Address) -> c_uint = "uics_seat_heard(klass, action, component)";
         fn seat_way() -> c_int = "uics_seat_way()";
         fn seat_hide(action: Address) -> c_int = "uics_seat_hide(action)";
         fn seat_unhide() = "uics_seat_unhide()";
         // a seat in another ship than the slot's own (c_kept_seat.h)
-        fn seat_walked(position: c_int, fallback: c_int) -> c_int = "uics_seat_walked(position, fallback)";
+        fn seat_walked(position: c_int, fallback: c_int, carried: c_int) -> c_int = "uics_seat_walked(position, fallback, carried)";
         fn seat_walked_run(k: c_uint, ship: Address, name: CText, length: c_uint) -> c_int = "uics_seat_walked_run(k, ship, name, length)";
         fn seat_walked_count(which: c_int) -> i64 = "uics_walked_count(which)";
         fn own_walking() -> c_int = "pfslot_own_walking()";
@@ -570,6 +571,8 @@ x4::c_api! {
         fn canon_seated() -> c_int = "pfslot_canon_seated()";
         fn is_class(component: Address, class: c_int, slot: c_uint) -> c_int = "pfslot_is(component, class, slot)";
         fn ship_here(k: c_uint) -> Address = "pfslot_ship_here(k)";
+        fn ship_aboard(k: c_uint) -> Address = "pfslot_ship_aboard(k)";
+        fn carrier(k: c_uint) -> Address = "pfslot_carrier(k)";
         fn sit_term(k: c_uint, here: Address) -> CText = "pfslot_sit_term(k, here)";
         fn may_post(k: c_uint, here: Address) -> c_int = "pfslot_may_post(k, here)";
         fn ship_of(component: Address) -> Address = "pfslot_ship_of(component)";

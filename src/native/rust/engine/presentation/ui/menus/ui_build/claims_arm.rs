@@ -104,6 +104,7 @@ fn guard_entry_of(claim: u32) -> Option<u16> {
 fn counters_reset(factions: c_int) {
     STATE.factions.set(c_int::from(factions != 0));
     open_reset();
+    super::plot_size::forget();
     STATE.seq.set(0);
     STATE.rx.fill(Rx::EMPTY);
     STATE.ring_head.set(0);

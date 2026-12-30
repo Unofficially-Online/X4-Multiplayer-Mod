@@ -11,6 +11,13 @@ fn pilot_position(base: Address) -> Option<i32> {
     image::address_in(base, data::player::global::CONTROL_POSITION_PILOT.rva).read::<i32>()
 }
 
+/// The seat is one of the ship slot k stands in while that ship carries the one they flew last: the click names it
+/// (PFOOT_SEAT_ABOARD), for it is not a seat of that docked ship (uics_seat_carried).
+pub fn seat_carried(k: u32, component: Address) -> bool {
+    let carrier = c_api::carrier(k);
+    !carrier.is_null() && !component.is_null() && c_api::ship_of(component) == carrier
+}
+
 /// Slot k's click on a seat: NULL text (a seat click) when it may sit there, else why not (uics_seat_term).
 /// Its own ship's seat while it walks; a secondary post or a pilot seat it may take on another ship of its faction.
 pub fn seat_term(k: u32, class: u32, component: Address) -> CText {
@@ -33,7 +40,7 @@ pub fn seat_term_at(k: u32, class: u32, component: Address, seen: i32) -> CText 
             CText::NULL
         };
     }
-    let here = c_api::ship_here(k);
+    let here = if seat_carried(k, component) { c_api::carrier(k) } else { c_api::ship_here(k) };
     if here.is_null() {
         return CText::of(c"no_ship_here");
     }
@@ -56,7 +63,7 @@ pub fn seat_note(term: CText, k: u32, component: Address) {
     let mut pilot = [0i32];
     let mut here = [0u64];
     let mut at = [0u64];
-    let ship = if (2..=SLOTS).contains(&k) { c_api::ship_here(k) } else { Address::NULL };
+    let ship = if (2..=SLOTS).contains(&k) { c_api::ship_aboard(k) } else { Address::NULL };
     let base = c_api::image_base();
     if !base.is_null() {
         let _ =

@@ -1185,6 +1185,8 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
     open_slots = tuple(sorted(int(k) for k in open_slots or ()))
     if open_slots and not set(open_slots) <= set(range(2, players + 1)):
         raise KitError(f'a continued game of {players} players has drop-in places 2..{players} only (player 1 loads with it)')
+    from . import savedgames
+    savedgames.keep_start(milestone, log)   # the way back to the release that made it
     key = milestone_key(kit, milestone, keep_flight, players if more else None, new_start if more else None, open_slots,
                         slot_cards=slot_cards, slot_starts=slot_starts)
     final = kit.sessions / key

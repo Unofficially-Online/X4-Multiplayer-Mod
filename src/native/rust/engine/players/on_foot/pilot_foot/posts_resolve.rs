@@ -28,6 +28,17 @@ pub fn seated_off_controls() -> bool {
     state == FootState::DOCKED || state == FootState::POST
 }
 
+/// Slot 1 counts as walking, but sits: a chair that is no post of a ship a player flies (the captain's quarters
+/// of a parked ship, a station's room). Read from X4's player, the same on every client (pfoot_in_chair).
+pub fn in_chair() -> bool {
+    STATE.state.get() == FootState::WALKING && c_api::canon_seated() != 0
+}
+
+/// Slot 1 in a seat of any kind: it can get up (pfoot_sits).
+pub fn sits() -> bool {
+    STATE.state.get() == FootState::SEATED || seated_off_controls() || in_chair()
+}
+
 /// X4's player at a control position of `ship`, a parent within POST_DEPTH: `want_pilot` the pilot's seat, else a
 /// secondary post (pfoot_aboard_at).
 pub fn aboard_at(player_object: Address, ship: Address, want_pilot: bool) -> bool {

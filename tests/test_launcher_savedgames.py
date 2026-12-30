@@ -1,6 +1,7 @@
 """Saved multiplayer games and their continue (src/lockstep/launcher/savedgames.py; saves.py's names and game, the
 CONTINUE request, the slot match at the master and the LAN host, the stand-in of a missing player).
 Synthetic: sidecars, log rows and lobby rows written here; no X4, no network."""
+import errno
 import hashlib
 import json
 import os
@@ -11,15 +12,16 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import lobby, milestone, nethost, netlan, netplay, saves, savedgames, session  # noqa: E402
+from lockstep.launcher import lobby, milestone, nethost, netkit, netlan, netplay, saves, savedgames, session  # noqa: E402
 from lockstep.master import games as master_games  # noqa: E402
 
 
 def write_save(runs, run, kind, name, tick, names=None, game=None, players=2, mode='coop', collected='2026-12-01 10:00:00',
-               start='x4ep1_gamestart_discover', body=None, open_slots=()):
+               start='x4ep1_gamestart_discover', body=None, open_slots=(), release=None):
     """A save and its sidecar as saves.Collector writes them, in runs/<run>/saves[/player|/milestones]."""
     folder = Path(runs) / run / 'saves'
     if kind == 'player':
@@ -36,6 +38,8 @@ def write_save(runs, run, kind, name, tick, names=None, game=None, players=2, mo
             'save_name': name.rsplit('-t', 1)[0] if kind == 'player' else None, 'title': 'Chapter 1' if kind == 'milestone' else None}
     if game is not None:
         data['game'] = game
+    if release is not None:
+        data['release'] = release
     (folder / f'{name}.json').write_text(json.dumps(data))
     return save
 
@@ -179,6 +183,103 @@ class SavedGamesTests(unittest.TestCase):
         kinds = sorted((s['kind'], s['tick']) for s in savedgames.scan(self.runs))
         self.assertEqual(kinds, [('periodic', 1800), ('periodic', 2400), ('periodic', 3000), ('player', 100)])
         self.assertIn('2 older autosave(s) deleted', log[0])
+
+    def test_the_autosave_of_another_release_a_game_goes_on_from_is_kept(self):
+        """29 Dec: a game of 0.29.5.6 gone on with in a newer release, whose saves 0.29.5.6 does not open, lost every
+        autosave it could go back to with the third new one."""
+        game = {'id': 'c' * 16, 'name': 'g', 'played_ticks': 0, 'tick_hz': 30}
+        for older in (None, 'one', 7):   # 0.29.5.6's records name no release
+            with self.subTest(older=older):
+                runs = self.runs / f'of-{older}'
+                old = [write_save(runs, 'old', 'periodic', f'c1-t{600 * i}', 600 * i, game=game, release=older,
+                                  collected=f'2026-12-01 10:{i:02d}:00') for i in (1, 2, 3)]
+                sidecar, body, log = milestone.sidecar_of(old[2]), old[2].read_bytes(), []
+                before = json.loads(sidecar.read_text())
+                self.assertFalse(savedgames.keep_start(old[2], log.append, release=''))   # not known who runs
+                self.assertTrue(savedgames.keep_start(old[2], log.append, release='two'))
+                self.assertFalse(savedgames.keep_start(old[2], log.append, release='two'))   # it is a named one now
+                self.assertEqual(len(log), 1)
+                after = json.loads(sidecar.read_text())
+                self.assertEqual({k: v for k, v in after.items() if before.get(k) != v},
+                                 {'kind': 'player', 'save_name': 'Before the update', 'save_file': 'before-update'})
+                self.assertEqual(old[2].read_bytes(), body)
+                row = savedgames.save_row(savedgames.entry(sidecar))
+                self.assertEqual((row['kind'], row['save'], row['by']), ('player', 'Before the update', ''))
+                for i in range(4, 9):
+                    write_save(runs, 'new', 'periodic', f'c1-t{600 * i}', 600 * i, game=game, release='two',
+                               collected=f'2026-12-01 10:{i:02d}:00')
+                self.assertEqual(savedgames.tidy(runs, log=log.append), 4)
+                self.assertEqual(sorted((s['kind'], s['tick'] // 600) for s in savedgames.scan(runs)),
+                                 [('periodic', 6), ('periodic', 7), ('periodic', 8), ('player', 3)])
+
+    def test_a_save_that_is_not_another_releases_autosave_is_left_as_it_is(self):
+        same = write_save(self.runs, 'r1', 'periodic', 'c1-t600', 600, release='two')
+        named = write_save(self.runs, 'r1', 'player', 'mine-t700', 700, release='one')
+        chapter = write_save(self.runs, 'r1', 'milestone', 'gs-M1-slot2', 800, release='one')
+        other = write_save(self.runs, 'r1', 'periodic', 'c1-t900', 900, release='one')
+        other.write_bytes(b'not the file its record notes')
+        for save in (same, named, chapter, other):
+            before = milestone.sidecar_of(save).read_text()
+            self.assertFalse(savedgames.keep_start(save, self.fail, release='two'))
+            self.assertEqual(milestone.sidecar_of(save).read_text(), before)
+        said = []
+        self.assertFalse(savedgames.keep_start(self.runs / 'r1/saves/none.xml.gz', said.append, release='two'))
+        self.assertIn('could not be marked', said[0])
+
+    def test_a_continue_keeps_the_save_it_begins_with(self):
+        save = write_save(self.runs, 'r1', 'periodic', 'c1-t600', 600, release='one')
+        kit = mock.Mock(gate_dll=save, sessions=Path(self.dir.name) / 'sessions')
+        seen = []
+
+        def make(*a, **k):
+            seen.append(json.loads(milestone.sidecar_of(save).read_text())['kind'])
+            raise netkit.KitError('enough')
+        with mock.patch.object(netkit, 'make_milestone_session', make), mock.patch.object(saves, 'own_release', lambda: 'two'):
+            with self.assertRaisesRegex(netkit.KitError, 'enough'):
+                netkit.milestone_session(kit, save, 2, log=lambda *_: None)
+        self.assertEqual(seen, ['player'])
+
+    def test_a_full_disk_stops_no_continue_and_harms_no_record(self):
+        save = write_save(self.runs, 'r1', 'periodic', 'c1-t600', 600, release='one')
+        before, log = milestone.sidecar_of(save).read_text(), []
+        kit = mock.Mock(gate_dll=save, sessions=Path(self.dir.name) / 'sessions')
+
+        def full(_fd):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+
+        def make(*a, **k):
+            raise netkit.KitError('it went on')
+        with mock.patch.object(saves.os, 'fsync', full), mock.patch.object(saves, 'own_release', lambda: 'two'), \
+                mock.patch.object(netkit, 'make_milestone_session', make):
+            with self.assertRaisesRegex(netkit.KitError, 'it went on'):
+                netkit.milestone_session(kit, save, 2, log=log.append)
+        self.assertEqual(milestone.sidecar_of(save).read_text(), before)
+        self.assertIn('could not be marked to be kept', log[0])
+        self.assertEqual([s['kind'] for s in savedgames.scan(self.runs)], ['periodic'])
+
+    def test_two_saves_kept_under_the_same_name_are_two_saves(self):
+        game = {'id': 'c' * 16, 'name': 'g', 'played_ticks': 0, 'tick_hz': 30}
+        named = write_save(self.runs, 'r0', 'player', 'Before the update-t300', 300, game=game)   # a player's own of that name
+        made = [write_save(self.runs, f'r{i}', 'periodic', f'c1-t{600 * i}', 600 * i, game=game) for i in (1, 2)]
+        for save in made:
+            self.assertTrue(savedgames.keep_start(save, lambda text: None, release='two'))
+        listed = savedgames.games(self.runs)[0]['saves']
+        self.assertEqual([(s['label'], s['save']) for s in listed], [('Before the update', save) for save in (made[1], made[0], named)])
+        for s in listed:
+            self.assertEqual(savedgames.find(self.runs, s['id'])['save'], s['save'])
+
+    def test_a_save_names_the_release_that_made_it(self):
+        kit = Path(self.dir.name) / 'kit'
+        (kit / 'repo').mkdir(parents=True)
+        with mock.patch.object(netkit.session, 'ROOT', kit / 'repo'):
+            self.assertEqual(saves.own_release(), 'checkout')                                 # no kit around it
+            (kit / 'release.json').write_text('{"release": "0123456789ab-ba9876543210"}')
+            self.assertEqual(saves.own_release(), '0123456789ab-ba9876543210')
+            keeper = saves.Collector(self.runs / 'r1/saves', log=lambda text: None)
+            (kit / 'release.json').write_text('{"rel')
+            self.assertEqual(saves.own_release(), '')
+        record = keeper.sidecar('periodic', 'c1-t600', 'periodic-t600', 1, 600, 'c1-t600.xml.gz', 'ab' * 32, 5, True)
+        self.assertEqual(record['release'], '0123456789ab-ba9876543210')
 
     def test_a_name_is_known_again_as_the_game_wrote_it(self):
         """The game leaves some characters out of a name, so the save has it without them (soak, 27 Dec: a player with

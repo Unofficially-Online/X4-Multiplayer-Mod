@@ -36,13 +36,16 @@ static int pfoot_stale_check(int first, int walks, int own_talk, uint32_t was, u
     return stale;
 }
 
-/* Lend the local count to the refresh only, then restore all holds. */
+/* Lend the local count to the refresh only, then restore all holds. X4's first-person count holds one for
+ * the canonical player's seat: while this client's own slot walks and the canonical player sits, the
+ * refresh sees the count without that one. */
 static void pfoot_k1_walk(void) {
     if (!pfoot_fp_refresh) {
         return;
     }
     const int first = pstk_capture_slot < 2;
-    const char walks = (char)(first ? pfoot_armed && pfoot_state == PFOOT_WALKING && !cvo_own_choices(1)
+    const char walks = (char)(first ? pfoot_armed && pfoot_state == PFOOT_WALKING && !pfoot_in_chair() &&
+                                              !cvo_own_choices(1)
                                     : pfoot_walk_controls());
     volatile uint32_t *count = (volatile uint32_t *)X4B(pnat_base, PFOOT_COUNTER);
     const uint32_t was = *count;

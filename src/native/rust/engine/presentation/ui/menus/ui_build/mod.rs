@@ -16,6 +16,7 @@ mod loadout_read;
 mod loadout_write;
 mod lua_export;
 mod parts_join;
+mod plot_size;
 mod record_apply;
 mod record_read;
 mod record_write;

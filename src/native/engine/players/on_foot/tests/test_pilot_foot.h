@@ -421,6 +421,35 @@ static void test_pilot_foot(void) {
         ret = 7;
         assert(!pfoot_claim_decide(pfoot_getup_index + 1, NULL, &ret) && !ret);
     } /* not its entry */
+    /* On foot there is nothing to get up from: refused. In a chair that is no post (X4's player holds a
+     * control position, the state says walking) the menu's Get Up is slot 1's key as in every other seat. */
+    {
+        static unsigned char chair[0x6c00];
+        unsigned char *const p1_was = pslot_p1;
+        const unsigned state_was = pfoot_state;
+        const LONG64 refused = pfoot_getups_refused;
+        const int none = -7, desk = 5;
+        int none_was = 0;
+        uint64_t ret = 7;
+        memcpy(&none_was, pnat_base + PFOOT_POSITION_NONE, 4);
+        memcpy(pnat_base + PFOOT_POSITION_NONE, &none, 4);
+        memcpy(chair + PFOOT_POSITION, &none, 4);
+        pslot_p1 = chair;
+        pfoot_state = PFOOT_WALKING;
+        (void)pfoot_claim_decide(pfoot_getup_index, NULL, &ret);
+        assert(!ret && pstk_build.count == 6 && pfoot_getups_refused == refused + 1 &&
+               pfoot_getups_claimed == 1);
+        memcpy(chair + PFOOT_POSITION, &desk, 4);
+        ret = 7;
+        assert(pfoot_claim_decide(pfoot_getup_index, NULL, &ret) == 1 && ret == 1 && pstk_build.count == 7 &&
+               pfoot_getups_claimed == 2 && pfoot_getups_refused == refused + 1);
+        pstk_build.count = 6; /* this tick's record as it was */
+        pfoot_getups_claimed = 1;
+        pfoot_getups_refused = refused;
+        pfoot_state = state_was;
+        pslot_p1 = p1_was;
+        memcpy(pnat_base + PFOOT_POSITION_NONE, &none_was, 4);
+    }
     {
         unsigned char rec[PSTK_BYTES_MAX];
         unsigned length = 0;
@@ -699,6 +728,38 @@ static void test_pilot_foot(void) {
         memcpy(cockpit + 0x70, &up, 8);
         memcpy(player + PFOOT_POSITION, &gunner, 4); /* a post of another ship: still walking */
         assert(pfoot_check(85, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 && pfoot_state == PFOOT_WALKING);
+        /* ...but it sits, and can get up: the get-up key's replay leaves it walking until X4 has stood it up,
+         * with the grace of every other stand-up. Up again, or with X4's player not known, it is in no
+         * chair. */
+        {
+            unsigned char *const p1_was = pslot_p1;
+            const LONG64 left = pfoot_chair_leaves;
+            pslot_p1 = NULL;
+            assert(!pfoot_in_chair() && !pfoot_sits());
+            pslot_p1 = player;
+            assert(pfoot_in_chair() && pfoot_sits() && pfoot_walking() && !pfoot_seated_off_controls());
+            pfoot_note_replay(0u, PFOOT_GET_UP, 200);
+            assert(pfoot_state == PFOOT_WALKING && pfoot_chair_leaves == left + 1 &&
+                   pfoot_transition_tick == 200 && pfoot_post_leaves == leaves + 2);
+            assert(pfoot_check(201, NULL, &pnat_controller, pnat_ship, 1, 0) == 1 && !pfoot_failed);
+            memcpy(player + PFOOT_POSITION, &none, 4);
+            assert(!pfoot_in_chair() && !pfoot_sits());
+            pfoot_note_replay(0u, PFOOT_GET_UP, 210); /* on foot: nothing */
+            assert(pfoot_state == PFOOT_WALKING && pfoot_chair_leaves == left + 1 &&
+                   pfoot_transition_tick == 200);
+            {
+                char out[4096];
+                assert(pfoot_status(out, sizeof(out)) > 0 && strstr(out, " chair_leaves="));
+            }
+            memcpy(player + PFOOT_POSITION, &gunner, 4);
+            pfoot_state = PFOOT_LEAVING;
+            assert(!pfoot_in_chair() && !pfoot_sits());
+            pfoot_state = PFOOT_WALKING;
+            pfoot_getups_replayed -= 2;
+            pfoot_chair_leaves = left;
+            pfoot_transition_tick = 80;
+            pslot_p1 = p1_was;
+        }
         /* ...unless that ship is another player's (slots 3 and 8 fly it): at a post there too, slot 1's ship kept; a
          * dead slot's ship is none */
         for (unsigned k = 3; k <= 8; k += 5) {
@@ -1663,6 +1724,28 @@ static void test_pilot_foot(void) {
                 pfoot_state = PFOOT_WALKING;
                 pfoot_k1_getup();
                 assert(test_pfoot_getup_calls[0] == 2 && !pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u));
+                { /* walking by its state, but in a chair that is no post: X4's player holds a position */
+                    static unsigned char chair[0x6c00];
+                    unsigned char *const p1_was = pslot_p1;
+                    const unsigned asked_was = test_pfoot_getup_calls[1],
+                                   gone_was = test_pfoot_getup_calls[0];
+                    int position = 0;
+                    memcpy(&position, pnat_base + PFOOT_POSITION_NONE, 4);
+                    ++position;
+                    memcpy(chair + PFOOT_POSITION, &position, 4);
+                    pslot_p1 = chair;
+                    pfoot_k1_getup();
+                    assert(test_pfoot_getup_calls[1] == asked_was + 1 &&
+                           pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u) == 1);
+                    --position;
+                    memcpy(chair + PFOOT_POSITION, &position, 4); /* up: withdrawn again */
+                    pfoot_k1_getup();
+                    assert(test_pfoot_getup_calls[0] == gone_was + 1 &&
+                           !pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u));
+                    test_pfoot_getup_calls[1] = asked_was;
+                    test_pfoot_getup_calls[0] = gone_was;
+                    pslot_p1 = p1_was;
+                }
                 pfoot_state = PFOOT_POST;
                 pstk_scope_slot = 2;
                 pfoot_k1_getup(); /* inside another slot's scope: untouched */

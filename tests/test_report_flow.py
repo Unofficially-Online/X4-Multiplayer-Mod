@@ -292,6 +292,44 @@ class FlowReports(FlowCase):
         flow.session_running(run_dir=run)
         self.assertEqual((flow.end_lines, flow.end_why), ((), ''))
 
+    def test_an_end_in_x4s_own_frame_generation_is_a_crash_and_the_page_names_the_switch(self):
+        # 29 Dec 2026 (gate row 235): X4 on Linux ended itself with code 3 out of AMD's frame generation, three games
+        from lockstep.launcher import framegen
+        from test_launcher_framegen import ROW
+        run = self.local / 'runs' / '20261229-120000-lobby1'
+        (run / 'client1').mkdir(parents=True)
+        (run / 'client1' / 'x4lan-crash.txt').write_text(ROW, encoding='utf-8')
+        flow = self.flow()
+        flow.game_over({'outcome': 'played', 'exited': {'client1': 3}}, run)
+        self.assertTrue(wait_for(lambda: self.master.sent, timeout=15))
+        self.assertEqual(self.master.sent[0]['kind'], 'crash')
+        self.assertIn(framegen.END_LINES[0], flow.state.view()[2])
+        flow.session_running(run_dir=run)
+        self.assertEqual(flow.end_lines, ())
+
+    def test_after_such_an_end_it_is_off_before_the_report_is_made(self):
+        # row 239: the next X4 may start before the ended round's report (netlobby.game_over beside a resync)
+        from lockstep.launcher import framegen, netlobby
+        from test_launcher_framegen import ROW
+        kept = mock.patch.dict(os.environ, {'X4LS_PLAYER_FILE': str(self.root / 'kept' / 'player.json')})
+        kept.start()
+        self.addCleanup(kept.stop)
+        run = self.local / 'runs' / '20261229-120000-lobby1'
+        (run / 'client1').mkdir(parents=True)
+        (run / 'client1' / 'x4lan-crash.txt').write_text(ROW, encoding='utf-8')
+        flow, seen = self.flow(), []
+        self.assertNotIn('framegen', self.fields(flow))
+        with mock.patch.object(flow, 'game_over', lambda result, run_dir: seen.append(framegen.note())):
+            netlobby.game_over(flow, {'outcome': 'played', 'exited': {'client1': 3}}, run, False, self.logs.append)
+        self.assertTrue(seen[0].get('off'))
+        self.assertEqual(self.fields(flow)['framegen'], {'on': False})
+        flow.game_over({'outcome': 'played', 'exited': {'client1': 3}}, run)
+        self.assertIn(framegen.OFF_LINES[1], flow.state.view()[2])
+        flow.request('FRAMEGEN|1')
+        self.assertTrue(wait_for(lambda: self.fields(flow)['framegen'] == {'on': True}))
+        self.assertEqual(framegen.note(), {})
+        self.assertEqual(self.fields(self.flow()).get('framegen'), None)
+
     def test_turned_off_nothing_is_made_or_sent(self):
         self.send_on = False   # the player's off, from 0.27.0 on
         flow = self.flow()

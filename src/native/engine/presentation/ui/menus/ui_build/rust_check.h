@@ -170,6 +170,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_step), int(l
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_lua_done), int(lua_State *)), "c_api.rs lua lua_ui_build_lua_done: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_plan), int(lua_State *)), "c_api.rs lua lua_ui_build_plan: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_planned), int(lua_State *)), "c_api.rs lua lua_ui_build_planned: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_plot), int(lua_State *)), "c_api.rs lua lua_ui_build_plot: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_frame), int(lua_State *)), "c_api.rs lua lua_ui_build_frame: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_status), int(lua_State *)), "c_api.rs lua lua_ui_build_status: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_build_refusals), int(lua_State *)), "c_api.rs lua lua_ui_build_refusals: not a Lua method");

@@ -50,7 +50,8 @@ pub fn click(player: Address) {
     if position < 0 || c_api::chair_enabled() == 0 || c_api::capture_now() == 0 {
         return;
     }
-    if super::clicks_encode::seat_record_at(position, true) {
+    // the probe picks in the ship around the slot only
+    if super::clicks_encode::seat_record_at(position, true, !c_api::carrier(k).is_null()) {
         bump(&STATE.counts.seat_picks);
         bump(&STATE.counts.seat_clicks);
     }

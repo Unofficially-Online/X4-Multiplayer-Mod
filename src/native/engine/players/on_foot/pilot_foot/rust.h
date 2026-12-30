@@ -88,6 +88,8 @@ volatile int64_t *x4pfoot_state_pfoot_posts(void);
 #define pfoot_posts (*x4pfoot_state_pfoot_posts())
 volatile int64_t *x4pfoot_state_pfoot_post_leaves(void);
 #define pfoot_post_leaves (*x4pfoot_state_pfoot_post_leaves())
+volatile int64_t *x4pfoot_state_pfoot_chair_leaves(void);
+#define pfoot_chair_leaves (*x4pfoot_state_pfoot_chair_leaves())
 const uint8_t *(*(*x4pfoot_state_pfoot_post_player_test(void)))(void);
 #define pfoot_post_player_test (*x4pfoot_state_pfoot_post_player_test())
 volatile int64_t *x4pfoot_state_pfoot_posts_other(void);
@@ -208,6 +210,14 @@ static inline int pfoot_walking(void) {
 int x4pfoot_pfoot_seated_off_controls(void);
 static inline int pfoot_seated_off_controls(void) {
     return x4pfoot_pfoot_seated_off_controls();
+}
+int x4pfoot_pfoot_in_chair(void);
+static inline int pfoot_in_chair(void) {
+    return x4pfoot_pfoot_in_chair();
+}
+int x4pfoot_pfoot_sits(void);
+static inline int pfoot_sits(void) {
+    return x4pfoot_pfoot_sits();
 }
 int x4pfoot_pfoot_stands(void);
 static inline int pfoot_stands(void) {
