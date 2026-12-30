@@ -305,12 +305,17 @@ function K.builders_frame(S,p,tick)
  local m=K.shown_menu(p,'StationConfigurationMenu')
  local list=m and m.constructionvessels
  if type(list)~='table' or not m.buildstorage or m.buildstorage==0 or m.activatemap then S.builders_drawn=nil;return end
- local now=tonumber(p.C.GetNumAssignedConstructionVessels(m.buildstorage))
+ -- A pending plan or loadout must survive the redraw. A redraw already due needs no second request.
+ if m.noupdate or m.haschanges or m.loadoutMode or m.updatePlan or m.contextMenuMode or m.contextMode or m.holomap==0 then return end
+ local elapsed=p.env.getElapsedTime and p.env.getElapsedTime() or 0
+ if m.refresh and m.refresh<=elapsed then return end
+ local now=K.viewed(p,function() return tonumber(p.C.GetNumAssignedConstructionVessels(m.buildstorage)) end)
+ if not now then return end
  if now==#list then S.builders_drawn=nil;return end
  local key=tostring(m.buildstorage)..':'..tostring(now)
- if S.builders_drawn==key or m.noupdate or m.contextMode then return end   -- a slider held, a box open: next frame again
+ if S.builders_drawn==key then return end
  S.builders_drawn=key
- m.refresh=(p.env.getElapsedTime and p.env.getElapsedTime() or 0)-1
+ m.refresh=elapsed-1
  p.log(string.format('UI_BUILD_BUILDERS tick=%s shown=%d now=%s',tostring(tick),#list,tostring(now)))
 end
 -- The station overview (Logical Station Overview) draws its open node, or the whole chart, right after each of its

@@ -160,6 +160,65 @@ class LayoutTests(unittest.TestCase):
 
 
 class CoreTests(unittest.TestCase):
+    def test_builder_assignment_after_the_order_draw_asks_the_stock_menu_to_refresh(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local count,now=0,5
+          env.getElapsedTime=function() return now end
+          local m={name='StationConfigurationMenu',shown=true,container=11,buildstorage=77,
+                   holomap=2,constructionvessels={}}
+          MENUS={m}
+          local B=new_cons({slot=2})
+          local step=12
+          C.GetNumAssignedConstructionVessels=function(storage) assert(storage==77);return count end
+          R.applied_world=1
+          B.frame(step)
+          m.refresh=nil -- X4 drew the old list after the call, before the order started
+          B.frame(2*step);assert(not m.refresh)
+          count=1
+          now=8
+          m.refresh=18 -- the progress read scheduled a much later redraw
+          B.frame(3*step)
+          first=m.refresh
+          still=#m.constructionvessels
+          m.refresh=nil
+          B.frame(4*step)
+          repeated=m.refresh
+          m.constructionvessels={123}
+          B.frame(9*step)
+          equal=m.refresh
+          count=0
+          now=13
+          B.frame(10*step)
+          fired=m.refresh
+        ''')
+        self.assertEqual((g.first, g.still, g.repeated, g.equal, g.fired), (7, 0, None, None, 12))
+        self.assertFalse(uirep.values(g.build_added))
+        self.assertEqual(sum('UI_BUILD_BUILDERS' in item for item in uirep.values(g.logs)), 2)
+
+    def test_builder_refresh_defers_to_edits_and_never_uses_another_storage(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local K=X4LAN_UI_BUILD_CORE
+          local B=new_cons()
+          env.getElapsedTime=function() return 7 end
+          local m={name='StationConfigurationMenu',shown=true,holomap=3,buildstorage=45,constructionvessels={}}
+          MENUS={m}
+          reads={}
+          C.GetNumAssignedConstructionVessels=function(storage) reads[#reads+1]=storage;return 1 end
+          for _,k in ipairs({'noupdate','loadoutMode','haschanges','updatePlan','activatemap','contextMenuMode','contextMode'}) do
+           m[k]=true;K.builders_frame(B,B.p,12);m[k]=nil
+          end
+          m.shown=false;K.builders_frame(B,B.p,24);m.shown=true
+          m.holomap=0;K.builders_frame(B,B.p,36);m.holomap=3
+          m.refresh=6;K.builders_frame(B,B.p,48);assert(m.refresh==6)
+          m.refresh=nil;K.builders_frame(B,B.p,60)
+          m.buildstorage=46;m.refresh=nil;K.builders_frame(B,B.p,72)
+          newest=m.refresh
+        ''')
+        self.assertEqual(uirep.values(g.reads), [45, 46])
+        self.assertEqual(g.newest, 6)
+
     def test_construction_scopes_mark_their_money_and_the_plan_confirm_is_a_scope(self):
         lua, g = lua_client()
         lua.execute(r'''
