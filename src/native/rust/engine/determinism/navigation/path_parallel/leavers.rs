@@ -1,4 +1,5 @@
-//! The ships that leave a dock, after all others (X4MP_UNDOCK_LAST; default `2`, `stations`; 1 only counts them).
+//! The ships that leave a dock, after all others (X4MP_UNDOCK_LAST; default `3`, `stations`: and with no script and no
+//! radar beside them, `leavers_alone`; 2 only after the others; 1 only counts them).
 //!
 //! A ship in a dock holds its place relative to what it lies in. The update that finds a way for it turns the place
 //! round to the ship's own frame and writes it into the state every other ship READS in this pass: a neighbour on
@@ -16,6 +17,7 @@ use core::sync::atomic::{
 use x4::data::navigation_agent::{PATH_FIRST, PATH_PENDING};
 use x4::{Address, Row};
 
+use super::leavers_alone;
 use super::posts_keep::rank_of;
 use crate::perf::switches;
 
@@ -29,9 +31,11 @@ pub(super) const OFF: u32 = 0;
 const COUNT: u32 = 1;
 /// They go last.
 const ON: u32 = 2;
+/// They go last, and the scripts and the radar keep away (`leavers_alone`).
+pub(super) const ALONE: u32 = 3;
 
 /// What the agent's place is relative to while it lies in a dock (an ID; 0: nothing).
-const AGENT_LIES_IN: usize = 0xf60;
+pub(super) const AGENT_LIES_IN: usize = 0xf60;
 /// A vector's end behind its begin.
 const END: usize = size_of::<usize>();
 /// Such ships one pass can hold: far more than a world has docks to leave in one step.
@@ -59,6 +63,7 @@ fn read(text: &[u8]) -> u32 {
     match text {
         b"1" => COUNT,
         b"2" => ON,
+        b"3" => ALONE,
         _ => OFF,
     }
 }
@@ -95,14 +100,14 @@ fn filled(agent: Address, vector: usize) -> bool {
 
 /// The agent lies in a dock and has a way: its update may turn the shown place round (X4 asks the same two things).
 #[inline]
-fn leaves(agent: Address) -> bool {
+pub(super) fn leaves(agent: Address) -> bool {
     agent.offset(AGENT_LIES_IN).load_plain::<u64>() != 0
         && (filled(agent, PATH_FIRST) || filled(agent, PATH_PENDING))
 }
 
 /// The ship goes behind the groups.
 pub(super) fn last(mode: u32, agent: usize) -> bool {
-    mode == ON && leaves(Address::new(agent))
+    mode >= ON && leaves(Address::new(agent))
 }
 
 /// Before task `i`'s update in its group (any thread): true when it goes last. Only the agent's own fields are read,
@@ -112,7 +117,7 @@ pub(super) fn waits(mode: u32, i: u32, agent: usize) -> bool {
     if !leaves(Address::new(agent)) {
         return false;
     }
-    if mode != ON {
+    if mode < ON {
         SHIPS.fetch_add(1, Relaxed);
         return false;
     }
@@ -122,6 +127,7 @@ pub(super) fn waits(mode: u32, i: u32, agent: usize) -> bool {
         return false;
     };
     place.store(i, Release);
+    leavers_alone::met(mode);
     true
 }
 
@@ -145,7 +151,8 @@ pub(super) fn settle(run: impl FnOnce(&[u32]) -> u64) {
     SHIPS.fetch_add(n as u64, Relaxed);
     PASSES.fetch_add(1, Relaxed);
     PEAK.fetch_max(n as u64, Relaxed);
-    TIME_US.fetch_add(run(&tasks[..n]), Relaxed);
+    leavers_alone::wait();
+    TIME_US.fetch_add(leavers_alone::beside(n as u64, || run(&tasks[..n])), Relaxed);
 }
 
 /// PATH_PARALLEL's fields: `ul_ships` is the same on every client, `ul_full` is 0; anything else is a fault.
@@ -157,16 +164,18 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("ul_most", PEAK.load(Relaxed))
         .u64("ul_us", TIME_US.load(Relaxed))
         .u64("ul_full", FULL.load(Relaxed));
+    leavers_alone::fields(row);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Its three values, and nothing for any other text.
+    /// Its four values, and nothing for any other text.
     #[test]
-    fn the_switch_has_three_values() {
-        assert_eq!([&b""[..], b"0", b"1", b"2", b"3", b"22"].map(read), [OFF, OFF, COUNT, ON, OFF, OFF]);
+    fn the_switch_has_four_values() {
+        let texts = [&b""[..], b"0", b"1", b"2", b"3", b"4", b"22"];
+        assert_eq!(texts.map(read), [OFF, OFF, COUNT, ON, ALONE, OFF, OFF]);
     }
 
     /// An agent with a way (`path`), a waiting one (`pending`), in a dock or not.

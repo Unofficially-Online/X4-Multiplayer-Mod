@@ -51,6 +51,26 @@ pub fn known_arm() -> bool {
     STATE.known.is_set()
 }
 
+/// gate.research_diplomacy(1) (native_gate_diplomacy_company): after `arm`, before the first tick (no scope open); the
+/// two readers' bytes checked; true armed (rsch_diplomacy_arm).
+pub fn diplomacy_arm() -> bool {
+    if STATE.diplomacy.is_set() {
+        return true;
+    }
+    let why = if !STATE.armed.is_set() {
+        c"library_off"
+    } else if STATE.open.get() != 0 {
+        c"open"
+    } else if !c_api::diplomacy_reads_hold() {
+        c"pins"
+    } else {
+        STATE.diplomacy.set(true);
+        c"-"
+    };
+    STATE.diplomacy_why.set(CText::of(why));
+    STATE.diplomacy.is_set()
+}
+
 /// The session's end (uirep_restore): a library still exchanged goes back, then the calls (rsch_restore).
 pub fn restore() {
     if STATE.open.get() != 0 {
@@ -59,6 +79,8 @@ pub fn restore() {
     lists_kept::drop_all();
     STATE.known.set(false);
     STATE.known_why.set(CText::of(c"off"));
+    STATE.diplomacy.set(false);
+    STATE.diplomacy_why.set(CText::of(c"off"));
     STATE.pending.set(0);
     if STATE.armed.is_set() && uninstall() {
         STATE.armed.set(false);

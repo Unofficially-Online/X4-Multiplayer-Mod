@@ -20,7 +20,8 @@ static const fnot_question_site fnot_questions[] = {
         {0xe03548u, 0, 1}, /* 15  PaidBuildPlotChangedEvent */
         {0x11f9471u, 0, 1}, /* 16  TradeCompletedEvent: one party */
         {0x11f9486u, 0, 1}, /* 17  TradeCompletedEvent: the other */
-        {0x11fcc7bu, 0, 1}}; /* 18  PlayerOwnedObjectCollectedResourceEvent */
+        {0x11fcc7bu, 0, 1}, /* 18  PlayerOwnedObjectCollectedResourceEvent */
+        {0x6d0a94u, 0, 1}}; /* 19  PlayerOwnedAttackedEvent: the attacked object (FNOT_ATTACKED) */
 #define FNOT_QUESTIONS (sizeof(fnot_questions) / sizeof(*fnot_questions))
 static const fnot_post_site fnot_posts[] = {
         {0x38f766u, 0, 2, 0x38f6e9u, 0x82u,
@@ -56,7 +57,8 @@ static const fnot_post_site fnot_posts[] = {
         {0x11f94e8u, 16, 2, 0x11f9471u, 0x7cu,
          "446fac334c0c72fae8283c9259cdc0948b31cf41e6f620577063e93ed4637f21"},
         // clang-format off: tools/dev/x4_build_table.py reads the numbers near these bytes by line
-    {0x11fcd15u,18,1,0x11fcc7bu,0x9fu,"362280c06ca535228da1dcc646cead4c0c1042b161edcec19a5529ce4c36054b"}};
+    {0x11fcd15u,18,1,0x11fcc7bu,0x9fu,"362280c06ca535228da1dcc646cead4c0c1042b161edcec19a5529ce4c36054b"},
+    {0x6d0b5eu,19,1,0x6d0a94u,0xcfu,"beb16d9c634a58d99feb27d8e8a9e71e55cc501bb7e7e6c27463279c56091340"}};
 #define FNOT_POSTS (sizeof(fnot_posts)/sizeof(*fnot_posts))
 #define FNOT_SITES (FNOT_QUESTIONS+FNOT_POSTS)
 static const unsigned char fnot_inline_original[6]={0xff,0x90,0x20,0x16,0x00,0x00};   /* call qword ptr [rax+0x1620] */

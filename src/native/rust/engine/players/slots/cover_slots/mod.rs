@@ -14,3 +14,5 @@ mod state;
 mod status_write;
 mod types;
 mod walk_apply;
+
+pub(crate) use readers_resolve::is_own_phase;

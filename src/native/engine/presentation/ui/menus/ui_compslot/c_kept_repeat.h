@@ -44,16 +44,25 @@ static int uics_repeat_key(const void *handler, int id) {
         handler != (const void *)X4B(pnat_base, UICS_REPEAT_HANDLER)) {
         return 0;
     }
-    unsigned char *player = pnat_player(), *macro = NULL;
+    /* A local key runs in pres_enter: the universe still points at player 1. Its presented ship is
+     * the presser's, but the three last-item words are not in the presentation bank. */
+    const unsigned slot = pstk_capture_slot;
+    unsigned char *player = pnat_player(), *macro = NULL, *saved = NULL;
+    unsigned char *const owner = slot >= 2 ? pslot_own_player(slot) : player;
     void *ship = NULL;
     uint64_t ship_id = 0;
     if (!player || (!uics_repeat_test && !uirep_capture_now())) {
         return 1; /* never a launch on this PC alone */
     }
-    unsigned char *const word = player + UICS_REPEAT_WORDS + 8u * (unsigned)(id - PSTK_REPEAT_FIRST);
-    memcpy(&macro, word, 8);
+    const unsigned offset = UICS_REPEAT_WORDS + 8u * (unsigned)(id - PSTK_REPEAT_FIRST);
+    if (owner) {
+        memcpy(&macro, owner + offset, 8);
+    }
     if (macro) {
         pkey_fn.occupied(NULL, &ship);
+        if (slot >= 2 && ship != pslots[slot].ship) {
+            ship = NULL; /* the local presentation could not enter: never launch from player 1 */
+        }
     }
     if (ship && pkey_stock_of(ship, macro) && x4_component_read_runtime_id_at(ship, &ship_id, 8) && ship_id) {
         const unsigned kind = pkey_fn.kind(macro);
@@ -64,9 +73,12 @@ static int uics_repeat_key(const void *handler, int id) {
             }
         }
     }
-    memset(word, 0, 8); /* X4's handler without an item: the sound, nothing else */
+    /* The sound handler sees player 1. Preserve that player's own word even when the presser has none. */
+    unsigned char *const word = player + offset;
+    memcpy(&saved, word, 8);
+    memset(word, 0, 8);
     ((void (*)(int))(uintptr_t)handler)(id);
-    memcpy(word, &macro, 8);
+    memcpy(word, &saved, 8);
     InterlockedIncrement64(&uics_repeat_none);
     return 1;
 }

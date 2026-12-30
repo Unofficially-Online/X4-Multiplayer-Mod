@@ -13,6 +13,13 @@ static int pfslot_fail(const char *why) {
     pfoot_why = pfslot_why;
     return 0; /* PFOOT_STOP_REASON */
 }
+/* X4 or the scope said no before anything of the seat changed. As a failure, but the death pass takes it back
+ * (owner.h, pfslot_lost_rise). */
+static int pfslot_refused;
+static int pfslot_refuse(const char *why) {
+    pfslot_refused = 1;
+    return pfslot_fail(why);
+}
 static void pfslot_async(const char *why) {
     why = pslot_leave_named(why);
     pfslot_fail(why);

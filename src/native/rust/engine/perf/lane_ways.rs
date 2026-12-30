@@ -126,6 +126,11 @@ pub(crate) fn requested() -> bool {
     mode() != 0
 }
 
+/// What is known is not asked again.
+pub(super) fn remembers() -> bool {
+    mode() == 2
+}
+
 /// Frame thread, a step begins: X4's calls are ours from the first one on.
 pub(crate) fn step_begin() {
     if requested() && STATE.load(Relaxed) == UNTRIED {

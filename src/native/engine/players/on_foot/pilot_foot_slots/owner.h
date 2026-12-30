@@ -80,36 +80,72 @@ static int pfslot_story_take(unsigned k) {
     return ship && s->ship == ship && s->seated && !s->walking && (s->controller || s->docked) &&
            !pilot_slots[k - 1].dead && !pslot_ship_dying(s);
 }
-/* Every step before the slots' records (pilot_native/pass.h), each due slot in its scope: 0 stops the game as a failed
- * stand-up does. */
-static int pfslot_owner_pass(void) {
+/* Slot k up from where it sits, in its scope: 0 stops the game as a failed stand-up does. */
+static int pfslot_rise_scoped(unsigned k) {
     double now = 0;
+    int stood = 0, left = 0;
+    pfslot_refused = 0;
+    if (!pnat_fn.time(&now)) {
+        return pfslot_refuse("owner_time");
+    }
+    if (!pslot_enter(k)) { /* asked after it: the enter waits for this PC's own drawing helper first */
+        return !pres_open && !pslot_can_enter(k) ? pfslot_refuse("owner_scope") : pfslot_fail("owner_scope");
+    }
+    __try {
+        stood = pfslot_rise(k, now);
+    } __finally {
+        left = pslot_leave(k);
+    }
+    if (!left) {
+        pfslot_refused = 0;
+        return pfslot_fail("owner_leave");
+    }
+    /* the NPC pilot's signals, outside the scope */
+    if (!phelm_flush(k)) {
+        pfslot_refused = 0;
+        return pfslot_fail("owner_stand");
+    }
+    return stood ? 1 : pfslot_fail("owner_stand");
+}
+/* The death pass (pilot_death/wreck.rs), before the pass below: slot k sits at a post of another ship and its own ship is
+ * lost. It gets up and walks on. Nothing is asked of the lost ship: a post has no controller.
+ * 2: refused, it still sits there and nothing changed; the pass counts it dead, as before this cure. The clock, the scope's
+ * conditions and X4's answer come from the world, so every PC is refused in the same step. 0, the game stops, only for what
+ * one PC may have alone: a presentation of its own left open, a fault inside X4's stand-up, a scope that did not close. */
+static volatile LONG64 pfslot_lost_refused;
+static const char *pfslot_lost_why = "-"; /* the last refusal's reason */
+__attribute__((unused)) static int pfslot_lost_rise(unsigned k) {
+    if (k < 2 || k > PILOT_SLOTS || !pslots[k].aboard || !pslots[k].docked || pslots[k].controller) {
+        return 1;
+    }
+    const char *const stage = pfslot_stage, *const why = pfslot_why, *const foot = pfoot_why;
+    const int failed = pfslot_failed || pfoot_failed;
+    if (pfslot_rise_scoped(k)) {
+        return 1;
+    }
+    if (failed || !pfslot_refused) {
+        return 0;
+    }
+    pfslot_lost_why = pfslot_why;
+    pfslot_stage = stage;
+    pfslot_why = why;
+    pfoot_why = foot;
+    pfslot_failed = pfoot_failed = 0;
+    InterlockedIncrement64(&pfslot_lost_refused);
+    return 2;
+}
+/* Every step before the slots' records (pilot_native/pass.h), each due slot in its scope. */
+static int pfslot_owner_pass(void) {
     if (!pslot_armed) {
         return 1;
     }
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
-        int stood = 0, left = 0;
         const int owner = pfslot_owner_take(k), story = pfslot_story_take(k);
         if (!owner && !story) {
             continue;
         }
-        if (!pnat_fn.time(&now)) {
-            return pfslot_fail("owner_time");
-        }
-        if (!pslot_enter(k)) {
-            return pfslot_fail("owner_scope");
-        }
-        __try {
-            stood = pfslot_rise(k, now);
-        } __finally {
-            left = pslot_leave(k);
-        }
-        if (!left) {
-            return pfslot_fail("owner_leave");
-        }
-        /* the NPC pilot's signals, outside the scope */
-        if (!phelm_flush(k) || !stood) {
-            return pfslot_fail("owner_stand");
+        if (!pfslot_rise_scoped(k)) {
+            return 0;
         }
         InterlockedIncrement64(owner ? &pfslot_owner_stood : &pfslot_story_stood);
     }
@@ -185,6 +221,8 @@ static int pfslot_owner_arm(void) {
     memset((void *)pfslot_owner_due, 0, sizeof(pfslot_owner_due));
     memset((void *)pfslot_story_due, 0, sizeof(pfslot_story_due)); /* a word of the session before */
     pfslot_owner_asked = pfslot_owner_stood = pfslot_owner_left = 0;
+    pfslot_lost_refused = 0;
+    pfslot_lost_why = "-";
     pfslot_owner_on = 1;
     return 1;
 }

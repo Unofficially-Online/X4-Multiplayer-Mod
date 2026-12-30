@@ -8,7 +8,9 @@ have rules of their own. Nothing here knows a mod's name: the scripts are read f
 changes one of X4's scripts (<diff>), or stands in X4's place (a subst catalog), names none.
 """
 import io
+import os
 import re
+import time
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -18,13 +20,21 @@ NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,127}')
 FILE = re.compile(r'md/[^/]+\.xml', re.I)
 NAMES_MAX = 2048   # as x4/mission_owners/mods.h's list (MPP_MODS)
 HEAD_BYTES = 1 << 16   # a script's first tag stands behind a comment at most
+SCRIPT_BYTES = 1 << 24   # a whole script (scripts)
+CATALOG = re.compile(r'ext_[0-9][0-9]\.cat', re.I)
+TRIES, WAIT_S = 3, 0.4   # another program (a virus scanner) holds a file for a moment
 
 
-def heads(folder):
-    """{lower-case path: the first bytes} of a mod folder's md files as X4 reads them: a loose one before the catalogs',
-    the last catalog before the others."""
+def heads(folder, most=HEAD_BYTES):
+    """{lower-case path: the first bytes (MOST of them)} of a mod folder's md files as X4 reads them: a loose one before the catalogs',
+    the last catalog before the others. OSError: a file or a folder this PC cannot read (listdir says so; glob gives an
+    empty list for a folder without rights)."""
     folder, out = Path(folder), {}
-    for cat in sorted(folder.glob('ext_[0-9][0-9].cat')):
+    try:
+        inside = os.listdir(folder)
+    except FileNotFoundError:   # no such mod here: the content check's matter (mods.compare)
+        return out
+    for cat in (folder / name for name in sorted(inside) if CATALOG.fullmatch(name)):
         data = cat.with_suffix('.dat')
         if not data.is_file():
             continue
@@ -33,12 +43,16 @@ def heads(folder):
             for path, size in gamedata.index(cat):
                 if FILE.fullmatch(path):
                     dat.seek(offset)
-                    out[path.lower()] = dat.read(min(size, HEAD_BYTES))
+                    out[path.lower()] = dat.read(min(size, most))
                 offset += size
-    for path in (folder / 'md').glob('*') if (folder / 'md').is_dir() else ():
+    try:
+        loose = sorted(os.listdir(folder / 'md'))
+    except (FileNotFoundError, NotADirectoryError):
+        return out
+    for path in (folder / 'md' / name for name in loose):
         if FILE.fullmatch(f'md/{path.name}') and path.is_file():
             with open(path, 'rb') as text:
-                out[f'md/{path.name}'.lower()] = text.read(HEAD_BYTES)
+                out[f'md/{path.name}'.lower()] = text.read(most)
     return out
 
 
@@ -55,13 +69,61 @@ def script_name(head):
 
 def names(environ=None):
     """The scripts of all active mods, sorted, each once."""
-    out = set()
-    for _, folder in mods.links(environ):
+    return sorted({name for files in _of_all(environ, HEAD_BYTES) for name in map(script_name, files.values()) if name})[:NAMES_MAX]
+
+
+def _read(folder, most):
+    """heads, with patience for a file another program holds for a moment. A catalog that is none gives nothing, as in X4,
+    and on every PC alike (same files)."""
+    for left in reversed(range(TRIES)):
         try:
-            out.update(name for name in map(script_name, heads(folder).values()) if name)
-        except (OSError, ValueError):   # a catalog that is none: X4 reads nothing from it either
-            continue
-    return sorted(out)[:NAMES_MAX]
+            return heads(folder, most)
+        except ValueError:
+            return {}
+        except OSError:
+            if not left:
+                raise
+            time.sleep(WAIT_S)
+
+
+def _file(error, folder):
+    """'md/a.xml', the file of an OSError in FOLDER, lower case; 'its folder' for the folder itself."""
+    try:
+        name = Path(error.filename).relative_to(folder).as_posix().lower()
+    except (TypeError, ValueError):
+        name = '.'
+    return 'its folder' if name == '.' else name
+
+
+def mark(entries):
+    """As the game's mods become active: one whose scripts this PC cannot read is marked with the first file it cannot read
+    (mods.UNREAD, in the game's list) and why (mods.UNREAD_WHY, this PC's own words, for its log). A marked mod gives nothing
+    to the lists here. Whether the PCs of a game have the same marks is asked at the join (mods.unread_apart)."""
+    for mod in entries:
+        try:
+            _read(mod['path'], SCRIPT_BYTES)
+        except OSError as error:
+            mod[mods.UNREAD] = _file(error, mod['path'])
+            mod[mods.UNREAD_WHY] = error.strerror or type(error).__name__
+
+
+def _of_all(environ, most):
+    """The md files of every active mod that is not marked, the first MOST bytes of each, in the mods' order. One that could
+    be read when the game's mods became active, and cannot now, ends the start: the other PCs' lists have it."""
+    out = []
+    for mod in mods.active(environ):
+        if not mod.get(mods.UNREAD):
+            try:
+                out.append(_read(mod['path'], most))
+            except OSError as error:
+                raise SystemExit(f'This PC can no longer read the scripts of the mod {mods.label(mod)} '
+                                 f'({_file(error, mod["path"])}: {error.strerror or type(error).__name__}). Start or join again.') from None
+    return out
+
+
+def scripts(environ=None):
+    """Every active mod's md files, whole: [{lower-case path: bytes}] in the mods' order."""
+    return _of_all(environ, SCRIPT_BYTES)
 
 
 def config_line(environ=None):

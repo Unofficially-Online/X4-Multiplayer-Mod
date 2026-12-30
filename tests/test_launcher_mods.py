@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import dlcs, extension, game, hoststarts, mods, netjoin, netkit, netplay, profile, workshop  # noqa: E402
+from lockstep.launcher import dlcs, extension, game, hoststarts, mods, modscripts, netjoin, netkit, netplay, profile, workshop  # noqa: E402
 
 
 def write(path, text):
@@ -133,14 +133,55 @@ class CompareTest(Fixture):
         record = self.host_record()
         record[0]['version'] = '8'
         problems, _ = mods.compare(record, mods.installed(self.install))
-        self.assertEqual(problems[0]['kind'], 'version')
-        self.assertIn('this PC has version 7', problems[0]['line'])
+        self.assertEqual((problems[0]['kind'], problems[0]['older']), ('version', 'here'))
+        self.assertIn('version 8', problems[0]['line'])
+        self.assertIn('this PC has version 7, the older copy: update it on this PC', problems[0]['line'])
+        self.assertIn("Get this game's mods", problems[0]['line'])
+
+    def test_the_host_has_the_older_copy(self):
+        """29 Dec: a friend with the newer copy was told to update his own, five times in half an hour."""
+        record = self.host_record()
+        record[0]['version'] = '6'
+        problems, entries = mods.compare(record, mods.installed(self.install))
+        line = problems[0]['line']
+        self.assertEqual((problems[0]['kind'], problems[0]['older'], entries), ('version', 'host', []))
+        for part in ('After the Fall (version 6)', 'this PC has version 7, the newer copy', 'the HOST has to update this mod',
+                     'open the game again', 'nothing is to be done on this PC'):
+            self.assertIn(part, line)
+        for part in ("Get this game's mods", 'join again', "the host's version"):
+            self.assertNotIn(part, line)
+        self.assertLess(len(line), 480)   # netplay.ERROR_LINE_MAX_CHARS: shown whole
+
+    def test_nobody_can_say_which_is_the_older(self):
+        record = self.host_record()
+        record[0]['version'] = 'beta'
+        problems, _ = mods.compare(record, mods.installed(self.install))
+        self.assertEqual((problems[0]['kind'], problems[0]['older']), ('version', ''))
+        self.assertIn('host and friend need the same version', problems[0]['line'])
+
+    def test_which_version_is_newer(self):
+        for one, other, want in (('102', '101', 1), ('99', '100', -1), ('7', '7', 0), ('1.3', '1.2', 1), ('1.10', '1.9', 0),
+                                 ('', '3', 0), (None, '3', 0), ('2a', '1', 0), ('1.2.3', '1.2.4', 0)):
+            self.assertEqual(mods.newer(one, other), want, (one, other))
+            self.assertEqual(mods.newer(other, one), -want, (other, one))
+
+    def test_a_saved_games_mod_has_no_host(self):
+        for version in ('6', 'beta'):
+            record = self.host_record()
+            record[0]['version'] = version
+            problems, _ = mods.compare(record, mods.installed(self.install), saved=True)
+            self.assertIn('only with the version it was saved with', problems[0]['line'])
+            self.assertNotIn('host', problems[0]['line'].lower())
 
     def test_other_files(self):
         record = self.host_record()
         write(self.workshop / '3306781107' / 'ext_01.dat', 'changed')
         problems, _ = mods.compare(record, mods.installed(self.install))
         self.assertEqual(problems[0]['kind'], 'files')
+        self.assertIn("other files than the host's, under the same version", problems[0]['line'])
+        self.assertIn('host and friend need the same copy', problems[0]['line'])
+        problems, _ = mods.compare(record, mods.installed(self.install), saved=True)
+        self.assertIn('other files than it had when the game was saved', problems[0]['line'])
 
     def test_site_mod_line_has_the_hosts_link(self):
         local = mods.installed(self.install)
@@ -264,6 +305,49 @@ class JoinCheckTest(Fixture):
         with mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)):
             job.check_mods({'mods': record}, Path(self.tmp.name) / 'none.xml.gz')
         self.assertEqual([m['folder'] for m in mods.active()], ['ws_3306781107'])
+
+    def unread(self, here, host):
+        """A join where this PC cannot read the file HERE of the game's mod and the host's cannot read HOST ('' reads all)."""
+        local = mods.installed(self.install)
+        mod = mods.with_hash(local['ws_3306781107'])
+        record = mods.record([dict(mod, unread=host) if host else mod])
+        job, flow = self.job(local)
+        real = modscripts.heads
+
+        def heads(folder, most):
+            if here and Path(folder) == Path(mod['path']):
+                raise PermissionError(13, 'Permission denied', str(Path(folder) / here))
+            return real(folder, most)
+        with mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)), \
+                mock.patch.multiple(modscripts, heads=heads, WAIT_S=0):
+            job.player_no = 2
+            job.check_mods_manifest(record)
+        return job, flow
+
+    def test_a_mod_no_pc_of_the_game_can_read_is_passed_over(self):
+        # main, 30 Dec: all lists alike = the game starts, one row in the log says which mod gives nothing
+        _job, flow = self.unread('md/a.xml', 'md/a.xml')
+        self.assertEqual([m['folder'] for m in mods.active()], ['ws_3306781107'])
+        rows = [call[0][0] for call in flow.log.call_args_list]
+        self.assertEqual(len([row for row in rows if 'cannot be read here' in row and 'After the Fall' in row]), 1)
+        self.assertEqual(modscripts.scripts(), [])
+
+    def test_a_mod_one_pc_cannot_read_stops_the_join_and_names_the_pc(self):
+        for here, host, who, there in (
+                ('md/a.xml', '', "Player 2's PC (this one) cannot read", 'cannot read the mod After the Fall'),
+                ('', 'md/a.xml', "The host's PC cannot read", "the host's PC cannot read the mod After the Fall")):
+            with self.subTest(here=here, host=host), self.assertRaises(netplay.JobFailed) as caught:
+                self.unread(here, host)
+            self.assertIn(who, caught.exception.lines[0])
+            self.assertIn('After the Fall', caught.exception.lines[0])
+            self.assertIn('md/a.xml', caught.exception.lines[0])
+            self.assertEqual(len(caught.exception.lines), 2)
+            self.assertEqual(mods.active(), [])
+            self.assertEqual(mods.unread_there([(dict(name='After the Fall', folder='x'), here, host)]), there)
+            self.assertLessEqual(len(there), netplay.STEP_WHY_MAX)
+        with self.assertRaises(netplay.JobFailed) as caught:   # each misses another file: both are named
+            self.unread('md/a.xml', 'md/b.xml')
+        self.assertEqual(len(caught.exception.lines), 3)
 
     def test_a_missing_mod_stops_the_join_with_its_line(self):
         local = mods.installed(self.install)
@@ -711,6 +795,19 @@ class FlowModsTest(Fixture):
         mod = {'folder': 'ws_1', 'name': 'X', 'version': '1', 'workshop': '1'}
         flow.mods_missing([{'mod': mod, 'kind': 'missing', 'line': 'x'}])   # no steam_api64.dll in the X4 folder
         self.assertEqual(flow.state.view()[3]['mods_get']['items'], [])
+
+    def test_no_button_for_a_mod_whose_older_copy_is_the_hosts(self):
+        """This PC could only fetch the copy it has: the button stays for the other mods."""
+        flow = self.flow()
+        behind = {'mod': {'folder': 'ws_1', 'name': 'X', 'version': '1', 'workshop': '1'}, 'kind': 'version', 'older': 'host',
+                  'line': 'x'}
+        flow.mods_missing([behind])
+        self.assertIsNone(flow.state.view()[3].get('mods_get'))
+        here = dict(behind, mod=dict(behind['mod'], folder='ws_2', workshop='2'), older='here')
+        with mock.patch.object(mods, 'workshop_root', lambda install: install), \
+                mock.patch.object(workshop, 'dll_path', lambda install: install):
+            flow.mods_missing([behind, here])
+        self.assertEqual([item['workshop'] for item in flow.state.view()[3]['mods_get']['items']], ['2'])
 
     def test_host_choice_activates_hashes(self):
         flow = self.flow()

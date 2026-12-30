@@ -14,6 +14,7 @@ use x4::{Address, CText, image};
 use super::callers_resolve::{caller_of, finder_of};
 use super::creates_filter::create_filter;
 use super::entries_install::{arm, intact, restore};
+use super::holds;
 use super::lua_export;
 use super::pins_verify::pins_verify;
 use super::stamps_filter::stamp_filter;
@@ -144,7 +145,10 @@ fn create_impl(
 fn stamp_impl(original: StampFn, from: usize, zone: *mut c_void, slot: *mut i64) -> u64 {
     match stamp_filter(Address::new(from), Address::new(zone as usize), Word::from_c(slot)) {
         Answer::Own => 0,
-        Answer::X4 => original(zone),
+        Answer::X4 => {
+            holds::touched(Address::new(zone as usize), Address::new(from));
+            original(zone)
+        }
     }
 }
 

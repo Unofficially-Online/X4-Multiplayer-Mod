@@ -2788,6 +2788,7 @@ lobby.MODS_MAX = 200        -- entries of state.host_mods read at most
 lobby.MODS_SHOWN = 20       -- rows of the open list at most (the filter finds the others)
 lobby.MODS_ON_MAX = 32      -- mods of one game at most (the launcher's mods.LIST_MAX)
 lobby.MOD_FILTER_BYTES = 40
+lobby.KNOWN_BYTES = 320
 lobby.MODS_ADD_TIP = 'Every mod installed for this PC\'s X4: turn on the ones every player of the game runs'
 lobby.mod_pending = {}      -- folder -> {on = bool, at = now, stamp = state.stamp}
 lobby.MOD_PENDING_S = 4     -- keep optimistic toggle across stale polls until launcher state catches up
@@ -2817,7 +2818,8 @@ function lobby.mods_list()
           on = pending.on == true
         end
       end
-      out[#out + 1] = {folder = entry.folder, label = entry.label, version = entry.version, on = on, workshop = entry.workshop}
+      out[#out + 1] = {folder = entry.folder, label = entry.label, version = entry.version, on = on, workshop = entry.workshop,
+        known = lobby.known_text(entry.known)}
     end
   end
   return out
@@ -2914,12 +2916,15 @@ function lobby.mods_send(folder, on)
 end
 -- The mods the form shows: the full list's matches of the filter (case-insensitive, plain text) while it is open (at
 -- most MODS_SHOWN; the count of the others), else the ones that are On.
-function lobby.mods_shown()
+function lobby.mods_shown(list, open, typed)   -- the Host form's, or those the Continue form gives (SAVES.MODS)
   local out, more = {}, 0
-  local filter = string.lower(field(form.mods_filter, lobby.MOD_FILTER_BYTES))
-  for _, entry in ipairs(lobby.mods_list()) do
+  if list == nil then
+    list, open, typed = lobby.mods_list(), form.mods_open, form.mods_filter
+  end
+  local filter = string.lower(field(typed, lobby.MOD_FILTER_BYTES))
+  for _, entry in ipairs(list) do
     local wanted
-    if form.mods_open then
+    if open then
       wanted = filter == '' or string.find(string.lower(lobby.mod_label(entry) .. ' ' .. entry.folder), filter, 1, true) ~= nil
     else
       wanted = entry.on == true
@@ -2938,6 +2943,20 @@ function lobby.mods_open(open)
     form.mods_filter = ''
   end
   lobby.redraw_next = true
+end
+-- The launcher's line about a mod with a known problem in multiplayer (knownmods.py), or nil. It only says so: the mod's
+-- button beside it works as ever.
+function lobby.known_text(text)
+  local clean = type(text) == 'string' and field(text, lobby.KNOWN_BYTES) or ''
+  return clean ~= '' and clean or nil
+end
+-- The lobby's lines about the mods of this game (state.known_mods), for the host and for who waits for the Start.
+function lobby.known_lines()
+  local out = {}
+  for _, text in ipairs(type(lobby.state.known_mods) == 'table' and lobby.state.known_mods or {}) do
+    out[#out + 1] = lobby.known_text(text)
+  end
+  return out
 end
 function lobby.mods_more_text(more)
   return more > 0 and (more .. ' more: type a part of a name in Find a mod, then Enter') or nil
@@ -2976,6 +2995,9 @@ function lobby.mod_rows(rows)
           lobby.mods_send(entry.folder, not on)
         end
       end, free, lobby.MOD_TIP)
+    if entry.known then
+      rows[#rows + 1] = info('x4lan_lobby_modknown' .. #rows, entry.known)
+    end
   end
   for i, line in ipairs(lobby.mods_note()) do
     rows[#rows + 1] = info('x4lan_lobby_modnote' .. i, line)
@@ -3662,6 +3684,120 @@ function ADD.fields(game)
   return tail
 end
 end
+-- The mods of a game that goes on from a save (state.save_mods, the launcher's answer to SAVEMODS|<save id>: {save, own, added:
+-- folders, own_line, new_line, note}; savemods.py): the save's own are named and stay on, the others of this PC
+-- (state.host_mods) can be added as on the Host form. A press sends SAVEMOD|<save id>|<folder>|on or off, kept for that save;
+-- CONTINUE then says mods=1. With nothing added the form asks for the same game as ever.
+SAVES.MODS = {pending = {}}
+do
+local M = SAVES.MODS
+M.TIP = 'Every player of the game that goes on from this save runs this mod; a player without the same version is told so when joining'
+M.ADD_TIP = 'Every other mod installed for this PC\'s X4: turn on the ones this game gets from now on. The save itself is not changed'
+function M.given(game)
+  local id, given = SAVES.chosen(game).id, lobby.state.save_mods
+  given = type(given) == 'table' and given.save == id and given or nil
+  local now = lobby.now and lobby.now() or 0   -- asked again while no launcher has heard it (ADD.given)
+  if SAVES.id_ok(id) and not given and #lobby.mods_list() > 0 and (M.asked ~= id or now - (M.asked_at or 0) >= 5) then
+    M.asked, M.asked_at = id, now
+    request('SAVEMODS|' .. id)
+  end
+  return given
+end
+local function named(list)
+  local out = {}
+  for _, folder in ipairs(type(list) == 'table' and list or {}) do
+    out[folder] = true
+  end
+  return out
+end
+-- The mods that can be added, as rows of the Host form's list (on: added), nil when this save can have none: the launcher has
+-- not said it, or the save's own mods are not on this PC (its Continue says which).
+function M.list(game)
+  local given = M.given(game)
+  if not given or type(given.own) ~= 'table' then
+    return nil
+  end
+  local own, added, out = named(given.own), named(given.added), {}
+  local now, stamp = lobby.now and lobby.now() or 0, lobby.state.stamp
+  for _, entry in ipairs(lobby.mods_list()) do
+    if not own[entry.folder] then
+      local on, pending = added[entry.folder] == true, M.pending[given.save .. entry.folder]
+      local told = on == (pending or {}).on or type(given.note) == 'table' and #given.note > 0   -- a note: it may have stayed as it was
+      if pending and (now < pending.at or now - pending.at >= lobby.MOD_PENDING_S or told and stamp ~= pending.stamp) then
+        M.pending[given.save .. entry.folder], pending = nil, nil
+      end
+      if pending then
+        on = pending.on
+      end
+      out[#out + 1] = {folder = entry.folder, label = entry.label, version = entry.version, on = on, known = entry.known}
+    end
+  end
+  return out, given
+end
+function M.send(save_id, folder, on)
+  M.pending[save_id .. folder] = {on = on, at = lobby.now and lobby.now() or 0, stamp = lobby.state.stamp}
+  lobby.redraw_next = true
+  request('SAVEMOD|' .. save_id .. '|' .. folder .. '|' .. (on and 'on' or 'off'))
+end
+function M.open(open)
+  form.save_mods_open, form.save_mods_filter = open, ''
+  lobby.redraw_next = true
+end
+function M.fields(game)
+  for _, entry in ipairs(M.list(game) or {}) do
+    if entry.on then
+      return '|mods=1'
+    end
+  end
+  return ''
+end
+function M.rows(rows, game)
+  local list, given = M.list(game)
+  if not list then
+    return
+  end
+  local function line(id, text)
+    local clean = type(text) == 'string' and field(text, lobby.KNOWN_BYTES) or ''
+    if clean ~= '' then
+      rows[#rows + 1] = info('x4lan_lobby_savemod_' .. id, clean)
+    end
+  end
+  line('own', given.own_line)
+  if #list == 0 then
+    return
+  end
+  local open = form.save_mods_open == true
+  local shown, more = lobby.mods_shown(list, open, form.save_mods_filter)
+  if open then
+    rows[#rows + 1] = {id = 'x4lan_lobby_savemod_filter', name = 'Find a mod', mouseOverText = 'A part of a mod\'s name; Enter',
+      edit = {hint = 'All ' .. #list .. ' other mods', max = lobby.MOD_FILTER_BYTES,
+        get = function() return form.save_mods_filter or '' end,
+        set = function(text) form.save_mods_filter = text end,
+        confirm = function() lobby.redraw_next = true end}}
+  end
+  for _, entry in ipairs(shown) do
+    rows[#rows + 1] = button('x4lan_lobby_savemod_at_' .. entry.folder:gsub('[^%w_]', '_'), 'Mod: ' .. lobby.mod_label(entry),
+      entry.on and 'On (click to turn off)' or 'Off (click to turn on)',
+      function()
+        if free() then
+          M.send(given.save, entry.folder, not entry.on)
+        end
+      end, free, M.TIP)
+    line('known' .. #rows, entry.known)
+  end
+  for i, text in ipairs(type(given.note) == 'table' and given.note or {}) do
+    if i <= 4 then
+      line('note' .. i, text)
+    end
+  end
+  line('new', given.new_line)
+  if open then
+    line('more', lobby.mods_more_text(more) or #shown == 0 and 'No mod has this in its name.' or '')
+  end
+  rows[#rows + 1] = button('x4lan_lobby_savemod_open', 'Mods', open and 'Done' or 'Add a mod to this save ...',
+    function() M.open(not open) end, free, open and 'Close the list of mods' or M.ADD_TIP)
+end
+end
 local function continue_game(game, save)
   if not free() then
     return
@@ -3674,7 +3810,7 @@ local function continue_game(game, save)
   end
   local slot = SAVES.play_as(game)   -- the host's "Play as" (9 Dec): CONTINUE's slot=K
   local text = 'CONTINUE|' .. (form.public and '1' or '0') .. '|' .. id .. '|' .. name .. SAVES.ADD.fields(game)
-    .. (slot and ('|slot=' .. slot) or '')
+    .. (slot and ('|slot=' .. slot) or '') .. (save == SAVES.chosen(game) and SAVES.MODS.fields(game) or '')
   if request(text) ~= false and lobby.taken and lobby.taken.text == text then
     lobby.taken.game = game   -- its row's button says 'Preparing...' (lobby.taken_label)
   end
@@ -3750,6 +3886,7 @@ local function continue_rows(rows)
         rows[#rows + 1] = ADD.starts_note(sel_game) and info('x4lan_lobby_continue_starts', ADD.starts_note(sel_game)) or nil
       end
     end
+    SAVES.MODS.rows(rows, sel_game)
     if ADD.saved(sel_game) > 0 then
       rows[#rows + 1] = info('x4lan_lobby_continue_who', ADD.who(sel_game, save))
     end
@@ -4084,6 +4221,9 @@ local function game_rows(rows)
           mouseOverText = 'Pick your own start for this game before the host presses Start'}
       end
     end
+  end
+  for i, text in ipairs(lobby.known_lines()) do
+    rows[#rows + 1] = info('x4lan_lobby_known' .. i, text)
   end
   if state.host then
     local function can_start()
@@ -4534,6 +4674,7 @@ local function netplay_rows(rows)
     lobby.update_rows(rows)
     name_rows(rows)
     chat_key_rows(rows)
+    lobby.map_rows(rows)
     my_card_rows(rows)
     host_rows(rows)
     join_rows(rows)
@@ -5070,6 +5211,10 @@ function lobby.native_mod_rows(form_table)
         lobby.mods_send(entry.folder, not on)
       end
     end, free(), lobby.MOD_TIP, action_error(id), on and 'text_positive' or nil)
+    if entry.known then
+      row = form_table:addRow(false, {})
+      UI.text(row, 1, 4, entry.known, 'info')
+    end
   end
   for _, line in ipairs(lobby.mods_note()) do
     row = form_table:addRow(false, {})
@@ -5088,6 +5233,60 @@ function lobby.native_mod_rows(form_table)
     UI.button(row, 4, 1, 'Add a mod ...', function() lobby.mods_open(true) end, free(), lobby.MODS_ADD_TIP,
       action_error('x4lan_lobby_modsadd'))
   end
+end
+
+-- The same for the save chosen under Continue a game (SAVES.MODS.rows' rows).
+function lobby.saves.MODS.native_rows(form_table, game)
+  local M = lobby.saves.MODS
+  local list, given = M.list(game)
+  if not list then
+    return
+  end
+  local row
+  local function line(text)
+    local clean = type(text) == 'string' and field(text, lobby.KNOWN_BYTES) or ''
+    if clean ~= '' then
+      row = form_table:addRow(false, {})
+      UI.text(row, 1, 4, clean, 'info')
+    end
+  end
+  line(given.own_line)
+  if #list == 0 then
+    return
+  end
+  local open = form.save_mods_open == true
+  local shown, more = lobby.mods_shown(list, open, form.save_mods_filter)
+  if open then
+    row = form_table:addRow({id = 'x4lan_lobby_savemod_filter'}, {})
+    UI.text(row, 1, 1, 'Find a mod', free() and 'label' or 'inactive')
+    native.edit(UI.cell(row, 2, 3), 'x4lan_lobby_savemod_filter', {name = 'Find a mod', hint = 'All ' .. #list .. ' other mods',
+      max = lobby.MOD_FILTER_BYTES, get = function() return form.save_mods_filter or '' end,
+      set = function(text) form.save_mods_filter = text end, confirm = function() lobby.redraw_next = true end,
+      tip = 'A part of a mod\'s name; Enter'})
+  end
+  for _, entry in ipairs(shown) do
+    local id = 'x4lan_lobby_savemod_at_' .. entry.folder:gsub('[^%w_]', '_')
+    row = form_table:addRow({id = id}, {})
+    UI.text(row, 1, 2, 'Mod: ' .. lobby.mod_label(entry), free() and 'label' or 'inactive', nil, M.TIP)
+    UI.press_pick(UI.button(row, 3, 2, entry.on and 'On (click to turn off)' or 'Off (click to turn on)', function()
+      if free() then
+        M.send(given.save, entry.folder, not entry.on)
+      end
+    end, free(), M.TIP, action_error(id), entry.on and 'text_positive' or nil), 'savemod', entry.folder)
+    line(entry.known)
+  end
+  for i, text in ipairs(type(given.note) == 'table' and given.note or {}) do
+    if i <= 4 then
+      line(text)
+    end
+  end
+  line(given.new_line)
+  if open then
+    line(lobby.mods_more_text(more) or #shown == 0 and 'No mod has this in its name.' or '')
+  end
+  row = form_table:addRow({id = 'x4lan_lobby_savemod_open'}, {})
+  UI.press_pick(UI.button(row, 3, 2, open and 'Done' or 'Add a mod to this save ...', function() M.open(not open) end, free(),
+    open and 'Close the list of mods' or M.ADD_TIP, action_error('x4lan_lobby_savemod_open')), 'savemods', open and 'done' or 'open')
 end
 
 -- The DLC packs' rows (lobby.dlcs_list), directly under the mods'.
@@ -5120,6 +5319,30 @@ function lobby.native_dlc_rows(form_table)
     UI.text(row, 1, 2, off == 0 and 'DLC packs: all on' or 'DLC packs', free() and 'label' or 'inactive', nil, lobby.DLCS_TIP)
     UI.press_pick(UI.button(row, 4, 1, 'Change ...', function() lobby.dlcs_open(true) end, free(), lobby.DLCS_TIP,
       action_error('x4lan_lobby_dlcschange')), 'dlcs', 'open')
+  end
+end
+
+-- Map in the browser (mapchoice.py): state.webmap = {on, fixed, window}; fixed: set on this PC, which decides instead;
+-- window: this PC has the loading window. This player's alone, off until turned on. No state: an older launcher, no row.
+lobby.MAP_TIP = {'On: from the next start or load of a game on you can open a map of it in this PC\'s browser: ',
+  ' It also shows stations and ships you have not found yet. It is for you alone: no other PC can open it, and the other '
+  .. 'players need not turn it on. Off (the default): no map.'}
+lobby.MAP_WHERE = {window = 'press \'Open map\' in the loading window.', log = 'its address stands in the launcher\'s log.'}
+function lobby.map_view()   -- nil, or whether it is on, its tip, the request of a click (nil: the page may not change it)
+  local view = type(lobby.state.webmap) == 'table' and lobby.state.webmap or nil
+  if not view then
+    return nil
+  end
+  local fixed = type(view.fixed) == 'string' and view.fixed or ''
+  local where = lobby.MAP_WHERE[view.window == true and 'window' or 'log']
+  return view.on == true, lobby.MAP_TIP[1] .. where .. lobby.MAP_TIP[2] .. (fixed ~= '' and (' Set on this PC by ' .. fixed .. '.') or ''),
+    fixed == '' and ('WEBMAP|' .. (view.on == true and '0' or '1')) or nil
+end
+function lobby.map_rows(rows)
+  local on, tip, asked = lobby.map_view()
+  if on ~= nil then
+    rows[#rows + 1] = button('x4lan_lobby_webmap', 'Map in the browser', on and 'On' or 'Off', function() request(asked) end,
+      asked ~= nil, tip)
   end
 end
 
@@ -5160,6 +5383,13 @@ local function forms_table(form_table, width)
           request('CHATKEY|' .. text)
         end,
         tip = CHAT_KEY_TIP .. (kfrom ~= '' and (' (' .. kfrom .. ')') or '')})
+    end
+    local map_on, map_tip, map_asked = lobby.map_view()
+    if map_on ~= nil then   -- this player's map of the running game (WEBMAP|0/1, mapchoice.py)
+      row = form_table:addRow({id = 'x4lan_lobby_webmap'}, {})
+      UI.text(row, 1, 1, 'Map in the browser', free() and 'label' or 'inactive', nil, map_tip)
+      UI.button(row, 2, 3, map_on and 'On' or 'Off', function() request(map_asked) end, free() and map_asked ~= nil, map_tip,
+        nil, map_on and 'text_positive' or nil)
     end
     if lobby.my_cards() then   -- the start this player brings (CARD|<name>, customstarts.py)
       local choices, current = lobby.my_card_choices()
@@ -5480,6 +5710,7 @@ local function forms_table(form_table, width)
           end
         end
       end
+      SAVES.MODS.native_rows(form_table, sel_game)
       row = form_table:addRow(false, {})
       UI.text(row, 1, cols, lobby.saved_line(sel_game, save), 'info')
       if ADD.saved(sel_game) > 0 then
@@ -6323,6 +6554,10 @@ function native.game_view(options, frame, head)
       UI.text(row, 2, 4, table.concat(parts, ' · '), 'label')
     end
   end
+  for _, text in ipairs(lobby.known_lines()) do
+    local row = head:addRow(false, {interactive = false})
+    UI.text(row, 2, 4, text, 'info')
+  end
   if lobby.my_cards() and ((not state.host and (state.phase == 'waiting' or state.phase == 'joined'))
       or (state.host and state.phase == 'hosting' and lobby.my_cards().cards ~= false and lobby.card_rule() ~= 'off')) then
     local info = native.slot_info_of(state)
@@ -7024,6 +7259,42 @@ local function apply_state(state)
   redraw()
 end
 
+-- The DLC packs X4 itself runs with here, told to the launcher once (dlcs.said): HASDLC|<id>,<id>-,... without the ids'
+-- common beginning; '-': X4 has the pack and it is switched off; '?': X4 lists it with an error, and nobody knows whether it
+-- runs. X4 leaves a pack's folder out when Steam does not name the pack as this account's, and says so in its log alone: the
+-- launcher, which sees the folder, let such a player into a game whose save his X4 then refused (29 Dec). The list X4's own Extensions page shows (ego_gameoptions). A change made on that page since the
+-- start counts at X4's next start only, so nothing is called switched off then.
+lobby.PACK_BYTES = 180
+function lobby.tell_packs()
+  if lobby.packs_told or not lobby_config.netplay or type(GetExtensionList) ~= 'function' then
+    return
+  end
+  lobby.packs_told = true
+  local ok, list = pcall(GetExtensionList)
+  if not ok or type(list) ~= 'table' or #list == 0 then   -- (this page is an extension itself: an empty list is none)
+    note('PACKS unknown: X4 gave no list of its extensions')
+    return
+  end
+  local asked, changed = true, false
+  if type(HaveExtensionSettingsChanged) == 'function' then
+    asked, changed = pcall(HaveExtensionSettingsChanged)
+  end
+  local out = {}
+  for _, entry in ipairs(list) do
+    local id = type(entry) == 'table' and type(entry.id) == 'string' and entry.id:match('^ego_dlc_([a-z0-9_]+)$')
+    if id then
+      out[#out + 1] = id .. (entry.error and '?' or entry.enabled == false and asked and not changed and '-' or '')
+    end
+  end
+  table.sort(out)
+  local text = table.concat(out, ',')
+  if #text > lobby.PACK_BYTES then
+    note('PACKS unknown: the list is too long to be told')
+    return
+  end
+  lobby.request('HASDLC|' .. text)
+end
+
 local function update()
   if lobby.loaded then
     return
@@ -7080,6 +7351,7 @@ local function update()
     end
   end
   show_once(lobby.state)   -- the menu was not there yet when this state came: the page opens now, not at the next one
+  pcall(lobby.tell_packs)
   pcall(first_browse)
 end
 lobby.update = update

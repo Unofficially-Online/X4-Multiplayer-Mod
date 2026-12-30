@@ -133,3 +133,21 @@ before.
 Status (PILOT_INPUTS present row): `eye=stage/scopes/poses/lost/dx,dy,dz` (stage: on, same, seat, walk, skip:...,
 off:...; dx..dz: D's translation in slot k's room, metres), then when non-zero `eye_main= eye_target= eye_anchor=
 eye_walk=rooms/stale eye_controller=vtable:count`.
+
+## 30 Dec: the HUD's inner holder rests too
+
+Two players of one game told it (0.29.6.2): whenever player 1 changed his seat the interface of the others was larger,
+smaller or gone. X4 hangs HUD, menus and map about 0.3 m in front of the eye on two holders, the camera's anchor scene
+and in it the screen positions (Universe +0x470, in a cutscene +0x478). Both have the class U::UIAnchorController and
+ask X4's one player where to be. While he sits both are at his seat's place. While he stands the scene takes the
+camera's own offset (camera +0x590) and the inner one publishes what undoes it: on his own PC nothing is left.
+
+The canonical player is player 1 on every PC, the camera is this PC's. The scene has rested in the scope since 15 Nov;
+the inner one did not, so from player 1's getting up to his sitting down it undid an offset that was no longer there.
+Read in X4's code, not yet seen in a game when this was written: the row's numbers decide it.
+
+Fix (`holder_rest`, X4MP_HUD_HOLDER, on by default): in the same scopes and banks the inner holders publish the identity
+with X4's w lanes, on the frame thread and on the picture helper. Only from the inside (camera mode 0): in an outside
+view the inner one rests by itself. Display only. HEAD_OWN row `hud_holder=on/looks/off/most/lost`, `hud_holder_at=`; with
+X4MP_HUD_HOLDER=0 they are only counted. `hud_holder_out=looks/off/most` looks at them in an outside view too and changes
+nothing.

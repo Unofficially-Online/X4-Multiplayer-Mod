@@ -40,6 +40,7 @@ static void pfoot_status_stale(status_row *row) {
         status_append_i64(row, pfoot_unstuck_calls);
         status_append_text(row, "/");
         status_append_int(row, pfoot_lua_menus);
+        status_i64(row, "k1_kept", pfoot_stale_kept); /* passes of another player's talk */
     }
 }
 

@@ -41,4 +41,5 @@ pub fn status(row: &mut Row) {
     row.append_uint(u32::from(last as u8)); // the scope in the low byte
     row.ctext("why", STATE.why.get());
     crate::players::slots::pilot_present::orders_moved::fields(row);
+    super::lives::fields(row);
 }

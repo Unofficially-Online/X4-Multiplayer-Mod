@@ -12,6 +12,11 @@ static int fpcb_pin_hash(const unsigned char *base, unsigned rva, unsigned size,
 static unsigned char *pfslot_seat_lookup(pslot_slot *s, pfslot_pair out) {
     return pfslot_seat_lookup_player(s->player, out);
 }
+/* owner.h's is C only, as that whole part is: who sits at a post stays there (pilot_death/wreck.rs). */
+__attribute__((unused)) static int pfslot_lost_rise(unsigned k) {
+    (void)k;
+    return 1;
+}
 /* The stand-up's base pose from slot s's own seat (tests call it). */
 __attribute__((unused)) static void pfslot_seed(pslot_slot *s, unsigned char *fpc) {
     pfslot_seed_player(s->player, pslot_at(s), fpc);

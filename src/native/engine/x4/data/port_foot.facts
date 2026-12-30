@@ -60,6 +60,10 @@ const known_first  0x499  status=proposed  -- the known lists, one {begin,end,ca
 const known_list_size  0x18  status=proposed  -- one known list: {begin, end, capacity}
 const known_researchables  33  status=proposed  -- the library type 'researchables' (asked of library_type_of_name at arm)
 rva known_read  0x154720  status=proposed  -- the known-item read on the universe's player (IsKnownItem, add_encyclopedia_entry): the list at (type + 0x499) * 0x18; its bytes 0x1a after it start are compared at arm
+const influence  0x8a488  status=proposed  -- the company's influence, an int (GetPlayerInfluence reads it, 0x7253b0 sets it)
+const diplomacy_agents  0x8a788  status=proposed  -- the company's diplomacy agents, a vector {begin, end, capacity} of {agent, the faction it came from} (0x741df0 adds one)
+rva influence_read  0x22b2e0  status=proposed  -- GetPlayerInfluence: its last two instructions, 0x23 bytes after it start, are compared
+rva agents_read  0x741d10  status=proposed  -- (player, the caller's vector*): the agents copied out; the two reads of the vector, 0x1c bytes after it starts, are compared
 rva library_type_of_name  0x30dbf0  status=proposed  -- (unused, {text, length}*) -> the library type of that name, 0 for none
 pin post_flight_started_whole  0x70eb10  len=0xe6  in=post_flight_started  status=proposed  -- the whole of post_flight_started 0x70eb10: 0xe6 bytes (the atlas's function bounds; .pdata start chunk 0xe6)
 pin post_flight_stopped_whole  0x70ec00  len=0xe6  in=post_flight_stopped  status=proposed  -- the whole of post_flight_stopped 0x70ec00: 0xe6 bytes (the atlas's function bounds; .pdata start chunk 0xe6)

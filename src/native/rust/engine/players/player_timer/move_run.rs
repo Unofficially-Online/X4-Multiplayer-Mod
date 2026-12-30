@@ -8,7 +8,7 @@ use x4::{Address, Ordering, image, os, perf_hooks, tls};
 
 use super::state::{CALLS, STATE};
 use super::types::{FIRST, HazardFn, MoveFn, OBJECTS, STAND_IN_TAG};
-use super::{c_api, fleet_pass};
+use super::{c_api, fleet_pass, memory_pass};
 
 /// X4's autopilot failure deadline in the player (read beside the first deadline for the status).
 const AUTOPILOT_DUE: usize = x4::data::player::AUTOPILOT_FAILURE_DUE;
@@ -164,6 +164,7 @@ fn run_one(original: MoveFn, object: Opaque, tls_block: Address) {
         due = now + fleet_pass::HOLD;
         due_at.store_plain::<f64>(due);
     }
+    memory_pass::hold(c_api::stats_issued());
     keyed_move(original, object, player, hazard);
     if let Some(after) = due_at.read::<f64>()
         && after.to_bits() != due.to_bits()

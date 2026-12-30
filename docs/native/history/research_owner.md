@@ -122,3 +122,18 @@ adds them silently. `x4/scripts/library_quiet.h` takes the two calls (0x154828, 
 library is given (`gate.library_quiet(1)` to `(0)`, on that thread alone); the row is at the end of `KIT_LIBRARY why=join`.
 Measured on 0296a: a second join behind player 2's library (given at step 4,530) was sent back in its first step by `RSCH_2`
 alone, with the whole world alike; with two players the first join comes before the library and holds.
+
+## 29 Dec 2026: influence and diplomacy agents go with the library
+
+Influence (player + 0x8a488) and the hired agents (+0x8a788, a vector) lie in X4's player object, like the library. Each slot
+has an object of its own on every PC, and in slot k's own scope the universe's player is that one: an agent hired there, or
+influence a script paid there, went into P_k, which no page of a shared company reads. Read, not seen in a game.
+
+`gate.research_diplomacy(1)` (native_gate_diplomacy_company, on by default) lets both change places with the library, in the
+same scopes: in a shared company slot k's scope works on the company's, with a company each client k's page shows its own.
+Between the two lies the tree of the gifts a faction is known to like; its nodes point back into their own player object, so
+it is not moved: a shared company's gifts stay with the player who found them out.
+
+The two readers' bytes (GetPlayerInfluence 0x22b2e0, the agents' copy 0x741d10) are compared at arm. Status: ` diplomacy=` in the
+row: on, off, library_off, open, pins. The tabs of the page hang on a note at the player who hired or answered first:
+native_gate_company_agents.xml and native_gate_company_diplomacy.xml give it to all players of a shared company.

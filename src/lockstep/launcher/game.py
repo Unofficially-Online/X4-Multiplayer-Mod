@@ -480,6 +480,12 @@ IN_USE = ('Another program is using the files of X4 in {game} just now: wait unt
           'a check of its files), then start X4 Online again.')
 
 
+# A test only: these DLCs' folders in a view hold a content.xml X4 does not take (another extension's id), as if they were
+# not this account's in Steam: the folder is there and X4 runs without the pack (row 253, 29 Dec).
+TEST_NOT_LOADED_ENV = 'X4LS_TEST_DLC_NOT_LOADED'
+NOT_LOADED_CONTENT = '<?xml version="1.0" encoding="utf-8"?>\n<content id="x4ls_not_a_dlc" version="900" name="test"/>\n'
+
+
 def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_off=()):
     """Build a view of `game` at `view` (new directory on the same drive). leave_out: official DLCs this view does not
     link either (a session whose save was made without them: leave_out_for). turned_off: the ones of them X4's own
@@ -513,11 +519,14 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
                 raise
     extensions = view / 'extensions'
     extensions.mkdir()
-    listed = []
+    listed, unknown = [], [name.strip() for name in os.environ.get(TEST_NOT_LOADED_ENV, '').split(',')]
     for dlc in sorted((game / 'extensions').glob('ego_dlc_*')) if (game / 'extensions').is_dir() else []:
         if not dlc.is_dir() or dlc.name in NOT_IN_VIEWS:
             continue
-        if dlc.name not in leave_out:
+        if dlc.name in unknown and dlc.name not in leave_out:
+            (extensions / dlc.name).mkdir()
+            (extensions / dlc.name / 'content.xml').write_text(NOT_LOADED_CONTENT, encoding='utf-8')
+        elif dlc.name not in leave_out:
             junction(dlc, extensions / dlc.name)
         elif dlc.name in turned_off and (dlc / 'content.xml').is_file():
             listed.append(dlc.name)

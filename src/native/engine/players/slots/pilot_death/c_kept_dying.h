@@ -171,6 +171,44 @@ static int pdeath_off_seat(unsigned k, const unsigned char *controller) {
     }
     return pslots[k].seated && pslots[k].walking;
 }
+/* C twin of wreck.rs (its switch is the library's alone): a large ship that was destroyed is a wreck, known under its number,
+ * its life byte 0, its state not. For a player on foot or at a post of another ship that is the loss of his own. */
+static volatile LONG64 pdeath_wrecks, pdeath_risen, pdeath_refused;
+static int pdeath_other_post(unsigned k) {
+    const pslot_slot *x = &pslots[k];
+    uint32_t state = 1;
+    unsigned char life = 1;
+    return x->seated && !x->walking && x->aboard && read_local(x->aboard + X4_CAM_CULL_COMP_STATE_OFFSET, &state, 4) &&
+           !state && x4_component_read_lifecycle_at(x->aboard, &life, 1) && !life;
+}
+static int pdeath_wreck_lost(unsigned k, const pilot_slot *s) {
+    uint32_t state = 0;
+    if (k < 2 || !pslots[k].seated || !pslots[k].ship || !(pslots[k].walking || pdeath_other_post(k)) || !s->seen ||
+        !s->found || !read_local(s->found + X4_CAM_CULL_COMP_STATE_OFFSET, &state, 4) || state != 1) { /* 1: a wreck */
+        return 0;
+    }
+    InterlockedIncrement64(&pdeath_wrecks);
+    return 1;
+}
+static int pfslot_lost_rise(unsigned k); /* players/on_foot/pilot_foot_slots/owner.h */
+/* Who sits at a post of another ship gets up before the loss. 0: it failed. Refused (2), it sits there: the death. */
+static int pdeath_gets_up(unsigned k) {
+    if (k < 2 || !pdeath_other_post(k)) {
+        return 1;
+    }
+    const int rise = pfslot_lost_rise(k);
+    if (!rise) {
+        pdeath_why = pfoot_why;
+        return 0;
+    }
+    if (rise == 2) {
+        InterlockedIncrement64(&pdeath_refused);
+        pdeath_event("refused", k);
+        return 1;
+    }
+    InterlockedIncrement64(&pdeath_risen);
+    return 1;
+}
 /* Walking slot k lets go of its parked ship and stays where it stands: a walker without a ship. 0 and nothing changed when
  * it stands in that ship (C twin of dying.rs walks_on). */
 static int uics_under(const unsigned char *component,

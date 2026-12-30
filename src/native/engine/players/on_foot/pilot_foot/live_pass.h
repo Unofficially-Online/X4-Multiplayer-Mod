@@ -36,6 +36,23 @@ static int pfoot_stale_check(int first, int walks, int own_talk, uint32_t was, u
     return stale;
 }
 
+/* Another player's talk asks X4 for the walking keys anew on every pass. Holds already found to be nobody's do not
+ * take them away then; one hold more, a menu or this client's own talk still does. */
+static int pfoot_stale_keep(int walks, int talk, uint32_t left, int found) {
+    if (!walks || left < pfoot_stale_left) {
+        pfoot_stale_left = 0;
+    }
+    if (found) {
+        pfoot_stale_left = left;
+        return 0;
+    }
+    if (!talk || !left || left > pfoot_stale_left || !pfoot_menus_clear()) {
+        return 0;
+    }
+    InterlockedIncrement64(&pfoot_stale_kept);
+    return 1;
+}
+
 /* Lend the local count to the refresh only, then restore all holds. X4's first-person count holds one for
  * the canonical player's seat: while this client's own slot walks and the canonical player sits, the
  * refresh sees the count without that one. */
@@ -53,7 +70,9 @@ static void pfoot_k1_walk(void) {
     const int talk = walks && was > (unsigned)seat && cvo_other_speaking(pstk_capture_slot);
     const uint32_t left = was - (unsigned)seat - (unsigned)talk;
     const int own_talk = walks && left && cvo_own_speaking(pstk_capture_slot);
-    const int recover = pfoot_stale_check(first, walks, own_talk, was, left, seat, talk);
+    const int stale = pfoot_stale_check(first, walks, own_talk, was, left, seat, talk);
+    const int recover =
+            pfoot_stale_keep(walks, talk, left, stale && pfoot_stale_run >= PFOOT_STALE_PASSES) || stale;
     const int unrequested = first && walks && !was && !pfoot_request_byte();
     if (first && !talk && !recover && !unrequested) {
         return;

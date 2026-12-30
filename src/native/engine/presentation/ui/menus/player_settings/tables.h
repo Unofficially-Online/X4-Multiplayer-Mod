@@ -210,6 +210,7 @@ static int pss_status(char *out, size_t capacity) {
     status_append_text(&row, "/");
     status_append_i64(&row, pss_reads_stock[2]);
     status_i64(&row, "rewrites", pss_rewrites);
+    status_i64(&row, "exchanged", pss_exchanged);
     status_text(&row, "own", pss_own_id[0] ? pss_own_id : "-");
     status_int(&row, "installed", pss_installed);
     status_int(&row, "restored", pss_restored);

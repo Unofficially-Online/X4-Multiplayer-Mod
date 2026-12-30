@@ -132,6 +132,7 @@ function unlink_controller  0x9828a0  status=proposed  -- pin: a link unlinked (
 function render  0x983160  pin=0x90  status=proposed  -- pin U::Camera slot 3: the render, which takes finished links off; sha 836356ec10902976...
 function get_anchor_controllable  0x9f9da0  status=proposed  -- pin 0x10b bytes from 0x9f9da0 (group highway)
 pin get_active  0x9f9eb0  len=0x2d  status=proposed  -- pin 0x2d bytes from 0x9f9eb0 (group traffic)
+function reset_look  0x9fbef0  status=proposed  -- (): the look, the outside view's place and the zoom of X4's camera back to their start; the key, the stand-up and the sit-down call it
 function get_zone  0x9fc950  status=proposed  -- pin 0xb8 bytes from 0x9fc950 (group fields)
 function get_sector  0x9fca10  status=proposed  -- pin 0xb8 bytes from 0x9fca10 (group scenes)
 function get_cluster  0x9fcad0  status=proposed  -- pin 0xb8 bytes from 0x9fcad0 (group traffic)

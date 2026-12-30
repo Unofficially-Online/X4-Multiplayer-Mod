@@ -65,3 +65,21 @@ faction. That is another company while a building of that one is worked on: its 
 
 Not covered: payments before this, and a payment to player 1's company while X4's player faction is another company (X4
 leaves it out; it did before).
+
+## 30 Dec: who is hostile to a company's ship (issue 79, `hostility.rs`)
+
+X4 keeps a quarrel of two ships as a mark (a relation boost) on one of them, against the other's whole faction, and keeps it
+off its player's ships. Four places ask for X4's player faction, player 1's company:
+- `aiscripts/lib.boost.relations.xml` turns a boost against a player's ship round onto the other ship (isplayerowned). For
+  the companies: `tools/dev/native_gate_company_boost.xml`, a contributor's change.
+- The virtual function `+0x1708` ("does an attack change the relation", Object `0x6d5790`, Destructible `0x520300`) says no
+  for a victim of the player's. A ship of player 2's company said yes: one hit made it hostile to the attacker's faction.
+- The look-ups between two objects (`+0x1728`, `+0x1738`) read the OTHER one's mark when the asker is the player's. All 78
+  tables of ships and stations hold Component's (`0x3e9770`, `0x3e9a30`), which hand the question on to who keeps the marks
+  (`+0x1660`: who is at the controls); the five tables of persons hold Entity's (`0x555e70`, `0x556030`).
+- The attacked-by handler `0x5203f0` weighs a stray shot of the player's fleet at a hundredth, of anybody else's at nothing.
+  Left as it is: nothing for another company's fleet.
+
+They belong together: with the scripts' part alone the mark lies on the enemy, a ship of player 2's company does not see it
+and does not defend itself. The companies are known by the list of a step, not by X4's player faction of the moment.
+Read, not yet played.

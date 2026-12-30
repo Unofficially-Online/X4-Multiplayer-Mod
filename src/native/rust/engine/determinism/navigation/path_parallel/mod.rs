@@ -17,6 +17,7 @@ mod keyed_turns;
 mod keys_stage;
 pub(crate) mod late_commands;
 mod leavers;
+pub(crate) mod leavers_alone;
 mod lists_walk;
 mod long_job;
 mod lua_export;

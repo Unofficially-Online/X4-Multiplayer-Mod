@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every player's own guild offers (native_gate_guilds_per_player; what and why: tools/dev/native_gate_guilds.xml, whose
+     libraries the lines below call). One patch for X4's three guild scripts, whose cues have the same names and places:
+     md/x4ep1_war_subscriptions.xml, md/x4ep1_trade_subscriptions.xml and md/x4ep1_pirates_subscriptions.xml (the DLCs' guilds
+     come into these three).
+
+     1. New offers are worked out only when our script asks for one player, inside that player's scope, and X4's work then sees
+        that player's offers and running missions only.
+     2. An offer is written down as the player's in whose scope it was made.
+     3. An accepted mission is the player's who took it, and takes away that player's other offers of the guild only.
+     Our own lines only; without the session's word every line is the stock behaviour. Patched in memory by X4's own diff
+     loading, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='CalculateThreads']/conditions">
+  <check_value value="not @global.$X4LAN_GuildsOwn or not global.$X4LAN_Players? or @event.param == 'x4lan_own'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='CalculateThreads']/actions" pos="prepend">
+  <do_if value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players?">
+   <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildOwnThreads"/>
+   <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildOwnActive"/>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='CalculateThreads']/actions">
+  <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildAll"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Register_Thread']/actions">
+  <do_if value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players?">
+   <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildMe"/>
+   <set_value name="event.param.$ThreadCue.$X4LAN_Guild" exact="$X4LAN_Me"/>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Thread_Accepted']/actions" pos="prepend">
+  <do_if value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players?">
+   <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildMe"/>
+   <set_value name="event.param.$X4LAN_Guild" exact="$X4LAN_Me"/>
+   <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildOwnThreads"/>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Thread_Accepted']/actions">
+  <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildAll"/>
+ </add>
+</diff>

@@ -4,7 +4,7 @@ use x4::{Address, Ordering};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::LAST_SLOT;
+use super::types::{ATTACKED, LAST_SLOT};
 
 /// An object's true owner (a C test's, else ui_trade's) (fnot_owner_of).
 fn owner_of(object: Address) -> Address {
@@ -74,15 +74,29 @@ fn player_faction_now() -> Address {
     if cell.is_null() { Address::NULL } else { Address::new(cell.load_plain::<usize>()) }
 }
 
+/// The company question q answers for (slot k), 0 none; the attacked object's with its switch on, while slot k has a
+/// player (its post would go to player 1) and on the frame thread only (its post elsewhere would stay player 1's:
+/// counted as aside) (fnot_answer).
+fn answer(q: u32, owner: Address) -> u32 {
+    if c_api::question_answers(q) == 0 || (q == ATTACKED && !STATE.attacked_on.is_set()) {
+        return 0;
+    }
+    let company = company(owner);
+    if q == ATTACKED && company != 0 && c_api::slot_player(company).is_null() {
+        return 0;
+    }
+    if q == ATTACKED && company != 0 && x4::os::thread_id() != c_api::ui_thread() {
+        STATE.aside.fetch_add(1, Ordering::SeqCst);
+        return 0;
+    }
+    company
+}
+
 /// What question q decides for `object`: its owner, X4's player faction now, slot k's company (0 none).
 fn decide(q: u32, object: Address) -> (Address, Address, u32) {
     let owner = owner_of(object);
     let now = player_faction_now();
-    let company = if !owner.is_null() && !now.is_null() && owner != now && c_api::question_answers(q) != 0 {
-        company(owner)
-    } else {
-        0
-    };
+    let company = if !owner.is_null() && !now.is_null() && owner != now { answer(q, owner) } else { 0 };
     (owner, now, company)
 }
 

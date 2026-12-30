@@ -71,6 +71,19 @@ No player loses their own options by that (`modoptions.py`). The launcher keeps 
 starts again. The first time a mod is used in multiplayer, its options come from the player's single-player profile, which
 is only read.
 
+### Settings a mod writes at the start of a game
+
+Some mods keep their settings on the player's person: a script that hears the start of a game or a load writes them there if
+they are not there yet. X4 has one player, so only player 1's person got them, and what the mod looked up for player 2 was
+missing for the whole game, behind a Resync too. Now each other player gets the ones he lacks from player 1's person, five
+seconds after his own person stands in the world, once, at the same step on every PC (`modfirsts.py`, log row `MOD_FIRSTS`).
+A ship or station a mod notes there stays player 1's. The names are read from the active mods' own scripts, no mod is named
+in ours.
+
+A mod whose scripts no PC of the game can read (the same file on each) gives nothing to these lists, and the game starts:
+one row in the log names the mod, the file and why. When the PCs differ there, the join stops and says which mod it is and
+whose PC cannot read it (`mods.unread_apart`).
+
 ### Whose event a mod hears
 
 A mod is written for one player: its background scripts (`md/*.xml`) listen to every ship and then ask whether it is the
@@ -82,12 +95,38 @@ mod's menu stays that player's to its end: the page a script opens behind a clic
 two seconds later. Player 1's PC says with each word whether it is the player's own or the game's (an answer everybody
 needs, a clock); the word carries that until X4 hands it to the scripts.
 
+### Known problems of a mod
+Some mods are known to put a multiplayer game out of sync, or to work in it only in part. The Host form writes one line under
+such a mod, On or Off ("Known problem in multiplayer: ..." or "Works in multiplayer with a limit: ..."), and while the game
+waits for its Start the lobby names it to the host and to every player (three lines at most). The choice stays the host's:
+nothing is turned off, no start or join is stopped. A mod without a line is one of which nothing is known; it does not mean
+that the mod was tested.
+
+The list is `src/lockstep/launcher/known_mods.json`, read by `knownmods.py` (the entry's words are described there). Only what
+a finished game or a report with both players' logs has shown goes in. The line goes away by itself with the first version of
+the mod that we have played without the problem (`fixed`), or with the first X4 Online that copes with the mod (`from`); a
+version newer than the one that showed it is said to be newer and not tried. Each PC reads its own list. It is text only and no
+part of a session, so players with different lists play the same game. The launcher's log says once a game which of its mods are
+listed.
+
+The list comes with X4 Online. When the launcher starts it also looks, at most once a day, whether our release page on GitHub has
+a newer one (`knownmodsnews.py`): the file `known_mods.json` of the release entry `mods-list`. Without an answer the newest list
+that is here counts. A list with a lower number never takes the place of a newer one, one that is malformed or dated in the
+future is not used, and the environment variable `X4MP_UPDATE_CHECK=0` turns the question off together with the one for a new
+version. `python tools/mods_list.py FILE` checks a list before it goes there.
+
+If you make a mod and have changed it, or think that an entry is wrong, open an issue at
+https://github.com/Unofficially-Online/X4-Multiplayer-Mod/issues with the mod's Workshop number, its version and what was
+changed. We play that version before the line goes.
+
 ## Joiner
 After the session files arrive and before X4 starts, the launcher compares the game's list with this PC's mods:
 
 - the same mod, version and content hash: the game runs with this PC's copies, every other mod of this PC stays off;
 - missing, another version or other files: the join stops with one line per mod, e.g. "This game uses the mod After the
-  Fall (version 315), which this PC does not have: get it from Steam Workshop item 3306781107, then join again."
+  Fall (version 315), which this PC does not have: get it from Steam Workshop item 3306781107, then join again." With
+  another version the line says whose copy is the older one: this PC's (update it here, then join again) or the HOST's
+  (the host updates it and opens the game again; nothing is to be done on this PC, so no button for that mod).
 
 For Workshop mods the page offers **Get this game's mods** ("Subscribes you to these Workshop items in Steam, then X4
 starts once so that its Workshop sync fetches them: ..."). The player's click, each time:
@@ -179,6 +218,22 @@ installed but not picked; the recipe's code only adds its `mods` key when there 
 
 ## Continue, resync, hot join
 A continued game uses the mods its save's sidecar names (compared like a join), else the extensions its save names.
+
+### Adding mods to a saved game
+The Continue form names the mods of the chosen save (they stay on, there is no button on them) and offers this PC's others
+under "Add a mod to this save ...", with the Host form's rules: what a mod needs comes with it, a pack the save was made
+without counts as missing, a known problem is said. The page asks `SAVEMODS|<save id>`, a press is
+`SAVEMOD|<save id>|<folder>|on|off`, the answer is the state's `save_mods` (`{save, own, added, own_line, new_line, note}`),
+and the ticks are kept for that one save. `CONTINUE|...|mods=1` says that the ticked ones count; a CONTINUE without it goes
+on with the save's own, as ever. (`x4ls host --continue ID --add-mod FOLDER` does the same.)
+
+The recipe of the game that goes on names the save's mods first, in their order, and the new ones behind them. So its joiners
+are asked for the new ones by name, its session is kept apart from one without them, and its own saves name the longer list:
+a Resync and the next Continue need no tick. A /restart to a save from before a mod was added goes on with the mods the game
+runs (the restart round's `mods`). The save it began from and its sidecar are not written to. The order in the record is not
+the order X4 loads them in: that is X4's own (a mod after those it depends on, else by folder name) and the same on every PC.
+`X4LS_ADD_MODS=0` turns all of it off. The launcher's row: `mods added to this save: <n>: <folder version hash>, ...`.
+
 Players who join or rejoin go through the joiner's check again. An X4 waiting on the Multiplayer page that started with
 other mods starts again for the game (X4 reads its extensions only at its start).
 

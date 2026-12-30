@@ -53,7 +53,7 @@ the attacker is player.occupiedship, every 30 s; the pilot bails when the rest o
 that player is player 1, so slot k's ship got a quarter of the chance and player 1's lines.
 
 Not ported: the player's combat check `0x70d280` that vfunc126 runs on the universe player (P_1) for every
-player-owned attacker, and Object::vfunc125's post for a player-owned victim (its call crosses two 16-byte blocks).
+player-owned attacker, and Object::vfunc125's post for a player-owned victim (its call crosses two 16-byte blocks; 30 Dec: faction_notices).
 
 ## 1 Dec: no provoke (relation boost at a hundredth)
 

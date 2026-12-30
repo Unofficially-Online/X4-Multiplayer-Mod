@@ -44887,6 +44887,12 @@ void x4pdeath_c_aboard_set(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_aboard_ship(void);
+void x4pdeath_c_aboard_ship(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_aboard_until(void);
 void x4pdeath_c_aboard_until(void) {
     __builtin_trap();
@@ -47035,6 +47041,12 @@ void x4pdeath_c_foot_lose(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_foot_why(void);
+void x4pdeath_c_foot_why(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_forward_answers_add(void);
 void x4pdeath_c_forward_answers_add(void) {
     __builtin_trap();
@@ -47673,6 +47685,12 @@ void x4pdeath_c_lookup_test(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_loss_count(void);
 void x4pdeath_c_loss_count(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_lost_rise(void);
+void x4pdeath_c_lost_rise(void) {
     __builtin_trap();
 }
 #endif
@@ -69193,6 +69211,12 @@ void x4rc_c_count_update(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_REGION_CAMERA
+void x4rc_c_crash_note(void);
+void x4rc_c_crash_note(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_REGION_CAMERA
 void x4rc_c_disarm_scenes(void);
 void x4rc_c_disarm_scenes(void) {
     __builtin_trap();
@@ -76059,6 +76083,18 @@ void x4rrng_c_x4_move_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_RESEARCH_OWNER
 void x4rsch_c_accept_ui(void);
 void x4rsch_c_accept_ui(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_RESEARCH_OWNER
+void x4rsch_c_agents_tail(void);
+void x4rsch_c_agents_tail(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_RESEARCH_OWNER
+void x4rsch_c_influence_tail(void);
+void x4rsch_c_influence_tail(void) {
     __builtin_trap();
 }
 #endif
@@ -86631,6 +86667,12 @@ void x4uirep_c_forward_event_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
 void x4uirep_c_frame_top(void);
 void x4uirep_c_frame_top(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
+void x4uirep_c_friends_ship(void);
+void x4uirep_c_friends_ship(void) {
     __builtin_trap();
 }
 #endif

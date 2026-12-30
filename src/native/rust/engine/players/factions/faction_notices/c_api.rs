@@ -97,7 +97,10 @@ fn at<T>(pointer: *const T) -> Address {
 x4::c_api! {
     module "players/factions/faction_notices" prefix x4fnot;
     state {
+        fnot_aside: Volatile<i64> = STATE.aside;
         fnot_asked: Volatile<i64> = STATE.asked;
+        fnot_attacked: Volatile<i64> = STATE.attacked;
+        fnot_attacked_on: c_int = STATE.attacked_on;
         fnot_away: Volatile<i64> = STATE.away;
         fnot_company_answers: Volatile<i64> = STATE.company_answers;
         fnot_crossed: Volatile<i64> = STATE.crossed;
@@ -133,6 +136,7 @@ x4::c_api! {
         #[hook] fn fnot_q16(object: *mut void) -> *mut void = questions_resolve::owner(16, at(object)).as_c().cast();
         #[hook] fn fnot_q17(object: *mut void) -> *mut void = questions_resolve::owner(17, at(object)).as_c().cast();
         #[hook] fn fnot_q18(object: *mut void) -> *mut void = questions_resolve::owner(18, at(object)).as_c().cast();
+        #[hook] fn fnot_q19(object: *mut void) -> *mut void = questions_resolve::owner(19, at(object)).as_c().cast();
         #[hook] fn fnot_p0(source: *mut u8, event: *mut u8, time: f64, immediate: u8) =
             posts_apply::post(0, at(source), at(event), time, immediate);
         #[hook] fn fnot_p1(source: *mut u8, event: *mut u8, time: f64, immediate: u8) =
@@ -167,7 +171,9 @@ x4::c_api! {
             posts_apply::post(15, at(source), at(event), time, immediate);
         #[hook] fn fnot_p16(source: *mut u8, event: *mut u8, time: f64, immediate: u8) =
             posts_apply::post(16, at(source), at(event), time, immediate);
-        fn fnot_arm() -> c_int = flag(notices_arm::arm());
+        #[hook] fn fnot_p17(source: *mut u8, event: *mut u8, time: f64, immediate: u8) =
+            posts_apply::post(17, at(source), at(event), time, immediate);
+        fn fnot_arm(attacked: c_int) -> c_int = flag(notices_arm::arm(is(attacked)));
         fn fnot_restore() = notices_arm::restore();
         fn fnot_overlaps(source: *const void, bytes: usize) -> c_int =
             flag(originals_read::overlaps(at(source), bytes));
@@ -224,7 +230,7 @@ x4::c_api! {
         fn accept_ui() -> c_int = "accept_ui()";
     }
     c_vars {
-        #[thread_own] records: [Record; 19] = "fnot_records";
+        #[thread_own] records: [Record; 20] = "fnot_records";
         #[thread_own] seq: u32 = "fnot_seq";
     }
     constants {
@@ -235,6 +241,8 @@ x4::c_api! {
         FNOT_STUB = STUB_BYTES;
         FNOT_QUESTIONS = QUESTIONS;
         FNOT_POSTS = POSTS;
+        FNOT_ATTACKED = ATTACKED;
+        FNOT_ATTACKED_POST = ATTACKED_POST;
         FNOT_SITES = SITES;
     }
     layouts {

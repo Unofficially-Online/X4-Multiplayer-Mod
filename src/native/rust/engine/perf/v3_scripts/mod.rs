@@ -182,6 +182,14 @@ pub(super) fn compares() -> bool {
     MODE.load(Relaxed) == SERIAL
 }
 
+/// The pass has a ship that leaves a dock (path_parallel's `leavers_alone`): this step's scripts come behind the pass, its
+/// radar before them. The simulation is the same in both places. Nothing for a step whose scripts stay in X4's.
+pub(super) fn keep_back() {
+    if PLACE.load(Relaxed) == Place::Beside as u32 {
+        PLACE.store(Place::After as u32, Relaxed);
+    }
+}
+
 /// This step's pass is waited for before the scripts.
 pub(super) fn after_the_pass() -> bool {
     PLACE.load(Relaxed) == Place::After as u32

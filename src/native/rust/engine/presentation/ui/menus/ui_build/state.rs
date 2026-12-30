@@ -10,6 +10,7 @@ use core::sync::atomic::AtomicI64;
 use x4::{CText, Cell};
 
 use super::c_api::{ClaimRef, NO_CLAIM};
+use super::sale_quote::Quote;
 use super::types::{
     ARENA_BYTES, Arena, BATCH_CAP, BATCH_MAX, CLAIMS, FACTION_ID_BYTES, Fns, GUARD_MAX, HIDDEN_BYTES, Hidden,
     RECORDS_CAP, RING, Refusal, Rx, SLOTS, STRINGS_CAP,
@@ -93,6 +94,8 @@ pub struct State {
     pub open_length: Cell<c_uint>,
     /// The open batch's record count.
     pub open_records: Cell<c_uint>,
+    /// The local confirmation's yard and selected ships, only while capturing a sale.
+    pub(super) open_sale: Cell<Quote>,
     /// The open batch's string literals.
     pub open_strings: Cell<c_uint>,
     /// Each open record's claim: 1 + claim index, 0 a Lua record.
@@ -121,6 +124,14 @@ pub struct State {
     pub rx: Cell<[Rx; SLOTS]>,
     /// The frame's tick.
     pub frame_tick: Cell<u64>,
+    /// Hulls already claimed by a sale in this frame, before X4 updates its ownership.
+    pub sale_ships: Cell<[u64; SLOTS * RECORDS_CAP]>,
+    /// Occupied entries for this frame.
+    pub sale_count: Cell<usize>,
+    /// Exclusive end of a checked sale in the slot's current batch, zero without a sale.
+    pub sale_end: Cell<[usize; SLOTS]>,
+    /// Only confirmed sales at the same tick share the list.
+    pub sale_tick: Cell<u64>,
     /// The batches through in the frame's tick, folded.
     pub frame_hash: Cell<u64>,
     /// The batches through in the frame's tick.
@@ -183,6 +194,7 @@ pub static STATE: State = State {
     open: Cell::new([0; BATCH_CAP]),
     open_length: Cell::new(0),
     open_records: Cell::new(0),
+    open_sale: Cell::new(Quote::EMPTY),
     open_strings: Cell::new(0),
     open_claim: Cell::new([0; RECORDS_CAP]),
     open_string_at: Cell::new([0; STRINGS_CAP]),
@@ -197,6 +209,10 @@ pub static STATE: State = State {
     own_leave: Cell::new(None),
     rx: Cell::new([Rx::EMPTY; SLOTS]),
     frame_tick: Cell::new(0),
+    sale_ships: Cell::new([0; SLOTS * RECORDS_CAP]),
+    sale_count: Cell::new(0),
+    sale_end: Cell::new([0; SLOTS]),
+    sale_tick: Cell::new(0),
     frame_hash: Cell::new(0),
     frame_batches: Cell::new(0),
     arena_used: Cell::new(0),

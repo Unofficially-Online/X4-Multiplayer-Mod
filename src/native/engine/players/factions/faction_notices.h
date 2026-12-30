@@ -1,7 +1,8 @@
 /* Faction notices: a company notice about player k's ship, or its own company's object, goes to player k.
  * X4 asks "is it the player faction's" and posts the notice on the universe's player: player 1.
  * Here each question records the object and slot; each post goes to that slot's player, scripts first.
- * Turn on: native_gate_faction_notices (on by default; needs native_gate_shared_listeners).
+ * Turn on: native_gate_faction_notices (on by default; needs native_gate_shared_listeners); with
+ * native_gate_company_attacked (on by default) "is under attack" for an own company's objects too.
  * Limits: off in mixed Windows/Linux games (no Linux twin). Posts without a question stay player 1's.
  * History: docs/native/history/faction_notices.md */
 
@@ -14,20 +15,21 @@
  * X4 posts it on player k. A due post is forwarded later by the event order in slot k's scope. */
 
 /* Entry points (Lua method in players/factions/lua/faction_notices_lua.h; other callers named).
- *   fnot_arm()                          gate.faction_notices(1): the probe at the session's start, after
+ *   fnot_arm()                          gate.faction_notices(1, attacked): the probe at the session's start, after
  *                                       gate.shared_listeners(1), before the first tick
  *   fnot_restore()                      core/gate.c, the stop: every site back to X4's
  *   fnot_overlaps(source, bytes), fnot_unpatch_copy(source, copy, bytes)
  *                                       core/gate.c's pin readers: other modules' pins read X4's bytes
  *   fnot_status(out, capacity)          players/missions/mission_owners.h: a part of mpp_status's row
- *   fnot_q0..fnot_q18, fnot_p0..fnot_p16
+ *   fnot_q0..fnot_q19, fnot_p0..fnot_p17
  *                                       called by X4 through the stub page: the questions and the posts */
 
 /* Switches and status (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_faction_notices      on by default; needs native_gate_shared_listeners; off in mixed games
+ *   native_gate_company_attacked     on by default; needs native_gate_faction_notices; off: that one is X4's
  *   Stop reason: none. A refused arming logs an ERROR line and company notices stay the universe player's.
  *   Status: fnot_status, part of mpp_status's row; tools read its fields by position:
- *   " notices=installed/asked/posted/moved/forwarded/unscoped/company/crossed/away". */
+ *   " notices=installed/asked/posted/moved/forwarded/unscoped/company/crossed/away attacked=on/moved/aside". */
 
 /* ---- The X4 sites ---- */
 #include "players/factions/faction_notices/types.h"
@@ -36,12 +38,12 @@
 /* ---- State ---- */
 
 /* Install state (frame thread, at arming and the stop); fnot_stage is the last step or why it failed. */
-static int fnot_installed, fnot_pins_checked;
+static int fnot_installed, fnot_pins_checked, fnot_attacked_on;
 static unsigned char *fnot_page;
 static const char *fnot_stage = "off";
 /* Counters of the status row (any thread, interlocked). */
 static volatile LONG64 fnot_asked, fnot_posted, fnot_moved, fnot_forwarded, fnot_unscoped,
-        fnot_company_answers, fnot_crossed, fnot_away;
+        fnot_company_answers, fnot_crossed, fnot_away, fnot_attacked, fnot_aside;
 /* tests: an object's true owner, X4's player faction cell, X4's post, and the scope-and-forward step */
 static void *(*fnot_owner_test)(void *object);
 #include "players/factions/faction_notices/c_shared_cell.h" /* the tests' cell (nested volatile) */
@@ -96,6 +98,23 @@ static void fnot_note(unsigned q, unsigned char *object, unsigned company, int y
     r->seq = ++fnot_seq;
     InterlockedIncrement64(&fnot_asked);
 }
+/* The company question q answers for (slot k), 0 none; the attacked object's with its switch on, while slot k has a
+ * player (its post would go to player 1) and on the frame thread only (its post elsewhere would stay player 1's: counted
+ * as aside). */
+static unsigned fnot_answer(unsigned q, void *owner) {
+    if (!fnot_questions[q].answer || (q == FNOT_ATTACKED && !fnot_attacked_on)) {
+        return 0;
+    }
+    const unsigned company = fnot_company(owner);
+    if (q == FNOT_ATTACKED && company && !pslots[company].player) {
+        return 0;
+    }
+    if (q == FNOT_ATTACKED && company && GetCurrentThreadId() != ui_thread) {
+        InterlockedIncrement64(&fnot_aside);
+        return 0;
+    }
+    return company;
+}
 /* An inline question: X4's owner, or X4's player faction of the moment for slot k's company. */
 static void *fnot_owner(unsigned q, void *object) {
     if (!object) {
@@ -105,7 +124,7 @@ static void *fnot_owner(unsigned q, void *object) {
     void *volatile *const cell = fnot_cell_test ? fnot_cell_test() : uitrade_player_faction();
     void *const now = cell ? *cell : NULL;
     const unsigned company =
-            owner && now && owner != now && fnot_questions[q].answer ? fnot_company(owner) : 0u;
+            owner && now && owner != now ? fnot_answer(q, owner) : 0u;
     fnot_note(q, (unsigned char *)object, company, (owner && owner == now) || company);
     if (company) {
         InterlockedIncrement64(&fnot_company_answers);
@@ -122,7 +141,7 @@ static unsigned char fnot_is_players(unsigned q, void *object) {
     void *volatile *const cell = fnot_cell_test ? fnot_cell_test() : uitrade_player_faction();
     void *const now = cell ? *cell : NULL;
     const unsigned company =
-            owner && now && owner != now && fnot_questions[q].answer ? fnot_company(owner) : 0u;
+            owner && now && owner != now ? fnot_answer(q, owner) : 0u;
     const int yes = (owner && owner == now) || company;
     fnot_note(q, (unsigned char *)object, company, yes);
     if (company) {
@@ -184,7 +203,8 @@ static void fnot_post(unsigned p, unsigned char *source, unsigned char *event, d
         fnot_x4_post(source, event, time, immediate);
         return;
     }
-    unsigned k = fnot_ship_slot(object);
+    /* An attacked object: its own company's player; the shared company's (coop) stays X4's post. */
+    unsigned k = p == FNOT_ATTACKED_POST ? 0u : fnot_ship_slot(object);
     if (!k) {
         k = company;
     }
@@ -200,6 +220,9 @@ static void fnot_post(unsigned p, unsigned char *source, unsigned char *event, d
     }
     if (target != source) {
         InterlockedIncrement64(&fnot_moved);
+        if (p == FNOT_ATTACKED_POST) {
+            InterlockedIncrement64(&fnot_attacked);
+        }
     }
     unsigned j = 0;
     for (unsigned i = 2; i <= PILOT_SLOTS && !j; i++) {
@@ -269,6 +292,7 @@ FNOT_Q(15)
 FNOT_Q(16)
 FNOT_Q(17)
 FNOT_Q(18)
+FNOT_Q(19)
 FNOT_P(0)
 FNOT_P(1)
 FNOT_P(2)
@@ -286,11 +310,12 @@ FNOT_P(13)
 FNOT_P(14)
 FNOT_P(15)
 FNOT_P(16)
+FNOT_P(17)
 #undef FNOT_I
 #undef FNOT_Q
 #undef FNOT_P
 #include "players/factions/faction_notices/c_kept.h" /* the stub targets (tests read them) */
-_Static_assert(FNOT_QUESTIONS == 19 && FNOT_POSTS == 17, "one function per site");
+_Static_assert(FNOT_QUESTIONS == 20 && FNOT_POSTS == 18, "one function per site");
 
 /* ---- Site bytes ---- */
 
@@ -446,12 +471,13 @@ static int fnot_swap(int ours) {
     }
     return ok;
 }
-/* gate.faction_notices(1): at the session's start, frame thread, before the first tick; needs the shared
+/* gate.faction_notices(1, attacked): at the session's start, frame thread, before the first tick; needs the shared
  * listeners' forward. 1, or 0 and fnot_stage. */
-static int fnot_arm(void) {
+static int fnot_arm(int attacked) {
     if (fnot_installed) {
         return 1;
     }
+    fnot_attacked_on = attacked != 0;
     if (!pnat_base || !pvehk_forward_on) {
         fnot_stage = "forward";
         return 0;
@@ -475,7 +501,7 @@ static int fnot_arm(void) {
     }
     FlushInstructionCache(GetCurrentProcess(), fnot_page, FNOT_PAGE);
     fnot_asked = fnot_posted = fnot_moved = fnot_forwarded = fnot_unscoped = fnot_company_answers =
-            fnot_crossed = fnot_away = 0;
+            fnot_crossed = fnot_away = fnot_attacked = fnot_aside = 0;
     if (!fnot_swap(1)) {
         fnot_stage = "sites";
         return 0;
@@ -555,6 +581,12 @@ static int fnot_status(char *out, size_t capacity) {
     status_append_i64(&row, fnot_crossed);
     status_append_text(&row, "/");
     status_append_i64(&row, fnot_away);
+    status_key(&row, "attacked");
+    status_append_int(&row, fnot_attacked_on);
+    status_append_text(&row, "/");
+    status_append_i64(&row, fnot_attacked);
+    status_append_text(&row, "/");
+    status_append_i64(&row, fnot_aside);
     return status_end(&row);
 }
 #else

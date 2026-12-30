@@ -27,7 +27,7 @@ use super::types::{
 };
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
-use super::{leavers, posts_keep, sleep, thrown, writes_probe};
+use super::{leavers, leavers_alone, posts_keep, sleep, thrown, writes_probe};
 use crate::perf::{pipe_far, v3_register};
 
 /// Maximum coalesced claim width for full-update singletons under `X4MP_OWN_PATH=2`.
@@ -573,6 +573,8 @@ pub fn work_leavers() {
         let mut ctx = WorkCtx::capture(tls, update);
         ctx.undock_last = leavers::OFF;
         let saved = ThreadContext::save(tls);
+        let agents = tasks.iter().map(|&i| Address::new(ctx.task_at(i).load_plain::<usize>()));
+        let torn = leavers_alone::torn::before(agents);
         let hinted = guard::finally(
             || {
                 let mut hinted = 0;
@@ -597,6 +599,9 @@ pub fn work_leavers() {
             },
         );
         count_hints(hinted);
+        if let Some(torn) = torn {
+            torn.hold();
+        }
         us(q0, os::performance_counter())
     });
 }

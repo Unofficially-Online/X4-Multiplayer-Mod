@@ -31,6 +31,7 @@ pub fn note(what: CText, why: CText) {
 
 /// The open batch emptied.
 pub fn open_reset() {
+    STATE.open_sale.set(super::sale_quote::Quote::EMPTY);
     STATE.open_length.set(0);
     STATE.open_records.set(0);
     STATE.open_strings.set(0);

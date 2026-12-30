@@ -114,6 +114,8 @@ pub struct State {
     pub set_known_test: Cell<Option<SetKnownFn>>,
     /// native_gate_company_vision (gate.company_vision; UI thread).
     pub vision_on: Flag,
+    /// native_gate_company_known (gate.company_vision's second argument; UI thread).
+    pub own_known: Flag,
     /// Company vision's three sites are ours.
     pub vision_installed: Flag,
     /// Company vision's own near page, null before its first arming (pilot_slots' pslot_alloc_page gives it).
@@ -199,6 +201,7 @@ pub static STATE: State = State {
     discover_on: Flag::new(false),
     set_known_test: Cell::new(None),
     vision_on: Flag::new(false),
+    own_known: Flag::new(false),
     vision_installed: Flag::new(false),
     vision_page: Cell::new(Address::NULL),
     source_patched: Cell::new([0; JUMP_BYTES]),

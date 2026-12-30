@@ -33,7 +33,7 @@ class LateOverOldServer(unittest.TestCase):
         job = netjoin.JoinJob.__new__(netjoin.JoinJob)
         self.lines = []
         job.flow = types.SimpleNamespace(log=self.lines.append, master_ping=lambda master: (None, None), lobby_news=lambda answer: None,
-                                         place_is=lambda slot: None, net=None, config=None)
+                                         place_is=lambda slot: None, net=None, config=None, backend=None)
         job.on_end = job.show = lambda *a, **k: None
         job.check = lambda: None
         job.command = lambda: None

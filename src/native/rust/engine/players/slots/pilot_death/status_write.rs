@@ -9,7 +9,7 @@ use core::ffi::{c_char, c_int};
 use x4::Row;
 
 use super::types::SCAN_POSTS;
-use super::{c_api, suit_state};
+use super::{c_api, suit_state, wreck};
 
 /// pdeath_status over a C buffer of `capacity` bytes (C's `char *out, size_t capacity`).
 pub fn status_c(out: *mut c_char, capacity: usize) -> c_int {
@@ -210,6 +210,7 @@ pub fn status(row: &mut Row<'_>) -> c_int {
     if row.fits() {
         let losses = (1..=c_api::slot_count()).fold(0u32, |sum, k| sum.wrapping_add(c_api::slot_losses(k)));
         row.append_text(" losses=").append_uint(losses);
+        wreck::status(row);
     }
     let pieces: [fn(&mut Row<'_>); 4] = [entry, fade, menu, events];
     for piece in pieces {

@@ -1947,6 +1947,27 @@ class OrderPageTests(unittest.TestCase):
             self.assertEqual([l.split(' what=')[1] for l in values(g.logs) if 'UI_REPLAY_APPLIED' in l], ['order=MoveWait', 'slot_ship', 'slot_ship'])
             self.assertIn('100/%d ' % other, g.ASKED)          # another slot's event: asked with its slot
 
+    def test_no_order_changes_a_ship_of_another_player_s_company(self):
+        """30 Dec, Mimic Repeat Orders: a mod's look through all ships, answered by player 1's PC, cleared player 2's ship's
+        orders. Mocked gate; the four kinds of order calls that run in Lua, at the apply, each asked with the event's slot."""
+        lua, g = client()
+        lua.execute('''
+          COMPANY={['100']=1,['200']=2}
+          gate.ui_replay_ship_refused=function(text,s,apply) return apply==1 and COMPANY[text] and COMPANY[text]~=s and 2 or 0 end
+          gate.ui_replay_queue_seen=function() return 0 end;gate.ui_replay_queue_index=function(slot,ctl,idx) return idx end
+          env.SetOrderParam=function(id) stock_calls[#stock_calls+1]='SetOrderParam:'..ids[id];return true end
+          told={};ship=gate.ui_replay_ref('200')
+          S=new_session({mask=4+128,own_slot=1,notify=function(t) told[#told+1]=t end})
+          env.CreateOrder(make_id('200'),'MoveWait',{});env.SetOrderParam(make_id('200'),1,1,nil,true)''')
+        pushed = values(g.pushed)
+        self.assertEqual([p[1] for p in pushed], [0x43, 0x45])   # both go out: the answer is given at the apply, everywhere
+        events = [f'67:{pushed[0][2]}', f'69:{pushed[1][2]}', f'65:{g.ship}', f'66:{g.ship}00']
+        for slot, runs in ((1, 0), (2, len(events))):
+            lua.execute("stock_calls={};DUE={[50]='" + ';'.join(f'{slot}:{e}' for e in events) + "'};S.apply(50)")
+            self.assertEqual(len(values(g.stock_calls)), runs, (slot, values(g.stock_calls)))
+        self.assertEqual(sum('result=refused what=friends_ship' in l for l in values(g.logs)), len(events))
+        self.assertEqual(values(g.told), [])   # a mod's doing: X4's menus never offer it, nobody is told
+
     def test_only_this_player_s_landed_order_calls_end_its_wait_and_the_page_s_buttons_cancel_it(self):
         for slot in (1, 2, 8):
             other = slot % 8 + 1

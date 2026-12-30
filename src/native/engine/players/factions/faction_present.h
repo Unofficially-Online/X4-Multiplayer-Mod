@@ -50,6 +50,8 @@
  *   native_gate_faction_ui_owner    on by default; needs native_gate_faction_present (presentation only)
  *   native_gate_company_vision      on by default; needs native_gate_faction_discover; off in mixed games;
  *                                   status gate.company_vision_status(): the COMPANY_VISION row
+ *   native_gate_company_known       on by default; needs native_gate_company_vision: a company's ship or
+ *                                   station is known to its own company from its owner update on
  *   Stop reason: none of its own; the probe asserts on a refused arming, which stops the session.
  *   Status: fpres_status, one row: swaps, refused, changed and broken count the exchange; known, info, sim,
  *   cast and discovered count the answers of each part; ui_owner says the UI player faction's jump is ours,
@@ -157,6 +159,7 @@ static void fpres_vision_stamp(uint64_t observer_id, const uint64_t *contact_ids
  * against the C module: never installed here (no page, no patch), all off, nothing counted. */
 __attribute__((unused)) static struct {
     int on;
+    int own_known;
     int installed;
     unsigned view_slot;
     volatile int64_t view_company;
@@ -166,6 +169,7 @@ __attribute__((unused)) static struct {
     uint8_t *(*component_test)(uint64_t);
 } fpres_vision_c;
 #define fpres_vision_on (fpres_vision_c.on)
+#define fpres_own_known (fpres_vision_c.own_known)
 #define fpres_vision_installed (fpres_vision_c.installed)
 #define fpres_view_slot (fpres_vision_c.view_slot)
 #define fpres_view_company (fpres_vision_c.view_company)
@@ -201,6 +205,10 @@ __attribute__((unused)) static int64_t fpres_vision_seen(unsigned company) {
     return 0;
 }
 __attribute__((unused)) static int64_t fpres_vision_credited(unsigned company) {
+    (void)company;
+    return 0;
+}
+__attribute__((unused)) static int64_t fpres_vision_own_known(unsigned company) {
     (void)company;
     return 0;
 }

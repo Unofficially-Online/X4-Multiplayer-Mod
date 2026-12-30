@@ -623,7 +623,7 @@ static void test_ui_guard(void) {
                 many[i].ware = "inv_a_ware_with_a_long_name";
                 many[i].amount = (int32_t)i + 1;
             }
-            assert(UIINV_KINDS == 14u);
+            assert(UIINV_KINDS == 15u);
             assert(uiinv_drop_events(NULL, w, 2, pc, &why) == 1 && pc[0].length == sizeof(want) &&
                    !memcmp(pc[0].data, want, sizeof(want)));
             assert(uiinv_drop_events("box", many, 8, pc, &why) == 3);
@@ -718,7 +718,7 @@ static void test_ui_guard(void) {
                    uiguard_claim_by[drop] == uiinv_claim_decide);
             assert(uiinv_arm() && uiguard_claim_by[drop] == uiinv_claim_decide); /* a rerun keeps it */
             assert(uiinv_status(text, sizeof(text)) > 0 &&
-                   strstr(text, "ui_inventory=armed claims=8 drops=0/0"));
+                   strstr(text, "ui_inventory=armed claims=12 drops=0/0"));
             {
                 uint64_t ret = 7, frame[12] = {0};
                 assert(!uiinv_claim_decide(drop + 1, frame, &ret) && ret == 0);
@@ -783,6 +783,31 @@ static void test_ui_guard(void) {
                                    "CancelPlayerInvolvedTradeDeal\t4711\t18446744073709551600\t0\n"));
                     assert(uiinv_call_answer[6] == 1 && !uiinv_call_answer[0] &&
                            !strcmp(uiinv_calls[6].spec, "IQb"));
+                }
+                /* the embassy's page: an agent's ship (or none), an operation given up, an event's agent and answer */
+                {
+                    unsigned before = uiinv_record_length;
+                    frame[4] = 4801;
+                    frame[3] = 0;
+                    frame[2] = 0;
+                    assert(uiinv_record_call(7, frame) &&
+                           !strcmp(uiinv_record + before, "SetAgentDiplomacyShip\t4801\t0\t0\n"));
+                    before = uiinv_record_length;
+                    assert(uiinv_record_call(8, frame) &&
+                           !strcmp(uiinv_record + before, "AbortActiveDiplomacyActionOperation\t4801\n"));
+                    before = uiinv_record_length;
+                    frame[4] = 0xfffffffffffffff0ull;
+                    frame[3] = 4801;
+                    assert(uiinv_record_call(9, frame) &&
+                           !strcmp(uiinv_record + before,
+                                   "SetDiplomacyEventOperationAgent\t18446744073709551600\t4801\n"));
+                    before = uiinv_record_length;
+                    frame[4] = 4801;
+                    frame[3] = (uint64_t)(uintptr_t)"option_b";
+                    assert(uiinv_record_call(10, frame) &&
+                           !strcmp(uiinv_record + before,
+                                   "SetDiplomacyEventOperationOption\t4801\toption_b\n"));
+                    assert(uiinv_call_answer[7] == 1 && !uiinv_call_answer[8] && !uiinv_call_answer[10]);
                 }
                 {
                     unsigned rows = 2;

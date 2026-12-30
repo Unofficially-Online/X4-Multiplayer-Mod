@@ -126,21 +126,28 @@ pub fn run(slot: u32, data: &[u8], what: &mut Row<'_>) -> Ran {
     }
     let name = c_api::hook_name(u32::from(data[0]));
     let mut result = 0u64;
-    let slot_ship = !gone && ships_check::slot_ship_for(ctl, slot);
-    if !gone && !slot_ship {
+    let refused = if gone {
+        Some("gone")
+    } else if ships_check::slot_ship_for(ctl, slot) {
+        Some("slot_ship")
+    } else if ships_check::friends_ship(ctl, slot) {
+        Some("friends_ship")
+    } else {
+        None
+    };
+    if refused.is_none() {
         result = c_api::forward(u32::from(data[0]), &args);
         STATE.orders.calls.fetch_add(1, Ordering::SeqCst);
         c_api::command_note(slot, ctl);
     } else {
         STATE.orders.skipped.fetch_add(1, Ordering::SeqCst);
     }
-    let skipped = gone || slot_ship;
     if returns == answer::ORDER && predicted != 0 {
         // numbered on every client alike, whether it ran or not
-        number_create(slot, ctl, predicted, if skipped { 0 } else { result as u32 });
+        number_create(slot, ctl, predicted, if refused.is_some() { 0 } else { result as u32 });
     }
-    if skipped {
-        what.word_ctext(name).word(if slot_ship { "slot_ship" } else { "gone" });
+    if let Some(why) = refused {
+        what.word_ctext(name).word(why);
     } else if returns == answer::VOID {
         what.word_ctext(name);
     } else if returns == answer::ORDER {
@@ -148,7 +155,7 @@ pub fn run(slot: u32, data: &[u8], what: &mut Row<'_>) -> Ran {
     } else {
         what.key_join_ctext(name, "").append_uint((result & 0xff) as u32);
     }
-    if skipped { Ran::Skipped } else { Ran::Called }
+    if refused.is_some() { Ran::Skipped } else { Ran::Called }
 }
 
 /// A create's alias: the index it was predicted at and the one X4 gave (0: it did not run), numbered by the

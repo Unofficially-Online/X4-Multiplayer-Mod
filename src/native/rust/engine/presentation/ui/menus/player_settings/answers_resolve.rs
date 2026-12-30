@@ -117,7 +117,8 @@ pub extern "C" fn illegal_to(ware: Opaque, faction: Opaque, holder: Opaque) -> u
 }
 
 /// The getters by faction ID: "player" in a menu of this client's slot (the view or the presentation open on the
-/// UI thread) is this slot's faction (pss_faction_arg).
+/// UI thread) is this slot's faction (pss_faction_arg). While the presentation has exchanged the two factions' names
+/// (faction present) "player" already is this slot's faction and its own ID names player 1's: the argument stays.
 pub extern "C" fn faction_argument(id: Opaque) -> Opaque {
     let swap = &STATE.swap;
     if STATE.armed.get() == 0
@@ -131,6 +132,10 @@ pub extern "C" fn faction_argument(id: Opaque) -> Opaque {
     }
     let mut head = [0u8; 7];
     if !address_of(id).read_into(&mut head) || head != *b"player\0" {
+        return id;
+    }
+    if c_api::faction_presentation_open() != 0 {
+        bump(&STATE.counters.exchanged);
         return id;
     }
     bump(&STATE.counters.rewrites);

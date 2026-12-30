@@ -1250,6 +1250,35 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertTrue(self.rows('CONTINUE_INVENTORY name=terran_cadet-M1-slot2 tick=48 slot=2 wares=1 applied=1 now=weapon_x=2'))
         self.assertFalse(self.rows('ERROR'))
 
+    DIPLOMACY = ("X4LAN_CONFIG.native_gate_diplomacy_company=true;signals={};whose=1;INFLUENCE={[1]=5,[2]=7};AGENTS={[1]=1,[2]=0};"
+                 "local C=require('ffi').C;C.GetPlayerInfluence=function() return INFLUENCE[whose] end;"
+                 "C.GetNumDiplomacyAgents=function() return AGENTS[whose] end;"
+                 "stand_in.mpp_scope=function(k) whose=k;return 1 end;stand_in.mpp_unscope=function() whose=1;return 1 end;")
+
+    def test_influence_is_written_down_before_a_save_with_own_companies(self):
+        for mode, kept in (('factions', True), ('coop', False)):
+            self.setUp()
+            self.lua.execute(self.DIPLOMACY + "X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300")
+            self.start()
+            self.lua.execute("X4LAN_CONFIG.native_gate_player_identity_plan={mode='%s'}" % mode)
+            self.to(270)
+            rows = self.rows('SAVE_DIPLOMACY')
+            self.assertEqual(len(rows), 1 if kept else 0, rows)
+            if kept:   # no UI replay here: the signal has no galaxy, and the row says so
+                self.assertTrue(rows[0].endswith('SAVE_DIPLOMACY name=periodic-t300 tick=300 influence=2:failed at=270'), rows)
+            self.assertEqual(self.lua.globals().whose, 1)
+
+    def test_a_continued_game_asks_for_each_players_diplomacy(self):
+        for mode, slots in (('factions', '1:unread:had=5/1,2:unread:had=7/0'), ('coop', '1:unread:had=5/1')):
+            self.setUp()
+            self.lua.execute(self.DIPLOMACY + "X4LAN_CONFIG.native_gate_continue={name='c1-t3600',slots={}};X4LAN_CONFIG.native_gate_pilot_window={40,4000}")
+            self.start()
+            self.lua.execute("X4LAN_CONFIG.native_gate_player_identity_plan={mode='%s'}" % mode)
+            self.to(60)
+            rows = self.rows('CONTINUE_DIPLOMACY')
+            self.assertEqual(len(rows), 1, rows)
+            self.assertTrue(rows[0].endswith('tick=50 slots=' + slots), rows)
+
     def test_the_players_parked_for_the_session_are_named_to_the_md_once(self):
         """hostslot (7 Dec): a continued game started without some saved players (the relay's stand-ins from tick 0: the
         gate's drop<k>=0, the same on every client) asks the MD at the window's tick 12 to keep their ships whole where

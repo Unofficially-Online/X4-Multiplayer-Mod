@@ -4,7 +4,7 @@ use x4::{Address, Ordering};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{LAST_SLOT, Record};
+use super::types::{ATTACKED_POST, LAST_SLOT, Record};
 
 /// The slot (1..N) whose ship the object is: its pilot ship, or the ship its player sits in, not one they gave away
 /// (the notice is its new owner's); 0 none (fnot_ship_slot).
@@ -73,7 +73,8 @@ pub fn post(p: u32, source: Address, event: Address, time: f64, immediate: u8) {
         x4_post(source, event, time, immediate);
         return;
     }
-    let mut k = ship_slot(object);
+    // An attacked object: its own company's player; the shared company's (coop) stays X4's post.
+    let mut k = if p == ATTACKED_POST { 0 } else { ship_slot(object) };
     if k == 0 {
         k = company;
     }
@@ -90,6 +91,9 @@ pub fn post(p: u32, source: Address, event: Address, time: f64, immediate: u8) {
     }
     if target != source {
         STATE.moved.fetch_add(1, Ordering::SeqCst);
+        if p == ATTACKED_POST {
+            STATE.attacked.fetch_add(1, Ordering::SeqCst);
+        }
     }
     let mut j = 0;
     let mut i = 2;

@@ -36,6 +36,7 @@ fn counters_clear() {
         bits.set(0);
     }
     super::fleet_pass::clear();
+    super::memory_pass::clear();
     STATE.objects.set([Address::NULL; super::types::OBJECTS]);
     STATE.object_count.set(0);
 }

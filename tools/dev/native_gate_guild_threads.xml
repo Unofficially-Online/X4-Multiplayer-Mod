@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A guild's pause behind a cancelled mission is the player's who cancelled it (native_gate_guilds_per_player; what and why:
+     tools/dev/native_gate_guilds.xml).
+
+     Every guild (the DLCs' too) hears the end of its mission from this one script, md/mc_management.xml. A mission that was
+     accepted and has failed puts the whole guild into a pause of five minutes, unless it was 'interrupted'. Here it is written
+     down as its player's own pause of the same five minutes and told to the guild as interrupted: the guild stays joined and
+     goes on for the others. A mission without an owner's number is player 1's. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Thread_Manager']/cues/cue[@name='Thread_Manager_Cleanup']/actions/do_if[@value='@$ThreadManagerParams.$CleanupThreadCue']" pos="before">
+  <do_if value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players? and @$Failed and not @$Interrupted and Thread_Manager_Accepted.state == cuestate.complete and @$ThreadManagerParams.$CleanupThreadCue">
+   <set_value name="$X4LAN_K" exact="if @$ThreadCue.$X4LAN_Guild then $ThreadCue.$X4LAN_Guild else 1"/>
+   <do_if value="not global.$X4LAN_GuildPause?"><set_value name="global.$X4LAN_GuildPause" exact="table[]"/></do_if>
+   <do_if value="not global.$X4LAN_GuildPause.{$X4LAN_K}?"><set_value name="global.$X4LAN_GuildPause.{$X4LAN_K}" exact="table[]"/></do_if>
+   <set_value name="global.$X4LAN_GuildPause.{$X4LAN_K}.{$Definition.$MissionGroup}" exact="player.age + 5min"/>
+   <set_value name="$Interrupted" exact="true"/>
+   <debug_text text="'[X4LAN] GUILD_PAUSE slot=%s guild=%s until=%s time=%s'.[$X4LAN_K, $Definition.$MissionGroup, player.age + 5min, player.age]"/>
+  </do_if>
+ </add>
+</diff>

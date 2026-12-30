@@ -665,7 +665,7 @@ class ContinueTests(unittest.TestCase):
         self.assertIn('<transition/>', text)
         state = json.loads((self.root / 'new/continued-from.json').read_text())
         self.assertEqual({k: v for k, v in state['flight'].items() if k != 'ships'},
-                         {'form': 'rest', 'still': 4, 'travel': 1, 'effects': 2, 'boost': 1, 'autopilot': 1})
+                         {'form': 'rest', 'still': 4, 'travel': 1, 'effects': 2, 'boost': 1, 'autopilot': 1, 'places': 0})
         self.assertEqual(state['flight']['ships'], ['000000000003ce11', '0000000000069534'])
         # the flag keeps the flight as saved (only the second ship's PlayerController goes, as before)
         shutil.rmtree(self.root / 'new')

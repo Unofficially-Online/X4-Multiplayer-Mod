@@ -1571,6 +1571,15 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- System lines from the session
 
+-- An empty place of the save (cfg.native_gate_not_here, nothere.py) is in the relay's list of who is out as somebody who fell out
+-- is, from the first step on. Nobody went: a row, no line. Once a friend has come for it (M.joined) it is like any other.
+M.HERE_BY=60   -- steps: by then the relay's list holds every empty place
+function M.never_came(k)
+ if not M.not_here[k] then return false end
+ M.dropped[k]=true
+ log('PLAYER_NOT_HERE slot='..k)
+ return true
+end
 -- The relay's drop mask (protocol 4: core/net/lookahead.h's status ' dropped=<hex>'; protocol 5: gate.poll's dropped).
 function M.poll_drops()
  local g=M.gate
@@ -1588,10 +1597,13 @@ function M.poll_drops()
  mask=mask or 0
  for k=1,M.clients do
   local bit=2^(k-1)
-  if math.floor(mask/bit)%2==1 and not M.dropped[k] then
+  local out=math.floor(mask/bit)%2==1
+  -- somebody plays there (the list was made of one look at the lobby; a chat started anew reads it again): named like any other
+  if M.not_here[k] and not out and M.section and (tonumber(M.section.applied) or 0)>M.HERE_BY then M.not_here[k]=nil end
+  if out and not M.dropped[k] then
    M.dropped[k]=true
    if type(X4LAN_STATUS_ROWS)=='function' then pcall(X4LAN_STATUS_ROWS,'drop') end   -- the probe's kept module statuses
-   if not M.left[k] and k~=M.slot then
+   if not M.never_came(k) and not M.left[k] and k~=M.slot then
     log('PLAYER_LOST slot='..k..' why=dropped')   -- not by the page's Leave: the host's launcher waits for them at a Resync
     local host=M.slot==(tonumber((M.cfg or {}).native_gate_host_slot) or 1)
     M.notice(M.drawn(k)..' dropped out of the game.'..(host and ' Your next Resync brings them back once their connection works.' or ''),'text_lowlight','dropped')
@@ -1815,7 +1827,7 @@ end
 -- A drop-in player's handover (the probe's join client, every client at the same record): a line of the history.
 function M.joined(k,tick)
  if M.started and M.section then
-  M.left[k],M.dropped[k],M.join_waits[k]=nil,nil,nil
+  M.left[k],M.dropped[k],M.join_waits[k],M.not_here[k]=nil,nil,nil,nil
   M.section.event(tonumber(tick) or M.section.applied,'joined',k)
  end
 end
@@ -1836,6 +1848,7 @@ end
 function M.join_aborted(k,reason)
  M.join_waits[k]=nil
  if M.started and reason=='dropped' and not M.dropped[k] and k~=M.slot then
+  if (M.section.applied or 0)<=1 and M.never_came(k) then return end   -- a place that stays open: out from the first step on
   M.dropped[k]=true
   M.notice(M.drawn(k)..' dropped out of the game.','text_lowlight','dropped')
  elseif M.started and reason=='mismatch' and k~=M.slot then
@@ -2271,6 +2284,10 @@ function M.start(o)
  local spec=type(cfg.native_gate_chat)=='table' and cfg.native_gate_chat or {}
  M.cfg,M.gate,M.slot,M.clients=cfg,o.gate,o.slot,o.clients
  M.lines,M.dropped,M.left,M.join_waits,M.frames,M.draft,M.input=M.lines or {},{},{},{},0,'',false
+ M.not_here={}
+ for _,k in ipairs(type(cfg.native_gate_not_here)=='table' and cfg.native_gate_not_here or {}) do
+  if type(k)=='number' then M.not_here[k]=true end
+ end
  M.hint=spec.hint~=false
  M.deaths=spec.deaths~=false          -- death lines (M.death_frame)
  M.delay_line=spec.delay~=false       -- the input delay line (M.poll_delay)

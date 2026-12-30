@@ -23,7 +23,7 @@ pub const TAG_NUMBER: u8 = 3;
 /// The codec's tag of a string (UIINV_TAG_STRING).
 pub const TAG_STRING: u8 = 4;
 /// The recorded exports (UIINV_CALLS).
-pub const CALLS: usize = 7;
+pub const CALLS: usize = 11;
 /// The open scope's record, its rows and its NUL (UIINV_RECORD_MAX).
 pub const RECORD_MAX: usize = 20480;
 /// Maximum number of blueprint rows in one purchase.

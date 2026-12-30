@@ -55,6 +55,7 @@ mod suit_state;
 mod suit_wares;
 mod types;
 mod vehicle1;
+mod wreck;
 mod x4_needs;
 mod zone;
 

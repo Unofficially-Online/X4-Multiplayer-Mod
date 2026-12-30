@@ -978,6 +978,57 @@ def flies():
     return os.environ.get(FLIES_SWITCH, '').strip() != '0'
 
 
+# '0': the two halves of a player's place go into the copy as they were saved, as until 0.29.6.
+PLACE_SWITCH = 'X4MP_COPY_PLACE'
+PLACES = {(b'offset',): 'own', (b'position', b'read', b'offset'): 'read', (b'position', b'write', b'offset'): 'write'}
+SPACE_ATTR, REF_ATTR = (re.compile(rb'\b' + name + rb'="([^"]*)"') for name in (b'space', b'refobject'))
+
+
+def places_on():
+    return os.environ.get(PLACE_SWITCH, '').strip() != '0'
+
+
+def one_place(lines, zone):
+    """The movement of a player's ship that is put at rest, with one place in it instead of two (its lines, or None: as saved).
+    X4 saves the place of a ship that is flown twice, this step's and the step's before; which of <read> and <write> is the
+    newer one hangs on the moment of the save. Behind the load X4's own player's ship starts from <read>, every other
+    player's (flies_on) from <write>; with its speed emptied, the one that finds the older half there stands one step's way
+    behind its last place (30 Dec: 10.9 m of a guest at 327 m/s; 197 m of player 1 in travel mode). The movement's own
+    <offset> is the newer place: the older half gets it too. Only in free flight in its zone (zone: its saved ID; the place
+    on a highway is the way done), with the movement and both halves relative to the same thing or to none, and only where
+    exactly one half has the movement's own place."""
+    path, begun, found, heads = [], 0, {}, {}
+    for at, line in enumerate(lines):
+        text = line.strip()
+        if text.startswith(b'</'):
+            if not path or text != b'</' + path[-1] + b'>':
+                return None   # not X4's form
+            half = PLACES.get(tuple(path[1:]))
+            if half:
+                if half in found:
+                    return None
+                found[half] = (begun, at + 1)
+            path.pop()
+            continue
+        m = re.match(rb'<([\w.-]+)', text)
+        if not m:
+            return None
+        if m.group(1) in (b'movement', b'read', b'write'):
+            heads[m.group(1)] = [(attr.search(text) or [None, b''])[1] for attr in (SPACE_ATTR, REF_ATTR)]
+        if not text.endswith(b'/>'):
+            path.append(m.group(1))
+            if m.group(1) == b'offset':
+                begun = at
+    if path or len(found) != 3 or not zone or {_saved(heads[half][0].decode()) for half in (b'read', b'write')} != {zone} \
+            or len({heads[part][1] for part in (b'movement', b'read', b'write')}) != 1:
+        return None
+    own, read, write = ([line.strip() for line in lines[slice(*found[half])]] for half in ('own', 'read', 'write'))
+    if (own == read) == (own == write) or len(read) != len(write):
+        return None
+    new, old = (found['read'], found['write']) if own == read else (found['write'], found['read'])
+    return [*lines[:old[0]], *lines[slice(*new)], *lines[old[1]:]]
+
+
 def flies_on(lines, rest=False):
     """A player's movement (its lines, <movement ... class="player"> to </movement>) as that of a ship X4 steers itself: the
     agent's place and speed (<position>, written alike for both) and nothing of the player's own (the autopilot's path, the
@@ -1081,7 +1132,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     resting = set()
     if rest is not None:
         resting = {s for s in ships.values() if s} | {f'{int(s, 16):016x}' for s in rest if s} | set(homes.values())
-    counts = {'ships': sorted(resting), 'still': 0, 'travel': 0, 'effects': 0, 'boost': 0, 'autopilot': 0}
+    counts = {'ships': sorted(resting), 'still': 0, 'travel': 0, 'effects': 0, 'boost': 0, 'autopilot': 0, 'places': 0}
 
     def ship_of(stack):   # the innermost ship this line is in
         return next((sid for c, sid in reversed(stack) if (c or '').startswith('ship_')), None)
@@ -1091,6 +1142,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
 
     removed, stack, taking, fresh = {}, [], None, False
     moving, on = None, 0   # the lines of a player movement so far; the ships that keep theirs (flies_on)
+    ahead = []   # the rest of a player movement read to its end already (one_place), its last line first
     still, blank, dropping, drop_close, pending, connection = None, None, 0, False, None, None
     number, spanned, areas = 0, 0, areaevent.Areas(save)
     runs = runs_on()
@@ -1121,7 +1173,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
                     number += count
                     spanned += count
                     continue
-            got, done = source.line(), False
+            got, done = ahead.pop() if ahead else source.line(), False
             if got is None:   # the end: a <vars> still held goes out as it is (figures_off)
                 got, figures.held, done = figures.held or (), None, True
             else:
@@ -1184,6 +1236,13 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
                             continue
                 if text.startswith(b'<movement'):
                     movement = PLAYER_MOVEMENT.match(line)
+                    if movement and not movement.group(1) and resting_ship(stack) and taking is None and len(got) == 1 and places_on():
+                        whole = [line]
+                        while not whole[-1].strip().startswith(b'</movement>') and (more := source.line()) is not None:
+                            whole.append(more)
+                        one = one_place(whole, stack[-2][1] if len(stack) > 1 and stack[-2][0] == 'zone' else None)
+                        counts['places'] += one is not None
+                        ahead = (one or whole)[:0:-1]
                     if movement and stack and _vessel(stack[-1][0]) and stack[-1][1] != own_vessel:
                         moving = None if movement.group(1) else [line]
                         continue
@@ -2711,6 +2770,11 @@ def prepare(o, log=print):
         recipe = sidecar.get('recipe')
     if not recipe or recipe.get('role', 'session') != 'session' or recipe.get('kind') != build_play_overlay.RECIPE_KIND:
         raise ContinueError('no play recipe of the first session (the sidecar holds none: give --overlay with its play overlay)')
+    from . import savemods
+    more = savemods.recipe_mods(recipe)   # mods the host added to the save: this game's record holds them, and so do its saves
+    if more is not None:
+        log(f"continue: {len(more) - len(recipe.get('mods') or [])} mod(s) more than the save was made with")
+        recipe = dict(recipe, mods=more)
     if recipe['players'] != first.get('players') or recipe['mode'] != first.get('mode'):
         raise ContinueError(f"the recipe is for {recipe['players']} players in {recipe['mode']} mode, the session {first.get('players')} in {first.get('mode')}")
     # The drop-in slots nobody joined at the top (left_out_slots) are left out when the continue asks for the players who
@@ -2819,7 +2883,8 @@ def prepare(o, log=print):
             saved.pop('travel', None)   # their drives run on as saved: a second start would end them
     else:
         log(f"flight: {len(flight['ships'])} player ship(s) at rest (speeds and paths emptied {flight['still']}, travel drives off "
-            f"{flight['travel']}, travel effects {flight['effects']}, boosts {flight['boost']}, autopilot targets {flight['autopilot']})")
+            f"{flight['travel']}, travel effects {flight['effects']}, boosts {flight['boost']}, autopilot targets {flight['autopilot']}; "
+            f"{PLACE_SWITCH} {'on' if places_on() else 'off'}: {flight['places']} saved with two places a step apart start at the newer one)")
     used = time.thread_time()
     ships = [s for s in (((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)) if s]
     ships += [v['ship'] for v in removed.values() if v.get('ship')]

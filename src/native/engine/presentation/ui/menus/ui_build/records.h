@@ -17,6 +17,111 @@ static void uibuild_fold(uibuild_rx *x, uint64_t result, unsigned ran) {
     b[8] = (unsigned char)ran;
     x->hash = pstk_fnv(b, 9, x->hash);
 }
+/* The map pays once, then calls SellPlayerShip for each selected hull. Check the
+ * actual native records before returning the payment to Lua. Never identify a
+ * sale by price: two identical ships at the same wharf may both be sold. */
+typedef struct {
+    uint64_t tick;
+    unsigned count, end[PILOT_SLOTS];
+    uint64_t ships[PILOT_SLOTS * UIBUILD_RECORDS_CAP];
+} uibuild_sale_set;
+static uibuild_sale_set *uibuild_sales(void) {
+    static uibuild_sale_set frame;
+    return &frame;
+}
+
+/* Append to the scratch part of the list. Only a paid selection may advance the committed count. */
+static const char *uibuild_sale_ship(unsigned slot, const uibuild_claim *c, uint64_t *args, int gone,
+                                     unsigned *count) {
+    uibuild_sale_set *sales = uibuild_sales();
+    for (unsigned i = 0; i < *count; ++i) {
+        if (sales->ships[i] == args[0]) {
+            return "already_sold";
+        }
+    }
+    if (*count >= PILOT_SLOTS * UIBUILD_RECORDS_CAP) {
+        return "sale_limit";
+    }
+    unsigned char *object = !gone && args[0] ? uirep_component(args[0]) : NULL;
+    if (!object || !args[1] || !uirep_component(args[1])) {
+        return "gone";
+    }
+    const int scoped = uibuild_factions && slot >= 2;
+    if (scoped && !uitrade_wanted()) {
+        return "needs_trade";
+    }
+    if (uibuild_other_ship(c, args, slot)) {
+        return "other_slot_ship";
+    }
+    unsigned char *own = scoped ? uitrade_slot_faction(slot) : *uitrade_player_faction();
+    if (!own || uitrade_owner(object) != own) {
+        return "owner";
+    }
+    sales->ships[(*count)++] = args[0];
+    return NULL;
+}
+
+/* The whole batch has already passed the batch check. Only the two component arguments of
+ * a contiguous sale are read here. No other claim is decoded ahead of time. */
+static int uibuild_sale_check(uibuild_rx *x, unsigned slot, uint64_t tick, char *what, size_t capacity,
+                              const char **why) {
+    const unsigned head = uibuild_record_head();
+    unsigned at = x->at, next = x->record + 1;
+    const char *reason = NULL;
+    uibuild_sale_set *sales = uibuild_sales();
+    if (sales->tick != tick) {
+        sales->tick = tick;
+        sales->count = 0;
+    }
+    unsigned count = sales->count;
+    while (next < x->records && x->buf[at] == 'N') {
+        const unsigned char *h = x->buf + at;
+        const uibuild_claim *c = &uibuild_claims[h[1]];
+        if (strcmp(c->name, "SellPlayerShip")) {
+            break;
+        }
+        unsigned n = 0;
+        for (unsigned i = 0; i + 3 < head; i++) {
+            n |= (unsigned)h[3 + i] << (8 * i);
+        }
+        uibuild_reader r = {h + head, n, 0, NULL, x, 1};
+        uint64_t args[UIBUILD_ARGS] = {0};
+        uint32_t bits = 0;
+        int gone = 0;
+        if (uibuild_decode(c, &r, next, args, &bits, &gone) < 0) {
+            x->state = UIBUILD_RX_IDLE;
+            *why = r.why ? "ui_build_record" : "ui_ref_mismatch";
+            return -1;
+        }
+        const char *rejected = uibuild_sale_ship(slot, c, args, gone, &count);
+        if (rejected) {
+            reason = rejected;
+        }
+        at += head + n;
+        ++next;
+    }
+    if (next == x->record + 1) {
+        return 0;
+    }
+    if (!reason) {
+        sales->end[slot - 1] = next;
+        return 0;
+    }
+    /* Reject the price AND every ship in this selection. Preserve the next
+     * unrelated record and all receipt positions in the batch. */
+    x->at = at;
+    while (x->record < next) {
+        x->ran[x->record] = 2;
+        x->results[x->record++] = 0;
+        uibuild_fold(x, 0, 2);
+        InterlockedIncrement64(&uibuild_records_skipped);
+    }
+    status_row row = status_begin(what, capacity);
+    status_word(&row, "SellPlayerShip");
+    status_text(&row, "skipped", reason);
+    return 1;
+}
+
 /* A batch through: its hash into the frame's receipt. */
 static void uibuild_done(uint64_t tick, uibuild_rx *x) {
     if (uibuild_frame_tick != tick) {
@@ -59,7 +164,16 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
     }
     const unsigned char *data = h + head;
     x->at += head + n;
+    if (!record || kind == 'L') {
+        uibuild_sales()->end[slot - 1] = 0;
+    }
     if (kind == 'L') {
+        if (id == 2) { /* TransferMoneyToPlayer */
+            int sale = uibuild_sale_check(x, slot, tick, what, capacity, why);
+            if (sale) {
+                return sale;
+            }
+        }
         *lua = id;
         *payload = data;
         *length = n;
@@ -196,6 +310,9 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         skip = "depends";
     } else if (uibuild_other_ship(c, a, slot)) {
         skip = "other_slot_ship";
+    } else if (!strcmp(c->name, "SellPlayerShip") &&
+               (record >= uibuild_sales()->end[slot - 1] || x->ran[record - 1] != 1)) {
+        skip = "unpaid";
     } else if ((flags & UIBUILD_FLAG_AFTER) &&
                (!record || x->ran[record - 1] != 1 || !x->results[record - 1])) {
         skip = "condition";
@@ -231,6 +348,10 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         status_append_text(&row, c->name);
         status_text(&row, "skipped", skip);
         return 1;
+    }
+    if (!strcmp(c->name, "SellPlayerShip")) {
+        uibuild_sale_set *sales = uibuild_sales();
+        sales->ships[sales->count++] = a[0];
     }
     /* The plot's size and centre as they are now: the menu read them before its ExtendBuildPlot ran. */
     if (!strcmp(c->name, "PayBuildPlotSize") && (flags & UIBUILD_FLAG_AFTER) && uibuild_fn.plot_size &&

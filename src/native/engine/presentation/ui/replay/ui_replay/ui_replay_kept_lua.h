@@ -353,17 +353,20 @@ static int lua_ui_replay_queue_index(lua_State *L) {
     p_lua_pushnumber(L, (double)uirep_q_map((unsigned)slot, ctl, (uint32_t)index, (uint32_t)seen));
     return 1;
 }
-/* gate.ui_replay_ship_refused(decimal runtime ID, slot): 1 when no order of that slot may change the ship.
- * That is another player's ship, or one a player holds a post on (uirep_slot_ship_for). The Lua core's orders
- * and queue families ask it. */
+/* gate.ui_replay_ship_refused(decimal runtime ID, slot[, apply]): 1 when no order of that slot may change the ship.
+ * That is another player's ship, or one a player holds a post on (uirep_slot_ship_for). With apply 1 also a ship of
+ * another player's company: 2 (uirep_friends_ship). The Lua core's orders and queue families ask it. */
 static int lua_ui_replay_ship_refused(lua_State *L) {
     size_t length = 0;
     const char *text = p_lua_tolstring(L, 1, &length);
     double slot = p_lua_tonumber(L, 2);
     uint64_t runtime = text && length && length < 21 ? strtoull(text, NULL, 10) : 0;
-    p_lua_pushnumber(L, !accept_ui() || !uirep_armed || !runtime || !isfinite(slot) || floor(slot) != slot ||
-                                slot < 1 || slot > PILOT_SLOTS ||
-                                uirep_slot_ship_for(runtime, (unsigned)slot));
+    int refused = !accept_ui() || !uirep_armed || !runtime || !isfinite(slot) || floor(slot) != slot || slot < 1 ||
+                  slot > PILOT_SLOTS || uirep_slot_ship_for(runtime, (unsigned)slot);
+    if (!refused && p_lua_tonumber(L, 3) == 1.0 && uirep_friends_ship(runtime, (unsigned)slot)) {
+        refused = 2;
+    }
+    p_lua_pushnumber(L, refused);
     return 1;
 }
 

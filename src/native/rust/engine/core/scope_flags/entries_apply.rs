@@ -50,6 +50,7 @@ pub fn cache(args: c::CacheArgs) -> u64 {
             let built =
                 crate::perf::bank_writer::outer(bank, time, || args.call(next.expect("cache original")));
             crate::perf::bank_writer::chain::built(bank, time);
+            crate::presentation::ui::map_specs::lives::built();
             built
         } else {
             args.call(next.expect("cache original"))

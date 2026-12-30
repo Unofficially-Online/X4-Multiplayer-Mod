@@ -53,9 +53,14 @@ def chosen(path=None):
 
 def choose(on, path=None):
     """Keep the page's choice, also when it is today's default: a later version with another one does not change it."""
+    keep(KEY, bool(on), path)
+
+
+def keep(key, value, path=None):
+    """One choice into this install's player.json, beside the others in it."""
     path = _file(path)
     data = _read(path)
-    data[KEY] = bool(on)
+    data[key] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + '.tmp')
     temp.write_text(json.dumps(data, indent=1), encoding='utf-8')

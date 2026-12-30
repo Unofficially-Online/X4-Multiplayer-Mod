@@ -8,6 +8,11 @@ static const struct {
                               {"ClearProductionItems", "I"},
                               {"StartTerraformingProject", "Is"},
                               {"AbortActiveTerraformingProject", "I"},
-                              {"CancelPlayerInvolvedTradeDeal", "IQb"}};
-/* The menu's answer to a recorded call: nothing for the void ones, "done" for the cancelled deal. */
-static const unsigned char uiinv_call_answer[UIINV_CALLS] = {0, 0, 0, 0, 0, 0, 1};
+                              {"CancelPlayerInvolvedTradeDeal", "IQb"},
+                              {"SetAgentDiplomacyShip", "IIb"},
+                              {"AbortActiveDiplomacyActionOperation", "I"},
+                              {"SetDiplomacyEventOperationAgent", "QI"},
+                              {"SetDiplomacyEventOperationOption", "Is"}};
+/* The menu's answer to a recorded call: nothing for the void ones, "done" for the cancelled deal and for an
+ * agent's ship. */
+static const unsigned char uiinv_call_answer[UIINV_CALLS] = {0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0};

@@ -117,6 +117,13 @@ static int uirep_slot_ship_for(uint64_t runtime, unsigned slot) {
     unsigned s = uirep_ship_slot(runtime);
     return (s && s != slot) || uirep_ship_held(object);
 }
+static int uitrade_friends_ship(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
+/* A ship of another player's company: no order of slot `slot` changes it. X4 asks whose a ship is where it makes an order,
+ * not where it clears a queue or ends a loop. Asked at the apply. */
+static int uirep_friends_ship(uint64_t runtime, unsigned slot) {
+    unsigned char *object = runtime ? uirep_component(runtime) : NULL;
+    return object && uitrade_friends_ship(slot, object);
+}
 static uint32_t uirep_num_orders(uint64_t ctl) {
     return uirep_num_orders_override
                    ? uirep_num_orders_override(ctl)
@@ -300,8 +307,8 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
     }
     const char *name = uirep_hooks[data[0]].name;
     uint64_t result = 0;
-    if (!gone && uirep_slot_ship_for(ctl, slot)) {
-        gone = 2;
+    if (!gone) {
+        gone = uirep_slot_ship_for(ctl, slot) ? 2 : uirep_friends_ship(ctl, slot) ? 3 : 0;
     }
     if (!gone) {
         result = uirep_forward(data[0], a);
@@ -328,7 +335,7 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
         status_separate(&row);
         status_append_text(&row, name);
         status_separate(&row);
-        status_append_text(&row, gone == 2 ? "slot_ship" : "gone");
+        status_append_text(&row, gone == 3 ? "friends_ship" : gone == 2 ? "slot_ship" : "gone");
     } else if (c->returns == UIREP_RET_VOID) {
         status_row row = status_begin(what, capacity);
         status_separate(&row);

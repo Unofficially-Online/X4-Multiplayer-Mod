@@ -21,6 +21,7 @@ pub mod interrupt_step;
 pub mod loadout_order;
 pub(crate) mod offer_order;
 pub mod order_canon;
+pub(crate) mod person_size;
 pub mod pick_order;
 pub mod text_hash;
 pub mod timed_sweep;

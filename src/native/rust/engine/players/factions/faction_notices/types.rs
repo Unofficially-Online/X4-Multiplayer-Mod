@@ -3,9 +3,13 @@
 use x4::Address;
 
 /// The question sites (FNOT_QUESTIONS; their table is C data, c_shared.h).
-pub const QUESTIONS: u32 = 19;
+pub const QUESTIONS: u32 = 20;
 /// The post sites (FNOT_POSTS).
-pub const POSTS: u32 = 17;
+pub const POSTS: u32 = 18;
+/// The attacked object's question (FNOT_ATTACKED).
+pub const ATTACKED: u32 = 19;
+/// Its post (FNOT_ATTACKED_POST).
+pub const ATTACKED_POST: u32 = 17;
 /// Every site, the questions first (FNOT_SITES).
 pub const SITES: u32 = QUESTIONS + POSTS;
 /// Bytes of one stub on our page: `jmp [rip+0]`, the target, int3 (FNOT_STUB).

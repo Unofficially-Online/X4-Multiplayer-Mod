@@ -54,3 +54,22 @@ Installed at the session's start, before the first tick: sites that cross a 16-b
 the attack module does. The posts are swapped in first, since they are reached only through a question's yes. While
 the sites are ours, another module's pin over one reads X4's own bytes. At the stop the page stays, so a call
 already past a site still returns.
+
+## 30 Dec: "is under attack" for an own company (0.29.7)
+
+A player with a company of his own reported no log of his attacked ships. X4 tells the player in Object slot 125
+(`0x6d0a80`): when the attacked object's owner is the player faction it runs the player's combat check (`0x70d280`, the
+fight music of enemies near him) and posts PlayerOwnedAttackedEvent on the universe's player; notifications.xml writes
+the logbook row, the ticker and the pilot's call from it. An own company's object was never the player faction's, so
+players 2 to 8 were told nothing.
+
+The question at `0x6d0a94` and the post at `0x6d0b5e` (across two 16-byte blocks, written whole at the start) are now
+the 20th question and the 18th post. For slot k's own company the post goes to player k, the scripts nobody owns first.
+Two differences from the other notices: the question answers for a company on the frame thread only (a post elsewhere
+would tell player 1 of a ship that is not his), and in coop the notice stays X4's, slot k's own ship included.
+A company whose player is not in the game gets no answer: its post would go to player 1.
+Switch: native_gate_company_attacked (on by default). Counter: `attacked=on/moved/aside` (aside: asked off the frame thread, goal 0) behind `notices=` in mpp_status.
+Player 1's combat check also runs for an own company's object, as it does for an own company's attacker
+(pilot_attack); it changes nothing but his music, and only with enemies near him.
+
+Not covered: the build storage's own version of the same (`0x3842b0`).

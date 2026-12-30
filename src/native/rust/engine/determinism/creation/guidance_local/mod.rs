@@ -14,4 +14,5 @@ mod state;
 mod status_write;
 mod types;
 
+pub use routes_resolve::is_script_open;
 pub use state::STATE;

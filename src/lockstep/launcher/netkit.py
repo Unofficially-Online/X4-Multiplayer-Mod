@@ -1129,7 +1129,7 @@ def milestone_key(kit, milestone, keep_flight=False, players=None, new_start=Non
     taken-out player objects, milestone.watch_copies; it is made again, not taken). A save continued by more players
     than it has (players: the session's count; new_start: the new players' start, or {slot: start} each one's; open_slots:
     the new players who join while it runs) or with per-slot custom starts (`slot_cards`, `slot_starts`) is kept under
-    its own key."""
+    its own key, and so is one with mods the save was not made with (savemods.py)."""
     dll = kit.gate_dll
     if isinstance(new_start, dict):   # each new player's own start: a short hash of them (folder names stay short)
         new_start = 's' + hashlib.sha256(json.dumps(sorted((int(k), v) for k, v in new_start.items())).encode()).hexdigest()[:10]
@@ -1143,8 +1143,9 @@ def milestone_key(kit, milestone, keep_flight=False, players=None, new_start=Non
         for k, sid in sorted((int(k), str(v)) for k, v in (slot_starts or {}).items()):
             parts.append(f's{k}={sid}')
         more += '-cs' + hashlib.sha256(' '.join(parts).encode()).hexdigest()[:8]
+    from . import savemods
     return (f"continue-{'f' if keep_flight else 'r'}-{sha256_file(milestone)[:16]}-{sha256_file(dll)[:8] if dll else 'nogate'}"
-            f"-{CONTINUE_COPIES}{more}")
+            f"-{CONTINUE_COPIES}{more}{savemods.session_key(milestone)}")
 
 
 def milestone_players(milestone, session=None):
@@ -1198,8 +1199,11 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
         made = AHEAD_FORMS.pop(str(final), None)   # made ahead (prepare_ahead): taken only for the very same call
         if (final / 'overlay' / RECIPE).is_file() and (final / SESSION_SAVE).is_file():
             files = session_of_overlay(final / 'overlay', final / SESSION_SAVE)
-            if (made is None or made == form) and files.recipe.get('gate_dll_sha') == sha256_file(kit.gate_dll) \
-                    and files.players == players:
+            # (the key does not name the open places of the saved players: a session kept from a round that waited for them,
+            # taken for one that opens their places, stopped at step 44 with a player nobody had, srvH65-2 30 Dec)
+            opened = tuple(sorted(int(k) for k in files.recipe.get('open') or ()))
+            if (made == form or made is None and opened == open_slots) \
+                    and files.recipe.get('gate_dll_sha') == sha256_file(kit.gate_dll) and files.players == players:
                 if made is not None:
                     log(f'continue: the session made ahead at the save is taken ({key})')
                     from . import rejoin
@@ -2300,12 +2304,36 @@ def session_shared_keys(kit, files, log=print, run=None):
     return session_changed(kit, files, {'set': kept}, log, run)
 
 
+SERVER_SLOT_KEY = 'native_gate_server_slot'
+
+
+def session_server_slot(kit, files, log=print, run=None):
+    """The session to host, naming the headless server's slot when a server hosts it (server_slot) and none when a PC with a
+    player does. new_session_command names it for a game that begins on a server; a game goes on elsewhere too: a player's
+    save put on a server, or a server's save continued at home. Without the line the server alone knew that its slot never
+    votes SETA (its own native_gate_parked), and every joiner's copy counted it: 'out of sync' from step 1 (srvH65-2,
+    30 Dec). A server's game is autosaved as well. Unchanged when the recipe already is so, else its overlay built again."""
+    given = list(files.recipe.get('set') or ())
+    slot = server_slot()
+    want = [item for item in given if str(item).replace(' ', '').partition('=')[0] != SERVER_SLOT_KEY]
+    want += [f'{SERVER_SLOT_KEY}={slot}'] if slot else []
+    changes = {} if sorted(want) == sorted(given) else {'set': want}
+    if slot and not files.recipe.get('save_every'):
+        changes['save_every'] = SERVER_SAVE_EVERY
+    if not changes:
+        return files
+    log('netplay: the session\'s overlay is built again ' + (f'for a server: slot {slot} has no player' if slot else
+                                                              'for a host who plays: its save came from a server'))
+    return session_changed(kit, files, changes, log, run)
+
+
 def session_unlimited(kit, files, log=print, run=None):
-    """The session to host: with the settings its joiners take too (session_shared_keys), and without the 40-minute end of
-    the sessions made by releases up to 0.26 (session.game_minutes): unchanged when it has another length; else its overlay
+    """The session to host: with the settings its joiners take too (session_shared_keys), the slot nobody plays named on a
+    server and only there (session_server_slot), and without the 40-minute end of the sessions made by releases up to 0.26
+    (session.game_minutes): unchanged when it has another length; else its overlay
     built again with no limit, so its recipe gives the joiners and the master's relay the same. An overlay that cannot be
     built again for its length is hosted as it is."""
-    files = session_shared_keys(kit, files, log, run)
+    files = session_server_slot(kit, session_shared_keys(kit, files, log, run), log, run)
     minutes = session.game_minutes(files.recipe.get('minutes'))
     if minutes == files.recipe.get('minutes'):
         return files

@@ -3,7 +3,7 @@
 use x4::data::player;
 use x4::{Address, Ordering};
 
-use super::types::{KNOWN_AT, KNOWN_LIST_BYTES};
+use super::types::{AGENTS_AT, AGENTS_BYTES, INFLUENCE_AT, INFLUENCE_BYTES, KNOWN_AT, KNOWN_LIST_BYTES};
 
 use super::c_api;
 use super::kinds_resolve::kind_of;
@@ -15,18 +15,24 @@ use super::types::{KIND_OWN, KIND_SHARED, LIBRARY_BYTES};
 // player is P_k, so a script run as slot k (its Timelines reward, a plot copy) unhid its research in a list no menu
 // reads (measured 15 Dec in a coop save: slot 2's Odachi research). Exchanged in the same scopes as the library, the
 // list slot k's scripts add to is the one its menus read.
-/// The two players' library vectors change places, and with native_gate_research_known their researchables lists
-/// too (rsch_exchange: C's three memcpy each, plain).
+/// `N` bytes at `at` of the two players change places (rsch_swap: C's three memcpy, plain).
+fn swap<const N: usize>(a: Address, b: Address, at: usize) {
+    let (a_part, b_part) = (a.offset(at), b.offset(at));
+    let held = a_part.load_plain::<[u8; N]>();
+    a_part.store_plain(b_part.load_plain::<[u8; N]>());
+    b_part.store_plain(held);
+}
+
+/// The two players' library vectors change places, with native_gate_research_known their researchables lists, and with
+/// native_gate_diplomacy_company influence and diplomacy agents (rsch_exchange).
 fn exchange(a: Address, b: Address) {
-    let (a_library, b_library) = (a.offset(player::BLUEPRINTS), b.offset(player::BLUEPRINTS));
-    let held = a_library.load_plain::<[u8; LIBRARY_BYTES]>();
-    a_library.store_plain(b_library.load_plain::<[u8; LIBRARY_BYTES]>());
-    b_library.store_plain(held);
+    swap::<LIBRARY_BYTES>(a, b, player::BLUEPRINTS);
     if STATE.known.is_set() {
-        let (a_known, b_known) = (a.offset(KNOWN_AT), b.offset(KNOWN_AT));
-        let held = a_known.load_plain::<[u8; KNOWN_LIST_BYTES]>();
-        a_known.store_plain(b_known.load_plain::<[u8; KNOWN_LIST_BYTES]>());
-        b_known.store_plain(held);
+        swap::<KNOWN_LIST_BYTES>(a, b, KNOWN_AT);
+    }
+    if STATE.diplomacy.is_set() {
+        swap::<INFLUENCE_BYTES>(a, b, INFLUENCE_AT);
+        swap::<AGENTS_BYTES>(a, b, AGENTS_AT);
     }
     STATE.exchanges.fetch_add(1, Ordering::SeqCst);
 }

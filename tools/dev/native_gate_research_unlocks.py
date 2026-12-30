@@ -12,6 +12,7 @@ player's known 'researchables'. X4 adds one to that list during play in these wa
 | a claimed ship | Story_Research_Cypher: research_ship_gen_m_corvette_02 | the player whose company claimed it | here: slot k's company owns one |
 | a Timelines ship claimed | Story_Research_Abandoned_Ships (never runs in a session) | that player | X4LAN_TimelinesP<k> (native_gate_timelines.py) |
 | the headquarters plot | X4Ep1_Mentor_Subscriptions: warp_hq_01/02, seta | the plot's player | the plot's: slot k's copy (x4ls --plot) in slot k's scope; none in hosted sessions |
+| the embassy open | Diplomacy (AgentManagement): research_agentslot_01 / _02 | X4's player | here: slot k's, once its own embassy is open (embassy_cue) |
 | story missions | welfare 1/2, the Erlking, the Fan, diplomacy agents | that story's player | the story's (player 1's stock script; a slot's own copy in its scope) |
 | a world crisis | the Xenon crisis: research_xenon_crisis_01/02 | the game | every company: S.slot_known why=sync copies X4's player's unearned ones; Forget takes back what X4 takes back (WORLD) |
 
@@ -36,6 +37,14 @@ one again when X4's player lost it: X4LAN_ResearchP1 (slot 1's by name: X4's pla
 knows and has researched of WORLD into global.$X4LAN_ResearchWorld every 30 s; slot k's Forget takes the entry out of
 slot k's list, with its research when X4's player's library lost it too.
 
+THE EMBASSY with own companies (embassy_cue; 29 Dec): X4 opens it with two keys, the research and the end of a story of
+eleven chapters that a game has once, and hears both from player 1 alone: players 2..N paid for the research and nothing
+opened. Here one key for everybody, player 1 too: a player's own research done opens the embassy room at that player's own
+headquarters and that player's diplomacy page, and the first player's does for the world what X4 does once: agents at the
+factions' stations, their management, the agents' actions. X4's own steps do it, signalled as X4 signals them for a start
+that comes with the embassy. The story stays offered; whoever opened the embassy by it keeps it as it is, and nothing opens
+twice. One shared company: untouched. Asked every 10 s in the player's own frames, so a game from before gets it too.
+
 Not here (named): the headquarters plot's and the story missions' research go to the player whose script it is (player
 1's in hosted sessions: no per-company headquarters plot there).
 """
@@ -49,6 +58,9 @@ CHECK = '10s'
 # adds when it is researched (the stock story's own reward), and the delay after the trigger.
 UNLOCKS = (
     dict(id='embassy', research='research_diplomacy_network', when=('open',), delay='300s', blueprints=()),
+    # more agents: X4 lists both with the embassy, in X4's player's list alone
+    dict(id='agentslot_01', research='research_agentslot_01', when=('embassy',), delay=None, blueprints=()),
+    dict(id='agentslot_02', research='research_agentslot_02', when=('embassy',), delay=None, blueprints=()),
     dict(id='xenon_equipment', research='research_equipment_xenon', when=('item', 'inv_quantum_data_shard'), delay=None,
          # the stock pickup notice (its text IDs), player k's with own companies (STOCK_FIRST)
          notice=('{30005,14100}', '{30005,14110}', '{30301,101}'),
@@ -92,10 +104,12 @@ def here(k):
 def trigger(k, u):
     kind = u['when'][0]
     if kind == 'open':
-        return research_open(k)
+        return research_open(k) + (f' and not ({no_copy(k)})' if u['research'] in NEEDS_COPY else '')
     if kind in ('item', 'ship'):
         # held once (any time, as X4's pickup event counts) / owned: the Seen_ / Own_ cue's mark
         return f'{research_open(k)} and Slot.$Owned.{{\'${u["id"]}\'}}?'
+    if kind == 'embassy':
+        return f'{research_open(k)} and {own_companies(k)} and @{EMBASSY_OPEN}.{{{k}}}'
     raise ValueError(kind)
 
 
@@ -177,9 +191,124 @@ def unlock_cues(k, u):
     </cue>"""
 
 
+# {k: the game's age when player k's embassy opened by the key}, in every save.
+EMBASSY_OPEN = 'global.$X4LAN_Embassy'
+EMBASSY_ASKED = 'global.$X4LAN_EmbassyAsked'   # a player's key asked X4 for the agents: their step is not the story's
+# X4's steps for the whole world: agents at the factions' stations, their management, the agents' actions.
+AGENTS, MANAGEMENT, ACTIONS = 'md.NPC_Agent.AgentsActivated', 'md.Diplomacy.AgentManagement', 'md.Diplomacy.Diplomacy_EnableAllGenericActions'
+# The first diplomat's mission: X4 offers it to player 1, once, to whom the first embassy belongs.
+FIRST_MISSION = 'md.Diplomacy.EmbassyIntroduction'
+MARKS = ('$x4ep1_diplomacy_agent', '$x4ep1_diplomacy_interference')   # X4's menu shows its three pages by these two
+EMBASSY_ROWS, EMBASSY_AGAIN = 6, 60   # a key that waits for a step says so six times, then every ten minutes
+
+# Research that opens nothing without the player's own copy of the headquarters' script (a session made without one).
+NEEDS_COPY = ('research_diplomacy_network',)
+
+
+def no_copy(k):
+    """MD: slot k's company is its own and has no headquarters' script: X4's embassy cannot open for it."""
+    return f'{own_companies(k)} and not @md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch'
+
+
+def closed_cues(k):
+    """MD: where it opens nothing nobody pays for it: a NEEDS_COPY research leaves the list of a slot without the copy (an
+    older save has it there). What is researched stays, and Slot.$Earned keeps it: Keep gives it back once the copy is there."""
+    cues = ''
+    for item in NEEDS_COPY:
+        known = f"player.encyclopedia.researchables.{{'{item}'}}.exists"
+        cues += f"""
+    <cue name="Closed_{item}" instantiate="true" checkinterval="30s">
+     <conditions>
+      <check_value value="{here(k)} and {no_copy(k)}"/>
+      <check_value value="{known} and not ware.{item}.research.unlocked"/>
+     </conditions>
+     <actions>
+      <remove_encyclopedia_entry type="researchables" item="'{item}'"/>
+{row(f"RESEARCH_CLOSED slot={k} item={item} time=%s", 'player.age', 6)}
+     </actions>
+    </cue>"""
+    return cues
+
+
+def embassy_cue(k):
+    """MD: player k's own key to the embassy (see the head). A step at a time, every 10 s until all is open: the room first
+    (its step opens X4's embassy cues, and the management is one of them). The world's steps are never signalled instantly:
+    such a step runs inside this player's frame, and every instance made there is this player's for good, so another
+    player's talk with an agent would hire in this player's name. Player 1's room is made by X4's own script, and
+    a player 1 who came by the story has everything from it: then only the mark is set. EMBASSY_ASKED tells the
+    two apart: a step a key asked for is done at the next pass (test game dip-old-0297d8: player 1, the first to open, was
+    taken for one who had heard the story, and X4's menu keeps its three pages from a player without the two marks).
+    The menu asks X4's one player for the marks (IsStoryFeatureUnlocked), and that is player 1 on every PC: a guest's key
+    sets them there too, or a guest who opens first sees no page before somebody has hired. X4's scripts only set them;
+    nobody hires or starts anything without an embassy of their own."""
+    hq = 'md.X4Ep1_Mentor_Subscriptions' + ('' if k == 1 else f'_P{k}')
+    companies = 'global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0' if k == 1 else own_companies(k)
+    room = f'@{hq}.Start.$EmbassyRoom'
+    rows = [f'{a}.state' for a in (AGENTS, MANAGEMENT, ACTIONS)]
+    make = story = ''
+    marks = ''.join(f'\n        <set_value name="player.entity.{m}" exact="true"/>' for m in MARKS)
+    if k == 1:
+        story = f"""
+      <do_if value="{AGENTS}.state == cuestate.complete and not @{EMBASSY_OPEN}.keys.count and not @{EMBASSY_ASKED}">
+       <set_value name="{EMBASSY_OPEN}.{{1}}" exact="player.age"/>
+{row(f'EMBASSY_OPEN slot=1 room=%s by=story time=%s', f'{room}, player.age', 7)}
+      </do_if>"""
+    else:
+        marks += '\n        <do_if value="@global.$X4LAN_Players.{1}.exists">' + ''.join(
+            f'\n         <set_value name="global.$X4LAN_Players.{{1}}.{m}" exact="true"/>' for m in MARKS) + '\n        </do_if>'
+        make = f"""
+       <do_if value="not {room}">
+        <set_value name="$Step" exact="{hq}.Manage_EmbassyOffice_Room"/>
+        <signal_cue_instantly cue="$Step" check="false"/>
+       </do_if>
+       <do_if value="not @md.X4Ep1_Mentor_Subscriptions.Start.$EmbassyRoom and {FIRST_MISSION}.state != cuestate.cancelled">
+        <cancel_cue cue="{FIRST_MISSION}"/>
+       </do_if>"""
+    return f"""
+    <!-- Player {k}'s own research opens player {k}'s embassy (own companies). -->
+    <cue name="Embassy" instantiate="true" checkinterval="{CHECK}">
+     <conditions>
+      <check_value value="{here(k)} and {companies} and not @{EMBASSY_OPEN}.{{{k}}}"/>
+      <check_value value="ware.research_diplomacy_network.research.unlocked and md.Diplomacy.Start.state == cuestate.complete"/>
+      <check_value value="@{hq}.UnlockResearch.state == cuestate.complete and {room if k == 1 else f'@{hq}.Start.$HQ'}"/>
+     </conditions>
+     <actions>
+      <do_if value="typeof @{EMBASSY_OPEN} != datatype.table">
+       <set_value name="{EMBASSY_OPEN}" exact="table[]"/>
+      </do_if>{story}
+      <do_if value="not {EMBASSY_OPEN}.{{{k}}}?">{make}
+       <do_if value="{AGENTS}.state == cuestate.waiting">
+        <set_value name="md.Diplomacy.Start.$SkipTutorials" exact="true"/>
+        <set_value name="md.Diplomacy.Start.$AgentIntroductionDone" exact="true"/>
+        <set_value name="{EMBASSY_ASKED}" exact="true"/>
+        <signal_cue cue="{AGENTS}" check="false"/>
+       </do_if>
+       <do_if value="{MANAGEMENT}.state == cuestate.waiting">
+        <signal_cue cue="{MANAGEMENT}"/>
+       </do_if>
+       <do_if value="{ACTIONS}.state == cuestate.waiting">
+        <signal_cue cue="{ACTIONS}"/>
+       </do_if>
+       <do_if value="{room} and {' and '.join(f'{r} == cuestate.complete' for r in rows)}">
+        <set_value name="{EMBASSY_OPEN}.{{{k}}}" exact="player.age"/>{marks}
+{row(f'EMBASSY_OPEN slot={k} room=%s agents=%s management=%s actions=%s by=research time=%s', f'{room}, @md.$AgentFactionTable.keys.count, {rows[1]}, {rows[2]}, player.age', 8)}
+       </do_if>
+       <do_else>
+        <set_value name="Slot.$EmbassyWaits" exact="(if @Slot.$EmbassyWaits then Slot.$EmbassyWaits else 0) + 1"/>
+        <do_if value="Slot.$EmbassyWaits le {EMBASSY_ROWS} or Slot.$EmbassyWaits % {EMBASSY_AGAIN} == 0">
+{row(f'EMBASSY_WAITS slot={k} asked=%s room=%s agents=%s management=%s actions=%s time=%s',
+     f'Slot.$EmbassyWaits, {room}, {", ".join(rows)}, player.age', 9)}
+        </do_if>
+       </do_else>
+      </do_if>
+     </actions>
+    </cue>"""
+
+
 def slot_md(k):
     """md/x4lan_research_p<k>.xml: what player k earns of UNLOCKS, in its own frames."""
-    cues = ''.join(unlock_cues(k, u) for u in UNLOCKS)
+    cues = ''.join(unlock_cues(k, u) for u in UNLOCKS) + embassy_cue(k) + closed_cues(k)
+    closed = f"[{', '.join(repr(item) for item in NEEDS_COPY)}].indexof.{{$Item}} and {no_copy(k)}"
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <!-- Player {k}'s own research unlocks (tools/dev/native_gate_research_unlocks.py slot_md). Its frames are slot {k}'s by the
      script's name: the researchables list, the library and player.entity are player {k}'s. Our own text. -->
@@ -199,7 +328,7 @@ def slot_md(k):
      </conditions>
      <actions>
       <do_for_each name="$Item" in="Slot.$Earned">
-       <do_if value="not player.encyclopedia.researchables.{{$Item}}.exists">
+       <do_if value="not player.encyclopedia.researchables.{{$Item}}.exists and not ({closed})">
         <add_encyclopedia_entry type="researchables" item="$Item"/>
 {row(f'RESEARCH_KEPT slot={k} item=%s time=%s', '$Item, player.age', 8)}
        </do_if>
@@ -245,12 +374,12 @@ def forget_cue(k):
 
 def world_md():
     """md/x4lan_research_p1.xml: X4LAN_ResearchP1, slot 1's by name (X4's player's frames wherever it is heard): what X4's
-    player knows and has researched of WORLD, every 30 s, for the other companies' Forget."""
+    player knows and has researched of WORLD, every 30 s, for the other companies' Forget; and player 1's embassy_cue."""
     sets = ''.join(f"""
     <set_value name="{WORLD_TABLE}.{{'${w}'}}" exact="[player.encyclopedia.researchables.{{'{w}'}}.exists, ware.{w}.research.unlocked]"/>"""
                    for w in WORLD)
     return f"""<?xml version="1.0" encoding="utf-8"?>
-<!-- X4's player's world research, for the other companies (tools/dev/native_gate_research_unlocks.py world_md). Slot 1's by
+<!-- X4's player's world research, for the other companies, and player 1's key to the embassy (tools/dev/native_gate_research_unlocks.py world_md). Slot 1's by
      the script's name: its frames read X4's player's own list and library. Our own text. -->
 <mdscript name="X4LAN_ResearchP1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
  <cues>
@@ -263,6 +392,10 @@ def world_md():
      <set_value name="{WORLD_TABLE}" exact="table[]"/>
     </do_if>{sets}
    </actions>
+  </cue>
+  <cue name="Slot" namespace="this" mapeditor="false">
+   <cues>{embassy_cue(1)}
+   </cues>
   </cue>
  </cues>
 </mdscript>

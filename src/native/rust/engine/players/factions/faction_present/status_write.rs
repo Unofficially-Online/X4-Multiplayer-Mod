@@ -4,7 +4,7 @@ use x4::{Ordering, Row};
 use super::c_api;
 use super::state::STATE;
 use super::types::COMPANIES;
-use super::vision_apply::{CREDITED, SEEN, SOURCES};
+use super::vision_apply::{CREDITED, OWN_KNOWN, SEEN, SOURCES};
 
 /// The FACTION_PRESENT row: "armed= .. target=" as before, then "left= moves= restored= kept= tick_moved=
 /// why=" (fpres_status).
@@ -45,8 +45,8 @@ pub(super) fn companies(row: &mut Row, name: &'static str, table: &[x4::AtomicI6
     }
 }
 
-/// "on= installed= sources= seen= credited= view_company= view_shared= view_other= full= known_full= why=" (the
-/// COMPANY_VISION row; sources, seen and credited per company 1..8).
+/// "on= installed= sources= seen= credited= view_company= view_shared= view_other= full= known_full= own=
+/// own_known= why=" (the COMPANY_VISION row; sources, seen, credited and own_known per company 1..8).
 pub fn vision_status(row: &mut Row) {
     row.int("on", STATE.vision_on.raw());
     row.int("installed", STATE.vision_installed.raw());
@@ -58,5 +58,7 @@ pub fn vision_status(row: &mut Row) {
     row.i64("view_other", STATE.view_other.load(Ordering::SeqCst));
     row.i64("full", STATE.vision_full.load(Ordering::SeqCst));
     row.i64("known_full", STATE.known_full.load(Ordering::SeqCst));
+    row.int("own", STATE.own_known.raw());
+    companies(row, "own_known", &OWN_KNOWN);
     row.ctext("why", STATE.vision_why.get());
 }

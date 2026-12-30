@@ -321,6 +321,7 @@ class BackgroundCachingAndFlowTests(unittest.TestCase):
 
         cfg = netplay.FlowConfig(kit=FakeKit(), release=FakeKit.release)
         cfg.update_fetcher = fake_fetcher
+        cfg.mods_list = mock.Mock()   # knownmodsnews.py has its own tests
         with mock.patch.dict(os.environ, {'X4MP_UPDATE_CHECK': '1'}, clear=False):
             flow = netplay.Flow(cfg, FakeBackend(), log=lambda *a: None)
             self.assertIsNotNone(flow.update_checker)
@@ -360,6 +361,7 @@ class BackgroundCachingAndFlowTests(unittest.TestCase):
         disabled_calls = []
         cfg2 = netplay.FlowConfig(kit=FakeKit(), release=FakeKit.release)
         cfg2.update_fetcher = lambda u, t: disabled_calls.append(u) or {}
+        cfg2.mods_list = mock.Mock()   # knownmodsnews.py has its own tests
         with mock.patch.dict(os.environ, {'X4MP_UPDATE_CHECK': '0'}, clear=False):
             flow2 = netplay.Flow(cfg2, FakeBackend(), log=lambda *a: None)
             self.assertEqual(disabled_calls, [])

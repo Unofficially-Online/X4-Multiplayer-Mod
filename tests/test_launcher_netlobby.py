@@ -499,6 +499,41 @@ class SessionStart(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'not the one this X4 runs'):
             netlobby.play_session(self.options, flow, game, other, None, self.run_dir, lambda text: None)
 
+    def test_who_is_not_here_goes_into_the_config_and_the_next_round(self):
+        """The owner, 30 December: a save of four, two players, then a Resync player 2 does not come back from."""
+        kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))
+
+        def round_of(before, here, stand_in, *log, slot=1):
+            game = FakeGame(self.folder.path / f'game{slot}{len(here)}{len(stand_in)}')
+            game.form = netlobby.Form(self.overlay, self.snapshot, 4)
+            flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(self.folder.path / 'work'),
+                                net=fakes.network(None), log=lambda text: None)
+            flow.state.set('loading', ['The game starts: reaching the host...'])   # the page has no list of players by now
+            flow.session_info['rejoin'] = info = {'role': 'host', 'off': True}
+            start = netplay.SessionStart(slot=slot, clients=4, relay_host='127.0.0.1', port=47000, token='cd' * 16, arm_at=1800000000,
+                                         overlay=self.overlay, snapshot=self.snapshot, mode='lan', stand_in=stand_in, here=here)
+            self.options.rejoin = before
+            seen = {}
+
+            def monitor(play, run_dir, relay, clients, log_to):
+                seen['config'] = (game.target / 'ui/config.lua').read_text()
+                for line in log:
+                    play.client_hook(1, f'[=ERROR=] 9.0 [X4LAN] NATIVE_GATE {line}')
+                return {'outcome': 'played'}
+            with mock.patch.object(netlobby.session, 'monitor_play', monitor):
+                netlobby.play_session(self.options, flow, game, start, None, self.run_dir, lambda text: None)
+            named = [line for line in seen['config'].splitlines() if 'not_here' in line]
+            return named, info
+        named, info = round_of(None, (1, 2), (3, 4), 'SESSION_WATCH slot=p1 active=1 dropped=12 poll=nil at=1')
+        self.assertEqual(named, ['X4LAN_CONFIG.native_gate_not_here = {3, 4}'])
+        self.assertEqual((info['here'], info['not_here']), ([1, 2], [3, 4]))
+        named, info = round_of(info, (1,), (2, 3, 4), 'SESSION_WATCH slot=p1 active=1 dropped=14 poll=nil at=1')
+        self.assertEqual(named, ['X4LAN_CONFIG.native_gate_not_here = {3, 4}'])   # player 2 was here: he is named
+        self.assertEqual(info['here'], [1])
+        self.assertEqual(round_of(info, (1, 2, 3, 4), ())[0], [])
+        named, info = round_of(None, (1, 2), (), 'SESSION_WATCH slot=p2 active=1 dropped=12 poll=nil at=1', slot=2)   # player 2's PC
+        self.assertEqual((named, info['here']), (['X4LAN_CONFIG.native_gate_not_here = {3, 4}'], [1, 2]))
+
     def test_a_restarted_game_says_back_in_sync_only_after_its_first_steps_ran_equal(self):
         """24 Dec: a continued game whose start the gate refused (no step ever ran) had 'Back in sync' in its chat."""
         game = FakeGame(self.folder.path / 'game')

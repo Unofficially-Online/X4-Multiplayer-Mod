@@ -16,6 +16,19 @@ static void uibuild_writer_start(uibuild_writer *w) {
     memcpy(w->pool, uibuild_open_pool, uibuild_open_pool_length);
     w->pool_length = uibuild_open_pool_length;
 }
+/* Only a ship in this quote, at its yard, and once. The UI can visit the rows in a different order. */
+static int uibuild_take_sale(uint64_t ship, uint64_t yard) {
+    if (ship && yard && uibuild_stream.sale_records && uibuild_stream.sale_ids[0] == yard) {
+        for (unsigned i = 1; i < uibuild_stream.sale_records; ++i) {
+            if (uibuild_stream.sale_ids[i] == ship) {
+                uibuild_stream.sale_ids[i] = 0;
+                return 1;
+            }
+        }
+    }
+    uibuild_stream.sale_ids[0] = 0;
+    return 0;
+}
 /* The claimed call, in a local phase (the guard's rule): 1 = handled, *ret the menu's answer; 0 = the guard
  * decides. */
 static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t *ret) {
@@ -37,6 +50,12 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
             memcpy(out, &text, 8);
         }
         neutral = (uint64_t)(uintptr_t)out;
+    }
+    int sale = !strcmp(c->name, "SellPlayerShip");
+    if (sale && !uibuild_take_sale(uiguard_arg(frame, 0), uiguard_arg(frame, 1))) {
+        uibuild_note(c->name, "unquoted_ship");
+        *ret = neutral;
+        return 1;
     }
     unsigned slot = pstk_capture_slot;
     uint64_t inv_arg = (c->slots == UIBUILD_SLOTS_INVENTORY_ARG || c->slots == UIBUILD_SLOTS_TASK6_PAINT)
@@ -116,7 +135,7 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
             }
             break;
         }
-        if (appended == 0 || attempt || !uibuild_open_records) {
+        if (sale || appended == 0 || attempt || !uibuild_open_records) {
             uibuild_note(c->name, "too_long");
             *ret = neutral;
             return 1;
@@ -179,6 +198,37 @@ static int uibuild_add_lua(unsigned id, const unsigned char *payload, unsigned l
     }
     *why = "too_long";
     return 0;
+}
+/* The optional fourth argument of ui_build_add is a local array of full-width IDs. Keep this
+ * payment separate from earlier records so an incomplete confirmation can be dropped alone. */
+static int uibuild_add_sale(const unsigned char *payload, unsigned length, const char *selection, size_t size,
+                            const char **why) {
+    const unsigned width = sizeof(uint64_t);
+    if (size > uibuild_records_limit() * width) {
+        *why = "sale_limit";
+        return 0;
+    }
+    *why = "incomplete_sale";
+    if (size < 2 * width || size % width || (uibuild_open_records && !uibuild_flush("sale"))) {
+        return 0;
+    }
+    memcpy(uibuild_stream.sale_ids, selection, size);
+    unsigned records = (unsigned)(size / width);
+    for (unsigned i = 0; i < records; ++i) {
+        if (!uibuild_stream.sale_ids[i]) {
+            return 0;
+        }
+        for (unsigned j = 0; j < i; ++j) {
+            if (uibuild_stream.sale_ids[i] == uibuild_stream.sale_ids[j]) {
+                return 0;
+            }
+        }
+    }
+    if (!uibuild_add_lua(2, payload, length, 1, why)) {
+        return 0;
+    }
+    uibuild_stream.sale_records = records;
+    return 1;
 }
 /* A native HoloMap build-plot move (BuildPlotPlacementMapBehavior::apply_build_plot_placement) captured in a
  * local UI phase: station, target sector, plot box (48B) and sector-relative transform (64B) into the open

@@ -90,6 +90,8 @@ WORDS = (
     ('You do not need to start X4 from Steam', 'You do not need to start X4 from GOG Galaxy'),
     ("Single-player is for an X4 that Steam's Play started: start X4 from Steam for that",
      'For single-player close X4 and start X4: Foundations itself, without X4 Online'),
+    ("X4 only takes a DLC that Steam names as yours: look under X4's DLC in Steam",
+     "X4 only takes a DLC that GOG Galaxy has installed: look there at X4's DLC"),
     ('install them in Steam', 'install them in GOG Galaxy'),
     ('Install them in Steam', 'Install them in GOG Galaxy'),
     ("match the host's DLCs in Steam", "match the host's DLCs in GOG Galaxy"),

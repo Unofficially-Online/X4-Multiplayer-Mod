@@ -74,6 +74,47 @@ def for_save(used, installed, environ=None):
     return activate(left_of_save(used, installed), environ)
 
 
+# ---- what this PC's X4 really runs with ----
+# A pack's folder on the disk is not yet a pack in the game: X4 leaves it out when Steam does not name the pack as this
+# account's, and writes that nowhere. The page asks X4 for its own list, once a start (native_gate_lobby.lua tell_packs).
+
+# X4's own row for such a folder, among the first of its log (29 Dec, every start of that player's X4)
+NOT_OWNED = re.compile(r"is not owned, ignoring installed Egosoft extension '(ego_dlc_[a-z0-9_]{1,40})'")
+SAID = re.compile(r'(?:[a-z0-9_]{1,40}[-?]?(?:,[a-z0-9_]{1,40}[-?]?){0,31})?')   # HASDLC|<these>
+
+
+def said(text):
+    """(the packs X4 has, the ones of them that are switched off) of HASDLC's field; None when it is none. One X4 lists with an
+    error ('?') counts as here: nobody knows whether it runs, and a player who has everything is never refused for it. If it
+    does not, X4's refusal of the save says so (loadguard.OwnGame)."""
+    if not SAID.fullmatch(text or ''):
+        return None
+    names = [name for name in (text or '').split(',') if name]
+    here = clean('ego_dlc_' + name.rstrip('-?') for name in names)
+    return here, clean('ego_dlc_' + name[:-1] for name in names if name.endswith('-'))
+
+
+def not_loaded(folders, here, before=()):
+    """The packs whose folder X4 was given (folders) and does not run with (here: the ones it does), sorted. before: what was
+    known already; it stays for a pack this X4 was not given at all."""
+    folders = set(folders)
+    return clean((folders - set(here)) | (set(before) - folders))
+
+
+def there(names):
+    """For the other players: why this one does not come in (a step's why: netplay.STEP_WHY_MAX)."""
+    from . import game
+    return f'X4 there runs without {game.dlc_names(names)}'
+
+
+def lacks_lines(names, what="the host's game", again='join'):
+    """For the player whose X4 lacks them: (what is missing, what to do)."""
+    from . import game
+    return (f'X4 on this PC runs without {game.dlc_names(names)}, which {what} uses.',
+            f"X4 only takes a DLC that Steam names as yours: look under X4's DLC in Steam, start X4 Online anew and {again} "
+            'again. Or the host makes a new game with them off.')
+
+
 def of_new_game(installed, environ=None):
     """{DLC id: version} a new game made now has: this PC's (installed) without the ones turned off."""
     left = off(environ)

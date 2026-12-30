@@ -578,6 +578,7 @@ class EarlyJoin:
         self.o, self.slot, self.recipe, self.overlay, self.folder = o, slot, recipe, Path(overlay), Path(folder)
         self.log_name = log_name or f'x4ls-c{slot}.log'
         self.times = {}
+        self.map_snapshot = None
         self.staged = None   # (native folder, save SHA, package SHA) once the files are there
         self.log = log
 
@@ -615,6 +616,7 @@ class EarlyJoin:
         part.replace(native / 'join.x4join')
         self.write_ready(native, save_sha, package_sha)
         self.staged = native, save_sha, package_sha
+        self.map_snapshot = save
 
     @staticmethod
     def write_ready(native, save_sha, package_sha, used=False):

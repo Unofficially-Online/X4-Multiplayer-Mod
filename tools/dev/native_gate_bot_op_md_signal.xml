@@ -128,6 +128,18 @@
      <set_value name="$Known" exact="true"/>
      <set_value name="$Cue" exact="md.Diplomacy.Debug_UnlockEmbassy"/>
     </do_elseif>
+    <!-- embassy_wares (STATIC, one actions block): md.Diplomacy.Debug_CheatAllDiplomacyResources. Why: a diplomatic action
+         costs influence, money and gifts that a test game of twenty minutes cannot earn; the cue gives them to the company
+         and to the headquarters' store (after 'embassy': the store is its manager's). MP: the influence is
+         player 1's object's, the one the company's page reads; in slot k's scope it would go to slot k's. So slot 1. -->
+    <do_elseif value="$Name == 'embassy_wares' and $Slot != 1">
+     <set_value name="$Known" exact="true"/>
+     <set_value name="$Result" exact="'slot1_only'"/>
+    </do_elseif>
+    <do_elseif value="$Name == 'embassy_wares'">
+     <set_value name="$Known" exact="true"/>
+     <set_value name="$Cue" exact="md.Diplomacy.Debug_CheatAllDiplomacyResources"/>
+    </do_elseif>
     <!-- sod_gate (STATIC; its effect is global, one gate for every player): md.Story_Boron.SoDGate (Boron DLC). Why: story_boron_epilogue begins when the Kingdom End gate opens;
          SoDGate is what the custom starts' Handle_Custom_Gamestart_Skip_Activate reaches (via BoronGates) and only opens
          that gate (Setup_DLC_Boron.Boron_Gates_Open_KingdomEnd); it plays no Boron chapter. A one-shot cue. -->

@@ -55,10 +55,11 @@ pub fn faction_present_open(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.company_vision(1): own companies see by their own assets (after gate.faction_discover(1)); 1 installed
-/// (lua_company_vision).
+/// gate.company_vision(1, known): own companies see by their own assets (after gate.faction_discover(1)); known 1:
+/// an asset is known to its own company (native_gate_company_known). 1 installed (lua_company_vision).
 pub fn company_vision(lua: &mut Lua) -> i32 {
     let on = lua.number(1) == 1.0 && c_api::accept_ui() != 0 && vision_install::arm();
+    STATE.own_known.set(on && lua.number(2) == 1.0);
     lua.push_flag(on);
     1
 }

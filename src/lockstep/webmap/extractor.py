@@ -301,7 +301,7 @@ def _iter_xml_windows(path: Path, read_bytes: int = 1 << 20, lookahead_bytes: in
                 yield buf, len(buf)
 
 
-def extract_save(path: Path | str, max_npc_ships: int = 8000) -> dict:
+def extract_save(path: Path | str, max_npc_ships: int = 8000, *, pilot_feed=None) -> dict:
     """Parse an X4 .xml.gz (or .xml) save into a compact JSON-serializable galaxy map payload."""
     t0 = time.perf_counter()
     save_path = Path(path)
@@ -533,6 +533,11 @@ def extract_save(path: Path | str, max_npc_ships: int = 8000) -> dict:
                     continue
                 owner = (_battr(_ATTR_OWNER, attrs) or 'ownerless').lower()
                 slot = player_slot_for_owner(owner)
+                cid = _battr(_ATTR_ID, attrs)
+                if pilot_feed is not None:
+                    slot = pilot_feed.saved_ship(owner, slot, cid)
+                    if slot == 0:
+                        continue
                 scls = _SHIP_CLASSES[cls]
                 sectors[cur_sector_id]['ship_count'] += 1
                 if slot is None:
@@ -541,7 +546,6 @@ def extract_save(path: Path | str, max_npc_ships: int = 8000) -> dict:
                         continue
                 conn_attr = _battr(_ATTR_CONN, attrs)
                 docked = bool(conn_attr and conn_attr != 'space')
-                cid = _battr(_ATTR_ID, attrs)
                 macro = _battr(_ATTR_MACRO, attrs).lower()
                 code = _battr(_ATTR_CODE, attrs)
                 name = _battr(_ATTR_NAME, attrs)
@@ -739,8 +743,103 @@ def _read_json_safe(path: Path | None) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding='utf-8', errors='replace'))
         return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
+
+
+def _finite_number(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _fresh_report(path: Path) -> dict | None:
+    """Read the contents and age from the same file, even across a Lua rename."""
+    try:
+        with path.open('rb') as stream:
+            age = time.time() - os.fstat(stream.fileno()).st_mtime
+            if 0 <= age <= 15:
+                data = json.load(stream)
+                if isinstance(data, dict):
+                    return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _pilot_report(report: dict) -> dict | None:
+    slot = report.get('source_slot')
+    tick = report.get('tick')
+    rows = report.get('players')
+    if (type(slot) is not int or slot < 1 or type(tick) is not int or tick < 1
+            or not isinstance(rows, list)):
+        return None
+    matches = [r for r in rows if isinstance(r, dict) and type(r.get('slot')) is int and r['slot'] == slot]
+    if len(matches) != 1 or not matches[0].get('online', True):
+        return None
+    return matches[0]
+
+
+_FOOT_LOCATIONS = ('ship_interior', 'station', 'on_foot')
+
+
+def _pilot_location(row: dict) -> str | None:
+    """Old reports have just the walking flag, or no pilot observation at all."""
+    location = row.get('pilot_location')
+    if location in _FOOT_LOCATIONS:
+        return location
+    if row.get('on_foot') is True:
+        return 'on_foot'
+    if location in ('occupied', 'unseated', 'unknown'):
+        return location
+    return None
+
+
+def _keep_local_observation(report: dict, *, allow_legacy: bool = False) -> dict | None:
+    """Keep foreign ship markers but discard observations only the pilot's client can provide."""
+    own = _pilot_report(report)
+    rows = report.get('players')
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or row is own:
+            continue
+        if allow_legacy and 'source_slot' not in report and 'pilot_location' not in row:
+            continue
+        row['speed'] = None
+        row.pop('pilot_location', None)
+        row.pop('on_foot', None)
+    return own
+
+
+def _merge_pilot_reports(primary: dict, peer: dict, *, prepared=False) -> bool:
+    """Match pilot reports, keeping ship coordinates in the primary world's sector frame."""
+    own = _pilot_report(primary) if prepared else _keep_local_observation(primary)
+    other = _pilot_report(peer)
+    # The probe publishes every 60 simulation ticks. Discard older samples and ambiguous identities.
+    if (not own or not other or own['slot'] == other['slot']
+            or primary.get('sync_state') != 'in_sync' or peer.get('sync_state') != 'in_sync'
+            or primary.get('mode') != peer.get('mode') or abs(primary['tick'] - peer['tick']) > 60):
+        return False
+    code = other.get('ship_code')
+    if not isinstance(code, str) or not code.strip() or code == own.get('ship_code'):
+        return False
+    rows = primary['players']
+    targets = [r for r in rows if isinstance(r, dict) and r.get('slot') == other['slot']]
+    if not targets:
+        # A co-op plan may only list the locally occupied ship.
+        if all(_finite_number(other.get(k, 0)) is not None for k in ('x', 'z', 'yaw')):
+            rows.append(dict(other))
+            return True
+    elif (len(targets) == 1 and type(targets[0]['slot']) is int and targets[0].get('ship_code') == code
+          and targets[0].get('online', True)):
+        targets[0].update(speed=other.get('speed'), pilot_location=_pilot_location(other))
+        return True
+    return False
 
 
 def _find_newest_file(roots: list[Path], predicate, max_depth: int = 5) -> Path | None:
@@ -786,16 +885,27 @@ class MapStore:
         live_file: Path | str | None = None,
         title: str = 'X4 Online Live Map',
         poll_seconds: float = 2.0,
+        peer_live_file: Path | str | None = None,
     ) -> None:
         self.lanes_dir = Path(lanes_dir) if lanes_dir else None
         self.runs_dir = Path(runs_dir) if runs_dir else None
         self.explicit_save = Path(save_path) if save_path else None
         self.explicit_live = Path(live_file) if live_file else None
+        self.peer_live = Path(peer_live_file) if peer_live_file else None
+        if self.peer_live and not self.explicit_live:
+            raise ValueError('peer_live_file requires an explicit live_file')
+        if self.peer_live and self.explicit_live:
+            a, b = self.explicit_live.resolve(), self.peer_live.resolve()
+            if a == b or (a.parent != b.parent and
+                          (a.parent.parent != b.parent.parent or
+                           not all(re.fullmatch(r'client\d+', p.parent.name) for p in (a, b)))):
+                raise ValueError('use separate live files in one run directory or its clientN subdirectories')
         self.title = title
         self.poll_seconds = max(0.5, float(poll_seconds))
 
         self._lock = threading.RLock()
         self._stop = threading.Event()
+        self.pilot_feed = None
         self._thread: threading.Thread | None = None
 
         self._save_sig: tuple[str, int, int] | None = None
@@ -809,7 +919,7 @@ class MapStore:
 
         self._live_data: dict = {
             'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            'server': {'name': title, 'mode': 'factions', 'tick': None, 'hz': None, 'sync_state': 'waiting'},
+            'server': {'name': title, 'mode': None, 'mode_label': 'Loading', 'tick': None, 'hz': None, 'sync_state': 'waiting'},
             'players': [],
             'player_ships': [],
             'chat': [],
@@ -825,16 +935,16 @@ class MapStore:
         return roots
 
     def _find_save(self) -> Path | None:
-        if self.explicit_save and self.explicit_save.is_file():
-            return self.explicit_save
+        if self.explicit_save:
+            return self.explicit_save if self.explicit_save.is_file() else None
         return _find_newest_file(
             self._search_roots(),
             lambda p: p.name.lower().endswith('.xml.gz') and not p.name.lower().endswith('.tmp'),
         )
 
     def _find_live_file(self) -> Path | None:
-        if self.explicit_live and self.explicit_live.is_file():
-            return self.explicit_live
+        if self.explicit_live:
+            return self.explicit_live if self.explicit_live.is_file() else None
         for root in self._search_roots():
             direct = root / 'live-map.json'
             if direct.is_file():
@@ -849,7 +959,7 @@ class MapStore:
                 st = save_p.stat()
                 sig = (str(save_p.resolve()), st.st_mtime_ns, st.st_size)
                 if sig != self._save_sig:
-                    parsed = extract_save(save_p)
+                    parsed = extract_save(save_p, pilot_feed=self.pilot_feed)
                     encoded = json.dumps(parsed, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
                     etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
                     with self._lock:
@@ -865,8 +975,23 @@ class MapStore:
                     self._save_error = str(err)
 
         roots = self._search_roots()
-        live_p = self._find_live_file()
-        live_raw = _read_json_safe(live_p)
+        dual_state = None
+        if self.pilot_feed is not None:
+            live_p = None
+            live_raw = self.pilot_feed.read()
+        elif self.peer_live and self.explicit_live:
+            live_p = self.explicit_live
+            live_raw = _fresh_report(live_p)
+            peer = _fresh_report(self.peer_live) or {}
+            paired = _merge_pilot_reports(live_raw or {}, peer)
+            dual_state = 'pilot_reports' if paired else 'unpaired'
+            if any(row.get('sync_state') == 'out_of_sync' for row in (live_raw or {}, peer)):
+                dual_state = 'out_of_sync'
+        else:
+            live_p = self._find_live_file()
+            live_raw = _fresh_report(live_p) if live_p else None
+            if live_raw:
+                _keep_local_observation(live_raw, allow_legacy=True)
         chat_p = _find_newest_file(roots, lambda p: p.name == 'chat.log', max_depth=4)
         desync_p = _find_newest_file(roots, lambda p: p.name == 'desync-status.json', max_depth=4)
         summary_p = _find_newest_file(roots, lambda p: p.name == 'summary.json', max_depth=4)
@@ -906,6 +1031,7 @@ class MapStore:
 
         mode = (
             (live_raw or {}).get('mode')
+            or (self.pilot_feed and self.pilot_feed.mode)
             or session_info.get('mode')
             or summary_info.get('mode')
             or ('factions' if map_data and any(s.get('slot', 1) > 1 for s in map_data.get('player_ships', ())) else 'coop')
@@ -922,12 +1048,23 @@ class MapStore:
             else desync_info.get('tick', desync_info.get('step', summary_info.get('ticks')))
         )
         hz = (live_raw or {}).get('hz') or summary_info.get('tick_hz')
-        sync_state = (live_raw or {}).get('sync_state')
+        sync_state = dual_state or (live_raw or {}).get('sync_state')
         if not sync_state:
             if desync_info:
-                sync_state = 'out_of_sync' if desync_info.get('diverged') or desync_info.get('mismatches') else 'in_sync'
+                # The relay publishes a status with tick -1 while X4 is still loading.
+                # A session summary or a map timestamp cannot stand in for its first pair.
+                released = desync_info.get('tick', desync_info.get('step'))
+                if any(desync_info.get(field) for field in
+                       ('diverged', 'diverged_now', 'desync', 'mismatches', 'clock_splits')):
+                    sync_state = 'out_of_sync'
+                elif (type(released) is int and released >= 0 and desync_info.get('mismatches') == 0
+                      and not any(desync_info.get(field) for field in ('stand_in', 'dropped', 'failure'))):
+                    sync_state = 'in_sync'
+                else:
+                    sync_state = 'unconfirmed'
             elif map_data:
-                sync_state = 'in_sync'
+                # A local save contains no comparison with the other players' worlds.
+                sync_state = 'save_only'
             else:
                 sync_state = 'waiting'
 
@@ -950,7 +1087,7 @@ class MapStore:
                     'ship_macro': '',
                     'x': 0,
                     'z': 0,
-                    'speed': 0.0,
+                    'speed': None,
                     'docked': False,
                     'on_foot': False,
                     'ship_count': 0,
@@ -971,7 +1108,7 @@ class MapStore:
                 'faction': primary['owner'],
                 'color': PLAYER_SLOT_COLORS[(sl - 1) % len(PLAYER_SLOT_COLORS)],
                 'online': False,
-                'speed': 0.0,
+                'speed': None,
                 'on_foot': False,
             }
             p.update({
@@ -988,7 +1125,7 @@ class MapStore:
             })
             players_by_slot[sl] = p
 
-        live_age_s = None
+        live_age_s = (live_raw or {}).get('live_age_s') if self.pilot_feed else None
         merged_player_ships = list(save_ships)
         if live_raw:
             try:
@@ -1000,6 +1137,8 @@ class MapStore:
                 if not isinstance(lp, dict):
                     continue
                 sl = int(lp.get('slot') or 1)
+                location = _pilot_location(lp)
+                speed = _finite_number(lp.get('speed')) if location in (None, 'occupied') else None
                 sid = _resolve_sector_id(lp)
                 sec = sector_by_id.get(sid)
                 faction = lp.get('faction') or ('player' if sl == 1 else f'x4lan_player{sl}')
@@ -1022,13 +1161,24 @@ class MapStore:
                     'x': round(float(lp.get('x', base.get('x', 0)))),
                     'z': round(float(lp.get('z', base.get('z', 0)))),
                     'yaw': round(float(lp.get('yaw', 0.0)), 1),
-                    'speed': round(float(lp.get('speed', 0.0)), 1),
+                    'speed': round(speed, 1) if speed is not None else None,
                     'docked': bool(lp.get('docked', False)),
-                    'on_foot': bool(lp.get('on_foot', False)),
+                    'on_foot': location in _FOOT_LOCATIONS,
+                    'pilot_location': location,
                     'ping_ms': lp.get('ping_ms'),
                     'source': 'live',
                 })
                 players_by_slot[sl] = base
+
+            # A pilot's own ship also has a saved fleet marker. Move that marker with the
+            # pilot so a sector change does not leave a second copy at the old location.
+            by_pilot = {p['ship_code']: p for p in players_by_slot.values()
+                        if p.get('source') == 'live' and isinstance(p.get('ship_code'), str) and p['ship_code']}
+            for i, ship in enumerate(merged_player_ships):
+                pilot = by_pilot.get(ship.get('code'))
+                if pilot and pilot.get('sector_id') and pilot['slot'] == ship.get('slot'):
+                    merged_player_ships[i] = dict(ship, x=pilot['x'], z=pilot['z'],
+                                                  sector_id=pilot['sector_id'], docked=pilot['docked'])
 
             live_fleet = live_raw.get('fleet') or live_raw.get('player_ships')
             if isinstance(live_fleet, list) and live_fleet:
@@ -1107,16 +1257,18 @@ class MapStore:
             self._live_data = live_payload
 
     def start(self) -> None:
-        self.refresh_once()
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
+        self.refresh_once()
+        if self._stop.is_set():
+            return
         self._thread = threading.Thread(target=self._loop, name='x4-webmap-watcher', daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=3.0)
 
     def _loop(self) -> None:

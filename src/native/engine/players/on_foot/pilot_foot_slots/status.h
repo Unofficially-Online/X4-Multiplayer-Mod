@@ -141,6 +141,10 @@ static void pfslot_status_foot_slots(status_row *row) {
     status_append_i64(row, pfslot_owner_stood);
     status_append_text(row, "/");
     status_append_i64(row, pfslot_owner_left);
+    status_key(row, "lost_refused"); /* get-ups for a lost ship X4 refused: counted dead instead / the last reason */
+    status_append_i64(row, pfslot_lost_refused);
+    status_append_text(row, "/");
+    status_append_text(row, pfslot_lost_why);
 }
 static int pfslot_status(char *out, size_t capacity) {
     status_row row = status_continue(out, capacity);

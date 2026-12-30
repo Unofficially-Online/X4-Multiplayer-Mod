@@ -287,6 +287,26 @@ class Running(unittest.TestCase):
         self.assertEqual(linuxplat.x4_rows(self.setup, proc), [(10, '/lanes/c1/X4.exe', 'Z:\\lanes\\c1\\X4.exe -skipintro')])
         self.assertEqual(linuxplat.steam_pids(self.home, proc), [13])
 
+    def test_a_start_ends_with_its_x4(self):
+        """Without the runtime's container X4.exe hangs below process 1: the start's own one is known by its command line."""
+        proc, args = self.home / 'proc', ['-personalfolderid', '45841', '-logfile', 'x4ls-capture.log']
+        for pid, words in ((20, ['python3', '/p/Proton 11.0/proton', 'waitforexitandrun', '/lanes/capture/X4.exe', *args]),
+                           (21, ['c:\\windows\\system32\\steam.exe', '/lanes/capture/X4.exe', *args]),
+                           (22, ['Z:\\lanes\\capture\\X4.exe', *args]),
+                           (23, ['Z:\\lanes\\capture\\X4.exe', '-personalfolderid', '45842']),   # another start's
+                           (24, ['Z:\\games\\X4\\X4.exe', *args]),                              # another folder's
+                           (30, ['python3', 'relay.py'])):
+            write(proc / str(pid) / 'cmdline', '\0'.join(words) + '\0')
+        self.assertEqual(linuxplat.own_x4s(20, self.setup, proc), [22])
+        self.assertEqual([linuxplat.own_x4s(pid, self.setup, proc) for pid in (30, 99)], [[], []])
+        from lockstep.launcher import proctree
+        for by_tree, all_of_it in (([21, 20], [21, 20, 22]), ([22, 21, 20], [22, 21, 20]), ([], [])):   # []: not ours
+            with mock.patch.object(linuxplat, 'own_x4s', lambda *_a: [22]), mock.patch.object(proctree, 'end') as end, \
+                    mock.patch.object(linuxplat, 'setup_or_none', lambda: self.setup), \
+                    mock.patch.object(proctree, 'kill', lambda *_a, **_k: list(by_tree)):
+                self.assertEqual(linuxplat.kill(20), all_of_it)
+                self.assertEqual([c.args[0] for c in end.call_args_list], all_of_it[len(by_tree):])
+
     def test_no_second_x4_beside_the_players(self):
         from lockstep.launcher import netkit, netlobby
         self.assertEqual(netkit.NO_SECOND_X4, '')   # Windows and a Mac's bottle: the capture X4 may run beside

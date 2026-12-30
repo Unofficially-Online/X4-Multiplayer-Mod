@@ -140,6 +140,7 @@ pub fn frame() {
             super::heads_filter::look(first_player(c_api::universe_now()));
         }
         super::teleport_view::arm();
+        super::own_look::arm();
         super::teleport_view::own_view();
     }
 }

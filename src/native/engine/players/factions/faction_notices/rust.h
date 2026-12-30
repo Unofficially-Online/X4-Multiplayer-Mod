@@ -15,13 +15,19 @@
 
 /* ---- The module's thread-locals (zero at a thread's start), read in place by the Rust ---- */
 
-static _Thread_local fnot_record fnot_records[19];
+static _Thread_local fnot_record fnot_records[20];
 static _Thread_local uint32_t fnot_seq;
 
 /* ---- State: the Rust fields under the C names ---- */
 
+volatile int64_t *x4fnot_state_fnot_aside(void);
+#define fnot_aside (*x4fnot_state_fnot_aside())
 volatile int64_t *x4fnot_state_fnot_asked(void);
 #define fnot_asked (*x4fnot_state_fnot_asked())
+volatile int64_t *x4fnot_state_fnot_attacked(void);
+#define fnot_attacked (*x4fnot_state_fnot_attacked())
+int *x4fnot_state_fnot_attacked_on(void);
+#define fnot_attacked_on (*x4fnot_state_fnot_attacked_on())
 volatile int64_t *x4fnot_state_fnot_away(void);
 #define fnot_away (*x4fnot_state_fnot_away())
 volatile int64_t *x4fnot_state_fnot_company_answers(void);
@@ -91,6 +97,8 @@ void *x4fnot_fnot_q17(void *object);
 #define fnot_q17 x4fnot_fnot_q17
 void *x4fnot_fnot_q18(void *object);
 #define fnot_q18 x4fnot_fnot_q18
+void *x4fnot_fnot_q19(void *object);
+#define fnot_q19 x4fnot_fnot_q19
 void x4fnot_fnot_p0(uint8_t *source, uint8_t *event, double time, uint8_t immediate);
 #define fnot_p0 x4fnot_fnot_p0
 void x4fnot_fnot_p1(uint8_t *source, uint8_t *event, double time, uint8_t immediate);
@@ -125,9 +133,11 @@ void x4fnot_fnot_p15(uint8_t *source, uint8_t *event, double time, uint8_t immed
 #define fnot_p15 x4fnot_fnot_p15
 void x4fnot_fnot_p16(uint8_t *source, uint8_t *event, double time, uint8_t immediate);
 #define fnot_p16 x4fnot_fnot_p16
-int x4fnot_fnot_arm(void);
-static inline int fnot_arm(void) {
-    return x4fnot_fnot_arm();
+void x4fnot_fnot_p17(uint8_t *source, uint8_t *event, double time, uint8_t immediate);
+#define fnot_p17 x4fnot_fnot_p17
+int x4fnot_fnot_arm(int attacked);
+static inline int fnot_arm(int attacked) {
+    return x4fnot_fnot_arm(attacked);
 }
 void x4fnot_fnot_restore(void);
 static inline void fnot_restore(void) {

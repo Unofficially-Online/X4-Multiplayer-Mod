@@ -938,6 +938,45 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                 assert(rows && strstr(rows, " slot=1 ") && strstr(rows, "overrode=fp_request by=unstuck"));
                 pfoot_k1_reconcile();
                 (void)pfoot_menus_note(1);
+                { /* Another player talks while a hold is left over (r6-foot5-0296s6): the keys stay once it is found. */
+                    const LONG64 kept = pfoot_stale_kept;
+                    *holds = 0;
+                    pfoot_k1_reconcile();
+                    assert(!pfoot_stale_left);
+                    cvo_armed = 1;
+                    cvo_owner = 2;
+                    cvo_state = test_pfoot_dialog;
+                    (void)pfoot_menus_note(0);
+                    *holds = 2;
+                    region[PFOOT_FP_REQUESTED] = 0;
+                    for (unsigned i = 0; i + 1 < PFOOT_STALE_PASSES; i++) {
+                        pfoot_k1_reconcile();
+                        assert(!region[PFOOT_FP_REQUESTED]);
+                    }
+                    for (unsigned i = 0; i < 3 * PFOOT_STALE_PASSES; i++) {
+                        pfoot_k1_reconcile();
+                        assert(region[PFOOT_FP_REQUESTED] == 1 && *holds == 2);
+                    }
+                    assert(pfoot_stale_kept == kept + 3 * PFOOT_STALE_PASSES - 1);
+                    *holds = 3; /* a menu's own hold */
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED]);
+                    *holds = 2;
+                    pfoot_k1_reconcile();
+                    assert(region[PFOOT_FP_REQUESTED] == 1);
+                    (void)pfoot_menus_note(1); /* a menu Lua tells of */
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED]);
+                    (void)pfoot_menus_note(0);
+                    pfoot_k1_reconcile();
+                    assert(region[PFOOT_FP_REQUESTED] == 1);
+                    *holds = 1; /* the left-over went, the talk's own hold is no left-over */
+                    pfoot_k1_reconcile();
+                    assert(region[PFOOT_FP_REQUESTED] == 1 && !pfoot_stale_left);
+                    *holds = 2;
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED]);
+                }
                 /* Slot 1 own active conversation (state 4 speech & state 5 choices, owned by 1 or unowned MD): never overrides. */
                 cvo_armed = 1;
                 for (unsigned kind_i = 0; kind_i < 2; kind_i++) {
@@ -990,13 +1029,15 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             }
             {
                 char out[4096];
-                assert(pfoot_status(out, sizeof(out)) > 0 && strstr(out, " k1_stale="));
+                assert(pfoot_status(out, sizeof(out)) > 0 && strstr(out, " k1_stale=") &&
+                       strstr(out, " k1_kept="));
             }
             *holds = 0;
             region[PFOOT_FP_REQUESTED] = 0;
             pfoot_lua_menus = -1;
             pfoot_stale_run = 0;
             pfoot_stale_on = 0;
+            pfoot_stale_left = 0;
             pfoot_stale_row_count = 0;
         }
         region[PFOOT_FP_REQUESTED] = 0;

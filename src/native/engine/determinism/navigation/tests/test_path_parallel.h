@@ -896,7 +896,8 @@ static void test_ppar_sleep(const test_ppar_world *reference) {
 }
 /* X4MP_UNDOCK_LAST: a ship that leaves a dock turns the place it shows to all others round in its own update. Who
  * asks for it in the same pass gets the old form, whatever the order and the helpers; without the switch it depends
- * on them. The three ships of the test: two alone, the third leads a formation. */
+ * on them. 3 is 2 for a pass without scripts beside it. The three ships of the test: two alone, the third
+ * leads a formation. */
 #define TUNDOCK 3
 static struct {
     unsigned char *ship[TUNDOCK];
@@ -938,9 +939,10 @@ static void test_undock_last(test_ppar_batch *batches) {
         tdock_set_pointer(tundock.ship[s], field + 8, tundock.ship[s] + PDOCK_WP_SIZE);
     }
     ppar_agent_override = tundock_agent;
-    for (unsigned k = 0; k < 2; k++) {
+    for (unsigned k = 0; k < 4; k++) {
         test_ppar_world first, w;
-        ppar_keyed = k ? 3u : 0u;
+        ppar_keyed = k & 1u ? 3u : 0u;
+        x4leavers_set(k < 2 ? 2 : 3);
         for (unsigned r = 0; r < sizeof(tdock_runs) / sizeof(*tdock_runs); r++) {
             tundock_run(tdock_runs[r].helpers, tdock_runs[r].order, r ? &w : &first);
             assert(!tundock.seen && (!r || test_ppar_same(&w, &first)));
@@ -949,8 +951,9 @@ static void test_undock_last(test_ppar_batch *batches) {
     }
     {
         char row[4096];
-        assert(ppar_status(row, sizeof(row)) && strstr(row, " ul_mode=2 ul_ships=") &&
-               strstr(row, " ul_most=3 ") && strstr(row, " ul_full=0"));
+        assert(ppar_status(row, sizeof(row)) && strstr(row, " ul_mode=3 ul_ships=") &&
+               strstr(row, " ul_most=3 ") &&
+               strstr(row, " ul_full=0 ul_alone=0 ul_beside=0 ul_late=0 "));
     }
     /* Off, on one thread: by the order of the groups the others see it (the fault itself). */
     x4leavers_set(0);

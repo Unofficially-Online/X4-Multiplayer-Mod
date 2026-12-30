@@ -8,6 +8,7 @@ use x4::math::floor;
 use x4::{CText, Row};
 
 use super::c_api;
+use super::sale_quote::Quote;
 use super::state::STATE;
 use super::types::{EVENT_MAX, FACTION_ID, LUA_MAX, SLOTS};
 use super::{batch_flush, claims_arm, parts_join, plot_size, record_apply, rows_write};
@@ -40,19 +41,41 @@ pub fn ui_build(lua: &mut Lua) -> i32 {
     2
 }
 
-/// gate.ui_build_add(id, hex[, scoped]): a Lua record, the replay codec's bytes, into this client's batch; scoped 1:
-/// made inside a station construction scope. 1, or 0 and why.
+/// Isolate the payment and its hulls from any unrelated records already captured.
+fn add_sale(n: u32, selection: &[u8], why: &mut CText) -> bool {
+    let quote = match Quote::read(selection) {
+        Ok(quote) => quote,
+        Err(reason) => {
+            *why = CText::of(reason);
+            return false;
+        }
+    };
+    if STATE.open_records.get() != 0 && !batch_flush::flush() {
+        *why = CText::of(c"incomplete_sale");
+        return false;
+    }
+    if c_api::add_lua(2, n, true, why) == 0 {
+        return false;
+    }
+    STATE.open_sale.set(quote);
+    true
+}
+
+/// gate.ui_build_add(id, hex[, scoped[, sale]]): a Lua record, the replay codec's bytes, into this client's batch;
+/// scoped 1: made inside a construction scope. A sale passes its local yard and hulls separately. 1, or 0 and why.
 pub fn ui_build_add(lua: &mut Lua) -> i32 {
     let id = lua.number(1);
     let scoped = lua.number(3);
     let text = lua.text(2);
+    let sale = if id == 2.0 { lua.text(4) } else { None };
     let mut why = CText::of(c"arguments");
     let ok = c_api::accept_ui() != 0
         && STATE.armed.get() != 0
         && whole_in(id, 1.0, f64::from(LUA_MAX))
-        && text.is_some_and(|text| match c_api::unhex_record(text) {
-            Some(n) => c_api::add_lua(to_u32_c(id), n, scoped == 1.0, &mut why) != 0,
-            None => false,
+        && text.is_some_and(|text| match (c_api::unhex_record(text), sale) {
+            (Some(n), Some(selection)) => scoped == 1.0 && add_sale(n, selection, &mut why),
+            (Some(n), None) => c_api::add_lua(to_u32_c(id), n, scoped == 1.0, &mut why) != 0,
+            (None, _) => false,
         });
     if !ok && STATE.armed.get() != 0 {
         let what = if id == 1.0 {
@@ -115,7 +138,7 @@ pub fn ui_build_part(lua: &mut Lua) -> i32 {
 }
 
 /// gate.ui_build_step(slot, tick): the next record of the slot's whole batch: 'ran', what | 'lua', id, hex, scope |
-/// 'done', what | nil, why (stopped).
+/// 'done', what | nil, why (stopped). Lua id 2 adds a flag for a checked sale.
 pub fn ui_build_step(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
     let tick = lua.number(2);
@@ -142,6 +165,10 @@ pub fn ui_build_step(lua: &mut Lua) -> i32 {
             lua.push_number(f64::from(step.lua));
             lua.push_text(c_api::hex_of(step.payload, step.length));
             lua.push_number(f64::from(step.scope));
+            if step.lua == 2 {
+                lua.push_flag(STATE.sale_end.at(to_u32_c(slot) as usize - 1) != 0);
+                return 5;
+            }
             4
         }
         0 => {

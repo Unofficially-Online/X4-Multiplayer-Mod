@@ -17,6 +17,7 @@ LIST_LAN_S = 2.5
 
 def add_netplay_options(parser, with_port=True):
     """The options x4ls lobby, host and join share for netplay."""
+    parser.add_argument('--webmap', action='store_true', help='offer a local map from loading until this session ends')
     parser.add_argument('--kit', type=Path, help='the kit folder (default: the kit around this checkout, if any)')
     parser.add_argument('--master', default='', metavar='URL',
                         help='the master server (default: X4MP_MASTER, else master.json beside the kit)')
@@ -92,6 +93,9 @@ def add_parsers(sub):
                       help="with --continue: these players join while the game runs (drop-in places): new players' "
                            "slots (--players above the save's count) or returning players' who may come later (they get "
                            "their ship and things back when they join); never 1; the others load with everyone")
+    host.add_argument('--add-mod', action='append', default=[], metavar='FOLDER', dest='continue_mods',
+                      help='with --continue SAVE_ID: the game goes on with this installed mod too (its folder name; once for '
+                           'each, also for what it needs); every player needs it, and the save itself stays as it is')
     host.add_argument('--start-after', type=int, default=0, metavar='S',
                       help="with --continue: start the game S seconds after hosting with the players who are there and ready "
                            "(the host alone too: every missing player stays parked); default: when every player is there")
@@ -162,6 +166,17 @@ def join_request(args):
     return f'JOINCODE|{args.code or args.address}{suffix}'
 
 
+def add_mods(args):
+    """--add-mod FOLDER with --continue: ticked for that save, as on the page's Continue form (savemods.py). True with any."""
+    names = list(getattr(args, 'continue_mods', None) or [])
+    if names:
+        from . import savemods
+        if not savemods.on() or not all(netplay.MOD_FOLDER.fullmatch(name) for name in names):
+            raise SystemExit('--add-mod FOLDER: the folder name of an installed mod (once for each)')
+        savemods.tick(args.continue_save, names)
+    return bool(names)
+
+
 def host_request(args):
     if getattr(args, 'continue_save', None):
         if getattr(args, 'milestone', None) or getattr(args, 'base_start', ''):
@@ -192,7 +207,7 @@ def host_request(args):
         return (f"CONTINUE|{'1' if args.public else '0'}|{args.continue_save}|{netplay.clean_name(args.name)}"
                 + (f'|slot={slot}' if slot else '') + (f'|players={players}' if players else '')
                 + (f'|start={new_start}' if new_start else '') + (f'|starts={starts}' if starts else '')
-                + (f'|open={opened}' if opened else ''))
+                + (f'|open={opened}' if opened else '') + ('|mods=1' if add_mods(args) else ''))
     extra = getattr(args, 'drop_in', 0) or 0
     if getattr(args, 'players', None) is None:
         args.players = (netkit.milestone_players(args.milestone, getattr(args, 'milestone_session', None))

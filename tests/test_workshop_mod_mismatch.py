@@ -132,6 +132,12 @@ class ModCompareAndExplainTests(unittest.TestCase):
         probs = mods.compare_records([atf], [dict(atf, version='314')])
         self.assertEqual(probs[0]['kind'], 'version')
         self.assertIn('host: 315, joiner: 314', probs[0]['line'])
+        self.assertIn('The joiner has the older copy and updates it', probs[0]['line'])
+        probs = mods.compare_records([atf], [dict(atf, version='316')])
+        self.assertEqual((probs[0]['kind'], probs[0]['older']), ('version', 'host'))
+        self.assertIn('host: 315, joiner: 316', probs[0]['line'])
+        self.assertIn('The host has the older copy: the host updates it', probs[0]['line'])
+        self.assertNotIn('match the host', probs[0]['line'])
 
         # File hash mismatch
         probs = mods.compare_records([atf], [dict(atf, sha256='0' * 64)])

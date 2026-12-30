@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X4's diplomacy for every player of a session (29 Dec 2026). Patches md/diplomacy.xml; X4's one script serves all
+     companies (native_gate_company_agents.xml says why): an operation's step is made inside the call that starts it, which every PC makes in the
+     scope of the player who clicked (native_gate_ui_inventory_core.lua, 'diplomacy'), so the step and all below it are that player's.
+
+     - The page's tab for events hangs on a note at the player whose first event it was; X4's page reads player 1's on every PC:
+       it goes to player 1 as well.
+     - The agent's double under way and the events an operation begins copy a fixed argument for their company: it is asked of the
+       company's headquarters instead (the same in X4 alone).
+     - The embassy's own steps begin once, with the first company's: they take the room of whoever has one, player 1's first.
+       Boso Ta speaks after the researches for more agents only when X4's own headquarters story has him ready, and Dal, who
+       comes with the end of X4's diplomacy story, only once he is there: his talk about where the agents are begins then.
+     - X4's introduction for the first agent, with a company each, hears player 1's operations only.
+     - The diplomats' and Dal's answer 'where is your agent' goes by the talker's own agents (native_gate_company_agents.xml,
+       X4LAN_AgentLimit). Dal's stands in a condition, where nothing can be counted: with a company each the condition lets
+       everybody pass, and the answer itself is asked.
+     NOT here: the diplomats of the factions and the events of the Protocol are player 1's company's.
+
+     Our own lines only; X4's diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='DiplomaticEvents']/cues/cue[@name='DiplomaticEvent_Started']/actions/set_value[@name='player.entity.$x4ep1_diplomacy_interference']" pos="after">
+  <do_if value="@global.$X4LAN_Players.{1}.exists">
+   <set_value name="global.$X4LAN_Players.{1}.$x4ep1_diplomacy_interference" exact="true"/>
+  </do_if>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/library[@name='AgentActor_CloneHandling']/actions/create_cue_actor/owner/@exact">if player.headquarters then player.headquarters.owner else faction.player</replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/library[@name='GenerateDiplomaticEvent']/actions/do_if[@value='$Source']/create_diplomacy_event_operation/@owner">if player.headquarters then player.headquarters.owner else faction.player</replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/library[@name='GenerateDiplomaticEvent']/actions/do_else/create_diplomacy_event_operation/@owner">if player.headquarters then player.headquarters.owner else faction.player</replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/actions/set_value[@name='$EmbassyRoom']/@exact">if @md.X4Ep1_Mentor_Subscriptions.Start.$EmbassyRoom then md.X4Ep1_Mentor_Subscriptions.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P2.Start.$EmbassyRoom then @md.X4Ep1_Mentor_Subscriptions_P2.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P3.Start.$EmbassyRoom then @md.X4Ep1_Mentor_Subscriptions_P3.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P4.Start.$EmbassyRoom then @md.X4Ep1_Mentor_Subscriptions_P4.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P5.Start.$EmbassyRoom then @md.X4Ep1_Mentor_Subscriptions_P5.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P6.Start.$EmbassyRoom then @md.X4Ep1_Mentor_Subscriptions_P6.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P7.Start.$EmbassyRoom then @md.X4Ep1_Mentor_Subscriptions_P7.Start.$EmbassyRoom else @md.X4Ep1_Mentor_Subscriptions_P8.Start.$EmbassyRoom</replace>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentExpansionCues']/cues/cue[@name='AgentExpansion_CheckResearchStatus']/cues/cue[@name='AgentExpansion_BosoConfirmation']/conditions">
+  <check_value value="@$MissionActors.$BosoTa"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='AgentIntroduction_Interference_CallToAction']/conditions">
+  <check_value value="@$MissionActors.$DalBusta"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentActions']/cues/cue[@name='AgentIntroduction_ProtocolNull']/conditions">
+  <check_value value="@$MissionActors.$DalBusta"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='DiplomaticEvents']/cues/cue[@name='ProtocolNull']/cues/cue[@name='ProtocolNull_Researched']/actions/signal_cue_instantly" type="@chance">if @$MissionActors.$DalBusta then 100 else 0</add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='Dal_AgentConversation']/conditions">
+  <check_value value="$DalBusta?"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues">
+  <cue name="X4LAN_DalCame" checkinterval="10s">
+   <conditions>
+    <check_value value="$DalBusta? and Dal_AgentConversation.state == cuestate.waiting"/>
+    <check_value value="Diplomacy_EnableAllGenericActions.state == cuestate.complete"/>
+   </conditions>
+   <actions>
+    <signal_cue cue="Dal_AgentConversation"/>
+   </actions>
+  </cue>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='AgentIntroduction_GatherInfluence']/cues/cue[@name='AgentIntroduction_ActionStarted']/conditions">
+  <check_value value="not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or (player.entity == @global.$X4LAN_Players.{1} and event.param.owner == faction.player)"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='AgentIntroduction_GatherInfluence']/cues/cue[@name='AgentIntroduction_ActionFinished']/conditions">
+  <check_value value="not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or (player.entity == @global.$X4LAN_Players.{1} and event.param.owner == faction.player)"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='AgentIntroduction_GatherInfluence']/cues/cue[@name='AgentIntroduction_ActionFinished']/cues/cue[@name='AgentIntroduction_FinalDebrief']/conditions">
+  <check_value value="not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or (player.entity == @global.$X4LAN_Players.{1} and event.param.owner == faction.player)"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='Diplomat_ConversationStarted']/actions/do_if[@value='md.$AgentFactionTable?']" pos="before">
+  <run_actions ref="md.NPC_Agent.X4LAN_AgentLimit"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='Diplomat_ConversationStarted']/actions/do_if[@value='md.$AgentFactionTable?']" pos="after">
+  <run_actions ref="md.NPC_Agent.X4LAN_AgentLimitBack"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='Dal_AgentConversation']/cues/cue[@name='DalConversation_LocateAgents']/conditions/check_value[@value='md.$PlayerAgentTable.keys.count lt $PlayerAgentLimit']/@value">(global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or md.$PlayerAgentTable.keys.count lt $PlayerAgentLimit</replace>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='Dal_AgentConversation']/cues/cue[@name='DalConversation_LocateAgents']/actions/add_player_choice_sub" type="@chance">if md.$PlayerAgentTable.keys.count lt $PlayerAgentLimit then 100 else 0</add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='Dal_AgentConversation']/cues/cue[@name='DalConversation_LocateAgents']/actions/add_player_choice_sub" pos="before">
+  <run_actions ref="md.NPC_Agent.X4LAN_AgentLimit"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='Dal_AgentConversation']/cues/cue[@name='DalConversation_LocateAgents']/actions/add_player_choice_sub" pos="after">
+  <run_actions ref="md.NPC_Agent.X4LAN_AgentLimitBack"/>
+ </add>
+</diff>

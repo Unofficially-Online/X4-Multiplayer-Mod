@@ -37,7 +37,7 @@ import sys
 import threading
 import time
 
-from . import loadtime, shop
+from . import loadtime, nothere, shop
 
 SWITCH = 'X4MP_PROGRESS'   # '0': no progress window
 VERSION = 1
@@ -291,7 +291,8 @@ class Tracker:
     """One wait's steps (KINDS[kind]), entered only forwards, with each step's real progress (floor) and detail; the
     snapshot is what the window draws. clock: time.time (tests pass their own)."""
 
-    def __init__(self, kind, clock=time.time, names=None, players=0, own_slot=0, started=None, memory=None, save_mb=None):
+    def __init__(self, kind, clock=time.time, names=None, players=0, own_slot=0, started=None, memory=None, save_mb=None,
+                 not_here=()):
         if kind not in KINDS:
             raise ValueError(f'unknown progress kind {kind!r}')
         self.memory = memory if memory is not None else loadtime.Memory()   # what this PC needed before
@@ -334,7 +335,8 @@ class Tracker:
         self.own_slot = int(own_slot or 0)
         self.players = {}   # slot -> 'you' (this PC) | 'away' | 'back' | 'waiting' | 'loading' | 'in'
         self.host_slot = None
-        for slot in range(1, int(players or 0) + 1):
+        self.not_here = nothere.numbers(not_here) - {self.own_slot}   # places nobody plays: in no list, waited for by nobody
+        for slot in sorted(set(range(1, int(players or 0) + 1)) - self.not_here):
             self.players[slot] = 'you' if slot == self.own_slot else 'away'   # restarting too, until the lobby's rows
 
     # ---- steps ----
@@ -381,7 +383,7 @@ class Tracker:
         return base
 
     def players_now(self):
-        return max(self.player_count, len(self.players), len(self.stalled | self.loaded | {self.own_slot} - {0}))
+        return max(self.player_count - len(self.not_here), len(self.players), len(self.stalled | self.loaded | {self.own_slot} - {0}))
 
     def player_factor(self, players=None):
         players = self.players_now() if players is None else players
@@ -522,10 +524,20 @@ class Tracker:
         for slot in range(1, max(int(players_max or 0), max(present, default=0), max(self.players, default=0)) + 1):
             if self.players.get(slot) in ('loading', 'in'):
                 continue
+            if slot in self.not_here and slot not in present:
+                continue
+            self.not_here.discard(slot)   # a friend came for it
             self.players[slot] = 'you' if slot == self.own_slot else ('back' if slot in present else 'waiting')
         for row in rows or ():
             if isinstance(row, dict) and row.get('host') and isinstance(row.get('slot'), int):
                 self.host_slot = row['slot']
+
+    def without(self, slots):
+        """The session begins and nobody plays these places (nothere.py): they are in no list from here on."""
+        self.not_here = nothere.numbers(slots) - {self.own_slot}
+        for slot in self.not_here:
+            self.players.pop(slot, None)
+            self.stalled.discard(slot)
 
     # ---- the load: who has finished it ----
     def stall(self, slot):
@@ -548,7 +560,9 @@ class Tracker:
         self.load_moved()
 
     def drop(self, slot):
-        """The relay went on without `slot` (its DROP row at the load)."""
+        """The relay went on without `slot` (its DROP row at the load; an empty place has one, too)."""
+        if slot in self.not_here:
+            return
         self.stalled.discard(slot)
         if slot != self.own_slot:
             self.players[slot] = 'dropped'
@@ -807,6 +821,9 @@ class Tracker:
         return out
 
 
+map_port = None   # assigned only by this launcher's optional loopback map
+
+
 class Feed:
     """The launcher's side: one Tracker at a time, fed from every thread (a lock), written to `path` (JSON) once a
     second while a wait is shown, and the window process (progresswin.py) started for it. launch=False: no window
@@ -864,6 +881,7 @@ class Feed:
         self.resync_words = None  # a resync's round: the page's last 'Resync: <words> (...)' line's words (resync_line)
         # (19 Dec) the host's round after a resync waits in a new 'continue' wait (its restart_host wait ended with the
         # round): event('round') marks the next wait as the resync's own, begin() takes the mark (resync_wait)
+        self.empty = ()   # the places nobody played as the last round of a Resync ended
         self.round_next = False
         self.resync_round = False
 
@@ -887,7 +905,7 @@ class Feed:
                 self.save_mb = memory.loads[-1].get('mb')
             self.tracker = Tracker(kind, clock=self.clock, names=info.get('names'), players=info.get('players') or 0,
                                    own_slot=info.get('slot') or 0, started=info.get('started'), memory=memory,
-                                   save_mb=self.save_mb)
+                                   save_mb=self.save_mb, not_here=self.empty if restart or self.round_next else ())
             self.wait_id = str(info.get('wait') or f'{kind}-{os.getpid()}-{int(self.tracker.started * 1000)}')
             if info.get('step'):
                 self.tracker.enter(info['step'], info.get('detail'))
@@ -1035,6 +1053,8 @@ class Feed:
         """rejoin.Watch's show(): the restart's own phases on this PC."""
         phase = (value or {}).get('phase')
         with self.lock:
+            if isinstance(info, dict) and phase in ('saving', 'restarting'):
+                self.empty = tuple(info.get('not_here') or ())   # who is out as the round ends: not waited for in the next
             if phase == 'saving':
                 info = info if isinstance(info, dict) else {}
                 self.begin('restart_host' if role == 'host' else 'restart_join',
@@ -1199,6 +1219,13 @@ class Feed:
             if tick >= IN_GAME_TICK and ('second' in t.load_marks or tick >= LATE_TICK):
                 self.event('in_game')
 
+    def without(self, slots):
+        """play_session: nobody plays these places of the session that begins."""
+        with self.lock:
+            if self.tracker is not None and self.tracker.state == 'active':
+                self.tracker.without(slots)
+                self.write_now()
+
     def load_mark(self, t, key, words):
         """One launcher log line per moment of the load (X4's passes, its first step row): the X4 log has no wall clock
         there (its game time starts again at the load), the launcher's log has (11 Dec: the host's 67 s load could not be
@@ -1255,6 +1282,8 @@ class Feed:
             out['resync'] = resync
         out.update(v=VERSION, owner=os.getpid(), lane=self.lane, x4_pid=self.x4_pid, screen=self.screen,
                    updated=round(self.clock(), 1), wait=self.wait_id)
+        if map_port is not None and t.state == 'active':
+            out['map_port'] = map_port
         if loads:   # every player's load (loadview): the window stays up as the banner over X4 until the first steps
             out['loads'] = loads
             out['hide_when_x4'] = False
@@ -1793,6 +1822,10 @@ def client_line(k, line):
 
 def relay_line(line):
     _call('relay_line', line)
+
+
+def not_here(slots):
+    _call('without', slots)
 
 
 def load_times():

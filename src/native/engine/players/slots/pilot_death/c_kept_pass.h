@@ -304,7 +304,11 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
         if (!s->dead && !d->lost &&
             (pdeath_dying(s) ||
              (k >= 2 && !s->resolved && pslots[k].seated && pslots[k].walking && !pslots[k].ship &&
-              pslot_ship_dying(&pslots[k])))) { /* who is aboard decides: a death or a loss */
+              pslot_ship_dying(&pslots[k])) ||
+             pdeath_wreck_lost(k, s))) { /* who is aboard decides: a death or a loss */
+            if (!pdeath_gets_up(k)) {
+                return 0;
+            }
             if (pdeath_off_seat(k, controller) ? !pdeath_lose(k, tick) : !pdeath_die(k, tick)) {
                 return 0;
             }

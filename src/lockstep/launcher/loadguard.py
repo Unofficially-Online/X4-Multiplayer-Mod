@@ -33,6 +33,11 @@ OWN_TEXT = 'X4 had another game open. It is being started again for this one.'
 OWN_TWICE_TEXT = ("X4 had another game open once more, so this game could not begin. To play it, host or join it again and leave "
                   "X4's own Continue, Load and New Game alone until it has loaded.")
 SAVE_QUIET_S, SAVE_LONGEST_S = 3, 90
+# X4's own words for a save it does not take, one line an extension, in the load's first pass; then it goes back to its start menu
+REFUSED_ROW = re.compile(r"\bSavegame requires extension '([A-Za-z0-9_.\-]{1,80})'")
+MENU_ROW = re.compile(r'\bEntering startmenu\b')
+REFUSED_TELL_S = 3       # the round is held this long behind that menu: the others hear why before the slot goes
+REFUSED_LATEST_S = 30    # and this long at most behind the words, when no row says that the menu came
 OWN_ROW = re.compile(r'\bNATIVE_GATE OWN_GAME\b')   # (native_gate_probe.lua X4LAN_OWN_GAME)
 
 
@@ -60,17 +65,52 @@ def let_save_finish(folder, log=print, clock=time.monotonic, sleep=time.sleep):
 
 class OwnGame:
     """Every round's: the player loaded or began a game in X4's start menu while the page still made this one, and the session
-    cannot begin in there. poll(): 'own_game' then, else what `guard` says (a Guard, or None)."""
-    def __init__(self, guard=None):
+    cannot begin in there. poll(): 'own_game' then, else what `guard` says (a Guard, or None).
+    And a save X4 does not take, as it runs without an extension the save names (29 Dec: X4 stood in its start menu, the
+    others waited for 290 s, nobody was told): refused(names) once X4 has named them all, a row each; poll() 'refused' once
+    X4 is back in its menu."""
+    def __init__(self, guard=None, refused=None, clock=time.monotonic):
         self.guard, self.seen = guard, False
+        self.refused, self.clock = refused, clock
+        self.lacks, self.since, self.menu = (), None, None   # the extensions; when X4 named the last one; when its menu came
+        self.told = ()                                       # the ones refused() has heard
+
+    def refusal(self, line):
+        found = REFUSED_ROW.search(line)
+        if found and found.group(1) not in self.lacks:
+            self.lacks, self.since = tuple(sorted({*self.lacks, found.group(1)})), self.clock()
+        elif self.lacks and SECOND_PASS.search(line):   # it loads all the same
+            self.lacks, self.since, self.menu = (), None, None
+        else:
+            if self.lacks and self.menu is None and MENU_ROW.search(line):
+                self.menu = self.clock()
+                self.tell()
+            return
+        if not self.lacks:
+            self.tell()
+
+    def tell(self):
+        if self.told != self.lacks:
+            self.told = self.lacks
+            if self.refused is not None:
+                self.refused(self.lacks)
 
     def line(self, line):
         self.seen = self.seen or OWN_ROW.search(line) is not None
+        self.refusal(line)
         if self.guard is not None:
             self.guard.line(line)
 
     def poll(self):
-        return 'own_game' if self.seen else self.guard.poll() if self.guard is not None else None
+        if self.seen:
+            return 'own_game'
+        if self.lacks:
+            now = self.clock()
+            if now - self.since >= 1:   # no row of the menu's: they are all named by now
+                self.tell()
+            back = self.menu is not None and now - self.menu >= REFUSED_TELL_S
+            return 'refused' if back or now - self.since >= REFUSED_LATEST_S else None
+        return self.guard.poll() if self.guard is not None else None
 
 
 class Guard:

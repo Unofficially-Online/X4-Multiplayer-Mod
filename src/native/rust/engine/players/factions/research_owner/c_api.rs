@@ -61,6 +61,18 @@ pub fn known_read_holds() -> bool {
         None => false,
     }
 }
+/// The influence's and the agents' readers take them where the exchange does (rsch_influence_read_tail and
+/// rsch_agents_read_tail in c_shared.h; plain guarded reads).
+pub fn diplomacy_reads_hold() -> bool {
+    let influence = image::address(player::proposed::rva::INFLUENCE_READ + INFLUENCE_READ_TAIL);
+    let agents = image::address(player::proposed::rva::AGENTS_READ + AGENTS_READ_TAIL);
+    influence
+        .read::<[u8; INFLUENCE_READ_TAIL_BYTES]>()
+        .is_some_and(|code| (0..code.len()).all(|i| code[i] == influence_tail(i as c_uint)))
+        && agents
+            .read::<[u8; AGENTS_READ_TAIL_BYTES]>()
+            .is_some_and(|code| (0..code.len()).all(|i| code[i] == agents_tail(i as c_uint)))
+}
 /// A module's owner through its vtable, and the owner hook X4's sites call: (module) -> owner.
 type OwnerFn = extern "C" fn(*mut void) -> *mut void;
 
@@ -280,6 +292,8 @@ x4::c_api! {
         rsch_notices_ok: c_int = STATE.notices_ok;
         rsch_known: c_int = STATE.known;
         rsch_known_why: CText = STATE.known_why;
+        rsch_diplomacy: c_int = STATE.diplomacy;
+        rsch_diplomacy_why: CText = STATE.diplomacy_why;
         rsch_offthread: Volatile<i64> = STATE.offthread;
         rsch_open: c_uint = STATE.open;
         rsch_pending: c_uint = STATE.pending;
@@ -305,6 +319,7 @@ x4::c_api! {
             uses_apply::finish_add(x4_add(), at(player_at), at(ware), [a, b, c]);
         fn rsch_arm() -> c_int = flag(research_arm::arm());
         fn rsch_known_arm() -> c_int = flag(research_arm::known_arm());
+        fn rsch_diplomacy_arm() -> c_int = flag(research_arm::diplomacy_arm());
         fn rsch_restore() = research_arm::restore();
         fn rsch_status(out: *mut c_char, capacity: usize) -> usize = row(out, capacity, status_write::status) as usize;
         fn rsch_receipt(out: *mut c_char, capacity: usize) -> usize =
@@ -335,6 +350,7 @@ x4::c_api! {
         lua_research_list = lua_export::research_list;
         lua_research_per_faction = lua_export::research_per_faction;
         lua_research_known = lua_export::research_known;
+        lua_research_diplomacy = lua_export::research_diplomacy;
         lua_research_receipt = lua_export::research_receipt;
         lua_research_status = lua_export::research_status;
     }
@@ -359,6 +375,8 @@ x4::c_api! {
         fn notice_getter(i: c_uint) -> u32 = "rsch_notices[i].getter";
         fn notice_type(i: c_uint) -> u32 = "rsch_notices[i].type";
         fn known_tail(i: c_uint) -> u8 = "rsch_known_read_tail[i]";
+        fn influence_tail(i: c_uint) -> u8 = "rsch_influence_read_tail[i]";
+        fn agents_tail(i: c_uint) -> u8 = "rsch_agents_read_tail[i]";
         fn ui_thread() -> u32 = "ui_thread";
         fn accept_ui() -> c_int = "accept_ui()";
     }
@@ -394,6 +412,16 @@ x4::c_api! {
         RSCH_KNOWN_FIRST = player::proposed::KNOWN_FIRST;
         RSCH_KNOWN_VECTOR = KNOWN_LIST_BYTES;
         RSCH_KNOWN_AT = KNOWN_AT;
+        RSCH_INFLUENCE_AT = INFLUENCE_AT;
+        RSCH_INFLUENCE_SIZE = INFLUENCE_BYTES;
+        RSCH_AGENTS_AT = AGENTS_AT;
+        RSCH_AGENTS_SIZE = AGENTS_BYTES;
+        RSCH_INFLUENCE_READ = player::proposed::rva::INFLUENCE_READ;
+        RSCH_INFLUENCE_READ_TAIL = INFLUENCE_READ_TAIL;
+        RSCH_INFLUENCE_READ_TAIL_SIZE = INFLUENCE_READ_TAIL_BYTES;
+        RSCH_AGENTS_READ = player::proposed::rva::AGENTS_READ;
+        RSCH_AGENTS_READ_TAIL = AGENTS_READ_TAIL;
+        RSCH_AGENTS_READ_TAIL_SIZE = AGENTS_READ_TAIL_BYTES;
         RSCH_STUB = STUB_BYTES;
         RSCH_SITES = SITE_COUNT;
         RSCH_NOTICES = NOTICE_COUNT;

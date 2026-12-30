@@ -22,6 +22,7 @@
 //! X4MP_AB=n X4MP_AB_OF=pipe_path (perf/ab, not staggered) turns 2 into 1 for whole halves of the game, at the same
 //! steps on every client: 2 and 1 are not the same simulation, so no client may change alone.
 //! X4MP_TEST_JOIN_JITTER=1 (jitter.rs): that client's pass is late by up to 2 ms twice a pass: the late helper's test.
+//! X4MP_LAYOUT_AGAIN=0, X4MP_TEST_LAYOUT_RACE=1..9 (path_stamp/publication): tests of the wait for the layout.
 //! BACKGROUND and PATH_PARALLEL rows: pipe= the mode; pipe_steps joined at the swap; pipe_beside, of those, with
 //! the pass still at work when Move began (the proof that it ran beside it) and pipe_beside_ns that overlap;
 //! pipe_waited joins that found it unfinished; pipe_late_ns the time in those joins; pipe_apply_ns the posts, the
@@ -35,7 +36,9 @@ use x4::{Address, Cell, Row, gate, os, tls};
 
 use super::ab::{self, Change};
 use super::{switches, v3_scripts};
-use crate::determinism::navigation::path_parallel::{c_api, late_commands, posts_keep, writes_probe};
+use crate::determinism::navigation::path_parallel::{
+    c_api, late_commands, leavers_alone, posts_keep, writes_probe,
+};
 use crate::determinism::navigation::path_stamp::publication::{self, Layout};
 use crate::determinism::navigation::path_transforms;
 
@@ -177,13 +180,26 @@ fn one(name: &core::ffi::CStr) -> bool {
     switches::setting(name, &mut value) == 1 && value[0] == b'1'
 }
 
+/// `name` is set to 0.
+fn zero(name: &core::ffi::CStr) -> bool {
+    let mut value = [0; 4];
+    switches::setting(name, &mut value) == 1 && value[0] == b'0'
+}
+
+/// `name` as one digit 1 to 9; 0 for anything else.
+fn hundreds(name: &core::ffi::CStr) -> u32 {
+    let mut value = [0; 4];
+    let length = switches::setting(name, &mut value);
+    if length == 1 && value[0].is_ascii_digit() { u32::from(value[0] - b'0') } else { 0 }
+}
+
 /// At path_parallel's install (nothing admitted yet), after the background stage's arm: `boundary` says whether the
 /// swap call is ours. A refusal leaves the switch off and is named in the row.
 pub(crate) fn arm(boundary: bool) {
     for counter in [&STEPS, &BESIDE, &BESIDE_NS, &WAITED, &LATE_NS, &APPLY_NS, &PLAIN, &STOPS] {
         counter.store(0, Relaxed);
     }
-    publication::reset();
+    publication::reset(!zero(c"X4MP_LAYOUT_AGAIN"), hundreds(c"X4MP_TEST_LAYOUT_RACE"));
     writes_probe::arm();
     let mut value = [0; 4];
     let length = switches::setting(c"X4MP_PIPE_PATH", &mut value);
@@ -283,6 +299,7 @@ pub(crate) fn before_release() {
     if swap && mode == STAND && gate::active() {
         stand::ask();
     }
+    leavers_alone::step_begins();
     KEEP.store(true, Release);
 }
 
@@ -292,6 +309,7 @@ pub(crate) fn begin(manager: Address) -> bool {
     let on = MODE.load(Acquire) >= ON && SWAP.load(Relaxed) && gate::active();
     if !on || block.is_null() || DUE.load(Acquire) {
         stand::go();
+        leavers_alone::go(); // nothing of this step runs beside the pass
         return false;
     }
     PENDING.set(Some(Pending { manager, tick: gate::tick(), clock: ReleaseClock::read(block) }));
@@ -306,6 +324,7 @@ pub(crate) fn plain(manager: Address, done: Option<Handle>, ms: u32) -> i32 {
     let layout = publication::plain(manager, done, ms);
     if layout != Layout::Ready {
         stand::go();
+        leavers_alone::go();
     }
     match layout {
         Layout::Ready => 1,
@@ -324,17 +343,30 @@ pub(crate) fn plain(manager: Address, done: Option<Handle>, ms: u32) -> i32 {
 
 /// path_release between `plain` (1) and the radar's join: true when the radar is joined behind the scripts (X4MP_V4_RADAR).
 pub(crate) fn radar_late() -> bool {
-    MODE.load(Acquire) == SCRIPTS && v3_scripts::radar_late()
+    if MODE.load(Acquire) != SCRIPTS {
+        return false;
+    }
+    if leavers_alone::found() {
+        v3_scripts::keep_back();
+    }
+    v3_scripts::radar_late()
 }
 
 /// path_release after the radar's join: X4's refresh for the rest; Move begins next, or the scripts run here and the
 /// pass is joined behind them. 0: the gate stopped; 1: the join is due at the swap; 2: the pass is joined.
 pub(crate) fn rest(manager: Address) -> i32 {
+    let scripts = MODE.load(Acquire) == SCRIPTS;
+    if leavers_alone::found() {
+        if scripts {
+            v3_scripts::keep_back(); // (a radar without copies did not ask above)
+            leavers_alone::kept_back();
+        }
+        leavers_alone::go();
+    }
     if !publication::rest(manager) {
         c_api::gate_finish(STOP_WALK); // its first act is `stop`, the radar's join included
         return 0;
     }
-    let scripts = MODE.load(Acquire) == SCRIPTS;
     if scripts && v3_scripts::after_the_pass() {
         writers::wait_for_pass();
     }
@@ -342,7 +374,9 @@ pub(crate) fn rest(manager: Address) -> i32 {
     if !scripts {
         return 1;
     }
+    leavers_alone::scripts(true);
     v3_scripts::run();
+    leavers_alone::scripts(false);
     finish();
     2
 }
@@ -440,6 +474,7 @@ pub(crate) fn finish() {
 /// pass runs under the restore.
 pub(crate) fn stop() {
     stand::go();
+    leavers_alone::go();
     v3_scripts::radar::stop();
     if MODE.load(Acquire) == OFF || !DUE.swap(false, AcqRel) {
         return;

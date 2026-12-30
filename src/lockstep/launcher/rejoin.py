@@ -99,7 +99,7 @@ SPLIT_ROW = re.compile(r'SYNCVIEW_SPLIT kind=(checking|healed|apart) start=(\d+)
 # 11 Dec (the owner's games: ONE step differed, 23392 and 30561, the next equal again; the second was told "will not come
 # back together" for good): the split rule of native_gate_syncview.lua (X4LAN_SPLIT_JUDGE), by the relay's rows: each split
 # is judged on its own (a new one after a heal is checked again, not apart at once); a healed one is in sync, a quiet line;
-# apart: still apart CHECK_S on, not healed CHECK_MAX_S on, a split at a census step (CENSUS_STRIDE: the census joins the
+# apart: still apart CHECK_S on, not healed CHECK_MAX_S on, a split at a census step (the census joins the
 # digest at that one step only, so its difference is one step: real at once), or FLAP_SPLITS healed ones within FLAP_STEPS.
 # 25 Dec (a player's game: 'matched again: the game is in sync' twice while two ships stayed apart): a ship's place joins
 # the digest at one step in 64 only, so a heal also needs more than one whole round of equal steps (HEAL_STEPS, by the
@@ -109,7 +109,7 @@ CHECK_STEPS = 60       # native_gate_syncview.lua M.CHECK_STEPS
 HEAL_S = 2.0
 HEAL_STEPS = 65        # native_gate_syncview.lua M.HEAL_STEPS: one round of the ships' places (64 steps) and one
 CHECK_MAX_S = 20.0     # about 600 steps
-CENSUS_STRIDE = 1800   # native_gate_world_hash_stride's default
+CENSUS_STRIDE = 1800   # native_gate_syncview.lua M.CENSUS_STRIDE, only when no session interval is known
 FLAP_SPLITS = 3
 FLAP_STEPS = 1800
 DESYNC_SAVE = re.compile(r'(?:^|-)desync-t(\d+)\.json$')
@@ -814,8 +814,9 @@ class Watch:
     def __init__(self, role, run_dir, session_start, log=print, tell=None, where=None, show=None, own_relay=False,
                  clock=time.time, off=None, origin=None, share=None, origin_walk=False, echo=False, on_saved=None,
                  join_slots=(), tell_slot=None, join_on=None, player_names=None, hotjoin_auto_on=None, away=(),
-                 look=None):
+                 look=None, census_stride=None):
         self.role = role
+        self.census_stride = CENSUS_STRIDE if census_stride is None else census_stride
         self.run_dir = Path(run_dir)
         self.session_start = session_start
         self.log = log
@@ -1541,7 +1542,7 @@ class Watch:
                 o = self.open = {'start': self.desync, 'at': self.split_at, 'base': None}
             else:
                 return self.verdict or 'checking'
-        if o['start'] and o['start'] % CENSUS_STRIDE == 0:
+        if o['start'] and self.census_stride > 0 and o['start'] % self.census_stride == 0:
             self.apart = {'start': o['start'], 'why': 'census'}
             return 'apart'
         if o.get('again'):
@@ -2291,7 +2292,7 @@ def join_text(info, where):
     addresses = [a for a in [info.get('address'), *(where.get('addresses') or ())] if a]
     addresses = list(dict.fromkeys(addresses))
     if mode == 'lan' and info.get('token') and addresses and port:
-        return 'JOINCODE|' + lobby.invite(addresses[0], port - 1, info['token'])
+        return 'JOINCODE|' + lobby.invite(addresses[0], port, info['token'])
     code = where.get('code') or info.get('code') or ''
     if mode == 'direct' and addresses and port:
         return 'JOINCODE|' + ','.join(f'{a}:{port}' for a in addresses[:4])
@@ -2322,7 +2323,7 @@ def play_resync_on(environ=None):
     return str(environ.get(PLAY_SWITCH, '1')).strip() != '0'
 
 
-def play_watch(run_dir, control, session_start, log=print, clock=time.time, origin=None):
+def play_watch(run_dir, control, session_start, log=print, clock=time.time, origin=None, census_stride=None):
     """The host's Watch of an x4ls play game: its relay is this PC's (control: the relay's --control-file); origin: the
     save this round continued (the restart's save while the run has none of its own). Every client reads the newest save
     and a restart from RUN/restart-state.lua (play_state_text)."""
@@ -2337,7 +2338,7 @@ def play_watch(run_dir, control, session_start, log=print, clock=time.time, orig
         tmp = path.with_name(path.name + '.tmp')
         tmp.write_text(play_state_text(state), encoding='utf-8')
         os.replace(tmp, path)
-    return Watch('host', run_dir, session_start, log, tell=tell, own_relay=True, clock=clock,
+    return Watch('host', run_dir, session_start, log, tell=tell, own_relay=True, clock=clock, census_stride=census_stride,
                  origin=origin_entry(origin, log), share=share, origin_walk=by_restart(origin))
 
 

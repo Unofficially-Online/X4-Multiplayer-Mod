@@ -83,6 +83,15 @@
 --            tick in the slot's scope and MD makes the swap. The seed reaches X4 as the exact 64-bit value (seed64):
 --            ConvertStringTo64Bit gives a Lua number, which drops the low bits of a seed above 2^53, so MD found no
 --            such person on the ship and nothing changed (cap1, 18 Dec: the promote ran on both clients, no swap).
+--   diplomacy the embassy's page (kind 15): give an agent a ship, start a diplomatic action, abort it, give an event an agent and
+--            an answer. The five calls are X4's own for its one player (the operations, the agents and the influence are the
+--            player faction's); the guard refused them for every player. Each click is one event (the operation's number stays
+--            at home: D.events); every client asks again what the page asks (the agent is free, fit and has a ship, the
+--            wait is over, influence, money and wares are there) and makes X4's call in the slot's faction scope. X4's own
+--            scripts then run the operation, alike everywhere. They take the wares from the headquarters' store first and the
+--            rest from X4's own player, so for players 2..N what the store lacks goes there first from the player who
+--            clicked (D.wares). One company: every player, one set of agents. Own companies: each its own agents, influence, purse and
+--            store; X4's call is made in the player's own scope, so the script's step it makes is that player's (run_diplomacy).
 --   receipt  on a tick with an apply: slot, kind, result and the amounts the click left behind, read in the slot's scope.
 -- Pure Lua; the engine is injected.
 X4LAN_UI_INVENTORY_CORE={}
@@ -91,9 +100,9 @@ local function pack(...) return {n=select('#',...),...} end   -- LuaJIT without 
 K.FAMILY=524288   -- lockstep_pilot_inputs.h UIREP_FAMILY_INVENTORY
 K.OP=0x90         -- presentation/ui/replay/ui_replay.h UIINV_OP: one click of this family
 K.KIND={craft=1,trade=2,drop=3,purchase=4,research=5,research_cancel=6,terraform=7,terraform_abort=8,trade_part=9,known=10,cancel_deal=11,
- alert=12,assign=13,drop_part=14}   -- the event's first byte
+ alert=12,assign=13,drop_part=14,diplomacy=15}   -- the event's first byte
 K.KIND_NAME={'craft','trade','drop','purchase','research','research_cancel','terraform','terraform_abort','trade_part','known','cancel_deal',
- 'alert','assign','drop_part'}   -- (UIINV_KINDS; 3 and 14 are captured natively)
+ 'alert','assign','drop_part','diplomacy'}   -- (UIINV_KINDS; 3 and 14 are captured natively)
 -- Player alerts and personnel (above). An alert event that is longer than one goes in parts: kind, part head
 -- (X4LAN_UI_REPLAY_CORE.PART_FIRST / PART_MORE / PART_LAST), at most ALERT_PART bytes of the call (kind + head + 158 = 160,
 -- the longest event a client queues). Texts travel as pieces of at most 64 characters (the codec's string), ALERT_TEXT
@@ -139,7 +148,50 @@ K.SCOPES={
  ResearchMenu={buttonStartResearch='research',buttonCancelResearch='research_cancel'},
  TerraformingMenu={buttonStartProject='terraform',buttonAbortProject='terraform_abort'},
  StationConfigurationMenu={buttonCancelTrade='cancel_deal'},   -- a ware reservation's Cancel
+ DiplomacyMenu={buttonStartAction='diplomacy',buttonAbortAction='diplomacy',buttonSetEventOption='diplomacy',dropdownAssignEventAgent='diplomacy'},
 }
+-- The embassy's page (kind 15). Its drop-down of an agent's ship is a closure of one of its functions; two functions list
+-- the company's headquarters and mean X4's own order (its diplomacy knows the first one alone, whoever has another).
+K.DIPLOMACY_MENU='DiplomacyMenu'
+K.DIPLOMACY_SHIP='createAgentDetailsContext'
+K.DIPLOMACY_HQ={'getDiplomacyInventory','createAgentDetailsContext'}
+-- What the player who clicked reads when the world of the apply no longer allows it.
+K.DIPLOMACY_WHY={busy='that agent is busy',injured='that agent is still hurt',no_ship='that agent has no ship',wares='the wares are not all there',
+ money='there is not enough money',influence='there is not enough influence',players_ship="that ship is a player's own",
+ event_gone='that event has ended',cooldown='it is too soon for that again',factions='with own companies only player 1 has an embassy yet'}
+-- The stock declarations its apply needs (as K.ALERT_CDEF).
+K.DIPLOMACY_CDEF={'typedef uint64_t UniverseID;','typedef uint64_t OperationID;','typedef struct { const char* wareid; uint32_t amount; } UIWareAmount;',
+ [[typedef struct { const char* id; const char* category; const char* paramtype; const char* name; const char* desc; const char* shortdesc;
+ const char* iconid; const char* imageid; const char* rewardtext; const char* successtext; const char* failuretext; const char* agenttype;
+ const char* agentexpname; const char* agentrisk; const char* giftwaretags; double duration; double cooldown; int32_t agentexp;
+ int32_t successchance; int64_t price; int32_t influencerequirement; uint32_t exclusivefactionparamidx; uint32_t warecostscaleparamidx;
+ uint32_t targetobjectparamidx; uint32_t numwarerequirements; bool unique; bool hidden; bool eventtrigger; } DiplomacyActionInfo;]],
+ [[typedef struct { OperationID id; const char* actionid; UniverseID agentid; const char* agentname; const char* agentimageid;
+ const char* agentresultstate; int32_t agentexp_negotiation; int32_t agentexp_espionage; const char* giftwareid; double starttime;
+ double endtime; bool read; bool successful; } DiplomacyActionOperation;]],
+ [[typedef struct { const char* id; const char* name; const char* desc; const char* shortdesc; const char* iconid; const char* imageid;
+ double duration; uint32_t numoptions; } DiplomacyEventInfo;]],
+ [[typedef struct { OperationID id; OperationID sourceactionoperationid; const char* eventid; UniverseID agentid; const char* agentname;
+ const char* agentimageid; const char* agentresultstate; int32_t agentexp_negotiation; int32_t agentexp_espionage; const char* faction;
+ const char* otherfaction; const char* option; const char* outcome; double starttime; bool read; int32_t startrelation; } DiplomacyEventOperation;]],
+ [[typedef struct { const char* id; const char* name; const char* desc; const char* result; const char* conclusion; const char* agentrisk;
+ int32_t successchance; float relationchange; int64_t price; int32_t influencerequirement; int32_t menuposition;
+ uint32_t numwarerequirements; } DiplomacyEventOptionInfo;]],
+ 'uint32_t GetNumHQs(const char* factionid);','uint32_t GetHQs(UniverseID* result, uint32_t resultlen, const char* factionid);',
+ 'uint32_t GetNumDiplomacyAgents();','uint32_t GetDiplomacyAgents(UniverseID* result, uint32_t resultlen);','UniverseID GetAgentDiplomacyShip(UniverseID npcid);',
+ 'uint32_t GetNumDiplomacyActions();','uint32_t GetDiplomacyActions(DiplomacyActionInfo* result, uint32_t resultlen);',
+ 'uint32_t GetDiplomacyActionWares(UIWareAmount* result, uint32_t resultlen, const char* actionid);',
+ 'int64_t GetDiplomacyActionMoneyCost(const char* actionid, const char* wareid);','int32_t GetPlayerInfluence();',
+ 'bool CanStartDiplomacyAction(const char* actionid, const char* targetfactionid);',
+ 'double GetDiplomacyActionCooldownEndTime(const char* actionid, const char* targetfactionid, bool checkalltargetfactions);',
+ 'uint32_t GetNumDiplomacyActionOperations(bool active);','uint32_t GetDiplomacyActionOperations(DiplomacyActionOperation* result, uint32_t resultlen, bool active);',
+ 'uint32_t GetNumDiplomacyEvents();','uint32_t GetDiplomacyEvents(DiplomacyEventInfo* result, uint32_t resultlen);',
+ 'uint32_t GetDiplomacyEventOptions(DiplomacyEventOptionInfo* result, uint32_t resultlen, const char* eventid);',
+ 'uint32_t GetDiplomacyEventOptionWares(UIWareAmount* result, uint32_t resultlen, const char* eventid, const char* optionid);',
+ 'uint32_t GetNumDiplomacyEventOperations(bool active);','uint32_t GetDiplomacyEventOperations(DiplomacyEventOperation* result, uint32_t resultlen, bool active);',
+ 'bool SetAgentDiplomacyShip(UniverseID npcid, UniverseID shipid, bool checkonly);','void AbortActiveDiplomacyActionOperation(UniverseID entityid);',
+ 'void SetDiplomacyEventOperationAgent(OperationID eventoperationid, UniverseID newentityid);',
+ 'void SetDiplomacyEventOperationOption(UniverseID entityid, const char* optionid);'}
 -- The research menu while this client's own Start or Cancel is on its way (captured, not applied yet): the stock click
 -- marks the module itself and asks for a redraw, but X4's StartResearch / ClearProductionItems run only at the apply, a
 -- few steps later. In between the menu's onUpdate (every 0.1 s) read the module as it still was: after a Start "empty",
@@ -158,8 +210,8 @@ K.HELPER_SCOPES={buttonCancelTrade='cancel_deal'}
 -- in factions mode slots 2+ need the trade family's faction scope (p.trade). The library/research kinds (K.RESEARCH)
 -- additionally require per-faction libraries (p.research_own); cancel_deal and terraforming work in the slot's own
 -- faction scope directly (K.OWN_FACTION).
-K.PLAYER_FACTION={purchase=true,research=true,research_cancel=true,terraform=true,terraform_abort=true,cancel_deal=true}
-K.OWN_FACTION={cancel_deal=true,terraform=true,terraform_abort=true}
+K.PLAYER_FACTION={purchase=true,research=true,research_cancel=true,terraform=true,terraform_abort=true,cancel_deal=true,diplomacy=true}
+K.OWN_FACTION={cancel_deal=true,terraform=true,terraform_abort=true,diplomacy=true}
 -- ...except these when research belongs to a faction (p.research_own): each player faction has its own library (its
 -- research and blueprints: players/factions/research_owner.h) and its own account, and holds its own licences. So in factions mode
 -- a slot buys blueprints and licences for its own company (the purchase runs in its faction scope, the licences are
@@ -168,12 +220,13 @@ K.RESEARCH={research=true,research_cancel=true,purchase=true}
 -- The FFI exports the native half records inside a scope, with their arguments (players/inventory/ui_inventory.h uiinv_calls: I a
 -- UniverseID, s a string, q an int64, Q a 64-bit ID that is no component (kept as its decimal text), b a bool).
 K.FFI={AddPlayerMoney='q',LearnBlueprint='s',StartResearch='sI',ClearProductionItems='I',StartTerraformingProject='Is',
- AbortActiveTerraformingProject='I',CancelPlayerInvolvedTradeDeal='IQb'}
+ AbortActiveTerraformingProject='I',CancelPlayerInvolvedTradeDeal='IQb',SetAgentDiplomacyShip='IIb',AbortActiveDiplomacyActionOperation='I',
+ SetDiplomacyEventOperationAgent='QI',SetDiplomacyEventOperationOption='Is'}
 -- The Lua globals a scope records instead of running (the globals are exchanged for the length of the stock function and
 -- put back). Outside a scope they are whoever's they were: the UI guard refuses the inventory ones in a local phase, the
 -- trade family takes the money ones. SetNPCBlackboard: the trader menu's SetNPCBlackboard(trader, '$TradeDone', true).
 K.RECORDED={'AddInventory','RemoveInventory','TransferInventoryToPlayer','TransferPlayerInventoryTo','TransferPlayerMoneyTo','TransferMoneyToPlayer',
- 'SetNPCBlackboard','AddLicence'}
+ 'SetNPCBlackboard','AddLicence','StartDiplomacyActionOperation'}
 K.READS={'GetPlayerInventory','HasAllResourcesToCraft','GetInventory'}   -- kept as they are for the apply; the first two answer per slot
 -- Cargo and ammunition functions of the menus: the argument that says "virtual" (the trade menu's planning copy), and
 -- AddAmmo's check-only argument. With one of them true the call runs here at once; without, it is the guard's.
@@ -545,9 +598,11 @@ function K.session(p)
  -- ---- player alerts and personnel (kinds 12, 13): the capture ----
  -- The stock menu declared them first in a game (its file loads with the UI); a type is declared here only when it is
  -- not known yet (a typedef of a struct again would be another type), the functions again are no error.
- for _,line in ipairs(K.ALERT_CDEF) do
-  local name=line:match('}%s*([%w_]+);%s*$') or line:match('^typedef [%w_ ]+ ([%w_]+);$')
-  if not (name and pcall(p.ffi.typeof,name)) then pcall(p.ffi.cdef,line) end
+ for _,lines in ipairs({K.ALERT_CDEF,K.DIPLOMACY_CDEF}) do
+  for _,line in ipairs(lines) do
+   local name=line:match('}%s*([%w_]+);%s*$') or line:match('^typedef [%w_ ]+ ([%w_]+);$')
+   if not (name and pcall(p.ffi.typeof,name)) then pcall(p.ffi.cdef,line) end
+  end
  end
  S.alert_owners={}   -- X4's alert index + 1 -> the slot that made it (0: from the save, nobody's), alike on every client
  local function owners_text()
@@ -737,6 +792,153 @@ function K.session(p)
   end
   log('UI_INVENTORY_SCOPES menu='..menu.name..' alerts='..count)
  end
+ -- ---- diplomacy (kind 15): the embassy's page ----
+ local D={}
+ S.diplomacy=D
+ function D.text(v) return v~=nil and p.ffi.string(v) or '' end
+ -- An ID as its decimal text, whatever form it came in; '0' is none.
+ function D.plain(v)
+  if v==nil then return '0' end
+  if type(v)=='userdata' then v=env.ConvertIDTo64Bit(v) end
+  if type(v)=='number' then return string.format('%.0f',v) end
+  return decimal(v)
+ end
+ -- The same as the 64-bit value the event carries by its lasting name; nil for none.
+ function D.id(v)
+  local text=D.plain(v)
+  if text=='0' then return nil end
+  return p.ffi.new('UniverseID',env.ConvertStringTo64Bit(text))
+ end
+ -- One of X4's lists: `row` makes each entry while the buffer stands.
+ function D.list(kind,count,fill,row,...)
+  local out={}
+  local n=tonumber(count(...)) or 0
+  if n<1 then return out end
+  local buf=p.ffi.new(kind..'[?]',n)
+  n=tonumber(fill(buf,n,...)) or 0
+  for i=0,n-1 do out[#out+1]=row(buf[i]) end
+  return out
+ end
+ function D.agents() return D.list('UniverseID',C.GetNumDiplomacyAgents,C.GetDiplomacyAgents,D.plain) end
+ -- The operations under way: the agent of each, and the action.
+ function D.actions_running()
+  return D.list('DiplomacyActionOperation',C.GetNumDiplomacyActionOperations,C.GetDiplomacyActionOperations,function(o)
+   return {agent=D.plain(o.agentid),action=D.text(o.actionid)}
+  end,true)
+ end
+ -- The events that wait for an agent or for an answer. An operation's number is each PC's own, so the wire names one by what
+ -- every PC sees: when it began, which event it is, and its place among those alike.
+ function D.events()
+  local alike={}
+  return D.list('DiplomacyEventOperation',C.GetNumDiplomacyEventOperations,C.GetDiplomacyEventOperations,function(o)
+   local event,start=D.text(o.eventid),tonumber(o.starttime)
+   local key=event..'@'..string.format('%.17g',start)
+   alike[key]=(alike[key] or 0)+1
+   return {id=o.id,event=event,start=start,nth=alike[key],agent=D.plain(o.agentid),option=D.text(o.option)}
+  end,true)
+ end
+ -- One call of a click as the event's arguments.
+ function D.encode(call)
+  local name=call[1]
+  if name=='StartDiplomacyActionOperation' then return {'start',call[2],D.id(call[3]),call[5],call[4]},5 end   -- action, agent, gift, parameters by name
+  if name=='SetAgentDiplomacyShip' and call[4]~=true then return {'ship',D.id(call[2]),D.id(call[3])},3 end
+  if name=='AbortActiveDiplomacyActionOperation' then return {'abort',D.id(call[2])},2 end
+  if name=='SetDiplomacyEventOperationOption' then return {'option',D.id(call[2]),call[3]},3 end
+  if name=='SetDiplomacyEventOperationAgent' then
+   for _,o in ipairs(D.events()) do
+    if D.plain(o.id)==call[2] then return {'agent',D.id(call[3]),o.start,o.event,o.nth},5 end
+   end
+   return nil,'event_gone'
+  end
+ end
+ finish.diplomacy=function(calls)
+  if #calls>0 and not kind_known('diplomacy') then return refuse('diplomacy','needs_gate_kinds') end
+  -- In the page's order: Start takes its agent off an event first (an export: those stand behind the globals' calls in the
+  -- list, whatever came first).
+  local events={}
+  for start=0,1 do
+   for _,call in ipairs(calls) do
+    if (call[1]=='StartDiplomacyActionOperation')==(start==1) then
+     local args,n=D.encode(call)
+     if not args and n then return refuse('diplomacy',n) end
+     if args then events[#events+1]={args,n} end
+    end
+   end
+  end
+  for _,e in ipairs(events) do if push_parted('diplomacy',e[1],e[2],'diplomacy '..e[1][1])~=true then return end end
+ end
+ -- The drop-down of an agent's ship: a closure the page's function has just made.
+ function D.ship_choice(menu,frame)
+  for _,widget in ipairs(type(frame)=='table' and type(frame.content)=='table' and frame.content or {}) do
+   for _,row in ipairs(type(widget)=='table' and type(widget.rows)=='table' and widget.rows or {}) do
+    local cell=type(row)=='table' and row[1]
+    local handlers=type(cell)=='table' and type(cell.handlers)=='table' and cell.handlers
+    local chosen=handlers and handlers.onDropDownConfirmed
+    if chosen then
+     handlers.onDropDownConfirmed=function(...) return S.with_scope(menu,'diplomacy',K.DIPLOMACY_MENU..'.ship',chosen,...) end
+    end
+   end
+  end
+ end
+ -- The page after an operation of the family ran: X4's own way of reading its lists again (updateData), and for the player
+ -- who clicked the open event or agent too, which X4 draws anew at the click itself.
+ function D.page(menu)
+  local own=D.redraw=='own'
+  D.redraw=nil
+  menu.updateData=env.getElapsedTime()-1
+  local mode=menu.contextMenuMode
+  if not own or menu.userQuestionMode or (mode~='event' and mode~='agentdetails') then return end
+  local held=core.held(env,function()
+   menu.getData()
+   local data=menu.contextMenuData or {}
+   if mode=='event' and not (menu.eventoperationsByID or {})[tostring(data.id)] then return end
+   if mode=='agentdetails' and not (menu.agents or {})[data.id] then return end
+   menu.refreshContextFrame()
+  end)
+  if not held[1] then log('UI_INVENTORY_DIPLOMACY_PAGE error='..tostring(held[2])) end
+ end
+ function D.wrap(menu)
+  local kept,count=menu.x4lan_inventory_stock,0
+  for _,name in ipairs(K.DIPLOMACY_HQ) do
+   local orig=kept[name] or menu[name]
+   if type(orig)=='function' then
+    kept[name]=orig
+    menu[name]=function(...)
+     -- a company without a headquarters has no store: X4's page reads one that is not there. Asked inside the company's
+     -- own view and by the name it has on this page (S.own_faction: a page is drawn in the presentation scope, where
+     -- x4lan_playerN is player 1's company): else X4 lists none and the page has the pocket alone (Start stays grey).
+     if name=='getDiplomacyInventory' and D.own(own_slot)
+      and not S.own_view(function() return D.store(own_slot,S.own_faction()) end) then
+      return env.GetPlayerInventory()
+     end
+     D.lists_hqs=true
+     local held=core.held(env,orig,...)
+     D.lists_hqs=nil
+     if not held[1] then error(held[2],0) end
+     if name==K.DIPLOMACY_SHIP then D.ship_choice(menu,(...)) end
+     return unpack(held,2,held.n)
+    end
+    count=count+1
+   end
+  end
+  local update=kept.onUpdate or menu.onUpdate
+  if type(update)=='function' and env.getElapsedTime then
+   kept.onUpdate=update
+   menu.onUpdate=function(...)
+    if D.redraw then D.page(menu) end
+    return update(...)
+   end
+   count=count+1
+  end
+  return count
+ end
+ -- After the apply of any slot's: every open page of the company is read again; the player who clicked is told of a refusal.
+ function D.applied(slot,ok,what)
+  D.redraw=(slot==own_slot or D.redraw=='own') and 'own' or 'other'
+  if not ok and slot==own_slot and p.notify then
+   pcall(p.notify,'Multiplayer: '..(K.DIPLOMACY_WHY[tostring(what)] or 'the embassy could not do that')..' - nothing happened.')
+  end
+ end
  -- The stock menus' buttons, wrapped once each menu exists (the rows look them up when they are drawn). The stock function
  -- stays with its menu, so a later session of the same Lua state wraps it and not the earlier session's wrapper.
  local function wrap_menus()
@@ -774,6 +976,7 @@ function K.session(p)
      end
      count=count+1
     end
+    if menu.name==K.DIPLOMACY_MENU then count=count+S.diplomacy.wrap(menu) end
     log('UI_INVENTORY_SCOPES menu='..menu.name..' functions='..count)
    end
   end
@@ -804,11 +1007,18 @@ function K.session(p)
      helper.ffiVLA=function(result,vlatype,sizefn,listfn,...)
       local n=select('#',...)
       local hqs=n>=1 and select(n,...)=='player' and local_phase()
-      if hqs then local ok,same=pcall(function() return sizefn==C.GetNumHQs end);hqs=ok and same end
+      if hqs then
+       -- Told apart by their words (type and address), never by ==: for a compare X4's LuaJIT makes a pointer type of each
+       -- C function, and when its table of types is full at the second one it reads the first from the table it has just
+       -- given back: X4 ends (lua51_64.dll+5c8a3).
+       local ok,same=pcall(function() local asked=tostring(sizefn)
+        return asked==tostring(C.GetNumHQs) or S.diplomacy.lists_hqs and asked==tostring(C.GetNumDockedShips) end)
+       hqs=ok and same
+      end
       if not hqs then return orig(result,vlatype,sizefn,listfn,...) end
       if not (p.research_own and p.factions and own_slot~=1) then
        local found=pack(orig(result,vlatype,sizefn,listfn,...))
-       pcall(S.own_station_first,result)
+       if not S.diplomacy.lists_hqs then pcall(S.own_station_first,result) end
        return unpack(found,1,found.n)
       end
       local args={...};args[n]=S.own_faction()
@@ -824,9 +1034,14 @@ function K.session(p)
  end
  -- ---- apply ----
  -- fn inside slot's scope (slot 1: the canonical player as it is): ok, what. A scope that cannot be entered or left stops
- -- the replay: the call never runs as slot 1's on some clients.
- local function scoped(slot,fn)
-  if slot~=1 and gate.mpp_scope(slot)~=1 then gate.ui_replay_fail('inventory_scope');return false,'scope' end
+ -- the replay: the call never runs as slot 1's on some clients. Only a reading of every player's (the diplomacy's part of the
+ -- receipt, a test's look) may find no scope: a player who does not stand yet (the first steps of a continued game) or any
+ -- more is passed over, by every client in the same step.
+ local function scoped(slot,fn,reading)
+  if slot~=1 and gate.mpp_scope(slot)~=1 then
+   if not reading then gate.ui_replay_fail('inventory_scope') end
+   return false,'scope'
+  end
   local results=pack(pcall(fn))
   if slot~=1 and gate.mpp_unscope(slot)~=1 then gate.ui_replay_fail('inventory_leave') end
   if not results[1] then return false,'error:'..tostring(results[2]) end
@@ -1110,6 +1325,51 @@ function K.session(p)
   local ok,owner=pcall(env.GetComponentData,id,'owner')
   return ok and owner=='x4lan_player'..slot
  end
+ -- A representative quotes one total. Another pilot can buy part of the selection before
+ -- this click arrives. Check the same library as the menu, in the paying faction's scope,
+ -- before granting anything. There are no individual prices with which to split a cart.
+ -- With Dynamic Sector Loading the PCs hear of a blueprint or a licence some steps apart once the players have parted (p.apart):
+ -- one would refuse and the other charge. From then on only the click itself is checked, which is the same on every PC.
+ local function purchase_issue(holder,mode,items)
+  local apart=p.apart and p.apart()
+  local wanted={}
+  if mode=='licence' then
+   for i=1,#items,2 do
+    local kind,issuer=items[i],items[i+1]
+    wanted[issuer]=wanted[issuer] or {}
+    if wanted[issuer][kind] then return 'duplicate_item' end
+    wanted[issuer][kind]=true
+    if not apart then
+     local has=env.HasLicence(holder,kind,issuer)
+     if has==nil then return 'library_unavailable' end
+     if has then return 'known_licence' end
+    end
+   end
+   return
+  end
+  for _,ware in ipairs(items) do
+   if wanted[ware] then return 'duplicate_item' end
+   wanted[ware]=true
+  end
+  if apart then return end
+  -- The trader may never have opened on this client.
+  if not pcall(p.ffi.typeof,'UIBlueprint') then
+   p.ffi.cdef('typedef struct { const char* macro; const char* ware; const char* productionmethodid; } UIBlueprint;')
+  end
+  pcall(p.ffi.cdef,'uint32_t GetNumBlueprints(const char* set, const char* category, const char* macroname);')
+  pcall(p.ffi.cdef,'uint32_t GetBlueprints(UIBlueprint* result, uint32_t resultlen, const char* set, const char* category, const char* macroname);')
+  local count=tonumber(C.GetNumBlueprints('','',''))
+  if not count or count<0 then return 'library_unavailable' end
+  if count==0 then return end
+  local known=p.ffi.new('UIBlueprint[?]',count)
+  if tonumber(C.GetBlueprints(known,count,'','',''))~=count then return 'library_unavailable' end
+  for i=0,count-1 do
+   if known[i].ware==nil then return 'library_unavailable' end
+   local ware=p.ffi.string(known[i].ware)
+   if ware=='' then return 'library_unavailable' end
+   if wanted[ware] then return 'known_blueprint' end
+  end
+ end
  local purchase_staged={}   -- slot -> {mode=, items...}: the parts of a purchase ahead of its final event
  local function run_purchase(slot,args,n)
   local part=args[1]=='blueprint_part' and 'blueprint' or args[1]=='licence_part' and 'licence' or nil
@@ -1139,6 +1399,8 @@ function K.session(p)
   local holder=p.factions and slot~=1 and 'x4lan_player'..slot or 'player'
   return player_faction(slot,function()
    if (tonumber(env.GetPlayerMoney()) or 0)<money then return false,'money' end
+   local checked,why=pcall(purchase_issue,holder,mode,items)
+   if not checked or why then return false,checked and why or 'library_unavailable' end
    if mode=='licence' then for i=1,#items,2 do stock.AddLicence(holder,items[i],items[i+1]) end
    else for i=1,#items do C.LearnBlueprint(items[i]) end end
    if money>0 then
@@ -1366,10 +1628,278 @@ function K.session(p)
    return true,post..' '..seed
   end,true)
  end
+ -- ---- diplomacy: the apply (every client, in the slot's faction scope) ----
+ -- The company's agent `v`: its ID and its place in X4's list (the same everywhere); nil when it is not the company's.
+ function D.agent(v)
+  local id=D.plain(v)
+  for at,agent in ipairs(D.agents()) do if agent==id then return D.id(id),at end end
+ end
+ -- What holds an agent: 'busy' with an operation or an answered event, 'event' with one that still waits, nil free.
+ function D.held_by(agent)
+  local id=D.plain(agent)
+  for _,o in ipairs(D.actions_running()) do if o.agent==id then return 'busy' end end
+  for _,o in ipairs(D.events()) do if o.agent==id then return o.option~='' and 'busy' or 'event' end end
+ end
+ -- Why the page would not offer this agent (nil: it would): no ship, or hurt in an earlier operation.
+ function D.unfit(agent)
+  if D.plain(C.GetAgentDiplomacyShip(agent))=='0' then return 'no_ship' end
+  local healed=tonumber(env.GetNPCBlackboard(env.ConvertStringToLuaID(D.plain(agent)),'$diplomacy_injury_endtime')) or -1
+  if healed>=0 and healed>=C.GetCurrentGameTime() then return 'injured' end
+ end
+ function D.ware_list(count,fill,...)
+  return D.list('UIWareAmount',function() return count end,fill,function(w) return {D.text(w.wareid),tonumber(w.amount)} end,...)
+ end
+ -- Slot k's own company, as X4 names it; nil: the player faction (player 1, one shared company).
+ function D.own(slot) return p.factions and slot~=1 and 'x4lan_player'..slot or nil end
+ -- The person who keeps the headquarters' own wares (X4's player.headquarters.defencenpc), or nil. faction: the company's
+ -- name where it is asked, on a page; without it its name in a step.
+ function D.store(slot,faction)
+  local hq=D.list('UniverseID',C.GetNumHQs,C.GetHQs,D.plain,faction or D.own(slot) or 'player')[1]
+  local ok,npc=pcall(env.GetComponentData,hq and env.ConvertStringToLuaID(hq),'defencenpc')
+  return hq and ok and npc or nil
+ end
+ -- The wares a start or an answer costs ({ware,amount} in X4's order). X4's script takes them from the headquarters' store
+ -- first and the rest from its one player, who is player 1 on every PC: so for players 2..N what the store lacks goes into
+ -- it from the player who clicked, before X4's call. All or nothing: why not, or nil and what takes it back. With a company of
+ -- their own the script's step is that player's and takes the rest from their pocket itself, as from player 1's.
+ -- paid: what this step's earlier clicks cost, in {ware=amount} (D.cost).
+ function D.wares(slot,need,paid)
+  local store,moves=D.store(slot),{}
+  local there=store and stock.GetInventory(store) or {}
+  local itself=slot==1 or D.own(slot)~=nil
+  local ok,why=(D.own(slot) and function(_,fn) return fn() end or scoped)(slot,function()   -- own: its scope is open (run_diplomacy)
+   local mine=stock.GetPlayerInventory()
+   for _,w in ipairs(need) do
+    local left=have(there,w[1])-(paid[w[1]] or 0)   -- below 0: player 1's own pocket pays for a click before this one
+    local short=w[2]-(itself and left or math.max(0,left))
+    if short>0 then
+     if have(mine,w[1])<short then return false,'wares' end
+     moves[#moves+1]={w[1],short}
+    end
+   end
+   return true
+  end)
+  if not ok then return why end
+  if itself then moves={} end   -- the script takes them from the player whose step it is
+  local function move(from,to)
+   for _,m in ipairs(moves) do from(m[1],m[2]) end
+   for _,m in ipairs(moves) do to(m[1],m[2]) end
+  end
+  local function of_slot(call) return function(ware,amount) scoped(slot,function() call(nil,ware,amount);return true end) end end
+  if #moves>0 then move(of_slot(stock.RemoveInventory),function(ware,amount) stock.AddInventory(store,ware,amount) end) end
+  return nil,function()
+   if #moves>0 then move(function(ware,amount) stock.RemoveInventory(store,ware,amount) end,of_slot(stock.AddInventory)) end
+  end
+ end
+ -- Influence and money, then the wares: as D.wares. X4's script takes the price behind this step, so what an earlier click of
+ -- the same step costs is counted here: two players may click in one step.
+ function D.cost(slot,influence,price,need)
+  local now=C.GetCurrentGameTime()
+  local purse=D.own(slot) or 'player'
+  if not D.paid or D.paid.at~=now then D.paid={at=now} end
+  D.paid[purse]=D.paid[purse] or {influence=0,money=0,wares={}}
+  local paid=D.paid[purse]
+  if (tonumber(C.GetPlayerInfluence()) or 0)-paid.influence<influence then return 'influence' end
+  if (tonumber(env.GetPlayerMoney()) or 0)-paid.money<price then return 'money' end
+  local why,back=D.wares(slot,need,paid.wares)
+  if why then return why end
+  local function book(sign)
+   paid.influence,paid.money=paid.influence+sign*influence,paid.money+sign*price
+   for _,w in ipairs(need) do paid.wares[w[1]]=(paid.wares[w[1]] or 0)+sign*w[2] end
+  end
+  book(1)
+  return nil,function() book(-1);back() end
+ end
+ D.run={}
+ -- A diplomatic action: what the page asks before it offers the button is asked again of this tick's world.
+ function D.run.start(slot,args,n)
+  local action,gift,params=args[2],args[4],args[5]
+  if n~=5 or type(action)~='string' or type(gift)~='string' or type(params)~='table' then return false,'arguments' end
+  local agent,at=D.agent(args[3])
+  if not agent then return false,'no_agent' end
+  local why=D.held_by(agent) and 'busy' or D.unfit(agent)
+  if why then return false,why end
+  local info=D.list('DiplomacyActionInfo',C.GetNumDiplomacyActions,C.GetDiplomacyActions,function(a)
+   return D.text(a.id)==action and {influence=tonumber(a.influencerequirement),price=tonumber(a.price),wares=tonumber(a.numwarerequirements),
+    faction_of=tonumber(a.exclusivefactionparamidx),price_by=tonumber(a.warecostscaleparamidx),hidden=a.hidden==true} or false
+  end)
+  local known
+  for _,a in ipairs(info) do known=a or known end
+  if not known or known.hidden then return false,'no_action' end
+  local targets=env.GetDiplomaticActionTargetParameters(action) or {}
+  for _,target in ipairs(targets) do if params[target.name]==nil then return false,'arguments' end end
+  local faction,by=targets[known.faction_of],targets[known.price_by]
+  faction=faction and faction.type=='object' and env.GetComponentData(params[faction.name],'owner') or ''
+  if by and by.type=='ware' then known.price=tonumber(C.GetDiplomacyActionMoneyCost(action,params[by.name])) end
+  if C.GetDiplomacyActionCooldownEndTime(action,faction,false)>=0 then return false,'cooldown' end
+  if not C.CanStartDiplomacyAction(action,faction) then return false,'not_now' end
+  local need=D.ware_list(known.wares,C.GetDiplomacyActionWares,action)
+  if gift~='' then
+   local same
+   for _,w in ipairs(need) do if w[1]==gift then w[2]=w[2]+1;same=true end end
+   if not same then need[#need+1]={gift,1} end
+  end
+  local back
+  why,back=D.cost(slot,known.influence,known.price,need)
+  if why then return false,why end
+  if stock.StartDiplomacyActionOperation(action,env.ConvertStringToLuaID(D.plain(agent)),params,gift)==nil then back();return false,'x4_refused' end
+  return true,'start '..action..' agent='..at
+ end
+ function D.run.abort(slot,args,n)
+  local agent,at=D.agent(args[2])
+  if n~=2 or not agent then return false,n~=2 and 'arguments' or 'no_agent' end
+  local id,running=D.plain(agent)
+  for _,o in ipairs(D.actions_running()) do running=running or o.agent==id and o.action end
+  if not running then return false,'no_operation' end
+  C.AbortActiveDiplomacyActionOperation(agent)
+  return true,'abort '..running..' agent='..at
+ end
+ -- A ship for an agent, or none. A player's own ship stays the player's: every PC knows each player by it.
+ function D.run.ship(slot,args,n)
+  local agent,at=D.agent(args[2])
+  if n~=3 or not agent then return false,n~=3 and 'arguments' or 'no_agent' end
+  if D.held_by(agent)=='busy' then return false,'busy' end
+  local ship=D.id(args[3])
+  if ship then
+   for k=1,8 do if R.companies and R.companies.slot_ship(k)==D.plain(ship) then return false,'players_ship' end end
+  end
+  if not C.SetAgentDiplomacyShip(agent,ship or 0,true) then return false,'x4_refused' end
+  return C.SetAgentDiplomacyShip(agent,ship or 0,false)==true,'ship '..(ship and 'given' or 'none')..' agent='..at
+ end
+ -- An agent for an event that waits, or none.
+ function D.run.agent(slot,args,n)
+  if n~=5 or type(args[3])~='number' or type(args[4])~='string' or type(args[5])~='number' then return false,'arguments' end
+  local found
+  for _,o in ipairs(D.events()) do
+   if o.start==args[3] and o.event==args[4] and o.nth==args[5] and o.option=='' then found=o end
+  end
+  if not found then return false,'event_gone' end
+  local agent,at=nil,0
+  if args[2]~=nil then
+   agent,at=D.agent(args[2])
+   if not agent then return false,'no_agent' end
+   local why=found.agent~=D.plain(agent) and D.held_by(agent) and 'busy' or D.unfit(agent)
+   if why then return false,why end
+  end
+  C.SetDiplomacyEventOperationAgent(found.id,agent or 0)
+  return true,'agent '..found.event..' agent='..at
+ end
+ -- The answer to an event, by the agent who has it.
+ function D.run.option(slot,args,n)
+  local agent,at=D.agent(args[2])
+  if n~=3 or type(args[3])~='string' or not agent then return false,(n~=3 or type(args[3])~='string') and 'arguments' or 'no_agent' end
+  local id,event,option=D.plain(agent)
+  for _,o in ipairs(D.events()) do if o.agent==id and o.option=='' then event=event or o.event end end
+  if not event then return false,'event_gone' end
+  local count=0
+  D.list('DiplomacyEventInfo',C.GetNumDiplomacyEvents,C.GetDiplomacyEvents,function(e)
+   if D.text(e.id)==event then count=tonumber(e.numoptions) end
+   return true
+  end)
+  D.list('DiplomacyEventOptionInfo',function() return count end,C.GetDiplomacyEventOptions,function(o)
+   if D.text(o.id)==args[3] then
+    option={influence=tonumber(o.influencerequirement),price=tonumber(o.price),wares=tonumber(o.numwarerequirements)}
+   end
+   return true
+  end,event)
+  if not option then return false,'no_option' end
+  local why=D.cost(slot,option.influence,option.price,D.ware_list(option.wares,C.GetDiplomacyEventOptionWares,event,args[3]))
+  if why then return false,why end
+  C.SetDiplomacyEventOperationOption(agent,args[3])
+  return true,'option '..event..'='..args[3]..' agent='..at
+ end
+ local function run_diplomacy(slot,args,n)
+  local run=type(args[1])=='string' and D.run[args[1]]
+  if not run then return false,'arguments' end
+  if not D.own(slot) then return player_faction(slot,function() return run(slot,args,n) end) end
+  -- A company of its own: X4 tells its script of a start inside the call itself. In slot k's scope with the generation open
+  -- the script's step, and all it makes later, is slot k's: company, headquarters, purse, pocket and influence are k's own.
+  if not gate.mpp_generate then return false,'needs_missions_per_player' end
+  return scoped(slot,function()
+   if gate.mpp_generate(slot)~=1 then return false,'scope' end
+   local results=pack(pcall(run,slot,args,n))
+   gate.mpp_generate(0)
+   if not results[1] then error(results[2],0) end
+   return unpack(results,2,results.n)
+  end)
+ end
+ -- The receipt's part, every 60 steps: each company's influence, agents and what is under way, as this client's world has it. A
+ -- part only once somebody has any.
+ function D.receipt(slots)
+  local parts,any={},false
+  local function read(slot)
+   local influence,agents=tonumber(C.GetPlayerInfluence()) or 0,D.agents()
+   local ships=0
+   for _,id in ipairs(agents) do if D.plain(C.GetAgentDiplomacyShip(D.id(id)))~='0' then ships=ships+1 end end
+   any=any or influence~=0 or #agents>0
+   parts[#parts+1]=slot..':'..influence..'/'..#agents..'/'..ships..'/'..#D.actions_running()..'/'..#D.events()
+   return true
+  end
+  read(1)
+  for k=2,p.factions and slots or 1 do
+   local ok,why=scoped(k,function() return read(k) end,true)
+   if not ok then parts[#parts+1]=k..':'..(why=='scope' and 'away' or 'error') end
+  end
+  return any and '|DIPLO_1:'..table.concat(parts,';') or ''
+ end
+ -- Scripted clicks (K.SCRIPT_OPS 'diplomacy'): the calls the page's buttons make, inside a scope as they are.
+ function D.script(e,tools)
+  local verb=e[3]
+  local function agent(at) return D.agents()[at] or '0' end
+  local function u64(text) return D.id(text) or 0 end
+  if verb=='agent' or verb=='option' or verb=='abort' or verb=='ship' or verb=='start' then
+   S.script_scope('diplomacy',function()
+    if verb=='start' then
+     local params={}
+     for name,value in pairs(e[6] or {}) do   -- an object: {its saved ID}, or {'hq', a faction}
+      if type(value)=='table' then
+       local object=value[1]=='hq' and D.list('UniverseID',C.GetNumHQs,C.GetHQs,D.plain,value[2])[1] or D.plain(tools.saved_id(value[1]))
+       value=env.ConvertStringToLuaID(object)
+      end
+      params[name]=value
+     end
+     env.StartDiplomacyActionOperation(e[4],env.ConvertStringToLuaID(agent(e[5])),params,e[7] or '')
+    elseif verb=='abort' then C.AbortActiveDiplomacyActionOperation(u64(agent(e[4])))
+    elseif verb=='ship' then C.SetAgentDiplomacyShip(u64(agent(e[4])),e[5] and u64(tools.ship_id(e[5])) or 0,false)
+    elseif verb=='option' then C.SetDiplomacyEventOperationOption(u64(agent(e[4])),e[5])
+    else
+     local o=D.events()[e[4]]
+     if o then C.SetDiplomacyEventOperationAgent(o.id,e[5] and u64(agent(e[5])) or 0) end
+    end
+   end)
+   return 'diplomacy '..verb
+  end
+  error('ui replay script: no such diplomacy step '..tostring(verb))
+ end
+ -- Read only: what the page would show of the company whose scope is open. Test runs with a company each: every client looks for
+ -- every player, every 20 steps (D.glance), and tells its own player's. A look that opened player 2's scope on player 2's
+ -- PC alone made the counters of the scopes differ between the PCs (dip-own-0297d4, 29 Dec).
+ D.K_GLANCE=20
+ function D.glance(slots,tick)
+  D.seen={}
+  for k=2,slots do scoped(k,function() D.seen[k]=D.shown(k)..' as_of='..tick;return true end,true) end
+ end
+ function D.look() return D.own(own_slot) and (D.seen and D.seen[own_slot] or 'diplomacy not_looked_yet') or D.shown(own_slot) end
+ function D.shown(slot)
+  local agents,place,out={},{},{}
+  for at,id in ipairs(D.agents()) do place[id]=at;agents[at]=at..(D.plain(C.GetAgentDiplomacyShip(D.id(id)))=='0' and ':no_ship' or ':ship') end
+  out[1]='agents='..table.concat(agents,',')
+  local running,events,wares={},{},{}
+  for _,o in ipairs(D.actions_running()) do running[#running+1]=o.action..'@'..tostring(place[o.agent]) end
+  for _,o in ipairs(D.events()) do events[#events+1]=o.event..'@'..tostring(place[o.agent] or 0)..'='..(o.option=='' and '-' or o.option) end
+  local store=D.store(slot)
+  for ware,item in pairs(store and stock.GetInventory(store) or {}) do wares[#wares+1]=ware..'*'..string.format('%.0f',tonumber(item.amount) or 0) end
+  table.sort(wares)
+  out[2]='running='..table.concat(running,',')
+  out[3]='events='..table.concat(events,',')
+  out[4]='influence='..tostring(tonumber(C.GetPlayerInfluence()))..' store='..(store and table.concat(wares,',') or 'none')
+  out[5]='money='..string.format('%.0f',tonumber(env.GetPlayerMoney()) or 0)
+  return 'diplomacy '..table.concat(out,' ')
+ end
  S.alert_list=alert_list
  local run={run_craft,run_trade,run_drop,run_purchase,run_research,run_research_cancel,run_terraform,run_terraform_abort,run_trade_part,run_known,
-  run_cancel_deal,run_alert,run_assign,run_drop_part}
- local PARTED={[K.KIND.alert]=true,[K.KIND.assign]=true}   -- kinds whose events may come in parts
+  run_cancel_deal,run_alert,run_assign,run_drop_part,run_diplomacy}
+ local PARTED={[K.KIND.alert]=true,[K.KIND.assign]=true,[K.KIND.diplomacy]=true}   -- kinds whose events may come in parts
  local parts={}
  local QUIET_KIND={[10]=true}   -- applied without a row of its own (hundreds in a session); the status counts them
  -- A research Start / Cancel of any slot ran (or was skipped): this client's own click no longer holds its research menu,
@@ -1418,6 +1948,7 @@ function K.session(p)
    -- the slot that acted: a mission nobody owns that this starts becomes that slot's active one (lockstep_mission_owners.h)
    if ok and gate.mpp_actor then gate.mpp_actor(slot,K.KIND_NAME[kind]) end
   end
+  if kind==K.KIND.diplomacy then S.diplomacy.applied(slot,ok,what) end
   if QUIET_KIND[kind] and ok then return ok,K.KIND_NAME[kind]..' '..tostring(what) end
   if ok then S.applied=S.applied+1 else S.skipped=S.skipped+1 end
   S.rows[#S.rows+1]=slot..':'..K.KIND_NAME[kind]..':'..(ok and 'ran' or 'skipped')..':'..plain(what)
@@ -1450,8 +1981,15 @@ function K.session(p)
    log('RESEARCH_STATUS tick='..tick..' '..tostring(gate.research_status())..' lists='..table.concat(lists,' ')..
     ' blueprints='..table.concat(blueprints,' '))
   end
-  if #S.rows==0 then return research and '|'..research or '' end
-  local text='|UIINV_1:'..table.concat(S.rows,';')..(research and '|'..research or '')
+  local diplomacy=''
+  if p.glance and p.factions and tick%S.diplomacy.K_GLANCE==0 then S.diplomacy.glance(p.slots or 1,tick) end
+  if tick%60==0 and kind_known('diplomacy') then
+   local ok,part=pcall(S.diplomacy.receipt,p.slots or 1)
+   diplomacy=ok and part or '|DIPLO_1:error'
+   if tick%600==0 then log('DIPLOMACY_STATUS tick='..tick..' '..(ok and (part=='' and 'none' or part:sub(2)) or 'error='..tostring(part))) end
+  end
+  if #S.rows==0 then return (research and '|'..research or '')..diplomacy end
+  local text='|UIINV_1:'..table.concat(S.rows,';')..(research and '|'..research or '')..diplomacy
   S.rows={}
   return text
  end
@@ -1514,8 +2052,13 @@ end
 --   {tick,'alert_look'}               read only, this client: X4's list (name[:muted],...), the makers, the logbook's alerts
 --   {tick,'pilot_assign',SHIP[,ROLE]}  the personnel page's "assign as pilot" of SHIP's first crew member (of ROLE) on a
 --                                     ship without a pilot (SHIP: a slot number or a saved ID); kind 13
+--   {tick,'diplomacy','start',ACTION,AGENT,{name=value, {saved ID} or {'hq',FACTION},...}[,GIFT]}  the embassy's Start with the agent at that
+--                                     place of the company's list; {...,'abort',AGENT}, {...,'ship',AGENT,SHIP or nil},
+--                                     {...,'agent',EVENT,AGENT or nil} (the event at that place), {...,'option',AGENT,OPTION}; kind 15
+--   {tick,'diplomacy_look'}           read only, this client: its agents, what runs, the events, influence, the store's wares
 K.SCRIPT_OPS={inv_craft=true,inv_trade=true,inv_drop=true,inv_blueprints=true,inv_research=true,inv_research_cancel=true,inv_research_seen=true,inv_research_hqs=true,vcargo=true,
- vcargo_mode=true,inv_join_state=true,inv_join_give=true,alert_add=true,alert_mute=true,alert_unmute=true,alert_remove=true,alert_look=true,pilot_assign=true}
+ vcargo_mode=true,inv_join_state=true,inv_join_give=true,alert_add=true,alert_mute=true,alert_unmute=true,alert_remove=true,alert_look=true,pilot_assign=true,
+ diplomacy=true,diplomacy_look=true}
 -- A sector's ID: by its macro (every cluster's sectors, as the map lists them), or a slot's ship's sector now.
 function K.script_sector(tools,which)
  local env=tools.env
@@ -1677,6 +2220,12 @@ function K.script_call(e,tools)
    if not person then return 'pilot_assign nobody' end
    local answer=menu.buttonPersonnelReplacePilot(tools.ship_id(e[3]),nil,person.seed)
    return 'pilot_assign seed='..(tostring(person.seed):gsub('U?LL$',''))..' role='..tostring(person.role)..' answer='..tostring(answer) end
+ end
+ if op=='diplomacy' then return function(S)
+   return assert(S.inventory,'ui replay script: the inventory family is off').diplomacy.script(e,tools) end
+ end
+ if op=='diplomacy_look' then return function(S)
+   return assert(S.inventory,'ui replay script: the inventory family is off').diplomacy.look() end
  end
  error('unknown ui inventory script op '..tostring(op))
 end

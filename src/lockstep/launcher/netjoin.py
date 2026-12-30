@@ -18,10 +18,12 @@ import os
 import re
 from pathlib import Path
 import secrets
+import select
 import shutil
+import socket
 
 from . import game as x4game   # "game" is the joined game in this module
-from . import (customstarts, hostswitches, loadingchoice, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan,
+from . import (customstarts, dlcs, hostswitches, loadingchoice, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan,
                netplay, netprep, perflog, resyncline, session, updatecheck, waitroom)
 
 ANSWER_WAIT_S = 10            # the host's lobby answers a hello within this
@@ -63,6 +65,7 @@ RESYNC_FAST_S = 180
 JOIN_FAST_S = 15
 JOIN_EVERY_S = 4
 LOOP_S = 0.2
+LEAVE_READ_S = 2               # leaving a LAN host with a reason: the host has read it and closed within this
 # A new player of a continued game given a returning player's place (a master before the add-player rule): it leaves that
 # place at once and asks again every PLACE_EVERY_S, at most PLACE_WAIT_S, until a new player's place is free (the returning
 # players are in, or the game runs and a place for players who join while it runs is free). Cancel ends the wait.
@@ -286,7 +289,7 @@ class JoinJob(netplay.Job):
 
     def failing(self, lines):
         """The host's page says why this join failed (the step left with: netplay.away_rows)."""
-        why = ' '.join(str(line) for line in lines if line)[:netplay.STEP_WHY_MAX]
+        why = (getattr(self, 'why_there', '') or ' '.join(str(line) for line in lines if line))[:netplay.STEP_WHY_MAX]
         self.leave_step = {'what': 'error', 'why': why or 'the join failed'}
         self.tell_step('error', why=why or 'the join failed')
 
@@ -500,7 +503,7 @@ class JoinJob(netplay.Job):
         self.on_end(lambda: self.leave(game))
         self.on_stall(lambda: self.leave(game))   # a job let go by the stall limit gives its slot up at once
         self.step_sender = netplay.StepSender(lambda step: master.step(game['game_id'], game['ticket'], step),
-                                              netplay.master_error_types(self.net), self.flow.log)
+                                              netplay.master_error_types(self.net), self.flow.log, client=master)
         self.tell_step('lookup')
         self.flow.game_seen(game['game_id'], game['slot'], game['players_max'], 'join')
         game['heartbeat'] = netplay.Heartbeat(master, game['game_id'], game['ticket'], netplay.master_error_types(self.net),
@@ -520,6 +523,7 @@ class JoinJob(netplay.Job):
                 game['players_max'] = int(manifest['players_max'])
             game['late'] = game['slot'] in game['open']
             game['new_rows'] = {}
+            self.player_no = game['slot']
             self.check_dlcs_manifest(manifest.get('dlcs'))
             self.check_mods_manifest(manifest.get('mods'))
             self.reach_over_vlan(game, joined.get('vlan'))
@@ -1111,6 +1115,9 @@ class JoinJob(netplay.Job):
                               f'{type(error).__name__}: {why}' + ('; its partial files deleted' if not refused else ''))
                 if refused or attempt == DOWNLOAD_TRIES:
                     on_pc = isinstance(error, OSError) and not hasattr(error, 'code')
+                    if getattr(error, 'slow_down', False):   # Job.while_busy has waited its minutes
+                        raise netplay.JobFailed(f'The server was too busy for this address: the download of {name} did not begin.',
+                                                'Several players behind one internet address asked it at once. Try again.') from None
                     raise netplay.JobFailed(f'The download of {name} from {source} failed' + (' on this PC' if on_pc else '')
                                             + f': {why}',
                                             'Another program may hold the file (a second X4 Online, an antivirus): close it, '
@@ -1544,14 +1551,28 @@ class JoinJob(netplay.Job):
             return
         self._compare_dlcs(used, installed, leaves_out=True)
 
+    def x4_runs_them(self, missing=()):
+        """The DLCs of the host's game are in this PC's X4 too, by X4's own word (netplay.Backend.not_loaded_dlcs): it may come
+        after the check of the folders, while this player waits for the Start. 29 Dec: seven folders, X4 ran with five of them,
+        the check saw seven, and X4 refused the save in the load. missing: what the check of the folders lacks beside them."""
+        from . import nethost
+        lacks = set(nethost.not_loaded_here(self.flow.backend)) & set(getattr(self, 'dlcs_used', ()))
+        if lacks:
+            lacks = sorted(lacks | set(missing))
+            self.why_there = dlcs.there(lacks)
+            raise netplay.JobFailed(*dlcs.lacks_lines(lacks))
+
     def _compare_dlcs(self, used, installed, leaves_out=False):
         self.flow.log('netplay: DLC check: the host\'s game %s, this PC %s' % (
             ','.join(sorted(used)) or '-', ','.join(sorted(installed)) or '-'))
         missing, extra, other = x4game.dlc_mismatch(used, installed)
+        self.dlcs_used = tuple(used)   # looked at again when X4 says what it runs with (x4_runs_them)
+        self.x4_runs_them(missing)
         if missing and set(missing) & x4game.NOT_IN_VIEWS:   # installed, switched off here (X4LS_DLC_OFF)
             raise netplay.JobFailed(f'The host\'s game uses DLC this PC switches off: {x4game.dlc_names(missing)}.',
                                     f'Every player needs the same DLCs: take them out of {x4game.DLC_OFF_ENV}, then join again.')
         if missing:
+            self.why_there = dlcs.there(missing)
             raise netplay.JobFailed(f'The host\'s game uses DLC this PC does not have: {x4game.dlc_names(missing)}.',
                                     'Every player needs the same DLCs: install them in Steam, then join again. Or the host '
                                     'starts a new game with them off: Host, DLC packs.')
@@ -1612,6 +1633,15 @@ class JoinJob(netplay.Job):
                 self.flow.mods_missing(problems)   # the page's "Get this game's mods" for the Workshop items among them
             raise netplay.JobFailed(problems[0]['line'], *[p['line'] for p in problems[1:]][:3])
         mods.activate(entries, borrowed=True)
+        if mods.unread_line():
+            self.flow.log('netplay: ' + mods.unread_line())
+        apart = mods.unread_apart(wanted)
+        if apart:
+            mods.activate([])
+            self.flow.log('netplay: the PCs do not read the same mod scripts: ' + ', '.join(
+                f"{mod['folder']}: here {mine or 'all'}, at the host {theirs or 'all'}" for mod, mine, theirs in apart))
+            self.why_there = mods.unread_there(apart)
+            raise netplay.JobFailed(*mods.unread_lines(apart, getattr(self, 'player_no', 0)))
         self.flow.log('netplay: this PC runs the game\'s mods: ' + ', '.join(f"{e['folder']} ({e['path']})" for e in entries))
         if hasattr(self.flow, 'refresh_host_starts'):
             self.flow.refresh_host_starts()
@@ -1627,6 +1657,7 @@ class JoinJob(netplay.Job):
                   progress={'what': 'session', 'done': 1.0})
         self.page = self.page_up(netplay.PAGE_UP_WAIT_S)
         self.check()
+        self.x4_runs_them()
 
     def own_card(self):
         """The custom start card this player brings (customstarts.my_card), or None; a card that cannot be made is
@@ -1771,6 +1802,7 @@ class JoinJob(netplay.Job):
         line = netplay.line_beside(game['master'], self.net, self.flow.log)
         while True:
             self.check()
+            self.x4_runs_them()
             if not game.get('line_note') and (line() or line.silent()):
                 game['line_note'] = LINE_CHANGES if line() else netplay.NO_PACKETS
             if watch.gone() or game.get('room') and watch.over():
@@ -1792,6 +1824,8 @@ class JoinJob(netplay.Job):
                     continue
             players_max = files.players if files is not None else int(game.get('players_max') or 0)
             players = netplay.player_rows(answer)
+            if players:
+                game['here'] = [row['slot'] for row in players]
             game['host_slot'] = netplay.host_slot_of(players, game.get('host_slot', 1))
             stamp = (answer or {}).get('stamp')
             fresh = not isinstance(stamp, int) or stamp > game.get('took_stamp', -1)   # an answer from after own Take
@@ -1883,7 +1917,8 @@ class JoinJob(netplay.Job):
                                     window=start.get('window'), host_slot=game.get('host_slot', 1), files_port=files_port,
                                     arm_shift=shift, path=start.get('path') or '',
                                     join_start=self.chosen_start(), join_fresh=self.fresh_join(),
-                                    over=game['watch'].over if game.get('late') and game.get('watch') is not None else None)
+                                    over=game['watch'].over if game.get('late') and game.get('watch') is not None else None,
+                                    here=tuple(game.get('here') or ()))
 
     @staticmethod
     def lobby_port(start, game):
@@ -2265,6 +2300,7 @@ class JoinJob(netplay.Job):
             game['manifest'] = manifest
             game['open'] = tuple(sorted(int(slot) for slot in manifest.get('open_slots') or ()))
             game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
+            self.player_no = game['slot']
             self.check_dlcs_manifest(manifest.get('dlcs'))
             self.check_mods_manifest(manifest.get('mods'))
             self.flow.log('netplay: joined pending LAN lobby (manifest verified, 0 MB downloaded): waiting for host Start')
@@ -2277,12 +2313,19 @@ class JoinJob(netplay.Job):
         return sock, lines, game, files
 
     def lan_leaving(self, sock):
-        """Before the LAN host's connection closes: why (X4's restart, an error), for the host's page."""
+        """Before the LAN host's connection closes: why (X4's restart, an error), for the host's page. The host reads it to
+        its end first: a connection closed over a line of the host's nobody read is a reset, and Windows throws away with
+        it what the host had not read yet, the reason too ("player 2 left" was all it knew)."""
         step = getattr(self, 'leave_step', None)
         if step and getattr(self, 'step_sender', None) is not None:
             try:
                 lobby.send(sock, {'step': step})
-            except OSError:
+                sock.shutdown(socket.SHUT_WR)
+                end = time.monotonic() + LEAVE_READ_S
+                while time.monotonic() < end:
+                    if select.select([sock], [], [], 0.1)[0] and not sock.recv(65536):
+                        break
+            except (OSError, ValueError):   # ValueError: closed on this side already
                 pass
 
     def refused(self, answer, sock, address, tcp_port):
@@ -2392,6 +2435,7 @@ class JoinJob(netplay.Job):
         claim = list(claim)
         while True:
             self.check()
+            self.x4_runs_them()
             for message in lines.poll():
                 if not isinstance(message, dict):
                     continue
@@ -2527,7 +2571,8 @@ class JoinJob(netplay.Job):
                                     arm_at=arm_at, overlay=files.overlay, snapshot=files.snapshot, mode='lan',
                                     adaptive=session.adaptive_window(files.overlay), host_slot=host_slot,
                                     late=late, files_port=files_port,
-                                    join_start=self.chosen_start(), join_fresh=self.fresh_join())
+                                    join_start=self.chosen_start(), join_fresh=self.fresh_join(),
+                                    here=tuple(row['slot'] for row in game.get('players') or ()))
 
 
 def listed_shas(listed):

@@ -229,9 +229,12 @@ in the refuse list since the first stock mode, for player 1 too, while the same 
 - **The last item again 0x15e..0x160** (of any kind, of the satellite kind, of the mine kind). X4 keeps the three macros in
   its player entity (`+0x8a708`, `+0x8a710`, `+0x8a718`), saved with it; the entities of slots 2..N are the gate's own and
   in no save, so a joiner does not have them and would not launch. So the key is the presser's PC's (`pstk_repeat_key`):
-  `ui_compslot/c_kept_repeat.h` reads the macro there and sends the launch by its name, as the ship menu's (`uirep_call`,
+  `ui_compslot/c_kept_repeat.h` reads the presser's own macro and sends the launch by its name, as the ship menu's (`uirep_call`,
   LaunchSatellite and its like, which end in the same cores). None aboard: X4's handler runs with the word empty (its sound).
-  After a resync players 2 to N have no last item until they put one out.
+  The local display keeps the universe pointer on player 1. Its presentation scope supplies the occupied ship,
+  but omits those three words. For slots 2 to N read the slot's own player, check its ship against the occupied
+  ship and preserve player 1's word when playing the sound. After a resync players 2 to N have no last item
+  until they put one out.
 - **Comm 0x81** is the player's own PC's (`pstk_verdict`: local with the conversation family). X4's handler `0x3570d0`
   would start the talk on that PC alone; `ui_compslot/c_kept_comm.h` asks X4 whether the talk is possible and hands the
   target's pilot to the Lua core, which starts the conversation as it does for a person clicked on foot. X4's no runs X4's

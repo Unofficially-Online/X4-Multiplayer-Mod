@@ -5,6 +5,8 @@
 #define FNOT_POST_EVENT 0x99a3f0u /* EventSource::PostEvent(source, event, time, immediate) */
 #define FNOT_IS_PLAYERS 0xf08b0u  /* U::IsPlayerOwned: the object is the player faction's */
 #define FNOT_PAGE 0x1000u
+#define FNOT_ATTACKED 19u     /* the attacked object's question */
+#define FNOT_ATTACKED_POST 17u /* its post */
 #define FNOT_STUB 16u /* jmp [rip]; the target: one stub per site */
 /* A question: a call of FNOT_IS_PLAYERS (5 bytes) or inline (6); answer 0 only records. */
 typedef struct {

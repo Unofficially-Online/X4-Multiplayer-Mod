@@ -234,6 +234,7 @@ apply tick every client checks the click against the world of that tick and then
 | Research: start, cancel | `StartResearch` / `ClearProductionItems` on a module of the player's | as above |
 | Terraforming: start, abort | X4's own `Can...` check, then the call | as above |
 | Cancel on a station's ware reservation | the reservation both clients see (ship, ware, amount, direction) is found again and cancelled | as above |
+| The embassy: an agent's ship, a diplomatic action's start and abort, an event's agent and answer | X4's own call after the page's own checks; the wares come from the headquarters' store, then from the player who clicked | player faction (one company: every player; own companies: player 1 alone so far) |
 
 A start's own inventory (kit part `inventory`) is added to the player who took the start: eight ticks into the
 session, or twelve ticks after the hand-over for a player who joins. On a client of slots 2..N the menus read

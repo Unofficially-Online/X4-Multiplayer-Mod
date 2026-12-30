@@ -460,6 +460,7 @@ D.ON={
  {'native_gate_mod_answers',true,'native_gate_mod_options native_gate_ui_replay~events','one answer to one question of a mod: its scripts run on every PC and ask the Lua of every PC, one PC answers (the asked player, else the host), and what a mod writes into a notebook is an order at one step; nothing without a mod that has Lua'},
  {'native_gate_transfer_stations',true,'native_gate_transfer','own companies: a player gives another player a station of its company (the map: Give to), with its manager, workforce, wares and the ships under its command; never a headquarters, a mission station or one being built'},
  {'native_gate_research_known',true,'native_gate_research_per_faction','a research unhidden by a script of slot k (a Timelines reward such as the Odachi) shows in the research menu of the company of slot k: the researchables list goes with the library (proven live 15 Dec)'},
+ {'native_gate_diplomacy_company',true,'native_gate_research_per_faction','influence and diplomacy agents belong to a company as its research does: what any player of a shared company earns or hires is on the one embassy page, with own companies each page shows its own'},
  {'native_gate_userdata_view',true,'','the profile userdata is one table of the session: it starts empty on every client (each client keeps its own keys for its menus), MD writes it alike everywhere, a menu write stays on its client, a joiner gets the session table (Windows gate)'},
  {'native_gate_timelines',true,'native_gate_missions_per_player native_gate_ui_replay~events','every player gets the main-game Timelines rewards its own profile earned (its launcher reads its own userdata): its own abandoned ships, their paint mods, research and blueprints, the Khaak cache; the sectors open when any player has them (our own MD, notifications on the owner client only)'},
  {'native_gate_pilot_present_walk_hud',true,'native_gate_pilot_present native_gate_pilot_foot_slots','no cockpit HUD and no radar on a player 2+ own screen while that player walks'},
@@ -493,6 +494,7 @@ D.ON={
  {'native_gate_md_fullscreen',true,'native_gate_md_media','a mission full-screen cutscene (a story scene camera shot) shows, with the hidden HUD and its input context, on its owner screen only; the other players keep their own view, HUD and controls'},
  {'native_gate_conversation_slots',true,'native_gate_missions_per_player native_gate_ui_replay~conversation','a conversation belongs to the player who started it: players 2..N talk, answer and hire as player 1 does (one conversation in the world at a time)'},
  {'native_gate_player_groups',true,'native_gate_pilot_stock_slots','the stock scripts lists of the player ship, container and controlled object hold every player (scans, docking and damage notices, cover count for all)'},
+ {'native_gate_guilds_per_player',true,'native_gate_missions_per_player native_gate_player_groups','the war guilds, the trade guilds and the pirates pact offer their missions to every player: own offers, one own running mission and an own pause of five minutes behind a cancelled one (X4 keeps one of each for its one player)'},
  {'native_gate_scan_long',true,'native_gate_pilot_stock_slots','the long-range scan for every player: the mode for players 2+, the charge on the secondary trigger, the send at its release'},
  {'native_gate_scan_mode',true,'native_gate_pilot_stock_slots','the scan mode for every player: its key is shared, players 2+ get the mode on their own player'},
  {'native_gate_scan_mode_hud',true,'native_gate_scan_mode','each player sees its own ship scan and no other: the HUD scan bar with its done and aborted sounds for players 2+, never another player scan on it'},
@@ -631,6 +633,8 @@ D.ON={
  {'native_gate_save_adapt',true,'','the periodic saves keep their holds under 2% of the play time: after each save the next is the first multiple of the interval from T + hold/0.02 on, at most 6 intervals (each client sends its X4 save time in the save input section; PERIODIC_SAVE_NEXT rows); the players own X4 autosave settings are untouched'},
  {'native_gate_save_notice',true,'native_gate_chat','a timed save said in the log and the open chat box 5 s before it (Autosaving in 5 s) and after it with its stop (Autosaved in 2.8 s), on every client; nothing on the HUD'},
  {'native_gate_company_vision',true,'native_gate_faction_discover','own companies: each company sees by its own assets: a scout reveals the sector for its own company (ON for 0.27.2.2 by main 19 Dec 10:59: mv5c + mv5d fix the owner reports; known issue: a sector explored by one company can also appear on the map of the other)'},
+ {'native_gate_company_known',true,'native_gate_company_vision','own companies: a ship or station is known to its own company from the moment it belongs to it, as X4 does for player 1 (without: a ship player 2 bought is called Unknown Ship on his own pages until a radar sees it)'},
+ {'native_gate_company_attacked',true,'native_gate_faction_notices','own companies: X4 tells the player whose ship or station is attacked (the logbook, the ticker, the pilot), as it tells player 1 of his (without: only player 1 is ever told)'},
 }
 -- Why a '!' conflict won (added to the skip reason).
 D.CONFLICTS={
@@ -1154,6 +1158,7 @@ D.TUNING={
  {'native_gate_chat_keys','this client chat keys: a list of X4 keycode names, characters or virtual keys (launcher chatkeys.py: the player choice, else / and \\, keys the player own controls bind swapped; probe: / and \\, or the keys /chatkey kept in this profile)'},
  {'native_gate_chat_switched','the chat keys the launcher swapped for this player (a list of {key=<X4 keycode name>, action=<X4 action id>}: one start line says so)'},
  {'native_gate_chat_told','one line of the launcher for the own player of this PC in the chat, once for an id: {id=<any>, text=<English>} (framegen.py: the frame generation of X4 on a Linux PC; presentation only)'},
+ {'native_gate_not_here','the places nobody sits in as this session begins, a list of slots (launcher nothere.py): the chat says nothing of them; presentation only'},
  {'native_gate_nametags','floating Minecraft-style player nametags above remote ships, walking avatars and MapMenu (default on; false disables, /nametags toggles live; presentation only)'},
  {'native_gate_join_capture_threads','a join saver: worker threads of the world side table capture (gate: half the processors, at most 8; 0: all on the main thread)'},
  {'native_gate_join_save_level','a join saver: X4 compresses the join save at this deflate level (1..9); unset/0, the default: X4 writes it raw and the writer thread gzips it (run d8, 5 Dec: 2.07 s against 2.81 s at level 1, a third smaller)'},
@@ -1162,7 +1167,7 @@ D.TUNING={
 D.SESSION={'native_gate_test','native_gate_clients','native_gate_player_identity_plan','native_gate_relay_host','native_gate_arm_timeout_ms','native_gate_first_wait_ms',
  'native_gate_arm_at','native_gate_story','native_gate_plot_first','native_gate_plot_ready','native_gate_milestones','native_gate_continue','native_gate_plot_owned',
  'native_gate_left_out','native_gate_input_priority','native_gate_defaults','native_gate_seta_skip','native_gate_server_slot','native_gate_late_slots',
- 'native_gate_play_resync','native_gate_play_restart','native_gate_start_catalog'}
+ 'native_gate_play_resync','native_gate_play_restart','native_gate_webmap_log','native_gate_start_catalog'}
 -- Stop reasons the probe names in its info line (docs/LOCKSTEP-REGISTRY.txt, section 4; tests check them).
 D.STOP_REASONS={[1]='the relay stopped the session',[2]='not the main thread or loading at start',[3]='load or state mismatch',
  [4]='dt or report tick error',[5]='clock drift',[6]='window closed',[7]='relay timeout',[8]='socket error',[10]='start refused',

@@ -4,6 +4,7 @@
 // Modules (one line each, sorted).
 pub mod foot_figure;
 pub mod foot_predict;
+pub(crate) mod person_door;
 pub mod pilot_foot;
 pub mod pilot_foot_agent;
 pub mod pilot_foot_body;

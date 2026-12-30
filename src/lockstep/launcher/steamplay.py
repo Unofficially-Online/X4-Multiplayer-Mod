@@ -1484,9 +1484,24 @@ class HelperBackend(netplay.Backend):
 
     def installed_dlcs(self):
         try:
-            return game.installed_dlcs(self.helper.x4_folder())
+            packs = game.installed_dlcs(self.helper.x4_folder())
         except (SystemExit, OSError, ValueError):
             return None
+        return {name: version for name, version in packs.items() if name not in self.not_loaded_dlcs()}
+
+    def x4_has(self, here, off):
+        """The player's own X4 says it here. A pack switched off in his own profile is on in the multiplayer one: only a pack
+        X4 does not know at all counts as missing."""
+        from . import dlcs
+        try:
+            given = game.installed_dlcs(self.helper.x4_folder())
+        except (SystemExit, OSError, ValueError):
+            return ()
+        self.lacks = dlcs.not_loaded(given, here)
+        return self.lacks
+
+    def not_loaded_dlcs(self):
+        return tuple(getattr(self, 'lacks', ()))
 
     def installed_mods(self):
         """{folder: entry} of the mods this PC has for its X4 (mods.installed), None when its X4 is not found."""
@@ -1733,7 +1748,7 @@ class ContinueHandOver(netplay.Job):
         installed_fn = getattr(self.flow.backend, 'installed_dlcs', None)
         nethost.check_continue_dlcs(saved.get('save'), installed_fn() if callable(installed_fn) else None, self.flow.log)
         if callable(getattr(self.flow, 'activate_saved_mods', None)):
-            self.flow.activate_saved_mods(saved)
+            self.flow.activate_saved_mods(self.flow.with_added_mods(saved, self.request))
         self.show('preparing', f"Getting the saved game {saved['game_name'] or saved['label']} ready...",
                   progress={'what': 'session', 'done': 0.0})
         self.step('making the continued session from the save')

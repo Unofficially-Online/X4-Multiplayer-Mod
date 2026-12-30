@@ -386,6 +386,7 @@ x4::c_api! {
         fpres_ui_owner_answers: Volatile<i64> = STATE.ui_owner_answers;
         fpres_why: CText = STATE.why;
         fpres_vision_on: c_int = STATE.vision_on;
+        fpres_own_known: c_int = STATE.own_known;
         fpres_vision_installed: c_int = STATE.vision_installed;
         fpres_view_slot: c_uint = STATE.view_slot;
         fpres_view_company: Volatile<i64> = STATE.view_company;
@@ -421,6 +422,7 @@ x4::c_api! {
         fn fpres_vision_seen(company: c_uint) -> i64 = vision_apply::counter(&vision_apply::SEEN, company);
         fn fpres_vision_credited(company: c_uint) -> i64 = vision_apply::counter(&vision_apply::CREDITED, company);
         fn fpres_vision_sources(company: c_uint) -> i64 = vision_apply::counter(&vision_apply::SOURCES, company);
+        fn fpres_vision_own_known(company: c_uint) -> i64 = vision_apply::counter(&vision_apply::OWN_KNOWN, company);
         fn fpres_arm() -> c_int = flag(presence_arm::arm());
         fn fpres_restore() = presence_arm::restore();
         fn fpres_enter(slot: c_uint) -> c_int = flag(scope_apply::enter(slot));

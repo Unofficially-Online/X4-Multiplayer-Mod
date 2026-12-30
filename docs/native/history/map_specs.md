@@ -56,3 +56,14 @@ counts the same calls and lets them through.
 
 Fail closed: the entry is pinned (its 0x2be bytes) and checked at every arm; the hook is checked every gate tick (lost:
 stop reason 255) and restored at the stop.
+
+## 30 Dec 2026: one more build on one PC (X4MP_REQUEST_LIVES)
+
+In nine of nine games in which player 1 left a fight's sector every 100 steps, a ship nobody was near any more stood
+elsewhere in the radar's copy on one PC, by up to 10 m, from the row of 380 on; once a wreck by 6 m. Test rows that name
+the requests (X4MP_PLACE_ROWS) showed why: behind a player's leave his PC alone asks a zone for its parts (kind 7, flags
+4), because an effect of its own picture goes. X4 merges a request into the entry of the same kind and begins its time
+anew (0x3d5180), so between the two builds of a request for places (flags 0x19) the ships below got a third place.
+
+Now `lives.rs` remembers such a merge with its own flags; behind the next build the entry keeps these alone. Each request
+is built twice, as without the other one. The part's list goes into both copies as before.

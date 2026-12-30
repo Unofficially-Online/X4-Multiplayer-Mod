@@ -38,6 +38,8 @@ pub static SOURCES: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPA
 pub static SEEN: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
 /// Live-view discoveries credited per company (k - 1; interlocked; the status row).
 pub static CREDITED: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
+/// Owner updates that made an asset known to its own company, per company (k - 1; interlocked; the status row).
+pub static OWN_KNOWN: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
 /// Capacity of the pending first-seen `SetKnown` batch drained on the main thread each step: a join tells all that every
 /// company sees at once.
 const PENDING_MAX: usize = 1 << 14;
@@ -143,7 +145,26 @@ pub fn source(object: Opaque) -> u8 {
     let last = HELD_TO.load(Ordering::Acquire);
     let is_held = last != 0 && c_api::tick() <= last;
     let note = if is_held { count_source } else { note_source };
-    x4 | u8::from(note(object, runtime_id(object), x4) > 1)
+    let company = note(object, runtime_id(object), x4);
+    if company > 1 && STATE.own_known.is_set() {
+        own_known(object, company);
+    }
+    x4 | u8::from(company > 1)
+}
+
+/// Company `company`'s asset known to its own company at its owner update (SIMULATION-AFFECTING). X4 does that right
+/// behind the source test, but for the player faction alone (the object, its zone, sector and cluster): a ship that
+/// player 2..N's company bought or was given had no name on his pages ("Unknown Ship") until some radar saw it.
+fn own_known(object: Opaque, company: usize) {
+    let owner = c_api::owner_of(object);
+    let at = Address::new(object.value());
+    if let Some(test) = STATE.set_known_test.get() {
+        c_api::set_known_by_test(test, at, owner);
+    } else {
+        c_api::set_known(Address::new(at.load_plain::<usize>()), at, owner);
+    }
+    OWN_KNOWN[company - 1].fetch_add(1, Ordering::SeqCst);
+    super::discover_apply::discover(object);
 }
 
 /// The company `object` (its runtime ID `id`) is a radar source of, 0 none: counted, not noted (`hold_to`).
@@ -700,7 +721,7 @@ pub fn clear() {
     for t in &SOURCE_COMPANY {
         t.store(0, Ordering::SeqCst);
     }
-    for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()) {
+    for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()).chain(OWN_KNOWN.iter()) {
         t.store(0, Ordering::SeqCst);
     }
     clear_pending();

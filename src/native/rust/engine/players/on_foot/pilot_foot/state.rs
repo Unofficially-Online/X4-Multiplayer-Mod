@@ -116,6 +116,8 @@ pub struct State {
     pub lua_menus_tick: Cell<u64>,
     /// Successive passes with an unexplained hold.
     pub stale_run: Cell<u32>,
+    /// The holds of the last run that nobody claimed.
+    pub stale_left: Cell<u32>,
     /// An opening diagnostic has been sent for this episode.
     pub stale_on: Flag,
     /// A one-shot local request after closing the chat.
@@ -126,6 +128,8 @@ pub struct State {
     pub stale_episodes: AtomicI64,
     /// Passes that met the recovery condition.
     pub stale_passes: AtomicI64,
+    /// Passes of another player's talk in which such holds did not take the walking keys.
+    pub stale_kept: AtomicI64,
     /// Manual requests received by Lua.
     pub unstuck_calls: AtomicI64,
     /// SPACE edges not recorded as this client's own.
@@ -230,11 +234,13 @@ pub static STATE: State = State {
     lua_menus: Cell::new(-1),
     lua_menus_tick: Cell::new(0),
     stale_run: Cell::new(0),
+    stale_left: Cell::new(0),
     stale_on: Flag::new(false),
     unstuck_due: Flag::new(false),
     load_enabled: Flag::new(false),
     stale_episodes: AtomicI64::new(0),
     stale_passes: AtomicI64::new(0),
+    stale_kept: AtomicI64::new(0),
     unstuck_calls: AtomicI64::new(0),
     k1_ignored: AtomicI64::new(0),
     k1_fixed: AtomicI64::new(0),

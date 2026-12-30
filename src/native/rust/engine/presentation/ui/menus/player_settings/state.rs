@@ -74,6 +74,8 @@ pub struct Counters {
     pub reads_stock: [AtomicI64; 3],
     /// Getter arguments rewritten (pss_rewrites).
     pub rewrites: AtomicI64,
+    /// Getter arguments left as they are: the names are exchanged (pss_exchanged).
+    pub exchanged: AtomicI64,
     /// Tables filled (pss_fills).
     pub fills: AtomicI64,
     /// Wares pushed into filled tables (pss_fill_wares).
@@ -161,6 +163,7 @@ pub static STATE: State = State {
         reads_player: [ZERO; 3],
         reads_stock: [ZERO; 3],
         rewrites: ZERO,
+        exchanged: ZERO,
         fills: ZERO,
         fill_wares: ZERO,
         swap_refused: ZERO,

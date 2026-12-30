@@ -261,7 +261,8 @@ class CoreTests(unittest.TestCase):
             return 'r1',a
           end
           function menu.buttonInstallMod() env.TransferPlayerMoneyTo(1,shipyard);error('boom') end
-          MENUS={menu,{name='MapMenu',buttonSellShips=function() env.TransferMoneyToPlayer(70,shipyard,'sellship') end},{name='OtherMenu',buttonConfirm=function() end}}
+          MENUS={menu,{name='MapMenu',contextMenuData={totalprice=70,shipyard=shipyard,ships={{make_id('100'),{}}}},
+            buttonSellShips=function() env.TransferMoneyToPlayer(70,shipyard,'sellship') end},{name='OtherMenu',buttonConfirm=function() end}}
           before_money=env.TransferPlayerMoneyTo
           B.frame(40);B.frame(41)
         ''')
@@ -328,6 +329,225 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(any('UI_REPLAY_APPLIED tick=50 slot=2 op=80 result=refused' in line for line in logs))
         self.assertEqual(g.BYPASS, 0)
         self.assertFalse(lua.eval('B.applying'))
+
+    def test_four_value_build_step_only_keeps_the_native_linux_payment_path(self):
+        for platform, expected in (('linux', 1), ('windows', 0)):
+            with self.subTest(platform=platform):
+                lua, g = lua_client()
+                g.host_os = platform
+                lua.execute(r'''
+                  gate.platform=function() return host_os end
+                  B=new_build()
+                  local pay=X4LAN_UI_REPLAY_CORE.encode_call
+                  local offer=assert(pay({500,make_id('200'),'sellship'},3,R.ctx))
+                  PARTS={aa=1}
+                  STEPS={{'lua',2,offer,0},{'done','batch seq=0 records=1'}}
+                  DUE={[50]='1:80:aa'}
+                  R.apply(50)
+                ''')
+                self.assertEqual(len(uirep.values(g.stock_calls)), expected)
+
+    def test_sale_requires_both_replay_families_before_the_menu_or_script_can_pay(self):
+        for mask, missing in ((4096, 'assets'), (8192, 'build'), (8192 + 1024, 'build')):
+            with self.subTest(mask=mask):
+                lua, g = lua_client()
+                g.mask = mask
+                lua.execute(r'''
+                  calls=0
+                  local yard=make_id('200')
+                  local function confirm()
+                   calls=calls+1
+                   env.TransferMoneyToPlayer(70,yard,'sellship')
+                  end
+                  MENUS={{name='MapMenu',buttonSellShips=confirm,
+                    contextMenuData={totalprice=70,shipyard=yard,ships={{make_id('100'),{}}}}}}
+                  B=new_build({mask=mask})
+                  B.frame(40)
+                  MENUS[1].buttonSellShips()
+                  B.with_scope('script.sell',confirm)
+                ''')
+                self.assertEqual(g.calls, 0)
+                self.assertFalse(uirep.values(g.stock_calls))
+                self.assertFalse(uirep.values(g.build_added))
+                for name in ('MapMenu.buttonSellShips', 'script.sell'):
+                    self.assertTrue(any(f'op={name} why=needs_{missing}' in s for s in uirep.values(g.logs)))
+
+    def test_only_the_native_linux_gate_still_captures_sales_without_a_native_selection(self):
+        both = 4096 + 8192
+        for platform, mask, expected in (('linux', 4096, [3]), ('linux', both, [3]), ('windows', both, [])):
+            with self.subTest(platform=platform, mask=mask):
+                lua, g = lua_client()
+                g.host_os = platform
+                g.mask = mask
+                lua.execute(r'''
+                  calls={}
+                  gate.platform=function() return host_os end
+                  gate.ui_build_add=function(...) calls[#calls+1]=select('#',...);return 1 end
+                  MENUS={{name='MapMenu',buttonSellShips=function()
+                   env.TransferMoneyToPlayer(70,make_id('200'),'sellship')
+                  end}}
+                  B=new_build({mask=mask})
+                  B.frame(40)
+                  MENUS[1].buttonSellShips()
+                ''')
+                self.assertEqual(uirep.values(g.calls), expected)
+
+    def test_sale_accepts_exact_numeric_ids_and_encodes_the_yard_as_a_component(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local ffi=require('ffi')
+          local q={totalprice=70,shipyard=200,ships={{100,{}}}}
+          local menu={name='MapMenu',contextMenuData=q}
+          function menu.buttonSellShips() env.TransferMoneyToPlayer(q.totalprice,q.shipyard,'sellship') end
+          MENUS={menu}
+          B=new_build()
+          local add=gate.ui_build_add
+          selections={}
+          gate.ui_build_add=function(id,hex,scope,manifest)
+           if manifest then
+            assert(#manifest==16 and scope==1 and id==2)
+            local words=ffi.new('uint64_t[2]')
+            ffi.copy(words,manifest,16)
+            selections[#selections+1]=tostring(words[0])..'/'..tostring(words[1])
+           end
+           return add(id,hex)
+          end
+          B.frame(40)
+          price=X4LAN_UI_REPLAY_CORE.encode_call({70,200ULL,'sellship'},3,R.ctx)
+          menu.buttonSellShips()
+          env.ConvertIDTo64Bit=function(u) return tonumber(ids[u]) end
+          q.ships[1][1]=make_id('100')
+          menu.buttonSellShips()
+          for _,bad in ipairs({0,-1,1.25,2^53,math.huge,0/0}) do
+           q.ships[1][1]=bad
+           menu.buttonSellShips()
+          end
+          q.ships[1][1]=100
+          q.shipyard=2^53
+          menu.buttonSellShips()
+        ''')
+        self.assertEqual(uirep.values(g.selections), ['200ULL/100ULL'] * 2)
+        self.assertEqual(uirep.values(g.build_added), ['2:' + g.price] * 2)
+        self.assertEqual(sum('why=incomplete_sale' in s for s in uirep.values(g.logs)), 7)
+
+    def test_sale_capture_binds_the_exact_yard_and_all_eligible_hulls_without_changing_the_payment(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local ffi=require('ffi')
+          local yard=make_id('200')
+          local high=9007199254740993ULL
+          -- The game requires a char pointer even when ffi.string gets an explicit size.
+          local original_string=ffi.string
+          ffi.string=function(p,n)
+            assert(not ffi.istype('uint64_t[?]',p),'X4 requires a char pointer')
+            return original_string(p,n)
+          end
+          local function row(id) return {id,{}} end
+          local quoted={{100ULL,{'Equip'}},row(high),row(high+1ULL)}
+          local menu={name='MapMenu',contextMenuData={totalprice=70,shipyard=yard,ships=quoted}}
+          function menu.buttonSellShips() env.TransferMoneyToPlayer(70,yard,'sellship') end
+          MENUS={menu}
+          B=new_build()
+          local add=gate.ui_build_add
+          manifests={}
+          gate.ui_build_add=function(id,hex,scope,manifest)
+           if manifest then
+            assert(id==2 and scope==1)
+            local words=ffi.new('uint64_t[?]',#manifest/8)
+            ffi.copy(words,manifest,#manifest)
+            manifests[#manifests+1]={#manifest/8,tostring(words[0]),tostring(words[1]),tostring(words[2])}
+           end
+           return add(id,hex)
+          end
+          B.frame(40)
+          price=X4LAN_UI_REPLAY_CORE.encode_call({70,yard,'sellship'},3,R.ctx)
+          menu.buttonSellShips()
+          local q=menu.contextMenuData
+          q.shipyard=make_id('100');menu.buttonSellShips()
+          q.shipyard=yard;q.ships=nil;menu.buttonSellShips()
+          q.ships={{100ULL,{'Equip'}}};menu.buttonSellShips()
+          q.ships={}
+          for i=1,254 do q.ships[i]=row(high+i) end
+          menu.buttonSellShips()
+          q.ships[255]=row(high+255);menu.buttonSellShips()
+          B.with_scope('script.buy',function() env.TransferMoneyToPlayer(7,yard,'refund') end)
+        ''')
+        self.assertEqual(len(uirep.values(g.manifests)), 2)
+        self.assertEqual(uirep.values(g.manifests[1]), [3, '200ULL', '9007199254740993ULL', '9007199254740994ULL'])
+        self.assertEqual(g.manifests[2][1], 255)
+        self.assertEqual(uirep.values(g.build_added)[:2], ['2:' + g.price] * 2)
+        self.assertEqual(len(uirep.values(g.build_added)), 3)  # two sale quotes plus the independent refund
+        self.assertEqual(sum('why=incomplete_sale' in s for s in uirep.values(g.logs)), 4)
+        self.assertEqual(uirep.values(g.notices), [g.X4LAN_UI_BUILD_CORE.SALE_INCOMPLETE])
+
+    def test_script_sale_supplies_the_same_quote_for_one_hull(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local ffi=require('ffi')
+          local high=9007199254740993ULL
+          local convert=env.ConvertStringTo64Bit
+          env.ConvertStringTo64Bit=function(v) return v=='9007199254740993' and high or convert(v) end
+          local tools={gate=gate,C=C,env=env,ffi=ffi,slot_id=function(i) return i==1 and 100ULL or high end,
+            saved_id=function(s) return s=='yard' and 200ULL or 300ULL end}
+          C.SellPlayerShip=function(ship,yard) assert(yard==200ULL and (ship==100ULL or ship==300ULL or ship==high)) end
+          env.GetTotalValue=function() return 500 end
+          quotes={}
+          gate.ui_build_add=function(id,hex,scope,list)
+           assert(id==2 and scope==1 and #list==16)
+           local ids=ffi.new('uint64_t[2]');ffi.copy(ids,list,#list)
+           quotes[#quotes+1]=tostring(ids[0])..'/'..tostring(ids[1])
+           return 1
+          end
+          local plan={{0,'sell','yard',1},{1,'sell','yard','ship'},{2,'sell','yard',2}}
+          B=new_build({script=X4LAN_UI_BUILD_CORE.script(plan,40,tools)})
+          B.frame(40);B.frame(41);B.frame(42)
+        ''')
+        self.assertEqual(uirep.values(g.quotes), ['200ULL/100ULL', '200ULL/300ULL', '200ULL/9007199254740993ULL'])
+        self.assertIsNone(g.B.sale_ship)
+
+    def test_sale_payment_needs_the_native_selection_and_other_payments_are_independent(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          B=new_build()
+          local pay=X4LAN_UI_REPLAY_CORE.encode_call
+          local offer=assert(pay({500,make_id('200'),'sellship'},3,R.ctx))
+          local other=assert(pay({500,make_id('200')},2,R.ctx))
+          PARTS={aa=1,bb=1,cc=1,dd=1}
+          STEPS={{'lua',2,offer,0,1},{'ran','SellPlayerShip'},{'done','batch seq=0 records=2'},
+                 {'ran','SellPlayerShip skipped=already_sold'},{'done','batch seq=1 records=2'},
+                 {'lua',2,offer,0,0},{'done','batch seq=2 records=1'},
+                 {'lua',2,other,0,0},{'done','batch seq=3 records=1'}}
+          DUE={[50]='1:80:aa;2:80:bb',[51]='1:80:cc',[52]='1:80:dd'}
+          R.apply(50);R.apply(51);R.apply(52)
+        ''')
+        self.assertEqual(uirep.values(g.lua_done), ['1:1', '1:0', '1:1'])
+        self.assertEqual(len(uirep.values(g.stock_calls)), 2)
+        self.assertIn('sellship', uirep.values(g.stock_calls)[0])
+        self.assertNotIn('sellship', uirep.values(g.stock_calls)[1])
+        # Only the local unpaired quote gets a notice. The rejected second player has their own screen.
+        self.assertEqual(uirep.values(g.notices), [g.X4LAN_UI_BUILD_CORE.SALE_REFUSED])
+
+    def test_explicitly_declined_sale_payment_stops_handover_and_a_new_attempt_can_succeed(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local calls=0
+          env.TransferMoneyToPlayer=function(a,id,why)
+           assert(why=='sellship')
+           calls=calls+1
+           if calls==1 then return false end
+          end
+          B=new_build()
+          local offer=assert(X4LAN_UI_REPLAY_CORE.encode_call({500,make_id('200'),'sellship'},3,R.ctx))
+          PARTS={aa=1,bb=1}
+          STEPS={{'lua',2,offer,0,1},{'ran','SellPlayerShip skipped=unpaid'},
+                 {'ran','SellPlayerShip skipped=unpaid'},{'done','batch seq=0 records=3'},
+                 {'lua',2,offer,0,1},{'ran','SellPlayerShip'},{'done','batch seq=0 records=2'}}
+          DUE={[50]='1:80:aa;2:80:bb'}
+          R.apply(50)
+        ''')
+        self.assertEqual(uirep.values(g.lua_done), ['1:0', '2:1'])
+        self.assertTrue(any('TransferMoneyToPlayer skipped=payment_refused' in s for s in uirep.values(g.logs)))
+        self.assertEqual(uirep.values(g.notices), [g.X4LAN_UI_BUILD_CORE.SALE_REFUSED])
 
     def test_the_receipt_joins_the_replays_and_carries_the_wallet(self):
         lua, g = lua_client()

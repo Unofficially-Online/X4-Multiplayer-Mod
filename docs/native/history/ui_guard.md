@@ -84,3 +84,12 @@ that called the caller. Its own mark of the stack may be old then, so the walk i
 The group `reads` holds functions that change nothing and are here only so that a family can claim them: the six readers of a
 rule by its number (docs/native/history/ui_faction.md). Its bit counts in the mask as the others' do, but it selects nothing: an
 entry of it is installed by a claim alone, and what the claim leaves runs as X4's.
+
+## A person put on a place past the guard (30 Dec)
+
+The guard stands at X4's functions for menus. In a players' game of 0.29.6 a mod's page put a pilot on a place without any of them:
+one pair of shared numbers was taken on that PC alone, under the page's own script, and the games were out of step from there on
+(MEASURED). By which way the page got there is not known. The door for it is no entry of the guard's table but stands at X4's own
+function, `players/on_foot/person_door`: called by a page in a session it refuses a person all PCs share, and anybody put into
+a room or ship all PCs share, and counts it (`pd_refused=`, `pd_by=` in the `BACKGROUND` row). Steps and applied calls go
+through, and a page's own person in a room of its own, whose link's numbers then come from this PC's own lists (`pd_own=`).

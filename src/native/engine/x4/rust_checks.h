@@ -2518,6 +2518,16 @@ int64_t x4rsch_const_RSCH_KNOWN_TYPE(void);
 int64_t x4rsch_const_RSCH_KNOWN_FIRST(void);
 int64_t x4rsch_const_RSCH_KNOWN_VECTOR(void);
 int64_t x4rsch_const_RSCH_KNOWN_AT(void);
+int64_t x4rsch_const_RSCH_INFLUENCE_AT(void);
+int64_t x4rsch_const_RSCH_INFLUENCE_SIZE(void);
+int64_t x4rsch_const_RSCH_AGENTS_AT(void);
+int64_t x4rsch_const_RSCH_AGENTS_SIZE(void);
+int64_t x4rsch_const_RSCH_INFLUENCE_READ(void);
+int64_t x4rsch_const_RSCH_INFLUENCE_READ_TAIL(void);
+int64_t x4rsch_const_RSCH_INFLUENCE_READ_TAIL_SIZE(void);
+int64_t x4rsch_const_RSCH_AGENTS_READ(void);
+int64_t x4rsch_const_RSCH_AGENTS_READ_TAIL(void);
+int64_t x4rsch_const_RSCH_AGENTS_READ_TAIL_SIZE(void);
 int64_t x4rsch_const_RSCH_STUB(void);
 int64_t x4rsch_const_RSCH_SITES(void);
 int64_t x4rsch_const_RSCH_NOTICES(void);
@@ -2540,6 +2550,8 @@ int64_t x4fnot_const_FNOT_PAGE(void);
 int64_t x4fnot_const_FNOT_STUB(void);
 int64_t x4fnot_const_FNOT_QUESTIONS(void);
 int64_t x4fnot_const_FNOT_POSTS(void);
+int64_t x4fnot_const_FNOT_ATTACKED(void);
+int64_t x4fnot_const_FNOT_ATTACKED_POST(void);
 int64_t x4fnot_const_FNOT_SITES(void);
 uint64_t x4fnot_layout_fnot_record(uint32_t index);
 int64_t x4pnat_const_PNAT_MODE_NATIVE(void);
@@ -28697,6 +28709,56 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4rsch_const_RSCH_INFLUENCE_AT() != X4_RUST_CONST_BITS(RSCH_INFLUENCE_AT)) {
+        printf("rust shells: players/factions/research_owner: RSCH_INFLUENCE_AT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_INFLUENCE_SIZE() != X4_RUST_CONST_BITS(RSCH_INFLUENCE_SIZE)) {
+        printf("rust shells: players/factions/research_owner: RSCH_INFLUENCE_SIZE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_AGENTS_AT() != X4_RUST_CONST_BITS(RSCH_AGENTS_AT)) {
+        printf("rust shells: players/factions/research_owner: RSCH_AGENTS_AT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_AGENTS_SIZE() != X4_RUST_CONST_BITS(RSCH_AGENTS_SIZE)) {
+        printf("rust shells: players/factions/research_owner: RSCH_AGENTS_SIZE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_INFLUENCE_READ() != X4_RUST_CONST_BITS(RSCH_INFLUENCE_READ)) {
+        printf("rust shells: players/factions/research_owner: RSCH_INFLUENCE_READ differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_INFLUENCE_READ_TAIL() != X4_RUST_CONST_BITS(RSCH_INFLUENCE_READ_TAIL)) {
+        printf("rust shells: players/factions/research_owner: RSCH_INFLUENCE_READ_TAIL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_INFLUENCE_READ_TAIL_SIZE() != X4_RUST_CONST_BITS(RSCH_INFLUENCE_READ_TAIL_SIZE)) {
+        printf("rust shells: players/factions/research_owner: RSCH_INFLUENCE_READ_TAIL_SIZE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_AGENTS_READ() != X4_RUST_CONST_BITS(RSCH_AGENTS_READ)) {
+        printf("rust shells: players/factions/research_owner: RSCH_AGENTS_READ differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_AGENTS_READ_TAIL() != X4_RUST_CONST_BITS(RSCH_AGENTS_READ_TAIL)) {
+        printf("rust shells: players/factions/research_owner: RSCH_AGENTS_READ_TAIL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rsch_const_RSCH_AGENTS_READ_TAIL_SIZE() != X4_RUST_CONST_BITS(RSCH_AGENTS_READ_TAIL_SIZE)) {
+        printf("rust shells: players/factions/research_owner: RSCH_AGENTS_READ_TAIL_SIZE differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4rsch_const_RSCH_STUB() != X4_RUST_CONST_BITS(RSCH_STUB)) {
         printf("rust shells: players/factions/research_owner: RSCH_STUB differs from C's\n");
         abort();
@@ -28834,6 +28896,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4fnot_const_FNOT_POSTS() != X4_RUST_CONST_BITS(FNOT_POSTS)) {
         printf("rust shells: players/factions/faction_notices: FNOT_POSTS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4fnot_const_FNOT_ATTACKED() != X4_RUST_CONST_BITS(FNOT_ATTACKED)) {
+        printf("rust shells: players/factions/faction_notices: FNOT_ATTACKED differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4fnot_const_FNOT_ATTACKED_POST() != X4_RUST_CONST_BITS(FNOT_ATTACKED_POST)) {
+        printf("rust shells: players/factions/faction_notices: FNOT_ATTACKED_POST differs from C's\n");
         abort();
     }
     ++checked;

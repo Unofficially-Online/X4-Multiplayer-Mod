@@ -15,6 +15,7 @@ Tests:
 - View.maxFrames yielding, transparent click-through frame (no frame background), headless Linux graceful no-op
 - LuaJIT compilation, UI_FILES bundling, and native_gate_lobby.lua <= 200 top-level locals budget
 """
+import math
 import re
 import sys
 import unittest
@@ -563,6 +564,29 @@ class RuntimeNametagsTests(unittest.TestCase):
         self.assertEqual(env.g.writes, before[0] + 3)
         self.assertIn('900 m', self.cells(env)[0][0])
         self.assertEqual((env.g.late_slides, self.way(env)), (0, (True, 'own', 0)))
+
+    def test_a_tag_in_a_frame_fits_its_table_at_every_ui_scale(self):
+        """30 Dec, two players' logs: 'Vertical space left (36) ... required min height: 72' at every tag beside the open
+        map (24 and 32 on the other PC): the tag's height, scaled already, was scaled once more, and X4 left the tag out."""
+        for scale in (1, 4 / 3, 2):
+            with self.subTest(scale=scale):
+                env = self.flying('{native_gate_nametags = {own_cells = false}}')
+                env.run(f"""
+                    Helper.uiScale = {scale}
+                    Helper.scaleX = function(x, on) return math.floor((on ~= false and x * Helper.uiScale or x) + 0.5) end
+                    Helper.scaleFont = function(_, size) return math.ceil(size * Helper.uiScale) end
+                    state.distances['1001:2002'] = 900
+                    step(40)
+                """)
+                frame = env.g.frames_built[len(env.g.frames_built)]
+                tags = env.g.X4LAN_NAMETAGS.last_tags
+                self.assertEqual(len(frame.tables), 2)
+                for i in (1, 2):
+                    table, props = frame.tables[i], frame.tables[i].rows[1].cells[1].props
+                    needed = props.minRowHeight * (1 if props.scaling is False else scale)
+                    self.assertLessEqual(needed, frame.properties.height - table.props.y)
+                    self.assertEqual(needed, tags[i].h)
+                    self.assertEqual(props.fontsize, math.ceil(tags[i].fontsize * scale))
 
     def test_a_ship_out_of_sight_takes_its_cell_along_and_so_do_the_switches(self):
         env = self.flying()

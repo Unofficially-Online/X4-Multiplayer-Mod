@@ -292,11 +292,13 @@ def with_hash(entry, cache=None):
 # ---- the game's record ----
 
 RECORD_KEYS = ('folder', 'id', 'name', 'version', 'sha256', 'workshop', 'link')
+UNREAD, UNREAD_WHY = 'unread', 'unread_why'   # modscripts.mark: on a mod whose scripts cannot be read, on no other one
 
 
 def record(entries):
     """The game's mod list as every player sees it: each mod without this PC's path, in the given order."""
-    return [{key: str(entry.get(key) or '') for key in RECORD_KEYS} for entry in entries]
+    return [dict({key: str(entry.get(key) or '') for key in RECORD_KEYS}, **({UNREAD: str(entry[UNREAD])} if entry.get(UNREAD) else {}))
+            for entry in entries]
 
 
 def valid_record(data):
@@ -314,6 +316,8 @@ def valid_record(data):
             raise ModError(f"the game's mod {mod['folder']} has no content hash")
         if mod.get('workshop') and not WORKSHOP_ID.fullmatch(mod['workshop']):
             raise ModError(f"the game's mod {mod['folder']} names a bad Workshop id")
+        if not isinstance(mod.get(UNREAD, ''), str) or not mod.get(UNREAD, '').isprintable() or len(mod.get(UNREAD, '')) > 200:
+            raise ModError(f"the game's mod {mod['folder']} names a bad file")
         seen.add(mod['folder'])
     return data
 
@@ -494,11 +498,48 @@ def update_hint(mod):
     return "; X4 updates Workshop mods itself when it starts: Get this game's mods" if mod.get('workshop') else ''
 
 
-def compare(game_mods, local, cache=None, stubs=None):
+VERSION = re.compile(r'\d{1,9}(\.\d{1,9})?')
+
+
+def newer(one, other):
+    """1: the version `one` is the newer copy's; -1: `other` is; 0: nobody can say (the same, none, no number, or a pair
+    that reads both ways: 1.9 and 1.10)."""
+    if not all(VERSION.fullmatch(str(version or '')) for version in (one, other)):
+        return 0
+    parts = [[int(part) for part in str(version).split('.')] for version in (one, other)]
+    values = [float(version) for version in (one, other)]
+    orders = {(a > b) - (a < b) for a, b in (parts, values)}
+    return orders.pop() if len(orders) == 1 else 0
+
+
+def host_update_hint(mod):
+    """How the host gets the newer copy of `mod`: a Workshop mod by X4's own sync, as update_hint."""
+    return ' (X4 from Steam updates Workshop mods itself when it starts)' if mod.get('workshop') else ''
+
+
+def version_line(mod, have, saved=False):
+    """(the side with the older copy: 'host', 'here' or '' when nobody can say, the line) for a mod of which this PC has
+    the version `have` and the game another one. saved: the game is a saved game of this PC, there is no host."""
+    begin = f"{mismatch_prefix(mod)}This game uses {label(mod)}{workshop_tag(mod)}; this PC has version {have or '(none)'}"
+    order = newer(have, mod.get('version'))
+    if order >= 0 and saved:
+        copy = ', a newer copy' if order else ''
+        return ('host' if order else ''), f"{begin}{copy}: the game goes on only with the version it was saved with."
+    if order > 0:
+        return 'host', (f"{begin}, the newer copy: the HOST has to update this mod{host_update_hint(mod)} and open the game "
+                        "again. Tell the host; nothing is to be done on this PC.")
+    if order < 0:
+        return 'here', f"{begin}, the older copy: update it on this PC ({where(mod)}{update_hint(mod)}), then join again."
+    return '', (f"{begin}: host and friend need the same version, and these two do not say which is the newer: whoever has "
+                f"the older copy updates it ({where(mod)}{update_hint(mod)}), then join again.")
+
+
+def compare(game_mods, local, cache=None, stubs=None, saved=False):
     """(problems, entries) of the game's record against this PC's installed mods ({folder: entry}): problems are
-    {mod, kind, line} for each mod that is missing ('missing'), of another version ('version') or of other files
-    ('files'); entries the local entries (with paths) of the game's mods, in the record's order, when none is wrong.
-    stubs: workshop_stubs of this PC's X4 (the missing line then says what X4's stub of the item means)."""
+    {mod, kind, line} for each mod that is missing ('missing'), of another version ('version', with older: whose copy is
+    the older one, version_line) or of other files ('files'); entries the local entries (with paths) of the game's mods, in
+    the record's order, when none is wrong. stubs: workshop_stubs of this PC's X4 (the missing line then says what X4's stub
+    of the item means); saved: the game is a saved game of this PC."""
     problems, entries = [], []
     items = by_item(local)
     for mod in game_mods:
@@ -511,10 +552,8 @@ def compare(game_mods, local, cache=None, stubs=None):
         name = f'{label(mod)}{workshop_tag(mod)}'
         prefix = mismatch_prefix(mod)
         if (mod.get('version') or '') != (mine.get('version') or ''):
-            problems.append({'mod': mod, 'kind': 'version',
-                             'line': f"{prefix}This game uses {name}; this PC has version {mine.get('version') or '(none)'}: "
-                                     f"every player needs the host's version ({where(mod)}{update_hint(mod)}), then join "
-                                     "again."})
+            older, line = version_line(mod, mine.get('version'), saved)
+            problems.append({'mod': mod, 'kind': 'version', 'older': older, 'line': line})
             continue
         try:
             sha = content_hash(mine['path'], cache.data if isinstance(cache, HashCache) else cache)
@@ -522,10 +561,12 @@ def compare(game_mods, local, cache=None, stubs=None):
             problems.append({'mod': mod, 'kind': 'files', 'line': f"{prefix}The mod {name} could not be read here: {error}"})
             continue
         if sha != mod['sha256']:
+            than, who = (('than it had when the game was saved', 'the game goes on only with the copy it was saved with') if saved else
+                         ("than the host's", 'host and friend need the same copy'))
             problems.append({'mod': mod, 'kind': 'files',
-                             'line': f"{prefix}This PC's copy of {name} has other files than the host's (an older or newer "
-                                     f"download, or changed files): every player needs the same copy ({where(mod)}"
-                                     f"{update_hint(mod)}), then join again."})
+                             'line': f"{prefix}This PC's copy of {name} has other files {than}, under the same version (one of "
+                                     f"the two is an older download, or was changed): {who} ({where(mod)}{update_hint(mod)}), "
+                                     "then join again."})
             continue
         entries.append(dict(mine, folder=mod['folder'], sha256=sha, link=mod.get('link', '')))
     return problems, (entries if not problems else [])
@@ -559,11 +600,16 @@ def compare_records(host_mods, joiner_mods):
         hver = str(hmod.get('version') or '')
         jver = str(jmod.get('version') or '')
         if hver != jver:
+            order = newer(jver, hver)
+            todo = (f"The host has the older copy: the host updates it{host_update_hint(hmod)} and opens the game again."
+                    if order > 0 else
+                    f"The joiner has the older copy and updates it ({where(hmod)}), then joins again." if order < 0 else
+                    f"Whoever has the older copy updates it ({where(hmod)}).")
             problems.append({
                 'mod': hmod,
                 'kind': 'version',
-                'line': f"{prefix}{name} version mismatch (host: {hver or '(none)'}, joiner: {jver or '(none)'}). "
-                        f"Update to match the host ({where(hmod)}).",
+                'older': 'host' if order > 0 else 'here' if order < 0 else '',
+                'line': f"{prefix}{name} version mismatch (host: {hver or '(none)'}, joiner: {jver or '(none)'}). {todo}",
             })
             continue
         hsha = str(hmod.get('sha256') or '')
@@ -797,7 +843,7 @@ def while_no_game(change):
         return None if _game_has_its_own else change()
 
 
-def _switch_on(entries, environ, borrowed=False):
+def _switch_on(entries, environ, borrowed=False, starts_only=False):
     environ = os.environ if environ is None else environ
     entries = list(entries or [])
     if borrowed and entries:
@@ -808,8 +854,44 @@ def _switch_on(entries, environ, borrowed=False):
         environ.pop(ENV, None)
         return []
     data = [dict({key: str(entry.get(key) or '') for key in RECORD_KEYS}, path=str(entry['path'])) for entry in entries]
+    if not starts_only:
+        from . import modscripts
+        modscripts.mark(data)
     environ[ENV] = json.dumps(data, sort_keys=True)
     return record(data)
+
+
+def unread_apart(game_mods, environ=None):
+    """The active mods of a game this PC joins, beside the host's list of them: [(mod, the file this PC cannot read, the one
+    the host's cannot)] for each mod where the two are not the same ('' for a PC that reads them all). The game cannot start
+    with those: the mod's scripts would be in one PC's lists alone. Where both miss the same file it goes on, and no PC
+    copies or names anything of that mod."""
+    theirs = {mod['folder']: mod.get(UNREAD) or '' for mod in game_mods or []}
+    return [(mod, mod.get(UNREAD) or '', theirs.get(mod['folder'], '')) for mod in active(environ)
+            if (mod.get(UNREAD) or '') != theirs.get(mod['folder'], '')]
+
+
+def unread_lines(apart, player=0):
+    """The page's lines for a join that stops there: the mod, the file, and whose PC cannot read it."""
+    here, lines = f"Player {player}'s PC (this one)" if player else 'This PC', []
+    for mod, mine, theirs in apart:
+        for who, file in ((here, mine), ("The host's PC", theirs)):
+            if file:
+                lines.append(f'{who} cannot read the scripts of the mod {label(mod)}: {file}.')
+    return lines[:3] + ['Every PC of a game must read them: close the program that holds the file, or allow X4 Online to read '
+                        'the mod\'s folder, then host or join again.']
+
+
+def unread_there(apart):
+    """The same in the few words the host's page has room for, beside the player's name (netplay.STEP_WHY_MAX)."""
+    mod, mine, _ = apart[0]
+    return f"{'' if mine else 'the host' + chr(39) + 's PC '}cannot read the mod {mod.get('name') or mod['folder']}"
+
+
+def unread_line(environ=None):
+    """The log's words for the active mods whose scripts this PC cannot read; '' for none."""
+    out = [f'{label(mod)} ({mod[UNREAD]}: {mod.get(UNREAD_WHY) or "?"})' for mod in active(environ) if mod.get(UNREAD)]
+    return 'the scripts of these mods cannot be read here, nothing is copied or named for them: ' + ', '.join(out) if out else ''
 
 
 @contextlib.contextmanager
@@ -818,7 +900,7 @@ def reading_as(entries, packs_off=()):
     dlcs.off), and nothing else of the launcher does: the starts of a saved game's own mods, read beside the Host form's."""
     from . import dlcs
     environ = {}
-    _switch_on(entries, environ, borrowed=True)
+    _switch_on(entries, environ, borrowed=True, starts_only=True)
     dlcs.activate(packs_off, environ)
     before = getattr(_READING, 'environ', None)
     _READING.environ = environ
@@ -912,12 +994,15 @@ def host_entries(install, names, cache=None, workshop=None):
     return entries, missing
 
 
-def page_rows(install, names, workshop=None):
-    """The Host form's mod rows: {folder, label, version, on, workshop} of every installed mod, by name."""
+def page_rows(install, names, workshop=None, known=None):
+    """The Host form's mod rows: {folder, label, version, on, workshop} of every installed mod, by name. known (knownmods.
+    Known.page_lines): the line under a mod with a known problem in multiplayer, as known in its row."""
     local = installed(install, workshop)
     names = set(names)
+    said = known(local.values()) if known is not None else {}
     rows = [{'folder': name, 'label': label(entry)[:TEXT_MAX], 'version': str(entry.get('version') or '')[:TEXT_MAX],
-             'on': bool(picked(name, entry, names)), 'workshop': entry['workshop']}
+             'on': bool(picked(name, entry, names)), 'workshop': entry['workshop'],
+             **({'known': said[name]} if name in said else {})}
             for name, entry in local.items()]
     return sorted(rows, key=lambda row: row['label'].lower())
 

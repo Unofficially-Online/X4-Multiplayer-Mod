@@ -12,7 +12,8 @@ What is taken out (Scrubber) before anything is written into the zip: the Window
 PC's name, public IP addresses other than the master's (each becomes ip-1, ip-2, ... so that one address stays one
 name) and the home network's (lan-1, lan6-1 ...), Steam ids, e-mail addresses, tokens and secrets, join codes and LAN
 invites, the players' names (slot-K), company names and the host's game name, and unless the player agrees the players'
-chat (chat.log and the chat rows' names and text in the X4 logs).
+chat (chat.log and the chat rows' names and text in the X4 logs). The browser map's rows (every shown player's place)
+are left out whole, always.
 
 report.json in the zip says what it holds: the release, the game id and slot (so that the reports of one game's
 players link together), what prompted it, the player's note, and every file with its size and what was cut.
@@ -260,6 +261,18 @@ def typed_codes(text):
         quoted = re.match(r'(\\?[\'"])[^\r\n]*\1\Z', text[begin:end]) if text[begin - 1] == '=' else None
         quote = len(quoted.group(1)) if quoted else 0
         yield begin + quote, end - quote
+
+
+# The rows the browser map reads out of X4's log (webmap/playing.py MARKER): every shown player's name, ship and place.
+# They are for the map on this PC only, so a report, a whole log and a record for the host have none of them.
+MAP_ROW = 'WEBMAP_PAYLOAD'
+
+
+def without_map_rows(text):
+    """(the text without the map's rows, how many there were)"""
+    lines = text.split('\n')
+    kept = [line for line in lines if MAP_ROW not in line]
+    return '\n'.join(kept), len(lines) - len(kept)
 
 
 def without_requests(text):
@@ -783,6 +796,9 @@ class Scrubber:
     def apply(self, text):
         if text.startswith('WORLD_RECORD_') and only_census(text):
             return Clean(text)
+        if MAP_ROW in text:   # whatever else the player agreed to: where everybody is every 60 steps goes nowhere
+            text, found = without_map_rows(text)
+            self.count('map', found)
         text = self.scrub_codes(text)
         if 'blobs=' in text:
             text = BLOBS_FIELD.sub(lambda m: m.group(1) + self.blobs(m.group(2)), text)

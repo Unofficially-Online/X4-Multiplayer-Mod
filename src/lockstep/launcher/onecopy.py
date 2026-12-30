@@ -185,6 +185,7 @@ class Plan:
         self.save, self.m, self.block = save, m, block or BLOCK
         self.found, self.ships, self.vessels, self.homes = [], {}, {}, {}
         self.places, self.ship_at = {}, {}
+        self.zones = {}   # {a ship its player steers: [the zone it hangs in]} (milestone.one_place asks for it)
         self.areas = set()   # with an answer X4 cannot load (areaevent.py), their own lines still to come
         self.pools = None   # the offset of the first pool's line
         self.names = [b' name="' + name + b'"' for name in (*m.FRESH_SCRIPTS, m.FOOT_SCRIPT.encode())]
@@ -340,8 +341,10 @@ class Plan:
             self.places[offset] = []
             return
         if kind[0] == 'movement':
-            a = m._attrs(stack[-1]) if stack else {}
-            self.places[offset] = [(a.get('class'), m._saved(a.get('id')))] if stack else []
+            around = [(a.get('class'), m._saved(a.get('id'))) for a in map(m._attrs, stack[-2:])]
+            if len(around) == 2 and around[0][0] == 'zone':
+                self.zones[around[1][1]] = around[:1]
+            self.places[offset] = around[-1:]
             return
         _, ident, named, last = kind
         ship = vessel = None
@@ -366,7 +369,7 @@ class Plan:
         places = dict(self.places)
         for ship in resting:
             if ship in self.ship_at:
-                places[self.ship_at[ship]] = []
+                places[self.ship_at[ship]] = self.zones.get(ship, [])
         return places
 
 

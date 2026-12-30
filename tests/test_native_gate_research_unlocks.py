@@ -95,8 +95,115 @@ class Md(unittest.TestCase):
                 self.assertEqual((c.get('instantiate'), c.get('checkinterval')), ('true', '30s'))
         world = ET.fromstring(ru.world_md().encode())
         self.assertEqual([(c.get('name'), c.get('instantiate'), c.get('checkinterval')) for c in world.iter('cue')],
-                         [('World', 'true', '30s')])
+                         [('World', 'true', '30s'), ('Slot', None, None), ('Embassy', 'true', '10s')])
         self.assertFalse(list(world.iter('reset_cue')))
+
+    def embassy(self, k):
+        text = ru.world_md() if k == 1 else ru.slot_md(k)
+        found = [c for c in ET.fromstring(text.encode()).iter('cue') if c.get('name') == 'Embassy']
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0].get('instantiate'), found[0].get('checkinterval')), ('true', '10s'))
+        return found[0], [c.get('value') for c in found[0].findall('conditions/check_value')]
+
+    def test_each_players_own_research_opens_that_players_embassy(self):
+        """29 Dec, own companies: X4 opens the embassy with player 1's research and the end of a story a game has once, so
+        players 2..8 paid and nothing opened. One key for everybody: the own research, at the own headquarters."""
+        for k in range(1, 9):
+            cue, checks = self.embassy(k)
+            hq = 'md.X4Ep1_Mentor_Subscriptions' + ('' if k == 1 else f'_P{k}')
+            self.assertTrue(checks[0].startswith(f'@global.$X4LAN_Players.{{{k}}} == player.entity and '), checks[0])
+            self.assertIn('global.$X4LAN_Companies', checks[0])                    # never in one shared company
+            self.assertTrue(checks[0].endswith(f'not @global.$X4LAN_Embassy.{{{k}}}'), checks[0])   # once
+            self.assertIn('ware.research_diplomacy_network.research.unlocked', checks[1])
+            self.assertIn(f'@{hq}.UnlockResearch.state == cuestate.complete', checks[2])
+            texts = [t.get('text') for t in cue.iter('debug_text')]
+            self.assertTrue(any(f'EMBASSY_OPEN slot={k} room=%s agents=%s management=%s actions=%s by=research' in t for t in texts))
+            marks = {v.get('name') for v in cue.iter('set_value') if v.get('name').startswith('player.entity.')}
+            self.assertEqual(marks, {'player.entity.$x4ep1_diplomacy_agent', 'player.entity.$x4ep1_diplomacy_interference'})
+
+    def test_x4s_menu_shows_a_guest_his_pages_before_anybody_hired(self):
+        """X4's menu asks its one player for the two marks, player 1 on every PC: a guest who opens first sets them there too,
+        in the step that opens his embassy, and only while player 1's person is there."""
+        for k in range(1, 9):
+            cue, _ = self.embassy(k)
+            first = [d for d in cue.iter('do_if') if d.get('value') == '@global.$X4LAN_Players.{1}.exists']
+            self.assertEqual(len(first), 0 if k == 1 else 1)       # player 1's own person is player.entity
+            if first:
+                self.assertEqual([(v.tag, v.get('name'), v.get('exact')) for v in first[0]],
+                                 [('set_value', f'global.$X4LAN_Players.{{1}}.{m}', 'true') for m in
+                                  ('$x4ep1_diplomacy_agent', '$x4ep1_diplomacy_interference')])
+                opens = next(d for d in cue.iter('do_if') if first[0] in list(d))
+                self.assertIn(f'global.$X4LAN_Embassy.{{{k}}}', [v.get('name') for v in opens.findall('set_value')])
+
+    def test_a_guests_room_is_at_its_own_headquarters(self):
+        for k in (2, 8):
+            cue, checks = self.embassy(k)
+            own = f'md.X4Ep1_Mentor_Subscriptions_P{k}'
+            self.assertIn(f'@{own}.Start.$HQ', checks[2])
+            # a script that is not in every game is never named where X4 looks a step up at the load: by a variable
+            step = [v.get('exact') for v in cue.iter('set_value') if v.get('name') == '$Step']
+            self.assertEqual(step, [f'{own}.Manage_EmbassyOffice_Room'])
+            named = [c.get('cue') for tag in ('signal_cue', 'signal_cue_instantly', 'cancel_cue') for c in cue.iter(tag)]
+            self.assertFalse([n for n in named if '_P' in n], named)
+            # the first diplomat's mission is player 1's: ended only when player 1 has no embassy yet
+            ends = [d.get('value') for d in cue.iter('do_if') if d.find('cancel_cue') is not None]
+            self.assertEqual(ends, ['not @md.X4Ep1_Mentor_Subscriptions.Start.$EmbassyRoom and '
+                                    'md.Diplomacy.EmbassyIntroduction.state != cuestate.cancelled'])
+        cue, checks = self.embassy(1)
+        self.assertIn('@md.X4Ep1_Mentor_Subscriptions.Start.$EmbassyRoom', checks[2])   # X4's own script made it
+        self.assertFalse(list(cue.iter('cancel_cue')))
+        self.assertNotIn('Manage_EmbassyOffice_Room', ET.tostring(cue, encoding='unicode'))
+
+    def test_the_world_opens_once(self):
+        """Agents, their management and the actions are one for the game: each step is signalled only while it waits, and a
+        player 1 who came by X4's story keeps what the story gave."""
+        for k in (1, 2):
+            cue, _ = self.embassy(k)
+            for step in (ru.AGENTS, ru.MANAGEMENT, ru.ACTIONS):
+                asked = [d for d in cue.iter('do_if') if [c for c in list(d) if c.get('cue') == step]]
+                self.assertEqual([d.get('value') for d in asked], [f'{step}.state == cuestate.waiting'])
+                # in a frame of its own, nobody's: an instant one would make the agents' steps this player's for good
+                self.assertEqual([c.tag for c in cue.iter() if c.get('cue') == step], ['signal_cue'])
+            story = [d for d in cue.iter('do_if') if 'by=story' in ''.join(t.get('text') for t in d.findall('debug_text'))]
+            self.assertEqual(len(story), 1 if k == 1 else 0)
+            if story:
+                self.assertEqual(story[0].get('value'), f'{ru.AGENTS}.state == cuestate.complete and not @global.$X4LAN_Embassy.keys.count'
+                                 ' and not @global.$X4LAN_EmbassyAsked')
+            # whoever asks X4 for the agents says so with the same step: at a later pass, of his or of player 1's key, they are
+            # done and must not be taken for the story's (dip-old-0297d8: player 1 stood there without X4's two marks)
+            asks = next(d for d in cue.iter('do_if') if [c for c in list(d) if c.get('cue') == ru.AGENTS])
+            self.assertIn(('global.$X4LAN_EmbassyAsked', 'true'), [(v.get('name'), v.get('exact')) for v in asks.findall('set_value')])
+
+    def test_no_headquarters_script_no_research_to_pay_for(self):
+        """With a company of its own and no copy of the headquarters' script (a session made without one) the key has no
+        room to open: the research is not offered there, and an older save's list loses it until the copy is there."""
+        self.assertEqual(ru.NEEDS_COPY, ('research_diplomacy_network',))
+        for k in (2, 8):
+            text = ru.slot_md(k)
+            ET.fromstring(text.encode())
+            none = f"@global.$X4LAN_Companies.{{'$x4lan_player{k}'}} == true and not @md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch"
+            earn = text[text.index('<cue name="Earn_embassy"'):]
+            self.assertIn(f'and not ({none})', earn[:earn.index('</conditions>')])
+            closed = text[text.index('<cue name="Closed_research_diplomacy_network" instantiate="true" checkinterval="30s">'):]
+            closed = closed[:closed.index('</cue>')]
+            self.assertIn(f'== player.entity and {none}"/>', closed)
+            self.assertIn('exists and not ware.research_diplomacy_network.research.unlocked"/>', closed)
+            self.assertNotIn('$Earned', closed)                  # still earned: Keep gives it back with the copy
+            keep = text[text.index('<cue name="Keep"'):]
+            self.assertIn(f"not (['research_diplomacy_network'].indexof.{{$Item}} and {none})", keep[:keep.index('</cue>')])
+
+    def test_a_key_that_hangs_is_seen_in_a_report(self):
+        for k in (1, 2):
+            cue, _ = self.embassy(k)
+            says = [d.get('value') for d in cue.iter('do_if') if [t for t in d.findall('debug_text') if 'EMBASSY_WAITS' in t.get('text')]]
+            self.assertEqual(says, ['Slot.$EmbassyWaits le 6 or Slot.$EmbassyWaits % 60 == 0'])   # a minute, then every ten
+
+    def test_more_agents_are_offered_behind_the_own_embassy(self):
+        text = ru.slot_md(4)
+        for name in ('agentslot_01', 'agentslot_02'):
+            cue = text[text.index(f'<cue name="Earn_{name}"'):]
+            cue = cue[:cue.index('</conditions>')]
+            self.assertIn("@global.$X4LAN_Companies.{'$x4lan_player4'} == true and @global.$X4LAN_Embassy.{4}", cue)
 
     def test_kept_after_a_continue(self):
         text = ru.slot_md(2)
@@ -131,7 +238,8 @@ class Md(unittest.TestCase):
                 self.assertIn(f'<set_value name="$Undone" exact="ware.{w}.research.unlocked and not {at}.{{2}}"/>', block)
                 self.assertIn(f'<do_if value="$Undone">\n        <remove_research ware="ware.{w}"/>', block)
             self.assertEqual(forget.count('remove_encyclopedia_entry'), len(ru.WORLD))
-            self.assertEqual(text.count('<remove_'), 2 * len(ru.WORLD))   # only the world research, nothing earned
+            # the world research, and what opens nothing without a headquarters' script
+            self.assertEqual(text.count('<remove_'), 2 * len(ru.WORLD) + len(ru.NEEDS_COPY))
 
     def test_the_research_open_rule_is_the_timelines_one(self):
         for k in range(2, 9):

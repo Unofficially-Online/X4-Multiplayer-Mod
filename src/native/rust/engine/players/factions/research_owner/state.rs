@@ -69,6 +69,10 @@ pub struct State {
     pub known: Flag,
     /// Why it is not: "off", "library_off", "open", "pins", "type"; "-" armed.
     pub known_why: Cell<CText>,
+    /// Influence and diplomacy agents are exchanged with the library (native_gate_diplomacy_company; armed after it).
+    pub diplomacy: Flag,
+    /// Why they are not: "off", "library_off", "open", "pins"; "-" armed.
+    pub diplomacy_why: Cell<CText>,
     /// The slot of the last credited research (the status row).
     pub last_slot: Cell<u32>,
     /// The ware ID of the last credited research, "-" none (the status row).
@@ -120,6 +124,8 @@ pub static STATE: State = State {
     notices_ok: Flag::new(false),
     known: Flag::new(false),
     known_why: Cell::new(CText::of(c"off")),
+    diplomacy: Flag::new(false),
+    diplomacy_why: Cell::new(CText::of(c"off")),
     last_slot: Cell::new(0),
     last_ware: Cell::new(NO_WARE),
     player: Cell::new(Some(player_native as PlayerFn)),

@@ -8,6 +8,14 @@ use super::cover_read::{cover_of, entry, faction_id, has_cover, is_class};
 use super::state::STATE;
 use super::types::{READER_ABILITY, READER_CAN, READER_COVER, READER_COVERABLE};
 
+/// This client's own page or view runs now, not a step nor what all PCs carry out together (an apply, the probe's frame).
+pub(crate) fn is_own_phase() -> bool {
+    os::thread_id() == c_api::ui_thread()
+        && c_api::local_phase() != 0
+        && c_api::replaying() == 0
+        && c_api::probe_frame() == 0
+}
+
 /// The player the readers answer for: slot k's (k >= 2) on its own client, in that client's UI (a local
 /// phase), never in an apply, the probe's frame or a slot's scope; NULL: X4's function (pcov_view_player).
 fn view_player() -> Address {
@@ -19,10 +27,7 @@ fn view_player() -> Address {
         || k < 2
         || k as usize > PLAYER_SLOTS
         || c_api::scope_slot() != 0
-        || os::thread_id() != c_api::ui_thread()
-        || c_api::local_phase() == 0
-        || c_api::replaying() != 0
-        || c_api::probe_frame() != 0
+        || !is_own_phase()
     {
         return Address::NULL;
     }

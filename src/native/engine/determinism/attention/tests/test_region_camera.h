@@ -750,6 +750,12 @@ __attribute__((naked)) static void **test_xs_target_stub(__attribute__((unused))
             "pushq %rsi; subq $0x20, %rsp; movq %rcx, %rax; movq %rdx, %rsi; movq %r8, %rdx; xorl %ecx, %ecx; callq *%rax; "
             "addq $0x20, %rsp; popq %rsi; retq");
 }
+/* X4's pass that ends while the stop waits for it: its ready byte, 30 ms from now. */
+static DWORD WINAPI test_rc_pass_ends(LPVOID ready) {
+    Sleep(30);
+    *(volatile unsigned char *)ready = 1;
+    return 0;
+}
 static void test_region_camera(void) {
     test_rc_level_steps();
     uint64_t saved_issued = stats.issued;
@@ -1306,7 +1312,8 @@ static void test_region_camera(void) {
     stats.issued = 11;
     assert(rc_frame(11) && *rc_manager_camera() == a);
     /* The world going (appStateFlags & 8 while X4's teardown runs: Exit to main menu): at the first look the stand-ins go
-     * off (no camera, the shadow universe with X4's own player and camera) and every stub read is X4's; the frame latches
+     * off (no camera, the shadow universe with X4's own player, and no camera either: X4 deletes its own first and clears
+     * only its own pointer) and every stub read is X4's; the frame latches
      * none; with the flag down again (the teardown returned) the world is still gone. g_Universe no longer the latched
      * universe is gone as well, the flag never seen. A new install (rc_arm) starts again. */
     {
@@ -1320,7 +1327,7 @@ static void test_region_camera(void) {
         assert(!rc_standin(rc_manager_camera()) && rc_gone && rc_gone_offs == offs + 1 &&
                rc_gone_asks == asks + 1);
         assert(!*rc_manager_camera() && !*rc_manager2_camera() && *rc_shadow_player() == live_player &&
-               *rc_shadow_camera() == live_camera);
+               !*rc_shadow_camera());
         assert(!rc_two_sectors() && !rc_standin(rc_manager2_camera()) && rc_gone_offs == offs + 1 &&
                rc_gone_asks == asks + 2 + (rc_policy ? 1 : 0));
         for (unsigned k = 2; k < VIEW_MAX; k++) {
@@ -1328,7 +1335,7 @@ static void test_region_camera(void) {
         }
         stats.issued = 12;
         assert(rc_frame(12) && !*rc_manager_camera() && *rc_shadow_player() == live_player &&
-               rc_native_frames == natives + 1);
+               !*rc_shadow_camera() && rc_native_frames == natives + 1);
         *flags = kept;
         stats.issued = 13;
         assert(rc_frame(13) && !*rc_manager_camera() && !rc_standin(rc_manager_camera()) &&
@@ -1348,7 +1355,7 @@ static void test_region_camera(void) {
         assert(rc_frame(14) && *rc_manager_camera() == b && rc_standin(rc_manager_camera()) == b);
         *(void **)(X4P(RC_UNIVERSE)) = universe2;
         assert(!rc_standin(rc_manager_camera()) && rc_gone && rc_gone_offs == offs + 2 &&
-               *rc_shadow_player() == player2 && *rc_shadow_camera() == camera2);
+               *rc_shadow_player() == player2 && !*rc_shadow_camera());
         *(void **)(X4P(RC_UNIVERSE)) = universe;
         assert(!rc_standin(rc_manager_camera())); /* kept: not the universe that decides once gone */
         /* A new install's world (rc_arm with nothing installed clears it; here by hand). */
@@ -3068,14 +3075,16 @@ static void test_region_camera(void) {
     rc_failures = 0;
     rc_restore();
     assert(rc_installed && rc_patched && !rc_restored && !*rc_manager_camera() &&
-           *rc_shadow_player() == live_player && !strcmp(rc_stage, "restore_busy"));
+           !*rc_shadow_player() && !*rc_shadow_camera() && !strcmp(rc_stage, "restore_busy"));
     for (unsigned i = 0; i < RC_CALLS; i++) {
         assert(rc_call_state(i) ==
                (rc_calls[i].group == RC_FIELDS || rc_calls[i].group == RC_TRAFFIC ? 1 : 0));
     }
-    task[MT_READY] = 1;
-    assert(rc_passes_idle());
+    /* A pass that ends a moment later: the stop waits for it, as X4's own does. */
+    HANDLE ends = CreateThread(NULL, 0, test_rc_pass_ends, task + MT_READY, 0, NULL);
+    assert(ends && !rc_passes_idle());
     rc_restore();
+    assert(WaitForSingleObject(ends, 5000) == WAIT_OBJECT_0 && CloseHandle(ends) && rc_passes_idle());
     assert(!rc_installed && !rc_patched && rc_restored && !rc_armed_groups);
     for (unsigned i = 0; i < RC_SITES; i++) {
         assert(rc_site_state(i) == 0);

@@ -77,7 +77,8 @@ Lua-run (the probe's frame of capture tick + delay, slot order, call order).
                                                    wares: DropInventory, claimed in players/inventory/ui_inventory.h; 4 blueprints
                                                    or licences bought, 5/6 research, 7/8 terraforming, 9 wares sent
                                                    ahead of a large trade, 10 an encyclopedia entry, 11 a cancelled
-                                                   trade deal;
+                                                   trade deal, 12 an alert, 13 a pilot, 14 wares ahead of a
+                                                   large drop, 15 the embassy's page;
               (native_gate_ui_inventory_core.lua)  then the codec's arguments), run whole in the slot's scope
   free: 0x06-0x3f, 0x4a, 0x4c-0x4f, 0x51-0x57, 0x5b-0x8f, 0x91-0xff (0x60-0x9f and native 0x08-0x2f are reserved per
   package of the player actions' division: package 4, this family, holds 0x90-0x9f and 0x28-0x2f).

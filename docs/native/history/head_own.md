@@ -145,3 +145,14 @@ main thread and the frame thread is another one by definition: swept=0 in every 
 runs in the frame's own call and takes dead heads too (X4 makes no new head beside one). At a controller's end its heads on
 the chain that the walk camera has taken off for a scope lose it as well. HEAD_OWN row: `sweeps=` (0: the sweep does not
 run), `dead=` heads without a living controller taken off or parted.
+
+## 30 Dec: a change of seat turned everybody's look back
+
+X4 ends every stand-up (0x716e20) and every sit-down (0x716670) with its cockpit key's reset 0x9fbef0: the look round, the
+outside view's place and distance and the zoom of its one camera go back to their start. Both run on every PC for every
+player, so each change of anybody's seat did that to this PC's camera: seen best in an outside view, which jumped back.
+
+`own_look` (X4MP_OWN_LOOK, on by default) judges both calls by the slot whose scope is open (none: slot 1), as
+undock_screen judges the stand-up's UI event behind it: X4's own reset for this client's player, for another one only his
+zoom goes to 1 (player +0x6db8), which X4 sets on every PC. Installed at the first tick beside the teleport's sites:
+pilot_helm looks at the whole stand-up when it arms. Row: `own_look=on/own/held/why`.

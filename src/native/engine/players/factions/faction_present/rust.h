@@ -89,6 +89,8 @@ const char **x4fpres_state_fpres_why(void);
 #define fpres_why (*x4fpres_state_fpres_why())
 int *x4fpres_state_fpres_vision_on(void);
 #define fpres_vision_on (*x4fpres_state_fpres_vision_on())
+int *x4fpres_state_fpres_own_known(void);
+#define fpres_own_known (*x4fpres_state_fpres_own_known())
 int *x4fpres_state_fpres_vision_installed(void);
 #define fpres_vision_installed (*x4fpres_state_fpres_vision_installed())
 unsigned *x4fpres_state_fpres_view_slot(void);
@@ -149,6 +151,10 @@ static inline int64_t fpres_vision_credited(unsigned company) {
 int64_t x4fpres_fpres_vision_sources(unsigned company);
 static inline int64_t fpres_vision_sources(unsigned company) {
     return x4fpres_fpres_vision_sources(company);
+}
+int64_t x4fpres_fpres_vision_own_known(unsigned company);
+static inline int64_t fpres_vision_own_known(unsigned company) {
+    return x4fpres_fpres_vision_own_known(company);
 }
 int x4fpres_fpres_arm(void);
 static inline int fpres_arm(void) {

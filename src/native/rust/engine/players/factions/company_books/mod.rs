@@ -11,12 +11,15 @@
 //! - X4's reads of a book for its pages (how many lines, these lines, how many unread) get one with this PC's company's lines
 //!   only (`views.rs`, `doors.rs`). Clearing the logbook, or one line of it, hides it: the others' lines stay for them.
 //!
+//! Who is hostile to a company's ship, and to whom it is, stands in `hostility.rs`.
+//!
 //! In one shared company nothing is marked, nothing is filtered and no function of X4's is touched. Scripts that ask for a
 //! line see the whole book, the same on every PC. Not covered: lines of a game saved before this (they count as player 1's
 //! company's), and what a player clears comes back with a resync, as before.
 //! History: docs/native/history/company_books.md
 mod companies;
 mod doors;
+mod hostility;
 mod lines;
 mod payments;
 mod views;
@@ -28,12 +31,14 @@ pub(crate) fn step() {
     companies::refresh();
     doors::step();
     payments::step();
+    hostility::step();
 }
 
 /// The gate stops: X4's functions back.
 pub(crate) fn restore() -> bool {
     let books = doors::restore();
-    payments::restore() && books
+    let payments = payments::restore();
+    hostility::restore() && payments && books
 }
 
 /// A new world.
@@ -46,4 +51,5 @@ pub(crate) fn forget() {
 pub(crate) fn fields(row: &mut x4::Row<'_>) {
     doors::fields(row);
     payments::fields(row);
+    hostility::fields(row);
 }

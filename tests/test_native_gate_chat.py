@@ -563,7 +563,7 @@ DebugError = function(s) logs[#logs + 1] = s end
 logs, keystate, clock = {}, {}, 0
 '''
 
-    def __init__(self, testcase, slot=2, cfg=None):
+    def __init__(self, testcase, slot=2, cfg=None, clients=3):
         lua = self.lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute(self.SETUP)
         lua.execute(CORE)
@@ -578,7 +578,7 @@ logs, keystate, clock = {}, {}, 0
           function loadfile(path) if not files[path] then return nil,'cannot open '..path end return loadstring(files[path]) end
         ''')
         lua.execute('cfg=' + lua_value(cfg or {'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}}))
-        lua.execute(f'section=X4LAN_CHAT.start{{cfg=cfg,gate=gate,slot={slot},clients=3}}')
+        lua.execute(f'section=X4LAN_CHAT.start{{cfg=cfg,gate=gate,slot={slot},clients={clients}}}')
         self.g = lua.globals()
         self.M = self.g.X4LAN_CHAT
         self.t = testcase
@@ -1768,6 +1768,45 @@ class HudTests(unittest.TestCase):
         self.assertEqual(x.lua.eval("{X4LAN_CHAT.say('say','after')}")[1], False)   # after the end nobody receives it
         self.assertEqual(x.plain()[-1] if False else x.lua.eval("X4LAN_CHAT.lines[#X4LAN_CHAT.lines].segments[1][1]"),
                          'The session has ended: nobody receives this.')
+
+    def test_an_empty_place_of_the_save_never_dropped_out(self):
+        """The owner, 30 December: a save of four started by two said that players 3 and 4 had dropped out."""
+        four = {'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}}
+
+        def chat(slot, *steps, empty=(3, 4)):
+            x = FakeX4(self, slot=slot, clients=4, cfg=dict(four, native_gate_not_here=list(empty)))
+            for step in steps:
+                if isinstance(step, int):
+                    x.g.status_text = f'lookahead=1 dropped={step:02x}'
+                    x.run('X4LAN_CHAT.poll_drops()')
+                else:
+                    x.run(step)
+            texts = x.lua.eval('''(function() local o={} for _,l in ipairs(X4LAN_CHAT.lines) do
+              local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
+            rows = [line.split('NATIVE_GATE ')[1] for line in x.logs() if 'PLAYER_LOST' in line or 'PLAYER_NOT_HERE' in line]
+            return [t for t in items(texts) if 'dropped' in t or 'joined' in t], rows
+        nobody = ['PLAYER_NOT_HERE slot=3', 'PLAYER_NOT_HERE slot=4']
+        for slot in (1, 2):
+            self.assertEqual(chat(slot, 0b1100, 0b1100), ([], nobody))
+        lost = 'Player 2 dropped out of the game. Your next Resync brings them back once their connection works.'
+        self.assertEqual(chat(1, 0b1100, 0b1110), ([lost], [*nobody, 'PLAYER_LOST slot=2 why=dropped']))
+        # nobody's list (a session without the launcher's lobby): as before
+        self.assertEqual(len(chat(1, 0b1100, empty=())[0]), 2)
+        # a place that stays open while the game runs: out by a record of the first step; a friend comes for it and falls out
+        gone = "X4LAN_CHAT.join_aborted(3,'dropped')"
+        self.assertEqual(chat(2, gone, gone), ([], ['PLAYER_NOT_HERE slot=3']))
+        self.assertEqual(chat(2, gone, 'X4LAN_CHAT.joined(3,600)', gone)[0],
+                         ['Player 3 joined the game.', 'Player 3 dropped out of the game.'])
+        # a list that is wrong about somebody who plays: they are named as they go, once the game has run a while
+        at = 'X4LAN_CHAT.section.applied={}'.format
+        self.assertEqual(chat(2, at(61), 0b1000, 0b1100),
+                         (['Player 3 dropped out of the game.'], ['PLAYER_NOT_HERE slot=4', 'PLAYER_LOST slot=3 why=dropped']))
+        self.assertEqual(chat(2, at(5), 0b1000, 0b1100), ([], ['PLAYER_NOT_HERE slot=4', 'PLAYER_NOT_HERE slot=3']))
+
+    def test_the_launchers_list_of_empty_places_is_read_at_the_start(self):
+        x = FakeX4(self, slot=1, clients=4, cfg={'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}})
+        x.run("X4LAN_CHAT.cfg.native_gate_not_here={3,'4'}; X4LAN_CHAT.start{cfg=X4LAN_CHAT.cfg,gate=X4LAN_CHAT.gate,slot=1,clients=4}")
+        self.assertEqual([x.lua.eval(f'X4LAN_CHAT.not_here[{k}]') for k in (2, 3, 4)], [None, True, None])
 
     def test_a_join_out_of_sync_is_told_once_to_the_others(self):
         # the early stop (native_gate_join.py): ABORT reason mismatch; the joiner itself is stopped by the relay

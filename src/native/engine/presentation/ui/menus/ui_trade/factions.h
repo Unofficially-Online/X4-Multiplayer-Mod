@@ -67,18 +67,21 @@ static int uitrade_company_keep(unsigned slot, const char *id) {
     InterlockedOr(&uitrade_slot_settled, 1L << (slot - 1));
     return 1;
 }
-/* ship, the one the slot flew last, is another player's company's now (they gave it away, or it was taken) and they sit at
- * no post in it: a ship like any other of its new owner's, by this slot no player's ship any more. The one rule for
- * everything that knows a player by their ship: orders, seats, shots, notices. World state, the same on every client at a
- * tick. 0 in one shared company, and for a ship X4's own factions have (sold: X4 refuses by its owner). */
-static int uitrade_ship_given(unsigned slot, const unsigned char *ship) {
+/* ship belongs to another player's company than the slot's. World state, the same on every client at a tick. 0 in one
+ * shared company, and for a ship X4's own factions have (sold: X4 refuses by its owner). */
+static int uitrade_friends_ship(unsigned slot, const unsigned char *ship) {
     if (!ship || slot < 1 || slot > PILOT_SLOTS || !(uitrade_slot_settled >> (slot - 1) & 1)) {
         return 0;
     }
     void *const settled = uitrade_slot_company[slot - 1];
     unsigned char *const owner = settled ? uitrade_owner((void *)ship) : NULL;
-    return owner && owner != settled && (fpres_named(owner, "player") || fpres_pool_faction(owner)) &&
-           !uirep_sits_in(slot, ship);
+    return owner && owner != settled && (fpres_named(owner, "player") || fpres_pool_faction(owner));
+}
+/* ship, the one the slot flew last, is another player's company's now (they gave it away, or it was taken) and they sit at
+ * no post in it: a ship like any other of its new owner's, by this slot no player's ship any more. The one rule for
+ * everything that knows a player by their ship: orders, seats, shots, notices. */
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship) {
+    return uitrade_friends_ship(slot, ship) && !uirep_sits_in(slot, ship);
 }
 /* A faction's balance in cents, as GetPlayerMoney reads the player's: 1, or 0 without a faction, -1 without
  * an account. The dummy account counts as none: its balance getter draws from the thread's RNG, and a read

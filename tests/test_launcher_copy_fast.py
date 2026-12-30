@@ -5,6 +5,7 @@ Synthetic saves only."""
 import gzip
 import os
 import random
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,15 +16,30 @@ from test_launcher_milestone import save_text
 from lockstep.launcher import milestone, onecopy  # noqa: E402 (tests.test_launcher_milestone puts src on the path)
 
 # The movement of player 2's ship on a highway, in X4's own form (a save of 25 Dec, IDs changed): its place is the way done,
-# 0 to 1, and only the movement has it; the ship's <offset> behind it says no z at all.
+# 0 to 1, and only the movement has it; the ship's <offset> behind it says no z at all. Its halves count from the highway (0x29).
 RIDES = ('<movement throttle="0.5" player="1" class="player">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7466"/>\n</offset>\n'
          '<velocity>\n<linear z="0.0511928"/>\n</velocity>\n<acceleration/>\n<position>\n'
-         '<read space="[0x4]" avoidbigobjects="1" avoidsmallobjects="1">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7441"/>\n'
+         '<read space="[0x29]" avoidbigobjects="1" avoidsmallobjects="1">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7441"/>\n'
          '</offset>\n<velocity>\n<linear z="0.0511928"/>\n</velocity>\n<acceleration/>\n</read>\n'
-         '<write space="[0x4]" avoidbigobjects="1" avoidsmallobjects="1">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7466"/>\n'
+         '<write space="[0x29]" avoidbigobjects="1" avoidsmallobjects="1">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7466"/>\n'
          '</offset>\n<velocity>\n<linear z="0.0511928"/>\n</velocity>\n<acceleration/>\n</write>\n</position>\n'
          '<targetpoints>\n<targetpoint refobject="[0x5]" behavior="playerautopilot2">\n<offset>\n</offset>\n</targetpoint>\n'
          '</targetpoints>\n<flightcontrolmodel type="spline"/>\n<transition/>\n</movement>\n')
+
+
+def flown(own, read, write, space='[0x4]', refs=('', '', '')):
+    """The movement of a ship in free flight, steered by its player, in X4's own form: its place three times over."""
+    def place(z):
+        return f'<offset>\n<position x="21463.533" y="-1500" z="{z}"/>\n<rotation yaw="15.7019"/>\n</offset>\n'
+    speed = '<velocity>\n<linear x="58.8429" z="209.314"/>\n</velocity>\n<acceleration/>\n'
+    refs = [f' refobject="{ref}"' if ref else '' for ref in refs]
+    return (f'<movement throttle="1"{refs[0]} player="1" class="player">\n' + place(own) + speed + '<position>\n'
+            f'<read space="[0x4]"{refs[1]} avoidbigobjects="1">\n' + place(read) + speed + '</read>\n'
+            f'<write space="{space}"{refs[2]} avoidbigobjects="1">\n' + place(write) + speed + '</write>\n</position>\n'
+            '<targetpoints/>\n<transition/>\n</movement>\n')
+
+
+OLD, NEW = '16292.891', '16303.356'
 IDENTITY = ('<script id="12" name="X4LAN_PlayerIdentity">\n<cue id="1" name="A" state="waiting">\n<vars>\n'
             '<value name="$x" type="integer" value="1"/>\n</vars>\n</cue>\n</script>\n')
 SHAPES = [dict(players=2), dict(players=2, flying=True), dict(players=2, slot2_suit=True), dict(players=2, slot2_suit=True, left=None),
@@ -94,6 +110,73 @@ class CopyFastTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {milestone.FLIES_SWITCH: '0'}):
             copied = self.same(self.riding(), rest=None)[0].decode()
         self.assertNotIn('0.7466', copied)
+
+    def flying(self, first, second):
+        text = save_text(2)
+        for ship, movement in (('[0x69534]', first), ('[0x3ce11]', second)):
+            begin = text.index('<movement', text.index(f'id="{ship}"'))
+            text = text[:begin] + movement + text[text.index('</movement>\n', begin) + len('</movement>\n'):]
+        return text
+
+    def places(self, copied, ship):
+        part = copied[copied.index(f'id="{ship}"'):]
+        part = part[:part.index('</movement>')]
+        return re.findall(r'<position x="21463.533" y="-1500" z="([^"]*)"/>', part), part
+
+    def test_every_players_ship_at_rest_starts_at_its_newest_place(self):
+        # X4's own player's ship starts from <read>, every other one from <write>: whichever half the save has as the newer
+        for own_first, own_second in (((OLD, NEW), (NEW, OLD)), ((NEW, OLD), (OLD, NEW)), ((OLD, NEW), (OLD, NEW))):
+            with self.subTest(first=own_first, second=own_second):
+                copied, _, _, report, _ = self.same(self.flying(flown(NEW, *own_first), flown(NEW, *own_second)))
+                copied = copied.decode()
+                first, part = self.places(copied, '[0x69534]')
+                self.assertEqual((first, 'class="player"' in part), ([NEW, NEW, NEW], True))
+                second, part = self.places(copied, '[0x3ce11]')
+                self.assertEqual((second, 'class="navigation"' in part), ([NEW, NEW], True))
+                self.assertEqual((report['places'], copied.count('209.314'), copied.count('<rotation yaw="15.7019"/>')), (2, 0, 5))
+
+    def test_a_flight_kept_or_the_switch_leaves_both_places_as_saved(self):
+        text = self.flying(flown(NEW, OLD, NEW), flown(NEW, NEW, OLD))
+        kept = self.same(text, rest=None)[0].decode()
+        self.assertEqual((self.places(kept, '[0x69534]')[0], self.places(kept, '[0x3ce11]')[0]), ([NEW, OLD, NEW], [NEW, OLD]))
+        with mock.patch.dict(os.environ, {milestone.PLACE_SWITCH: '0'}):
+            copied, _, _, report, _ = self.same(text)
+        copied = copied.decode()
+        self.assertEqual((self.places(copied, '[0x69534]')[0], self.places(copied, '[0x3ce11]')[0]), ([NEW, OLD, NEW], [NEW, OLD]))
+        self.assertEqual((report['places'], report['still']), (0, 3))
+
+    def test_edits_behind_the_changed_place_meet_their_lines(self):
+        text = self.flying(flown(NEW, OLD, NEW), flown(NEW, NEW, OLD))
+        want = [line for line in text.splitlines(True) if 'class="cockpit"' in line][0]
+        number = text.splitlines(True).index(want) + 1
+        copied = self.same(text, edits={number: ('after', b'<new/>\n')})[0].decode()
+        self.assertIn(want + '<new/>\n', copied)
+
+    def test_only_a_free_flight_with_one_newer_place_is_changed(self):
+        zone = f'{4:016x}'
+
+        def one(text, zone=zone):
+            lines = [line.encode() + b'\r\n' for line in text.splitlines()]
+            got = milestone.one_place(lines, zone)
+            if got is not None:
+                self.assertEqual((len(got), {line[-2:] for line in got}), (len(lines), {b'\r\n'}))
+                self.assertEqual(sum(a != b for a, b in zip(got, lines)), 1)   # one line of the save
+            return got is not None
+        same = '[0xd9f9d]'
+        self.assertTrue(one(flown(NEW, OLD, NEW)))
+        self.assertTrue(one(flown(NEW, NEW, OLD)))
+        self.assertTrue(one(flown(NEW, NEW, OLD, refs=(same,) * 3)))        # flown relative to one thing: all three the same way
+        self.assertFalse(one(flown(NEW, NEW, NEW)))                         # it stands
+        self.assertFalse(one(flown('1', OLD, NEW)))                         # no half has the movement's own place
+        self.assertFalse(one(flown(NEW, OLD, NEW), None))                   # not in a zone
+        self.assertFalse(one(flown(NEW, OLD, NEW), f'{5:016x}'))            # its place counts from something else
+        self.assertFalse(one(flown(NEW, OLD, NEW, space='[0x5]')))          # it went from one zone to another in this step
+        for refs in ((same, '', ''), ('', same, same), (same, same, '')):
+            self.assertFalse(one(flown(NEW, OLD, NEW, refs=refs)))          # not all relative to the same thing
+        self.assertFalse(one(RIDES))                                        # a highway: the place is the way done
+        turned = flown(NEW, OLD, NEW).replace('<rotation yaw="15.7019"/>\n', '', 1)
+        self.assertFalse(one(turned))                                       # the movement's own place is neither half's
+        self.assertFalse(one(flown(NEW, OLD, NEW).replace('</read>\n', '')))   # not X4's form
 
     def test_a_movement_of_another_form_is_left_out(self):
         lines = [line.encode() + b'\r\n' for line in RIDES.splitlines()]

@@ -1080,6 +1080,7 @@ pub(super) static NAMES: &[&CStr] = &[
     c"save_file",
     c"research_per_faction",
     c"research_known",
+    c"research_diplomacy",
     c"research_status",
     c"research_receipt",
     c"research_list",

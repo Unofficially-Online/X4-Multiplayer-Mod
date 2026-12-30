@@ -18,6 +18,7 @@ the JSON body field the API table names.
 import hashlib
 import http.client
 import io
+import itertools
 import json
 import os
 import random
@@ -57,6 +58,11 @@ HTTP_RANGE_NOT_SATISFIABLE = 416
 # no such end and go to the caller as they come.
 SLOW_DOWN = 'slow down'
 SLOW_DOWN_WAITS_S = (0.5, 1, 2, 4, 4)
+# From about five players behind one address on these 12 s are not enough: one of them gave his download up, and that ended
+# the start for everybody (30 Dec). What a job asks goes on being asked behind them, for as long as the job wants
+# (MasterClient.while_busy, netplay.Job.while_busy); the last wait repeats.
+BUSY_WAITS_S = (6, 9, 12)
+CROWDED_S = 60   # so long after such an answer whoever only looks or tells asks less often (MasterClient.crowded)
 NO_CARD = object()   # ready(card=NO_CARD): the ready's 'card' set to null (the start this player brings taken back)
 # The send buffer of a connection to the master. Python's socket on Windows keeps 64 KiB: at most 64 KiB unacknowledged
 # on the way, so an upload ran at 64 KiB per round trip whatever the player's line (field 18 Dec: 1.4-6 Mbit/s at
@@ -318,6 +324,8 @@ class MasterClient:
         else:
             self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ssl_context))
         self._echo = None
+        self.refused_at = None   # when the server last said 'slow down' to this client (crowded)
+        self.while_busy = None   # while_busy(seconds): True once they are over and a refused request may be asked again
 
     # ---- plumbing ----------------------------------------------------------------------------------------------
 
@@ -343,9 +351,10 @@ class MasterClient:
         return request
 
     def _open(self, request, timeout=None):
-        """_open_once, asked again after a wait while the server says 'slow down' (SLOW_DOWN_WAITS_S, about 12 s in all; each
-        a quarter shorter or longer, so that the players of one address do not come back together). A file sent as the body
-        starts again where it began; a body that cannot go back is sent once."""
+        """_open_once, asked again after a wait while the server says 'slow down' (SLOW_DOWN_WAITS_S, about 12 s in all, then
+        BUSY_WAITS_S for as long as while_busy says; each a quarter shorter or longer, so that the players of one address do
+        not come back together). A file sent as the body starts again where it began; a body that cannot go back is sent
+        once."""
         begin = request.data.tell() if hasattr(request.data, 'seek') else None
         waits = SLOW_DOWN_WAITS_S if begin is not None or not hasattr(request.data, 'read') else ()
         for wait in waits:
@@ -354,10 +363,26 @@ class MasterClient:
             except MasterError as error:
                 if not error.slow_down:
                     raise
+                self.refused_at = time.monotonic()
             time.sleep(wait * random.uniform(0.75, 1.25))
             if begin is not None:
                 request.data.seek(begin)
+        longer = itertools.chain(BUSY_WAITS_S, itertools.repeat(BUSY_WAITS_S[-1])) if waits and self.while_busy else ()
+        for wait in longer:
+            try:
+                return self._open_once(request, timeout)
+            except MasterError as error:
+                if not error.slow_down or not self.while_busy(wait * random.uniform(0.75, 1.25)):
+                    raise
+                self.refused_at = time.monotonic()
+            if begin is not None:
+                request.data.seek(begin)
         return self._open_once(request, timeout)
+
+    def crowded(self):
+        """True while several launchers behind this address ask more than the server takes, as far as this client was told: the
+        lobby's watch and the steps then leave the server's few answers to what a start waits for."""
+        return self.refused_at is not None and time.monotonic() - self.refused_at < CROWDED_S
 
     def _open_once(self, request, timeout=None):
         """The response of a 2xx answer; MasterError for an error answer or none at all. Every answer's Date header goes

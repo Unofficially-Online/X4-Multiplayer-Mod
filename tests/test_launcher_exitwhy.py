@@ -28,6 +28,18 @@ class ReasonTest(unittest.TestCase):
         self.assertIn("X4's own quit had begun", why)
         self.assertIn('within 250 ms', why)
 
+    def test_ended_long_after_the_world_was_taken_down(self):
+        """29 Dec: the game had ended, X4 stood at its start menu and was ended two minutes later. The step watch had written
+        its 80 samples (20 s) by then: no word of a quit that had begun, none of when the end came."""
+        note = FILTER + ''.join(SAMPLE.format(n=n, ms=258 * n - 258) for n in range(1, 81))
+        why = exitwhy.reason(1, note)
+        self.assertIn('ended from outside without a fault', why)
+        self.assertIn('the way back to its start menu when the game had ended', why)
+        self.assertIn('later than the 20 s that are watched', why)
+        self.assertNotIn('quit had begun', why)
+        why = exitwhy.reason(1, FILTER + ''.join(SAMPLE.format(n=n, ms=250 * n) for n in range(1, 80)))
+        self.assertIn("X4's own quit had begun", why)
+
     def test_ended_from_outside_mid_step(self):
         """Reports Q and W: code 1 in the middle of a step (a save's hang sample), no quit begun."""
         why = exitwhy.reason(1, FILTER + HANG)

@@ -3,8 +3,8 @@
 /* players/inventory/ui_inventory: every C name of c_api.rs has the C module's type (compiled with the C module). */
 _Static_assert(__builtin_types_compatible_p(__typeof__(uiinv_drop_index), unsigned), "c_api.rs state uiinv_drop_index: not the C type");
 _Static_assert(_Generic(&(uiinv_drop_index), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state uiinv_drop_index: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uiinv_call_index), unsigned[7]), "c_api.rs state uiinv_call_index: not the C type");
-_Static_assert(_Generic(&(uiinv_call_index), volatile unsigned (*)[7]: 1, default: 0) == 0, "c_api.rs state uiinv_call_index: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uiinv_call_index), unsigned[11]), "c_api.rs state uiinv_call_index: not the C type");
+_Static_assert(_Generic(&(uiinv_call_index), volatile unsigned (*)[11]: 1, default: 0) == 0, "c_api.rs state uiinv_call_index: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uiinv_armed), int), "c_api.rs state uiinv_armed: not the C type");
 _Static_assert(_Generic(&(uiinv_armed), volatile int *: 1, default: 0) == 0, "c_api.rs state uiinv_armed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uiinv_scope_open), int), "c_api.rs state uiinv_scope_open: not the C type");

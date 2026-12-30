@@ -171,6 +171,42 @@ static void test_faction_notices(void) {
     fnot_p9(p1, ev, 2.0, 1);
     assert(tfn_n == 1);
     tfn_expect_post(0, p1, 1);
+    /* an attacked object of slot 8's company: P_8 is told, its scripts first; with the switch off, on another thread or
+     * for the shared company's object (slot 3's own ship as well) X4's */
+    {
+        const LONG64 moved_was = fnot_moved, forwarded_was = fnot_forwarded;
+        fnot_attacked_on = 0;
+        assert(fnot_q19(tfn_stations[1]) == tfn_company8 && !fnot_records[19].yes);
+        fnot_attacked_on = 1;
+        ui_thread = GetCurrentThreadId() + 1;
+        assert(!fnot_aside && fnot_q19(tfn_stations[1]) == tfn_company8 && !fnot_records[19].yes && fnot_aside == 1);
+        ui_thread = GetCurrentThreadId();
+        fnot_aside = 0;
+        /* nobody plays slot 8: player 1 is not told of that company's object, on no thread */
+        unsigned char *const player8 = pslots[8].player;
+        pslots[8].player = NULL;
+        assert(fnot_q19(tfn_stations[1]) == tfn_company8 && !fnot_records[19].yes && !fnot_aside);
+        pslots[8].player = player8;
+        tfn_n = 0;
+        assert(fnot_q19(tfn_stations[1]) == tfn_player_faction);
+        fnot_p17(p1, ev, 2.0, 1);
+        assert(tfn_n == 2 && tfn_calls[0].what == 1 && tfn_calls[0].slot == 8 && fnot_attacked == 1);
+        tfn_expect_post(1, tfn_players[8], 1);
+        assert(fnot_moved == moved_was + 1 && fnot_forwarded == forwarded_was + 1);
+        unsigned char *const shared[2] = {tfn_stations[0], tfn_ships[3]};
+        for (unsigned i = 0; i < 2; i++) {
+            tfn_n = 0;
+            assert(fnot_q19(shared[i]) == tfn_player_faction);
+            fnot_p17(p1, ev, 2.0, 1);
+            assert(tfn_n == 1 && fnot_attacked == 1);
+            tfn_expect_post(0, p1, 1);
+        }
+        assert(fnot_q19(tfn_npc) == tfn_npc_faction && !fnot_records[19].yes);
+        fnot_attacked_on = 0;
+        fnot_attacked = 0;
+        fnot_moved = moved_was;
+        fnot_forwarded = forwarded_was;
+    }
     /* an NPC's object: X4's no */
     assert(fnot_q12(tfn_npc) == tfn_npc_faction && !fnot_records[12].yes);
     tfn_factions = 0;
@@ -294,7 +330,7 @@ static void test_faction_notices_native_image(const char *path) {
     pvehk_forward_on = 1;
     fnot_installed = 0;
     fnot_page = NULL;
-    assert(fnot_state() == 0 && fnot_arm() && fnot_installed && fnot_state() == 1 && fnot_stubs_intact());
+    assert(fnot_state() == 0 && fnot_arm(1) && fnot_attacked_on && fnot_installed && fnot_state() == 1 && fnot_stubs_intact());
     /* another module's pin over a site reads X4's bytes while the sites are ours */
     for (unsigned i = 0; i < FNOT_POSTS; i++) {
         assert(hash_ok(X4P(fnot_posts[i].pin), fnot_posts[i].pin_size, fnot_posts[i].sha));
@@ -317,7 +353,7 @@ static void test_faction_notices_native_image(const char *path) {
     }
     X4P(fnot_posts[3].pin + 0x10u)[0] ^= 1;
     fnot_pins_checked = 0;
-    assert(!fnot_arm() && !strcmp(fnot_stage, "pins") && !fnot_installed); /* another build */
+    assert(!fnot_arm(0) && !strcmp(fnot_stage, "pins") && !fnot_installed); /* another build */
     X4P(fnot_posts[3].pin + 0x10u)[0] ^= 1;
     fnot_pins_checked = 0;
     VirtualFree(fnot_page, 0, MEM_RELEASE);

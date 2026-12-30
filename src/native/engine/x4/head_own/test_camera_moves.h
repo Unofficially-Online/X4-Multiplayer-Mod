@@ -113,7 +113,7 @@ static void test_hown_judge_cells(unsigned char p[][16]) {
     hown_judge_refresh();
     assert(!hown_judge.own); /* no player for its slot yet: X4's check */
     {
-        char row[384];
+        char row[2048];
         hown_judge.skipped = 3;
         hown_judge.kept = 1;
         assert(hown_status(row, sizeof(row)) && strstr(row, " judge=1/3/1 judge_why=-"));
@@ -264,7 +264,7 @@ static void test_hown_blur_cells(unsigned char p[][0x80]) {
     hown_judge_refresh();
     assert(!hown_blur.own && hown_judge.own == (void *)p[2]);
     {
-        char row[512];
+        char row[2048];
         hown_blur_installed = 1;
         hown_blur.skipped = 4;
         hown_blur.kept = 2;

@@ -223,7 +223,7 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
-        assert(GetEnvironmentVariableA("X4MP_UNDOCK_LAST", value, sizeof(value)) && !strcmp(value, "2"));
+        assert(GetEnvironmentVariableA("X4MP_UNDOCK_LAST", value, sizeof(value)) && !strcmp(value, "3"));
         SetEnvironmentVariableA("X4MP_UNDOCK_LAST", NULL);
     }
     {
@@ -235,6 +235,13 @@ static void test_gate_dll_main(void) {
         char value[8];
         assert(GetEnvironmentVariableA("X4MP_OFFER_ORDER", value, sizeof(value)) && !strcmp(value, "1"));
         SetEnvironmentVariableA("X4MP_OFFER_ORDER", NULL);
+        assert(GetEnvironmentVariableA("X4MP_SIGN_ORDER", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_SIGN_ORDER", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PERSON_SIZE", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_PERSON_SIZE", NULL);
     }
     assert(DllMain(instance, DLL_THREAD_ATTACH, NULL) == TRUE);
     assert(DllMain(instance, DLL_THREAD_DETACH, NULL) == TRUE);

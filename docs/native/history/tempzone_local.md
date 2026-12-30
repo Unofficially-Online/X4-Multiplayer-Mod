@@ -77,5 +77,45 @@ Pins: CreateTempZone's first 0x70 bytes (before the solver init's allocation sit
 FindZoneAt (its stamp call site; tempzone_order's live pin reads the same bytes, unpatched here) and the stamp, the
 find-or-create and the objective route's call. Restored on stop.
 
+## 2026-12-30: what this client's guidance holds
+The open point of 3 December (another holder of one client alone, "none seen in these runs") came in a game of players on
+0.29.6: X4 asked an empty temporary zone on both clients in the same step whether it may go; the client of the player with
+an active mission and an open map kept it, the other one took it away. Nothing in the reports says who had held it.
+READING, two that can: the zones a mission's own script names (a place of its own, a ship's zone) reach the guidance as
+targets, so GetZoneAt and FindZoneAt, which this module answers, are not asked. X4's guidance copies the script's record of the way (0x1143850, each named zone held by its virtual
+function 617), looks for a way (0x11461c0), exchanges the result with the record at +0x420 of the mission's entry, and lets
+the old one go (618). Each hold and each letting go also writes the time, and a zone let go less than a second ago stays.
+The map does the same with the offers it draws (0xdc3a00).
+
+`holds/` (X4MP_ZONE_HOLDS=1, the host's value; 2 only counts) takes the two functions that write to X4's list, 0x843810 (a
+hold) and 0x843930 (a letting go). A call that comes from the guidance's update, from the map's picture, from one of eight
+named places that handle the record at +0x420, or from the menus and pictures between two steps is counted here and does
+not reach X4's list; every other one goes on as it was. At the stop X4's list gets what is left.
+The objects themselves stay held by X4's count of references, and a zone that goes is taken out of the way by X4
+(0x113f8b0), as a ship is that was shot. The virtual function 15 (an event for the zone) is taken as well, only to look:
+`ZONE_KEPT` in the note file says of each empty zone that stays how many hold it, since when, and which calls held it last,
+let it go or found it last (capitals: on this client alone).
+
+Counters at the end of the row: `zh_held`, `zh_let_go`, `zh_sum`, `zh_way`, `zh_way_sum`, `zh_empty`, `zh_kept`,
+`zh_kept_sum` have to be alike on every client; `zh_own` above 0 on the client with an active mission alone says that this stands.
+
+The same day the fault came in a game of ours (row245-walk-0297e11): an empty zone of the save went on player 1's client
+in step 2,780 and stayed on player 2's, who had no course and no open map. READING: the mission that is active in a save
+is the active one on every client while it loads, so each holds its way in X4's list from then on, and later each lets go
+or keeps by its own active mission. So the guidance's holds are counted here from the load on; the menus' and pictures'
+only once the game runs. `zh_own_strays` (goal 0) counts a letting go whose hold X4's list had; `zh_own_went`, with a row
+`ZONE_WENT`, a zone that went while this client's way or map still named it.
+
+The first game with it on the trial line of 0.29.7 (zoneempty-0297e15t3) showed a hole: player 1 set a course to the zone
+his ship was in, and one step later the Guidance script ended the course by itself, in the simulation, on his client
+alone. Its two holds, made between two steps, were kept here; its two lettings go were taken for the simulation's,
+because other ships held the zone as well, and went to X4's list, which so lost two that it never had. What the Guidance
+script does is this client's own now whenever it runs (`whose::is_course`, by the frame of the script's cue, the rule by
+which its objects take this client's own IDs). A course that was in the save is held in every client's list since the
+load: when it ends on one client, X4's list keeps that hold, as the other clients' lists do; `zh_own_strays` counts it.
+OPEN: when the list of missions moves in memory in a step, the course's record moves with it, and X4's list hears of a
+hold and a letting go on this client alone (`zh_held` and `zh_let_go` one more each): the count is right again at once,
+the time of the last touch is not. Not seen yet.
+
 ## 2026-12-02: both X4 builds
 The module's sites are on the per-build map; the build table has rows for its pins.

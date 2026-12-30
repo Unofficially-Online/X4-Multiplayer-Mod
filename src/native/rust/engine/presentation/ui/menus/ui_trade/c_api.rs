@@ -328,6 +328,7 @@ x4::c_api! {
         fn uitrade_balance(faction: *mut c_void, cents: *mut i64) -> c_int = balance_c(faction, cents);
         fn uitrade_company_keep(slot: c_uint, id: *const c_char) -> c_int = flag(factions_read::company_keep(slot, cstr(id).expect("uitrade_company_keep id")));
         fn uitrade_ship_given(slot: c_uint, ship: *const u8) -> c_int = flag(factions_read::ship_given(slot, Address::new(ship as usize)));
+        fn uitrade_friends_ship(slot: c_uint, ship: *const u8) -> c_int = flag(factions_read::friends_ship(slot, Address::new(ship as usize)));
         fn uitrade_account_ensure(slot: c_uint) -> c_int = account_write::account_ensure(slot);
         fn uitrade_frame_text(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::frame_text);
         fn uitrade_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);

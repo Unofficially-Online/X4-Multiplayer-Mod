@@ -122,11 +122,11 @@ class PrepareAheadTest(unittest.TestCase):
             if self.broken:
                 raise milestone.ContinueError('the save is broken')
             (o.out / 'overlay').mkdir(parents=True)
-            (o.out / 'overlay' / netkit.RECIPE).write_text('{}')
+            (o.out / 'overlay' / netkit.RECIPE).write_text(json.dumps({'open': list(o.open), 'gate_dll_sha': dll_sha}))
             (o.out / netkit.SESSION_SAVE).write_bytes(b'prepared')
 
         def session_of_overlay(overlay, snapshot):
-            return mock.Mock(recipe={'gate_dll_sha': dll_sha}, players=2, overlay=overlay)
+            return mock.Mock(recipe=json.loads((overlay / netkit.RECIPE).read_text()), players=2, overlay=overlay)
         for patch in (mock.patch.object(milestone, 'prepare', prepare),
                       mock.patch.dict(milestone.os.environ, {milestone.APART_SWITCH: '0'}),   # this stand-in is here only
                       mock.patch.object(netkit, 'milestone_players', lambda *a, **k: 2),
@@ -178,13 +178,19 @@ class PrepareAheadTest(unittest.TestCase):
         self.assertEqual(len(self.made), 1)
         self.assertFalse(any('ahead' in line for line in self.lines))
 
+    def test_the_kept_session_is_taken_only_with_the_same_open_places(self):
+        for opened in ((), (2,), (2,), ()):   # waited for player 2, then began without him; its key is the same
+            self.assertEqual(self.continued(open_slots=opened).recipe['open'], list(opened))
+        self.assertEqual([m[0] for m in self.made], [(), (2,), ()])
+
 
 class AheadHookTest(unittest.TestCase):
     def test_the_host_watch_prepares_ahead_the_joiner_does_not(self):
         backend = mock.Mock()
         flow = mock.Mock(backend=backend)
         for slot, wanted in ((1, backend.prepare_ahead), (2, None)):
-            start = mock.Mock(slot=slot, host_slot=1, arm_at=0, snapshot=None, open_slots=())
+            start = mock.Mock(slot=slot, host_slot=1, arm_at=0, snapshot=None, open_slots=(),
+                              overlay=None, clients=2)
             with mock.patch.object(netlobby.rejoin, 'origin_entry', return_value=None):
                 watch = netlobby.rejoin_watch(flow, start, None, Path('run'), print, {'tell': None})
             self.assertIs(watch.on_saved, wanted)

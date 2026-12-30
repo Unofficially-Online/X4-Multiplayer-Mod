@@ -93,10 +93,10 @@ class OpTests(unittest.TestCase):
     def test_every_entry_names_what_its_cue_is(self):
         lua, g = base.lua_client()
         kinds = {}
-        for name in ('subscribe', 'tutorial', 'showcase16', 'embassy', 'sod_gate', 'leaks', 'coverage', 'distress', 'xenon_carrier'):
+        for name in ('subscribe', 'tutorial', 'showcase16', 'embassy', 'embassy_wares', 'sod_gate', 'leaks', 'coverage', 'distress', 'xenon_carrier'):
             kinds[name] = lua.eval("X4LAN_MISSION_BOT.MD_SIGNAL.names['%s'].kind" % name)
         self.assertEqual(kinds, {'subscribe': 'instance', 'tutorial': 'static', 'showcase16': 'instance',
-                                 'embassy': 'static', 'sod_gate': 'static', 'leaks': 'instance',
+                                 'embassy': 'static', 'embassy_wares': 'static', 'sod_gate': 'static', 'leaks': 'instance',
                                  'coverage': 'library', 'distress': 'library', 'xenon_carrier': 'visit'})
 
     def test_without_a_session_nothing_is_signalled(self):
@@ -174,6 +174,14 @@ class MdTests(unittest.TestCase):
         self.assertEqual(refused.find("set_value[@name='$Result']").get('exact'), "'coop_only'")
         self.assertIsNone(refused.find("set_value[@name='$Cue']"))
 
+    def test_the_embassys_wares_are_player_1s_company(self):
+        refused = self.branch("$Name == 'embassy_wares' and $Slot != 1")
+        self.assertEqual(refused.find("set_value[@name='$Result']").get('exact'), "'slot1_only'")
+        self.assertIsNone(refused.find("set_value[@name='$Cue']"))
+        lua, g = compile_plan("{{1,'md_signal','embassy_wares',1},{2,'md_signal','embassy_wares',2}}")
+        self.assertEqual(lua.eval('run(1)'), 'signalled md_signal embassy_wares slot=1')
+        self.assertTrue(lua.eval('run(2)').startswith('refused embassy_wares slot=2'))
+
     def test_coverage_switches_the_stock_offers_off_as_gm_force_does(self):
         coverage = self.branch("$Name == 'coverage'")
         # through GmForce's own take (md.X4LAN_UiReplay.GmForceState counts the holds), so the last end restores them
@@ -197,6 +205,7 @@ class MdTests(unittest.TestCase):
                 'leaks': ('base/md/signal_leaks.xml', 'TriggerPopulation', True),
                 'tutorial': ('base/md/tutorial_flight.xml', 'Tutorial', False),
                 'embassy': ('base/md/diplomacy.xml', 'Debug_UnlockEmbassy', False),
+                'embassy_wares': ('base/md/diplomacy.xml', 'Debug_CheatAllDiplomacyResources', False),
                 'sod_gate': ('ego_dlc_boron/md/story_boron.xml', 'SoDGate', False)}
         for name, (path, cue_name, instantiating) in cues.items():
             source = md_root / path

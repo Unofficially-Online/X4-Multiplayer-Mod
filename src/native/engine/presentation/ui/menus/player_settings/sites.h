@@ -29,6 +29,6 @@ static void *pss_saved_cover, *pss_cover_faction;
 static int pss_cover_on;
 /* Counters of the status row: interlocked. */
 static volatile LONG64 pss_swaps[4], pss_refused, pss_reads_slot[3], pss_reads_player[3], pss_reads_stock[3],
-        pss_rewrites, pss_fills, pss_fill_wares, pss_swap_refused;
+        pss_rewrites, pss_exchanged, pss_fills, pss_fill_wares, pss_swap_refused;
 /* The swap section's presentation hook, which arming installs. */
 static void pss_present_hook(int enter);

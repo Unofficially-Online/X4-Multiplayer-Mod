@@ -10,13 +10,14 @@
 //! controller gets a copy of its vtable whose pose slot answers that pose (live, `pose_live`), and both view banks'
 //! published pose entries point to blocks holding it (`scope_enter`). The HUD's anchor scene publishes the
 //! identity, as at rest (`anchor_rest`). At the exit every pointer goes back; one the engine replaced stays
-//! (counted lost, `scope_leave`).
+//! (counted lost, `scope_leave`). In that scene hangs a second holder, which X4 lays by player 1's seat: `holder_rest`.
 //!
 //! Turn on: part of native_gate_pilot_present (on by default); no switch of its own. Presentation only, this
 //! client only. Kept C (c_shared.h, both builds): the stock vtable's pointer `peye_fpc_stock` (a `void **`).
 //! History: docs/native/history/pilot_eye.md.
 mod anchor_rest;
 pub mod c_api;
+pub mod holder_rest;
 pub(in crate::players::camera) mod pose_compose;
 mod pose_live;
 mod scope_enter;
@@ -46,6 +47,8 @@ pub(crate) struct HelperEyeGuard {
     anchor_saved: u64,
     /// Helper resting anchor block pointer written into `anchor_slot`.
     anchor_written: u64,
+    /// The HUD's inner holders laid to rest in this bank.
+    holders: holder_rest::Both,
     /// Whether `HELPER_TID` / `HELPER_CTL` were published and must be cleared on leave.
     active: bool,
 }
@@ -59,6 +62,7 @@ impl HelperEyeGuard {
         anchor_slot: Address::NULL,
         anchor_saved: 0,
         anchor_written: 0,
+        holders: holder_rest::NONE,
         active: false,
     };
 
@@ -68,6 +72,7 @@ impl HelperEyeGuard {
             HELPER_TID.store(0, Ordering::Release);
             HELPER_CTL.store(0, Ordering::Release);
         }
+        holder_rest::back(self.holders);
         if !self.anchor_slot.is_null()
             && self.anchor_slot.compare_exchange_u64(self.anchor_written, self.anchor_saved)
                 != self.anchor_written
@@ -132,6 +137,7 @@ pub(crate) fn helper_enter(
         anchor_slot: Address::NULL,
         anchor_saved: 0,
         anchor_written: 0,
+        holders: holder_rest::NONE,
         active: true,
     };
     let held = STATE.seat_mode.is_set() || !walker.is_null();
@@ -139,6 +145,7 @@ pub(crate) fn helper_enter(
         && !camera.is_null()
         && let Some(scene) = anchor_rest::scene_of(p1, camera)
     {
+        guard.holders = holder_rest::rest(scene, camera, bank, &holder_rest::HELPER_BLOCKS).0;
         let anchor_slot = scene.offset(component::VIEW_CACHE + bank_off + VIEW_BLOCK);
         if let Some(anchor_saved) = anchor_slot.read::<u64>()
             && anchor_saved != 0

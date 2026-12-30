@@ -131,6 +131,31 @@ ul_ships (the same number on every client), ul_passes, ul_most in one pass, ul_u
 0; above it the 8,192 places of a pass did not do and the threads' order decided again: red). 1 only counts. The rule is of the simulation: the host's value goes to every client, and a game with a
 native Linux X4 needs 0 on every PC until that gate has it too. The dock group's order check leaves these ships out.
 
+## 2026-12-30: and with no script and no radar beside them (X4MP_UNDOCK_LAST = 3, the default)
+2 guards the other ships of the pass. Since X4MP_V3_SCRIPTS=2 X4's scripts run on the frame thread while the pass works,
+and since X4MP_V4_RADAR=2 the radar's threads do so past the scripts' begin. Both ask for ships' places, from the copy
+that all read. The turn of a ship that leaves its dock writes that copy in two pieces: first the new place, last the
+space and the object the place is relative to. Who asks in between puts the new place into the frame of the dock.
+
+Seen once in four games of 0.29.7 (30 December), 140 steps behind a late join: a miner built in a shipyard left its
+dock, and the first position its script asked for was (-2760, 228, 599) on one PC, (-2172, 348, 3359) on the other. The
+second is the dock's frame times the place that was already the space's, to the metre on all three axes. The miner flew
+to another point there, seen by the motion check 55 steps later. 0.29.6.2 has the same two pieces beside the
+scripts. Of the 256 functions of the pass only these two (0xe93d70, 0xe93e70) write the copy all read.
+
+With 3 the key stage asks each ship of the pass whether it leaves a dock, before the frame thread goes on. In a step
+with such a ship the frame thread joins the radar first and starts the scripts when the pass is over; the ships wait
+behind the groups until the radar is joined. A step's scripts beside the pass or behind it are the same simulation (the
+off halves of X4MP_AB_OF=v3_scripts), so 2 and 3 are one game but for the fault. Cost: such steps, 2 to 15 in 100 in the
+games counted, have no overlap of scripts and pass. The pathing thread waits at most five seconds and gives back its
+place among the view's readers meanwhile.
+
+PATH_PARALLEL: ul_alone the steps whose scripts were kept back (the same number on every client), ul_beside ships
+updated while scripts ran (0 with 3; with 2 the chances the fault had), ul_late ships the key stage had not seen (0),
+ul_wait_us the pathing thread's wait for the radar's join, ul_limit waits that ended at five seconds (0).
+X4MP_TEST_UNDOCK_TORN=1 on one PC (test only) makes the moment between the two writes 3 ms long, behind the updates of
+all such ships: with 2 the games part, with 3 nobody may be there to see it. ul_torn counts the places held so.
+
 ## 2026-12-26: the longest job has a row of its own
 
 MEASURED in test games: now and then one pass stands for 0.5 to 1.8 seconds on one PC. The sums said that its threads were

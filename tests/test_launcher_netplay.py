@@ -76,6 +76,27 @@ class JoinTargets(unittest.TestCase):
     def target(self, text):
         return netplay.join_target(text, fakes.normalize_code)
 
+    def test_invite_hand_over_preserves_the_host_lobby_port(self):
+        token = 'ab' * 16
+        for port in (47000, 47861):
+            with self.subTest(port=port):
+                invite = lobby.invite('192.0.2.21', port, token)
+                plan = ('target', self.target(invite), None)
+                request = netplay.parse_request(netplay.plan_text(plan))
+                self.assertEqual(self.target(request.text),
+                                 netplay.JoinTarget('invite', addresses=(('192.0.2.21', port),), token=token))
+
+    def test_a_pasted_invite_handed_over_reaches_the_host_that_listens(self):
+        # the Steam helper hands a pasted invite to x4ls lobby as text; a host really listens here on the invite's number
+        with socket.create_server(('127.0.0.1', 0)) as host:
+            port, token = host.getsockname()[1], 'ab' * 16
+            pasted = self.target(lobby.invite('127.0.0.1', port, token))
+            again = self.target(netplay.parse_request(netplay.plan_text(('target', pasted, None))).text)
+            self.assertEqual((again.kind, again.token), ('invite', token))
+            sock, address, reached = netlan.connect_first(again.addresses, 2.0, log=lambda line: None)
+            sock.close()
+            self.assertEqual((address, reached), ('127.0.0.1', port))
+
     def test_codes_invites_and_addresses(self):
         self.assertEqual(self.target('k7qx3fna'), netplay.JoinTarget('code', code='K7QX-3FNA'))
         token = 'ab' * 16
@@ -681,7 +702,8 @@ class ContinuedByAnyPlayer(FlowCase):
         mine = host.take_start(timeout=20)                     # no Start click
         self.assertIsNotNone(mine, (host.state.lines[-4:], host.logs[-6:]))
         self.assertEqual((mine.slot, mine.stand_in), (1, (3,)))
-        self.assertEqual(joiner.take_start(timeout=10).slot, 2)
+        theirs = joiner.take_start(timeout=10)
+        self.assertEqual((theirs.slot, theirs.here, mine.here), (2, (1, 2), (1, 2)))   # player 2's PC knows as well that 3 is not here
         self.assertTrue(any('everyone of the ended round is back and ready' in line for line in host.logs), host.logs[-6:])
         # the next resync's round knows slot 3 was not played this round either
         self.assertTrue(fakes.wait_for(lambda: (host.session_info.get('rejoin') or {}).get('parked') == [3], 10),
@@ -1145,6 +1167,7 @@ class HostOnTheLan(FlowCase):
         self.assertEqual((start.slot, start.clients, start.mode, start.relay_host, start.port, start.token),
                          (2, 2, 'lan', '127.0.0.1', self.port, token))
         self.assertEqual((host_start.slot, host_start.relay_host, host_start.token), (1, '127.0.0.1', token))
+        self.assertEqual((start.here, host_start.here), ((1, 2), (1, 2)))
         self.assertEqual(host_start.relay.allow_from, ('127.0.0.1',))
         self.assertEqual(len(self.builds), 1)                       # the joiner built its overlay here
         command = self.builds[0]

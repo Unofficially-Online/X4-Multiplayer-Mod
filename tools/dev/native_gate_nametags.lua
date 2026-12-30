@@ -629,10 +629,13 @@ local function build(tags, bounds)
       reserveScrollBar = false,
       borderEnabled = false,
     })
+    -- The tag is laid out in the screen's own pixels (K.layout_*_tags, with X4's UI scale in it): X4 must not scale it once
+    -- more. It did: at any scale above 1 the row was higher than its table and X4 left the tag out, with an error in the log.
     local row = tbl:addRow(false, {bgColor = tag.bg})
     row[1]:createText(tag.colored, {
+      scaling = false,
       font = M.FONT,
-      fontsize = tag.fontsize,
+      fontsize = type(Helper.scaleFont) == 'function' and Helper.scaleFont(M.FONT, tag.fontsize) or tag.fontsize,
       minRowHeight = tag.h,
       halign = 'center',
       color = {r = tag.color.r, g = tag.color.g, b = tag.color.b, a = 100},

@@ -11,6 +11,7 @@ pub fn restore() {
     let base = c_api::image_base();
     super::speed_blur::restore(base);
     super::camera_owner::restore(base);
+    super::own_look::restore();
     super::teleport_view::restore(base);
     if STATE.installed.is_set()
         && !STATE.judge_installed.is_set()

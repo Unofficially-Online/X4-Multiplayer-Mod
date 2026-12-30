@@ -49,6 +49,10 @@ int *x4rsch_state_rsch_known(void);
 #define rsch_known (*x4rsch_state_rsch_known())
 const char **x4rsch_state_rsch_known_why(void);
 #define rsch_known_why (*x4rsch_state_rsch_known_why())
+int *x4rsch_state_rsch_diplomacy(void);
+#define rsch_diplomacy (*x4rsch_state_rsch_diplomacy())
+const char **x4rsch_state_rsch_diplomacy_why(void);
+#define rsch_diplomacy_why (*x4rsch_state_rsch_diplomacy_why())
 volatile int64_t *x4rsch_state_rsch_offthread(void);
 #define rsch_offthread (*x4rsch_state_rsch_offthread())
 unsigned *x4rsch_state_rsch_open(void);
@@ -95,6 +99,10 @@ static inline int rsch_arm(void) {
 int x4rsch_rsch_known_arm(void);
 static inline int rsch_known_arm(void) {
     return x4rsch_rsch_known_arm();
+}
+int x4rsch_rsch_diplomacy_arm(void);
+static inline int rsch_diplomacy_arm(void) {
+    return x4rsch_rsch_diplomacy_arm();
 }
 void x4rsch_rsch_restore(void);
 static inline void rsch_restore(void) {

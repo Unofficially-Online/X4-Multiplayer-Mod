@@ -4987,6 +4987,9 @@ pub mod camera {
             /// unverified: pin 0x10b bytes from 0x9f9da0 (group highway)
             pub const GET_ANCHOR_CONTROLLABLE: Function =
                 Function::new(0x9f9da0, 0x10b, c"ed4a7c81450163592f2afd81d87ac3735f1da93b476f23a91baf0e1b53c04023", c"camera.get_anchor_controllable");
+            /// unverified: (): the look, the outside view's place and the zoom of X4's camera back to their start; the key, the stand-up and the sit-down call it
+            pub const RESET_LOOK: Function =
+                Function::new(0x9fbef0, 0x57, c"1c4ce31dd3302c50d7b76fdff128d820b0e936c8dcc390d28092b4126d3198e3", c"camera.reset_look");
             /// unverified: pin 0xb8 bytes from 0x9fc950 (group fields)
             pub const GET_ZONE: Function =
                 Function::new(0x9fc950, 0xb8, c"2def123cc68b8d9f1a3480e6f830671c358bb879355a873255f19de9035a551a", c"camera.get_zone");
@@ -7353,6 +7356,15 @@ pub mod event {
             SiteKind::Call,
             0x00,
         );
+        /// checked: post site: 5-byte call EventSource::PostEvent -> call stub (questions 19..19), across two 16-byte blocks
+        pub const PLAYER_OWNED_ATTACKED_POST_1_6D0B5E: Site = Site::new(
+            0x6d0b5e,
+            &[],
+            None,
+            0x99a3f0,
+            SiteKind::Call,
+            0x00,
+        );
         /// checked: post site: 5-byte call EventSource::PostEvent -> call stub (questions 9..9)
         pub const BUILD_PLOT_CHANGED_POST_1_7FE143: Site = Site::new(
             0x7fe143,
@@ -7516,6 +7528,9 @@ pub mod event {
             /// unverified: pin from the first question to the end of the post, sha 40d734e73f13c81d...
             pub const PLAYER_OWNED_OBJECT_KILLED_POST_1: Function =
                 Function::new(0x6cf6af, 0x86, c"40d734e73f13c81dba4074639aa455de558736ac7cffb140533e2f6b881b7aa5", c"event.player_owned_object_killed_post_1");
+            /// unverified: pin from the first question to the end of the post, sha beb16d9c634a58d9...
+            pub const PLAYER_OWNED_ATTACKED_POST_1: Function =
+                Function::new(0x6d0a94, 0xcf, c"beb16d9c634a58d99feb27d8e8a9e71e55cc501bb7e7e6c27463279c56091340", c"event.player_owned_attacked_post_1");
             /// unverified: pin from the first question to the end of the post, sha 0d551a55f3fc9601...
             pub const BUILD_PLOT_CHANGED_POST_1: Function =
                 Function::new(0x7fe070, 0xd8, c"0d551a55f3fc9601547693d7c7efad1acd9bf23eb77272b07d0a2cb1ebec401d", c"event.build_plot_changed_post_1");
@@ -7621,6 +7636,15 @@ pub mod event {
             /// unverified: question site of PlayerOwnedObjectKilledEvent: 6 bytes ff 90 20 16 00 00 (owner call) -> call stub + nop
             pub const PLAYER_OWNED_OBJECT_KILLED_OWNER_QUESTION_1: Site = Site::new(
                 0x6cf6af,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: question site of PlayerOwnedAttackedEvent (Object slot 125 0x6d0a80): 6 bytes ff 90 20 16 00 00 (owner call) -> call stub + nop
+            pub const PLAYER_OWNED_ATTACKED_OWNER_QUESTION_1: Site = Site::new(
+                0x6d0a94,
                 &[],
                 None,
                 0x0,
@@ -8111,10 +8135,16 @@ pub mod player {
         pub const KNOWN_LIST_SIZE: u32 = 0x18;
         /// unverified: the library type 'researchables' (asked of library_type_of_name at arm)
         pub const KNOWN_RESEARCHABLES: u32 = 33;
+        /// unverified: the company's influence, an int (GetPlayerInfluence reads it, 0x7253b0 sets it)
+        pub const INFLUENCE: u32 = 0x8a488;
+        /// unverified: the company's diplomacy agents, a vector {begin, end, capacity} of {agent, the faction it came from} (0x741df0 adds one)
+        pub const DIPLOMACY_AGENTS: u32 = 0x8a788;
         /// unverified: CheckCanActivateSeta's reason 7: the player's flag +0x8a550, or hit within the last real second (+0x8a558, scaled by the speed)
         pub const SETA_BLOCKED_HIT: u32 = 0x7;
         /// unverified: CheckCanActivateSeta's reason 10: the occupied ship's hostile check (under fire)
         pub const SETA_BLOCKED_UNDER_FIRE: u32 = 0xa;
+        /// unverified: the player's own zoom, 1 without one; X4's reset (0x71b0b0) sets it before the camera's
+        pub const ZOOM: Field<f32> = Field::at(0x6db8);
         /// unverified: SCL_SCAN: activity 2, the long-range scan mode
         pub const ACTIVITY_LONG_RANGE_SCAN: u32 = 0x2;
         /// unverified: SCM_SCAN: activity 3, the scan mode
@@ -8747,6 +8777,24 @@ pub mod player {
                 SiteKind::Other,
                 0x00,
             );
+            /// unverified: the sit-down: X4 resets its camera's look, whoever sits down
+            pub const ENTER_CONTROL_POSITION_LOOK_RESET_CALL: Site = Site::new(
+                0x716c29,
+                &[],
+                Some(&crate::generated::player::proposed::function::ENTER_CONTROL_POSITION),
+                0x9fbef0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: the stand-up (0x716e20): the same reset, whoever gets up
+            pub const STAND_UP_LOOK_RESET_CALL: Site = Site::new(
+                0x717121,
+                &[],
+                Some(&crate::generated::player::proposed::function::SIGNAL_PILOT_RETURN_TO_CHAIR),
+                0x9fbef0,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: r9b = 0: not silent
             pub const LEARN_BLUEPRINT_ADD_CALL: Site = Site::new(
                 0x154828,
@@ -8997,6 +9045,10 @@ pub mod player {
             pub const ENTER_CONTROL_POSITION_CALL_CONNECT_BY_FILTER_RETURN: u32 = 0x71674a;
             /// unverified: the known-item read on the universe's player (IsKnownItem, add_encyclopedia_entry): the list at (type + 0x499) * 0x18; its bytes 0x1a after it start are compared at arm
             pub const KNOWN_READ: u32 = 0x154720;
+            /// unverified: GetPlayerInfluence: its last two instructions, 0x23 bytes after it start, are compared
+            pub const INFLUENCE_READ: u32 = 0x22b2e0;
+            /// unverified: (player, the caller's vector*): the agents copied out; the two reads of the vector, 0x1c bytes after it starts, are compared
+            pub const AGENTS_READ: u32 = 0x741d10;
             /// unverified: (unused, {text, length}*) -> the library type of that name, 0 for none
             pub const LIBRARY_TYPE_OF_NAME: u32 = 0x30dbf0;
             /// unverified: the player's illegal ware test; pinned, 0x5b bytes

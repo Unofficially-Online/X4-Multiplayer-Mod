@@ -84,6 +84,61 @@ class NativeForm(views.Views):
         self.mod_buttons(drawn)[-1].handlers.onClick()                          # off: it leaves the short list
         self.assertEqual(self.requests(g)[-1], 'MOD|after_the_fall|off')
 
+    def test_a_mod_is_added_to_a_saved_game(self):
+        """30 Dec: the Continue form names the save's own mods and offers the others; CONTINUE says mods=1 only with one added."""
+        save, other = 'a1' * 8, 'b2' * 8
+        games = [{'id': s, 'game': g, 'name': n, 'label': n, 'kind': 'player', 'players': 2, 'names': 'Ana, Ben', 'date': '30 Dec', 'played': '1:00',
+                  'when': 'Today', 'start': 'x', 'mode': 'coop', 'slot': 1, 'saves': 1, 'list': [{'id': s, 'kind': 'player', 'label': n, 'players': 2}]}
+                 for s, g, n in ((save, 'c3' * 8, 'One'), (other, 'd4' * 8, 'Two'))]
+        few = [dict(row, on=False) for row in FIFTY[:3]] + [dict(FIFTY[-1], known='Known problem in multiplayer: a line.')]
+
+        def show(given=None, stamp=1, rows=few):
+            row = {'name': 'mods', 'phase': 'idle', 'lines': ['Ready.'], 'host_mods': rows, 'saved_games': games}
+            return self.show(lua, g, views.state_of(dict(row, **({'save_mods': given} if given else {})), stamp=stamp))
+
+        def asked(kind):
+            return [r for r in self.requests(g) if r.startswith(kind)]
+        lua, g = self.start()
+        drawn = show()
+        self.clean(g)
+        self.assertEqual(asked('SAVEMODS'), ['SAVEMODS|' + save])
+        self.assertNotIn('Add a mod to this save ...', drawn.buttons())            # not known yet: as before
+        drawn.press('Continue')
+        self.assertEqual(asked('CONTINUE'), [f'CONTINUE|0|{save}|One'])            # the request of before, letter for letter
+        lua, g = self.start()
+        own = {'save': save, 'own': ['ws_100'], 'added': [], 'own_line': 'Mods of this save, they stay on: Mod number 00', 'new_line': '', 'note': []}
+        drawn = show(own)
+        self.clean(g)
+        self.assertEqual(asked('SAVEMODS'), [])
+        self.assertIn(own['own_line'], drawn.texts())
+        self.assertEqual(self.mod_labels(drawn), [])
+        drawn.press('Add a mod to this save ...')
+        drawn = show(own)
+        self.clean(g)
+        self.assertEqual(self.mod_labels(drawn), ['Mod: Mod number 01 (version 1)', 'Mod: Mod number 02 (version 1)', 'Mod: After the Fall (version 315)'])
+        self.assertIn('Known problem in multiplayer: a line.', drawn.texts())
+        self.mod_buttons(drawn)[-1].handlers.onClick()
+        self.assertEqual(asked('SAVEMOD|'), [f'SAVEMOD|{save}|after_the_fall|on'])
+        self.assertEqual(asked('MOD|'), [])                                        # the Host form's own choice is not touched
+        self.assertEqual(str(self.mod_buttons(show(own))[-1].label), 'On (click to turn off)')   # shown at once, before the answer
+        added = dict(own, added=['after_the_fall'], new_line='New in this game: After the Fall. Every player needs it. The old save stays as it is.')
+        drawn = show(added, stamp=2)
+        self.assertIn(added['new_line'], drawn.texts())
+        drawn.press('Done')
+        drawn = show(added, stamp=2)
+        self.clean(g)
+        self.assertEqual(self.mod_labels(drawn), ['Mod: After the Fall (version 315)'])
+        drawn.press('Continue')
+        self.assertEqual(asked('CONTINUE'), [f'CONTINUE|0|{save}|One|mods=1'])
+        for given, rows in (({'save': other, 'own': [], 'added': ['after_the_fall']}, few), ({'save': save}, few), (own, few[:1]), (None, None)):
+            lua, g = self.start()                                                  # another save's answer, none possible, no other mod, no mods at all
+            drawn = show(given, rows=rows)
+            self.clean(g)
+            self.assertNotIn('Add a mod to this save ...', drawn.buttons())
+            drawn.press('Continue')
+            self.assertEqual(asked('CONTINUE'), [f'CONTINUE|0|{save}|One'])
+        self.assertEqual(asked('SAVEMODS'), [])
+
     def test_what_came_along_with_a_mod_is_said(self):
         lua, g = self.start()
         shown = state(FIFTY)
@@ -352,6 +407,31 @@ class RowsForm(page.Page):
     def show_rows(self, lua, g, text):
         self.state(lua, text)
         return self.open(g)
+
+    def test_a_mod_is_added_to_a_saved_game(self):
+        save = 'a1' * 8
+        games = [{'id': save, 'game': 'c3' * 8, 'name': 'One', 'label': 'One', 'kind': 'player', 'players': 2, 'when': 'Today', 'saves': 1,
+                  'list': [{'id': save, 'kind': 'player', 'label': 'One', 'players': 2}]}]
+
+        def show(given, stamp):
+            row = {'name': 'mods', 'phase': 'idle', 'lines': ['Ready.'], 'host_mods': [dict(r, on=False) for r in FIFTY[:2]], 'saved_games': games}
+            self.show_rows(lua, g, views.state_of(dict(row, **({'save_mods': given} if given else {})), stamp=stamp))
+        lua, g = self.start()
+        show(None, 1)
+        self.assertNotIn('x4lan_lobby_savemod_open', self.ids(g))
+        self.assertIn('SAVEMODS|' + save, self.requests(g))
+        given = {'save': save, 'own': ['ws_100'], 'added': [], 'own_line': 'Mods of this save, they stay on: A', 'new_line': '', 'note': []}
+        show(given, 2)
+        self.assertEqual(self.row(g, 'x4lan_lobby_savemod_own').name, given['own_line'])
+        self.row(g, 'x4lan_lobby_savemod_open').callback()
+        show(given, 2)
+        self.row(g, 'x4lan_lobby_savemod_at_ws_101').callback()
+        self.assertEqual(self.requests(g)[-1], f'SAVEMOD|{save}|ws_101|on')
+        self.assertNotIn('x4lan_lobby_savemod_at_ws_100', self.ids(g))
+        show(dict(given, added=['ws_101'], new_line='New in this game: B.', note=['Also on']), 3)
+        self.assertEqual((self.row(g, 'x4lan_lobby_savemod_new').name, self.row(g, 'x4lan_lobby_savemod_note1').name), ('New in this game: B.', 'Also on'))
+        self.row(g, 'x4lan_lobby_continue').callback()
+        self.assertEqual(self.requests(g)[-1], f'CONTINUE|0|{save}|One|mods=1')
 
     def test_the_short_list_and_the_full_list_with_its_filter(self):
         lua, g = self.start()

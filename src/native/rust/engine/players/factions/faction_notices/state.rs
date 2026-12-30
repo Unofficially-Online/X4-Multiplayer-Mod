@@ -10,6 +10,8 @@ use super::c_api::{OwnerTestFn, PostTestFn, ToldTestFn};
 pub struct State {
     /// Every site is ours (frame thread).
     pub installed: Flag,
+    /// An own company's attacked objects are its player's notices (native_gate_company_attacked; at arming).
+    pub attacked_on: Flag,
     /// The posts' pins: 0 not checked, 1 hold, -1 one does not (checked once).
     pub pins_checked: Cell<i32>,
     /// Our page with one stub per site, null before the first arming (kept at the stop).
@@ -32,6 +34,10 @@ pub struct State {
     pub crossed: AtomicI64,
     /// Posts off the frame thread that a question had claimed (interlocked).
     pub away: AtomicI64,
+    /// Notices of an attacked object moved to its own company's player (interlocked).
+    pub attacked: AtomicI64,
+    /// Questions about an attacked object of a slot's company off the frame thread, left as X4's (interlocked; goal 0).
+    pub aside: AtomicI64,
     /// A C test's owner of an object, None: ui_trade's.
     pub owner_test: Cell<Option<OwnerTestFn>>,
     /// A C test's PostEvent, None: X4's.
@@ -43,6 +49,7 @@ pub struct State {
 /// The one state.
 pub static STATE: State = State {
     installed: Flag::new(false),
+    attacked_on: Flag::new(false),
     pins_checked: Cell::new(0),
     page: Cell::new(Address::NULL),
     stage: Cell::new(CText::of(c"off")),
@@ -54,6 +61,8 @@ pub static STATE: State = State {
     company_answers: AtomicI64::new(0),
     crossed: AtomicI64::new(0),
     away: AtomicI64::new(0),
+    attacked: AtomicI64::new(0),
+    aside: AtomicI64::new(0),
     owner_test: Cell::new(None),
     post_test: Cell::new(None),
     told_test: Cell::new(None),

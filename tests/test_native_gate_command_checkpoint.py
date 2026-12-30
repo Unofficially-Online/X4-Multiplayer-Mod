@@ -10,6 +10,17 @@ import time
 import unittest
 
 
+def light_report(report, seconds=5):
+    """The running game's light report. The relay's FileHelper writes it beside the loop, so it may come a moment after the
+    permit; only its being there is waited for (the swap is atomic, on Windows a read during it can fail)."""
+    until=time.monotonic()+seconds
+    while True:
+        try: return json.loads(report.read_text())
+        except OSError:
+            if time.monotonic()>=until: raise
+        time.sleep(0.02)
+
+
 class CommandCheckpointTests(unittest.TestCase):
     def test_nonzero_proposals_are_durable_before_release(self):
         root=Path(__file__).resolve().parents[1]
@@ -76,7 +87,7 @@ class CommandCheckpointTests(unittest.TestCase):
                     lines=[json.loads(line) for line in journal.read_text().splitlines()]
                     self.assertEqual(lines[-1]['tick'],tick)
                     self.assertEqual([lines[-1]['rows'][str(s)]['blob'] for s in (1,2)],blobs)
-                    written.append(json.loads(report.read_text()))
+                    written.append(light_report(report))
                 self.assertEqual([line['tick'] for line in lines],[0,1,2])
                 # The report is a light checkpoint (written at the first report, then every REPORT_LIGHT_S), not per
                 # release: no per-tick history, whose rewrite grew with the game (docs/NETPLAY.md "Hitches").

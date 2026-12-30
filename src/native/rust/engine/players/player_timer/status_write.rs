@@ -5,6 +5,13 @@ use super::state::{CALLS, STATE};
 
 /// installed, calls, the admitted counters, the deadline bits, fires, objects, restored, stage, failures.
 pub fn status(row: &mut Row<'_>) {
+    timer(row);
+    super::fleet_pass::fields(row);
+    super::memory_pass::fields(row);
+}
+
+/// The timer's own part.
+pub(super) fn timer(row: &mut Row<'_>) {
     let counts = &STATE.counts;
     let deadlines = &STATE.deadlines;
     row.int("installed", STATE.installed.raw());
@@ -24,5 +31,4 @@ pub fn status(row: &mut Row<'_>) {
     row.int("restored", STATE.restored.raw());
     row.ctext("stage", STATE.stage.get());
     row.i64("failures", STATE.failures.load(Ordering::Relaxed));
-    super::fleet_pass::fields(row);
 }

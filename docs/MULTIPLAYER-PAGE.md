@@ -224,7 +224,7 @@ right.
   the row then says so and is inactive. `loadingchoice.DEFAULT` is what a host who never touched it gets. No game yet
   through this row. A game mod's own start (`host_starts`
   row with `galaxy = true`, docs/MODS.md) adds the Other players row (the starts without `galaxy`) and `|others=<start>`
-  to HOST, and a Player k row per slot 2..players (`|slots=<k>:<start|host>,...` for the rows not left as the others). The mods: a row per mod On (`host_mods`), then Add a mod ... (the full list, Find a mod on Enter, Done); each
+  to HOST, and a Player k row per slot 2..players (`|slots=<k>:<start|host>,...` for the rows not left as the others). The mods: a row per mod On (`host_mods`; a mod with a known problem in multiplayer has its line, `known`, under it), then Add a mod ... (the full list, Find a mod on Enter, Done); each
   change sends `MOD|<folder>|on|off`.
   Without a master server (`master = 'none'` or `'down'`, below) Public and Drop-in slots are inactive with the reason
   as mouse-over.

@@ -7521,6 +7521,7 @@ function pilot_view.arm_ui_replay(slot,window)
   groups=cfg.native_gate_player_groups==true and gate.ui_inventory_player and
    {first=window[1]+90,every=150,player=function(k) local id=gate.ui_inventory_player(k);return id and ConvertStringToLuaID(id) or nil end,
     join_t1=cfg.native_gate_join_plot_watch and ticklog.join_t1 or nil,
+    guilds=cfg.native_gate_missions_per_player==true and cfg.native_gate_guilds_per_player==true,   -- the script X4LAN_Guilds
     server=cfg.native_gate_server_slot and function() local id=gate.ui_inventory_player(cfg.native_gate_server_slot);return id and ConvertStringToLuaID(id) or nil end} or nil,
   -- The ships that protect this client's own player's ship, drawn in the player's colour on this client only
   -- (native_gate_escort_present, armed below; S.escort): this client's player entity, asked every half second.
@@ -7580,6 +7581,7 @@ function pilot_view.arm_ui_replay(slot,window)
   library=cfg.native_gate_research_per_faction==true and cfg.native_gate_missions_per_player==true and
    (pcall(ffi.cdef,'void LearnBlueprint(const char* wareid);') or true) and (pcall(ffi.cdef,'void AddResearch(const char* wareid);') or true) or nil,
   notify=ticklog.notice,   -- every refusal of the families: a NOTICE_LOG row only (NO BANNERS, owner 19 Dec)
+  apart=function() return ticklog.satt_has_split end,   -- the players have parted with sector loading on
   say=ticklog.urgent,   -- and one chat line a minute for this client's own player: an order of theirs did nothing
   ship_apart=function(slot) if X4LAN_CHAT and X4LAN_CHAT.started then X4LAN_CHAT.ship_apart(slot) end end,
   active_mission=missions_on and function() return (tostring(ffi.C.GetActiveMissionID()):gsub('ULL$','')) end or nil,
@@ -7667,6 +7669,13 @@ function pilot_view.arm_ui_replay(slot,window)
     assert(gate.research_known and gate.research_known(1)==1,
      'research known refused: '..tostring(gate.research_status and gate.research_status() or 'a gate without it'))
     log('RESEARCH_KNOWN_ARMED slot='..slot..' '..tostring(gate.research_status()))
+   end
+   -- Influence and the diplomacy agents go the same way (native_gate_diplomacy_company): what a player of a shared company
+   -- earns or hires is the company's, and with own companies each page shows its own.
+   if cfg.native_gate_diplomacy_company==true then
+    assert(gate.research_diplomacy and gate.research_diplomacy(1)==1,
+     'diplomacy per company refused: '..tostring(gate.research_status and gate.research_status() or 'a gate without it'))
+    log('DIPLOMACY_COMPANY_ARMED slot='..slot..' '..tostring(gate.research_status()))
    end
   end
   -- A plot that slots run as their own copies (native_gate_plot_first = {'<Script>', ...}, written by the session with
@@ -7812,10 +7821,12 @@ function pilot_view.arm_ui_replay(slot,window)
   assert(claimed==1,'ui inventory refused: '..tostring(claim_why))
   local plan_cfg=cfg.native_gate_player_identity_plan
   local factions=type(plan_cfg)=='table' and plan_cfg.mode~=nil and plan_cfg.mode~='coop'
-  S.inventory=icore.session{gate=gate,C=ffi.C,ffi=ffi,env=_G,log=ticklog.write,replay=S,own_slot=slot,factions=factions,
+  S.inventory=icore.session{gate=gate,C=ffi.C,ffi=ffi,env=_G,log=ticklog.write,replay=S,own_slot=slot,factions=factions,slots=#cfg.native_gate_pilot_slots,
+   glance=type(cfg.native_gate_ui_replay_script)=='table',   -- a test's plan, {} on a PC without steps
    trade=math.floor(mask/core.FAMILY.trade)%2==1,mpp=cfg.native_gate_missions_per_player==true,
    research_own=cfg.native_gate_research_per_faction==true and cfg.native_gate_missions_per_player==true,
    notify=ticklog.notice,menus=function() return type(Menus)=='table' and Menus or {} end,
+   apart=function() return ticklog.satt_has_split end,   -- the players have parted with sector loading on
    loud=function(kind,text) ticklog.loud(kind,text,'another player\'s inventory or research could not be brought over at the join') end}
   log('UI_INVENTORY_ARMED slot='..slot..' factions='..tostring(factions)..' mpp='..tostring(cfg.native_gate_missions_per_player==true))
   -- Hot join: the gate's own player entities of slots 2..N are in no save; what each holds at T rides the package and
@@ -8510,10 +8521,37 @@ do
   local row='name='..name..' tick='..T..' reset='..reset..' kept='..kept..' failed='..failed..' ended='..ended..' at='..tick
   if reset~='signalled' or failed>0 then ticklog.loud('SAVE_OWNERS_FAILED',row,false) else ticklog.write('SAVE_OWNERS '..row) end
  end
+ -- Own companies: the influence of the players 2..N, which X4 saves with a player object it does not load, into the MD
+ -- (its X4LAN_DiplomacyKeep, md/npc_agent.xml): what is earned or spent between this and the save is not in it.
+ function M.own_companies()
+  local plan=cfg.native_gate_player_identity_plan
+  return type(plan)=='table' and plan.mode=='factions'
+ end
+ -- What slot k has now: influence, agents; nil: could not be read.
+ function M.influence_of(k)
+  if k~=1 and gate.mpp_scope(k)~=1 then return nil end
+  local ok,influence=pcall(function() return tonumber(ffi.C.GetPlayerInfluence()) end)
+  local ok2,agents=pcall(function() return tonumber(ffi.C.GetNumDiplomacyAgents()) end)
+  assert(k==1 or gate.mpp_unscope(k)==1,'diplomacy: the scope of slot '..k..' did not close')
+  return ok and influence or nil,ok2 and agents or nil
+ end
+ function M.diplomacy_cdef()
+  for _,line in ipairs({'int32_t GetPlayerInfluence(void);','uint32_t GetNumDiplomacyAgents(void);'}) do pcall(ffi.cdef,line) end
+ end
+ function M.diplomacy_keep(name,T,tick)
+  if cfg.native_gate_diplomacy_company~=true or not (M.own_companies() and gate.mpp_scope) then return end
+  M.diplomacy_cdef()
+  local rows={}
+  for k=2,M.slots_n() do
+   local influence=M.influence_of(k)
+   rows[#rows+1]=k..':'..(influence and M.signal('x4lan_diplomacy_keep',k,influence)=='signalled' and string.format('%.0f',influence) or 'failed')
+  end
+  ticklog.write('SAVE_DIPLOMACY name='..name..' tick='..T..' influence='..table.concat(rows,',')..' at='..tick)
+ end
  -- The preparation of every save (the periodic save calls it when it arms): rows, then the owners into the MD.
  function ticklog.save_prepare(T,name,tick)
   if not M.spec then return end
-  M.slot_rows(name,T,tick);M.snapshot(name,T,tick)
+  M.slot_rows(name,T,tick);M.snapshot(name,T,tick);M.diplomacy_keep(name,T,tick)
  end
  -- This session's saves for X4's save page (mp_menu.save_lines): the name, who asked (nil: made by the game) and when.
  ticklog.session_saves=ticklog.session_saves or {}
@@ -9015,7 +9053,7 @@ do
     return
    end
    local name=M.name_of(q)
-   M.slot_rows(name,q.T,tick);M.snapshot(name,q.T,tick);q.ready=true
+   M.slot_rows(name,q.T,tick);M.snapshot(name,q.T,tick);M.diplomacy_keep(name,q.T,tick);q.ready=true
   end
   if tick>q.T-2 then   -- this client's gate took no arming: known to the others once the step is over, as every other outcome
    if tick>q.T or q.kind=='player' and q.file=='desync' then M.retry(q,'arm',tick,'refused') end
@@ -9281,6 +9319,21 @@ do
    end
   end
  end
+ -- Influence and diplomacy agents: the MD gives each player its own back (X4LAN_DiplomacyBack, md/npc_agent.xml),
+ -- in slot k's scope. Player 1's list is X4's own and in the save; it is asked too, for an agent X4's table has and the list has
+ -- not (hired by player 2 in a shared company before 29 Dec).
+ function M.diplomacy(tick)
+  if cfg.native_gate_diplomacy_company~=true then return end
+  local S=pilot_view.ui_replay
+  M.diplomacy_cdef()
+  local rows={}
+  for k=1,M.own_companies() and M.slots_n() or 1 do
+   local influence,agents=M.influence_of(k)
+   local done=influence and agents and S and S.slot_signal and S.slot_signal(k,'x4lan_diplomacy_back',k,{influence,agents}) or 'unread'
+   rows[#rows+1]=k..':'..done..':had='..tostring(influence)..'/'..tostring(agents)
+  end
+  ticklog.write('CONTINUE_DIPLOMACY name='..M.cont.name..' tick='..tick..' slots='..table.concat(rows,','))
+ end
  -- A continued session's slots 2..N get their active mission back (a save holds the manager's one, slot 1's, only): the
  -- saved one (native_gate_continue slots[k].active = {index, type}) when the list still has it there and it is slot k's
  -- or nobody's; else the slot's one plot mission, else its one mission. So the HUD shows its course and Shift+A has its
@@ -9438,7 +9491,7 @@ do
    if join_joiner and tick>w[1]+8 then ticklog.write('CONTINUE_INVENTORY name='..M.cont.name..' tick='..tick..' joiner=save')
    else M.inventory(tick) end
   end
-  if not M.given_library and tick>=w[1]+10 then M.given_library=true;if not (join_joiner and tick>w[1]+10) then M.library(tick) end end
+  if not M.given_library and tick>=w[1]+10 then M.given_library=true;if not (join_joiner and tick>w[1]+10) then M.library(tick);M.diplomacy(tick) end end
   local show=math.max(w[1]+20,34)   -- behind the active missions of tick 32
   if not M.shown and tick>=show then M.shown=true;if not (join_joiner and tick>show) then M.active_again(tick) end end
   if not M.parked and tick>=w[1]+12 then   -- the players parked for this session: their ships kept whole where they are
@@ -10517,11 +10570,12 @@ function ticklog.arm_shared_riders()
  end
  -- A company notice X4 posts on "the player" (a trade, a kill, a collection, a drop, a destruction, a build, a bomb) is
  -- player k's when it is about player k's ship or, in factions mode, its own company's object (players/factions/faction_notices.h;
- -- native_gate_faction_notices, a session default, Windows gate). Class F.
+ -- native_gate_faction_notices, a session default, Windows gate); with native_gate_company_attacked "is under attack" of
+ -- an own company's object too. Class F.
  -- A refusal leaves X4 as it was, says why in an ERROR row and the session goes on.
  if cfg.native_gate_faction_notices~=nil and cfg.native_gate_faction_notices~=false then
   assert(cfg.native_gate_faction_notices==true and gate.faction_notices,'faction notices refused: native_gate_faction_notices must be true and needs a gate that has it')
-  local ok,why=gate.faction_notices(1)
+  local ok,why=gate.faction_notices(1,cfg.native_gate_company_attacked and 1 or 0)
   if ok==1 then log('FACTION_NOTICES_ARMED')
   else log('ERROR FACTION_NOTICES_REFUSED why='..tostring(why)..' (as before: company notices go to the universe player)') end
  end
@@ -14278,7 +14332,7 @@ stages.arm_pilot=function()
     -- Own companies: each company sees by its own assets (ships, stations, satellites) and its finds are its own
     -- (players/factions/faction_present.h; a session default, Windows gate; coop unchanged). Needs faction_discover.
     if cfg.native_gate_company_vision and gate.company_vision then
-     assert(cfg.native_gate_company_vision==true and gate.company_vision(1)==1,'company vision refused (needs faction_discover) '..tostring(gate.company_vision_status and gate.company_vision_status()))
+     assert(cfg.native_gate_company_vision==true and gate.company_vision(1,cfg.native_gate_company_known and 1 or 0)==1,'company vision refused (needs faction_discover) '..tostring(gate.company_vision_status and gate.company_vision_status()))
      log('COMPANY_VISION_ARMED '..tostring(gate.company_vision_status and gate.company_vision_status()))
     end
     -- A player's own company keeps its money as player 1's does (players/factions/company_accounts.h; a session default, Windows
@@ -18290,12 +18344,11 @@ SetScript('onUpdate',function()
  end
  return ticklog.step()
 end)
--- Opt-in, presentation-only live map exporter (X4MP_WEBMAP_FILE): runs every ~60 simulation ticks (~2s) from
--- ticklog.step() so headless Linux servers (which skip UI presentation frames and native_gate_syncview.lua) and
--- Windows hosts alike keep live-map.json fresh. Strictly inert when X4MP_WEBMAP_FILE is unset (zero overhead,
--- zero RNG/digest/lockstep impact).
+-- Presentation-only live map export every 60 simulation ticks. The opt-in log transport works in
+-- X4's restricted Lua environment without os.getenv, io.open, ffi.load or a client-supplied path.
 do
  local wm_path, wm_last_tick, wm_ffi_lib, wm_ffi_io_ready, wm_logged
+ local wm_log = cfg.native_gate_webmap_log == true
  local WM_STRIDE = 60
  local function wm_ensure_ffi_io()
   if wm_ffi_io_ready ~= nil then return wm_ffi_io_ready end
@@ -18385,8 +18438,11 @@ do
  local function wm_to_lua_id(raw)
   if not wm_nonzero(raw) then return nil end
   if type(ConvertStringToLuaID) == 'function' then
-   local ok, lid = pcall(ConvertStringToLuaID, tostring(raw):gsub('ULL$', ''):gsub('LL$', ''))
+   -- gsub returns the replacement count as a second result. X4 accepts exactly one argument.
+   local text = tostring(raw):gsub('ULL$', ''):gsub('LL$', '')
+   local ok, lid = pcall(ConvertStringToLuaID, text)
    if ok and wm_nonzero(lid) then return lid end
+   return nil
   end
   return raw
  end
@@ -18401,6 +18457,63 @@ do
   wm_path = (type(v) == 'string' and v ~= '') and v or false
   return wm_path
  end
+ -- Keep a confirmed zero separate from an unavailable query. Only this client's pilot can be queried.
+ local function wm_player_id(name)
+  local fn = _G[name]
+  if type(fn) == 'function' then
+   local ok, id = pcall(fn)
+   if ok and (wm_nonzero(id) or tonumber(id) == 0) then return id end
+  end
+  local ok, id = pcall(function() return ffi.C[name]() end)
+  if ok and (wm_nonzero(id) or tonumber(id) == 0) then return id end
+ end
+ local wm_context_declared = false
+ local function wm_location(slot, ship)
+  local ok_walk, walk = pcall(gate.pilot_foot_walking, slot)
+  local walking = ok_walk and (walk == 1 or walk == true)
+  if not walking then
+   if wm_nonzero(ship) then return 'occupied' end
+   if ship == nil then return 'unknown' end
+   if ok_walk and (walk == 0 or walk == false) then return 'unseated' end
+  end
+  local container = wm_player_id('GetPlayerContainerID')
+  if not wm_nonzero(container) then return walking and 'on_foot' or 'unseated' end
+  -- The cockpit of a docked ship can have a station above it. Check the ship first, including itself.
+  if not wm_context_declared then
+   wm_context_declared = true
+   pcall(ffi.cdef, 'UniverseID GetContextByClass(UniverseID,const char*,bool);')
+  end
+  local ok, place = pcall(function()
+   local context = ffi.C.GetContextByClass
+   if wm_nonzero(context(container, 'ship', true)) then return 'ship_interior' end
+   if wm_nonzero(context(container, 'station', true)) then return 'station' end
+  end)
+  return ok and place or (walking and 'on_foot' or 'unseated')
+ end
+ -- Session reports only. Resolve the names X4 sees in this frame, including the player faction swap.
+ local wm_relations_declared = false
+ local function wm_visible(plan, me, other)
+  if not wm_log or plan.mode == 'coop' then return true end
+  if plan.mode ~= 'factions' or not plan.slots[me] then return false end
+  local mine, theirs = plan.slots[me].faction, plan.slots[other].faction
+  if not mine or not theirs then return false end
+  if mine == theirs then return true end
+  if not wm_relations_declared then
+   wm_relations_declared = true
+   pcall(ffi.cdef, 'bool IsFactionEnemyToFaction(const char*, const char*);')
+   pcall(ffi.cdef, 'bool IsFactionHostileToFaction(const char*, const char*);')
+  end
+  local ok, visible = pcall(function()
+   if gate.faction_present_open and gate.faction_present_open() == 1 then
+    mine = 'player'
+    theirs = X4LAN_TRANSFER_CORE.company_seen(plan, me, other)
+   end
+   local enemy, hostile = ffi.C.IsFactionEnemyToFaction, ffi.C.IsFactionHostileToFaction
+   return enemy(mine, theirs) == false and enemy(theirs, mine) == false
+      and hostile(mine, theirs) == false and hostile(theirs, mine) == false
+  end)
+  return ok and visible
+ end
  local function wm_write_direct(path, tick, hz, sync_state)
   local plan = type(cfg.native_gate_player_identity_plan) == 'table' and cfg.native_gate_player_identity_plan or nil
   local mode = (plan and plan.mode) or 'coop'
@@ -18411,9 +18524,9 @@ do
   local chat_name_of = type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.section) == 'table'
    and type(X4LAN_CHAT.section.name_of) == 'function' and X4LAN_CHAT.section.name_of or nil
   local players_json = {}
-  local function emit_slot(slot_num, ship_raw, faction_id)
+  local function emit_slot(slot_num, ship_raw, faction_id, location)
    local ship_lua = wm_to_lua_id(ship_raw)
-   if not ship_lua and not ship_raw then return end
+   if not ship_lua then return end
    local sec_name, sec_macro = '', ''
    if ship_lua then
     local sn = wm_comp_prop(ship_lua, 'sector')
@@ -18437,7 +18550,12 @@ do
    local sname = ship_lua and tostring(wm_comp_prop(ship_lua, 'name') or '') or ''
    local scode = ship_lua and tostring(wm_comp_prop(ship_lua, 'idcode') or '') or ''
    local smacro = ship_lua and tostring(wm_comp_prop(ship_lua, 'macro') or '') or ''
-   local spd = 0
+   local spd = 'null'
+   if location == 'occupied' and type(GetPlayerSpeed) == 'function' then
+    local ok, _, _, value = pcall(GetPlayerSpeed)
+    local speed = ok and tonumber(value)
+    if speed and math.abs(speed) < math.huge then spd = string.format('%.1f', speed) end
+   end
    local docked = ship_lua and (wm_comp_prop(ship_lua, 'isdocked') == true) or false
    local pname = names[slot_num]
    if not pname and chat_name_of then
@@ -18445,45 +18563,51 @@ do
     if okn and type(nm) == 'string' and nm ~= '' then pname = nm end
    end
    pname = pname or ('Player ' .. tostring(slot_num))
+   local foot = location == 'ship_interior' or location == 'station' or location == 'on_foot'
    players_json[#players_json + 1] = string.format(
-    '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%.1f,"docked":%s,"on_foot":false}',
+    '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%s,"docked":%s,"on_foot":%s%s}',
     slot_num, wm_json_str(pname), wm_json_str(faction_id or 'player'),
     wm_json_str(sec_name), wm_json_str(sec_macro), wm_json_str(sname), wm_json_str(scode), wm_json_str(smacro),
-    px, pz, pyaw, spd, docked and 'true' or 'false')
+    px, pz, pyaw, spd, docked and 'true' or 'false', foot and 'true' or 'false',
+    location and ',"pilot_location":' .. wm_json_str(location) or '')
   end
   local local_slot = (type(cfg.slot) == 'string' and tonumber(cfg.slot:sub(2))) or 1
-  local local_ship
-  if type(GetPlayerOccupiedShipID) == 'function' then
-   local ok, v = pcall(GetPlayerOccupiedShipID)
-   if ok and wm_nonzero(v) then local_ship = v end
-  end
-  if not local_ship and ffi and ffi.C then
-   local ok, v = pcall(function() return ffi.C.GetPlayerOccupiedShipID() end)
-   if ok and wm_nonzero(v) then local_ship = v end
+  local local_ship = wm_player_id('GetPlayerOccupiedShipID')
+  local location = wm_location(local_slot, local_ship)
+  -- The occupied ID can lag a stand-up. Keep the resolved slot ship as the map anchor.
+  if location ~= 'occupied' and gate and type(gate.pilot_ship) == 'function' then
+   local ok, runtime = pcall(gate.pilot_ship, local_slot)
+   local_ship = ok and runtime or nil
   end
   local emitted = {}
   if plan and type(plan.slots) == 'table' then
    for idx, srow in ipairs(plan.slots) do
     if type(srow) == 'table' then
      local fac = srow.faction or (idx == 1 and 'player' or ('x4lan_player' .. tostring(idx)))
-     if idx == local_slot and local_ship then
-      emit_slot(idx, local_ship, fac); emitted[idx] = true
-     elseif type(srow.ship) == 'string' and srow.ship ~= '' then
-      local sid_num = tonumber(srow.ship, 16)
-      if sid_num then emit_slot(idx, sid_num, fac); emitted[idx] = true end
+     if idx == local_slot then
+      emit_slot(idx, local_ship, fac, location); emitted[idx] = true
+     elseif gate and type(gate.pilot_ship) == 'function' and wm_visible(plan, local_slot, idx) then
+      -- The identity plan contains a save key. The UI and position query require a live ID.
+      local ok_id, runtime = pcall(gate.pilot_ship, idx)
+      if ok_id and wm_nonzero(runtime) then emit_slot(idx, runtime, fac); emitted[idx] = true end
      end
     end
    end
   end
-  if not emitted[local_slot] and local_ship then
-   emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)))
+  if not emitted[local_slot] and wm_nonzero(local_ship) then
+   emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)), location)
   end
   local payload = string.format(
-   '{"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
-   wm_json_str(mode), tonumber(tick) or 0,
+   '{"source_slot":%d,"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,%s"players":[%s]}',
+   local_slot, wm_json_str(mode), tonumber(tick) or 0,
    hz and string.format('%.1f', tonumber(hz) or 0) or 'null',
    wm_json_str(sync_state or 'in_sync'),
-   table.concat(players_json, ','))
+   wm_log and '"company_filter":true,' or '', table.concat(players_json, ','))
+  if wm_log then
+   if type(DebugError) ~= 'function' then return false end
+   DebugError('[X4LAN] WEBMAP_PAYLOAD ' .. payload)
+   return true
+  end
   local okw, how = wm_write_atomic(path, payload)
   if not wm_logged then
    wm_logged = true
@@ -18495,12 +18619,21 @@ do
   return okw
  end
  ticklog.webmap_tick = function(force)
-  local path = wm_resolve()
-  if not path then return false end
+  local path
+  if not wm_log then
+   path = wm_resolve()
+   if not path then return false end
+  end
   local ok_p, st = false, nil
   if gate and type(gate.poll) == 'function' then ok_p, st = pcall(gate.poll) end
   local tick = (ok_p and type(st) == 'table') and (tonumber(st.issued) or tonumber(st.completed)) or 0
   if tick < 1 then return false end
+  -- At load every client still occupies the first player's ship. Wait for the pilot take.
+  local window = cfg.native_gate_pilot_window
+  if type(window) == 'table' then
+   local stop = tonumber(window[2]) or 0
+   if tick < (tonumber(window[1]) or 0) or (stop > 0 and tick > stop) then return false end
+  end
   if not force and wm_last_tick and tick >= wm_last_tick and (tick - wm_last_tick) < WM_STRIDE then
    return false
   end
@@ -18528,9 +18661,10 @@ do
    end
   end
   local sv = X4LAN_SYNCVIEW
-  if type(sv) == 'table' and type(sv.webmap_poll) == 'function' then
+  if not wm_log and type(sv) == 'table' and type(sv.webmap_poll) == 'function' then
    sv.cfg = sv.cfg or cfg
    sv.slot = sv.slot or (type(cfg.slot) == 'string' and tonumber(cfg.slot:sub(2))) or 1
+   sv.gate = sv.gate or gate
    sv.ffi = sv.ffi or ffi
    local ok_sv, wrote_sv = pcall(sv.webmap_poll, tick / math.max(1, hz), {step = tick, steps_s = hz, sync = sync_tbl}, true, true)
    if ok_sv and wrote_sv then

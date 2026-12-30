@@ -2,6 +2,7 @@
 tests of the launcher's part (no X4, no relay process)."""
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -13,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import lobby, netjoin, netlobby, netplay, rejoin, savedgames  # noqa: E402
+from lockstep.launcher import lobby, netjoin, netlan, netlobby, netplay, rejoin, savedgames  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import netplay_fakes as fakes  # noqa: E402
 from master_support import RELEASE, MasterCase  # noqa: E402
@@ -906,6 +907,25 @@ class ManualWatchTests(HostWatchTests):
         self.assertIn('Out of sync', self.shown[-1]['text'])               # apart stays apart
         self.assertEqual(self.words, [])
 
+    def test_lobby_checks_the_session_census_not_the_spread_window(self):
+        """Only a census digest is decisive at once. Neither the old default nor the scan length says when it runs."""
+        cfg = self.run / 'ui' / 'config.lua.append'
+        cfg.parent.mkdir()
+        base = ("X4LAN_CONFIG.native_gate_test = true\nX4LAN_CONFIG.slot = 'p1'\n"
+                "X4LAN_CONFIG.port = 5000\nX4LAN_CONFIG.token = '1234'\n")
+        start = types.SimpleNamespace(slot=1, clients=2, overlay=self.run, arm_at=0)
+        flow = types.SimpleNamespace(state=mock.Mock(), backend=None)
+        for extra, tick, apart in (('', 1800, False), ('', 3600, True),
+                                   ('X4LAN_CONFIG.native_gate_world_hash_stride = 180\n'
+                                    'X4LAN_CONFIG.native_gate_world_hash_spread = false\n', 180, True)):
+            with self.subTest(extra=extra, tick=tick):
+                cfg.write_text(base + extra, encoding='utf-8')
+                w = netlobby.rejoin_watch(flow, start, None, self.run, self.lines.append, {'players': 2})
+                w.relay_line(f'NATIVE_GATE DESYNC tick={tick} slots=2 first={tick} mismatches=1')
+                w.relay_line(f'NATIVE_GATE RESYNC tick={tick + 1} mismatches=1')
+                w.poll()
+                self.assertEqual(w.apart, {'start': tick, 'why': 'census'} if apart else None)
+
     def test_the_owners_one_step_splits_of_11_dec(self):
         """Rows of the owner's games: one step differed at 23392 (equal at 23393), again at 30561 (equal at 30562): in sync
         both times. A census step that differs (the census joins the digest at that one step only) is a real desync at
@@ -1371,6 +1391,26 @@ class JoinWatchTests(unittest.TestCase):
                 host.close()
             self.assertFalse(look())                            # nobody listens there: the server's word stands
 
+    def test_lan_rejoin_without_a_new_address_keeps_the_previous_lobby_port(self):
+        info = {'mode': 'lan', 'token': 'cd' * 16, 'address': '192.0.2.21', 'tcp_port': 47000}
+        request = netplay.parse_request(rejoin.next_round({'rejoin': {'role': 'join'}}, info))
+        target = netplay.join_target(request.text)
+        self.assertEqual(target, netplay.JoinTarget('invite', addresses=(('192.0.2.21', 47000),), token=info['token']))
+
+    def test_behind_a_resync_the_invites_friend_reaches_the_host_that_listens(self):
+        # a home-network game: the friend's launcher makes its own invitation from the host's word (or, without one, from the
+        # game it was in) and dials it. The host really listens here; until 0.29.6 the friend asked one number below
+        with socket.create_server(('127.0.0.1', 0)) as host:
+            port, token = host.getsockname()[1], 'cd' * 16
+            info = {'mode': 'lan', 'token': token, 'address': '127.0.0.1', 'tcp_port': port}
+            told = {'where': rejoin.parse_where(rejoin.where_word('', port, []).partition(':')[2]), 'role': 'join'}
+            for r in ({'role': 'join'}, told):
+                target = netplay.join_target(netplay.parse_request(rejoin.next_round({'rejoin': r}, info)).text)
+                self.assertEqual((target.kind, target.token), ('invite', token))
+                sock, _, reached = netlan.connect_first(target.addresses, 2.0, log=lambda line: None)
+                sock.close()
+                self.assertEqual(reached, port)
+
     def test_a_joiner_ends_with_the_session_and_joins_again(self):
         clock = Clock()
         shown = []
@@ -1398,9 +1438,10 @@ class JoinWatchTests(unittest.TestCase):
         self.assertEqual(r['where'], {'code': 'ABCDEFGH', 'port': 47861, 'addresses': ['192.0.2.21']})
         # a LAN game: its invite (the host keeps the token); a direct master game: the host's address; relay: the code
         token = 'cd' * 16
-        lan = rejoin.next_round({'rejoin': r}, {'mode': 'lan', 'token': token, 'address': '192.0.2.21', 'tcp_port': 47861})
+        # The host announced 47861 for the next round. Prefer it to the previous lobby's 47000.
+        lan = rejoin.next_round({'rejoin': r}, {'mode': 'lan', 'token': token, 'address': '192.0.2.21', 'tcp_port': 47000})
         target = netplay.join_target(netplay.parse_request(lan).text)
-        self.assertEqual((target.kind, target.addresses, target.token), ('invite', (('192.0.2.21', 47860),), token))
+        self.assertEqual((target.kind, target.addresses, target.token), ('invite', (('192.0.2.21', 47861),), token))
         direct = rejoin.next_round({'rejoin': r}, {'mode': 'direct', 'code': 'ABCDEFGH', 'address': '203.0.113.9'})
         self.assertEqual(direct, 'JOINCODE|203.0.113.9:47861,192.0.2.21:47861')
         self.assertEqual(rejoin.next_round({'rejoin': r}, {'mode': 'relay', 'code': 'OLDCODE1'}), 'JOINCODE|ABCDEFGH')
@@ -1429,6 +1470,14 @@ class PlayResyncTests(unittest.TestCase):
 
     def words(self):
         return [line.split(' ', 1)[1] for line in self.control.read_text(encoding='ascii').splitlines()]
+
+    def test_play_checks_the_requested_census_step(self):
+        w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock, census_stride=120)
+        w.relay_line('NATIVE_GATE DESYNC tick=120 slots=2 first=120 mismatches=1')
+        w.relay_line('NATIVE_GATE RESYNC tick=121 mismatches=1')
+        w.poll()
+        self.assertEqual(w.apart, {'start': 120, 'why': 'census'})
+        self.assertEqual(self.words(), [])
 
     def test_the_chats_resync_saves_ends_and_names_the_save_to_continue(self):
         w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock)
@@ -1552,10 +1601,10 @@ class NotBackTests(unittest.TestCase):
     def test_beside_one_who_was_away_before(self):
         lines = self.lines((2, 3), {'role': 'host', 'game_id': 'aaaa1111', 'parked': [3]})
         self.assertEqual((len(lines), lines[0][:14]), (3, 'player 2 (Ana)'))
-        self.assertTrue(lines[2].startswith('Parked for this session: player 3 (Kim)'), lines)
+        self.assertTrue(lines[2].startswith('Playing without Kim (their ships stay'), lines)
 
     def test_a_continued_game_and_a_whole_round_say_nothing_of_it(self):
-        self.assertEqual([line[:23] for line in self.lines((2,), None)], ['Parked for this session'])
+        self.assertEqual([line[:27] for line in self.lines((2, 4), None)], ['Playing without Ana and pla'])
         self.assertEqual(self.said, [])
         self.assertEqual(self.lines((), {'role': 'host', 'game_id': 'aaaa1111'}), [])
         self.assertEqual(self.said, [])

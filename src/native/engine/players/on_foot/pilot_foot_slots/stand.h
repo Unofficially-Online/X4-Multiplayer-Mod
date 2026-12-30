@@ -119,7 +119,7 @@ static int pfslot_stand(unsigned k, double now, int place, int *placed) {
             if (!fpc[PFSLOT_FPC_READY]) {
                 pfslot_fn.pose(fpc, pose, now, 1);
             }
-            if (place) {
+            if (place && fpc[PFSLOT_FPC_READY]) { /* without its first update it is refused below, where P_k sits */
                 pfslot_settle(fpc);
                 pfslot_seed(s, fpc);
                 at = pfslot_place(s);
@@ -135,10 +135,10 @@ static int pfslot_stand(unsigned k, double now, int place, int *placed) {
         return pfslot_fail("slot_stand_fault");
     }
     if (!fpc) {
-        return pfslot_fail("slot_fpc");
+        return pfslot_refuse("slot_fpc");
     }
     if (!fpc[PFSLOT_FPC_READY]) {
-        return pfslot_fail("slot_fpc_first_update");
+        return pfslot_refuse("slot_fpc_first_update");
     }
     {
         int none = *(volatile int *)(X4B(pnat_base, PFSLOT_POSITION_NONE));

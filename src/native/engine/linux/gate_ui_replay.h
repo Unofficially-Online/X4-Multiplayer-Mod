@@ -102,7 +102,7 @@ enum {
     LX_UIINV_OP_CLICK = 0x90
 };
 
-#define LX_UIINV_KINDS 14u
+#define LX_UIINV_KINDS 15u
 #define LX_UIGUARD_ALL_GROUPS 16383u /* 14 groups */
 #define LX_UICODE_WRAP 0xffffffu
 #define LX_UICODE_LOCAL_MAX 0x1000u

@@ -749,6 +749,7 @@ function K.length_refusal(family,what)
  local thing=K.LENGTH_THING[first] or K.LENGTH_THING[family] or K.LENGTH_THING.other
  return 'Multiplayer: '..thing..' is too large to share in one go - nothing happened. Select fewer at a time and try again.'
 end
+K.FRIENDS_SHIP='friends_ship'   -- why an order for a ship of another player's company does nothing
 function K.order_refusal(why)
  why=tostring(why)
  if why:find('slot_ship',1,true) then return 'Multiplayer: a ship that a player flies takes no orders - nothing happened.' end
@@ -760,8 +761,19 @@ end
 -- talk's or a menu's event, a click in another player's talk). The families that change the world: the fleet's orders,
 -- a station's building, wares and research, trade, a company's settings; of the missions an offer that is not theirs.
 K.WORLD_OPS={[0x41]=true,[0x42]=true,[0x43]=true,[0x44]=true,[0x45]=true,[0x46]=true,[0x50]=true,[0x58]=true,[0x59]=true,[0x5a]=true,[0x90]=true}
+K.PURCHASE_MESSAGES={
+ known_blueprint='Your company already owns a selected blueprint. Nothing was bought or charged.',
+ known_licence='Your company already holds a selected licence. Nothing was bought or charged.',
+ duplicate_item='Your selection contains a duplicate item. Nothing was bought or charged.',
+ library_unavailable='Could not check company blueprints or licences. Nothing was bought or charged.',
+ money='Your company no longer has enough money for this purchase. Nothing was bought or charged.'}
 function K.skipped_words(op,what)
  what=tostring(what)
+ if what:find(K.FRIENDS_SHIP,1,true) then return nil end   -- a mod's doing: no menu of X4's offers it
+ if op==0x90 then
+  local reason=what:match('^purchase ([%w_]+)$')
+  if reason and K.PURCHASE_MESSAGES[reason] then return K.PURCHASE_MESSAGES[reason] end
+ end
  if what:find('^offer_') then return 'That mission is not offered to you any more.' end
  if not K.WORLD_OPS[op] then return nil end
  local why='.'
@@ -2228,6 +2240,7 @@ function K.session(p)
  local order_told
  function S.tell_order(why)
   if why=='mismatch' and S.split_apart then return end   -- out of sync: S.tell_ref_refused's line instead
+  if tostring(why):find(K.FRIENDS_SHIP,1,true) then return end   -- a mod's doing: no menu of X4's offers it
   local tick=S.tick or 0
   if not p.notify or (order_told and tick-order_told<K.GUARD_NOTICE_TICKS) then return end
   order_told=tick
@@ -2448,6 +2461,16 @@ function K.session(p)
   if not ok then return false end
   if S.order_page_off or not gate.ui_replay_ship_refused then return p.slot_ships()[text]~=nil end
   return gate.ui_replay_ship_refused(text,slot or p.own_slot or 1)~=0
+ end
+ -- At the apply: why no order of slot `slot` may change this ship, nil when it may. Beside the rule above a ship of another
+ -- player's company (uirep_friends_ship): X4's menus never offer one, but it clears its queue and ends its loop for whoever
+ -- calls, and a mod that looks after every ship calls it from player 1's PC (30 Dec).
+ local function order_refused(id,slot)
+  if is_slot_ship(id,slot) then return 'slot_ship' end
+  if S.order_page_off or not gate.ui_replay_ship_refused then return nil end
+  local ok,text=true,id
+  if not (type(id)=='string' and id:match('^%d+$')) then ok,text=pcall(decimal,id) end
+  if ok and gate.ui_replay_ship_refused(text,slot,1)==2 then return K.FRIENDS_SHIP end
  end
  -- A course to a place in space in the stock menus (K.course_menus, native_gate_tempzone_local).
  if p.course_menus and p.menus then S.course_menus=K.course_menus{env=env,menus=p.menus,gate=gate,log=log} end
@@ -2789,7 +2812,8 @@ function K.session(p)
     if n=='mismatch' then gate.ui_replay_fail('ui_ref_mismatch') elseif n~='gone' then gate.ui_replay_fail('ui_lua_decode') end
     return false,n
    end
-   if is_slot_ship(args[1],slot) then return false,'slot_ship' end
+   local no=order_refused(args[1],slot)
+   if no then return false,no end
    local ok,result=pcall(stock.CreateOrder,unpack(args,1,n))
    if ok then S.order_owner(slot,args[1],op,tick) end
    return ok,ok and 'order='..tostring(args[2]) or tostring(result)
@@ -2797,7 +2821,8 @@ function K.session(p)
   if op==K.OP_ORDERS_CLEAR or op==K.OP_ORDERS_CLEAR2 then
    local runtime,why=gate.ui_replay_resolve(hex:sub(1,K.REF_HEX))
    if not runtime then return false,why end
-   if is_slot_ship(runtime,slot) then return false,'slot_ship' end
+   local no=order_refused(runtime,slot)
+   if no then return false,no end
    local id=env.ConvertStringTo64Bit(runtime)
    S.order_owner(slot,runtime,op,tick)
    if op==K.OP_ORDERS_CLEAR then return pcall(C.RemoveAllOrders,id),'clear' end
@@ -3019,14 +3044,16 @@ function K.session(p)
    end
    -- the behaviour page's copy of a ship's running behaviour takes its parameters: K.OP_QUEUE_LIST with the ship alone
    if op==K.OP_QUEUE_LIST and n==2 and type(args[1])=='number' then
-    if is_slot_ship(args[2],slot) then return false,'slot_ship' end
+    local no=order_refused(args[2],slot)
+    if no then return false,no end
     local ok,result=pcall(stock.CopyDefaultOrderParamsForPlanning,args[2])
     return ok,ok and 'CopyDefaultOrderParamsForPlanning' or tostring(result)
    end
    if type(args[1])~='number' or n<4 then gate.ui_replay_fail('ui_lua_decode');return false,'decode' end
    local call={}
    for i=2,n do call[i-1]=args[i] end
-   if is_slot_ship(call[1],slot) then return false,'slot_ship' end
+   local no=order_refused(call[1],slot)
+   if no then return false,no end
    -- The order a parameter belongs to is an index of the queue (mapped to where X4 put that create) or one of X4's
    -- words for the orders outside the queue ('default', 'planneddefault': the behaviour page's order). A word stays
    -- as it is: mapped like an index it became 0, the parameter went nowhere and the planned behaviour's confirm
@@ -3053,7 +3080,8 @@ function K.session(p)
  -- station's trader in the stock menu, every call replayed on both clients, CreateOrder3 answered 0 and nothing was
  -- assigned. The order, queue and clear ops of a slot run inside that slot's faction scope (the trade family's:
  -- g_PlayerFaction is the slot's faction for the length of the call); in coop and for slot 1 there is none to open.
- -- X4's own test then also keeps a player from ordering another player's ships about.
+ -- X4's own test then also keeps a player from ordering another player's ships about, where X4 has one: not where it
+ -- clears a queue or ends a loop, so order_refused asks for the company in every one of them.
  local ORDER_OPS={[K.OP_LUA_CALL]=true,[K.OP_ORDERS_CLEAR]=true,[K.OP_ORDERS_CLEAR2]=true,[K.OP_QUEUE]=true,[K.OP_QUEUE_PARAM]=true,[K.OP_QUEUE_LIST]=true}
  -- A dead player (2..N, from the death to the respawn) begins no talk and takes no offer: that needs the person, who is
  -- in no room. The click runs on no PC; the answer is the same on every one. Their company goes on: orders, trades,
@@ -3479,7 +3507,7 @@ function K.session(p)
  -- native_gate_player_groups.xml of md.Setup): every client, at the same ticks (stateless: a joiner computes the same
  -- ticks), names the player entities of the slots that have one, in slot order; the script sets its groups again when
  -- the list changed. p.groups={first=tick,every=ticks,player=function(slot) -> Lua ID or nil[,server=function() -> the headless
- -- server's player entity, Lua ID, or nil]}.
+ -- server's player entity, Lua ID, or nil][,guilds=true or false: native_gate_guilds_per_player]}.
  -- Also one tick before any slot's generic offers (S.slot_offers_due): the signal leak manager (native_gate_leak_spaces.xml)
  -- and the NPC spaces learn the sectors of players 2..N from this naming only, and X4 posts the UI event deferred. Slot
  -- 2's offers came 60 ticks after a naming (offers at window+450+n*5400, namings at window+90+m*150), so a player 2 that
@@ -3535,6 +3563,10 @@ function K.session(p)
   -- the players' numbers, when one of them left or has not come yet (what the scripts keep by a player's number)
   if scheduled and numbers[#numbers]~=#numbers then
    pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Slots',numbers)
+  end
+  -- every player's own guild offers (native_gate_guilds.xml): the session's word once, a save keeps it
+  if g.guilds~=nil and (tick==g.first or joined) then
+   pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Guilds',g.guilds and 'on' or 'off')
   end
   local waits=scheduled and S.ship_waits()
   if waits then pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Waits',waits) end
@@ -12662,6 +12694,15 @@ T.MONEY={TransferPlayerMoneyTo=true,TransferMoneyToPlayer=true,SetMinBudget=true
 T.MONEY_NOTICE_TICKS=90
 function T.money_refusal(why)
  why=tostring(why)
+ if why:find('insufficient_funds source=station',1,true) then
+  return 'Multiplayer: not enough money left in that account. Nothing was withdrawn. Check the balance and try again.'
+ end
+ if why:find('insufficient_funds source=company',1,true) then
+  return 'Multiplayer: not enough money left in your company\'s wallet. Nothing was deposited. Check the balance and try again.'
+ end
+ if why:find('balance_unavailable',1,true) then
+  return 'Multiplayer: the balance could not be checked. Nothing was transferred.'
+ end
  if why:find('no_ship',1,true) or why:find('no_faction',1,true) then
   return 'Multiplayer: the money transfer did not happen - your player has no ship in the session to pay from right now.'
  end
@@ -12670,6 +12711,28 @@ function T.money_refusal(why)
  end
  if why:find('gone',1,true) then return 'Multiplayer: the money transfer did not happen - that station is gone.' end
  return 'Multiplayer: the money transfer could not be sent ('..why..') - nothing happened.'
+end
+-- The map can withdraw with a negative TransferPlayerMoneyTo. Stock silently clamps an overdraft
+-- to the remaining funds. Read the actual payer again in apply order, after the previous slot paid.
+function T.check_balance(gate,env,slot,name,args)
+ local amount=tonumber(args[1])
+ if not amount then return 'balance_unavailable' end
+ if name=='TransferMoneyToPlayer' then amount=-amount end
+ if amount==0 then return end
+ local source,available
+ if amount<0 then
+  source='station'
+  local id=env.ConvertStringToLuaID(T.id_text(env,args[2]))
+  available=tonumber((env.GetComponentData(id,'money')))
+ else
+  source='company'
+  local cents=tonumber((gate.ui_trade_money(slot)))
+  available=cents and cents/100
+ end
+ if not available then return 'balance_unavailable' end
+ if available<math.abs(amount) then
+  return 'insufficient_funds source='..source..' requested='..math.abs(amount)..' available='..available
+ end
 end
 T.SCRIPT_OPS={trade_to_ship=true,trade_from_ship=true,trade_loop=true,trade_buy=true,trade_sell=true,trade_price=true,trade_budget=true,trade_look=true,
  trade_exchange=true,exchange_look=true,exchange_vcargo=true}
@@ -12877,6 +12940,12 @@ function T.attach(S,p,refuse)
   end
   local no=R.authority(slot,args[T.SUBJECT[name]],name,args)
   if no then R.skipped=R.skipped+1;return false,name..' '..no end
+  -- Own companies too: friends can share one of them. Not once the players have parted with Dynamic Sector Loading on (p.apart):
+  -- the PCs hear of a sum some steps apart then, and one would refuse what another pays.
+  if (name=='TransferPlayerMoneyTo' or name=='TransferMoneyToPlayer') and not (p.apart and p.apart()) then
+   local ok,why=pcall(T.check_balance,gate,env,slot,name,args)
+   if not ok or why then R.skipped=R.skipped+1;return false,name..' '..(ok and why or 'balance_unavailable') end
+  end
   if name=='AddTradeToShipQueue' then
    local offer,why=T.resolve_offer(env,args[1],args[2])
    if not offer then R.skipped=R.skipped+1;return false,name..' '..why end

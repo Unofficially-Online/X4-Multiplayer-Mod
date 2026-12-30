@@ -71,7 +71,7 @@ static int pss_arm_using(void) {
     memset((void *)pss_reads_slot, 0, sizeof(pss_reads_slot));
     memset((void *)pss_reads_player, 0, sizeof(pss_reads_player));
     memset((void *)pss_reads_stock, 0, sizeof(pss_reads_stock));
-    pss_refused = pss_rewrites = pss_fills = pss_fill_wares = pss_swap_refused = 0;
+    pss_refused = pss_rewrites = pss_exchanged = pss_fills = pss_fill_wares = pss_swap_refused = 0;
     pss_stage = "armed";
     pss_why = "-";
     pss_arm_why = "-";

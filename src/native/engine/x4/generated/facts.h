@@ -1959,6 +1959,9 @@ static const x4_function x4_fn_camera_render = {0x983160u, 0x90u, "836356ec10902
 static const x4_function x4_fn_camera_get_anchor_controllable = {0x9f9da0u, 0x10bu, "ed4a7c81450163592f2afd81d87ac3735f1da93b476f23a91baf0e1b53c04023", "camera.get_anchor_controllable"};
 #define X4_RVA_CAMERA_GET_ACTIVE 0x9f9eb0u /* unverified: pin 0x2d bytes from 0x9f9eb0 (group traffic) */
 static const x4_function x4_pin_camera_get_active = {0x9f9eb0u, 0x2du, "6f53146b4806047eede8246538dbf147b7fc55a686178b4aa415e0a20299fe0b", "camera.get_active"};
+/* unverified: (): the look, the outside view's place and the zoom of X4's camera back to their start; the key, the stand-up and the sit-down call it */
+#define X4_RVA_CAMERA_RESET_LOOK 0x9fbef0u
+static const x4_function x4_fn_camera_reset_look = {0x9fbef0u, 0x57u, "1c4ce31dd3302c50d7b76fdff128d820b0e936c8dcc390d28092b4126d3198e3", "camera.reset_look"};
 #define X4_RVA_CAMERA_GET_ZONE 0x9fc950u /* unverified: pin 0xb8 bytes from 0x9fc950 (group fields) */
 static const x4_function x4_fn_camera_get_zone = {0x9fc950u, 0xb8u, "2def123cc68b8d9f1a3480e6f830671c358bb879355a873255f19de9035a551a", "camera.get_zone"};
 #define X4_RVA_CAMERA_GET_SECTOR 0x9fca10u /* unverified: pin 0xb8 bytes from 0x9fca10 (group scenes) */
@@ -2917,6 +2920,9 @@ static const x4_function x4_pin_event_player_owned_object_killed_object_post_1 =
 /* unverified: pin from the first question to the end of the post, sha 40d734e73f13c81d... */
 #define X4_RVA_EVENT_PLAYER_OWNED_OBJECT_KILLED_POST_1 0x6cf6afu
 static const x4_function x4_pin_event_player_owned_object_killed_post_1 = {0x6cf6afu, 0x86u, "40d734e73f13c81dba4074639aa455de558736ac7cffb140533e2f6b881b7aa5", "event.player_owned_object_killed_post_1"};
+/* unverified: pin from the first question to the end of the post, sha beb16d9c634a58d9... */
+#define X4_RVA_EVENT_PLAYER_OWNED_ATTACKED_POST_1 0x6d0a94u
+static const x4_function x4_pin_event_player_owned_attacked_post_1 = {0x6d0a94u, 0xcfu, "beb16d9c634a58d99feb27d8e8a9e71e55cc501bb7e7e6c27463279c56091340", "event.player_owned_attacked_post_1"};
 /* unverified: pin from the first question to the end of the post, sha 0d551a55f3fc9601... */
 #define X4_RVA_EVENT_BUILD_PLOT_CHANGED_POST_1 0x7fe070u
 static const x4_function x4_pin_event_build_plot_changed_post_1 = {0x7fe070u, 0xd8u, "0d551a55f3fc9601547693d7c7efad1acd9bf23eb77272b07d0a2cb1ebec401d", "event.build_plot_changed_post_1"};
@@ -3006,6 +3012,14 @@ static const x4_function x4_fn_player_signal_pilot_return_to_chair = {0x716e20u,
 #define X4_PLAYER_KNOWN_RESEARCHABLES 33u
 /* unverified: the known-item read on the universe's player (IsKnownItem, add_encyclopedia_entry): the list at (type + 0x499) * 0x18; its bytes 0x1a after it start are compared at arm */
 #define X4_RVA_PLAYER_KNOWN_READ 0x154720u
+/* unverified: the company's influence, an int (GetPlayerInfluence reads it, 0x7253b0 sets it) */
+#define X4_PLAYER_INFLUENCE 0x8a488u
+/* unverified: the company's diplomacy agents, a vector {begin, end, capacity} of {agent, the faction it came from} (0x741df0 adds one) */
+#define X4_PLAYER_DIPLOMACY_AGENTS 0x8a788u
+/* unverified: GetPlayerInfluence: its last two instructions, 0x23 bytes after it start, are compared */
+#define X4_RVA_PLAYER_INFLUENCE_READ 0x22b2e0u
+/* unverified: (player, the caller's vector*): the agents copied out; the two reads of the vector, 0x1c bytes after it starts, are compared */
+#define X4_RVA_PLAYER_AGENTS_READ 0x741d10u
 /* unverified: (unused, {text, length}*) -> the library type of that name, 0 for none */
 #define X4_RVA_PLAYER_LIBRARY_TYPE_OF_NAME 0x30dbf0u
 /* unverified: the whole of post_flight_started 0x70eb10: 0xe6 bytes (the atlas's function bounds; .pdata start chunk 0xe6) */
@@ -3054,6 +3068,8 @@ static const x4_function x4_pin_player_ship_object_whole = {0x9f7860u, 0xe9u, "2
 /* unverified: slot 906 whole: answered in the slot scope */
 #define X4_RVA_PLAYER_FIRST_CONTROLLED_IS_ENCLOSING_CONTROLLABLE_WHOLE 0x70e580u
 static const x4_function x4_pin_player_first_controlled_is_enclosing_controllable_whole = {0x70e580u, 0x1cu, "be9be51346175f6fa098fc794543d8e021870885cebf0f76e3c1b518ff8a1dc1", "player.first_controlled_is_enclosing_controllable_whole"};
+/* unverified: the player's own zoom, 1 without one; X4's reset (0x71b0b0) sets it before the camera's */
+#define X4_OFF_PLAYER_ZOOM 0x6db8u
 #define X4_RVA_PLAYER_ADD_RESEARCH 0x154840u /* unverified: pin 105 bytes sha 95e840fa226e9185... */
 static const x4_function x4_fn_player_add_research = {0x154840u, 0x69u, "95e840fa226e9185718ab74929238ce4730f16f86cd3aa0a200e45448e32cef3", "player.add_research"};
 #define X4_RVA_PLAYER_GET_UP 0x1aba30u /* unverified: pin 0xee bytes over GetUp (sha 660225ab26c7338f...) */
@@ -20766,6 +20782,12 @@ static const x4_site x4_site_event_player_owned_object_killed_owner_question_1 =
 /* checked: post site: 5-byte call EventSource::PostEvent -> call stub (questions 8..8) */
 #define X4_RVA_EVENT_PLAYER_OWNED_OBJECT_KILLED_POST_1_6CF730 0x6cf730u
 static const x4_site x4_site_event_player_owned_object_killed_post_1_6cf730 = {0x6cf730u, 0u, NULL, NULL, 0x99a3f0u, X4_SITE_CALL, 0x00};
+/* unverified: question site of PlayerOwnedAttackedEvent (Object slot 125 0x6d0a80): 6 bytes ff 90 20 16 00 00 (owner call) -> call stub + nop */
+#define X4_RVA_EVENT_PLAYER_OWNED_ATTACKED_OWNER_QUESTION_1 0x6d0a94u
+static const x4_site x4_site_event_player_owned_attacked_owner_question_1 = {0x6d0a94u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
+/* checked: post site: 5-byte call EventSource::PostEvent -> call stub (questions 19..19), across two 16-byte blocks */
+#define X4_RVA_EVENT_PLAYER_OWNED_ATTACKED_POST_1_6D0B5E 0x6d0b5eu
+static const x4_site x4_site_event_player_owned_attacked_post_1_6d0b5e = {0x6d0b5eu, 0u, NULL, NULL, 0x99a3f0u, X4_SITE_CALL, 0x00};
 /* unverified: question site of BuildPlotChangedEvent: 6 bytes ff 90 20 16 00 00 (owner call) -> call stub + nop */
 #define X4_RVA_EVENT_BUILD_PLOT_CHANGED_OWNER_QUESTION_1 0x7fe070u
 static const x4_site x4_site_event_build_plot_changed_owner_question_1 = {0x7fe070u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
@@ -20868,6 +20890,12 @@ static const x4_site x4_site_player_enter_control_position_call_connect_by_filte
 #define X4_PLAYER_GET_UP_EVENT_HANDLER_BODY_LENGTH 57u
 static const unsigned char x4_player_get_up_event_handler_body_original[X4_PLAYER_GET_UP_EVENT_HANDLER_BODY_LENGTH] = {0x48, 0x3b, 0xd1, 0x75, 0x33, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0xae, 0x00, 0x01, 0x00, 0x84, 0xc0, 0x74, 0x1d, 0x48, 0x8b, 0x05, 0x53, 0x75, 0x1e, 0x03, 0x83, 0xb8, 0xa0, 0x01, 0x00, 0x00, 0x01, 0x75, 0x0d, 0x45, 0x33, 0xc0, 0xb2, 0x01, 0x48, 0x8b, 0xcb, 0xe8, 0x2d, 0x01, 0x01, 0x00, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3};
 static const x4_site x4_site_player_get_up_event_handler_body = {0x706cc0u, 57u, x4_player_get_up_event_handler_body_original, &x4_fn_player_handle_get_up_event, 0x0u, X4_SITE_OTHER, 0x00};
+/* unverified: the sit-down: X4 resets its camera's look, whoever sits down */
+#define X4_RVA_PLAYER_ENTER_CONTROL_POSITION_LOOK_RESET_CALL 0x716c29u
+static const x4_site x4_site_player_enter_control_position_look_reset_call = {0x716c29u, 0u, NULL, &x4_fn_player_enter_control_position, 0x9fbef0u, X4_SITE_CALL, 0x00};
+/* unverified: the stand-up (0x716e20): the same reset, whoever gets up */
+#define X4_RVA_PLAYER_STAND_UP_LOOK_RESET_CALL 0x717121u
+static const x4_site x4_site_player_stand_up_look_reset_call = {0x717121u, 0u, NULL, &x4_fn_player_signal_pilot_return_to_chair, 0x9fbef0u, X4_SITE_CALL, 0x00};
 #define X4_RVA_PLAYER_LEARN_BLUEPRINT_ADD_CALL 0x154828u /* unverified: r9b = 0: not silent */
 static const x4_site x4_site_player_learn_blueprint_add_call = {0x154828u, 0u, NULL, &x4_fn_player_learn_blueprint, 0x720e30u, X4_SITE_CALL, 0x00};
 #define X4_RVA_PLAYER_ADD_RESEARCH_ADD_CALL 0x15489eu /* unverified: r8b = 0: not silent */
@@ -21010,6 +21038,8 @@ static inline int x4_player_is_handle(x4_player handle) {
 }
 #define x4_player_read_global_loadout_level(handle, out) ((void)sizeof(x4_player_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_GLOBAL_LOADOUT_LEVEL), (out), sizeof *(out)))
 #define x4_player_read_global_loadout_level_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PLAYER_GLOBAL_LOADOUT_LEVEL, (out), (size))
+#define x4_player_read_zoom(handle, out) ((void)sizeof(x4_player_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_ZOOM), (out), sizeof *(out)))
+#define x4_player_read_zoom_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PLAYER_ZOOM, (out), (size))
 #define x4_player_read_controlled_objects(handle, out, size) ((void)sizeof(x4_player_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_CONTROLLED_OBJECTS), (out), (size)))
 #define x4_player_read_controlled_objects_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PLAYER_CONTROLLED_OBJECTS, (out), (size))
 #define x4_player_read_controlled_objects_end(handle, out, size) ((void)sizeof(x4_player_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_CONTROLLED_OBJECTS_END), (out), (size)))
@@ -21147,6 +21177,10 @@ static inline int x4_player_is_handle(x4_player handle) {
 /* checked: setting: the player's global loadout level (a float) */
 static inline x4_f32 x4_player_global_loadout_level(x4_player player) {
     return x4_read_f32(player.raw + X4_OFF_PLAYER_GLOBAL_LOADOUT_LEVEL);
+}
+/* unverified: the player's own zoom, 1 without one; X4's reset (0x71b0b0) sets it before the camera's */
+static inline x4_f32 x4_player_zoom(x4_player player) {
+    return x4_read_f32(player.raw + X4_OFF_PLAYER_ZOOM);
 }
 
 /* ---- anark_scene: sites, tables and accessors ---- */

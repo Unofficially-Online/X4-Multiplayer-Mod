@@ -17,7 +17,7 @@
 
 unsigned *x4uiinv_state_uiinv_drop_index(void);
 #define uiinv_drop_index (*x4uiinv_state_uiinv_drop_index())
-unsigned (*x4uiinv_state_uiinv_call_index(void))[7];
+unsigned (*x4uiinv_state_uiinv_call_index(void))[11];
 #define uiinv_call_index (*x4uiinv_state_uiinv_call_index())
 int *x4uiinv_state_uiinv_armed(void);
 #define uiinv_armed (*x4uiinv_state_uiinv_armed())

@@ -39,6 +39,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pss_refused), volatile in
 _Static_assert(_Generic(&(pss_refused), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pss_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_rewrites), volatile int64_t), "c_api.rs state pss_rewrites: not the C type");
 _Static_assert(_Generic(&(pss_rewrites), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pss_rewrites: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pss_exchanged), volatile int64_t), "c_api.rs state pss_exchanged: not the C type");
+_Static_assert(_Generic(&(pss_exchanged), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pss_exchanged: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_fills), volatile int64_t), "c_api.rs state pss_fills: not the C type");
 _Static_assert(_Generic(&(pss_fills), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pss_fills: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_fill_wares), volatile int64_t), "c_api.rs state pss_fill_wares: not the C type");

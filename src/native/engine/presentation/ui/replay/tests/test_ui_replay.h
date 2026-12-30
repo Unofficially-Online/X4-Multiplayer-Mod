@@ -578,6 +578,21 @@ static void test_uirep_step_driver(void) {
     boot_phase = old_phase;
 }
 #endif
+/* Two companies as X4 holds them: player 2's in its tree of factions, player 1's at 0x200, the tree's anchor at 0x400. */
+static unsigned char test_uirep_companies[0x600];
+static unsigned char *test_uirep_owned_by;
+static unsigned char *test_uirep_anchor(void) {
+    return test_uirep_companies + 0x400;
+}
+static void *test_uirep_owner(void *object) {
+    return object ? test_uirep_owned_by : NULL;
+}
+static void test_uirep_company(unsigned char *faction, const char *id) {
+    const uint64_t words[2] = {strlen(id), 15}, hash = fpres_hash(id);
+    memcpy(faction + FPRES_F_HASH, &hash, 8);
+    memcpy(faction + FPRES_F_ID, id, words[0]);
+    memcpy(faction + FPRES_F_ID + 0x10, words, sizeof(words));
+}
 static void test_ui_replay(void) {
     /* The cinematic camera's target / location: a repeat of the same value is not sent again; an activate starts over. */
     {
@@ -2259,6 +2274,33 @@ static void test_ui_replay(void) {
             }
             test_uirep_target[0xd3] = 0;
             test_uirep_portable_salt = 0;
+            /* A ship of player 1's company, while player 2 has their own: nothing of player 2's runs on it, at the apply on
+             * every client; X4 itself would clear its queue for them (30 Dec, Mimic Repeat Orders). Their own company's
+             * runs, and in one shared company (nothing settled) every ship's. */
+            {
+                void *(*const owner_was)(void *) = uitrade_owner_fn;
+                unsigned char *(*const anchor_was)(void) = fpres_anchor_test;
+                unsigned char *const node = test_uirep_companies, *const theirs = node + FPRES_N_FACTION;
+                memset(test_uirep_companies, 0, sizeof(test_uirep_companies));
+                test_uirep_company(theirs, "x4lan_player2");
+                memcpy(node + FPRES_N_KEY, theirs + FPRES_F_HASH, 8);
+                memcpy(test_uirep_anchor() + FPRES_N_LEFT, &node, 8);
+                test_uirep_company(test_uirep_companies + 0x200, "player");
+                fpres_anchor_test = test_uirep_anchor;
+                uitrade_owner_fn = test_uirep_owner;
+                test_uirep_owned_by = test_uirep_companies + 0x200;
+                assert(uirep_queue_run(2, events[3], lengths[3], what, sizeof(what)) == 1);
+                assert(uitrade_company_keep(2, "x4lan_player2") == 1);
+                calls2 = uirep_q_calls;
+                assert(uirep_queue_run(2, events[3], lengths[3], what, sizeof(what)) == 0 &&
+                       !strcmp(what, "EnableOrder friends_ship") && uirep_q_calls == calls2);
+                test_uirep_owned_by = theirs;
+                assert(uirep_queue_run(2, events[3], lengths[3], what, sizeof(what)) == 1 &&
+                       !strcmp(what, "EnableOrder=1") && uirep_q_calls == calls2 + 1);
+                assert(uitrade_company_keep(2, "") == 1);
+                uitrade_owner_fn = owner_was;
+                fpres_anchor_test = anchor_was;
+            }
         }
         uirep_num_orders_override = NULL;
         uirep_queue_reset();

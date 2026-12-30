@@ -540,3 +540,20 @@ X4 asks for the SHIP (KillRecursive asks for it before its rooms). The ship's ow
 killed with +0xd3 left at 0, and its wreck state (+0x68) comes behind the walk; a first form that read +0xd3 threw
 nobody out (aboard-0295gs3-p2). The home stays the slot's own ship. Its own ship destroyed, or lost in the same step,
 is the death pass's as before.
+
+## The own ship lost while its player is aboard another one (30 Dec)
+
+A slot 2 to 8 at a post of another ship (gunner, console) is seated and does not walk, so the pass took it for aboard
+its own ship: that ship destroyed, the slot was counted dead and woke in a spacesuit (seen in a game with a small ship).
+It gets up from the post now (`pfslot_lost_rise`) and is a walker without a ship, as one on foot already was.
+
+The second half is from reading, no game has shown it yet: a large ship leaves a wreck under its own number. `dying` asks
+the life byte and the hull; `wreck::is_lost` asks for state 1 (+0x68) too, for a slot on foot or at a post of another sound
+ship. A pilot in the own ship is not asked: that is the death pass's as before. `X4MP_LOST_WRECK=0` takes both halves
+out; `wreck=` in PILOT_DEATH_STATUS is switch/wrecks taken for a loss/players who got up from a post/players X4 refused it.
+
+X4 may refuse the get-up (no clock, the scope's conditions, no walking controller or not its first update). A cure must not
+end the game for that: the slot is counted dead as before it (`refused:k,die:k`; `lost_refused=<count>/<reason>` in the foot
+row). These answers come from the world, so every PC takes that road in the same step. Three cases still stop the game,
+because one PC may have them alone and the worlds would part: a presentation of its own left open, a fault inside X4's
+stand-up, and a scope that did not close as it was. None of these was seen in a game; a C test holds them.

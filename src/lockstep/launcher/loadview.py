@@ -162,6 +162,8 @@ class Board:
         self.host_gone = None           # 'left' or 'lost' while this PC still loads (Share.look_for_host)
         self.server_host_steps = False   # the lobby server passes the host's step on (its lobby answer's load_steps)
         self.stalled = set()             # the slots the relay's STALL rows of the load name and no STALL_END row has yet
+        self.own_refusal = ''            # why this PC's X4 does not take the save (loadguard), told as this player's step
+        self.refused = {}                # slot -> why that player's X4 does not take it: the others play without that player
         self.second_seen = False   # rows: this PC's and every player the lobby's rows or a channel names (a parked slot
         if self.slot:              # of a continued game has no player: no row)
             self.own('menu')
@@ -202,6 +204,8 @@ class Board:
         """This PC's phase as a step (None before the board knows its own slot)."""
         with self.lock:
             row = self.rows.get(self.slot)
+            if self.own_refusal:
+                return {'what': 'error', 'done': None, 'why': self.own_refusal}
             if row is None or row.phase is None:
                 return None
             now = self.clock()
@@ -319,9 +323,13 @@ class Board:
             row.name = name
         if host is not None:
             row.host = bool(host)
+        if slot != self.slot and isinstance(step, dict) and step.get('what') == 'error' and str(step.get('why') or '').strip():
+            self.refused[slot] = str(step['why']).strip()
+            return
         parsed = parse_step(step)
         if parsed is None:
             return
+        self.refused.pop(slot, None)
         phase, in_s, load_s, coded = parsed
         if slot == self.slot:   # this PC's own row: only what it cannot see itself (the host's relay: loaded)
             if phase == 'ready' and rank(row.phase) < rank('ready'):
@@ -399,6 +407,8 @@ class Board:
                         in_s = max(0, load - row.loaded_in)   # the receiver gets the same 'loaded in'
                     entry['step'] = step_for(row.phase, in_s, load, self.share(row, now))
                     entry['quiet_s'] = round(max(0.0, now - (row.heard or now)), 1)
+                if slot in self.refused:
+                    entry['step'] = {'what': 'error', 'why': self.refused[slot]}
                 out.append(entry)
             return out
 
@@ -428,6 +438,9 @@ class Board:
                     entry['share'] = round(row.bar.shown, 3)   # it stands
                 elif rest is not None:
                     entry['share'] = round(row.bar.move(row.load.gone(now), rest, now), 3)
+                if slot in self.refused:
+                    rows.append({**entry, 'state': 'refused', 'share': None, 'left': None, 'label': 'Cannot load this game', 'time': ''})
+                    continue
                 quiet = now - row.heard if row.heard is not None else None
                 if row.phase is None:
                     entry['state'] = 'unknown'
@@ -449,10 +462,18 @@ class Board:
                 rows.append(entry)
             return {'rows': rows, 'head': self.head(rows, now), 'load_s': self.load_s(now), 'warn': self.host_gone is not None}
 
+    def refusals(self):
+        """One sentence for each player whose X4 does not take the save."""
+        with self.lock:
+            return [f"{self.who(self.rows[slot])[1]} cannot load this game: {why}." for slot, why in sorted(self.refused.items())
+                    if slot in self.rows]
+
     def head(self, rows, now):
         """One line: whom everyone waits for (the slowest: silent first, then the earliest phase, then the longest in it)."""
         if self.host_gone == 'left':
             return 'The host left the game, or ended it. X4 finishes its load on this PC first, then it offers the way back.'
+        if self.refused:
+            return ' '.join(self.refusals()) + ' The game goes on without that player.'
         load = self.load_s(now)
         so_far = f', {clock_text(load)} so far' if load >= 0 else ''
         silent = [r for r in rows if r['state'] == 'silent']
@@ -502,6 +523,19 @@ def end():
 
 def board():
     return BOARD
+
+
+def refuse(why):
+    """This PC's X4 does not take the save: why, for the others ('': it does after all)."""
+    b = BOARD
+    if b is not None:
+        b.own_refusal = str(why or '')
+
+
+def refusals():
+    """The players whose X4 did not take this session's save, one sentence each (the host's page keeps them)."""
+    b = BOARD
+    return b.refusals() if b is not None else []
 
 
 def client_line(_k, line):

@@ -82,7 +82,8 @@ static uint64_t pss_illegal_to(unsigned char *ware, void *faction, void *holder)
     return pss_fn.has_licence(holder, type, faction) ? 0 : 1;
 }
 /* The getters by faction ID: "player" in a menu of this client's slot, the view or the presentation open on
- * the UI thread, is this slot's faction. */
+ * the UI thread, is this slot's faction. While the presentation has exchanged the two factions' names
+ * (faction present) "player" already is this slot's faction and its own ID names player 1's: it stays. */
 static const char *pss_faction_arg(const char *id) {
     char head[7];
     if (!pss_armed || !id || !pss_swap_slot || pss_swap_kind[0] == PSS_K_APPLY || !pss_own_id[0] ||
@@ -90,6 +91,10 @@ static const char *pss_faction_arg(const char *id) {
         return id;
     }
     if (!read_local(id, head, 7) || memcmp(head, "player", 7)) {
+        return id;
+    }
+    if (fpres_open) {
+        InterlockedIncrement64(&pss_exchanged);
         return id;
     }
     InterlockedIncrement64(&pss_rewrites);

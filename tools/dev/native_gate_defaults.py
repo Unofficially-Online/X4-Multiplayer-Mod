@@ -90,7 +90,7 @@ UI_FILES = ('ui/native_gate_defaults.lua', 'ui/native_gate_inputs_core.lua', 'ui
             'ui/native_gate_transfer.lua')
 MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', 'md/native_gate_ui_replay.xml',
             'md/native_gate_pilot_respawn.xml', 'md/native_gate_transfer.xml', 'md/native_gate_mod_options.xml',
-            'md/native_gate_talk.xml') + BOT_MD_FILES
+            'md/native_gate_talk.xml', 'md/native_gate_guilds.xml') + BOT_MD_FILES
 # Patches of stock MD scripts (X4's own diff loading: the overlay's file has the stock file's name; our lines only):
 # a start's standings arrive quietly (native_gate_player_identity.xml's relation steps) and no autosave runs in a session
 # (native_gate_quiet_notifications.xml: each PC's own option, issue 120's audit); the new-game hint box leaves
@@ -114,6 +114,8 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # is, its voice lines in that player's scope (native_gate_player_cover_manager.xml, with the player groups and
 # native_gate_cover_slots). And the generic missions manager counts its sector limit per player, each player's own
 # selection its own player's offers (native_gate_generic_offers.xml, with the player groups; #57).
+# X4's three guild scripts and md/mc_management.xml: every player's own guild offers, running mission and pause (our script
+# md/native_gate_guilds.xml, native_gate_guild_offers.xml, native_gate_guild_threads.xml; native_gate_guilds_per_player).
 # And md/npc_instantiation.xml's player space holds every present player's sector, so stations and ships near players 2+
 # get their people and dynamic interiors (offices, bar, casino) as near player 1 (native_gate_npc_spaces.xml, with the player
 # groups' naming; docs/P1_ONLY_CONTENT.md L1), and md/signal_leaks.xml's the same, for the stations' signal leaks
@@ -141,6 +143,10 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # that player's relay (native_gate_company_upkeep.xml); and two stock AI scripts answer a company ship's halt by the police
 # or pirates and an attack on it by its company's standing orders, as the player faction's ships answer
 # (native_gate_company_halt.xml, native_gate_company_attacked.xml; the companies listed by native_gate_player_identity.xml).
+# And X4's three scripts of the diplomacy serve every player and every company (native_gate_company_agents.xml,
+# native_gate_company_diplomacy.xml, native_gate_company_representative.xml).
+# And aiscripts/lib.boost.relations.xml swaps boosts against a company ship onto the NPC object toward that company
+# rather than boosting the company ship against the entire NPC faction (issue 79; native_gate_company_boost.xml).
 # And md/story_timelines_epilogue.xml hands the ship it sells to the player who paid for it (native_gate_raceship_payer.xml).
 # And md/story_hq_discovery.xml, the Terran cadet's way to the headquarters (one per game, no offer to accept), is the player's
 # who was given it and brings it on, not always player 1's (native_gate_hq_story_players.xml, with the approach relays).
@@ -173,14 +179,22 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/npc_state_machines.xml': 'native_gate_player_pilots.xml',
               'md/cover.xml': 'native_gate_player_cover_manager.xml',
               'md/genericmissions.xml': 'native_gate_generic_offers.xml',
+              'md/x4ep1_war_subscriptions.xml': 'native_gate_guild_offers.xml',
+              'md/x4ep1_trade_subscriptions.xml': 'native_gate_guild_offers.xml',
+              'md/x4ep1_pirates_subscriptions.xml': 'native_gate_guild_offers.xml',
+              'md/mc_management.xml': 'native_gate_guild_threads.xml',
               'md/npc_instantiation.xml': 'native_gate_npc_spaces.xml',
               'md/signal_leaks.xml': 'native_gate_leak_spaces.xml',
               'md/encounters.xml': 'native_gate_encounter_players.xml',
               'md/lib_generic.xml': 'native_gate_approach_players.xml',
               'md/rml_barterwares.xml': 'native_gate_barter_throttle.xml',
               'md/upkeep_management.xml': 'native_gate_company_upkeep.xml',
+              'md/npc_agent.xml': 'native_gate_company_agents.xml',
+              'md/diplomacy.xml': 'native_gate_company_diplomacy.xml',
+              'md/npc_factionrepresentative.xml': 'native_gate_company_representative.xml',
               'aiscripts/lib.respond.inspected.xml': 'native_gate_company_halt.xml',
               'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
+              'aiscripts/lib.boost.relations.xml': 'native_gate_company_boost.xml',
               'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
               'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml',
               'extensions/ego_dlc_mini_02/md/story_unbihexium.xml': 'native_gate_envoy_article.xml',

@@ -154,6 +154,8 @@ PROBE_OPTIONS = {
     'native_gate_faction_discover': (('true',), (), None),
     'native_gate_faction_ui_owner': (('true',), (), None),
     'native_gate_company_vision': (('true',), (), None),
+    'native_gate_company_known': (('true',), (), None),   # company_vision's second argument
+    'native_gate_company_attacked': (('true',), (), None),   # faction_notices' second argument
     'native_gate_ship_bodies': (('true',), (), None),
     'native_gate_gate_sweep': (('true',), (), None),
     'native_gate_turret_assist': (('true',), (), None),

@@ -156,7 +156,7 @@ x4::c_api! {
     module "players/inventory/ui_inventory" prefix x4uiinv;
     state {
         uiinv_drop_index: c_uint = STATE.drop_index;
-        uiinv_call_index: [c_uint; 7] = STATE.call_index;
+        uiinv_call_index: [c_uint; 11] = STATE.call_index;
         uiinv_armed: c_int = STATE.armed;
         uiinv_scope_open: c_int = STATE.scope_open;
         uiinv_record_lost: c_int = STATE.record_lost;

@@ -6,6 +6,7 @@ use x4::Address;
 use x4::data::component;
 
 use super::c_api;
+use super::lives;
 use super::state::STATE;
 use super::types::{MODE_OBSERVE, MODE_OFF, WANT_RECENT_TICKS, WANTS};
 use crate::determinism::scripts::radar::target_asks::orders;
@@ -104,5 +105,6 @@ pub fn add(object: Address, kind: u32, flags: Address, truncation: u32, interval
     let original = STATE.original_test.get().unwrap_or_else(c_api::trampoline);
     crate::presentation::render::cache_prefetch::cache_verify::adding(object);
     orders::ordered(object, kind, flags_value, c_api::view_scope);
+    lives::asking(object, kind, flags_value, interval);
     c_api::call_original(original, object, kind, flags, truncation, interval);
 }

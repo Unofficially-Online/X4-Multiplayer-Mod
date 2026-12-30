@@ -35,7 +35,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import chatkeys, console, extension, game, instance, priority, profile, session, shop, steam, timelines
+from . import chatkeys, console, dlcs, extension, game, instance, nothere, priority, profile, session, shop, steam, timelines
 
 LOBBY_LUA = session.ROOT / 'tools/dev/native_gate_lobby.lua'
 LOBBY_UI = 'ui/native_gate_lobby.lua'
@@ -153,13 +153,14 @@ def lobby_config(files, show=False, server=False, netplay=False, single=False, p
 def test_page_picks(environ=None):
     """['KEY=CHOICE', ..] of X4LS_TEST_PAGE_PICKS (a test only): keys card, rule, budget, relations, loading;
     dlcs=open and dlc=<DLC id> press the DLC packs' buttons; the first saved game listed: addplayers=N, addstart=<start>,
-    addstart3=<start> .. for its new players and, behind all others, continue=press."""
+    addstart3=<start> .. for its new players, savemods=open and savemod=<folder> for a mod it gets, and, behind all others,
+    continue=press."""
     text = (os.environ if environ is None else environ).get('X4LS_TEST_PAGE_PICKS', '')
-    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading|dlcs?|addplayers|addstart[3-8]?|continue)=[^;|\'\\]{1,64}', p.strip())]
+    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading|dlcs?|savemods?|addplayers|addstart[3-8]?|continue)=[^;|\'\\]{1,64}', p.strip())]
 
 
 def session_config(overlay, files, slot, port, token, clients, profile_id, arm_at, relay_host, adaptive=None, window=None,
-                   chat_name=None, timelines='', hosted_rows=False, host_slot=1, chat_keys=''):
+                   chat_name=None, timelines='', hosted_rows=False, host_slot=1, chat_keys='', not_here=()):
     """config.lua of the session: what x4ls play/join install for this client, and the lobby's mark that it is on.
     adaptive: the relay's window is planned from measured round trips (None: session.adaptive_window of the overlay, as
     a relay on a player's PC decides it; the master's relay says so in its start).
@@ -169,13 +170,15 @@ def session_config(overlay, files, slot, port, token, clients, profile_id, arm_a
     timelines: this player's own Timelines progress (timelines.own_line: a player path reads its own profile).
     hosted_rows: a release's hosted game, with the thinner log and the PHASES rows (session.log_rows_line, phase_rows_line).
     host_slot: the slot of the PC that hosts, when it is not 1 (a continued game hosted by its player K: the probe's
-    host-left watch, the host's desync save and Remove buttons follow it; native_gate_host_slot)."""
+    host-left watch, the host's desync save and Remove buttons follow it; native_gate_host_slot).
+    not_here: the places nobody sits in as the session begins (nothere.py): the chat says nothing of them."""
     if adaptive is None:
         adaptive = session.adaptive_window(overlay)
     name = f'X4LAN_CONFIG.native_gate_chat_name = {lua_string(chat_name)}\n' if chat_name else ''
     name += chat_keys or ''
     if type(host_slot) is int and 2 <= host_slot <= clients:
         name += f'X4LAN_CONFIG.native_gate_host_slot = {host_slot}\n'
+    name += nothere.config_line(not_here)
     dynamic = None
     if adaptive:
         try:
@@ -316,6 +319,7 @@ class Request:
     ROW = re.compile(rb'\[X4LAN\] LOBBY REQUEST ([^\r\n]*)')
     ENDED = re.compile(rb'NATIVE_GATE RESYNC_END_SEEN slot=\d+ where=([0-9a-f:,-]{1,80})(?:\s|$)')
     STARTED = re.compile(rb'Logfile started, time ([^\r\n]+)')
+    NOT_OWNED = re.compile(dlcs.NOT_OWNED.pattern.encode('ascii'))
     STARTED_SLACK_S = 5   # the log's start time is local wall time in whole seconds
 
     def __init__(self, path, started_after=None):
@@ -325,6 +329,7 @@ class Request:
         # the host's word a Resync ended this session with (rejoin.parse_where), and the one of the LEAVE poll() gave last: the
         # ended page's own. Never in a log: it holds the game's code and the host's addresses.
         self.ended_word = self.word = ''
+        self.not_owned = ()        # the DLC packs X4 left out at its start (dlcs.NOT_OWNED), as it says itself
 
     def fresh(self, data):
         """The log's first line names an X4 start no earlier than started_after (a log without that line counts as
@@ -364,6 +369,9 @@ class Request:
         for row in rows:
             if b'NATIVE_GATE ERROR' in row and b'runtime ids refused' in row:   # session.IDS_REFUSED
                 self.ids_refused = True
+            m = self.NOT_OWNED.search(row)
+            if m:
+                self.not_owned = tuple(sorted({*self.not_owned, m.group(1).decode('ascii')}))
             m = self.ENDED.search(row)
             if m:
                 self.ended_word = m.group(1).decode('ascii')

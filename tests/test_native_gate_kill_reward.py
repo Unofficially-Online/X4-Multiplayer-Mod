@@ -174,6 +174,44 @@ class HullLineTests(unittest.TestCase):
         self.assertEqual(damage.xpath("cue[@name='PlayerShipDamageFeedback']/delay")[0].get('exact'), damage.xpath("cue[@name='X4LAN_ShipHullSay']/delay")[0].get('exact'))
 
 
+class RewardPlaceTests(unittest.TestCase):
+    """The company and the earner of a booking stand where no other mod writes, whoever changes X4's list first (30 Dec 2026).
+    A stand-in for X4's script steps: the list's length and the places written, not X4 itself."""
+
+    @staticmethod
+    def book(steps, entry):
+        for step in steps:
+            if step.tag == 'do_if':
+                least = re.fullmatch(r'\$curdata\.count lt (\d+)', step.get('value'))
+                if len(entry) < int(least.group(1)):
+                    RewardPlaceTests.book(step, entry)
+            elif step.tag == 'resize_list':
+                assert step.get('list') == '$curdata'
+                n = int(step.get('count'))
+                entry[:] = entry[:n] + [None] * (n - len(entry))
+            elif step.tag == 'set_value':
+                at = int(re.fullmatch(r'\$curdata\.\{(\d+)\}', step.get('name')).group(1))
+                assert 1 <= at <= len(entry), 'X4 refuses a place behind the end'
+                entry[at - 1] = step.get('exact')
+            else:
+                assert step.tag == 'debug_text', step.tag
+        return entry
+
+    def test_the_company_is_kept_whoever_lengthens_the_list_first(self):
+        booking = [a for a in ET.parse(PATCH).getroot() if "signal_cue[@cue='ReputationTriggerStart']" in a.get('sel')]
+        self.assertEqual(len(booking), 1)
+        ours = list(booking[0][0])
+        mods = list(ET.fromstring('<a><do_if value="$curdata.count lt 10"><resize_list list="$curdata" count="10"/></do_if>'
+                                  '<set_value name="$curdata.{10}" exact="mod"/><set_value name="$curdata.{7}" exact="null"/></a>'))
+        stock = ['npc', 'start', 'trigger', 'relation', 'bounty', 'reason']
+        both = 'table[$Company = $X4LAN_Company, $Earner = player.entity]'
+        for order in ([ours], [mods, ours], [ours, mods], [mods, ours, mods, ours], [ours, mods, ours, mods]):   # one kill, or two with the same NPC
+            entry = list(stock)
+            for steps in order:
+                self.book(steps, entry)
+            self.assertEqual((entry[:6], len(entry), entry[32]), (stock, 33, both))
+
+
 @unittest.skipUnless(STOCK and etree is not None, SKIP_STOCK)
 class NotificationsPatchTests(unittest.TestCase):
     def test_every_selector_hits_one_node(self):
@@ -194,10 +232,11 @@ class NotificationsPatchTests(unittest.TestCase):
         signal = doc.xpath(TRIGGER + "/actions/do_if/do_if/signal_cue_instantly[@cue='md.NPC_UseCases.UseCase']")[0]
         self.assertEqual(signal.get('chance'), 'if $X4LAN_Relay.$done then 0 else 100')   # the fallback: stock, as before
         self.assertEqual(signal.get('param'), stock_signal.get('param'))
-        relay = signal.getprevious()
-        earner = relay.getprevious()   # the entry's own (8), an older save's entry: the NPC's mark
+        self.assertEqual((signal.getprevious().tag, signal.getprevious().get('name')), ('remove_value', '$X4LAN_Earner'))
+        relay = signal.getprevious().getprevious()
+        earner = relay.getprevious()   # the entry's own, an older save's 8th, a still older one's: the NPC's mark
         self.assertEqual((earner.tag, earner.get('name'), earner.get('exact')),
-                         ('set_value', '$X4LAN_Earner', 'if $curdata.count ge 8 then $curdata.{8} else @$curdata.{1}.$X4LAN_RewardPlayer'))
+                         ('set_value', '$X4LAN_Earner', 'if $curdata.count ge 33 then $curdata.{33}.$Earner else if $curdata.count == 8 then $curdata.{8} else @$curdata.{1}.$X4LAN_RewardPlayer'))
         self.assertEqual(relay.get('value'), 'global.$X4LAN_Players? and @$X4LAN_Earner.exists')
         answer = earner.getprevious()
         self.assertEqual((answer.tag, answer.get('name'), answer.get('exact')), ('set_value', '$X4LAN_Relay', 'table[$done = false]'))
@@ -258,25 +297,30 @@ class NotificationsPatchTests(unittest.TestCase):
         mine = kids[at + 2]
         self.assertEqual((mine.tag, mine.get('value'), mine[0].get('name'), mine[0].get('exact')), ('do_if', 'global.$X4LAN_Players?', '$index', '0'))
         self.assertEqual(mine.find('do_all/do_if').get('value'),
-                         '$X4LAN_E.{1} == $npc and (if $X4LAN_E.count ge 7 then $X4LAN_E.{7} else faction.player) == $X4LAN_Company')
+                         '$X4LAN_E.{1} == $npc and (if $X4LAN_E.count ge 33 then $X4LAN_E.{33}.$Company else if $X4LAN_E.count ge 7 and typeof $X4LAN_E.{7} == datatype.faction then $X4LAN_E.{7} else faction.player) == $X4LAN_Company')
         self.assertEqual(kids[at + 3].get('value'), 'not $index')   # stock: a new entry, else add to the one found
         self.assertEqual(kids[at + 4].tag, 'do_else')
-        # the stock entry has six fields: the company is the 7th, the earner the 8th
+        # the stock entry has six fields, a mod adds its own behind them: company and earner stand far behind both
         new = kids[at + 3].find("set_value[@name='$curdata']").get('exact')
         self.assertEqual(new.count(','), 5)
         keep = kids[at + 5]
-        self.assertEqual((keep.get('value'), keep[0].get('value')), ('global.$X4LAN_Players?', '$curdata.count == 6'))
-        self.assertEqual([(a.tag, a.get('name'), a.get('exact')) for a in keep[0]],
-                         [('append_to_list', '$curdata', '$X4LAN_Company'), ('append_to_list', '$curdata', 'player.entity')])
-        self.assertEqual((keep[1].find('set_value').get('name'), keep[1].find('set_value').get('exact')), ('$curdata.{8}', 'player.entity'))
+        self.assertEqual((keep.get('value'), keep[0].get('value')), ('global.$X4LAN_Players?', '$curdata.count lt 33'))
+        self.assertEqual([(a.tag, a.get('list'), a.get('count')) for a in keep[0]], [('resize_list', '$curdata', '33')])
+        self.assertEqual((keep[1].get('name'), keep[1].get('exact')), ('$curdata.{33}', 'table[$Company = $X4LAN_Company, $Earner = player.entity]'))
         self.assertEqual(kids[at + 6].get('cue'), 'ReputationTriggerStart')
+
+    def test_no_place_a_mod_uses_holds_the_company(self):
+        """30 Dec: a mod made the list ten long before our booking came; no company was written, the bounty was paid to nobody."""
+        text = PATCH.read_text(encoding='utf-8').split('<diff>')[1]
+        self.assertEqual(set(re.findall(r'(?:name="\$curdata|append_to_list name="\$curdata)([^"]*)"', text)), {'.{33}'})   # what we write
+        self.assertEqual(text.count('.{7} else faction.player'), text.count('.{7} == datatype.faction then '))   # an older save's, if it is one
 
     def test_the_bounty_goes_to_the_company_of_the_entry(self):
         where = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='IllegalActivityReward']/actions//transfer_money"
         stock = etree.parse(str(STOCK[0])).xpath(where)
         self.assertEqual([p.get('to') for p in stock], ['faction.player'])
         pay = patched().xpath(where)
-        self.assertEqual([p.get('to') for p in pay], ['if event.param.count ge 7 then event.param.{7} else faction.player'])
+        self.assertEqual([p.get('to') for p in pay], ['if event.param.count ge 33 then event.param.{33}.$Company else if event.param.count ge 7 and typeof event.param.{7} == datatype.faction then event.param.{7} else faction.player'])
         self.assertEqual({k: v for k, v in pay[0].attrib.items() if k != 'to'},
                          {k: v for k, v in stock[0].attrib.items() if k != 'to'})   # the same money, from the same account
         self.assertIn('REWARD_PAID', pay[0].getnext().get('text'))
@@ -286,7 +330,7 @@ class NotificationsPatchTests(unittest.TestCase):
         throws = "//remove_value[@name='IllegalActivity.$rewardnpcs.{$i}']/.."
         stock, mine = etree.parse(str(STOCK[0])).xpath(response + throws), patched().xpath(response + throws)
         self.assertEqual((len(stock), len(mine)), (1, 1))
-        company = '(if IllegalActivity.$rewardnpcdata.{$i}.count ge 7 then IllegalActivity.$rewardnpcdata.{$i}.{7} else faction.player) == $X4LAN_Company'
+        company = '(if IllegalActivity.$rewardnpcdata.{$i}.count ge 33 then IllegalActivity.$rewardnpcdata.{$i}.{33}.$Company else if IllegalActivity.$rewardnpcdata.{$i}.count ge 7 and typeof IllegalActivity.$rewardnpcdata.{$i}.{7} == datatype.faction then IllegalActivity.$rewardnpcdata.{$i}.{7} else faction.player) == $X4LAN_Company'
         self.assertEqual(mine[0].get('value'), stock[0].get('value') + ' and ' + company)
         self.assertEqual([(e.tag, e.get('name')) for e in mine[0]][1:], [(e.tag, e.get('name')) for e in stock[0]])   # both lists, the same place
         self.assertIn('REWARD_CANCELLED', mine[0][0].get('text'))
@@ -294,7 +338,7 @@ class NotificationsPatchTests(unittest.TestCase):
         self.assertEqual((gate.get('value'), stock[0].getparent().getparent().get('value')), ('$X4LAN_Booked', 'IllegalActivity.$rewardnpcs.indexof.{$tradenpc}'))
         look = gate.getprevious()
         self.assertEqual((look.tag, look.find('do_if').get('value'), look.find('do_if/set_value').get('name')),
-                         ('do_all', '$X4LAN_E.{1} == $tradenpc and (if $X4LAN_E.count ge 7 then $X4LAN_E.{7} else faction.player) == $X4LAN_Company', '$X4LAN_Booked'))
+                         ('do_all', '$X4LAN_E.{1} == $tradenpc and (if $X4LAN_E.count ge 33 then $X4LAN_E.{33}.$Company else if $X4LAN_E.count ge 7 and typeof $X4LAN_E.{7} == datatype.faction then $X4LAN_E.{7} else faction.player) == $X4LAN_Company', '$X4LAN_Booked'))
         self.assertEqual((look.getprevious().get('name'), look.getprevious().get('exact')), ('$X4LAN_Booked', '0'))
         self.assertEqual(look.getprevious().getprevious().get('ref'), 'X4LAN_RewardCompany')
 

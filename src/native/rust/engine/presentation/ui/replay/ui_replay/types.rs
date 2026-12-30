@@ -108,7 +108,7 @@ pub const CLASS_TEXT: usize = 32;
 pub const INPUT_DOCK: u32 = 0xaf;
 
 /// The inventory family's click kinds (UIINV_KINDS).
-pub const INVENTORY_KINDS: u8 = 14;
+pub const INVENTORY_KINDS: u8 = 15;
 
 /// The families (players/input/pilot_inputs' UIREP_FAMILY_*), as bits of the armed set.
 pub mod family {

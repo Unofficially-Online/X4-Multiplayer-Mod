@@ -136,6 +136,10 @@ int x4uitrade_uitrade_ship_given(unsigned slot, const uint8_t *ship);
 static inline int uitrade_ship_given(unsigned slot, const uint8_t *ship) {
     return x4uitrade_uitrade_ship_given(slot, ship);
 }
+int x4uitrade_uitrade_friends_ship(unsigned slot, const uint8_t *ship);
+static inline int uitrade_friends_ship(unsigned slot, const uint8_t *ship) {
+    return x4uitrade_uitrade_friends_ship(slot, ship);
+}
 int x4uitrade_uitrade_account_ensure(unsigned slot);
 static inline int uitrade_account_ensure(unsigned slot) {
     return x4uitrade_uitrade_account_ensure(slot);

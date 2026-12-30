@@ -77,7 +77,7 @@ enum {
 #define UIINV_OP_CLICK 0x90u
 /* native_gate_ui_inventory_core.lua K.KIND; 3: the menu's Drop, captured natively
  * (players/inventory/ui_inventory.h) */
-#define UIINV_KINDS 14u /* 12 player alert, 13 pilot assignment, 14 leading wares of a drop */
+#define UIINV_KINDS 15u /* 12 player alert, 13 pilot assignment, 14 leading wares of a drop, 15 diplomacy */
 /* The build and assets families (presentation/ui/menus/ui_build.h): their parts of a batch. */
 #define UIBUILD_OP_PART 0x50u
 /* Orders for a selection as one batch (presentation/ui/menus/ui_bulk.h): its parts (Lua-run). */

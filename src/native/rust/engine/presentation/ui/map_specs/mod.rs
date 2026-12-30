@@ -4,6 +4,7 @@
 //! c_kept.h). History: docs/native/history/map_specs.md.
 mod c_api;
 mod hook_restore;
+pub mod lives;
 mod lua_export;
 mod spec_filter;
 mod state;

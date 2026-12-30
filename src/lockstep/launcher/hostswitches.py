@@ -36,11 +36,11 @@ PARTS = r'\d{1,3}|0[xX][0-9a-fA-F]{1,3}'
 # The switches that can change a result of the simulation or its order (in doubt: here), and the values each allows.
 SIMULATION = {
     **dict.fromkeys((
-        'X4MP_ANIM_CATCH_UP', 'X4MP_BACKGROUND', 'X4MP_DOCK_PAUSE', 'X4MP_FAR_UPKEEP', 'X4MP_FAST_CHEAP_LINEAR', 'X4MP_HIT_KEPT', 'X4MP_LOAD_TRAFFIC_ONCE',
+        'X4MP_ANIM_CATCH_UP', 'X4MP_BACKGROUND', 'X4MP_DOCK_PAUSE', 'X4MP_FAR_UPKEEP', 'X4MP_FAST_CHEAP_LINEAR', 'X4MP_HIT_KEPT', 'X4MP_LOAD_TRAFFIC_ONCE', 'X4MP_LOST_WRECK',
         'X4MP_JOIN_NUMBERS', 'X4MP_JOIN_VISION', 'X4MP_LOOK_NUMBERS', 'X4MP_OCTREE_TEST_OLD',
-        'X4MP_DODGE_DEAD', 'X4MP_OFFER_ORDER', 'X4MP_OWN_POSTS', 'X4MP_FIGHT_MOVE_STATIONS',
+        'X4MP_DODGE_DEAD', 'X4MP_OFFER_ORDER', 'X4MP_OWN_POSTS', 'X4MP_PERSON_SIZE', 'X4MP_FIGHT_MOVE_STATIONS',
         'X4MP_PIPE_FAR_THIRD', 'X4MP_PIPE_PATH', 'X4MP_PLACE_BOXES', 'X4MP_RATE_120HZ', 'X4MP_RATE_60HZ', 'X4MP_SHIP_FITTINGS',
-        'X4MP_SCOPE_ORDERS', 'X4MP_SHIP_HEALTH', 'X4MP_SHIP_HOLD', 'X4MP_SOLO_ASYNC_PASSES', 'X4MP_TOW_STATE', 'X4MP_PILOT_DOCKS', 'X4MP_SCRIPT_PLACE',
+        'X4MP_REQUEST_LIVES', 'X4MP_SCOPE_ORDERS', 'X4MP_SHIP_HEALTH', 'X4MP_SHIP_HOLD', 'X4MP_SIGN_ORDER', 'X4MP_SOLO_ASYNC_PASSES', 'X4MP_TOW_STATE', 'X4MP_ZONE_HOLDS', 'X4MP_PILOT_DOCKS', 'X4MP_SCRIPT_PLACE',
         'X4MP_LINUX_GRAVIDAR_SCANNED', 'X4MP_LINUX_PATH_DET_ID_CACHE', 'X4MP_LINUX_PATH_PARALLEL', 'X4MP_LINUX_PATH_PASS',
         'X4MP_LINUX_PATH_STAMP', 'X4MP_LINUX_RADAR_WALK', 'X4MP_LINUX_RADAR_WARM', 'X4MP_LINUX_SCOPE_FAST'), FLAG),
     **dict.fromkeys((
@@ -53,9 +53,9 @@ SIMULATION = {
         'X4MP_SCRIPT_VM', 'X4MP_SEARCH_BYPASS', 'X4MP_SEARCH_INDEX', 'X4MP_SECTOR_SPEEDS', 'X4MP_SIM_BYPASS', 'X4MP_SPECULATE',
         'X4MP_SPLIT_ATTENTION', 'X4MP_SPREAD_SKIP', 'X4MP_TRAFFIC_NOWAIT', 'X4MP_TRAFFIC_PAR', 'X4MP_TRIG_CACHE',
         'X4MP_TRADE_SEARCH',
-        'X4MP_UNDOCK_LAST', 'X4MP_V3_CUTS', 'X4MP_V3_PROBE', 'X4MP_V4_RADAR', 'X4MP_WAKE_SPOT'), TWO),
+        'X4MP_V3_CUTS', 'X4MP_V3_PROBE', 'X4MP_V4_RADAR', 'X4MP_WAKE_SPOT'), TWO),
     **dict.fromkeys(('X4MP_FIGHT_MOVE', 'X4MP_JOIN_GROUPS', 'X4MP_PIPE_COPY', 'X4MP_PIPE_EVENTS', 'X4MP_SIM_STORE',
-                     'X4MP_V3_SCRIPTS'), THREE),
+                     'X4MP_UNDOCK_LAST', 'X4MP_V3_SCRIPTS'), THREE),
     **dict.fromkeys(('X4MP_OWN_TRIM_PARTS', 'X4MP_PIPE_CHECKS_PARTS', 'X4MP_SCRIPT_CUTS_PARTS', 'X4MP_V3_CUTS_PARTS',
                      'X4MP_V3_PROBE_PARTS'), PARTS),
     'X4MP_AI_BUDGET': r'[0-2]|\d{2,4}',
@@ -70,6 +70,8 @@ SIMULATION = {
     'X4MP_SCRIPT_CUTS': '[0-2](?:/[0-2]){0,7}',   # our own work around every script, done with less: the same answers, so each client may have its own
     'X4MP_SHAPE_DUE': '[0-2](?:/[0-2]){0,7}',   # a body's shape is looked at when its time has come: exact, so each client may have its own
     'X4MP_LANE_WAYS': '[0-2](?:/[0-2]){0,7}',   # what the job that lays a station's small traffic has found out once: exact, so each client may have its own
+    'X4MP_WAY_POOLS': '[01](?:/[01]){0,7}',   # its search for a way links fewer nodes before it begins (needs X4MP_LANE_WAYS=2): exact, the same
+    'X4MP_CLEAR_LINE': '[01](?:/[01]){0,7}',   # an octree's empty cell is not measured against the line (needs X4MP_LANE_WAYS): exact, the same
     # the launcher's own three: the step rate and the sector loading a PC plans its input window and its relay with
     'X4LS_RATE_60HZ': FLAG,
     'X4LS_RATE_START_HZ': r'\d{2,3}',
@@ -95,6 +97,8 @@ DEFAULTS = {
     'X4MP_SHAPE_DUE': '2',      # a body's shape is looked at only when its time has come (exact)
     'X4MP_REGIONS_DUE': '2',    # a region of space moves only in the steps in which something is due for it (exact)
     'X4MP_LANE_WAYS': '2',      # a station's small traffic is laid without looking for the same way twice (exact)
+    'X4MP_WAY_POOLS': '1',      # and the search for a way links 96 nodes, not 1,000, before it begins (exact)
+    'X4MP_CLEAR_LINE': '1',     # and an octree's empty cell is not measured against the line (exact)
     'X4MP_SCRIPT_CUTS': '0',    # what our own code does around every script and gun, with less work: no gain measured in four timed games
     'X4MP_V4_RADAR': '0',       # not beside the radar's: nobody has compared what it finds then (2 needs the line above)
 }
@@ -106,7 +110,7 @@ OWN = frozenset((
     # display and sound (which thread draws, how often a panel is made, frames between steps)
     'X4MP_HOLO_HUD_STRIDE', 'X4MP_HOLO_MAP_STRIDE', 'X4MP_OWN_UI', 'X4MP_PICTURE', 'X4MP_PICTURE_RING',
     'X4MP_PICTURE_WINDOW', 'X4MP_PICTURE_WINDOW_HOLD', 'X4MP_PICTURE_WITH_FRAMES', 'X4MP_PIPE_ANIM', 'X4MP_PIPE_HUD', 'X4MP_FIRST_ROOMS',
-    'X4MP_OWN_SHAKE', 'X4MP_SEAT_SHAKE', 'X4MP_SHAKE_BETWEEN',
+    'X4MP_OWN_SHAKE', 'X4MP_SEAT_SHAKE', 'X4MP_SHAKE_BETWEEN', 'X4MP_HUD_HOLDER', 'X4MP_OWN_LOOK',
     'X4MP_PARTICLES_BESIDE', 'X4MP_PIPE_HUD_SOUND', 'X4MP_PIPE_WAY', 'X4MP_PIPE_LINE_OUT', 'X4MP_PIPE_OUTLINE',
     'X4MP_PIPE_SOUND', 'X4MP_PIPE_WALK', 'X4MP_PRESENT_PACE',
     'X4MP_RENDER_INTERVAL_MS', 'X4MP_UI_HALF', 'X4MP_UI_HANDOFF', 'X4MP_UI_SCOPE', 'X4MP_UI_THREAD',
@@ -143,10 +147,10 @@ OWN = frozenset((
     'X4MP_OWN_PROBE', 'X4MP_PERF_LOG', 'X4MP_PICTURE_TRIPWIRE', 'X4MP_PIPE_COPY_FILE', 'X4MP_PIPE_EVENTS_ASSERT',
     'X4MP_PIPE_EVENTS_CLIENT', 'X4MP_PIPE_EVENTS_DRIVE', 'X4MP_PM_EXHAUSTIVE', 'X4MP_PM_STATS', 'X4MP_PORTABLE_MATH_LOG',
     'X4MP_PRES_CENSUS', 'X4MP_PRES_CENSUS_AT', 'X4MP_RID_WAVE_GEN', 'X4MP_SCRIPT_TIMES', 'X4MP_SECTOR_LEAKS', 'X4MP_WEBMAP_FILE', 'X4MP_SPIKE_FILE', 'X4MP_SPIKE_LOG',
-    'X4MP_STEP_BREAKDOWN_FILE', 'X4MP_TEST_FREE_GIB', 'X4MP_TEST_JOIN_JITTER', 'X4MP_TEST_SCOPE', 'X4MP_TEST_START_AXIS', 'X4MP_TEST_VIEW_OVERLAP', 'X4MP_TOW_ASK', 'X4MP_UI_LOCKS',
+    'X4MP_STEP_BREAKDOWN_FILE', 'X4MP_TEST_FREE_GIB', 'X4MP_TEST_JOIN_JITTER', 'X4MP_LAYOUT_AGAIN', 'X4MP_TEST_LAYOUT_RACE', 'X4MP_TEST_SCOPE', 'X4MP_TEST_START_AXIS', 'X4MP_TEST_VIEW_OVERLAP', 'X4MP_TOW_ASK', 'X4MP_TEST_UNDOCK_TORN', 'X4MP_TEST_SIGN_MEMORY', 'X4MP_UI_LOCKS',
     # the player's place, and the launcher's own steps (files, network, reports, restarts, updates)
     'X4MP_SLOT', 'X4MP_ADMIT_BY_TOKEN', 'X4MP_ARM_CLOCK', 'X4MP_AUTO_OPEN', 'X4MP_AUTO_REPORTS', 'X4MP_AUTO_RESTART', 'X4MP_BASE_TEMPLATE',
-    'X4MP_CONTINUE_APART', 'X4MP_CONTINUE_SIDECAR', 'X4MP_COPY_BESIDE_SCAN', 'X4MP_COPY_COUNTS', 'X4MP_COPY_FLIES', 'X4MP_COPY_NATIVE', 'X4MP_COPY_RUNS',
+    'X4MP_CONTINUE_APART', 'X4MP_CONTINUE_SIDECAR', 'X4MP_COPY_BESIDE_SCAN', 'X4MP_COPY_COUNTS', 'X4MP_COPY_FLIES', 'X4MP_COPY_NATIVE', 'X4MP_COPY_PLACE', 'X4MP_COPY_RUNS',
     'X4MP_DROPIN_DIRECT', 'X4MP_DROP_IN', 'X4MP_FILE_HELPER', 'X4MP_HOST_KEEP_OPEN', 'X4MP_HOST_KEEP_SESSIONS', 'X4MP_HOST_ONE_ORDER',
     'X4MP_HOST_PREPARE_LAST', 'X4MP_HOST_SAME_X4', 'X4MP_HOST_SAME_X4_KEEP', 'X4MP_HOTJOIN_RESYNC', 'X4MP_INPLACE',
     'X4MP_INPLACE_FREE_AFTER_MENU', 'X4MP_INPLACE_JOIN', 'X4MP_JOIN_RESYNC', 'X4MP_JOIN_SYNC_SAVE', 'X4MP_JOIN_WAY',

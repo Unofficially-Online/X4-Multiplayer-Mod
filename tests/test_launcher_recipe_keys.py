@@ -95,13 +95,14 @@ class TheHostsOwn(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ))
         os.environ.pop(netkit.RECIPE_TEST_KEYS_ENV, None)
+        os.environ.pop('X4LS_SERVER_SLOT', None)
 
-    def host(self, sets, code=0):
+    def host(self, sets, code=0, **more):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         overlay, save = folder / 'overlay', folder / 'session-save.xml.gz'
         overlay.mkdir()
         save.write_bytes(b'save')
-        first = dict(fakes.recipe_for(2, 'a' * 64, 'b' * 64), minutes=session.NO_LIMIT_MINUTES, set=sets)
+        first = dict(fakes.recipe_for(2, 'a' * 64, 'b' * 64), minutes=session.NO_LIMIT_MINUTES, set=sets, **more)
         (overlay / netkit.RECIPE).write_text(json.dumps(first))
         built, log = [], []
 
@@ -110,7 +111,8 @@ class TheHostsOwn(unittest.TestCase):
             if not code:
                 out = Path(command[command.index('--out') + 1])
                 out.mkdir()
-                (out / netkit.RECIPE).write_text(json.dumps(dict(first, set=built[-1])))
+                (out / netkit.RECIPE).write_text(json.dumps(dict(first, set=built[-1],
+                                                                 save_every=float(command[command.index('--save-every') + 1]))))
             return mock.Mock(returncode=code, stdout='', stderr='')
         files = netkit.session_of_overlay(overlay, save)
         return files, lambda: netkit.session_unlimited(mock.Mock(gate_dll=folder / 'gate.dll'), files, log.append, run), built, log
@@ -134,6 +136,22 @@ class TheHostsOwn(unittest.TestCase):
         with mock.patch.dict(os.environ, {netkit.RECIPE_TEST_KEYS_ENV: '1'}):
             self.assertIs(again(), files)
         self.assertFalse(built)
+
+    def test_a_players_save_on_a_server_names_the_slot_nobody_plays(self):
+        files, again, built, log = self.host(['native_gate_p2p=true'], save_every=0)
+        with mock.patch.dict(os.environ, {'X4LS_SERVER_SLOT': '1'}):
+            hosted = again()
+            want = ['native_gate_p2p=true', 'native_gate_server_slot=1']
+            self.assertEqual((built, hosted.recipe['set'], hosted.recipe['save_every']), ([want], want, netkit.SERVER_SAVE_EVERY))
+            self.assertEqual(netkit.joiner_recipe_sets(want, log.append, {}), want)   # every joiner's copy has the line
+            self.assertIs(netkit.session_unlimited(mock.Mock(), hosted, log.append), hosted)   # its next round: as it is
+        self.assertIn('for a server: slot 1', log[0])
+
+    def test_a_servers_save_at_home_names_none(self):
+        files, again, built, log = self.host(['native_gate_server_slot=1', 'native_gate_p2p=true'], save_every=15)
+        hosted = again()
+        self.assertEqual((built, hosted.recipe['save_every']), ([['native_gate_p2p=true']], 15))
+        self.assertIn('for a host who plays', log[0])
 
     def test_one_that_can_not_be_built_again_is_not_hosted(self):
         files, again, _, _ = self.host(['native_gate_save_every=2000'], code=1)

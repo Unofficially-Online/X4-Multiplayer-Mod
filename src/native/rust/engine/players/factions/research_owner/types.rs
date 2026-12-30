@@ -90,6 +90,22 @@ pub const KNOWN_AT: usize =
 pub const KNOWN_READ_TAIL: u32 = 0x1a;
 /// How many bytes are compared (RSCH_KNOWN_READ_TAIL_SIZE; the table rsch_known_read_tail in c_shared.h).
 pub const KNOWN_READ_TAIL_BYTES: usize = 31;
+/// The company's influence in a player (RSCH_INFLUENCE_AT).
+pub const INFLUENCE_AT: usize = player::proposed::INFLUENCE as usize;
+/// Its bytes, an int (RSCH_INFLUENCE_SIZE).
+pub const INFLUENCE_BYTES: usize = 4;
+/// The company's diplomacy agents in a player (RSCH_AGENTS_AT).
+pub const AGENTS_AT: usize = player::proposed::DIPLOMACY_AGENTS as usize;
+/// Their vector's bytes, {begin, end, capacity} (RSCH_AGENTS_SIZE).
+pub const AGENTS_BYTES: usize = 24;
+/// Where the influence read's compared bytes start (RSCH_INFLUENCE_READ_TAIL).
+pub const INFLUENCE_READ_TAIL: u32 = 0x23;
+/// How many bytes are compared (RSCH_INFLUENCE_READ_TAIL_SIZE; the table in c_shared.h).
+pub const INFLUENCE_READ_TAIL_BYTES: usize = 7;
+/// Where the agents read's compared bytes start (RSCH_AGENTS_READ_TAIL).
+pub const AGENTS_READ_TAIL: u32 = 0x1c;
+/// How many bytes are compared (RSCH_AGENTS_READ_TAIL_SIZE; the table in c_shared.h).
+pub const AGENTS_READ_TAIL_BYTES: usize = 17;
 
 /// One site: the owner question's call, the call after it, that call's target and which use it is.
 #[derive(Clone, Copy)]

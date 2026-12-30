@@ -202,7 +202,9 @@ class RelayGameTests(MasterCase):
         others still played on. Now a relay whose status says host_left (--end-with-host) is stopped once it is done."""
         game, tickets, start = self.start_game(adaptive=True)
         running = self.master.games[game['game_id']].relay
-        status = running.status_file
+        # A file of the test's own for the master to read: the relay really runs, and writes its first status only behind its
+        # READY, on a busy machine over the text below.
+        status = running.status_file = running.run_dir / 'status-of-this-test.json'
         self.assertIn('--end-with-host', ' '.join(relays.relay_command(running.settings, 1, 'a' * 32, running.run_dir,
                                                                         '127.0.0.1', [], 'x')))
         for text, serving in (('{"tick": 9, "failure": null, "done": false, "host_left": {"tick": 9, "seconds": 120}}', True),

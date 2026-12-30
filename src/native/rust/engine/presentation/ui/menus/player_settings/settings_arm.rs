@@ -54,9 +54,14 @@ pub fn arm_using() -> bool {
         .chain(&counters.reads_player)
         .chain(&counters.reads_stock)
         .for_each(clear);
-    for counter in
-        [&counters.refused, &counters.rewrites, &counters.fills, &counters.fill_wares, &counters.swap_refused]
-    {
+    for counter in [
+        &counters.refused,
+        &counters.rewrites,
+        &counters.exchanged,
+        &counters.fills,
+        &counters.fill_wares,
+        &counters.swap_refused,
+    ] {
         clear(counter);
     }
     STATE.stage.set(CText::of(c"armed"));

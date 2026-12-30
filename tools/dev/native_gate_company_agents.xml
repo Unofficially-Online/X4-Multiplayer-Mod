@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X4's diplomacy agents for every player of a session (29 Dec 2026), whoever hires, in one shared company and with a
+     company each. Patches md/npc_agent.xml; X4's one script serves all companies.
+
+     Why one script is enough: a talk with an agent runs in the talker's own scope, and what begins in it is the talker's
+     (players/missions/mission_owners.h). There faction.player is the talker's company, also in a payment, and
+     player.headquarters, player.entity, the influence and the list of agents are the talker's too.
+
+     What X4 asks of its one player all the same, and is cured here:
+     - The page's tabs hang on a note at the player who hired first; X4's page reads player 1's on every PC. The note goes to
+       player 1 as well.
+     - set_owner copies its own fixed argument: the company is asked of its headquarters instead (the same in X4 alone).
+     - With a company each: how many agents a company may have is counted and worked out for the talker's company (two, and
+       two and four more for its own researches). An agent another company hired cannot be hired away, and nobody hires before
+       their own embassy is open (native_gate_research_unlocks.py, $X4LAN_Embassy). X4's note that the first agent is hired (its introduction) is told by player 1 alone.
+     - The answers 'where is your agent' (Dal, the diplomats, the representatives) are offered while there is room for one more
+       agent, by the count of all agents in the world and one limit: the third agent of two companies ended them for everybody.
+       X4LAN_AgentLimit and X4LAN_AgentLimitBack stand around each of these questions in X4's scripts: for its length, inside one
+       step, X4's limit answers for the talker's company, and is what it was behind it.
+     - An agent back from an operation goes to the embassy of the company it works for.
+     - A dismissed agent's successor is made by a step in nobody's name: made inside the talker's own step, the new agent and
+       every talk with it would be that player's for good.
+     - A hired agent keeps its place at a station whichever company it works for.
+     - X4LAN_DiplomacyKeep and _Back: a load makes the players 2..N anew, without influence and agents (X4 saves them with a
+       player object it does not load). Before every save each one's influence is written down here (up to a second before
+       the save's step); after a load each player gets it back, and the agents by X4's own table of all hired ones: given
+       back to the faction it came from for the call, for X4 notes the owner of that moment. Player 1's list too, when it lacks one
+       (an agent player 2 hired in a shared company before 0.29.7). NOT brought back with a company each: which gifts a
+       faction is known to like.
+
+     Nothing of a session in the game: the stock behaviour. Our own lines only; X4's diff loading patches the stock script in
+     memory, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentCreated']/cues/library[@name='HelperLibrary_HireAgent']/actions/set_value[@name='player.entity.$x4ep1_diplomacy_agent']" pos="after">
+  <do_if value="@global.$X4LAN_Players.{1}.exists">
+   <set_value name="global.$X4LAN_Players.{1}.$x4ep1_diplomacy_agent" exact="true"/>
+  </do_if>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentCreated']/cues/library[@name='HelperLibrary_HireAgent']/actions/set_owner/@faction">if player.headquarters then player.headquarters.owner else faction.player</replace>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentCreated']/cues/library[@name='HelperLibrary_HireAgent']/actions/signal_cue_instantly[@cue='md.Diplomacy.AgentIntroduction_AgentHired']">
+  <do_if value="not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or player.entity == @global.$X4LAN_Players.{1}">
+   <signal_cue_instantly cue="md.Diplomacy.AgentIntroduction_AgentHired" param="$AgentActor" check="false"/>
+  </do_if>
+ </replace>
+ <add sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentCreated']/cues/cue[@name='Agent_ConversationStarted']/actions/do_if[@value='$AgentActor.owner != faction.player']/do_if[@value='player.money lt $fee']" pos="before">
+  <set_value name="$X4LAN_Hired" exact="md.$PlayerAgentTable.keys.count"/>
+  <set_value name="$X4LAN_Limit" exact="md.Diplomacy.Start.$PlayerAgentLimit"/>
+  <do_if value="global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0">
+   <set_value name="$X4LAN_Hired" exact="0"/>
+   <do_all exact="md.$PlayerAgentTable.keys.count" counter="$X4LAN_I">
+    <do_if value="@md.$PlayerAgentTable.keys.{$X4LAN_I}.owner == faction.player">
+     <set_value name="$X4LAN_Hired" operation="add"/>
+    </do_if>
+   </do_all>
+   <set_value name="$X4LAN_Limit" exact="2 + (if ware.research_agentslot_01.research.unlocked then 2 else 0) + (if ware.research_agentslot_02.research.unlocked then 4 else 0)"/>
+  </do_if>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentCreated']/cues/cue[@name='Agent_ConversationStarted']/actions/do_if[@value='$AgentActor.owner != faction.player']/do_elseif[@value='md.$PlayerAgentTable.keys.count ge md.Diplomacy.Start.$PlayerAgentLimit']/@value">$X4LAN_Hired ge $X4LAN_Limit</replace>
+ <add sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentCreated']/cues/cue[@name='Agent_ConversationStarted']/actions/do_if[@value='$AgentActor.owner != faction.player']/add_player_choice_sub" pos="before">
+  <do_if value="global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0">
+   <do_if value="md.$PlayerAgentTable.{$AgentActor}?">
+    <set_value name="$player_cannothire" exact="$AgentActor.owner.name"/>
+   </do_if>
+   <do_elseif value="not @global.$X4LAN_Embassy.{global.$X4LAN_Players.indexof.{player.entity}}">
+    <set_value name="$player_cannothire" exact="{1001,12911}"/>
+   </do_elseif>
+  </do_if>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentManagement']/cues/cue[@name='Update_AgentPlacement']/actions/do_if/do_if[@value=&quot;$PlacementInstructionList.{1} == 'hq_available'&quot;]/set_value[@name='$EmbassyRoom']/@exact">if @md.X4Ep1_Mentor_Subscriptions_P2.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P2.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P3.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P3.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P4.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P4.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P5.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P5.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P6.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P6.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P7.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P7.Start.$EmbassyRoom else if @md.X4Ep1_Mentor_Subscriptions_P8.Start.$EmbassyRoom.station.owner == $AgentActor.owner then @md.X4Ep1_Mentor_Subscriptions_P8.Start.$EmbassyRoom else md.X4Ep1_Mentor_Subscriptions.Start.$EmbassyRoom</replace>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentManagement']/cues/cue[@name='Update_AgentPlacement']/actions/do_if/do_if[@value=&quot;$PlacementInstructionList.{1} == 'hq_available'&quot;]/set_value[@name='md.$PlayerAgentTable.{$AgentActor}.$State']/@exact">['hq_available', $AgentActor.owner.headquarters]</replace>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentCleanUp']/actions/signal_cue_instantly[@cue='EvaluateFactions']">
+  <do_if value="typeof @md.$X4LAN_Successors != datatype.list">
+   <set_value name="md.$X4LAN_Successors" exact="[]"/>
+  </do_if>
+  <append_to_list name="md.$X4LAN_Successors" exact="$OriginalFaction"/>
+  <signal_cue cue="X4LAN_Successor"/>
+ </replace>
+ <replace sel="/mdscript/cues/cue[@name='AgentsActivated']/cues/cue[@name='AgentManagement']/cues/cue[@name='PlaceFactionAgent_Instantiation']/cues/cue[@name='PlaceFactionAgent_Delayed']/actions/do_else/do_for_each/do_if/do_if[@value='this.$slotactor.istemporary or (this.$slotactor.type == entitytype.agent and this.$slotactor.owner == faction.player)']/@value">this.$slotactor.istemporary or (this.$slotactor.type == entitytype.agent and md.$PlayerAgentTable.{this.$slotactor}?)</replace>
+ <add sel="/mdscript/cues">
+  <!-- In a frame of its own, nobody's. X4 gives a signal of this kind no value (md.xsd), so the factions wait in a list. -->
+  <library name="X4LAN_AgentLimit" purpose="run_actions">
+   <actions>
+    <do_if value="global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0 and md.$PlayerAgentTable? and md.Diplomacy.Start.$PlayerAgentLimit? and not md.$X4LAN_AgentLimit?">
+     <set_value name="md.$X4LAN_AgentLimit" exact="md.Diplomacy.Start.$PlayerAgentLimit"/>
+     <set_value name="$Own" exact="0"/>
+     <do_all exact="md.$PlayerAgentTable.keys.count" counter="$I">
+      <do_if value="@md.$PlayerAgentTable.keys.{$I}.owner == faction.player">
+       <set_value name="$Own" operation="add"/>
+      </do_if>
+     </do_all>
+     <!-- as many as there are: no room; one more: room -->
+     <set_value name="md.Diplomacy.Start.$PlayerAgentLimit" exact="md.$PlayerAgentTable.keys.count + (if $Own lt 2 + (if ware.research_agentslot_01.research.unlocked then 2 else 0) + (if ware.research_agentslot_02.research.unlocked then 4 else 0) then 1 else 0)"/>
+    </do_if>
+   </actions>
+  </library>
+  <library name="X4LAN_AgentLimitBack" purpose="run_actions">
+   <actions>
+    <do_if value="md.$X4LAN_AgentLimit?">
+     <set_value name="md.Diplomacy.Start.$PlayerAgentLimit" exact="md.$X4LAN_AgentLimit"/>
+     <remove_value name="md.$X4LAN_AgentLimit"/>
+    </do_if>
+   </actions>
+  </library>
+  <cue name="X4LAN_Successor" instantiate="true">
+   <conditions>
+    <event_cue_signalled/>
+   </conditions>
+   <actions>
+    <do_if value="@md.$X4LAN_Successors.count">
+     <set_value name="$Factions" exact="md.$X4LAN_Successors"/>
+     <set_value name="md.$X4LAN_Successors" exact="[]"/>
+     <signal_cue_instantly cue="EvaluateFactions" param="$Factions"/>
+    </do_if>
+   </actions>
+  </cue>
+  <cue name="X4LAN_DiplomacyKeep" instantiate="true">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_diplomacy_keep'"/>
+   </conditions>
+   <actions>
+    <do_if value="typeof @global.$X4LAN_DiplomacyKept != datatype.table">
+     <set_value name="global.$X4LAN_DiplomacyKept" exact="table[]"/>
+    </do_if>
+    <set_value name="global.$X4LAN_DiplomacyKept.{event.param2}" exact="(event.param3)i"/>
+   </actions>
+  </cue>
+  <cue name="X4LAN_DiplomacyBack" instantiate="true">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_diplomacy_back'"/>
+   </conditions>
+   <actions>
+    <set_value name="$Slot" exact="event.param2"/>
+    <set_value name="$Company" exact="if player.headquarters then player.headquarters.owner else faction.player"/>
+    <set_value name="$Influence" exact="if @global.$X4LAN_DiplomacyKept.{$Slot} then global.$X4LAN_DiplomacyKept.{$Slot} else 0"/>
+    <!-- what the player has now: influence, agents -->
+    <set_value name="$HasInfluence" exact="(event.param3.{1})i"/>
+    <set_value name="$Has" exact="(event.param3.{2})i"/>
+    <do_if value="$Influence gt $HasInfluence">
+     <apply_player_influence influence="$Influence - $HasInfluence"/>
+    </do_if>
+    <do_if value="@global.$X4LAN_DiplomacyKept.{$Slot}">
+     <set_value name="global.$X4LAN_DiplomacyKept.{$Slot}" exact="0"/>
+    </do_if>
+    <set_value name="$Own" exact="[]"/>
+    <do_if value="md.$PlayerAgentTable?">
+     <do_all exact="md.$PlayerAgentTable.keys.count" counter="$I">
+      <set_value name="$Agent" exact="md.$PlayerAgentTable.keys.{$I}"/>
+      <do_if value="@$Agent.exists and $Agent.owner == $Company">
+       <append_to_list name="$Own" exact="$Agent"/>
+      </do_if>
+     </do_all>
+    </do_if>
+    <do_if value="$Own.count gt $Has">
+     <do_all exact="$Own.count" counter="$I">
+      <set_value name="$Agent" exact="$Own.{$I}"/>
+      <set_owner object="$Agent" faction="md.$PlayerAgentTable.{$Agent}.$OriginalOwner"/>
+      <recruit_diplomacy_agent agent="$Agent"/>
+      <set_owner object="$Agent" faction="$Company"/>
+     </do_all>
+    </do_if>
+    <debug_text text="'[X4LAN] DIPLOMACY_BACK slot=%s company=%s influence=%s had=%s agents=%s had=%s time=%s'.[$Slot, $Company.id, $Influence, $HasInfluence, $Own.count, $Has, player.age]"/>
+   </actions>
+  </cue>
+ </add>
+</diff>

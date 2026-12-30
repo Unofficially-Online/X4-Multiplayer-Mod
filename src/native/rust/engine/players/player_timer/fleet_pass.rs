@@ -63,7 +63,7 @@ static LAST: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static COMPANY: Cell<Address> = Cell::new(Address::NULL);
 
 /// A pointer field.
-fn at(node: Address, field: usize) -> Address {
+pub(super) fn at(node: Address, field: usize) -> Address {
     node.offset(field).load_plain::<Address>()
 }
 
@@ -120,7 +120,7 @@ fn following(
 }
 
 /// The address a four-byte displacement behind `code` leads to, when X4's bytes there are `code`.
-fn target(code: (u32, &[u8])) -> Option<Address> {
+pub(super) fn target(code: (u32, &[u8])) -> Option<Address> {
     if !image::mapped(code.0) || !image::bytes_are(code.0, code.1) {
         return None;
     }
@@ -227,9 +227,12 @@ pub(super) fn clear() {
 
 /// Fields of the module's row, once a session looked.
 pub(super) fn fields(row: &mut Row<'_>) {
-    if LIVE.load(Relaxed) == 0 {
-        return;
+    if LIVE.load(Relaxed) != 0 {
+        written(row);
     }
+}
+
+pub(super) fn written(row: &mut Row<'_>) {
     for (name, count) in
         ["fleet_looks", "fleet_asked", "fleet_refused", "fleet_unkeyed"].into_iter().zip(&COUNTS)
     {

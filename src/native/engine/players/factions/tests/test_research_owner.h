@@ -1,7 +1,7 @@
 /* players/factions/research_owner.h: which library stands where in each scope, whose player a production module's calls get,
  * the receipt (synthetic: the players are byte blocks with the two vectors at the pinned offsets, the factions, the
  * scope, the add, the post and the question are stand-ins; nothing here shows what X4's research code does with a list). */
-static unsigned char test_rsch_players[4][0x7400];
+static unsigned char test_rsch_players[4][RSCH_AGENTS_AT + RSCH_AGENTS_SIZE];
 static unsigned char test_rsch_wares[3][0x100];
 static void *test_rsch_factions[4];
 static void *test_rsch_now;
@@ -393,6 +393,53 @@ static void test_research_owner(void) {
         memset(k1, 0, RSCH_KNOWN_VECTOR);
         memset(k2, 0, RSCH_KNOWN_VECTOR);
         memset(k3, 0, RSCH_KNOWN_VECTOR);
+    }
+
+    /* influence and diplomacy agents (native_gate_diplomacy_company), the same way: an agent hired and influence earned in
+     * slot 3's scope (coop) are the company's, client 2's menus show slot 2's own; the known gifts between them, a tree
+     * whose nodes point into the player's object, stay */
+    {
+        unsigned char *p1 = test_rsch_players[1], *p2 = test_rsch_players[2], *p3 = test_rsch_players[3];
+        char row[1024];
+        const int was = rsch_diplomacy, fifty = 50;
+        int influence;
+        assert(RSCH_INFLUENCE_AT + RSCH_INFLUENCE_SIZE <= 0x8a490u && RSCH_AGENTS_AT >= 0x8a490u + 0x40u);
+        for (unsigned k = 1; k <= 3; k++) {
+            memset(test_rsch_players[k] + RSCH_INFLUENCE_AT, (int)(k * 0x11), RSCH_AGENTS_AT + RSCH_AGENTS_SIZE - RSCH_INFLUENCE_AT);
+        }
+        rsch_diplomacy = 0;
+        rsch_slot_enter(3);
+        assert(rsch_open == 3 && p3[RSCH_INFLUENCE_AT] == 0x33 && p3[RSCH_AGENTS_AT] == 0x33);
+        rsch_slot_leave(3);
+        rsch_diplomacy = 1;
+        rsch_slot_enter(3);
+        assert(rsch_open == 3 && p3[RSCH_INFLUENCE_AT] == 0x11 && p3[RSCH_AGENTS_AT + RSCH_AGENTS_SIZE - 1] == 0x11 &&
+               p1[RSCH_AGENTS_AT] == 0x33 && p3[0x8a490] == 0x33 && p1[0x8a490 + 0x3f] == 0x11 && p2[RSCH_AGENTS_AT] == 0x22);
+        memcpy(p3 + RSCH_INFLUENCE_AT, &fifty, sizeof(fifty));
+        memset(p3 + RSCH_AGENTS_AT, 0x44, RSCH_AGENTS_SIZE); /* one more agent: a new vector header */
+        rsch_slot_leave(3);
+        memcpy(&influence, p1 + RSCH_INFLUENCE_AT, sizeof(influence));
+        assert(!rsch_open && influence == 50 && p1[RSCH_AGENTS_AT] == 0x44 && p3[RSCH_AGENTS_AT] == 0x33);
+        rsch_view_enter(2);
+        assert(rsch_open == 2 && p1[RSCH_INFLUENCE_AT] == 0x22 && p1[RSCH_AGENTS_AT] == 0x22 && p2[RSCH_AGENTS_AT] == 0x44);
+        rsch_view_leave(2);
+        assert(!rsch_open && p1[RSCH_AGENTS_AT] == 0x44 && p2[RSCH_AGENTS_AT] == 0x22);
+        rsch_diplomacy = 0;
+        {
+            const int a = rsch_armed;
+            rsch_armed = 0;
+            assert(!rsch_diplomacy_arm() && !strcmp(rsch_diplomacy_why, "library_off"));
+            rsch_armed = a;
+        }
+        rsch_open = 3;
+        assert(!rsch_diplomacy_arm() && !strcmp(rsch_diplomacy_why, "open"));
+        rsch_open = 0;
+        assert(rsch_status(row, sizeof(row)) && strstr(row, " diplomacy=open "));
+        rsch_diplomacy = was;
+        rsch_diplomacy_why = "off";
+        for (unsigned k = 1; k <= 3; k++) {
+            memset(test_rsch_players[k] + RSCH_INFLUENCE_AT, 0, RSCH_AGENTS_AT + RSCH_AGENTS_SIZE - RSCH_INFLUENCE_AT);
+        }
     }
 
     rsch_armed = armed;

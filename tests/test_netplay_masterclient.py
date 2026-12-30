@@ -98,6 +98,20 @@ class SlowDown(Fixture):
         self.assertTrue(caught.exception.slow_down)
         self.assertEqual(len(self.waits), len(masterclient.SLOW_DOWN_WAITS_S))
 
+    def test_a_job_that_waits_on_is_asked_before_each_further_try(self):
+        asked = []
+        self.client.while_busy = lambda seconds: asked.append(seconds) or len(asked) < 5
+        self.refuse(len(masterclient.SLOW_DOWN_WAITS_S) + 4)
+        self.assertTrue(self.client.health()['ok'])
+        planned = (*masterclient.BUSY_WAITS_S, masterclient.BUSY_WAITS_S[-1])   # the last wait repeats
+        self.assertEqual((len(self.waits), len(asked)), (len(masterclient.SLOW_DOWN_WAITS_S), len(planned)))
+        for wait, plan in zip(asked, planned):
+            self.assertTrue(plan * 0.75 <= wait <= plan * 1.25, asked)
+        self.refuse(1000)
+        with self.assertRaises(MasterError) as caught:   # the job has waited long enough
+            self.client.health()
+        self.assertTrue(caught.exception.slow_down)
+
     def test_the_clocks_probe_is_asked_once(self):
         self.refuse(1)
         with self.assertRaises(MasterError):

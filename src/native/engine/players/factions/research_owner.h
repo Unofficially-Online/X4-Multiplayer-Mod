@@ -18,6 +18,7 @@
  *                                      the stock slots armed
  *   rsch_restore()                     presentation/ui/replay/ui_replay.h: the restore at the session's end
  *   rsch_known_arm()                   gate.research_known(1): after rsch_arm, before the first tick
+ *   rsch_diplomacy_arm()               gate.research_diplomacy(1): after rsch_arm, before the first tick
  *   rsch_status(out, capacity)         gate.research_status(): the status row
  *   rsch_receipt(out, capacity)        gate.research_receipt(): the receipt's part, probe's frame
  *   rsch_read(k, ...), rsch_read_blueprints(k, ...)
@@ -34,6 +35,7 @@
 /* Switches and status (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_research_per_faction    on by default; needs native_gate_missions_per_player
  *   native_gate_research_known          the researchables list goes with the library; needs the one above
+ *   native_gate_diplomacy_company       influence and diplomacy agents go with it too; needs the first one
  *   Stop reason: none of its own; the probe asserts on a refused arming, which stops the session.
  *   Status: rsch_status, one row; rsch_why says what refused arming. Receipt: rsch_receipt, "RSCH_2:...". */
 
@@ -65,6 +67,9 @@ static unsigned char
 /* The researchables list is exchanged with the library (native_gate_research_known); why it is not. */
 static int rsch_known;
 static const char *rsch_known_why = "off";
+/* Influence and diplomacy agents are exchanged with it (native_gate_diplomacy_company); why they are not. */
+static int rsch_diplomacy;
+static const char *rsch_diplomacy_why = "off";
 static volatile LONG64 rsch_exchanges, rsch_nested, rsch_finishes, rsch_credited, rsch_told, rsch_asked,
         rsch_unscoped, rsch_lost, rsch_offthread, rsch_private;
 
@@ -179,6 +184,10 @@ static void rsch_exchange(unsigned char *a, unsigned char *b) {
     if (rsch_known) {
         rsch_swap(a, b, RSCH_KNOWN_AT, RSCH_KNOWN_VECTOR);
     }
+    if (rsch_diplomacy) {
+        rsch_swap(a, b, RSCH_INFLUENCE_AT, RSCH_INFLUENCE_SIZE);
+        rsch_swap(a, b, RSCH_AGENTS_AT, RSCH_AGENTS_SIZE);
+    }
     InterlockedIncrement64(&rsch_exchanges);
 }
 /* gate.research_known(1): after gate.research_per_faction(1), before the first tick (no scope open). 1 = armed. */
@@ -208,6 +217,29 @@ static int rsch_known_arm(void) {
     rsch_known = 1;
     rsch_known_why = "-";
     return 1;
+}
+/* gate.research_diplomacy(1): after gate.research_per_faction(1), before the first tick (no scope open). 1 = armed.
+ * An agent hired and influence earned in slot k's own scope would else be P_k's alone, which no page of one shared
+ * company reads; and with own companies client k's page would show player 1's. */
+static int rsch_diplomacy_arm(void) {
+    unsigned char influence[RSCH_INFLUENCE_READ_TAIL_SIZE], agents[RSCH_AGENTS_READ_TAIL_SIZE];
+    if (rsch_diplomacy) {
+        return 1;
+    }
+    if (!rsch_armed) {
+        rsch_diplomacy_why = "library_off";
+    } else if (rsch_open) {
+        rsch_diplomacy_why = "open";
+    } else if (!read_local(X4P(RSCH_INFLUENCE_READ + RSCH_INFLUENCE_READ_TAIL), influence, sizeof(influence)) ||
+               memcmp(influence, rsch_influence_read_tail, sizeof(influence)) ||
+               !read_local(X4P(RSCH_AGENTS_READ + RSCH_AGENTS_READ_TAIL), agents, sizeof(agents)) ||
+               memcmp(agents, rsch_agents_read_tail, sizeof(agents))) {
+        rsch_diplomacy_why = "pins";
+    } else {
+        rsch_diplomacy = 1;
+        rsch_diplomacy_why = "-";
+    }
+    return rsch_diplomacy;
 }
 /* Player 1 and slot k's player exchange libraries until rsch_close(k). 1: this call did it. */
 static int rsch_open_for(unsigned k) {
@@ -538,6 +570,7 @@ static size_t rsch_status(char *out, size_t capacity) {
     status_append_text(&row, rsch_notices_ok ? "" : "off/");
     status_append_i64(&row, rsch_private);
     status_text(&row, "known", rsch_known ? "on" : rsch_known_why);
+    status_text(&row, "diplomacy", rsch_diplomacy ? "on" : rsch_diplomacy_why);
     status_uint(&row, "open", rsch_open);
     status_key(&row, "last");
     status_append_uint(&row, rsch_last_slot);
@@ -732,6 +765,8 @@ static void rsch_restore(void) {
     }
     rsch_known = 0;
     rsch_known_why = "off";
+    rsch_diplomacy = 0;
+    rsch_diplomacy_why = "off";
     rsch_pending = 0;
     if (rsch_armed && rsch_uninstall()) {
         rsch_armed = 0;

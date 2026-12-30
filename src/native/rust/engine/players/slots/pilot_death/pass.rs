@@ -5,7 +5,7 @@ use x4::{Address, CText, image};
 use super::c_api::{self, PilotSlot};
 use super::pins_verify::{event, fail};
 use super::types::{CREATING, DEAD};
-use super::{airlock_pass, dock_poll, dying, guard_install, respawn, suit_launch, vehicle1};
+use super::{airlock_pass, dock_poll, dying, guard_install, respawn, suit_launch, vehicle1, wreck};
 
 /// What a slot's turn asks of the pass: go on with the next slot, or end the pass refused.
 enum Turn {
@@ -181,8 +181,11 @@ fn alive_turn(k: u32, tick: u64, slot: *mut PilotSlot, controller: Address) -> b
         && c_api::walking(k) != 0
         && c_api::seat_ship(k).is_null()
         && c_api::slot_ship_dying(k) != 0;
-    if !dying::dying(slot) && !room_dying {
+    if !dying::dying(slot) && !room_dying && !wreck::is_lost(k, slot) {
         return true;
+    }
+    if !wreck::gets_up(k) {
+        return fail(c_api::foot_why());
     }
     if dying::off_seat(k, controller.as_c()) { dying::lose(k, tick) } else { dying::die(k, tick) }
 }

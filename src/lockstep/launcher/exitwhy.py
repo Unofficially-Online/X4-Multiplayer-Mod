@@ -26,6 +26,7 @@ FAULT = re.compile(r'NATIVE_GATE CRASH_FIRST_CHANCE(_GATE|_OUTSIDE)? tick=(\d+) 
 REPORTING = re.compile(r'NATIVE_GATE STEP_HANG tick=(\d+) ms=(\d+) [^\n]*?\b(?:main|frame)=\S*crashrpt\.dll', re.IGNORECASE)
 CRASH = re.compile(r'NATIVE_GATE CRASH (?:.*?\bcode=(?:0x)?([0-9a-fA-F]+))?(?:.*?\bat=(\S+))?')
 TEARDOWN = re.compile(r'NATIVE_GATE TEARDOWN_SAMPLE n=(\d+) ms=(\d+)')
+TEARDOWN_LAST = 80   # the step watch writes no more of them (SWATCH_TEARDOWN_SAMPLES, 20 s)
 
 # X4's own end asked for inside AMD's frame generation: Proton's Vulkan layer in the exit row's chain and, further out, the
 # two places in X4 that hand a made picture over (the row gives X4's places as build 9.00 has them, on every build).
@@ -174,6 +175,9 @@ def reason(code, note):
                 'exit row')
     if begun is not None:
         samples, ms = begun
+        if samples >= TEARDOWN_LAST:   # the last sample says nothing of the end (29 Dec: X4 stood at its start menu)
+            return text + ('. X4 had taken its world down before (a quit, or the way back to its start menu when the game had '
+                           f'ended), and the end came later than the {ms // 1000} s that are watched')
         quick = 'within 250 ms' if samples <= 1 else f'about {ms} ms later'
         text += (f'. X4\'s own quit had begun (its window was closed, Alt+F4 or Quit), and the end came {quick}; '
                  'a normal quit takes several seconds and ends with code 0')

@@ -2,6 +2,7 @@
 use x4::{Ordering, Row};
 
 use super::entries_install::intact;
+use super::holds;
 use super::state::STATE;
 use super::types::{CALLERS, Caller, Finder};
 
@@ -19,7 +20,7 @@ fn found(finder: Finder) -> i64 {
 }
 
 /// installed intact on why sector=zone_at:N,objective:N refused=map:N,route:N,plot:N x4=findmake:N,other:N stamps
-/// found=zone_at:N,objective:N sim course=<sector hex>/<n> last=<caller>@<tick>, in C's order.
+/// found=zone_at:N,objective:N sim course=<sector hex>/<n> last=<caller>@<tick>, in C's order; then those of `holds`.
 pub fn status_write(row: &mut Row<'_>) {
     let last = STATE.counts.last_caller.load(Ordering::SeqCst);
     row.int("installed", STATE.installed.raw());
@@ -48,4 +49,5 @@ pub fn status_write(row: &mut Row<'_>) {
     let name = usize::try_from(last).ok().and_then(|i| CALLER_NAMES.get(i)).copied().unwrap_or("-");
     row.append_text(name);
     row.append_text("@").append_i64(STATE.counts.last_tick.load(Ordering::SeqCst));
+    holds::fields(row);
 }

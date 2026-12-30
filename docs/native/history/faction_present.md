@@ -120,6 +120,18 @@ faction by X4's own SetKnown (slot 758, as 0x6df090 does). That faction knows wh
 covered: a pool faction's NPC ships (their scripts' set_known names the player faction), the gates X4 reveals near X4's
 own player only (Gate slot 703).
 
+## 30 Dec 2026: a company's own ships are known to it
+
+Own companies, a real Windows PC with pictures: the ship of player 2's agent stood on his page as "Unknown Ship",
+player 1's by its name. Measured in a save: a scout player 2 bought at a yard, and his starting ship, were known to
+"player" alone; the scout player 1 bought was known to both.
+
+X4 makes an object known at its owner update (0x6df090: the object, its zone, sector and cluster), for g_PlayerFaction
+alone. Company vision's call of the source test sits in that function, so the same rule for x4lan_player<k> runs there
+(vision_apply.rs own_known; native_gate_company_known): the object and its spaces, by X4's own SetKnown. After a load
+company vision counts its sources in the first step already, so older saves' ships should be known from there on (read,
+not measured). What player 1's company knows stays visible to the others inside their scope, as before.
+
 ## The UI's player faction (18 Dec 2026)
 
 Measured on player 2's own client in own companies (two games, in sync): its diplomacy screen showed its own relation

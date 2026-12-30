@@ -369,6 +369,7 @@ pub fn pass(tick: u64) -> bool {
         c_api::waypoint_pass(tick); // every player's mission waypoint from its active mission
         c_api::offer_pass(tick); // every player's mission offers discovered alike on every client
         crate::players::player_timer::fleet_pass(tick); // every company's fleets that wait for ships
+        crate::players::player_timer::memory_pass(tick); // what every player has remembered long enough
         c_api::engine_event_pass(tick, take); // ships whose engine-parameter refresh was lost get it back
         c_api::stage_set(CText::of(c"live"));
         return true;

@@ -8,12 +8,12 @@ use x4::lua::Lua;
 use x4::net;
 
 use crate::determinism::attention::plot_traffic;
-use crate::determinism::creation::own_numbers;
+use crate::determinism::creation::{own_numbers, sign_order};
 use crate::determinism::flight::place_boxes;
 use crate::determinism::navigation::{left_leader, observe_speed};
 use crate::determinism::physics::zone_pending;
 use crate::determinism::random::wake_spot;
-use crate::determinism::scripts::offer_order;
+use crate::determinism::scripts::{offer_order, person_size};
 use crate::presentation::ui::scan_long::finds;
 
 use super::{bubble_remerge, fight_guns, fight_move, oos_stride, pipe_events, pipe_path};
@@ -38,12 +38,16 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_COPY_COUNTS", c"1"),
     (c"X4MP_LEFT_LEADER", c"2"),
     (c"X4MP_DOCK_PAUSE", c"1"),
-    (c"X4MP_UNDOCK_LAST", c"2"),
+    (c"X4MP_UNDOCK_LAST", c"3"),
     (c"X4MP_PATH_SLEEP", c"1"),
     (c"X4MP_PICTURE_STILL", c"2"),
     (c"X4MP_OFFER_ORDER", c"1"),
+    (c"X4MP_SIGN_ORDER", c"1"),
+    (c"X4MP_PERSON_SIZE", c"1"),
     (c"X4MP_PLOT_TRAFFIC", c"3"),
     (c"X4MP_SCOPE_ORDERS", c"1"),
+    (c"X4MP_REQUEST_LIVES", c"1"),
+    (c"X4MP_ZONE_HOLDS", c"1"),
 ];
 
 /// C's `x4station_values` (core/gate.c `DllMain`); the two others for determinism/physics/tests/test_zone_pending.h.
@@ -150,6 +154,10 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"wake_spot")
     } else if offer_order::refused() {
         Some(c"offer_order")
+    } else if sign_order::refused() {
+        Some(c"sign_order")
+    } else if person_size::refused() {
+        Some(c"person_size")
     } else if own_numbers::refused() {
         Some(c"look_numbers")
     } else if observe_speed::refused() {

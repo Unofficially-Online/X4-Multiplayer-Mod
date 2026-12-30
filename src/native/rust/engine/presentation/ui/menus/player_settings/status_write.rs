@@ -133,6 +133,7 @@ pub fn status(row: &mut Row<'_>) {
     let own = STATE.own_id.get().map(|c| c as u8);
     let own_length = own.iter().position(|&c| c == 0).unwrap_or(own.len());
     row.i64("rewrites", count(&counters.rewrites))
+        .i64("exchanged", count(&counters.exchanged))
         .chars("own", or_dash(&own[..own_length]))
         .int("installed", STATE.installed.get())
         .int("restored", STATE.restored.get());

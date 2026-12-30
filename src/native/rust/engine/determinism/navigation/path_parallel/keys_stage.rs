@@ -15,6 +15,7 @@ use super::c_api;
 use super::state::STATE;
 use super::tables_make::fail_at;
 use super::types::{IdentityFn, KEY_CHUNK, LOOK, List, MAX_BATCHES, Node, Task, Token};
+use super::{leavers, leavers_alone};
 use crate::perf::pipe_far::lists::{Kept, Linker, Ship};
 use crate::perf::pipe_far::quiet::Asker;
 use crate::perf::pipe_far::timer::Timer;
@@ -93,6 +94,8 @@ struct KeyCtx {
     linear_vtable: usize,
     /// Direct Rust `path_pass` sync context when `own_pass` and Rust `path_pass` share this pass.
     sync_fast: Option<path_pass::agent_sync::SyncFast>,
+    /// X4MP_UNDOCK_LAST, for the ships that leave a dock (`leavers_alone`).
+    undock_last: u32,
     /// Hoisted `Job.third` flag per batch (`0..pass_batches`) to avoid per-task C FFI lookups.
     batch_third: [u8; MAX_BATCHES],
 }
@@ -145,6 +148,7 @@ impl KeyCtx {
             fast_reads,
             linear_vtable,
             sync_fast,
+            undock_last: leavers::mode(),
             batch_third,
         }
     }
@@ -166,6 +170,9 @@ fn stage_lines(ctx: &KeyCtx, ring: &mut Ring, s: u32, i: u32) {
     let agent = Address::new(raw_agent);
     prefetch(agent.offset(navigation_agent::COMPONENT));
     prefetch(agent.offset(navigation_agent::FORMATION));
+    if ctx.undock_last == leavers::ALONE {
+        prefetch(agent.offset(leavers::AGENT_LIES_IN));
+    }
     if let Some(ref sf) = ctx.sync_fast
         && sf.inline_sync
     {
@@ -290,6 +297,7 @@ fn stage_key(
     let leader = if ring.begin[r] != 0 { Address::new(ring.begin[r]).load_plain::<usize>() } else { 0 };
     ctx.leaders.offset(i as usize * size_of::<usize>()).store_plain::<usize>(leader);
     no_commands(ctx, k, i);
+    leavers_alone::look(ctx.undock_last, Address::new(agent));
     let known_linear = ctx.linear_vtable != 0
         && ring.model[r] != 0
         && Address::new(ring.model[r]).load_plain::<usize>() == ctx.linear_vtable;

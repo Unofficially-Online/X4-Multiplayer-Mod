@@ -145,6 +145,14 @@ slot 1 sat, and a person on client k who stood up could not walk (11 Nov: slot 2
 of its records). So while this client's own slot walks and the canonical player sits, the refresh sees the count
 without that one; everything else in it (a menu, a conversation on this client) still withdraws the set.
 
+A hold left over and another player's talk (29 Dec): a hold that stays in the count behind a menu (seen behind a teleport
+from the map) is found after eight passes and the keys are asked for once (`K1_FP_STALE`); X4 keeps them from then on,
+because nothing asks again. While another player talks to somebody the refresh does run on every pass, to take the
+talk's own hold off, and saw the left-over again: player 1 on foot had his walking keys in one pass of nine and could
+neither walk nor turn until the talk was over. MEASURED (r6-foot5-0296s6, 5,650 to 6,337: 78 rounds, `k1_fp=0/2`, the turn
+of 0.35 without effect in 300 steps). Now the holds found stay known until the count goes below them; one hold more (a
+menu, the own talk) still takes the keys. `k1_kept=` counts the passes of a talk in which that held them.
+
 The eject's hold on the controls: X4's eject (70efd0, at 710249) sets Player +0x6a0e and adds one to the controls'
 deactivation count 0x2f4b7e4 (the count the menus use) until its transition is over (about two seconds); d9cc30 then
 withdraws SPACE, SHIP and FLIGHT. The player is the canonical one on every client: when slot 1 left through the

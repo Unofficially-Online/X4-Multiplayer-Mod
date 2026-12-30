@@ -40,3 +40,13 @@ The waypoint time limit is read from the refresh's own `movsd` load (a RIP-relat
 build's value.
 
 ## 2026-12-06: a session default (merged the same day).
+
+## 2026-12-30: a layout that was there and not seen (row 284)
+In one of 1,815 games one PC ran X4's ship scripts of one step in X4's late place, the other one at the release: the
+two games parted. The frame thread waits for the pass's layout and its token at once and trusted that both signalled
+means the layout is named. Windows does that; Wine looks at one handle after the other, and a thread held up between
+the two looks for the length of a pass is told of the token. The layout is announced before every token, so a pass
+named over is asked for it once more, without waiting; if it is there, the token goes back and the step goes on as
+every other (`read_again=`, 0 on Windows). A pass that laid out nothing stays as it was (`read_over=`: the first pass
+of a session, on every PC). Tests: X4MP_TEST_LAYOUT_RACE=n takes the token first every n hundredth step,
+X4MP_LAYOUT_AGAIN=0 leaves the second look out.

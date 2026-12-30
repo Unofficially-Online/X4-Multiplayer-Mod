@@ -238,7 +238,7 @@ class HelperMadeWhole(unittest.TestCase):
                 flow.backend, flow.state = backend, mock.Mock()
         found = folder.path / 'X4 Foundations'
         loaded = []
-        with mock.patch.object(steamplay.netplay, 'Flow', AtOnceFlow),                 mock.patch.object(steamplay.game, 'find_install', lambda *a, **k: found),                 mock.patch.object(steamplay.game, 'installed_dlcs', lambda folder: loaded.append(('dlcs', folder)) or []),                 mock.patch('lockstep.launcher.hoststarts.load',
+        with mock.patch.object(steamplay.netplay, 'Flow', AtOnceFlow),                 mock.patch.object(steamplay.game, 'find_install', lambda *a, **k: found),                 mock.patch.object(steamplay.game, 'installed_dlcs', lambda folder: loaded.append(('dlcs', folder)) or {}),                 mock.patch('lockstep.launcher.hoststarts.load',
                            lambda folder, mode='coop', log=None: loaded.append(('starts', folder)) or ([], {})):
             helper = steamplay.NetHelper(kit, prefix=f'x4mp-nettest-{os.getpid()}-{next(NUMBER)}', log=lambda line: None,
                                          start=lambda request: None, running=lambda: False, master_url='',

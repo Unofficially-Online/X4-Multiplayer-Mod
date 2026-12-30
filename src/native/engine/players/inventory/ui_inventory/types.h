@@ -33,8 +33,9 @@ _Static_assert(sizeof(uiinv_ware_amount) == 16, "UIWareAmount");
 /* ---- The recorded exports ---- */
 
 /* Argument letters (native_gate_ui_inventory_core.lua K.FFI): I a UniverseID, s a string, q an int64, Q a
- * 64-bit ID that is no component (this client's trade deal; the Lua half makes it portable), b a bool. */
-#define UIINV_CALLS 7u
+ * 64-bit ID that is no component (this client's trade deal or diplomatic event; the Lua half makes it
+ * portable), b a bool. */
+#define UIINV_CALLS 11u
 
 /* ---- State ---- */
 

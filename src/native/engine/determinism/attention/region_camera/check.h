@@ -101,7 +101,9 @@ static int rc_check(void) {
     return why ? rc_fail(why) : 1;
 }
 /* Every stand-in off: no stand-in camera, the shadow universes with X4's own player and camera (the stop, and
- * a world teardown's first sight in rc_world_gone). */
+ * a world teardown's first sight in rc_world_gone). Once the world goes, no camera: X4 deletes its own before the
+ * galaxy and clears its own pointer, never this copy, which every ship taken from its parent asks (0x6ce5cc). */
+static void rc_withdraw(void *player, void *camera);
 static void rc_standins_off(void) {
     InterlockedExchange(&rc_pose_side,
                         -1); /* every pose ask to X4 (the copy's view points went with the world) */
@@ -112,8 +114,14 @@ static void rc_standins_off(void) {
     void *player = NULL, *camera = NULL;
     if (universe) {
         read_local(universe + 0x230, &player, 8);
-        read_local(universe + 0x3d0, &camera, 8);
+        if (!InterlockedCompareExchange(&rc_gone, 0, 0)) {
+            read_local(universe + 0x3d0, &camera, 8);
+        }
     }
+    rc_withdraw(player, camera);
+}
+/* No manager holds a camera, every shadow holds these two. */
+static void rc_withdraw(void *player, void *camera) {
     InterlockedExchangePointer(rc_manager_camera(), NULL);
     InterlockedExchangePointer(rc_manager2_camera(), NULL);
     InterlockedExchangePointer(rc_shadow_player(), player);
@@ -127,6 +135,27 @@ static void rc_standins_off(void) {
         InterlockedExchangePointer((void *volatile *)(rc_page + rc_k_shadow[k] + 0x3d0), camera);
     }
 }
+/* Both passes rest, now or soon: the mass traffic's stop has just given them back to X4, so one may be running;
+ * X4 itself waits for both there when it takes a world down. */
+static int rc_passes_end(void) {
+    if (rc_passes_idle()) {
+        return 1;
+    }
+    const ULONGLONG start = GetTickCount64();
+    int ended = 0;
+    while (!ended && GetTickCount64() - start < 500u) {
+        Sleep(1);
+        ended = rc_passes_idle();
+    }
+    char line[96];
+    const int n =
+            snprintf(line, sizeof(line), "[X4LAN] NATIVE_GATE CAMERA_STOP out=%d waited_us=%llu\r\n", ended,
+                     (unsigned long long)(GetTickCount64() - start) * 1000u);
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        crash_note_write(line, n); /* X4's pass ran at the stop; out=0: our code stays in X4's */
+    }
+    return ended;
+}
 static void rc_restore(void) {
     if (!rc_installed) {
         return;
@@ -137,7 +166,8 @@ static void rc_restore(void) {
     InterlockedExchange(&rc_shape_count, -1);
     rc_standins_off();
     if (rc_patched) {
-        if (!rc_passes_idle()) {
+        if (!rc_passes_end()) {
+            rc_withdraw(NULL, NULL); /* nobody renews the copies behind the stop */
             rc_stage = "restore_busy";
             return;
         }
@@ -145,6 +175,7 @@ static void rc_restore(void) {
             rc_fs_stop();
         }
         if (!rc_remove_patches()) {
+            rc_withdraw(NULL, NULL);
             return;
         }
         rc_patched = 0;

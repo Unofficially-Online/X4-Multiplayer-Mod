@@ -37,7 +37,7 @@ WORLD = r'''
   KNOWN['400']='99887766';KNOWN['500']='12121212';KNOWN['4242']='42424242'
   SLOT_SHIPS={['100']=1,['200']=2}
   OWNERS={['100']='player',['200']='x4lan_player2',['300']='x4lan_player2',['400']='player',['500']='player'}
-  SCOPE='player';scopes={};runs={};MONEY={[1]=500000,[2]=1234500};LOOP={}
+  SCOPE='player';scopes={};runs={};MONEY={[1]=500000,[2]=1234500};for k=3,8 do MONEY[k]=1234500 end;LOOP={}
   local function dec(id)
     if type(id)=='cdata' then return (tostring(id):gsub('ULL$','')) end
     if type(id)=='number' then return string.format('%.0f',id) end
@@ -92,7 +92,8 @@ WORLD = r'''
   function trade_session(slot,extra)
     extra=extra or {}
     return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=extra.mask or 1024,slot_ships=function() return SLOT_SHIPS end,
-      own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,company_of=extra.company_of,
+      own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,company_of=extra.company_of,coop=extra.coop,
+      apart=extra.apart and function() return true end,
       notify=function(text) NOTES[#NOTES+1]=text end,say=function(kind,text) SAID[#SAID+1]=kind..'|'..text end})
   end
 '''
@@ -544,6 +545,49 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(calls, ['TransferPlayerMoneyTo(1000;id:300)@player'])
         self.assertEqual(values(h.scopes), [])
         self.assertIn('what=TransferPlayerMoneyTo ', logs[0] + ' ')
+
+    def test_transfers_require_the_full_balance_at_apply(self):
+        # Map withdrawals are negative deposits. The construction menu can use the inverse function.
+        lua, g = client(True)
+        calls = [('TransferPlayerMoneyTo', -300), ('TransferMoneyToPlayer', 300),
+                 ('TransferPlayerMoneyTo', 300), ('TransferMoneyToPlayer', -300)]
+        pushed = captured(lua, g, 2, ';'.join(
+            f"env.{name}({amount},env.ConvertStringTo64Bit('300'))" for name, amount in calls))
+        self.assertEqual(len(pushed), 4)
+        due = ';'.join(f'2:{p[1]}:{p[2]}' for p in pushed)
+        for slot, coop in ((1, 'true'), (2, 'true'), (1, 'nil'), (2, 'nil')):   # one company for all, and own companies
+            other, h = client(True)
+            other.execute("""
+                local read=env.GetComponentData
+                env.GetComponentData=function(id,key)
+                 if key=='money' and DEC(id)=='300' then return BALANCE end
+                 return read(id,key)
+                end
+            """)
+            other.execute(f"S=trade_session({slot},{{coop={coop}}});DUE={{[50]='{due}',[60]='{due}'}}")
+            other.execute("BALANCE=100;MONEY[2]=29999;S.apply(50)")
+            self.assertEqual(values(h.stock_calls), [])
+            self.assertEqual(len(values(h.NOTES)), 1 if slot == 2 else 0)
+            self.assertEqual(sum('insufficient_funds source=station' in x for x in values(h.logs)), 2)
+            self.assertEqual(sum('insufficient_funds source=company' in x for x in values(h.logs)), 2)
+            other.execute("BALANCE=300;MONEY[2]=30000;S.apply(60)")
+            self.assertEqual(values(h.stock_calls), [f'{name}({amount};id:300)@player' for name, amount in calls])
+
+    def test_apart_a_transfer_hangs_on_the_click_alone(self):
+        """Dynamic Sector Loading, the players far from each other: the PCs may hold unlike sums for some steps. X4's own call
+        runs on both then, as before the check; together, the one that sees too little refuses."""
+        lua, g = client(True)
+        pushed = captured(lua, g, 2, "env.TransferMoneyToPlayer(300,env.ConvertStringTo64Bit('300'))")
+        due = ';'.join(f'2:{p[1]}:{p[2]}' for p in pushed)
+        for apart, ran in (('true', [1, 1]), ('nil', [1, 0])):
+            seen = []
+            for balance in (300, 100):
+                other, h = client(True)
+                other.execute("local read=env.GetComponentData;env.GetComponentData=function(id,key) "
+                              f"if key=='money' and DEC(id)=='300' then return {balance} end return read(id,key) end")
+                other.execute(f"S=trade_session(1,{{coop=true,apart={apart}}});DUE={{[50]='{due}'}};S.apply(50)")
+                seen.append(len(values(h.stock_calls)))
+            self.assertEqual(seen, ran)
 
     def test_a_refused_money_transfer_is_said_on_the_own_players_screen(self):
         """A second player transferring funds to a station may be refused. A station account call of the

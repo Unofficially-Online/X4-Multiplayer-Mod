@@ -401,6 +401,9 @@ def controls(snap, width, compact):
         out.append(('close', (x, y, w, h)))
         x -= w + 6
     out.append(('minimize', (x, y, w, h)))
+    port = (snap or {}).get('map_port')
+    if type(port) is int and 1024 <= port <= 65535 and snap.get('state') == 'active':
+        out.append(('webmap', (x - 110, y, 104, h)))
     return out
 
 
@@ -423,6 +426,9 @@ def draw_controls(c, snap, width, compact):
     for name, (x, y, w, h) in controls(snap, width, compact):
         if name == 'close':
             draw_close(c, width, compact)
+        elif name == 'webmap':
+            c.round_rect(x, y, w, h, 6, CARD_BG, BORDER)
+            c.text(x, y + 6, w, 'Open map', 14, ACCENT_LIGHT, bold=True, wrap=False, align=DT_CENTER, h=22)
         else:
             c.round_rect(x, y, w, h, 6, CARD_BG, BORDER)
             m = 11
@@ -706,7 +712,7 @@ def measure(c, w, text, size, bold=False):
     return (rect.bottom - rect.top) / c.scale
 
 
-LOAD_STATES = {'ready': GOOD, 'loading': ACCENT_LIGHT, 'silent': BAD, 'unknown': FAINT}
+LOAD_STATES = {'ready': GOOD, 'loading': ACCENT_LIGHT, 'silent': BAD, 'refused': BAD, 'unknown': FAINT}
 
 
 def load_who(row):
@@ -724,7 +730,7 @@ def paint_loads(c, loads, x, y, w, size=15, head_w=None):
     the per cent of that player's load (a silent player's bar stands), who, the phase, the time. Returns the y below it."""
     head = loads.get('head') or ''
     if head:
-        warn = loads.get('warn') or any(row.get('state') == 'silent' for row in loads.get('rows') or ())
+        warn = loads.get('warn') or any(row.get('state') in ('silent', 'refused') for row in loads.get('rows') or ())
         y += c.text(x, y, head_w or w, head, size + 1, WARN if warn else TEXT, bold=True)
         y += 8
     bar_w = int(min(ROW_BAR_W, w * 0.12))
@@ -752,7 +758,7 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
     inner = width - 2 * 24
     count = draw_controls(c, snap, width, True)
     y = 14
-    title_w = inner - 14 - 40 * count
+    title_w = inner - 14 - 40 * count - (70 if snap.get('map_port') else 0)
     if snap.get('version'):   # the installed version, small, at the title row's right end (not a line of its own)
         version = 'X4 Online ' + str(snap['version'])
         version_w = measure_line(c, version, 12) + 2
@@ -1695,6 +1701,12 @@ class App:
             x, y = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short((lparam >> 16) & 0xFFFF).value
             s = getattr(self, 'scale', 1.0)
             control = hit_control(self.snap or {}, COMPACT_WIDTH if self.compact else WIDTH, self.compact, x, y, s)
+            if control == 'webmap':
+                try:
+                    os.startfile(f'http://127.0.0.1:{self.snap["map_port"]}/')
+                except OSError:
+                    pass
+                return 0
             if control == 'minimize':
                 self.minimize_now()
                 return 0

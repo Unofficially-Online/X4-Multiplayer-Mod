@@ -1154,6 +1154,7 @@ x4::c_api! {
     }
     imports {
         fn accept_ui() -> c_int = "accept_ui()";
+        fn crash_note(text: *const c_char, n: c_int) = "crash_note_write(text, n)";
         fn quiet_mode() -> c_int = "qc_mode";
         fn set_quiet_mode(value: c_int) = "qc_mode = value";
         fn scan_mode() -> c_int = "fsc_mode";

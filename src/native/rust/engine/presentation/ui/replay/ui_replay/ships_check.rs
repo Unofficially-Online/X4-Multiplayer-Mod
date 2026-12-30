@@ -94,3 +94,13 @@ pub fn slot_ship_for(runtime: u64, slot: u32) -> bool {
     let owner = ship_slot(runtime);
     (owner != 0 && owner != slot) || ship_held(object)
 }
+
+/// The component of `runtime` belongs to another player's company than slot `slot`'s: no order of theirs changes it
+/// (uirep_friends_ship). X4 asks whose a ship is where it makes an order (CreateOrder3 answers 0), but not where it clears
+/// a queue or ends a loop: its menus never offer that. A mod that looks after every ship it knows does call it, from
+/// player 1's PC, for whom a friend's ship is a stranger's (Mimic Repeat Orders, 30 Dec: player 2's ship lost its orders).
+/// Asked at the apply, so every client refuses alike.
+pub fn friends_ship(runtime: u64, slot: u32) -> bool {
+    let object = if runtime != 0 { c_api::component_of(runtime) } else { Address::NULL };
+    !object.is_null() && c_api::friends_ship(slot, object) != 0
+}

@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every player's own guild offers (native_gate_guilds_per_player, a session default; docs/native/history/mission_owners.md,
+     30 Dec): the war guilds, the trade guilds and the pirates' pact.
+
+     X4 keeps ONE list of a guild's offered missions, ONE mission of a guild that runs and ONE pause of five minutes behind a
+     cancelled one, for its one player. In a session these three were everybody's: while one player ran a guild's mission
+     nobody else got an offer, one player's cancel stopped the offers for all, and an offer belonged to the player whose
+     change of sector had made it, so the others did not see it and got none of their own (a player's report of 0.29.6.2).
+     Here each player has their own offers, their own running mission and their own pause; which guilds are joined stays the
+     session's, as before.
+
+     How: native_gate_guild_offers.xml (a patch of X4's three guild scripts) lets X4's own work on new offers see one player's
+     missions only, native_gate_guild_threads.xml (a patch of md/mc_management.xml) writes a cancelled mission down as that
+     player's pause, and this script asks for new offers for each player, in that player's own relay (md/x4lan_slot_p<k>.xml),
+     whenever X4 would: a change of sector, a guild joined, a mission completed, a pause over.
+
+     global.$X4LAN_GuildsOwn    true: on. Named by every client at one step (the UI event below); a save keeps it.
+     global.$X4LAN_GuildPause   {k}.{mission group} = the time (player.age) until which player k gets no offer of that guild
+     global.$X4LAN_GuildDue     {k} there: player k has been asked for; nothing there: their offers are still to be worked out
+     global.$X4LAN_GuildSectors {k} = the sector they were last worked out in
+     A mission's cue has $X4LAN_Guild, its player's number; without one (made before this) it is player 1's.
+     Rows: GUILD_OFFERS (one for each time a player's offers were worked out), GUILD_PAUSE, GUILDS_OWN. -->
+<mdscript name="X4LAN_Guilds" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Switch" instantiate="true" namespace="this">
+   <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'Guilds'"/></conditions>
+   <actions>
+    <do_if value="@global.$X4LAN_GuildsOwn != (event.param3 == 'on')">
+     <set_value name="global.$X4LAN_GuildsOwn" exact="event.param3 == 'on'"/>
+     <debug_text text="'[X4LAN] GUILDS_OWN on=%s time=%s'.[global.$X4LAN_GuildsOwn, player.age]"/>
+    </do_if>
+   </actions>
+  </cue>
+
+  <!-- X4 asks for new offers itself (a guild joined, a mission completed, the game's start): its cue does nothing on that
+       word now (its patch), every player's are worked out here instead. -->
+  <cue name="Asked" instantiate="true" namespace="this">
+   <conditions>
+    <check_any>
+     <event_cue_signalled cue="md.X4Ep1_War_Subscriptions.CalculateThreads"/>
+     <event_cue_signalled cue="md.X4Ep1_Trade_Subscriptions.CalculateThreads"/>
+     <event_cue_signalled cue="md.X4Ep1_Pirates_Subscriptions.CalculateThreads"/>
+    </check_any>
+    <check_value value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players?"/>
+    <check_value value="@event.param != 'x4lan_own'"/>
+   </conditions>
+   <actions>
+    <set_value name="global.$X4LAN_GuildDue" exact="table[]"/>
+    <signal_cue cue="Now"/>
+   </actions>
+  </cue>
+  <cue name="Moved" instantiate="true" namespace="this">
+   <conditions>
+    <event_object_changed_sector object="player.entity"/>
+    <check_value value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players?"/>
+   </conditions>
+   <actions><signal_cue cue="Now"/></actions>
+  </cue>
+  <cue name="Now" instantiate="true" namespace="this">
+   <conditions><event_cue_signalled/></conditions>
+   <actions><include_actions ref="X4LAN_GuildRound"/></actions>
+  </cue>
+  <!-- X4 looks for the end of a pause every five seconds; a player who has just come is found here too. -->
+  <cue name="Look" instantiate="true" namespace="this" checkinterval="5s">
+   <conditions><check_value value="@global.$X4LAN_GuildsOwn and global.$X4LAN_Players?"/></conditions>
+   <actions><include_actions ref="X4LAN_GuildRound"/></actions>
+  </cue>
+
+  <library name="X4LAN_GuildRound" purpose="include_actions">
+   <actions>
+    <do_if value="not global.$X4LAN_GuildDue?"><set_value name="global.$X4LAN_GuildDue" exact="table[]"/></do_if>
+    <do_if value="not global.$X4LAN_GuildPause?"><set_value name="global.$X4LAN_GuildPause" exact="table[]"/></do_if>
+    <do_if value="not global.$X4LAN_GuildSectors?"><set_value name="global.$X4LAN_GuildSectors" exact="table[]"/></do_if>
+    <do_all exact="[global.$X4LAN_Players.count, 8].min" counter="$K">
+     <set_value name="$E" exact="global.$X4LAN_Players.{$K}"/>
+     <do_if value="@$E.exists and @$E.sector.exists">
+      <set_value name="$Go" exact="not global.$X4LAN_GuildDue.{$K}? or @global.$X4LAN_GuildSectors.{$K} != $E.sector"/>
+      <do_if value="global.$X4LAN_GuildPause.{$K}?">
+       <set_value name="$Groups" exact="global.$X4LAN_GuildPause.{$K}.keys.list"/>
+       <do_all exact="$Groups.count" counter="$G">
+        <do_if value="player.age gt global.$X4LAN_GuildPause.{$K}.{$Groups.{$G}}">
+         <remove_value name="global.$X4LAN_GuildPause.{$K}.{$Groups.{$G}}"/>
+         <set_value name="$Go" exact="true"/>
+         <debug_text text="'[X4LAN] GUILD_PAUSE slot=%s guild=%s over time=%s'.[$K, $Groups.{$G}, player.age]"/>
+        </do_if>
+       </do_all>
+      </do_if>
+      <do_if value="$Go">
+       <set_value name="global.$X4LAN_GuildDue.{$K}" exact="false"/>
+       <set_value name="global.$X4LAN_GuildSectors.{$K}" exact="$E.sector"/>
+       <do_for_each name="$Cue" in="[md.X4Ep1_War_Subscriptions.CalculateThreads, md.X4Ep1_Trade_Subscriptions.CalculateThreads, md.X4Ep1_Pirates_Subscriptions.CalculateThreads]">
+        <set_value name="$Ask" exact="[$E, $Cue, 'x4lan_own', table[]]"/>
+        <do_if value="$K == 1"><signal_cue_instantly cue="md.X4LAN_SlotP1.Relay" param="$Ask"/></do_if>
+        <do_elseif value="$K == 2"><signal_cue_instantly cue="md.X4LAN_SlotP2.Relay" param="$Ask"/></do_elseif>
+        <do_elseif value="$K == 3"><signal_cue_instantly cue="md.X4LAN_SlotP3.Relay" param="$Ask"/></do_elseif>
+        <do_elseif value="$K == 4"><signal_cue_instantly cue="md.X4LAN_SlotP4.Relay" param="$Ask"/></do_elseif>
+        <do_elseif value="$K == 5"><signal_cue_instantly cue="md.X4LAN_SlotP5.Relay" param="$Ask"/></do_elseif>
+        <do_elseif value="$K == 6"><signal_cue_instantly cue="md.X4LAN_SlotP6.Relay" param="$Ask"/></do_elseif>
+        <do_elseif value="$K == 7"><signal_cue_instantly cue="md.X4LAN_SlotP7.Relay" param="$Ask"/></do_elseif>
+        <do_elseif value="$K == 8"><signal_cue_instantly cue="md.X4LAN_SlotP8.Relay" param="$Ask"/></do_elseif>
+       </do_for_each>
+      </do_if>
+     </do_if>
+    </do_all>
+   </actions>
+  </library>
+
+  <!-- The number of the player whose frame this is. -->
+  <library name="X4LAN_GuildMe" purpose="include_actions">
+   <actions><set_value name="$X4LAN_Me" exact="[global.$X4LAN_Players.indexof.{player.entity}, 1].max"/></actions>
+  </library>
+  <!-- Inside X4's guild scripts: from here on $Threads holds this player's missions only. X4LAN_GuildAll puts the list of
+       all of them back, with what X4 has added or removed in between. Nothing else runs between the two: one frame. -->
+  <library name="X4LAN_GuildOwnThreads" purpose="include_actions">
+   <actions>
+    <include_actions ref="md.X4LAN_Guilds.X4LAN_GuildMe"/>
+    <set_value name="$X4LAN_Others" exact="[]"/>
+    <set_value name="$X4LAN_Own" exact="[]"/>
+    <do_all exact="$Threads.count" counter="$X4LAN_I">
+     <do_if value="(if @$Threads.{$X4LAN_I}.$ThreadCue.$X4LAN_Guild then $Threads.{$X4LAN_I}.$ThreadCue.$X4LAN_Guild else 1) == $X4LAN_Me">
+      <append_to_list name="$X4LAN_Own" exact="$Threads.{$X4LAN_I}"/>
+     </do_if>
+     <do_else><append_to_list name="$X4LAN_Others" exact="$Threads.{$X4LAN_I}"/></do_else>
+    </do_all>
+    <set_value name="$Threads" exact="$X4LAN_Own"/>
+   </actions>
+  </library>
+  <!-- The same of $ActiveThreads, the missions that run: this player's, and one that stands for each guild in a pause, so
+       that X4 makes no offer of a guild while this player's own mission runs or pause lasts. -->
+  <library name="X4LAN_GuildOwnActive" purpose="include_actions">
+   <actions>
+    <set_value name="$X4LAN_Active" exact="$ActiveThreads"/>
+    <set_value name="$ActiveThreads" exact="[]"/>
+    <do_all exact="$X4LAN_Active.count" counter="$X4LAN_I">
+     <do_if value="(if @$X4LAN_Active.{$X4LAN_I}.$X4LAN_Guild then $X4LAN_Active.{$X4LAN_I}.$X4LAN_Guild else 1) == $X4LAN_Me">
+      <append_to_list name="$ActiveThreads" exact="$X4LAN_Active.{$X4LAN_I}"/>
+     </do_if>
+    </do_all>
+    <set_value name="$X4LAN_Runs" exact="$ActiveThreads.count"/>
+    <do_if value="@global.$X4LAN_GuildPause.{$X4LAN_Me}">
+     <set_value name="$X4LAN_Paused" exact="global.$X4LAN_GuildPause.{$X4LAN_Me}.keys.list"/>
+     <do_all exact="$X4LAN_Paused.count" counter="$X4LAN_I">
+      <append_to_list name="$ActiveThreads" exact="table[$Definition = table[$MissionGroup = $X4LAN_Paused.{$X4LAN_I}]]"/>
+     </do_all>
+     <remove_value name="$X4LAN_Paused"/>
+    </do_if>
+   </actions>
+  </library>
+  <library name="X4LAN_GuildAll" purpose="include_actions">
+   <actions>
+    <do_if value="$X4LAN_Active?">
+     <debug_text text="'[X4LAN] GUILD_OFFERS slot=%s script=%s own=%s others=%s runs=%s paused=%s sector=%s time=%s'.[$X4LAN_Me, this, $Threads.count - $X4LAN_Runs, $X4LAN_Others.count, $X4LAN_Runs, $ActiveThreads.count - $X4LAN_Runs, @player.sector.macro.id, player.age]"/>
+     <set_value name="$ActiveThreads" exact="$X4LAN_Active"/>
+     <remove_value name="$X4LAN_Active"/>
+     <remove_value name="$X4LAN_Runs"/>
+    </do_if>
+    <do_if value="$X4LAN_Others?">
+     <do_all exact="$Threads.count" counter="$X4LAN_I">
+      <append_to_list name="$X4LAN_Others" exact="$Threads.{$X4LAN_I}"/>
+     </do_all>
+     <set_value name="$Threads" exact="$X4LAN_Others"/>
+     <remove_value name="$X4LAN_Others"/>
+     <remove_value name="$X4LAN_Own"/>
+    </do_if>
+   </actions>
+  </library>
+ </cues>
+</mdscript>

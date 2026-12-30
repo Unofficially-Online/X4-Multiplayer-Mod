@@ -685,3 +685,28 @@ a friend who joins as text, at most 49 KB. From 512 claims on, those of gone cue
 alone (a friend who joined does it at the same claim), so the searches stay as short as before once the page is closed. A
 full table looks through itself at every refusal: a page of more than 2,000 parts at once would cost time there, none is
 known.
+
+## 30 Dec: every player's own guild offers (native_gate_guilds_per_player)
+
+A player's report of 0.29.6.2 (two players, one company): the offers of a war guild were gone after a cancelled mission, and
+earlier player 2 had lost offers that player 1 still saw. X4 keeps, for its one player, one list of a guild's offers, one
+running mission of a guild (accepting it takes the guild's other offers away) and one pause of five minutes behind a
+cancelled one; it works out new offers when its player changes the sector, joins a guild, completes a mission, and when a
+pause is over. The pause is X4's own and stays. The rest was ours: all of it was shared by every player. While one player
+ran a guild's mission nobody else got an offer; one player's cancel stopped the offers for all; and an offer belonged to the
+player whose change of sector had made it, so the others did not see it, and X4 made no second one for the same front.
+
+Now each player has their own offers, running mission and pause. X4's work on new offers (CalculateThreads of its three
+guild scripts, the DLCs' guilds among them) sees one player's missions only: its two lists are changed for that player's
+before the work and put back behind it, in one frame. It runs only when our script `X4LAN_Guilds` asks, once for each
+player in that player's own relay (`X4LAN_SlotP<k>`, no place tree: the guild's contact stays everybody's), whenever X4
+would have asked: a change of sector (at once, or within five seconds), a guild joined, a mission completed, a pause over,
+a player who has just come. An offer carries its player's number (`$X4LAN_Guild` on the mission's cue; none: made before
+this, player 1's); an accepted one becomes the player's who took it and takes away that player's other offers only. A
+cancelled mission is written down as its player's pause (`md/mc_management.xml`, the one place every guild hears the end of
+its mission from) and told to the guild as interrupted, so the guild itself never pauses.
+
+Shared as before: which guilds are joined. While a player's own pause lasts the guild's contact greets them as a member.
+Rows: `GUILDS_OWN`, `GUILD_OFFERS` (each time a player's offers were worked out), `GUILD_PAUSE`. Off
+(`native_gate_guilds_per_player=false`): the scripts as X4 has them. Tests: tests/test_native_gate_guilds.py (the files and
+X4's own scripts, not the game).

@@ -5,6 +5,7 @@ use x4::data::{component, ui_anchor_controller as ui_anchor};
 use x4::{Address, Ordering, image};
 
 use super::c_api;
+use super::holder_rest;
 use super::pose_compose::identity;
 use super::state::{PaddedBlock, SAFE_ANCHOR_BLOCKS, STATE, ZERO_PADDED};
 use super::types::{CAMERA_ANCHOR, MOVEMENT, Pose, VIEW_BLOCK};
@@ -87,9 +88,11 @@ pub fn enter(p1: Address, camera: Address) {
     if crate::perf::pres_hooks::active_for_client2() {
         let bank = STATE.bank.get();
         if bank <= 1 {
+            holder_rest::enter(scene, camera, 1 << bank);
             publish_bank(scene, bank, &rest);
         }
     } else {
+        holder_rest::enter(scene, camera, 0b11);
         for bank in 0..2u32 {
             publish_bank(scene, bank, &rest);
         }
@@ -102,6 +105,7 @@ pub fn enter(p1: Address, camera: Address) {
 /// The anchor scene's entries back where they still hold our blocks; one the engine replaced stays (counted
 /// lost) (peye_anchor_leave).
 pub fn leave() {
+    holder_rest::leave();
     for bank in 0..2u32 {
         if STATE.anchor_published.get() >> bank & 1 != 0 {
             let at = STATE.anchor_at.get()[bank as usize];

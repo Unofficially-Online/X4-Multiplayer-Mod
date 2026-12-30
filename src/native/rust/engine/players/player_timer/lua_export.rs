@@ -5,8 +5,9 @@ use super::c_api;
 use super::status_write::status;
 use super::timer_arm::arm;
 
-/// Bytes of the status row's buffer.
-const STATUS_BYTES: usize = 512;
+/// Bytes of the status row's buffer. MEASURED: in games of up to 12,000 steps the row filled 469 of 512; one that is cut is an
+/// error row in the log.
+const STATUS_BYTES: usize = 2048;
 
 /// gate.player_timer(): arming, before the first admitted frame; 1 armed.
 pub fn player_timer(lua: &mut Lua) -> i32 {
@@ -27,4 +28,24 @@ pub fn player_timer_status(lua: &mut Lua) -> i32 {
         }
     });
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::STATUS_BYTES;
+    use crate::players::player_timer::{fleet_pass, memory_pass, status_write};
+
+    /// The row has room for every number as long as a number gets, 20 letters, whatever the session does.
+    #[test]
+    fn the_row_has_room_for_the_longest_numbers() {
+        let mut out = [0u8; 2 * STATUS_BYTES];
+        let mut row = x4::Row::begin(&mut out);
+        status_write::timer(&mut row);
+        fleet_pass::written(&mut row);
+        memory_pass::written(&mut row);
+        let length = row.finish();
+        let numbers = out[..length].iter().filter(|&&letter| letter == b'=').count();
+        assert!(numbers > 30, "{numbers}: the row is not whole");
+        assert!(length + 19 * numbers < STATUS_BYTES, "{length} letters, {numbers} numbers");
+    }
 }

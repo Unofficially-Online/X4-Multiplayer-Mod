@@ -35,3 +35,34 @@ is refused.
 At the apply the guard passes, so the Lua half calls the exports itself. Slots 2..N need missions per player, whose
 call scope is the slot's scope; without it, with a call that does not fit, or for another entity's inventory, the
 call is refused here (a row, and the info line through the replay's refusals) and nothing runs.
+
+## 29 Dec 2026: the embassy's page (kind 15)
+
+Two players of 0.29.5.6 clicked on the embassy's page and nothing happened: X4's five diplomacy calls change the player
+faction's own agents and operations on the PC that clicked, so the UI guard refused them for every player.
+
+What X4 keeps (9.00). One operations manager for the whole game holds the running and the ended operations; each has an
+owner faction, and every list and every wait is read by "the owner is the player faction". The agents, the influence and
+the known gifts are in X4's player object. Two stock scripts do the rest (`md/diplomacy.xml`, `md/npc_agent.xml`): the
+price at the start, the roll of the dice, the wait, the reward. They act on every operation, whoever owns it, for
+`faction.player`.
+
+So for one shared company the calls only have to run on every PC in the same step. `SetAgentDiplomacyShip`,
+`AbortActiveDiplomacyActionOperation`, `SetDiplomacyEventOperationAgent` and `SetDiplomacyEventOperationOption` are
+exports: the recorder has them (the ship's check-only question passes the guard as before). `StartDiplomacyActionOperation`
+is a Lua function: the scope records it as it does the inventory ones. The Lua half makes the events and the checks:
+
+- An event's operation number comes from the registry that numbers the orders too, so it is each PC's own. The wire has
+  its start time, its kind and its place among those alike.
+- X4's call itself asks nothing (a busy agent, a wait not over: only the page asks). Two players of one company see one
+  page and may click in the same second, so the apply asks all of it again.
+- The script takes the price behind the step the operation begins in, and an abort gives nothing back. Two clicks of one step
+  are paid from one purse: the apply counts what the step's earlier clicks cost (`D.cost`; asked for by the second reader).
+- X4's script takes the wares from the headquarters' store first and the rest from `player.entity`, player 1 on every
+  PC. What the store lacks goes into it from the player who clicked, before X4's call.
+- Start takes its agent off an event first. In a scope's list the exports stand behind the Lua calls, whatever came
+  first; `finish.diplomacy` puts the release before the start (found by the unit test).
+- With two headquarters in one company our menus list the player's own first; X4's diplomacy knows the company's first
+  one alone (`player.headquarters`), so this page keeps X4's order.
+
+A ship that is any player's own is not given to an agent: every PC knows each player by it.

@@ -13,6 +13,10 @@ int x4rsch_lua_research_known(lua_State *L);
 static int lua_research_known(lua_State *L) {
     return x4rsch_lua_research_known(L);
 }
+int x4rsch_lua_research_diplomacy(lua_State *L);
+static int lua_research_diplomacy(lua_State *L) {
+    return x4rsch_lua_research_diplomacy(L);
+}
 int x4rsch_lua_research_receipt(lua_State *L);
 static int lua_research_receipt(lua_State *L) {
     return x4rsch_lua_research_receipt(L);

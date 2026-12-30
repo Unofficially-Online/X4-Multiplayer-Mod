@@ -1,6 +1,7 @@
 //! Reset at pilot_present's arming, and the eye's fragment of the PILOT_INPUTS present row (tools parse its keys).
 use x4::{Address, CText, Ordering, Row};
 
+use super::holder_rest;
 use super::pose_compose::identity;
 use super::state::STATE;
 
@@ -24,6 +25,7 @@ pub fn reset() {
     STATE.walk_rooms.store(0, Ordering::SeqCst);
     STATE.walk_stale.store(0, Ordering::SeqCst);
     STATE.target_seats.store(0, Ordering::SeqCst);
+    holder_rest::reset();
 }
 
 /// " eye=<stage>/<scopes>/<poses>/<lost>/<D x,y,z>" and the counters that are not zero (peye_status).

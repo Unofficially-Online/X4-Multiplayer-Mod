@@ -114,6 +114,7 @@ pub(crate) fn write(row: &mut Row<'_>) {
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::step_breakdown::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::orphans::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, crate::players::on_foot::person_door::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_path::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_checks::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::own_trim::fields);
@@ -122,6 +123,13 @@ pub(crate) fn write(row: &mut Row<'_>) {
     append_whole(row, OPTIONAL_ROOM_GUARD, super::script_cuts::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::regions_due::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_far::lists::helped_fields);
+    // Not beside lane_ways' in PERF_ENGINE: that row is full in a long game, and what has no room is left out.
+    if super::way_pools::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::way_pools::fields);
+    }
+    if super::clear_line::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::clear_line::fields);
+    }
 }
 
 /// Dedicated `PERF_ENGINE` status row (`gate.path_parallel_status('perf')`) emitting `ui_thread`,

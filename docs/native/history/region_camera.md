@@ -574,6 +574,20 @@ of an extra store resets entries whose zones went with it: X4's own fatal check 
 `0xee5eb0` > `0x85e170` > CrashRpt's exception `0xcce17002`, X4 gone with code 574). The extra stores stay as they are
 then (status `abandoned=`).
 
+## 2026-12-28: no camera behind the stop
+
+A friend left in the middle of a game and their X4 crashed three seconds later, while it took its world down: `0x6ce5fc`,
+on the frame thread, in SetParent's test of the camera's anchor (`0x6ce5cc`, one of our sites). The gate had stopped while
+the world was whole. Our sites come out at the stop only when X4's region pass and traffic pass rest, and the mass
+traffic's stop hands both back to X4 right before; with one of them running the stop said "restore_busy", and our sites
+stayed for the rest of that X4's life. Behind the stop nobody renews the shadow universes. X4 deletes the player's camera
+first (`0x8d5090`, `0x702da0`) and clears its own pointer to it (`0x8e74e0`), not our copy; then every ship that loses its
+parent walked up from the dead camera's anchor. The stop now waits for the passes, at most half a second, as X4's own
+teardown waits for them there, and says so in the crash note (`CAMERA_STOP out= waited_us=`). What cannot come out, and a
+world already going, has no camera in any shadow: X4 passes the test then, as it does behind its own camera's end. Nor
+has what cannot come out a player: X4 clears that pointer too when it ends its own, and the four that ask our copy
+(`0x5f4a85`, `0xee086a`, `0xee28e5`, `0x8ab2a7`) go on without one.
+
 ## 2026-12-05: a store level is an int32
 
 A field's objects are generated in its radii row's level, as `0xeed700` looks it up (`0xeed780..0xeed792`). The level

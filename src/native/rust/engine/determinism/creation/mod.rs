@@ -8,5 +8,6 @@ pub mod macro_arena;
 pub(crate) mod own_numbers;
 pub mod registry;
 pub mod runtime_ids;
+pub(crate) mod sign_order;
 pub mod world_created;
 pub mod world_identity;

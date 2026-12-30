@@ -1282,6 +1282,31 @@ def linux_x4s(setup=None, proc=Path('/proc'), environ=None):
     return [(pid, path) for pid, path, _command in x4_rows(setup, proc, environ=environ)]
 
 
+def own_x4s(pid, setup=None, proc=Path('/proc')):
+    """The pids of the X4.exe that the start `pid` made (proton_command): the ones with the command line it was given."""
+    lines = dict(_command_lines(proc))
+    given = lines.pop(pid, [])
+    at = next((i for i, word in enumerate(given) if re.search(r'(^|[\\/])X4\.exe$', word, re.I)), None)
+    if at is None:
+        return []
+    return [number for number, words in lines.items()
+            if words and re.search(r'(^|[\\/])X4\.exe$', words[0], re.I) and words[1:] == given[at + 1:]
+            and wine_to_unix(words[0], setup) == given[at]]
+
+
+def kill(pid, recorded_at=None, log=None):
+    """session.kill: a Proton start ends with its X4. Without the runtime's container X4.exe is no child of its Proton (Wine
+    gives it to process 1), so proctree.kill cannot prove it and ended only the Proton around it. The X4 that had made a
+    session played on, and `x4ls server` waited for ever for the end of the pipe that it still held (VPS, 29 Dec)."""
+    from . import proctree
+    x4s = own_x4s(pid, setup_or_none())
+    ended = proctree.kill(pid, recorded_at=recorded_at, log=log)
+    left = [number for number in x4s if ended and number not in ended]
+    for number in left:
+        proctree.end(number)
+    return ended + left
+
+
 # the Windows versions ask PowerShell or tasklist; these ask /proc (the same answers as wineplat's in a Mac's bottle)
 def x4_running():
     """session.x4_running / steamplay.x4_running: whether any X4 runs."""
@@ -1505,6 +1530,7 @@ REPLACED = {
     ('steam', 'steam_pids'): (), ('steam', 'status'): (), ('steam', 'client_environment'): (),
     ('steam', 'fix'): ('state_file',), ('steam', 'restore'): ('state_file',),
     ('session', 'client_command'): ('view', 'profile_id', 'k', 'seed'), ('session', 'release_beside'): ('own', 'log'),
+    ('session', 'kill'): ('pid', 'recorded_at', 'log'),
     ('instance', 'release_instance_mutex'): ('pid',), ('profile', 'known_documents'): (), ('profile', 'documents'): (),
     ('ownsettings', 'steam_user'): (), ('ownsettings', 'roots'): (), ('x4mem', 'force_seed'): ('pid', 'exe', 'seed', 'memory', 'log'),
     ('steamplay', 'kit_python'): ('kit',), ('lobby', 'clipboard_get'): (), ('lobby', 'clipboard_set'): ('text',),
@@ -1638,6 +1664,7 @@ def install():
     steam.restore = lambda state_file: None
     session.client_command = client_command
     session.release_beside = lambda own, log=print: None
+    session.kill = kill
     instance.release_instance_mutex = lambda pid: 0
     profile.known_documents = lambda: setup().documents
     profile.documents = lambda: setup().x4_profiles

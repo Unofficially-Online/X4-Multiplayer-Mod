@@ -1,5 +1,5 @@
 //! A part of mpp_status's row; tools read its fields by position:
-//! " notices=installed/asked/posted/moved/forwarded/unscoped/company/crossed/away".
+//! " notices=installed/asked/posted/moved/forwarded/unscoped/company/crossed/away attacked=on/moved/aside".
 use x4::{Ordering, Row};
 
 use super::state::STATE;
@@ -21,4 +21,10 @@ pub fn status(row: &mut Row<'_>) {
         row.append_text("/");
         row.append_i64(counter.load(Ordering::SeqCst));
     }
+    row.key("attacked");
+    row.append_int(STATE.attacked_on.raw());
+    row.append_text("/");
+    row.append_i64(STATE.attacked.load(Ordering::SeqCst));
+    row.append_text("/");
+    row.append_i64(STATE.aside.load(Ordering::SeqCst));
 }

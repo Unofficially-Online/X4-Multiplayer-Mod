@@ -1,11 +1,11 @@
-//! The Lua methods gate.research_per_faction(1), gate.research_known(1), gate.research_status(),
+//! The Lua methods gate.research_per_faction(1), gate.research_known(1), gate.research_diplomacy(1), gate.research_status(),
 //! gate.research_receipt() and gate.research_list(k) (UI thread).
 use x4::lua::Lua;
 
 use super::c_api;
 use super::lists_read::{read, read_blueprints};
 use super::receipt_write::receipt;
-use super::research_arm::{arm, known_arm};
+use super::research_arm::{arm, diplomacy_arm, known_arm};
 use super::status_write::status_into;
 use super::types::LAST_SLOT;
 
@@ -29,6 +29,15 @@ pub fn research_per_faction(lua: &mut Lua) -> i32 {
 pub fn research_known(lua: &mut Lua) -> i32 {
     let on = lua.number(1);
     let ok = c_api::accept_ui() != 0 && on == 1.0 && known_arm();
+    lua.push_flag(ok);
+    1
+}
+
+/// gate.research_diplomacy(1) (native_gate_diplomacy_company): influence and diplomacy agents go with the library; as
+/// gate.research_known(1); 1 armed (lua_research_diplomacy).
+pub fn research_diplomacy(lua: &mut Lua) -> i32 {
+    let on = lua.number(1);
+    let ok = c_api::accept_ui() != 0 && on == 1.0 && diplomacy_arm();
     lua.push_flag(ok);
     1
 }

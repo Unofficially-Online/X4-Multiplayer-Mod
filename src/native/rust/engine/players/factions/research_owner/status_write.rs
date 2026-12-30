@@ -48,6 +48,11 @@ pub fn status(row: &mut Row<'_>) {
     } else {
         row.ctext("known", STATE.known_why.get());
     }
+    if STATE.diplomacy.is_set() {
+        row.text("diplomacy", "on");
+    } else {
+        row.ctext("diplomacy", STATE.diplomacy_why.get());
+    }
     row.uint("open", STATE.open.get());
     row.key("last");
     row.append_uint(STATE.last_slot.get());

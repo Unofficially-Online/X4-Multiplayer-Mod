@@ -239,7 +239,9 @@ static int rc_frame_body(uint64_t tick, int full) {
         void *player = NULL, *camera = NULL;
         if (universe) {
             read_local(universe + 0x230, &player, 8);
-            read_local(universe + 0x3d0, &camera, 8);
+            if (!InterlockedCompareExchange(&rc_gone, 0, 0)) { /* rc_standins_off */
+                read_local(universe + 0x3d0, &camera, 8);
+            }
         }
         InterlockedExchangePointer(rc_manager_camera(), NULL);
         InterlockedExchangePointer(rc_shadow_player(), player);

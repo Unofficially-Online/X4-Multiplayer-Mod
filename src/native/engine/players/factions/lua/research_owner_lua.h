@@ -1,5 +1,6 @@
 /* Research owner, Lua surface: gate.research_per_faction(1) arms the module before the first tick, then
- * gate.research_known(1) (native_gate_research_known) the researchables list's exchange with it;
+ * gate.research_known(1) (native_gate_research_known) the researchables list's exchange with it and
+ * gate.research_diplomacy(1) (native_gate_diplomacy_company) the influence's and the agents';
  * gate.research_status(), gate.research_receipt() (the digest part or nil), gate.research_list(k) (slot k's
  * research wares and the number of its blueprints). players/factions/research_owner.h.
  * Turn on: native_gate_research_per_faction (on by default).
@@ -18,6 +19,12 @@ static int lua_research_per_faction(lua_State *L) {
 static int lua_research_known(lua_State *L) {
     const double on = p_lua_tonumber(L, 1);
     p_lua_pushnumber(L, accept_ui() && on == 1 && rsch_known_arm());
+    return 1;
+}
+/* gate.research_diplomacy(1) (native_gate_diplomacy_company): as gate.research_known(1). 1 = armed. */
+static int lua_research_diplomacy(lua_State *L) {
+    const double on = p_lua_tonumber(L, 1);
+    p_lua_pushnumber(L, accept_ui() && on == 1 && rsch_diplomacy_arm());
     return 1;
 }
 

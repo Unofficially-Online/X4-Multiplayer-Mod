@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 import shutil
 
-from . import hostswitches, modoptions, modscripts
+from . import hostswitches, modfirsts, modoptions, modscripts
 
 EXTENSION_ID = 'x4_lan_lab'
 BASE = Path(__file__).resolve().parents[1] / 'base'  # sha256.lua, player faction data, x4lan_net DLL
@@ -222,6 +222,7 @@ def compose(overlay, extensions, slot, port, token, clients, extra=None, config_
         raise SystemExit(f'overlay lists missing ui files: {missing}')
     plot_copies(overlay, target, Path(extensions).parent)
     figure_macros(target, Path(extensions).parent)
+    modfirsts.write(target)
     config = config_text(overlay, slot, port, token, clients, profile_id=profile_id, config_tail=config_tail)
     for name, source in (extra or {}).items():
         shutil.copyfile(source, target / name)

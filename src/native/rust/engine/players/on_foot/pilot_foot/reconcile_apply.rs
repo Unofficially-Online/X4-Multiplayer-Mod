@@ -106,6 +106,9 @@ fn menus_clear(menus: i32, now: u64, reported: u64) -> bool {
     menus == 0 && now >= reported && now - reported <= 50
 }
 
+/// Passes in a row with an unclaimed hold before it counts as nobody's.
+const STALE_PASSES: u32 = 8;
+
 /// The manual request is immediate and does not extend the automatic run.
 fn advance(run: u32, eligible: bool, clear: bool, due: bool) -> (u32, bool) {
     if !eligible || !(clear || due) {
@@ -115,7 +118,7 @@ fn advance(run: u32, eligible: bool, clear: bool, due: bool) -> (u32, bool) {
         return (run, true);
     }
     let next = run.wrapping_add(1);
-    (next, next >= 8)
+    (next, next >= STALE_PASSES)
 }
 
 /// Detect stale first-person holds while walking without a local conversation or open menu.
@@ -149,6 +152,16 @@ fn recover(first: bool, walks: bool, own_talk: bool, was: u32, left: u32, seat: 
     stale
 }
 
+/// Another player's talk asks X4 for the walking keys anew on every pass. Holds already found to be nobody's do not
+/// take them away then; one hold more, a menu or this client's own talk still does. The holds known, and the verdict.
+fn keep(known: u32, walks: bool, talk: bool, left: u32, found: bool, clear: bool) -> (u32, bool) {
+    if found {
+        return (left, false);
+    }
+    let known = if !walks || left < known { 0 } else { known };
+    (known, talk && left != 0 && left <= known && clear)
+}
+
 /// Lend X4 the local count for the refresh, then restore the shared count.
 fn refresh_walk() {
     let Some(refresh) = STATE.fp_refresh.get() else { return };
@@ -167,7 +180,20 @@ fn refresh_walk() {
     let seat = !first && walks && was != 0 && c_api::canon_seated() != 0;
     let left = local_holds(was, seat, walks, || c_api::other_speaking(slot) != 0);
     let own_talk = walks && left != 0 && c_api::own_speaking(slot) != 0;
-    let recovered = recover(first, walks, own_talk, was, left, seat);
+    let stale = recover(first, walks, own_talk, was, left, seat);
+    let (known, kept) = keep(
+        STATE.stale_left.get(),
+        walks,
+        left != was - u32::from(seat),
+        left,
+        stale && STATE.stale_run.get() >= STALE_PASSES,
+        menus_clear(STATE.lua_menus.get(), c_api::issued(), STATE.lua_menus_tick.get()),
+    );
+    STATE.stale_left.set(known);
+    if kept {
+        count(&STATE.stale_kept);
+    }
+    let recovered = stale || kept;
     let local = if recovered { 0 } else { left };
     let unrequested = first
         && walks
@@ -190,7 +216,7 @@ fn refresh_walk() {
 
 #[cfg(test)]
 mod tests {
-    use super::{advance, local_holds, menus_clear};
+    use super::{advance, keep, local_holds, menus_clear};
 
     /// Unknown, future, old or positive reports must leave the count alone.
     #[test]
@@ -210,6 +236,19 @@ mod tests {
         assert_eq!(advance(8, true, false, false), (0, false));
         assert_eq!(advance(0, true, false, true), (0, true));
         assert_eq!(advance(0, false, true, true), (0, false));
+    }
+
+    /// A found hold stays nobody's through another player's talk until it goes or one more comes.
+    #[test]
+    fn known_hold_through_a_talk() {
+        assert_eq!(keep(0, true, true, 1, true, true), (1, false));
+        assert_eq!(keep(1, true, true, 1, false, true), (1, true));
+        assert_eq!(keep(1, true, false, 1, false, true), (1, false));
+        assert_eq!(keep(1, true, true, 2, false, true), (1, false));
+        assert_eq!(keep(1, true, true, 1, false, false), (1, false));
+        assert_eq!(keep(1, true, true, 0, false, true), (0, false));
+        assert_eq!(keep(1, false, true, 1, false, true), (0, false));
+        assert_eq!(keep(0, true, true, 1, false, true), (0, false));
     }
 
     /// Seat and speech cannot consume a third hold or read another dialog without a hold.

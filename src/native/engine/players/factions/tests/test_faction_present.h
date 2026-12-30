@@ -466,6 +466,7 @@ static void test_faction_present(void) {
         memset(test_uirep_post, 0, sizeof(test_uirep_post));
         assert(uitrade_ship_given(2, tfp_arena) == 1 && !uirep_other_slot_ship(77, 1));
         assert(!uitrade_ship_given(1, tfp_arena) && !uitrade_ship_given(0, tfp_arena) && !uitrade_ship_given(2, NULL));
+        assert(uirep_friends_ship(77, 2) == 1 && !uirep_friends_ship(77, 1) && !uirep_friends_ship(0, 2));
         test_uirep_post[2] = tfp_arena;
         assert(!uitrade_ship_given(2, tfp_arena) && uirep_other_slot_ship(77, 1) && !uirep_other_slot_ship(77, 2));
         test_uirep_post[2] = NULL;
@@ -894,6 +895,27 @@ static void test_faction_present(void) {
         gate_tick_hz = 30;
         stats.issued = 100; /* stamps say 101 */
         assert(fpres_vision_all() == 1);
+        /* native_gate_company_known: at its owner update a company's asset becomes known to its own company,
+         * with its spaces, as X4 does for player 1's; X4's own work for player 1's ship, nothing for an NPC.
+         * The switch off: nothing (a ship player 2 bought: "Unknown Ship"). */
+        fpres_own_known = 0;
+        assert(fpres_source(tcv_obj[0]) == 1 && !tfd_known_n && !fpres_vision_own_known(2));
+        fpres_own_known = 1;
+        assert(fpres_source(tcv_obj[0]) == 1 && fpres_vision_own_known(2) == 1);
+        assert(tfd_known_n >= 2 && tfd_known_space[0] == tcv_obj[0]);
+        for (unsigned i = 0; i < tfd_known_n; i++) {
+            assert(tfd_known_faction[i] == tfp_faction(1));
+        }
+        tfd_known_n = 0;
+        assert(fpres_source(tcv_obj[1]) == 1 && fpres_source(tcv_obj[2]) == 0 && !tfd_known_n);
+        assert(!fpres_vision_own_known(1) && fpres_vision_own_known(2) == 1);
+        assert(fpres_source(tcv_obj[5]) == 1 && fpres_vision_own_known(3) == 1);
+        assert(tfd_known_n >= 2 && tfd_known_space[0] == tcv_obj[5]);
+        fpres_own_known = 0;
+        fpres_vision_clear();
+        assert(!fpres_vision_own_known(2));
+        fpres_discovered = 0;
+        tfd_known_n = 0;
         tcv_join_hold();
         assert(fpres_source(tcv_obj[0]) == 1 && fpres_vision_sources(2) == 1);
         assert(fpres_source(tcv_obj[1]) == 1 && fpres_vision_sources(1) == 1);

@@ -15159,6 +15159,16 @@ X4_API uint8_t x4rsch_c_known_tail(unsigned i) {
     (void)i;
     return rsch_known_read_tail[i];
 }
+X4_API uint8_t x4rsch_c_influence_tail(unsigned i);
+X4_API uint8_t x4rsch_c_influence_tail(unsigned i) {
+    (void)i;
+    return rsch_influence_read_tail[i];
+}
+X4_API uint8_t x4rsch_c_agents_tail(unsigned i);
+X4_API uint8_t x4rsch_c_agents_tail(unsigned i) {
+    (void)i;
+    return rsch_agents_read_tail[i];
+}
 X4_API uint32_t x4rsch_c_ui_thread(void);
 X4_API uint32_t x4rsch_c_ui_thread(void) {
     return ui_thread;
@@ -15350,7 +15360,7 @@ X4_API int x4fnot_c_accept_ui(void) {
 }
 X4_API size_t x4fnot_c_records_at(void);
 X4_API size_t x4fnot_c_records_at(void) {
-    fnot_record (*typed)[19] = 0;
+    fnot_record (*typed)[20] = 0;
     _Static_assert(__builtin_types_compatible_p(__typeof__(fnot_records), __typeof__(*typed)),
                    "c_api.rs c_vars records: not the type of fnot_records");
     (void)typed;
@@ -29140,6 +29150,12 @@ X4_API int x4uirep_c_ship_given(unsigned slot, unsigned char *ship) {
     (void)ship;
     return uitrade_ship_given(slot, ship);
 }
+X4_API int x4uirep_c_friends_ship(unsigned slot, unsigned char *ship);
+X4_API int x4uirep_c_friends_ship(unsigned slot, unsigned char *ship) {
+    (void)slot;
+    (void)ship;
+    return uitrade_friends_ship(slot, ship);
+}
 X4_API int x4uirep_c_p1_known_c(void);
 X4_API int x4uirep_c_p1_known_c(void) {
     return (pslot_p1 && pnat_base) ? 1 : 0;
@@ -31542,6 +31558,12 @@ X4_API double x4rmid_c_s(void) {
 X4_API int x4rc_c_accept_ui(void);
 X4_API int x4rc_c_accept_ui(void) {
     return accept_ui();
+}
+X4_API void x4rc_c_crash_note(const char *text, int n);
+X4_API void x4rc_c_crash_note(const char *text, int n) {
+    (void)text;
+    (void)n;
+    crash_note_write(text, n);
 }
 X4_API int x4rc_c_quiet_mode(void);
 X4_API int x4rc_c_quiet_mode(void) {
@@ -58440,6 +58462,20 @@ X4_API int x4pdeath_c_given_let_go(unsigned k);
 X4_API int x4pdeath_c_given_let_go(unsigned k) {
     (void)k;
     return pslot_let_go(k);
+}
+X4_API unsigned char *x4pdeath_c_aboard_ship(unsigned k);
+X4_API unsigned char *x4pdeath_c_aboard_ship(unsigned k) {
+    (void)k;
+    return pslots[k].aboard;
+}
+X4_API int x4pdeath_c_lost_rise(unsigned k);
+X4_API int x4pdeath_c_lost_rise(unsigned k) {
+    (void)k;
+    return pfslot_lost_rise(k);
+}
+X4_API const char *x4pdeath_c_foot_why(void);
+X4_API const char *x4pdeath_c_foot_why(void) {
+    return pfoot_why;
 }
 X4_API const char *x4pdeath_c_air_seat_why(void);
 X4_API const char *x4pdeath_c_air_seat_why(void) {

@@ -1,7 +1,7 @@
-/* Faction notices, Lua surface: gate.faction_notices(1) arms the module (players/factions/faction_notices.h).
+/* Faction notices, Lua surface: gate.faction_notices(1, attacked) arms it (players/factions/faction_notices.h).
  * After gate.shared_listeners(1), before the first tick: a company notice about player k's ship, or in
  * factions mode about its company, is player k's.
- * Turn on: native_gate_faction_notices (on by default).
+ * Turn on: native_gate_faction_notices, native_gate_company_attacked (on by default).
  * History: docs/native/history/faction_notices.md */
 
 #ifndef X4MP_RUST_FACTION_NOTICES /* the C Lua methods; Rust: rust_lua.h */
@@ -9,7 +9,7 @@
 
 /* 1, or 0 and why it refused. */
 static int lua_faction_notices(lua_State *L) {
-    const int ok = p_lua_tonumber(L, 1) == 1.0 && accept_ui() && fnot_arm();
+    const int ok = p_lua_tonumber(L, 1) == 1.0 && accept_ui() && fnot_arm(p_lua_tonumber(L, 2) == 1.0);
     p_lua_pushnumber(L, ok);
     if (ok) {
         return 1;

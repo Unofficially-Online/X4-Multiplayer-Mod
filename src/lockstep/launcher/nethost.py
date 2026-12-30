@@ -20,8 +20,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (hoststarts, hostswitches, joinchoice, letin, loadingchoice, loadview, lobby, mods, netdropin, netfiles, netkit, netlan, netplay,
-               netprep, perflog, resyncline, session, waitroom)
+from . import (hoststarts, hostswitches, joinchoice, letin, loadingchoice, loadview, lobby, mods, netdropin, netfiles, netkit, netlan,
+               netplay, netprep, nothere, perflog, resyncline, session, waitroom)
 
 MAPPING_LEASE_S = 3600
 VLAN_HOLD_S = 8                # the start waits at most this long for joiners' virtual-LAN check-ins (vlan_hold)
@@ -84,10 +84,18 @@ def game_summary_pending(name, public, base_start, players_max, opened=()):
             'players_max': int(players_max), 'open': list(opened or ())}
 
 
-def check_continue_dlcs(save_path, installed, log=None):
+def not_loaded_here(backend):
+    """The DLC packs that lie on this PC and that its X4 does not run with, by X4's own word (netplay.Backend.not_loaded_dlcs)."""
+    ask = getattr(backend, 'not_loaded_dlcs', None)
+    names = ask() if callable(ask) else ()
+    return names if isinstance(names, tuple) else ()
+
+
+def check_continue_dlcs(save_path, installed, log=None, lacks=()):
     """Verify this PC runs every official DLC required by a saved game before CONTINUE builds or launches it.
     Missing DLCs raise netplay.JobFailed; extra installed DLCs (e.g. Hyperion/Envoy enabled after an older 5-DLC save)
-    are logged so the launcher leaves them out or advertises active DLCs consistently."""
+    are logged so the launcher leaves them out or advertises active DLCs consistently. lacks: the ones among the missing whose
+    folder is here and that X4 does not run with (dlcs.not_loaded)."""
     if installed is None or not save_path:
         return
     from . import game as x4game
@@ -100,6 +108,9 @@ def check_continue_dlcs(save_path, installed, log=None):
             f'This saved game uses DLC this PC switches off: {x4game.dlc_names(missing)}.',
             f'Take them out of {x4game.DLC_OFF_ENV}, then continue again.',
         )
+    if set(missing) & set(lacks):
+        from . import dlcs
+        raise netplay.JobFailed(*dlcs.lacks_lines(missing, 'this saved game', 'continue'))
     if missing:
         raise netplay.JobFailed(
             f'This saved game uses DLC this PC does not have: {x4game.dlc_names(missing)}.',
@@ -1002,6 +1013,8 @@ class HostJob(netplay.Job):
         lan = start.mode == 'lan'
         info = {'role': 'host', 'mode': start.mode, 'slot': self.own_slot(), 'public': bool(game.get('public')),
                 'name': str(self.flow.session_info.get('game_name') or ''), 'players': start.clients,
+                # a save from before a mod was added goes on with it (savemods.still_on)
+                'mods': mods.active_record(),
                 'code': '' if lan or master is None else str(game.get('code') or ''),
                 # a server game on this PC's own relay too: without the server the next round is this PC's on the LAN
                 'token': start.token if lan or start.mode == 'direct' else '',
@@ -1183,10 +1196,12 @@ class HostJob(netplay.Job):
         self.request = self.in_this_way(places_again(self.saved, self.request, self.safe_way()))
         installed_fn = getattr(self.flow.backend, 'installed_dlcs', None)
         installed = installed_fn() if callable(installed_fn) else None
-        check_continue_dlcs(saved.get('save'), installed, self.flow.log)
+        check_continue_dlcs(saved.get('save'), installed, self.flow.log, not_loaded_here(self.flow.backend))
         activate = getattr(self.flow, 'activate_saved_mods', None)
         if callable(activate):
-            activate(saved)   # the mods the saved game was made with (mods.py)
+            more = getattr(self.flow, 'with_added_mods', None)   # those the host adds to the save (savemods.py)
+            # the mods the saved game was made with (mods.py)
+            activate(more(saved, self.request, getattr(self.config, 'rejoin', None)) if callable(more) else saved)
         what = getattr(self.flow.backend, 'continue_session', None)
         if not callable(what):
             raise netplay.JobFailed('This launcher cannot continue a saved game.')
@@ -2401,6 +2416,7 @@ class HostJob(netplay.Job):
             self.update_announcer(len(players))
             self.gone_behind_start(game, lobby_host, players, netplay.away_rows(answer))
             self.friends_gone(game, players, netplay.away_rows(answer))
+            self.say_failed_joins(game, netplay.away_rows(answer))
             # the common load's slots (all but the drop-in ones) must be ready; the drop-in players join later
             came = self.came_behind_start(game, players)
             others = [row for row in players if not row['host'] and (row['slot'] not in game['open'] or row in came)]
@@ -2414,6 +2430,7 @@ class HostJob(netplay.Job):
                 game['start_asked'] = True   # the round after a resync: everyone of the ended round is back and ready
             start = (answer or {}).get('start')
             if start:
+                game['here'] = [row['slot'] for row in players]
                 return self.master_start(netplay.checked_start(start), game, lobby_host, files)
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
@@ -2536,6 +2553,15 @@ class HostJob(netplay.Job):
         game['start_asked'] = game['start_retry'] = False
         game['gone_note'] = gone
         return True
+
+    def say_failed_joins(self, game, away):
+        """The log keeps why a join failed (netjoin.failing), each word once: the page shows it only for as long as it is new."""
+        said = game.setdefault('failed_joins', {})
+        for row in away or ():
+            step = row.get('step') or {} if isinstance(row, dict) else {}
+            if step.get('what') == 'error' and said.get(row.get('slot')) != step.get('why'):
+                said[row.get('slot')] = step.get('why')
+                self.flow.log(f"netplay: the join of player {row.get('slot')} failed: {step.get('why') or 'no reason given'}")
 
     def friends_gone(self, game, players, away, lan=None):
         """The round after a resync, before its start: a friend out of the waiting room (rejoin.new_friends) gave up while it
@@ -2841,7 +2867,7 @@ class HostJob(netplay.Job):
                                     snapshot=files.snapshot, mode=start['mode'], relay=plan,
                                     adaptive=netplay.start_adaptive(start, files.overlay), window=start.get('window'),
                                     stand_in=stand_in, host_slot=self.own_slot(), open_slots=tuple(game['open']),
-                                    arm_shift=shift, path=path, turn_bridge=turn_bridge)
+                                    arm_shift=shift, path=path, turn_bridge=turn_bridge, here=tuple(game.get('here') or ()))
 
     def alone_start(self, game, lobby_host, files):
         """A continued game started by its host alone: the master's game ends (nobody can join a continued game once it
@@ -2872,7 +2898,7 @@ class HostJob(netplay.Job):
         return netplay.SessionStart(slot=self.own_slot(), clients=files.players, relay_host='127.0.0.1', port=self.config.port,
                                     token=token, arm_at=arm_at, overlay=files.overlay, snapshot=files.snapshot, mode='lan',
                                     relay=plan, adaptive=session.adaptive_window(files.overlay), stand_in=game['stand_in'],
-                                    host_slot=self.own_slot(), open_slots=opened)
+                                    host_slot=self.own_slot(), open_slots=opened, here=(self.own_slot(),))
 
     def keep_code(self, master, game):
         """The code of a game that ends here stays free for its waiting room, also while X4 loads (the server forgets the code of
@@ -3063,6 +3089,7 @@ class HostJob(netplay.Job):
             lobby_host.poll()
             self.update_announcer(len(lobby_host.players) + 1)
             self.friends_gone(game, lobby_host.rows(), lobby_host.away_rows(), lan=lobby_host)
+            self.say_failed_joins(game, lobby_host.away_rows())
             knocking = lobby_host.knocking() if self.resync_round() else {}
             self.rejoin_waiting({*lobby_host.players.keys(), self.own_slot()}, total, knocking)
             command = self.command()
@@ -3162,7 +3189,8 @@ class HostJob(netplay.Job):
                                      arm_at=arm_at, overlay=files.overlay, snapshot=files.snapshot, mode='lan', relay=plan,
                                      adaptive=session.adaptive_window(files.overlay),
                                      stand_in=tuple(game.get('stand_in') or ()), host_slot=self.own_slot(),
-                                     open_slots=opened, gone_at_start=tuple(gone))
+                                     open_slots=opened, gone_at_start=tuple(gone),
+                                     here=tuple(row['slot'] for row in lobby_host.rows() if row['slot'] not in gone))
         game['players'] = lobby_host.rows()
         return start, game
 
@@ -3283,7 +3311,8 @@ class HostJob(netplay.Job):
                 self.sleep(LOOP_S)
                 continue
             lines = [self.flow.left_line() if host_left else
-                     f'You are player {start.slot} of {start.clients}, the host.', line, *parked_lines(start, game, room=door is not None)]
+                     f'You are player {start.slot} of {start.clients}, the host.', line, *loadview.refusals(),
+                     *parked_lines(start, game, room=door is not None)]
             if game.get('open') and (door is None or door.alone):
                 lines.append(drop_in_session_line(game, players))
             if door is not None:
@@ -3420,7 +3449,7 @@ class HostJob(netplay.Job):
         master = game.get('master')
         if master is not None and game.get('game_id') and game.get('host_ticket'):
             sender = netplay.StepSender(lambda step: master.step(game['game_id'], game['host_ticket'], step),
-                                        netplay.master_error_types(self.net), self.flow.log, host=True)
+                                        netplay.master_error_types(self.net), self.flow.log, host=True, client=master)
             self.on_end(sender.stop)
             send = lambda step: sender.put(step['what'], step.get('done'), None, step.get('why'))   # noqa: E731
         return loadview.Share(send=send, watch=game.get('watch'), log=self.flow.log)
@@ -3751,8 +3780,8 @@ def parked_lines(start, game, room=False):
         lines += [f'{", ".join(player_name(game, k) for k in late)} did not come back after the Resync: the game went on '
                   'without them.', NOT_BACK_HELP]
     if parked:
-        who = ', '.join(player_name(game, k) for k in parked)
-        lines.append(f'Parked for this session: {who} (their ships stay where they were, safe; '
+        who = nothere.listed((game.get('names') or {}).get(k) or f'player {k}' for k in parked)
+        lines.append(f'Playing without {who} (their ships stay where they were, safe; '
                      f'{"whoever comes back waits until the game is saved and loaded again" if room else "they cannot join it now"}).')
     return lines
 

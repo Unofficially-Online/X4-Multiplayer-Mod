@@ -43,6 +43,19 @@
 #define RSCH_KNOWN_FIRST 0x499u
 #define RSCH_KNOWN_VECTOR 0x18u
 #define RSCH_KNOWN_AT ((RSCH_KNOWN_FIRST + RSCH_KNOWN_TYPE) * RSCH_KNOWN_VECTOR) /* 0x7170 */
+/* The company's influence and its diplomacy agents (native_gate_diplomacy_company): an int, and a vector {begin, end,
+ * capacity} of {agent, the faction it came from}. The gifts a faction is known to like stand between them in a tree whose
+ * nodes point at the player's own object: they stay where they are. */
+#define RSCH_INFLUENCE_AT 0x8a488u
+#define RSCH_INFLUENCE_SIZE 4u
+#define RSCH_AGENTS_AT 0x8a788u
+#define RSCH_AGENTS_SIZE 0x18u
+#define RSCH_INFLUENCE_READ 0x22b2e0u /* GetPlayerInfluence */
+#define RSCH_INFLUENCE_READ_TAIL 0x23u /* its last two instructions */
+#define RSCH_INFLUENCE_READ_TAIL_SIZE 7u
+#define RSCH_AGENTS_READ 0x741d10u /* (player, the caller's vector*): the agents copied out */
+#define RSCH_AGENTS_READ_TAIL 0x1cu /* where it takes the vector's end and begin */
+#define RSCH_AGENTS_READ_TAIL_SIZE 17u
 typedef struct {
     const char *text;
     uint64_t length;

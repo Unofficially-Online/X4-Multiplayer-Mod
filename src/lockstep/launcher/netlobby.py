@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modoptions, mods, netkit, netlan, netplay, netprep, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines, waitroom
+from . import console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines, waitroom
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -677,6 +677,7 @@ class LobbyGame:
         self.log_from = None       # (generation, byte offset): this X4's log is read from there (a kept X4)
         self.requests_from = None  # (generation, byte offset): the page's requests count from there (a kept X4: its menu)
         self.own_game = False      # the player opened a game of his own in this X4 (over_again): it may be writing a save
+        self.not_loaded = ()       # DLC packs whose folder this PC has and X4 does not run with, by X4's own word (x4_has)
 
     def view_dlcs(self):
         """{DLC id: version} actually linked into this X4's view/extensions, or None when no view exists."""
@@ -684,6 +685,18 @@ class LobbyGame:
         if not isinstance(view, (str, os.PathLike)) or not (Path(view) / 'extensions').is_dir():
             return None
         return game.installed_dlcs(view)
+
+    def x4_lacks(self, names):
+        """X4 names packs it runs without (its start's rows, or a save it refuses)."""
+        self.not_loaded = dlcs.clean({*getattr(self, 'not_loaded', ()), *names})
+
+    def x4_has(self, here, off):
+        """X4's own word on the packs (netplay.Backend.x4_has), against the ones its view gave it."""
+        given = self.view_dlcs()
+        if given is None:
+            given = game.installed_dlcs(self.install)
+        self.not_loaded = dlcs.not_loaded(given, set(here) - set(off), getattr(self, 'not_loaded', ()))
+        return self.not_loaded
 
     def dlcs_left_out(self):
         """This PC's DLCs the running X4 does not have: its session (the one played last, which the page waits with) was made
@@ -882,7 +895,7 @@ class LobbyGame:
         # launcher's working folder's (a ValueError out of take, hidden until now behind the refusal above)
         generated = {(Path(path).resolve().relative_to(self.target.resolve()) if Path(path).is_absolute() else Path(path)).as_posix()
                      for path in extension.plot_copies(overlay, self.target, self.view) or ()}
-        new_form = wanted | generated
+        new_form = wanted | generated | set(modfirsts.write(self.target))
         self.drop_files(self.form_files - new_form)
         self.form_files = new_form
         return lobby.overlay_files(overlay)
@@ -1647,7 +1660,21 @@ class LobbyBackend(netplay.Backend):
         return netkit.prepare_ahead(self.kit, saved['save'], ahead_players, self.log, **kw)
 
     def installed_dlcs(self):
-        return game.installed_dlcs(self.game.install)
+        return self.loaded(game.installed_dlcs(self.game.install))
+
+    def loaded(self, packs):
+        """packs without the ones X4 does not run with, whatever lies on the disk."""
+        lacks = getattr(self.game, 'not_loaded', ())
+        return {name: version for name, version in packs.items() if name not in lacks}
+
+    def x4_has(self, here, off):
+        return self.game.x4_has(here, off)
+
+    def x4_lacks(self, names):
+        self.game.x4_lacks(names)
+
+    def not_loaded_dlcs(self):
+        return tuple(getattr(self.game, 'not_loaded', ()))
 
     def active_dlcs(self, files=None):
         """{DLC id: version} actually linked into this lobby's running X4 view once `files` is installed, or None."""
@@ -1656,7 +1683,8 @@ class LobbyBackend(netplay.Backend):
                 return None
             if files is not None and not self.game.runs(Form(files.overlay, files.snapshot, files.players)):
                 return None
-            return self.game.view_dlcs()
+            packs = self.game.view_dlcs()
+            return None if packs is None else self.loaded(packs)
 
     def installed_mods(self):
         """{folder: entry} of the mods this PC has for its X4 (mods.installed)."""
@@ -2138,6 +2166,7 @@ class Pump:
         generation = None
         written = None
         observed = None
+        lacks = ()
         rounds = 0
         while not self.stopped.wait(PUMP_S):
             rounds += 1
@@ -2157,6 +2186,10 @@ class Pump:
                     reader.offset, reader.checked = kept, True
                 written = None
             text = reader.poll() if reader is not None else None
+            if reader is not None and reader.not_owned != lacks:   # (a new X4's rows say it anew)
+                lacks = reader.not_owned
+                if lacks:
+                    self.flow.x4_lacks(lacks)
             if text and text.strip().upper() == 'LEAVE' and reader.ids_refused \
                     and may_start_over(self.game, self.flow.session_info.get('rejoin')):
                 # the ended page of an X4 that refused its runtime IDs asks it by itself. That X4 starts again into the same
@@ -2462,10 +2495,23 @@ def load_guard(o, flow, lobby_game, arm_at, log):
     """The watches over this PC's load (loadguard.py): every round's for a game the player opened himself, and a resync's round
     for a load that does not come, but not in the round's second X4 (started again for that once already: never twice)."""
     info = flow.session_info.get('rejoin')
+    refused = lambda names: x4_refuses(flow, lobby_game, names, log)   # noqa: E731
     if not getattr(o, 'rejoin', None) or not isinstance(info, dict) or info.get('role') not in ('host', 'join') \
             or getattr(lobby_game, 'over_round', None) == rejoin.ROUNDS[0]:
-        return loadguard.OwnGame()
-    return loadguard.OwnGame(loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=progress.load_asked))
+        return loadguard.OwnGame(refused=refused)
+    return loadguard.OwnGame(loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=progress.load_asked), refused=refused)
+
+
+def x4_refuses(flow, lobby_game, names, log):
+    """X4 refuses the session's save for extensions it runs without (loadguard.OwnGame): the others hear it by this player's own
+    step while the guard still holds the round (loadview.Share), then the round ends here. (): the load goes on after all."""
+    flow.session_info['x4_lacks'] = tuple(names)
+    loadview.refuse(dlcs.there(names) if names else '')
+    if names:
+        log(f'load guard: X4 refuses the save: it runs without {game.dlc_names(names)}')
+        lacks = getattr(lobby_game, 'x4_lacks', None)
+        if callable(lacks):
+            lacks(names)
 
 
 def start_over(o, flow, lobby_game, start, relay, run_dir, result, log):
@@ -2516,15 +2562,24 @@ def start_over(o, flow, lobby_game, start, relay, run_dir, result, log):
 def over_again(o, flow, lobby_game, start, relay, run_dir, result, log):
     """start_over, once a round. A player who opens a game of his own in the new X4, too, is out of this one: the others hear
     it at once, and the window says why."""
+    if load_again(result) == 'refused':   # another start of X4 would not change it
+        names = flow.session_info.get('x4_lacks') or ()
+        return out_of_it(o, start, result, ' '.join(dlcs.lacks_lines(names, 'this game', 'play')), log,
+                         'the save needs what X4 does not have here')
     again = start_over(o, flow, lobby_game, start, relay, run_dir, result, log)
     if again is result or load_again(again) != 'own_game':
         return again
-    log('load guard: the player opened a game of his own a second time: this round ends here, the others do not wait')
+    lobby_game.own_game = True
+    return out_of_it(o, start, again, loadguard.OWN_TWICE_TEXT, log, 'the player opened a game of his own a second time')
+
+
+def out_of_it(o, start, result, text, log, why):
+    """This player's round ends here, without a game: the relay lets the slot go at once. text: what the window says."""
+    log(f'load guard: {why}: this round ends here, the others do not wait')
     alive = session.Alive(start.relay_host, start.port, start.token, {o.lane: start.slot}, live=lambda _: False).start()
     alive.gone(o.lane)
     alive.stop()
-    lobby_game.own_game = True
-    return {**again, 'outcome': 'failed', 'ended': loadguard.OWN_TWICE_TEXT, 'error': True}
+    return {**result, 'outcome': 'failed', 'ended': text, 'error': True}
 
 
 def resync_follows(result):
@@ -2962,12 +3017,16 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         raise SystemExit('the session to load is not the one this X4 runs (the flow installs it before the start)')
     arm_at = netplay.local_arm(start)   # a master game's second by this PC's clock (armclock), else the start's
     wait_for_page(lobby_game, arm_at - PAGE_WAIT_MARGIN_S, log)
+    away = nothere.slots(start, getattr(o, 'rejoin', None))
+    if away:
+        log(f'lobby: nobody plays place(s) {", ".join(map(str, away))} of this game: not named as gone')
+    progress.not_here(away)
     text = lobby.session_config(start.overlay, lobby_game.files, start.slot, start.port, start.token, start.clients,
                                 lobby_game.profile_id, arm_at, start.relay_host, adaptive=start.adaptive,
                                 window=start.window, chat_name=player_name(o, lobby_game.profile_id)[0] or None,
                                 chat_keys=own_chat_lines(o, lobby_game.profile_id, log),
                                 timelines=timelines.own_line(log), hosted_rows=getattr(lobby_game, 'hosted_rows', False),
-                                host_slot=getattr(start, 'host_slot', 1) or 1)
+                                host_slot=getattr(start, 'host_slot', 1) or 1, not_here=away)
     again = bool(getattr(lobby_game, 'again', False))
     log_from = log_size(lobby_game.log_path) if again else None   # a kept X4: the last round's rows are read already
     left = inplace_prepare(lobby_game, start, again, log)
@@ -3005,6 +3064,8 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         play.rejoin = watch
         watch.inplace = left > 0   # its words: X4 stays open (rejoin.inplace_words)
         flow.session_info['rejoin_watch'] = watch
+    if isinstance(info, dict):   # who is in this session as it ends, for the round after a Resync
+        play.client_hook = both(play.client_hook, nothere.Count(info, start.clients, away).client_line)
     if relay is not None and isinstance(info, dict) and callable(info.get('ask_server')):   # nobody heard: whose line is it?
         play.relay_hook = both(play.relay_hook, ownline.Watch(info['ask_server'], flow.relay_control, log).relay_line)
     play.client_hook = both(play.client_hook, progress.client_line)   # the load's passes, the first steps (progress.py)
@@ -3734,6 +3795,7 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
             elif callable(info.get('tell_slot')):
                 tell_slot = info['tell_slot']
     return rejoin.Watch(role, run_dir, start.arm_at, log, tell=tell, where=info.get('where'),
+                        census_stride=session.overlay_census_stride(getattr(start, 'overlay', None), getattr(start, 'clients', 2)),
                         show=show, own_relay=relay is not None, off=info.get('off'), share=share, origin=origin,
                         echo=role == 'host' and bool(info.get('echo')),
                         # (a hosted continue's folder does not tell a restart's from a saved game's: the job does)

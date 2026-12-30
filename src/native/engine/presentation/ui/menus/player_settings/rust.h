@@ -53,6 +53,8 @@ volatile int64_t *x4pss_state_pss_refused(void);
 #define pss_refused (*x4pss_state_pss_refused())
 volatile int64_t *x4pss_state_pss_rewrites(void);
 #define pss_rewrites (*x4pss_state_pss_rewrites())
+volatile int64_t *x4pss_state_pss_exchanged(void);
+#define pss_exchanged (*x4pss_state_pss_exchanged())
 volatile int64_t *x4pss_state_pss_fills(void);
 #define pss_fills (*x4pss_state_pss_fills())
 volatile int64_t *x4pss_state_pss_fill_wares(void);

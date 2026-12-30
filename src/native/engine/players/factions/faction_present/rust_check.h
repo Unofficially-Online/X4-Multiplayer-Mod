@@ -69,6 +69,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_why), const char *)
 _Static_assert(_Generic(&(fpres_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state fpres_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_on), int), "c_api.rs state fpres_vision_on: not the C type");
 _Static_assert(_Generic(&(fpres_vision_on), volatile int *: 1, default: 0) == 0, "c_api.rs state fpres_vision_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_own_known), int), "c_api.rs state fpres_own_known: not the C type");
+_Static_assert(_Generic(&(fpres_own_known), volatile int *: 1, default: 0) == 0, "c_api.rs state fpres_own_known: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_installed), int), "c_api.rs state fpres_vision_installed: not the C type");
 _Static_assert(_Generic(&(fpres_vision_installed), volatile int *: 1, default: 0) == 0, "c_api.rs state fpres_vision_installed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_view_slot), unsigned), "c_api.rs state fpres_view_slot: not the C type");
@@ -99,6 +101,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_clear), void
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_seen), int64_t (unsigned company)), "c_api.rs function fpres_vision_seen: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_credited), int64_t (unsigned company)), "c_api.rs function fpres_vision_credited: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_sources), int64_t (unsigned company)), "c_api.rs function fpres_vision_sources: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_own_known), int64_t (unsigned company)), "c_api.rs function fpres_vision_own_known: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_arm), int (void)), "c_api.rs function fpres_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_restore), void (void)), "c_api.rs function fpres_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_enter), int (unsigned slot)), "c_api.rs function fpres_enter: not the C prototype");

@@ -68,10 +68,14 @@ pub fn company_keep(slot: u32, id: &[u8]) -> bool {
 
 /// `ship`, the one slot `slot` flew last, is another player's company's now (they gave it away, or it was taken) and they
 /// sit at no post in it: a ship like any other of its new owner's, by this slot no player's ship any more. The one rule for
-/// everything that knows a player by their ship: orders, seats, shots, notices (uitrade_ship_given). World state, the same
-/// on every client at a tick. False in one shared company, and for a ship X4's own factions have (sold: X4 refuses by its
-/// owner).
+/// everything that knows a player by their ship: orders, seats, shots, notices (uitrade_ship_given).
 pub fn ship_given(slot: u32, ship: Address) -> bool {
+    friends_ship(slot, ship) && c_api::sits_in(slot, ship) == 0
+}
+
+/// `ship` belongs to another player's company than slot `slot`'s (uitrade_friends_ship). World state, the same on every
+/// client at a tick. False in one shared company, and for a ship X4's own factions have (sold: X4 refuses by its owner).
+pub fn friends_ship(slot: u32, ship: Address) -> bool {
     if ship.is_null()
         || !(1..=PLAYER_SLOTS).contains(&slot)
         || SETTLED.load(Ordering::SeqCst) >> (slot - 1) & 1 == 0
@@ -83,10 +87,7 @@ pub fn ship_given(slot: u32, ship: Address) -> bool {
         return false;
     }
     let owner = c_api::owner(ship);
-    !owner.is_null()
-        && owner != settled
-        && c_api::company_named(owner) != 0
-        && c_api::sits_in(slot, ship) == 0
+    !owner.is_null() && owner != settled && c_api::company_named(owner) != 0
 }
 
 /// `faction`'s balance in cents (uitrade_balance). X4's dummy account counts as none: its balance getter draws

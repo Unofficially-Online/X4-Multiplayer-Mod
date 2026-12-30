@@ -5,6 +5,7 @@ use x4::patch::{CodePage, CodeWriter};
 use x4::{Address, Ordering, gate, image};
 
 use super::c_api;
+use super::holds;
 use super::pins_verify::pins_verify;
 use super::state::{STATE, why_set};
 use super::types::{
@@ -87,6 +88,10 @@ fn in_one_block(rva: u32) -> bool {
 /// (C's tzl_arm); an identical rerun turns the hooks on again.
 pub fn arm() -> bool {
     if STATE.installed.is_set() {
+        if let Some(why) = holds::take() {
+            why_set(why);
+            return false;
+        }
         STATE.on.swap(1, Ordering::SeqCst);
         return true;
     }
@@ -136,13 +141,20 @@ pub fn arm() -> bool {
         why_set(c"create_entry");
         return false;
     }
+    if let Some(why) = holds::take() {
+        let _ = entry_swap(stamp_rva(), &stamp_patched, &stamp_head);
+        let _ = entry_swap(create_rva(), &create_patched, &create_head[..JUMP_BYTES]);
+        why_set(why);
+        return false;
+    }
     STATE.installed.set(true);
     why_set(c"-");
     STATE.on.swap(1, Ordering::SeqCst);
     true
 }
 
-/// Both entries are still ours (another writer would bring X4's zones back to one client); true when not
+/// Both entries and what `holds` took are still ours (another writer would bring X4's zones back to one client);
+/// true when not
 /// installed (C's tzl_intact).
 pub fn intact() -> bool {
     if !STATE.installed.is_set() {
@@ -150,6 +162,7 @@ pub fn intact() -> bool {
     }
     image::bytes_are(create_rva(), &STATE.create_patched.get())
         && image::bytes_are(stamp_rva(), &STATE.stamp_patched.get())
+        && holds::is_ours()
 }
 
 /// At the stop: the hooks off, both entries back to X4's bytes; installed cleared only when both went back
@@ -163,7 +176,7 @@ pub fn restore() {
     let stamp_head = c_api::stamp_head();
     let create = entry_swap(create_rva(), &STATE.create_patched.get(), &create_head[..JUMP_BYTES]);
     let stamp = entry_swap(stamp_rva(), &STATE.stamp_patched.get(), &stamp_head);
-    if create && stamp {
+    if holds::restore() && create && stamp {
         STATE.installed.set(false);
     }
 }

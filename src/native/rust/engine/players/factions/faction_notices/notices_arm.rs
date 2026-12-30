@@ -7,11 +7,12 @@ use super::sites_install::{page, swap, write_stubs};
 use super::sites_verify::{pins, state, stubs_intact};
 use super::state::STATE;
 
-/// gate.faction_notices(1): true armed, else false and the stage says why (fnot_arm).
-pub fn arm() -> bool {
+/// gate.faction_notices(1, attacked): true armed, else false and the stage says why (fnot_arm).
+pub fn arm(attacked: bool) -> bool {
     if STATE.installed.is_set() {
         return true;
     }
+    STATE.attacked_on.set(attacked);
     if c_api::pnat_base().is_null() || c_api::forward_on() == 0 {
         STATE.stage.set(CText::of(c"forward"));
         return false;
@@ -37,6 +38,8 @@ pub fn arm() -> bool {
         &STATE.company_answers,
         &STATE.crossed,
         &STATE.away,
+        &STATE.attacked,
+        &STATE.aside,
     ] {
         counter.store(0, Ordering::SeqCst);
     }

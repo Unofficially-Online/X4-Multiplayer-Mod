@@ -22,6 +22,7 @@ mod record_read;
 mod record_write;
 mod refusal_note;
 mod rows_write;
+mod sale_quote;
 mod state;
 mod tasks_find;
 mod types;

@@ -1533,6 +1533,9 @@ x4::c_api! {
         fn air_seat_room(k: c_uint, room: Address) -> c_int = "pslot_seat_room(k, room)";
         fn given_ship(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn given_let_go(k: c_uint) -> c_int = "pslot_let_go(k)";
+        fn aboard_ship(k: c_uint) -> Address = "pslots[k].aboard";
+        fn lost_rise(k: c_uint) -> c_int = "pfslot_lost_rise(k)";
+        fn foot_why() -> CText = "pfoot_why";
         fn air_seat_why() -> CText = "pslot_why";
         fn air_place(k: c_uint) = "pfbody_place_seat(k)";
         fn air_capturing() -> c_int = "pstk_capturing";

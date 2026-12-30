@@ -382,7 +382,7 @@ static void test_head_own(void) {
     hown_drop();
     assert(!test_hown_owner() && hown_plain == 1 && test_hown_unlinked == 2);
     {
-        char row[512];
+        char row[2048];
         assert(hown_status(row, sizeof(row)) && strstr(row, " mode=on asked=") &&
                strstr(row, " head=0 foreign=0 own=1 "));
     }
@@ -398,7 +398,7 @@ static void test_head_own(void) {
     hown_make(c1);
     assert(test_hown_owner() == c2 && test_hown_heads() == 1 && hown_skipped == 6);
     {
-        char row[512];
+        char row[2048];
         assert(hown_status(row, sizeof(row)) && strstr(row, " head=2 foreign=0 own=2 "));
     }
     test_hown_end(c3);
@@ -422,7 +422,7 @@ static void test_head_own(void) {
         memcpy(test_hown_camera + HOWN_CHAIN, &load, 8);
         unsigned char *const odd = test_hown_link(test_hown_head_vt, ship1, test_hown_first());
         memcpy(test_hown_camera + HOWN_CHAIN, &odd, 8);
-        char row[512];
+        char row[2048];
         assert(hown_status(row, sizeof(row)) && strstr(row, " swept=0 dice=5 head=?+1+2+3 foreign=1 own=3 "));
         pstk_scope_slot = 3;
         hown_sweep();
@@ -472,7 +472,7 @@ static void test_head_own(void) {
     test_hown_end(c1);
     hown_drop();
     {
-        char row[512];
+        char row[2048];
         assert(hown_status(row, sizeof(row)) && strstr(row, " head=- "));
     }
     test_hown_at = test_hown_universe;

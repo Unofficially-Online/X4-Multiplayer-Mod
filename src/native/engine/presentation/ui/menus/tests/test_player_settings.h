@@ -692,6 +692,15 @@ static void test_player_settings(void) {
         assert(!strcmp(tps_arg(i, "argon"), "argon"));
     }
     assert(pss_rewrites == PSS_ARGS);
+    /* The names exchanged (the presentation of a player's own company): "player" already is slot 2's faction
+     * and "x4lan_player2" names player 1's, so the page would show player 1's answers: the argument stays. */
+    fpres_open = 1;
+    for (unsigned i = 0; i < PSS_ARGS; i++) {
+        assert(!strcmp(tps_arg(i, "player"), "player"));
+        assert(!strcmp(tps_arg(i, "argon"), "argon"));
+    }
+    fpres_open = 0;
+    assert(pss_rewrites == PSS_ARGS && pss_exchanged == PSS_ARGS);
     /* The readers while the view holds slot 2's values: slot 2's live, the player faction X4's player's saved values. */
     assert(tps_paint(ship2, tps_fac[1]) == tps_theme[1] && tps_paint(ship1, tps_fac[0]) == tps_theme[0] &&
            tps_illegal(tps_ware[0], tps_fac[0], NULL) == 0);

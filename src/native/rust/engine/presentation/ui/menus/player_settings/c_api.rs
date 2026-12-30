@@ -249,6 +249,7 @@ x4::c_api! {
         pss_swaps: [Volatile<i64>; 4] = STATE.counters.swaps;
         pss_refused: Volatile<i64> = STATE.counters.refused;
         pss_rewrites: Volatile<i64> = STATE.counters.rewrites;
+        pss_exchanged: Volatile<i64> = STATE.counters.exchanged;
         pss_fills: Volatile<i64> = STATE.counters.fills;
         pss_fill_wares: Volatile<i64> = STATE.counters.fill_wares;
     }

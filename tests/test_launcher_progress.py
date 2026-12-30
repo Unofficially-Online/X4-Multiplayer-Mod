@@ -134,6 +134,31 @@ class TrackerTests(unittest.TestCase):
         t.rows(ROWS_BOTH, 3)
         self.assertEqual(t.players, {1: 'you', 2: 'back', 3: 'waiting'})
 
+    def test_an_empty_place_of_the_save_is_in_no_list(self):
+        """30 December: a save of four started by two. Nobody waits for players 3 and 4, nor did their load come too late."""
+        t = progress.Tracker('continue', players=4, own_slot=1, names={'3': 'Kim'})
+        t.rows(ROWS_BOTH, 4)
+        self.assertEqual(t.players, {1: 'you', 2: 'back', 3: 'waiting', 4: 'waiting'})   # before the Start
+        t.without([3, 4])
+        t.enter('loading')
+        t.drop(3)                                             # an empty place's row of the relay, at step 0
+        self.assertEqual(t.players, {1: 'you', 2: 'back'})
+        t.stall(2)
+        t.stall_end(1)                                        # this PC's own load is done
+        self.assertIn('Waiting for 1 of 2 players', t.snapshot()['left'])
+        t.drop(2)                                             # player 2 was here, and his load did not come through
+        self.assertIn('The game starts without Player 2', t.snapshot()['detail'])
+        self.assertNotIn('Kim', t.snapshot()['detail'])
+
+    def test_a_resync_waits_for_nobody_who_was_not_here(self):
+        t = progress.Tracker('restart_host', players=4, own_slot=1, not_here=[3, 4])
+        t.rows(ROWS_HOST, 4)
+        self.assertEqual(t.players, {1: 'you', 2: 'waiting'})
+        t.rows([*ROWS_BOTH, {'slot': 3, 'ready': True, 'host': False}], 4)   # player 3 comes this time
+        self.assertEqual(t.players, {1: 'you', 2: 'back', 3: 'back'})
+        t.rows(ROWS_BOTH, 4)                                  # and goes again: he is waited for as anybody
+        self.assertEqual(t.players[3], 'waiting')
+
     def test_a_failure_names_the_step_and_what_to_do(self):
         t = progress.Tracker('restart_join')
         t.enter('host_wait')

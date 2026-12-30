@@ -72,11 +72,11 @@ class Askers(unittest.TestCase):
 
     def test_the_chat_asks_at_a_drop(self):
         text = (ROOT / 'tools/dev/native_gate_chat.lua').read_text(encoding='utf-8')
-        at = text.index('function M.poll_drops()')
-        poll = text[at:text.index('\nend\n', at) + 5]
+        at = text.index('function M.never_came(k)')      # poll_drops asks it first
+        poll = text[at:text.index('\nend\n', text.index('function M.poll_drops()')) + 5]
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute("asked={};function X4LAN_STATUS_ROWS(why) asked[#asked+1]=why end;mask='00'\n"
-                    "M={clients=3,slot=1,dropped={},left={},notice=function() end,drawn=function(k) return 'P'..k end,gate={lookahead_status=function() return 'k=1 dropped='..mask end}}\n"
+                    "M={clients=3,slot=1,dropped={},left={},not_here={},HERE_BY=60,notice=function() end,drawn=function(k) return 'P'..k end,gate={lookahead_status=function() return 'k=1 dropped='..mask end}}\n"
                     "function name_of(k) return 'P'..k end;function log(text) said=text end\n" + poll)
         for mask in ('00', '04', '04', '06'):
             lua.execute(f"mask='{mask}';M.poll_drops()")

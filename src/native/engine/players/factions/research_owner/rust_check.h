@@ -35,6 +35,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_known), int), "c_api
 _Static_assert(_Generic(&(rsch_known), volatile int *: 1, default: 0) == 0, "c_api.rs state rsch_known: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_known_why), const char *), "c_api.rs state rsch_known_why: not the C type");
 _Static_assert(_Generic(&(rsch_known_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state rsch_known_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rsch_diplomacy), int), "c_api.rs state rsch_diplomacy: not the C type");
+_Static_assert(_Generic(&(rsch_diplomacy), volatile int *: 1, default: 0) == 0, "c_api.rs state rsch_diplomacy: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rsch_diplomacy_why), const char *), "c_api.rs state rsch_diplomacy_why: not the C type");
+_Static_assert(_Generic(&(rsch_diplomacy_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state rsch_diplomacy_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_offthread), volatile int64_t), "c_api.rs state rsch_offthread: not the C type");
 _Static_assert(_Generic(&(rsch_offthread), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rsch_offthread: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_open), unsigned), "c_api.rs state rsch_open: not the C type");
@@ -63,6 +67,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_knows_hook), uint64_
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_add_hook), void (void *player_at, void *ware, double a, double b, double c)), "c_api.rs function rsch_add_hook: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_arm), int (void)), "c_api.rs function rsch_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_known_arm), int (void)), "c_api.rs function rsch_known_arm: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rsch_diplomacy_arm), int (void)), "c_api.rs function rsch_diplomacy_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_restore), void (void)), "c_api.rs function rsch_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_status), size_t (char *out, size_t capacity)), "c_api.rs function rsch_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_receipt), size_t (char *out, size_t capacity)), "c_api.rs function rsch_receipt: not the C prototype");
@@ -81,5 +86,6 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rsch_notices_check), int 
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_research_list), int(lua_State *)), "c_api.rs lua lua_research_list: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_research_per_faction), int(lua_State *)), "c_api.rs lua lua_research_per_faction: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_research_known), int(lua_State *)), "c_api.rs lua lua_research_known: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_research_diplomacy), int(lua_State *)), "c_api.rs lua lua_research_diplomacy: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_research_receipt), int(lua_State *)), "c_api.rs lua lua_research_receipt: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_research_status), int(lua_State *)), "c_api.rs lua lua_research_status: not a Lua method");

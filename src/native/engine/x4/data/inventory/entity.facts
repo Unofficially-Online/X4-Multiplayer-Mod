@@ -227,6 +227,7 @@ site deadline_finished  0x563f71  in=entity_speak_data.tick_head  status=propose
 site ready_resume  0x563fbc  in=entity_speak_data.tick_head  status=proposed  -- inside 0x563d30 (+0x28c): where the NPC ready stub resumes X4
 
 class player
+field zoom  0x6db8  type=f32  status=proposed  -- the player's own zoom, 1 without one; X4's reset (0x71b0b0) sets it before the camera's
 function add_research  0x154840  status=proposed  -- pin 105 bytes sha 95e840fa226e9185...
 pin get_up  0x1aba30  len=0xee  status=proposed  -- pin 0xee bytes over GetUp (sha 660225ab26c7338f...)
 pin set_taxi_waits_for_player  0x1b9980  len=0x2d  status=proposed  -- pin 0x2d bytes sha b850380e6b515d82...
@@ -319,6 +320,8 @@ function teleport_check_second  0x715080  pin=0  status=proposed  -- a player te
 function may_teleport_to  0x715330  pin=0  status=proposed  -- (player, target, control position, 1): 1 = X4 may take the player there; pinned 0x176
 function teleport_to  0x7154b0  pin=0  status=proposed  -- Player::TeleportTo (stands the player on foot in a ship); pinned 4538 bytes
 function enter_control_position  0x716670  pin=0  status=proposed  -- (player, control position, ...): connects the player to the control position through connect_by_filter 0x3d8420 with the player-slot filter 0x2f60e70, then stores the control mode
+site enter_control_position_look_reset_call  0x716c29  in=enter_control_position  kind=call  target=0x9fbef0  status=proposed  -- the sit-down: X4 resets its camera's look, whoever sits down
+site stand_up_look_reset_call  0x717121  in=signal_pilot_return_to_chair  kind=call  target=0x9fbef0  status=proposed  -- the stand-up (0x716e20): the same reset, whoever gets up
 function take_seat_connection  0x7173f0  pin=0  status=proposed  -- comment only: 7173f0 (seat reservation, UI anchor camera, chair posts)
 function place_at_connection_717c30  0x717c30  pin=0  status=proposed  -- (player, target, flag): direct stand-up placement
 function frame_pick  0x717ed0  pin=0  status=proposed  -- the camera pick: crosshair, what is under the cursor; writes the player's device block; pinned 0xe7e

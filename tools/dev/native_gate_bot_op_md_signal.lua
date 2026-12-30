@@ -31,6 +31,7 @@
 --                                          slot 1 only
 --   showcase16                   instance  md.Showcases.SC16_InteriorMission
 --   embassy                      static    md.Diplomacy.Debug_UnlockEmbassy; slot 1, or coop
+--   embassy_wares                static    md.Diplomacy.Debug_CheatAllDiplomacyResources (influence, money, gifts); slot 1 only
 --   sod_gate                     static    md.Story_Boron.SoDGate (opens the Kingdom End gate, as the custom starts do)
 --   leaks                        instance  md.Signal_Leaks.TriggerPopulation
 --   coverage [FACTION SIZE KM]   library   md.GM_AchieveCoverage.Start offered at the station nearest the slot's ship
@@ -91,6 +92,7 @@ local NAMES = {
   tutorial = {first = TUTORIALS, kind = 'static', slot1_only = true},
   showcase16 = {kind = 'instance'},
   embassy = {kind = 'static'},
+  embassy_wares = {kind = 'static', slot1_only = true},
   sod_gate = {kind = 'static'},
   leaks = {kind = 'instance'},
   coverage = {kind = 'library'},

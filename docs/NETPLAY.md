@@ -14,6 +14,8 @@ What a player does, once this is built:
 This file is the contract between the parts. Parts are built separately (see "Work packages") and must agree on
 what is written here; a change to a contract is a change to this file first.
 
+To inspect the local universe during loading and play, see [Local universe map](WEBMAP.md).
+
 ## What exists and stays
 
 - The lockstep relay `tools/dev/native_gate_relay.py` (UDP, one per game, `--token`, `--allow-from`/`--allow-file`,
@@ -75,6 +77,16 @@ a save that lacks it. The joiner checks this after the session download and befo
   more DLCs than its save names is it still one ("turn them off for X4 in Steam (Properties, DLC), or the host starts a
   new game with them");
 - another version of a DLC.
+
+A folder on the disk is not yet a pack in the game: X4 leaves it out when Steam does not name the DLC as this account's. X4's own
+word counts (`dlcs.not_loaded`): its rows at its start (`DLC '...' is not owned, ignoring installed Egosoft extension '...'`),
+and the page's request `HASDLC|<id>,<id>-,...`, once a start: the packs in X4's own extension list, without `ego_dlc_`, `-` for
+one that is switched off, `?` for one X4 lists with an error (it counts as here: nobody knows whether it runs). A pack that was linked and that X4 does not run with counts as missing: a join is refused in the
+lobby, also when X4's word comes while the player waits for the Start, and the player's page and the host's page name the
+packs. If X4 refuses the save all the same (`Savegame requires extension '...'`, then its start menu), its launcher tells the
+others why as its step (`error`), the relay lets the slot go, and the host's load window and page say who cannot load and what
+is missing (`loadguard.OwnGame`, `loadview.refuse`). Test rigs: `X4LS_TEST_DLC_NOT_LOADED=ego_dlc_mini_01,...` gives X4
+folders it does not take.
 
 A host leaves packs out of a NEW game on the Host form (`DLC packs`, `Change ...`; request `DLC|<id>|on` or `off`, kept as
 `host_dlcs_off` in launcher-settings.json; `dlcs.py`), so that a friend without them can join. The X4 that makes the game
@@ -1179,6 +1191,8 @@ game runs from the start and players join it while it runs, on the master's rela
 - **Server slot.** Its session's recipe carries `native_gate_server_slot = 1` (netkit: `X4LS_SERVER_SLOT`, the session kept
   under `host-...-srv1-...`), so every joiner's overlay has the same line; the probe names it (`SERVER_SLOT slot=1`). The
   rules every player agrees on (SETA) are to leave that slot out (the SETA side is its own work).
+  A game that did not begin there gets the line when the server hosts it, and a server's save hosted by a player loses it
+  (netkit.session_server_slot).
 - **Input window.** Drop-in games keep k=1 (above: a measured k=6 parted a joiner at T+1 on 1 Dec), so each tick waits a
   full round trip (about 0.36x at 150 ms). `--ping-target MS` (opt-in) asks the master for its measured drop-in window
   with every relay site's ping raised to MS (`netplay.server_pings`; k=7 at 200 ms): the server alone would measure only
@@ -1803,6 +1817,8 @@ mode (the master's relay, direct, LAN). `src/lockstep/launcher/rejoin.py`; the f
 player, or a pause inside the running session) is "Full resync" on the resync branch.
 The host's prepare (the continue's reference scan and one-player copy) runs by spans: `X4MP_SCAN_SPANS` and
 `X4MP_COPY_RUNS` are on by default (17 Dec, after the live OFF / ON pair; the same bytes as line by line); `=0` turns each off.
+A save holds the place of a ship its player flies twice, one step apart; in the copy both are the newer one, so every
+player starts where the ship stood last (`X4MP_COPY_PLACE`, on; `=0`: as saved, one step's way back for one of them).
 A resync in place checks this PC's free memory (3 GB) once X4 is at its start menu, its game unloaded
 (`X4MP_INPLACE_FREE_AFTER_MENU`, on; `=0`: before the leave, as before 18 Dec): only a PC still short there restarts X4.
 Since 25 Dec it asks Windows' commit (RAM and page file not promised yet) for what this load really takes: X4's private
@@ -2178,6 +2194,14 @@ ready first. Waiting for players: K of N ready." for `lobby.START_REFUSED_S` (`S
 a click while the last game's launcher is only finishing (its X4 closed, its report still being sent:
 `steamplay.lobby_finishing`) now waits up to `FINISH_WAIT_S` (60 s) for it to end and then starts X4. Before this it
 said "already starting" and started nothing.
+
+**Several players behind one address.** The master takes 5 requests a second from one address (60 at once) and answers
+more with 429 `rate_limited`; that limit stays. `MasterClient._open` asks again after `SLOW_DOWN_WAITS_S` (about 12 s in
+all). What the job itself asks (`Flow.while_busy`: its own thread, not the watch, the beats or the steps) then goes on
+being asked every 6 to 12 s (`BUSY_WAITS_S`), each wait a quarter shorter or longer, for at most `BUSY_S` (4 minutes);
+the page says "The server is busy: waiting, then asking again..." and afterwards what it showed before. A job whose
+cleanups run does not wait. For `CROWDED_S` (a minute) after a refusal `LobbyWatch` leaves 2 to 4 s between two looks
+at a lobby in which a joiner is not ready yet, and `StepSender` tells a step moving on every 6 s instead of 1.5 s.
 
 **Joiner steps on the host's page.** A joiner's launcher says what it does (`netplay.StepSender`: a new kind of step at
 once, the same step moving on at most every 1.5 s, in its own thread for the master, inline for a LAN host):
