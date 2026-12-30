@@ -237,6 +237,8 @@ def parse(log):
     replayed calls, stops."""
     out = {'steps': {}, 'end': None, 'ops': {}, 'money': [], 'applied': [], 'unapplied': [], 'built': [], 'stops': [], 'rows': [], 'refused': {}}
     for line in rig.read_lines(log):
+        if 'NATIVE_GATE TICK_RATE_ARMED ' in line or 'NATIVE_GATE TICK_RATE ' in line:
+            out.setdefault('seta_rates', []).append(line.strip())
         if 'NATIVE_GATE STOP' in line or 'PILOT_STOP_WHY' in line or 'FOOT_FIGURE_REFUSED' in line:
             out['stops'].append(line.split('[X4LAN] ')[-1][:300])
         if ' giveback=' in line or ' helm2=' in line:   # scenario apcrewl: the foot slots' and the helm's status, the last row wins
@@ -12796,7 +12798,8 @@ class Seta:
         return out
 
     @staticmethod
-    def report(check, clients, a):
+    def report(check, clients, a, run_dir=None):
+        from action_seta_time import schedule, seconds
         looks = {k: Seta.looks(clients[k]) for k in PLAYERS}
         own = ('activity', 'sector', 'autopilot')
         common = sorted(set(looks[1]).intersection(*(set(looks[k]) for k in PLAYERS[1:])))
@@ -12808,6 +12811,12 @@ class Seta:
                                                                                  looks[1][differ[0][0]], looks[differ[0][1]][differ[0][0]]))
         rows = looks[1]
         ticks = sorted(rows)
+        try:
+            rates = schedule(clients, PLAYERS, run_dir, ticks[-1] if ticks else 0)
+        except ValueError as exc:
+            check('rate', False, str(exc))
+            return
+        check.note('rate', 'first step and Hz: %s' % rates[:12])
         num = lambda r, key: int(float(r.get(key, '-1')))
         # The session's rule at every reading: running exactly while the present players' votes that count (asking, not
         # held by a cancel) meet it.
@@ -12855,15 +12864,16 @@ class Seta:
             if on != state:
                 state, since = on, t
             speed = float(rows[t].get('speed', '-1'))
-            if on and t - since >= Seta.UP + Seta.EVERY and speed != Seta.FACTOR:
+            settled = seconds(rates, since, t - Seta.EVERY)
+            if on and settled >= Seta.UP / 30 and speed != Seta.FACTOR:
                 wrong.append((t, speed))
-            if not on and t - since >= Seta.DOWN + Seta.EVERY and speed != 1.0:
+            if not on and settled >= Seta.DOWN / 30 and speed != 1.0:
                 wrong.append((t, speed))
         check('speed', not wrong, 'the speed was 6.0 at every settled reading while SETA ran and 1.0 at every other' if not wrong else
               '%d readings with another speed, the first at tick %d: %s' % (len(wrong), wrong[0][0], wrong[0][1]))
-        # The game time per tick: 6/30 s between two readings at full speed, 1/30 s between two at rest.
+        # Compare game time to the independent step schedule, including changes inside a reading interval.
         fast = slow = 0
-        fast_game = fast_ticks = 0.0
+        fast_game = fast_seconds = 0.0
         bad = []
         for t1, t2 in zip(ticks, ticks[1:]):
             r1, r2 = rows[t1], rows[t2]
@@ -12871,27 +12881,32 @@ class Seta:
                 g = float(r2['game']) - float(r1['game'])
                 s1, s2 = float(r1['speed']), float(r2['speed'])
             except (KeyError, ValueError):
+                bad.append((t2, math.nan))
                 continue
+            if not all(map(math.isfinite, (g, s1, s2))) or g <= 0:
+                bad.append((t2, g))
+                continue
+            base_seconds = seconds(rates, t1, t2)
             if s1 == s2 == Seta.FACTOR and r1.get('engaged') == r2.get('engaged') == '1':
                 fast += 1
                 fast_game += g
-                fast_ticks += t2 - t1
-                if abs(g - (t2 - t1) * Seta.FACTOR / 30) > 1e-6:
+                fast_seconds += base_seconds
+                if abs(g - base_seconds * Seta.FACTOR) > 1e-6:
                     bad.append((t2, g))
             elif s1 == s2 == 1.0 and r1.get('engaged') == r2.get('engaged') == '0':
                 slow += 1
-                if abs(g - (t2 - t1) / 30) > 1e-6:
+                if abs(g - base_seconds) > 1e-6:
                     bad.append((t2, g))
         alone = getattr(a, 'alone', None)
-        factor = fast_game / (fast_ticks / 30) if fast_ticks else 0.0
+        factor = fast_game / fast_seconds if fast_seconds else 0.0
         check('factor', not bad and (fast or alone),
               'game time per tick: %d spans at 6x (%.1f game s in %.1f s of steps: factor %.4f), %d spans at 1x, all exact' %
-              (fast, fast_game, fast_ticks / 30, factor, slow) if not bad and (fast or alone) else
+              (fast, fast_game, fast_seconds, factor, slow) if not bad and (fast or alone) else
               'no span at full speed' if not bad else '%d spans off, the first ending at tick %d: %.6f game s' % (len(bad), bad[0][0], bad[0][1]))
         if ticks:
             first, last = float(rows[ticks[0]]['game']), float(rows[ticks[-1]]['game'])
             check('game time', alone or (last - first) / 60 >= 10, '%.1f game minutes in %d ticks (%.1f minutes of steps)' %
-                  ((last - first) / 60, ticks[-1] - ticks[0], (ticks[-1] - ticks[0]) / 1800))
+                  ((last - first) / 60, ticks[-1] - ticks[0], seconds(rates, ticks[0], ticks[-1]) / 60))
         if alone and Seta.RULES.get(getattr(a, 'seta', 'all') or 'all', 1) == 1:
             check('alone', all(r.get('engaged') == '0' and r.get('speed') == '1.0000' for r in rows.values()),
                   'player %d voted alone: the session never ran SETA, speed 1 at all %d readings' % (alone, len(rows)))
@@ -15353,7 +15368,10 @@ def report(scenario, logs, run_dir, args):
             check('parked', bool(held(clients[k], 'parked', '^sector=')), 'player %d in another cluster: %s' % (k, shown(clients[k], 'park_look', 120)))
         PLAYERS = acting(args)
     try:
-        scenario.report(check, clients, args)
+        if scenario is Seta:
+            scenario.report(check, clients, args, run_dir=run_dir)
+        else:
+            scenario.report(check, clients, args)
         if hasattr(scenario, 'logs_report'):
             scenario.logs_report(check, logs, args)
         if hasattr(scenario, 'run_report'):   # a scenario that also reads the run folder (errors.log: how each X4 ended)

@@ -2708,7 +2708,7 @@ class ReportTests(unittest.TestCase):
         import io
         S = action_tests.Seta
 
-        def model(alone=None, bad=None, players=(1, 2)):
+        def model(alone=None, bad=None, players=(1, 2), switch=None):
             a = SimpleNamespace(alone=alone, clients=len(players))
             action_tests.set_players(len(players))
             keys = S.keys(a)
@@ -2730,17 +2730,19 @@ class ReportTests(unittest.TestCase):
                     want = False
                 if want != bool(engaged):
                     engaged, since, start = int(want), t, speed
-                n = S.UP if engaged else S.DOWN
+                hz = 20 if switch and t >= switch else 30
+                n = (S.UP if engaged else S.DOWN) * hz / 30
                 x = min(1.0, (t - since + 1) / n) if since else 1.0
                 target = S.FACTOR if engaged else 1.0
                 speed = target if x >= 1.0 else start + (target - start) * x * x * (3 - 2 * x)
-                game += speed / 30
+                game += speed / hz
                 if t % 10 == 0:
-                    rows[t] = (speed, engaged, sorted(asking), game)
+                    offset = .01 if bad == 'clock' and t == 1200 else 0
+                    rows[t] = (speed, engaged, sorted(asking), game + offset)
             return a, rows
 
-        def run(alone=None, bad=None, players=(1, 2)):
-            a, rows = model(alone, bad, players)
+        def run(alone=None, bad=None, players=(1, 2), switch=None):
+            a, rows = model(alone, bad, players, switch)
             with tempfile.TemporaryDirectory() as tmp:
                 paths = []
                 for k in players:
@@ -2754,6 +2756,12 @@ class ReportTests(unittest.TestCase):
                               'true' if S.COURSES[0][2] + 30 <= t <= S.COURSE_END else 'false')
                              for t, (speed, engaged, asking, game) in sorted(rows.items())]
                     lines.append('[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=10700 op=chain ok=true result=chain_end ok=true steps=3/3 scope=1')
+                    if switch:
+                        at = switch + int(bad == 'boundary')
+                        events = ['[X4LAN] NATIVE_GATE TICK_RATE_ARMED hz=30 pace=true']
+                        if not (bad == 'missing' and k == 2):
+                            events.append('[X4LAN] NATIVE_GATE TICK_RATE tick=%d hz=30->20 dynamic=1' % at)
+                        lines = events + lines
                     lines += ['[X4LAN] NATIVE_GATE SETA_NOTICE tick=%d text=%s' % (t, text) for t, text in
                               ((310, 'SETA: 1 of 2 voted, all needed - waiting for Tobi'), (910, 'SETA 6x (all voted)'),
                                (2410, 'SETA stopped: Tobi turned it off - every vote cleared'))]
@@ -2792,6 +2800,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(n, 0, text)
         self.assertIn('same      ok   all 3 clients read the same SETA', text)
         self.assertIn('keys      ok   all %d SETA keys answered' % len(S.KEYS3), text)
+        n, text = run(switch=185)  # step 185 is 1/20 s, even though the bounding samples are at 180 and 190
+        self.assertEqual(n, 0, text)
+        self.assertIn('factor 6.0000', text)
+        for bad, label in (('clock', 'factor'), ('boundary', 'factor'), ('missing', 'rate')):
+            n, text = run(switch=185, bad=bad)
+            self.assertGreater(n, 0, text)
+            self.assertIn('%-9s FAIL' % label, text)
 
     def test_the_provoke_report_wants_hostility_fire_back_bail_and_claim_for_each_player(self):
         import contextlib
