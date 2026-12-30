@@ -116,7 +116,20 @@ WORLD = r'''
     if run then run(...) end
   end end
   export('AddPlayerMoney',function(cents) MONEY[WALLET]=MONEY[WALLET]+tonumber(cents)/100 end)
-  export('LearnBlueprint',function(ware) learned[#learned+1]=ware end)
+  local library={}
+  export('LearnBlueprint',function(ware) learned[#learned+1]=ware;library[#learned]=WALLET end)
+  local function blueprints(out)
+    local n=0
+    for i,ware in ipairs(learned) do
+      if library[i]==WALLET then
+        if out then out[n].ware=ware end
+        n=n+1
+      end
+    end
+    return n
+  end
+  C.GetNumBlueprints=function() return blueprints() end
+  C.GetBlueprints=function(out) return blueprints(out) end
   -- the company's headquarters {station={room,...}} in their order, and what it knows
   HQS={500};ROOMS={['500']={500}};RESEARCHED={}
   C.HasResearched=function(ware) return RESEARCHED[ware]==true end
@@ -150,6 +163,10 @@ WORLD = r'''
   known_items={}
   env.AddKnownItem=function(library,item) known_items[#known_items+1]=library..'/'..item end
   env.AddLicence=function(holder,kind,faction) licences[#licences+1]=holder..':'..kind..':'..faction..'@'..WALLET end
+  env.HasLicence=function(holder,kind,faction)
+    for _,held in ipairs(licences) do if held==holder..':'..kind..':'..faction..'@'..WALLET then return true end end
+    return false
+  end
   KNOWN['500']='0a0b0c0d';KNOWN['600']='01020304'
   Menus={
     {name='PlayerInfoMenu',buttonInventoryCraft=function()
@@ -179,7 +196,7 @@ WORLD = r'''
   function inv_session(slot,extra)
     extra=extra or {}
     S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=extra.mask or 524288,slot_ships=function() return SLOT_SHIPS end,
-      own_slot=slot,slots=2,script=extra.script})
+      own_slot=slot,slots=extra.slots or 2,script=extra.script,say=extra.say})
     I=X4LAN_UI_INVENTORY_CORE.session({gate=gate,C=C,ffi=ffi,env=env,log=log,replay=S,own_slot=slot,factions=extra.factions,trade=extra.trade,
       mpp=extra.mpp~=false,research_own=extra.research_own,notify=function(text) notices[#notices+1]=text end,menus=function() return Menus end})
     S.inventory=I
@@ -846,6 +863,117 @@ class ExportTests(unittest.TestCase):
     def buy(self, wares, price=700):
         return "BUY={price=%d,blueprints={%s}};menu('BlueprintOrLicenceTraderMenu').buttonConfirm()" % (
             price, ','.join("'%s'" % w for w in wares))
+
+    def confirmation(self, slot, code, **options):
+        # Each pilot's click was made on a client that did not yet know the result of the others.
+        events = click(*client(factions=options.get('factions', False)), slot, code, slots=8, **options)
+        self.assertTrue(events)
+        return ';'.join(f'{slot}:{op}:{hex_}' for op, hex_ in events)
+
+    def test_an_overlapping_blueprint_cart_is_refused_whole_and_a_different_purchase_still_runs(self):
+        first = self.confirmation(1, self.buy([self.SEVEN[0]], 300))
+        stale = self.confirmation(2, self.buy(self.SEVEN, 300))
+        fresh = self.confirmation(8, self.buy([self.SEVEN[1]], 300))
+        self.assertIn(';', stale)  # includes separate staged items before the final payment
+        for delay in (0, 1, 30):
+            for own in (1, 2, 8):
+                with self.subTest(delay=delay, own=own):
+                    lua, g = client()
+                    due = f"[50]='{first};{stale}'" if not delay else f"[50]='{first}',[{50+delay}]='{stale}'"
+                    lua.execute("chat={};function say(kind,text) chat[#chat+1]=kind..'/'..text end")
+                    lua.execute(f"inv_session({own},{{slots=8,say=say}});DUE={{{due},[81]='{fresh}'}};r=S.frame(50)")
+                    if delay:
+                        lua.execute(f"r=r..S.frame({50+delay})")
+                    self.assertIn('2:purchase:skipped:known_blueprint', g.r)
+                    self.assertEqual((values(g.learned), g.MONEY.player, g.MONEY.station), (self.SEVEN[:1], 700, 300))
+                    self.assertEqual(len(values(g.notices)), int(own == 2))
+                    self.assertEqual(values(g.chat), ['order_refused/' + g.notices[1]] if own == 2 else [])
+                    lua.execute('S.frame(81)')
+                    self.assertEqual((values(g.learned), g.MONEY.player, g.MONEY.station), (self.SEVEN[:2], 400, 600))
+
+    def test_a_licence_is_unique_per_issuer_and_can_be_reacquired_after_loss(self):
+        code = "BUY={price=300,own=true,licences={{'police','argon'}}};menu('BlueprintOrLicenceTraderMenu').buttonConfirm()"
+        a = self.confirmation(1, code)
+        b = self.confirmation(2, code)
+        other = self.confirmation(2, code.replace('argon', 'teladi'))
+        for late, due in ((2, f"[50]='{a};{b};{other}'"), (1, f"[50]='{b}',[51]='{a};{other}'")):
+            with self.subTest(late=late):
+                lua, g = client()
+                lua.execute(f"inv_session({late});DUE={{{due},[52]='{a}'}};r=S.frame(50)..S.frame(51)")
+                self.assertIn(f'{late}:purchase:skipped:known_licence', g.r)
+                self.assertEqual(values(g.licences), ['player:police:argon@player', 'player:police:teladi@player'])
+                self.assertEqual((g.MONEY.player, g.MONEY.station), (400, 0))
+                self.assertIn('licence', g.notices[1])
+                lua.execute("table.remove(licences,1);r=S.frame(52)")
+                self.assertIn('1:purchase:ran:licences=1 money=300', g.r)
+                self.assertEqual(g.MONEY.player, 100)
+
+    def test_duplicated_items_or_unavailable_ownership_never_partially_charge_a_cart(self):
+        for code, setup, reason in [
+                (self.buy(['ship_a', 'ship_a']), '', 'duplicate_item'),
+                (self.buy(['ship_a']), 'C.GetNumBlueprints=function() return 1 end', 'library_unavailable'),
+                ("BUY={price=10,licences={{'police','argon'},{'police','argon'}}};menu('BlueprintOrLicenceTraderMenu').buttonConfirm()",
+                 '', 'duplicate_item'),
+                ("BUY={price=10,licences={{'police','argon'}}};menu('BlueprintOrLicenceTraderMenu').buttonConfirm()",
+                 'env.HasLicence=nil', 'library_unavailable')]:
+            with self.subTest(code=code, reason=reason):
+                lua, g = client()
+                events = click(lua, g, 1, code)
+                lua.execute(setup)
+                self.assertIn('purchase:skipped:' + reason, apply(lua, g, 1, events))
+                self.assertEqual((values(g.learned), values(g.licences), g.MONEY.player, g.MONEY.station), ([], [], 1000, 0))
+
+    def test_incomplete_blueprint_rows_refuse_only_the_affected_purchase(self):
+        clicks = [self.confirmation(k, self.buy([ware], cost)) for k, ware, cost in
+                  ((1, 'ship_a', 300), (2, 'ship_b', 300), (8, 'ship_c', 200))]
+        for partial in ('return n-1', 'return n', "out[0].ware='';return n", "error('read failed')"):
+            with self.subTest(partial=partial):
+                lua, g = client()
+                lua.execute(f'''
+                  inv_session(2,{{slots=8}})
+                  local read=C.GetBlueprints
+                  C.GetBlueprints=function(out,n)
+                   C.GetBlueprints=read
+                   {partial}
+                  end
+                  DUE={{[50]='{';'.join(clicks)}'}}
+                  r=S.frame(50)
+                ''')
+                self.assertIn('2:purchase:skipped:library_unavailable', g.r)
+                self.assertIn('8:purchase:ran:blueprints=1 money=200', g.r)
+                self.assertEqual((values(g.learned), g.MONEY.player, g.MONEY.station), (['ship_a', 'ship_c'], 500, 500))
+                self.assertEqual(len(values(g.notices)), 1)
+
+    def test_separate_companies_can_buy_the_same_rights(self):
+        bp = self.buy(['ship_a'], 300)
+        lic = "BUY={price=100,licences={{'police','argon'}}};menu('BlueprintOrLicenceTraderMenu').buttonConfirm()"
+        own = dict(factions=True, trade=True, research_own=True)
+        due = ';'.join(self.confirmation(slot, code, **own) for slot in (1, 2) for code in (bp, lic))
+        lua, g = client(factions=True)
+        lua.execute("MONEY.x4lan_player2=1000;inv_session(2,{factions=true,trade=true,research_own=true})")
+        lua.execute(f"DUE={{[50]='{due}',[51]='{due}'}};S.frame(50);r=S.frame(51)")
+        for slot in (1, 2):
+            self.assertIn(f'{slot}:purchase:skipped:known_blueprint', g.r)
+            self.assertIn(f'{slot}:purchase:skipped:known_licence', g.r)
+        self.assertEqual((g.MONEY.player, g.MONEY.x4lan_player2, g.MONEY.station), (600, 600, 800))
+        self.assertEqual((len(values(g.learned)), len(values(g.licences))), (2, 2))
+        self.assertEqual(values(g.exports), ['LearnBlueprint:ship_a@player', 'LearnBlueprint:ship_a@x4lan_player2'])
+        self.assertEqual(values(g.licences), ['player:police:argon@player', 'x4lan_player2:police:argon@x4lan_player2'])
+        self.assertEqual(g.WALLET, 'player')
+
+    def test_a_repeated_confirmation_and_an_existing_licence_are_checked_before_the_first_grant(self):
+        buy = self.confirmation(1, self.buy(['ship_a'], 300))
+        stale = self.confirmation(2, "BUY={price=100,licences={{'capitalship','argon'},{'police','argon'}}};"
+                                     "menu('BlueprintOrLicenceTraderMenu').buttonConfirm()")
+        lua, g = client()
+        lua.execute("env.AddLicence('player','police','argon');inv_session(2)")
+        lua.execute(f"DUE={{[50]='{buy};{buy};{stale}'}};r=S.frame(50)")
+        self.assertIn('1:purchase:skipped:known_blueprint', g.r)
+        self.assertIn('2:purchase:skipped:known_licence', g.r)
+        self.assertEqual((values(g.learned), values(g.stock_calls)), (['ship_a'], ['pay:player:300']))
+        self.assertEqual(values(g.licences), ['player:police:argon@player'])
+        self.assertEqual(values(g.notices), [lua.eval("X4LAN_UI_REPLAY_CORE.skipped_words(0x90,'purchase known_licence')")])
+        self.assertEqual((g.MONEY.player, g.MONEY.station), (700, 300))
 
     def test_three_blueprints_stay_one_event(self):
         lua, g = client()

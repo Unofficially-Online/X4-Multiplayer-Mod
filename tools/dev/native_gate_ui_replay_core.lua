@@ -760,8 +760,18 @@ end
 -- talk's or a menu's event, a click in another player's talk). The families that change the world: the fleet's orders,
 -- a station's building, wares and research, trade, a company's settings; of the missions an offer that is not theirs.
 K.WORLD_OPS={[0x41]=true,[0x42]=true,[0x43]=true,[0x44]=true,[0x45]=true,[0x46]=true,[0x50]=true,[0x58]=true,[0x59]=true,[0x5a]=true,[0x90]=true}
+K.PURCHASE_MESSAGES={
+ known_blueprint='Your company already owns a selected blueprint. Nothing was bought or charged.',
+ known_licence='Your company already holds a selected licence. Nothing was bought or charged.',
+ duplicate_item='Your selection contains a duplicate item. Nothing was bought or charged.',
+ library_unavailable='Could not check company blueprints or licences. Nothing was bought or charged.',
+ money='Your company no longer has enough money for this purchase. Nothing was bought or charged.'}
 function K.skipped_words(op,what)
  what=tostring(what)
+ if op==0x90 then
+  local reason=what:match('^purchase ([%w_]+)$')
+  if reason and K.PURCHASE_MESSAGES[reason] then return K.PURCHASE_MESSAGES[reason] end
+ end
  if what:find('^offer_') then return 'That mission is not offered to you any more.' end
  if not K.WORLD_OPS[op] then return nil end
  local why='.'

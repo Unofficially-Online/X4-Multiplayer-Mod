@@ -1110,6 +1110,45 @@ function K.session(p)
   local ok,owner=pcall(env.GetComponentData,id,'owner')
   return ok and owner=='x4lan_player'..slot
  end
+ -- A representative quotes one total. Another pilot can buy part of the selection before
+ -- this click arrives. Check the same library as the menu, in the paying faction's scope,
+ -- before granting anything. There are no individual prices with which to split a cart.
+ local function purchase_issue(holder,mode,items)
+  local wanted={}
+  if mode=='licence' then
+   for i=1,#items,2 do
+    local kind,issuer=items[i],items[i+1]
+    wanted[issuer]=wanted[issuer] or {}
+    if wanted[issuer][kind] then return 'duplicate_item' end
+    wanted[issuer][kind]=true
+    local has=env.HasLicence(holder,kind,issuer)
+    if has==nil then return 'library_unavailable' end
+    if has then return 'known_licence' end
+   end
+   return
+  end
+  for _,ware in ipairs(items) do
+   if wanted[ware] then return 'duplicate_item' end
+   wanted[ware]=true
+  end
+  -- The trader may never have opened on this client.
+  if not pcall(p.ffi.typeof,'UIBlueprint') then
+   p.ffi.cdef('typedef struct { const char* macro; const char* ware; const char* productionmethodid; } UIBlueprint;')
+  end
+  pcall(p.ffi.cdef,'uint32_t GetNumBlueprints(const char* set, const char* category, const char* macroname);')
+  pcall(p.ffi.cdef,'uint32_t GetBlueprints(UIBlueprint* result, uint32_t resultlen, const char* set, const char* category, const char* macroname);')
+  local count=tonumber(C.GetNumBlueprints('','',''))
+  if not count or count<0 then return 'library_unavailable' end
+  if count==0 then return end
+  local known=p.ffi.new('UIBlueprint[?]',count)
+  if tonumber(C.GetBlueprints(known,count,'','',''))~=count then return 'library_unavailable' end
+  for i=0,count-1 do
+   if known[i].ware==nil then return 'library_unavailable' end
+   local ware=p.ffi.string(known[i].ware)
+   if ware=='' then return 'library_unavailable' end
+   if wanted[ware] then return 'known_blueprint' end
+  end
+ end
  local purchase_staged={}   -- slot -> {mode=, items...}: the parts of a purchase ahead of its final event
  local function run_purchase(slot,args,n)
   local part=args[1]=='blueprint_part' and 'blueprint' or args[1]=='licence_part' and 'licence' or nil
@@ -1139,6 +1178,8 @@ function K.session(p)
   local holder=p.factions and slot~=1 and 'x4lan_player'..slot or 'player'
   return player_faction(slot,function()
    if (tonumber(env.GetPlayerMoney()) or 0)<money then return false,'money' end
+   local checked,why=pcall(purchase_issue,holder,mode,items)
+   if not checked or why then return false,checked and why or 'library_unavailable' end
    if mode=='licence' then for i=1,#items,2 do stock.AddLicence(holder,items[i],items[i+1]) end
    else for i=1,#items do C.LearnBlueprint(items[i]) end end
    if money>0 then
@@ -1413,6 +1454,9 @@ function K.session(p)
   S.applying=true
   local ok,what=run[kind](slot,args,n)
   S.applying=false
+  if kind==K.KIND.purchase and not ok and slot==own_slot and p.notify and core.PURCHASE_MESSAGES[what] then
+   pcall(p.notify,core.PURCHASE_MESSAGES[what])
+  end
   if kind==K.KIND.research or kind==K.KIND.research_cancel then
    research_applied(slot)
    -- the slot that acted: a mission nobody owns that this starts becomes that slot's active one (lockstep_mission_owners.h)
