@@ -14,6 +14,8 @@ What a player does, once this is built:
 This file is the contract between the parts. Parts are built separately (see "Work packages") and must agree on
 what is written here; a change to a contract is a change to this file first.
 
+To inspect the local universe during loading and play, see [Local universe map](WEBMAP.md).
+
 ## What exists and stays
 
 - The lockstep relay `tools/dev/native_gate_relay.py` (UDP, one per game, `--token`, `--allow-from`/`--allow-file`,

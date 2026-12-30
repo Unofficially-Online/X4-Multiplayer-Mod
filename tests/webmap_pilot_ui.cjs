@@ -1,0 +1,65 @@
+// Run with node --test tests/webmap_pilot_ui.cjs. No browser, HTTP server or game data.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+
+const page = readFileSync(join(__dirname, '../src/lockstep/webmap/ui.html'), 'utf8');
+const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+function render(pilot) {
+  const elements = {};
+  const context = {
+    __X4_WEBMAP_CONFIG_JSON__: {},
+    requestAnimationFrame() {},
+    window: { innerWidth: 1200, innerHeight: 800, addEventListener() {} },
+    document: {
+      querySelectorAll: () => [],
+      getElementById: id => elements[id] ??= {
+        style: {}, classList: { add() {}, remove() {} },
+        getContext: () => ({ setTransform() {} }),
+        addEventListener(name, fn) { this[name] = fn; },
+      },
+    },
+  };
+  // Expose the page's actual renderers and stop before polling begins.
+  vm.runInNewContext(script.replace('fetchMap(true).then(fetchLive);',
+    'globalThis.ui = {state, renderPlayersTab, updateTooltip, playerMarker}; return;'), context);
+  const ui = context.ui;
+  const a = { slot: 1, name: 'Alpha', ship_code: 'ABC-001', x: 42000, z: -9000, docked: true, ...pilot };
+  ui.state.live = { players: [a, { slot: 2, name: 'Bravo', online: true, speed: 0 }] };
+  ui.renderPlayersTab();
+  ui.state.hoverItem = { type: 'player', data: a };
+  ui.updateTooltip();
+  elements.searchInput.value = 'alpha';
+  elements.searchInput.input();
+  const [, card, peer] = elements['tab-players'].innerHTML.split('<div class="player-card');
+  assert.match(peer, /Speed: 0 m\/s/);
+  assert.doesNotMatch(peer, /On foot|Ship sector/);
+  return { card, tip: elements.tooltip.innerHTML, search: elements.searchResults.innerHTML,
+    galaxy: ui.playerMarker(a, false), sector: ui.playerMarker(a, true) };
+}
+
+test('walking keeps the marker and all coordinates explicitly attached to the ship', () => {
+  const { card, tip, search, galaxy, sector } = render({ pilot_location: 'station', speed: 87 });
+  assert.match(card, /On foot · On station/);
+  assert.match(card, /Locate ship/);
+  assert.match(tip, /Ship coords.*42km, -9km/);
+  assert.doesNotMatch(card + tip, /Speed|87 m\/s/);
+  for (const label of [search, galaxy, sector]) assert.match(label, /Alpha · Ship ABC-001/);
+});
+
+test('aboard, pending and unknown are distinct from a docked pilot with no speed sample', () => {
+  assert.match(render({ pilot_location: 'ship_interior' }).tip, /On foot · Aboard ship/);
+  assert.match(render({ pilot_location: 'unseated' }).card, /Out of seat · Location pending/);
+  assert.match(render({ pilot_location: 'unknown' }).card, /Pilot location unknown/);
+  assert.match(render({ pilot_location: 'occupied', speed: null }).card, /Status: Docked .*Speed: —/);
+});
+
+test('legacy walking and speed reports remain readable', () => {
+  assert.match(render({ on_foot: true }).card, /On foot/);
+  const { card, galaxy } = render({ speed: 28, docked: false });
+  assert.match(card, /Flying .*Speed: 28 m\/s/);
+  assert.equal(galaxy, 'Alpha');
+});

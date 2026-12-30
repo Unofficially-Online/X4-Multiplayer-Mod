@@ -17,6 +17,7 @@ LIST_LAN_S = 2.5
 
 def add_netplay_options(parser, with_port=True):
     """The options x4ls lobby, host and join share for netplay."""
+    parser.add_argument('--webmap', action='store_true', help='offer a local map from loading until this session ends')
     parser.add_argument('--kit', type=Path, help='the kit folder (default: the kit around this checkout, if any)')
     parser.add_argument('--master', default='', metavar='URL',
                         help='the master server (default: X4MP_MASTER, else master.json beside the kit)')

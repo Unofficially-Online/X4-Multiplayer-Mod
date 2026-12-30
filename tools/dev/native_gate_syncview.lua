@@ -1180,21 +1180,29 @@ local function comp_prop(lua_id, prop)
   return ok and val or nil
 end
 
-local function read_player_id(global_fn, ffi_name)
+local function read_player_id(global_fn, ffi_name, keep_zero)
   if type(global_fn) == 'function' then
     local ok, val = pcall(global_fn)
-    if ok and is_nonzero_id(val) then
+    if ok and (is_nonzero_id(val) or (keep_zero and tonumber(val) == 0)) then
       return val
     end
   end
   local f = M.ffi
   if f and type(f) == 'table' and f.C then
     local ok, val = pcall(function() return f.C[ffi_name]() end)
-    if ok and is_nonzero_id(val) then
+    if ok and (is_nonzero_id(val) or (keep_zero and tonumber(val) == 0)) then
       return val
     end
   end
   return nil
+end
+
+-- The third return is the local HUD speed in m/s. GetComponentData has no 'speed' key.
+local function player_speed()
+  if type(GetPlayerSpeed) ~= 'function' then return nil end
+  local ok, _, _, speed = pcall(GetPlayerSpeed)
+  speed = ok and tonumber(speed)
+  if speed and math.abs(speed) < math.huge then return speed end
 end
 
 -- Read-only, pcall-guarded live context snapshot: returns (activity_label, sector_name) or (nil, nil) when unavailable.
@@ -1278,9 +1286,9 @@ function M.live_context()
       info.has_shield = smax == nil or smax > 0
     end
     if ship_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C then
-      -- X4's own HUD declares GetComponentDetails; without it the read fails and the speed stays unknown
+      -- Prefer the occupied ship's details when the HUD has declared GetComponentDetails.
       local oks, spd = pcall(function() return tonumber(M.ffi.C.GetComponentDetails(ship_raw, '').speed) end)
-      if oks and spd ~= nil then
+      if oks and spd and math.abs(spd) < math.huge then
         info.speed = spd
       end
       local ok, hw = pcall(function() return M.ffi.C.GetContextByClass(ship_raw, 'highway', false) end)
@@ -1291,6 +1299,11 @@ function M.live_context()
       if okc and is_suit == true then
         info.spacesuit = true
       end
+    end
+    if info.speed == nil then info.speed = player_speed() end
+    if not info.in_highway and type(GetContextByClass) == 'function' then
+      local ok, hw = pcall(GetContextByClass, ship_lua, 'highway', false)
+      if ok and is_nonzero_id(hw) then info.in_highway = true end
     end
   elseif container_lua then
     info.on_foot = true
@@ -2035,13 +2048,44 @@ function M._webmap_resolve_path()
   return M.webmap_path
 end
 
+-- As in the headless probe: a missing speed or a failed ID query is not evidence of walking.
+local webmap_context_declared = false
+local function webmap_location(slot, ship, f)
+  local ok_walk, walk = pcall(M.gate and M.gate.pilot_foot_walking, slot)
+  local walking = ok_walk and (walk == 1 or walk == true)
+  if not walking then
+    if is_nonzero_id(ship) then return 'occupied' end
+    if ship == nil then return 'unknown' end
+    if ok_walk and (walk == 0 or walk == false) then return 'unseated' end
+  end
+  local container = read_player_id(GetPlayerContainerID, 'GetPlayerContainerID')
+  if not container then return walking and 'on_foot' or 'unseated' end
+  if f and not webmap_context_declared then
+    webmap_context_declared = true
+    pcall(f.cdef, 'UniverseID GetContextByClass(UniverseID,const char*,bool);')
+  end
+  local ok, place = pcall(function()
+    local context = f.C.GetContextByClass
+    if is_nonzero_id(context(container, 'ship', true)) then return 'ship_interior' end
+    if is_nonzero_id(context(container, 'station', true)) then return 'station' end
+  end)
+  return ok and place or (walking and 'on_foot' or 'unseated')
+end
+
 function M.webmap_poll(t, view, game, force)
+  -- The probe is the sole publisher when the launcher consumes the game log.
+  if M.cfg and M.cfg.native_gate_webmap_log == true then return false end
   local path = M._webmap_resolve_path()
   if not path then
     return false
   end
   if not game or type(_G.io) ~= 'table' or type(_G.io.open) ~= 'function' then
     return false
+  end
+  local window = M.cfg and M.cfg.native_gate_pilot_window
+  if type(window) == 'table' then
+    local step, stop = tonumber(view and view.step) or 0, tonumber(window[2]) or 0
+    if step < (tonumber(window[1]) or 0) or (stop > 0 and step > stop) then return false end
   end
   if not force and M.webmap_at and t >= M.webmap_at and (t - M.webmap_at) < M.WEBMAP_POLL_S then
     return false
@@ -2069,11 +2113,9 @@ function M.webmap_poll(t, view, game, force)
   local ffi_ref = M.ffi or (type(M.ffi_lib) == 'function' and M.ffi_lib()) or nil
 
   local players_json = {}
-  local function emit_slot(slot_num, ship_raw, faction_id)
+  local function emit_slot(slot_num, ship_raw, faction_id, location)
+    if not is_nonzero_id(ship_raw) then return end
     local ship_lua = to_lua_id(ship_raw)
-    if not ship_lua and not ship_raw then
-      return
-    end
     local sec_name, sec_macro = '', ''
     if ship_lua then
       local sn = comp_prop(ship_lua, 'sector')
@@ -2094,7 +2136,6 @@ function M.webmap_poll(t, view, game, force)
     local sname = ship_lua and tostring(comp_prop(ship_lua, 'name') or '') or ''
     local scode = ship_lua and tostring(comp_prop(ship_lua, 'idcode') or '') or ''
     local smacro = ship_lua and tostring(comp_prop(ship_lua, 'macro') or '') or ''
-    local spd = ship_lua and (tonumber(comp_prop(ship_lua, 'speed')) or 0) or 0
     local docked = ship_lua and (comp_prop(ship_lua, 'isdocked') == true) or false
     local pname = names[slot_num]
     if not pname and chat_name_of then
@@ -2102,41 +2143,49 @@ function M.webmap_poll(t, view, game, force)
       if okn and type(nm) == 'string' and nm ~= '' then pname = nm end
     end
     pname = pname or ('Player ' .. tostring(slot_num))
+    local speed = location == 'occupied' and player_speed()
+    local foot = location == 'ship_interior' or location == 'station' or location == 'on_foot'
     players_json[#players_json + 1] = string.format(
-      '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%.1f,"docked":%s,"on_foot":false}',
+      '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%s,"docked":%s,"on_foot":%s%s}',
       slot_num, M._json_str(pname), M._json_str(faction_id or 'player'),
       M._json_str(sec_name), M._json_str(sec_macro), M._json_str(sname), M._json_str(scode), M._json_str(smacro),
-      px, pz, pyaw, spd, docked and 'true' or 'false'
+      px, pz, pyaw, speed and string.format('%.1f', speed) or 'null', docked and 'true' or 'false',
+      foot and 'true' or 'false', location and ',"pilot_location":' .. M._json_str(location) or ''
     )
   end
 
   local local_slot = tonumber(M.slot) or 1
-  local local_ship = read_player_id(GetPlayerOccupiedShipID, 'GetPlayerOccupiedShipID')
+  local local_ship = read_player_id(GetPlayerOccupiedShipID, 'GetPlayerOccupiedShipID', true)
+  local location = webmap_location(local_slot, local_ship, ffi_ref)
+  if location ~= 'occupied' and M.gate and type(M.gate.pilot_ship) == 'function' then
+    local ok, runtime = pcall(M.gate.pilot_ship, local_slot)
+    local_ship = ok and runtime or nil
+  end
   local emitted = {}
   if plan and type(plan.slots) == 'table' then
     for idx, srow in ipairs(plan.slots) do
       if type(srow) == 'table' then
         local fac = srow.faction or (idx == 1 and 'player' or ('x4lan_player' .. tostring(idx)))
-        if idx == local_slot and local_ship then
-          emit_slot(idx, local_ship, fac)
+        if idx == local_slot then
+          emit_slot(idx, local_ship, fac, location)
           emitted[idx] = true
-        elseif type(srow.ship) == 'string' and srow.ship ~= '' then
-          local sid_num = tonumber(srow.ship, 16)
-          if sid_num then
-            emit_slot(idx, sid_num, fac)
+        elseif M.gate and type(M.gate.pilot_ship) == 'function' then
+          local ok_id, runtime = pcall(M.gate.pilot_ship, idx)
+          if ok_id and is_nonzero_id(runtime) then
+            emit_slot(idx, runtime, fac)
             emitted[idx] = true
           end
         end
       end
     end
   end
-  if not emitted[local_slot] and local_ship then
-    emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)))
+  if not emitted[local_slot] and is_nonzero_id(local_ship) then
+    emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)), location)
   end
 
   local payload = string.format(
-    '{"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
-    M._json_str(mode), tonumber(tick) or 0,
+    '{"source_slot":%d,"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
+    local_slot, M._json_str(mode), tonumber(tick) or 0,
     hz and string.format('%.1f', tonumber(hz) or 0) or 'null',
     M._json_str(sync_state),
     table.concat(players_json, ',')

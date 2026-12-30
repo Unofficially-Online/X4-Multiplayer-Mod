@@ -126,6 +126,7 @@ def main(argv=None):
     s.add_argument('relay_args', nargs='*', help='extra relay arguments after --')
 
     pl = sub.add_parser('play', help='a session for people: desyncs are silent, errors are logged, nothing ends it early')
+    pl.add_argument('--webmap', action='store_true', help='offer an optional local map during this game')
     pl.add_argument('--clients', type=int, help="the session's players (default 2; with --solo the overlay's own count)")
     pl.add_argument('--solo', type=int, metavar='K',
                     help="one X4 only, for player K: the relay stands in for every other slot from the start (their players sit "
@@ -286,12 +287,16 @@ def main(argv=None):
                     help='path to Cloudflare TURN env file (CF_TURN_KEY_ID / CF_TURN_API_TOKEN); defaults to /etc/x4mp-master/turn.env if present')
 
     wm = sub.add_parser('webmap', help='serve a live Squaremap-style interactive X4 galaxy map over HTTP (no external CDN)')
+    wm.add_argument('--current', action='store_true', help='open the local map offered by a running --webmap session')
+    wm.add_argument('--open', action='store_true', help='open this loopback map in the default browser')
     wm.add_argument('--lanes', type=Path, help='session lanes directory to watch for saves, live-map.json, and chat.log')
     wm.add_argument('--runs', type=Path, help='optional runs directory to also watch for saves and telemetry')
     wm.add_argument('--save', type=Path, help='explicit X4 .xml.gz (or .xml) save file to render')
     wm.add_argument('--live-file', type=Path, help='optional live-map.json path written by X4MP_WEBMAP_FILE')
+    wm.add_argument('--peer-live-file', type=Path, help='second local pilot export from the same run as --live-file')
     wm.add_argument('--host', default='127.0.0.1', help='bind address (default 127.0.0.1)')
     wm.add_argument('--port', type=int, default=8088, help='HTTP listen port (default 8088)')
+    wm.add_argument('--local-stop', action='store_true', help='allow stopping this map from its direct 127.0.0.1 page')
     wm.add_argument('--base-path', default='', help='URL path prefix when hosted behind a reverse proxy (e.g. /x4map)')
     wm.add_argument('--dashboard-url', default='', help='optional top-bar link URL (e.g. /x4agents/)')
     wm.add_argument('--title', default='X4 Online Live Map', help='map page title')
@@ -496,6 +501,20 @@ def main(argv=None):
     for parser in (s, pl, j, starts_parser, ns, rs, co, n, t):
         parser.add_argument('--universe', choices=('full', 'tiny', 'small'), help=universe_help)
     args = p.parse_args(argv)
+    if not getattr(args, 'webmap', False):
+        return dispatch(args, wm)
+    previous = os.environ.get('X4LS_WEBMAP')
+    os.environ['X4LS_WEBMAP'] = '1'
+    try:
+        return dispatch(args, wm)
+    finally:
+        if previous is None:
+            os.environ.pop('X4LS_WEBMAP', None)
+        else:
+            os.environ['X4LS_WEBMAP'] = previous
+
+
+def dispatch(args, wm):
     from . import universe
     universe.choose(getattr(args, 'universe', None))
     if args.command in ('session', 'play', 'join') and getattr(args, 'snapshot', None):
@@ -593,18 +612,29 @@ def main(argv=None):
         return run_master(args)
     if args.command == 'webmap':
         from ..webmap import WebMapOptions, run as run_webmap
+        if args.current:
+            from ..webmap.playing import open_current
+            return open_current()
+        if args.open and args.host != '127.0.0.1':
+            wm.error('--open requires 127.0.0.1')
+        if args.peer_live_file and not args.live_file:
+            wm.error('--peer-live-file requires --live-file')
+        if args.local_stop and (args.host != '127.0.0.1' or args.base_path.strip('/ ')):
+            wm.error('--local-stop requires 127.0.0.1 without a base path')
         return run_webmap(WebMapOptions(
+            local_stop=args.local_stop,
             lanes=args.lanes,
             runs=args.runs,
             save=args.save,
             live_file=args.live_file,
+            peer_live_file=args.peer_live_file,
             host=args.host,
             port=args.port,
             base_path=args.base_path,
             dashboard_url=args.dashboard_url,
             title=args.title,
             poll_seconds=args.poll_seconds,
-        ))
+        ), open_browser=args.open)
     if args.command == 'games':
         return netcli.run_games(args)
     if args.command == 'saved-games':

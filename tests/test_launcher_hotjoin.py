@@ -279,7 +279,9 @@ class EarlyJoinTests(unittest.TestCase):
             (view / 'extensions/x4_lan_lab/native').mkdir(parents=True)
             save, package = Path(tmp) / 'j600.xml.gz', Path(tmp) / 'j600.x4join'
             save.write_bytes(b'save'), package.write_bytes(b'package')
-            self.early(tmp).stage(view, 45856, save, package, 'a' * 64, 'b' * 64)
+            early = self.early(tmp)
+            early.stage(view, 45856, save, package, 'a' * 64, 'b' * 64)
+            self.assertEqual(early.map_snapshot, save)
             self.assertEqual((Path(tmp) / '45856/save/save_009.xml.gz').read_bytes(), b'save')
             native = view / 'extensions/x4_lan_lab/native'
             self.assertEqual((native / 'join.x4join').read_bytes(), b'package')

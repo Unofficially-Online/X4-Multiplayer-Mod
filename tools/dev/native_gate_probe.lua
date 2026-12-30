@@ -18265,12 +18265,11 @@ SetScript('onUpdate',function()
  end
  return ticklog.step()
 end)
--- Opt-in, presentation-only live map exporter (X4MP_WEBMAP_FILE): runs every ~60 simulation ticks (~2s) from
--- ticklog.step() so headless Linux servers (which skip UI presentation frames and native_gate_syncview.lua) and
--- Windows hosts alike keep live-map.json fresh. Strictly inert when X4MP_WEBMAP_FILE is unset (zero overhead,
--- zero RNG/digest/lockstep impact).
+-- Presentation-only live map export every 60 simulation ticks. The opt-in log transport works in
+-- X4's restricted Lua environment without os.getenv, io.open, ffi.load or a client-supplied path.
 do
  local wm_path, wm_last_tick, wm_ffi_lib, wm_ffi_io_ready, wm_logged
+ local wm_log = cfg.native_gate_webmap_log == true
  local WM_STRIDE = 60
  local function wm_ensure_ffi_io()
   if wm_ffi_io_ready ~= nil then return wm_ffi_io_ready end
@@ -18360,8 +18359,11 @@ do
  local function wm_to_lua_id(raw)
   if not wm_nonzero(raw) then return nil end
   if type(ConvertStringToLuaID) == 'function' then
-   local ok, lid = pcall(ConvertStringToLuaID, tostring(raw):gsub('ULL$', ''):gsub('LL$', ''))
+   -- gsub returns the replacement count as a second result. X4 accepts exactly one argument.
+   local text = tostring(raw):gsub('ULL$', ''):gsub('LL$', '')
+   local ok, lid = pcall(ConvertStringToLuaID, text)
    if ok and wm_nonzero(lid) then return lid end
+   return nil
   end
   return raw
  end
@@ -18376,6 +18378,39 @@ do
   wm_path = (type(v) == 'string' and v ~= '') and v or false
   return wm_path
  end
+ -- Keep a confirmed zero separate from an unavailable query. Only this client's pilot can be queried.
+ local function wm_player_id(name)
+  local fn = _G[name]
+  if type(fn) == 'function' then
+   local ok, id = pcall(fn)
+   if ok and (wm_nonzero(id) or tonumber(id) == 0) then return id end
+  end
+  local ok, id = pcall(function() return ffi.C[name]() end)
+  if ok and (wm_nonzero(id) or tonumber(id) == 0) then return id end
+ end
+ local wm_context_declared = false
+ local function wm_location(slot, ship)
+  local ok_walk, walk = pcall(gate.pilot_foot_walking, slot)
+  local walking = ok_walk and (walk == 1 or walk == true)
+  if not walking then
+   if wm_nonzero(ship) then return 'occupied' end
+   if ship == nil then return 'unknown' end
+   if ok_walk and (walk == 0 or walk == false) then return 'unseated' end
+  end
+  local container = wm_player_id('GetPlayerContainerID')
+  if not wm_nonzero(container) then return walking and 'on_foot' or 'unseated' end
+  -- The cockpit of a docked ship can have a station above it. Check the ship first, including itself.
+  if not wm_context_declared then
+   wm_context_declared = true
+   pcall(ffi.cdef, 'UniverseID GetContextByClass(UniverseID,const char*,bool);')
+  end
+  local ok, place = pcall(function()
+   local context = ffi.C.GetContextByClass
+   if wm_nonzero(context(container, 'ship', true)) then return 'ship_interior' end
+   if wm_nonzero(context(container, 'station', true)) then return 'station' end
+  end)
+  return ok and place or (walking and 'on_foot' or 'unseated')
+ end
  local function wm_write_direct(path, tick, hz, sync_state)
   local plan = type(cfg.native_gate_player_identity_plan) == 'table' and cfg.native_gate_player_identity_plan or nil
   local mode = (plan and plan.mode) or 'coop'
@@ -18386,9 +18421,9 @@ do
   local chat_name_of = type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.section) == 'table'
    and type(X4LAN_CHAT.section.name_of) == 'function' and X4LAN_CHAT.section.name_of or nil
   local players_json = {}
-  local function emit_slot(slot_num, ship_raw, faction_id)
+  local function emit_slot(slot_num, ship_raw, faction_id, location)
    local ship_lua = wm_to_lua_id(ship_raw)
-   if not ship_lua and not ship_raw then return end
+   if not ship_lua then return end
    local sec_name, sec_macro = '', ''
    if ship_lua then
     local sn = wm_comp_prop(ship_lua, 'sector')
@@ -18412,7 +18447,12 @@ do
    local sname = ship_lua and tostring(wm_comp_prop(ship_lua, 'name') or '') or ''
    local scode = ship_lua and tostring(wm_comp_prop(ship_lua, 'idcode') or '') or ''
    local smacro = ship_lua and tostring(wm_comp_prop(ship_lua, 'macro') or '') or ''
-   local spd = 0
+   local spd = 'null'
+   if location == 'occupied' and type(GetPlayerSpeed) == 'function' then
+    local ok, _, _, value = pcall(GetPlayerSpeed)
+    local speed = ok and tonumber(value)
+    if speed and math.abs(speed) < math.huge then spd = string.format('%.1f', speed) end
+   end
    local docked = ship_lua and (wm_comp_prop(ship_lua, 'isdocked') == true) or false
    local pname = names[slot_num]
    if not pname and chat_name_of then
@@ -18420,45 +18460,51 @@ do
     if okn and type(nm) == 'string' and nm ~= '' then pname = nm end
    end
    pname = pname or ('Player ' .. tostring(slot_num))
+   local foot = location == 'ship_interior' or location == 'station' or location == 'on_foot'
    players_json[#players_json + 1] = string.format(
-    '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%.1f,"docked":%s,"on_foot":false}',
+    '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%s,"docked":%s,"on_foot":%s%s}',
     slot_num, wm_json_str(pname), wm_json_str(faction_id or 'player'),
     wm_json_str(sec_name), wm_json_str(sec_macro), wm_json_str(sname), wm_json_str(scode), wm_json_str(smacro),
-    px, pz, pyaw, spd, docked and 'true' or 'false')
+    px, pz, pyaw, spd, docked and 'true' or 'false', foot and 'true' or 'false',
+    location and ',"pilot_location":' .. wm_json_str(location) or '')
   end
   local local_slot = (type(cfg.slot) == 'string' and tonumber(cfg.slot:sub(2))) or 1
-  local local_ship
-  if type(GetPlayerOccupiedShipID) == 'function' then
-   local ok, v = pcall(GetPlayerOccupiedShipID)
-   if ok and wm_nonzero(v) then local_ship = v end
-  end
-  if not local_ship and ffi and ffi.C then
-   local ok, v = pcall(function() return ffi.C.GetPlayerOccupiedShipID() end)
-   if ok and wm_nonzero(v) then local_ship = v end
+  local local_ship = wm_player_id('GetPlayerOccupiedShipID')
+  local location = wm_location(local_slot, local_ship)
+  -- The occupied ID can lag a stand-up. Keep the resolved slot ship as the map anchor.
+  if location ~= 'occupied' and gate and type(gate.pilot_ship) == 'function' then
+   local ok, runtime = pcall(gate.pilot_ship, local_slot)
+   local_ship = ok and runtime or nil
   end
   local emitted = {}
   if plan and type(plan.slots) == 'table' then
    for idx, srow in ipairs(plan.slots) do
     if type(srow) == 'table' then
      local fac = srow.faction or (idx == 1 and 'player' or ('x4lan_player' .. tostring(idx)))
-     if idx == local_slot and local_ship then
-      emit_slot(idx, local_ship, fac); emitted[idx] = true
-     elseif type(srow.ship) == 'string' and srow.ship ~= '' then
-      local sid_num = tonumber(srow.ship, 16)
-      if sid_num then emit_slot(idx, sid_num, fac); emitted[idx] = true end
+     if idx == local_slot then
+      emit_slot(idx, local_ship, fac, location); emitted[idx] = true
+     elseif gate and type(gate.pilot_ship) == 'function' then
+      -- The identity plan contains a save key. The UI and position query require a live ID.
+      local ok_id, runtime = pcall(gate.pilot_ship, idx)
+      if ok_id and wm_nonzero(runtime) then emit_slot(idx, runtime, fac); emitted[idx] = true end
      end
     end
    end
   end
-  if not emitted[local_slot] and local_ship then
-   emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)))
+  if not emitted[local_slot] and wm_nonzero(local_ship) then
+   emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)), location)
   end
   local payload = string.format(
-   '{"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
-   wm_json_str(mode), tonumber(tick) or 0,
+   '{"source_slot":%d,"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
+   local_slot, wm_json_str(mode), tonumber(tick) or 0,
    hz and string.format('%.1f', tonumber(hz) or 0) or 'null',
    wm_json_str(sync_state or 'in_sync'),
    table.concat(players_json, ','))
+  if wm_log then
+   if type(DebugError) ~= 'function' then return false end
+   DebugError('[X4LAN] WEBMAP_PAYLOAD ' .. payload)
+   return true
+  end
   local okw, how = wm_write_atomic(path, payload)
   if not wm_logged then
    wm_logged = true
@@ -18470,12 +18516,21 @@ do
   return okw
  end
  ticklog.webmap_tick = function(force)
-  local path = wm_resolve()
-  if not path then return false end
+  local path
+  if not wm_log then
+   path = wm_resolve()
+   if not path then return false end
+  end
   local ok_p, st = false, nil
   if gate and type(gate.poll) == 'function' then ok_p, st = pcall(gate.poll) end
   local tick = (ok_p and type(st) == 'table') and (tonumber(st.issued) or tonumber(st.completed)) or 0
   if tick < 1 then return false end
+  -- At load every client still occupies the first player's ship. Wait for the pilot take.
+  local window = cfg.native_gate_pilot_window
+  if type(window) == 'table' then
+   local stop = tonumber(window[2]) or 0
+   if tick < (tonumber(window[1]) or 0) or (stop > 0 and tick > stop) then return false end
+  end
   if not force and wm_last_tick and tick >= wm_last_tick and (tick - wm_last_tick) < WM_STRIDE then
    return false
   end
@@ -18503,9 +18558,10 @@ do
    end
   end
   local sv = X4LAN_SYNCVIEW
-  if type(sv) == 'table' and type(sv.webmap_poll) == 'function' then
+  if not wm_log and type(sv) == 'table' and type(sv.webmap_poll) == 'function' then
    sv.cfg = sv.cfg or cfg
    sv.slot = sv.slot or (type(cfg.slot) == 'string' and tonumber(cfg.slot:sub(2))) or 1
+   sv.gate = sv.gate or gate
    sv.ffi = sv.ffi or ffi
    local ok_sv, wrote_sv = pcall(sv.webmap_poll, tick / math.max(1, hz), {step = tick, steps_s = hz, sync = sync_tbl}, true, true)
    if ok_sv and wrote_sv then

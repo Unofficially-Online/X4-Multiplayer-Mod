@@ -114,7 +114,8 @@
   .swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
   .pc-meta { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
   .pc-meta strong { color: var(--text); font-weight: 600; }
-  .pc-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .pc-meta .pc-location { color: var(--accent); }
+  .pc-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .mini-btn {
     padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer;
     border: 1px solid var(--border); background: rgba(15, 23, 42, 0.9); color: var(--text);
@@ -196,6 +197,13 @@
   .sidebar.collapsed ~ .coords-bar { left: 16px; }
   .empty-note { color: var(--muted); font-size: 12px; padding: 12px 4px; text-align: center; }
 
+  .brand-title { overflow: hidden; text-overflow: ellipsis; }
+  .topbar-right { flex-shrink: 0; }
+  #stopMap { color: #ffcece; border-color: #9c535c; white-space: nowrap; }
+  #stopMap:hover { background: #6b2733; color: white; }
+  @media (max-width: 520px) {
+    .topbar:has(#stopMap) .brand-title, .topbar:has(#stopMap) #btnResetView { display: none; }
+  }
   @media (max-width: 820px) {
     .sidebar { width: 256px; }
     .chat-drawer { width: 270px; }
@@ -390,6 +398,9 @@
     return [cam.x + (sx - cx) / cam.zoom, cam.y - (sy - cy) / cam.zoom];
   }
 
+  const sidebar = document.getElementById('sidebar');
+  if (window.innerWidth < 700) sidebar.classList.add('collapsed');
+
   function fitGalaxy(immediate = false) {
     state.mode = 'galaxy';
     state.activeSectorId = null;
@@ -405,10 +416,12 @@
     const pad = 22;
     const spanX = Math.max(40, (maxX - minX) + pad * 2);
     const spanZ = Math.max(40, (maxZ - minZ) + pad * 2);
-    const availW = Math.max(300, window.innerWidth - 340);
+    const left = sidebar.classList.contains('collapsed') ? 16 : sidebar.offsetWidth + 24;
+    const right = 60;
+    const availW = Math.max(150, window.innerWidth - left - right);
     const availH = Math.max(240, window.innerHeight - 120);
     const z = Math.max(0.8, Math.min(14, Math.min(availW / spanX, availH / spanZ)));
-    const mx = (minX + maxX) * 0.5 - 24 / z;
+    const mx = (minX + maxX) * 0.5 - (left - right) / (2 * z);
     const mz = (minZ + maxZ) * 0.5;
     state.cam.tx = mx; state.cam.ty = mz; state.cam.tzoom = z;
     if (immediate) { state.cam.x = mx; state.cam.y = mz; state.cam.zoom = z; }
@@ -497,6 +510,24 @@
     }
   }
 
+  // Coordinates, sector and dock state always refer to the ship. Walking has no sector-space marker.
+  function pilotLocation(p) {
+    switch (p.pilot_location) {
+      case 'ship_interior': return 'On foot · Aboard ship';
+      case 'station': return 'On foot · On station';
+      case 'on_foot': return 'On foot';
+      case 'unseated': return 'Out of seat · Location pending';
+      case 'unknown': return 'Pilot location unknown';
+      default: return p.on_foot ? 'On foot' : '';
+    }
+  }
+
+  function playerMarker(p, tactical) {
+    const name = p.name || ('P' + p.slot);
+    if (pilotLocation(p)) return name + ' · Ship' + (p.ship_code ? ' ' + p.ship_code : '');
+    return tactical && p.ship_code ? name + ' · ' + p.ship_code : name;
+  }
+
   function renderPlayersTab() {
     const el = document.getElementById('tab-players');
     const players = (state.live && state.live.players) || [];
@@ -507,7 +538,11 @@
     }
     el.innerHTML = players.map(p => {
       const following = state.followSlot === p.slot;
-      const statusText = p.on_foot ? 'On Foot' : (p.docked ? 'Docked' : (p.speed > 5 ? `Flying (${Math.round(p.speed)} m/s)` : (p.online ? 'In Space' : 'Saved Pos')));
+      const location = pilotLocation(p);
+      const statusText = p.docked ? 'Docked' : (p.speed > 5 ? 'Flying' : (p.online ? 'In Space' : 'Saved Pos'));
+      const speedText = Number.isFinite(p.speed) ? Math.round(p.speed) + ' m/s' : '—';
+      const shipStatus = location ? (p.docked ? ' · Docked' : '') : `<br>Status: ${statusText} &middot; Speed: ${speedText}`;
+      const fleet = p.ship_count ? ` &middot; Fleet: ${esc(p.ship_count)}` : '';
       const dotColor = p.online ? '#22c55e' : '#64748b';
       return `<div class="player-card ${following ? 'following' : ''}">
         <div class="pc-head">
@@ -518,13 +553,13 @@
           <span style="font-size:10.5px;color:${dotColor};font-family:var(--mono)">${p.online ? 'LIVE' : 'SLOT ' + p.slot}</span>
         </div>
         <div class="pc-meta">
-          Sector: <strong>${esc(p.sector_name || 'Unknown')}</strong><br>
-          Ship: <strong>${esc(p.ship_name || p.ship_code || '-')}</strong>${p.ship_code ? ' (' + esc(p.ship_code) + ')' : ''}<br>
-          Status: ${esc(statusText)}${p.ship_count ? ` &middot; Fleet: ${p.ship_count}` : ''}
+          ${location ? `<strong class="pc-location">${location}</strong><br>` : ''}
+          ${location ? 'Ship sector' : 'Sector'}: <strong>${esc(p.sector_name || 'Unknown')}</strong><br>
+          Ship: <strong>${esc(p.ship_name || p.ship_code || '-')}</strong>${p.ship_name && p.ship_code ? ' (' + esc(p.ship_code) + ')' : ''}${shipStatus}${fleet}
         </div>
         <div class="pc-actions">
-          <button class="mini-btn" data-jump-slot="${p.slot}">Locate</button>
-          <button class="mini-btn ${following ? 'active' : ''}" data-follow-slot="${p.slot}">${following ? 'Following' : 'Follow'}</button>
+          <button class="mini-btn" data-jump-slot="${p.slot}">${location ? 'Locate ship' : 'Locate'}</button>
+          <button class="mini-btn ${following ? 'active' : ''}" data-follow-slot="${p.slot}" title="Follow ship">${following ? 'Following' : 'Follow'}</button>
           ${p.sector_id ? `<button class="mini-btn" data-tactical-sec="${esc(p.sector_id)}">Sector View</button>` : ''}
         </div>
       </div>`;
@@ -557,11 +592,26 @@
     if (srv.sync_state === 'out_of_sync') {
       pillSync.classList.add('bad');
       syncText.textContent = 'OUT OF SYNC';
+    } else if (srv.sync_state === 'pilot_live') {
+      syncText.textContent = 'Live · Pilot telemetry';
+    } else if (srv.sync_state === 'pilot_reports') {
+      syncText.textContent = 'Two pilot reports';
+    } else if (srv.sync_state === 'unpaired') {
+      pillSync.classList.add('warn');
+      syncText.textContent = 'Waiting for pilot pair';
+    } else if (srv.sync_state === 'save_only') {
+      pillSync.classList.add('warn');
+      syncText.textContent = 'Save only · No live comparison';
     } else if (srv.sync_state === 'waiting') {
       pillSync.classList.add('warn');
       syncText.textContent = 'Waiting for Save';
-    } else {
+    } else if (srv.live_age_s != null) {
+      syncText.textContent = 'Live · Pilot telemetry';
+    } else if (srv.sync_state === 'in_sync') {
       syncText.textContent = 'IN SYNC';
+    } else {
+      pillSync.classList.add('warn');
+      syncText.textContent = 'Awaiting comparison';
     }
 
     const ss = state.live.save_status || {};
@@ -826,18 +876,19 @@
           // Nameplate pill
           ctx.save();
           ctx.font = '700 11px ' + getComputedStyle(document.body).fontFamily;
-          const tag = p.name || ('P' + p.slot);
+          const tag = playerMarker(p, false);
           const tw = ctx.measureText(tag).width + 10;
+          const labelY = plist.length > 1 ? sy - 40 - 18 * idx : py - 24;
           ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
           ctx.strokeStyle = col;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.roundRect(px - tw * 0.5, py - 24, tw, 16, 4);
+          ctx.roundRect(sx - tw * 0.5, labelY, tw, 16, 4);
           ctx.fill(); ctx.stroke();
           ctx.fillStyle = '#f8fafc';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(tag, px, py - 16);
+          ctx.fillText(tag, sx, labelY + 8);
           ctx.restore();
 
           if (state.mouse.inside && Math.hypot(state.mouse.x - px, state.mouse.y - py) <= 12) {
@@ -1005,7 +1056,7 @@
 
         ctx.save();
         ctx.font = '700 11.5px ' + getComputedStyle(document.body).fontFamily;
-        const label = `${p.name || ('P' + p.slot)}${p.ship_code ? ' · ' + p.ship_code : ''}`;
+        const label = playerMarker(p, true);
         const tw = ctx.measureText(label).width + 12;
         ctx.fillStyle = 'rgba(7, 11, 20, 0.9)';
         ctx.strokeStyle = col;
@@ -1048,13 +1099,15 @@
         <div class="tt-sub" style="margin-top:5px;color:#38bdf8">Double-click for Tactical View</div>`;
     } else if (h.type === 'player') {
       const p = h.data;
+      const location = pilotLocation(p);
       html = `<div class="tt-title" style="color:${esc(p.color || '#22c55e')}">${esc(p.name)}</div>
         <div class="tt-sub">Slot ${p.slot} · ${esc(factionName(p.faction))}</div>
         <div class="tt-grid">
-          <span class="tt-k">Sector</span><span class="tt-v">${esc(p.sector_name || '-')}</span>
+          ${location ? `<span class="tt-k">Pilot</span><span class="tt-v">${location}</span>` : ''}
+          <span class="tt-k">${location ? 'Ship sector' : 'Sector'}</span><span class="tt-v">${esc(p.sector_name || '-')}</span>
           <span class="tt-k">Ship</span><span class="tt-v">${esc(p.ship_name || p.ship_code || '-')}</span>
-          <span class="tt-k">Speed</span><span class="tt-v">${Math.round(p.speed || 0)} m/s</span>
-          <span class="tt-k">Coords</span><span class="tt-v">${Math.round((p.x||0)/1000)}km, ${Math.round((p.z||0)/1000)}km</span>
+          ${location ? '' : `<span class="tt-k">Speed</span><span class="tt-v">${Number.isFinite(p.speed) ? Math.round(p.speed) + ' m/s' : '—'}</span>`}
+          <span class="tt-k">${location ? 'Ship coords' : 'Coords'}</span><span class="tt-v">${Math.round((p.x||0)/1000)}km, ${Math.round((p.z||0)/1000)}km</span>
         </div>`;
     } else if (h.type === 'station') {
       const st = h.data;
@@ -1238,7 +1291,7 @@
     const hits = [];
     for (const p of (state.live?.players || [])) {
       if ((p.name || '').toLowerCase().includes(q) || (p.ship_name || '').toLowerCase().includes(q)) {
-        hits.push({ kind: 'player', label: p.name, sub: p.sector_name, sectorId: p.sector_id });
+        hits.push({ kind: 'player', label: playerMarker(p, false), sub: p.sector_name, sectorId: p.sector_id });
       }
     }
     for (const s of (state.map?.sectors || [])) {
@@ -1290,20 +1343,64 @@
     } catch (_) {}
   }
 
+  let disconnected = null, misses = 0;
   async function fetchLive() {
     try {
       const resp = await fetch(API_LIVE, { cache: 'no-store' });
-      if (!resp.ok) return;
+      if (!resp.ok) throw new Error();
       state.live = await resp.json();
-      rebuildPlayerShipIndex();
-      renderPlayersTab();
-      renderLiveHeaderAndChat();
-    } catch (_) {}
+      misses = 0;
+    } catch (_) {
+      if (disconnected && ++misses >= 3) disconnected(false);
+      return;
+    }
+    rebuildPlayerShipIndex();
+    renderPlayersTab();
+    renderLiveHeaderAndChat();
   }
 
   fetchMap(true).then(fetchLive);
   setInterval(fetchLive, 2500);
   setInterval(() => fetchMap(false), 15000);
+
+  if (CFG.stopToken && location.hostname === '127.0.0.1') {
+    const button = document.createElement('button');
+    button.id = 'stopMap';
+    button.className = 'btn';
+    const de = navigator.language.startsWith('de');
+    button.textContent = de ? 'Karte beenden' : 'Stop map';
+    button.title = de ? 'Diese Karte und ihren lokalen Webserver beenden' : 'Stop this map and its local web server';
+    document.querySelector('.topbar-right').append(button);
+    const tabs = window.BroadcastChannel ? new BroadcastChannel('map-stop-' + CFG.stopToken) : null;
+
+    // Unload the canvas, timers and data even when the browser keeps a manually opened tab.
+    function finish(closeTab) {
+      tabs?.close();
+      if (closeTab && history.length === 1) window.close();
+      const title = de ? 'Karte beendet' : 'Map stopped';
+      const page = '<!doctype html><meta charset="utf-8"><title>' + title + '</title>' +
+        '<body style="font:18px system-ui;background:#070b14;color:#e2e8f0;text-align:center;padding:15vh 1em">' +
+        '<h1>' + title + '</h1><p>' + (de ? 'Du kannst diesen Tab schließen.' : 'You can close this tab.') + '</p>';
+      location.replace(URL.createObjectURL(new Blob([page], {type:'text/html'})));
+    }
+    disconnected = finish;
+    if (tabs) tabs.onmessage = () => finish(false);
+    button.onclick = async () => {
+      if (!confirm(de ? 'Karte und lokalen Kartenserver für alle Tabs beenden? X4 läuft weiter.'
+                      : 'Stop this local map for all tabs? X4 will keep running.')) return;
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/stop', {method:'POST', headers:{'X-X4-Map-Stop':CFG.stopToken}});
+        if (!response.ok || !(await response.json()).stopping) throw new Error();
+      } catch {
+        button.disabled = false;
+        alert(de ? 'Der Kartenserver antwortet nicht.' : 'The map server did not respond.');
+        return;
+      }
+      tabs?.postMessage('stopped');
+      finish(true);
+    };
+  }
 })();
 </script>
 </body>

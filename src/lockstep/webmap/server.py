@@ -7,6 +7,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import secrets
 import signal
 import threading
 from urllib.parse import urlsplit
@@ -37,14 +38,18 @@ class WebMapOptions:
     dashboard_url: str = ''
     title: str = 'X4 Online Live Map'
     poll_seconds: float = 2.0
+    peer_live_file: Path | None = None
+    local_stop: bool = False
 
 
-def render_ui_html(title: str, base_path: str, dashboard_url: str) -> bytes:
+def render_ui_html(title: str, base_path: str, dashboard_url: str, *,
+                   stop_token: str = '') -> bytes:
     template = UI_HTML_PATH.read_text(encoding='utf-8')
     cfg = {
         'title': title or 'X4 Online Live Map',
         'basePath': normalize_base_path(base_path),
         'dashboardUrl': (dashboard_url or '').strip(),
+        'stopToken': stop_token,
     }
     safe_json = json.dumps(cfg, ensure_ascii=False).replace('</', '<\\/')
     html = template.replace('__X4_WEBMAP_TITLE__', _escape_html(cfg['title']))
@@ -68,8 +73,13 @@ class WebMapHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address: tuple[str, int], store: MapStore, options: WebMapOptions) -> None:
         self.store = store
         self.options = options
+        self.session_map = None
+        self._start_lock = threading.Lock()
+        self.lazy = False
         self.base_path = normalize_base_path(options.base_path)
-        self._ui_bytes = render_ui_html(options.title, self.base_path, options.dashboard_url)
+        self.stop_token = secrets.token_urlsafe(32) if options.local_stop else ''
+        self._ui_bytes = render_ui_html(options.title, self.base_path, options.dashboard_url,
+                                        stop_token=self.stop_token)
         self._ui_gzip = gzip.compress(self._ui_bytes, compresslevel=6)
         super().__init__(server_address, _WebMapHandler)
 
@@ -123,6 +133,8 @@ class _WebMapHandler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', cache_control)
         self.send_header('X-Content-Type-Options', 'nosniff')
+        if self.server.stop_token:
+            self.send_header('X-Frame-Options', 'DENY')
         if etag:
             self.send_header('ETag', etag)
         if use_gz:
@@ -144,7 +156,25 @@ class _WebMapHandler(BaseHTTPRequestHandler):
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
+    def do_POST(self) -> None:  # noqa: N802
+        # The button controls this one local process. Never accept a simple browser form or a proxy route.
+        if self.path != '/api/stop' or not self.server.stop_token:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        host = f'127.0.0.1:{self.server.server_port}'
+        if (self.client_address[0] != '127.0.0.1' or self.headers.get('Host') != host
+                or self.headers.get('Origin') != 'http://' + host
+                or self.headers.get('X-X4-Map-Stop') != self.server.stop_token):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        self._send_bytes(b'{"stopping":true}', 'application/json', cache_control='no-store')
+        # ThreadingHTTPServer runs this handler outside serve_forever. Its owner closes the socket and watcher.
+        self.server.shutdown()
+
     def do_GET(self) -> None:  # noqa: N802
+        if self.server.stop_token and self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}':
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
         route, redir = self._strip_route(self.path)
         if redir:
             self.send_response(HTTPStatus.MOVED_PERMANENTLY)
@@ -156,10 +186,16 @@ class _WebMapHandler(BaseHTTPRequestHandler):
             self._send_bytes(
                 self.server._ui_bytes,
                 'text/html; charset=utf-8',
-                cache_control='no-cache',
+                cache_control='no-store' if self.server.stop_token else 'no-cache',
                 precompressed_gzip=self.server._ui_gzip,
             )
             return
+
+        if route in ('/api/map.json', '/api/live.json') and self.server.lazy:
+            with self.server._start_lock:
+                if self.server.lazy:
+                    self.server.store.start()
+                    self.server.lazy = False
 
         if route == '/api/map.json':
             raw, etag = self.server.store.get_map_bytes()
@@ -179,6 +215,8 @@ class _WebMapHandler(BaseHTTPRequestHandler):
 
         if route == '/health':
             health = self.server.store.get_health()
+            if self.server.session_map:
+                health['session_map'] = self.server.session_map
             raw = json.dumps(health, separators=(',', ':')).encode('utf-8')
             self._send_bytes(raw, 'application/json; charset=utf-8', cache_control='no-store')
             return
@@ -186,28 +224,40 @@ class _WebMapHandler(BaseHTTPRequestHandler):
         self._send_bytes(b'{"error":"not_found"}', 'application/json; charset=utf-8', status=404, cache_control='no-store')
 
 
-def create_server(options: WebMapOptions, start_watcher: bool = True) -> tuple[WebMapHTTPServer, MapStore]:
+def create_server(options: WebMapOptions, start_watcher: bool = True, *, lazy: bool = False) -> tuple[WebMapHTTPServer, MapStore]:
+    if options.local_stop and (options.host != '127.0.0.1' or normalize_base_path(options.base_path)):
+        raise ValueError('Local stop requires 127.0.0.1 without a base path')
     store = MapStore(
         lanes_dir=options.lanes,
         runs_dir=options.runs,
         save_path=options.save,
         live_file=options.live_file,
+        peer_live_file=options.peer_live_file,
         title=options.title,
         poll_seconds=options.poll_seconds,
     )
-    if start_watcher:
-        store.start()
-    else:
-        store.refresh_once()
     httpd = WebMapHTTPServer((options.host, int(options.port)), store, options)
+    httpd.lazy = lazy
+    try:
+        if not lazy:
+            if start_watcher:
+                store.start()
+            else:
+                store.refresh_once()
+    except Exception:
+        httpd.server_close()
+        raise
     return httpd, store
 
 
-def run(options: WebMapOptions) -> int:
+def run(options: WebMapOptions, *, open_browser: bool = False) -> int:
     httpd, store = create_server(options, start_watcher=True)
     bp = normalize_base_path(options.base_path)
     url = f'http://{options.host}:{httpd.server_port}{bp or ""}/'
     print(f'x4ls webmap: serving {url}', flush=True)
+    if open_browser:
+        import webbrowser
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
     if options.lanes:
         print(f'x4ls webmap: watching lanes {options.lanes}', flush=True)
     if options.save:

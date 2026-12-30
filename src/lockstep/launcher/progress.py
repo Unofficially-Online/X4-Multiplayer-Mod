@@ -807,6 +807,9 @@ class Tracker:
         return out
 
 
+map_port = None   # assigned only by this launcher's optional loopback map
+
+
 class Feed:
     """The launcher's side: one Tracker at a time, fed from every thread (a lock), written to `path` (JSON) once a
     second while a wait is shown, and the window process (progresswin.py) started for it. launch=False: no window
@@ -1255,6 +1258,8 @@ class Feed:
             out['resync'] = resync
         out.update(v=VERSION, owner=os.getpid(), lane=self.lane, x4_pid=self.x4_pid, screen=self.screen,
                    updated=round(self.clock(), 1), wait=self.wait_id)
+        if map_port is not None and t.state == 'active':
+            out['map_port'] = map_port
         if loads:   # every player's load (loadview): the window stays up as the banner over X4 until the first steps
             out['loads'] = loads
             out['hide_when_x4'] = False

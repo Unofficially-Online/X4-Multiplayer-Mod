@@ -323,6 +323,18 @@ def release_beside(own, log=print):
                 log(f'beside X4 pid {pid}: released {freed} instance mutex handle(s)')
 
 
+def client_environment_for_run(run_dir, slot):
+    """Keep local map exports separate when multiple clients share the same launcher."""
+    env = steam.client_environment()
+    if env.get('X4LS_WEBMAP') == '1' or env.get('X4LS_CLIENT_MAPS') == 'log':
+        # The launcher consumes this session's log directly when the X4 UI cannot write files.
+        env.pop('X4MP_WEBMAP_FILE', None)
+    elif env.get('X4LS_CLIENT_MAPS') == '1':
+        path = (run_dir / f'client{slot}' / 'live-map.json').absolute()
+        env['X4MP_WEBMAP_FILE'] = str(path)
+    return env
+
+
 def parallel_start():
     """Whether this PC's clients start together (the owner, 19 Dec: 'launch them both at the same time instead of
     waiting for each to load'). X4 holds its instance mutex EGOSOFT_X4_INSTANCE from its first seconds; the launcher
@@ -876,6 +888,8 @@ def client_tail(arm_at=None, checkpoint_at=None, relay_host=None, adaptive=False
     # both at 240 s a host waiting for a joiner that had gone gave up one second after the relay dropped the joiner
     # (live, 9 Dec). 300000 is the probe's upper bound for this option.
     tail = 'X4LAN_CONFIG.native_gate_arm_timeout_ms = 300000\n'
+    if os.environ.get('X4LS_WEBMAP') == '1' or os.environ.get('X4LS_CLIENT_MAPS') == 'log':
+        tail += 'X4LAN_CONFIG.native_gate_webmap_log = true\n'
     # the first permit only (the common load: the slowest PC's load; loadui-1): gate.first_wait, a DLL without it ignores
     tail += f'X4LAN_CONFIG.native_gate_first_wait_ms = {FIRST_WAIT_MS}\n'
     if arm_at:
@@ -1684,7 +1698,7 @@ def run(o: Options, log=print):
             release_beside(set(state['pids']), log)
             launch_memory_floor(k, log)
             head_shake_view(view, k, log)
-            proc = subprocess.Popen(client_command(view, profile_id, k, seed), cwd=view, env=steam.client_environment(),
+            proc = subprocess.Popen(client_command(view, profile_id, k, seed), cwd=view, env=client_environment_for_run(run_dir, k),
                                     startupinfo=None if o.focus else no_activate_startup())
             full_speed(proc)
             clients.append((k, profile_id, proc))
@@ -1945,6 +1959,7 @@ def join(o: JoinOptions, log=print):
                'waits in its start menu for the join files' if o.early else 'loads the join save at the start menu'))
         if o.early:
             o.early(view, profile_id, proc, log)
+            play.snapshot = getattr(o.early, 'map_snapshot', None) or play.snapshot
         play.alive_to = (host, int(port), o.token, {o.slot: o.slot})   # busy is not gone (Alive)
         if not play.never_focus:
             placed.set()
@@ -2026,6 +2041,7 @@ def join_running(o: JoinOptions, log=print):
     running.started()
     if o.early is not None:
         o.early(running.view, running.profile_id, running.proc, log)
+        play.snapshot = getattr(o.early, 'map_snapshot', None) or play.snapshot
     play.alive_to = (host, int(port), o.token, {running.lane: o.slot})   # busy is not gone (Alive)
     kept = getattr(running, 'log_from', None)   # a kept X4's earlier session rows are not this join's (InPlaceJoin)
     result = monitor_play(play, run_dir, None, [(running.lane, running.profile_id, running.proc)], log,
@@ -2578,6 +2594,19 @@ class Rows:
             pass
 
 
+def local_webmap(o, clients, log):
+    from contextlib import nullcontext
+    if os.environ.get('X4LS_WEBMAP') == '1':
+        try:
+            from . import progress
+            from ..webmap.playing import offer
+            slots = o.alive_to[3] if o.alive_to else {k: k for k, _, _ in clients}
+            return offer(o.snapshot, slots, log, progress)
+        except (ImportError, OSError) as exc:
+            log(f'Local map unavailable ({exc})')
+    return nullcontext()
+
+
 def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None):
     """x4ls play: nothing a client logs ends the session. Every row a test session fails on goes to errors.log (the
     console shows the first of each kind per client), the relay's DESYNC/RESYNC/CLOCK_SPLIT/STALL/DROP notices go to
@@ -2734,7 +2763,8 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
 
     alive = alive_for(o, clients, stopped, ended, exited)   # busy is not gone: this PC's X4 lives (the relay waits for it)
     hang_mode, hang_taken = hangstacks.option(), set()   # X4LS_HANG_STACKS: a BUSY client's stacks (hang_evidence)
-    with Rows(run_dir / 'errors.log') as errors, Rows(run_dir / 'desyncs.log') as desyncs:
+    with (Rows(run_dir / 'errors.log') as errors, Rows(run_dir / 'desyncs.log') as desyncs,
+          local_webmap(o, clients, log) as map_line):
         try:
             while True:
                 time.sleep(monitor_poll_interval(o.rejoin))
@@ -2794,6 +2824,9 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     tiled = tile([proc.pid for _, _, proc in clients], o.width, o.height, 2, o.display, o.tile_skip) == len(clients)
                 for k, _, proc in clients:
                     for line in tails[k].lines():
+                        if map_line and '[X4LAN] WEBMAP_PAYLOAD ' in line:
+                            map_line(k, line)
+                            continue
                         if o.load_guard is not None:
                             o.load_guard.line(line)
                         if 'Loading saved game' in line:
