@@ -1807,8 +1807,14 @@ static int lua_ui_replay_take(lua_State *L) {
     double tick = p_lua_tonumber(L, 1), budget = p_lua_tonumber(L, 2), mode = p_lua_tonumber(L, 3);
     unsigned char section[LX_UIREP_SECTION_MAX];
     char hex[2u * LX_UIREP_SECTION_MAX + 1u];
-    int ok = accept_ui() && lx_uirep_armed && isfinite(tick) && tick >= 1.0 && floor(tick) == tick &&
-             isfinite(budget) && budget >= 0.0 && budget <= 255.0;
+    int ok = accept_ui() && lx_uirep_armed && isfinite(tick) && tick >= 1.0 && tick < 0x1p64 &&
+             floor(tick) == tick && isfinite(budget) && budget >= 0.0 && budget <= 255.0;
+    /* Match lx_uirep_stage's capture delay before either mux pass touches the queue. */
+    if (ok && lx_pilot_stop) {
+        const uint64_t capture = (uint64_t)tick;
+        ok = capture <= lx_pilot_stop &&
+             (lx_pilot_delay_of ? lx_pilot_delay_of(capture) : lx_pilot_delay) <= lx_pilot_stop - capture;
+    }
     if (mode == 2.0) {
         p_lua_pushnumber(L, ok ? (double)lx_uirep_take_as((uint64_t)tick, (unsigned)budget, NULL, 2) : 0.0);
         return 1;
