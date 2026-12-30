@@ -7121,12 +7121,21 @@ function pilot_view.arm_ui_replay(slot,window)
   return math.atan2(fx,fz),{x=x,y=y,z=z}
  end
  tools.transporter_guided=function()
-  local room=tools.guide_room[tonumber(slot)]
+  local k=tonumber(slot)
+  local room,stand=tools.guide_room[k],tools.guide_place[k]
   if not room then return nil end
-  for _,t in ipairs(tools.transporters[tonumber(slot)] or {}) do
-   if tostring(t.name):sub(1,#room+1)==room..'/' then return t end
+  -- One corridor can have several booths and a repeated row for the same
+  -- connection. Follow the stand the guide actually reached, in station
+  -- coordinates. The first matching room may be the opposite end of the hall.
+  local best,distance,tied
+  for _,t in ipairs(tools.transporters[k] or {}) do
+   if tostring(t.name):sub(1,#room+1)==room..'/' then
+    local d=stand and (t.x-stand.x)^2+(t.y-stand.y)^2+(t.z-stand.z)^2 or 0
+    if not best or d<distance then best,distance,tied=t,d,false
+    elseif d==distance and (t.name~=best.name or t.x~=best.x or t.y~=best.y or t.z~=best.z) then tied=true end
+   end
   end
-  return nil
+  if not tied then return best end
  end
  tools.foot_figures={}
  if X4LAN_NAMETAGS and X4LAN_NAMETAGS.bind_figures then pcall(X4LAN_NAMETAGS.bind_figures,tools.foot_figures) end

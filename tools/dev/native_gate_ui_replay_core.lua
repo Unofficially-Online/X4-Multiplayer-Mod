@@ -6,6 +6,21 @@
 -- arguments. Nothing runs locally before that. Pure Lua apart from the double's bytes; the engine is injected.
 X4LAN_UI_REPLAY_CORE={}
 local K=X4LAN_UI_REPLAY_CORE
+-- The first local HUD or notification can introduce a connection tag on one PC alone.
+-- Ask X4 for the two names in the same order, on slot 1's ship on every PC. Ship models
+-- use different cockpit names but share the space connection. Require its real ship tag.
+function K.connection_tags(p)
+ local id=p.gate.pilot_ship(1)
+ local C,E=p.C,p.env
+ if type(id)~='number' or not (id>0 and id<2^53 and id%1==0) or C.IsComponentOperational(id)~=true
+    or C.IsComponentClass(id,'ship')~=true or C.IsComponentClass(id,'spacesuit')~=false then return 'no_ship' end
+ local ship=E.ConvertStringToLuaID(string.format('%.0f',id))
+ if not ship or E.HasTag(ship,'space','ship')~=true then return 'no_connection' end
+ for _,name in ipairs({'uisfx_eventm','uisfx_hud'}) do
+  if type(E.HasTag(ship,'space',name))~='boolean' then return 'unreadable' end
+ end
+ return 'queried'
+end
 local ffi=require('ffi')
 K.FAMILY={travel=1,target=2,orders=4,autopilot=8,dock=16,weapons=32,missiles=64,queue=128,events=256,flight=512,
  trade=1024,missions=2048,build=4096,assets=8192,conversation=16384,faction=32768,inventory=524288}   -- docs/LOCKSTEP-REGISTRY.txt; trade: X4LAN_UI_TRADE below (presentation/ui/menus/ui_trade.h);
@@ -260,11 +275,19 @@ function K.encode_call(...)
  if not ok then return nil,'error('..tostring(hex)..')' end
  return hex,why
 end
-function encode_call(args,n,ctx,limit)
+function encode_call(args,n,ctx,limit,numeric_id)
  if n>ITEMS_MAX then return nil,'count' end
  local out={byte_hex(n)}
  for i=1,n do
-  local h,why=encode_value(args[i],ctx,0)
+  local h,why
+  if i==numeric_id and type(args[i])=='number' then
+   -- The menu gave us a component as a Lua number. Use the same ID tag as uint64_t,
+   -- never silently round the runtime or reuse it without a portable identity.
+   local v=args[i]
+   local ref=v>0 and v<2^53 and v%1==0 and ctx.ref(v)
+   if not ref or ref:sub(-8)=='00000000' then return nil,'unmapped' end
+   h=byte_hex(TAG.id)..ref
+  else h,why=encode_value(args[i],ctx,0) end
   if not h then return nil,why end
   out[#out+1]=h
  end
@@ -4509,6 +4532,11 @@ function K.session(p)
   -- S.light (X4MP_PIPE_CHECKS part 16): after the session's first 60 frames the other cores look for menus to wrap, and
   -- the faction part reads its response row (log only), every 15 steps, as the block below does.
   S.frames=(S.frames or 0)+1
+  if S.frames==1 and (p.slots or 0)>1 and type(env.HasTag)=='function' then
+   -- A late joiner's first local frame can have a session tick well above one.
+   local ok,result=pcall(K.connection_tags,p)
+   log('UI_CONNECTION_TAGS tick='..tick..' slot=1 connection=space result='..(ok and result or 'unavailable'))
+  end
   S.wraps_idle=S.light and S.frames>60 and tick%15~=0
   if S.wraps_idle then S.light_steps=(S.light_steps or 0)+1 end
   if tick<=60 or tick%15==0 then
@@ -12793,7 +12821,8 @@ function T.attach(S,p,refuse)
   pcall(p.notify,T.money_refusal(why));S.say(T.money_refusal(why))
  end
  local function capture(id,name,args,n)
-  local hex,why=K.encode_call(args,n,S.ctx)
+  -- The second argument is the executing ship. Offer fields, prices and amounts remain numbers.
+  local hex,why=K.encode_call(args,n,S.ctx,nil,name=='AddTradeToShipQueue' and T.SUBJECT[name] or nil)
   if not hex then R.refused=R.refused+1;R.tell_money(name,why);return refuse(name,why) end
   if gate.ui_replay_push(T.OP_LUA,trade_hex(id)..hex)==1 then S.captured=S.captured+1;R.captured=R.captured+1
   else R.refused=R.refused+1;R.tell_money(name,'native');log('UI_REPLAY_REFUSED what='..name..' why=native') end   -- UI_REPLAY_REFUSED_NATIVE says why
