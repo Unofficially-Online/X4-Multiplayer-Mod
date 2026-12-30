@@ -2250,6 +2250,30 @@ class ReportTests(unittest.TestCase):
             paths[0].write_text(paths[0].read_text().replace('j2=0:1', 'j2=0:0'))
             self.assertEqual(failures(), 6)  # all three on-foot observations failed for player 2
 
+    def test_apart_checks_the_trip_instead_of_docking_for_the_returning_player_only(self):
+        def row(tick, sector):
+            return {'tick': tick, 'ok': True, 'text': 'sector=' + sector + ' zone=z'}
+
+        def verdict(swap, arrival, home):
+            args = SimpleNamespace(swap=swap, return_after=900, home_cluster='cluster_14', arrive='cluster_08', no_ram=False)
+            k = 2 if swap else 1
+            steps = {'arrived': [arrival], 'home_at': [home] if home else []}
+            clients = {k: {'steps': steps}, 3 - k: {'steps': {}}}
+            result = []
+            action_tests.Apart.report(lambda name, ok, text: result.append((name, bool(ok))), clients, args)
+            # The other pilot still owes all four checks.
+            self.assertEqual([name for name, ok in result if name not in ('apart', 'return')], ['hull', 'docked', 'out', 'floor'])
+            return dict(result)
+
+        away = row(110, 'cluster_08_sector001_macro')
+        back = row(1010, 'cluster_14_sector001_macro')
+        for swap in (True, False):
+            good = verdict(swap, away, back)
+            self.assertTrue(good['apart'] and good['return'])
+            self.assertFalse(verdict(swap, row(110, 'cluster_080_sector001_macro'), back)['apart'])
+            for bad in (None, row(1009, 'cluster_14_sector001_macro'), row(1010, 'cluster_140_sector001_macro')):
+                self.assertFalse(verdict(swap, away, bad)['return'])
+
     def test_the_apart_report_wants_the_hull_and_the_floor_for_each_player(self):
         import contextlib
         import io

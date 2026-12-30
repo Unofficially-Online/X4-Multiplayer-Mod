@@ -5396,6 +5396,10 @@ class Apart:
         return bool(getattr(a, 'together', False)) or k == Apart.leaver(a)
 
     @staticmethod
+    def returns(k, a):
+        return k == Apart.leaver(a) and not getattr(a, 'together', False) and bool(getattr(a, 'return_after', None))
+
+    @staticmethod
     def chain(k, a):
         leaves, together = Apart.leaves(k, a), bool(getattr(a, 'together', False))
         back = together and bool(getattr(a, 'back', False))
@@ -5406,7 +5410,7 @@ class Apart:
                 [('away', 'op', 'goto_obj', a.away, [0, 0, side * 3000] if together else 3000),
                  ('arrived', 'poll', '^sector=' + getattr(a, 'arrive', 'cluster_08'), 5, 600, 'place')] if leaves else \
                 [('hold', 'wait', 600), ('here', 'op', 'place')]          # the other one is gone by now
-        if leaves and not together and getattr(a, 'return_after', None):   # back home, nothing more (see the option)
+        if Apart.returns(k, a):   # back home, nothing more (see the option)
             return first + [('stay', 'wait', a.return_after), ('home', 'op', 'goto_obj', a.home, 3000),
                             ('home_at', 'poll', '^sector=' + a.home_cluster, 5, 600, 'place'), ('home_stay', 'wait', 4800)]
         ram = [] if a.no_ram else [
@@ -5455,7 +5459,17 @@ class Apart:
                     'moved with the other into another cluster' if getattr(a, 'together', False) else 'left for another cluster') if leaves else 'stayed in the start sector'
             if leaves:
                 there = last_answer(c, 'arrived', 'sector=')
-                check('apart', bool(there), 'player %d %s: %s' % (k, role, there['text'][:90] if there else shown(c, 'arrived')))
+                away = getattr(a, 'arrive', 'cluster_08')
+                check('apart', Apart.in_sector(there, away), 'player %d %s (expected %s): %s' % (
+                    k, role, away, there['text'][:90] if there else shown(c, 'arrived')))
+                if Apart.returns(k, a):
+                    home = last_answer(c, 'home_at', 'sector=')
+                    elapsed = home['tick'] - there['tick'] if home and there else None
+                    check('return', Apart.in_sector(home, a.home_cluster) and elapsed is not None and elapsed >= a.return_after
+                          and rig.field(home['text'], 'sector') != rig.field(there['text'], 'sector'),
+                          'player %d expected %s at least %d ticks after arrival (observed %s): %s' %
+                          (k, a.home_cluster, a.return_after, elapsed, shown(c, 'home_at')))
+                    continue
             if not a.no_ram:
                 rows = [r for r in answers(c, 'ram') + answers(c, 'ram_end') if r['ok'] and r['text'].startswith('d=')]
                 dist = [(r['tick'], int(rig.field(r['text'], 'd') or -1), int(rig.field(r['text'], 'speed') or -1)) for r in rows
@@ -5490,6 +5504,13 @@ class Apart:
                       k, len(rows), first[1] if first else '-', first[3] if first else 0, low[3] if low else 0,
                       ': FELL THROUGH THE FLOOR' if fell else '', still_room, still_station, '' if on else ' (NOT ON THE STATION: back in its ship?)')
                   if rows else 'player %d: no figure row outside its ship (%s)' % (k, shown(c, 'still')))
+
+
+    @staticmethod
+    def in_sector(row, expected):
+        # A poll also logs intermediate misses with ok=true. Match the requested cluster or full sector.
+        sector = rig.field(row['text'], 'sector') if row else None
+        return bool(sector and (sector == expected or sector.startswith(expected + '_')))
 
 
 # ---- dock pair ------------------------------------------------------------------------------------------------------
