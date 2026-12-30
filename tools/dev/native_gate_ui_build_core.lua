@@ -890,10 +890,16 @@ local function sale_selection(S,env,price,yard)
  local function id(value)
   if type(value)=='userdata' then value=env.ConvertIDTo64Bit(value) end
   if type(value)=='string' then value=env.ConvertStringTo64Bit((value:gsub('ULL$',''))) end
-  assert(type(value)=='cdata' and value~=0)
+  -- X4 can also supply Lua numbers. Reject any ID that may already have lost precision.
+  if type(value)=='number' then
+   assert(value>0 and value<2^53 and value==math.floor(value),'unsafe numeric sale ID')
+   return ffi.new('uint64_t',value)
+  end
+  assert(type(value)=='cdata' and value~=0,'expected a component ID, got '..type(value))
   return value
  end
- local list={id(yard)}
+ local station=id(yard)
+ local list={station}
  if S.scope=='script.sell' then
   list[2]=id(S.sale_ship)
  else
@@ -912,7 +918,7 @@ local function sale_selection(S,env,price,yard)
   word[0]=v
   list[i]=string.char(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7])
  end
- return table.concat(list)
+ return table.concat(list),station
 end
 
 -- p: gate, C (ffi.C), env (the Lua globals), log, mask, replay (the replay core's session: codec context, ops, extras),
@@ -997,13 +1003,19 @@ function K.session(p)
  -- A Lua record into this client's open batch (the native half orders it with the claimed calls); inside a construction
  -- or ship-config scope it is marked as such (factions mode: the slot's own faction pays or signals hull repairs at apply).
  local function add(id,...)
-  local hex,why=core.encode_call({...},select('#',...),R.ctx)
+  local args,selection={...}
+  if id==2 and select(3,...)=='sellship' and not native_linux() then
+   local valid,bytes,station=pcall(sale_selection,S,env,...)
+   if not valid then return refuse(K.LUA[id],'incomplete_sale',S.tick) end
+   -- A plain number would travel as a scalar. Resolve this yard on each client instead.
+   if type(args[2])~='userdata' then args[2]=station end
+   selection=bytes
+  end
+  local hex,why=core.encode_call(args,select('#',...),R.ctx)
   if not hex then return refuse(K.LUA[id],why) end
   local scope=S.scope and K.CONSTRUCTION[S.scope] and 1 or 0
   local ok,native_why
-  if id==2 and select(3,...)=='sellship' and not native_linux() then
-   local valid,selection=pcall(sale_selection,S,env,...)
-   if not valid then return refuse(K.LUA[id],'incomplete_sale',S.tick) end
+  if selection then
    ok,native_why=gate.ui_build_add(id,hex,scope,selection)
   else ok,native_why=gate.ui_build_add(id,hex,scope) end
   if ok==1 then S.captured=S.captured+1 else refuse(K.LUA[id],native_why) end

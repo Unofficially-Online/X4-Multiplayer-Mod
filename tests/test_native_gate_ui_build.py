@@ -392,6 +392,44 @@ class CoreTests(unittest.TestCase):
                 ''')
                 self.assertEqual(uirep.values(g.calls), expected)
 
+    def test_sale_accepts_exact_numeric_ids_and_encodes_the_yard_as_a_component(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          local ffi=require('ffi')
+          local q={totalprice=70,shipyard=200,ships={{100,{}}}}
+          local menu={name='MapMenu',contextMenuData=q}
+          function menu.buttonSellShips() env.TransferMoneyToPlayer(q.totalprice,q.shipyard,'sellship') end
+          MENUS={menu}
+          B=new_build()
+          local add=gate.ui_build_add
+          selections={}
+          gate.ui_build_add=function(id,hex,scope,manifest)
+           if manifest then
+            assert(#manifest==16 and scope==1 and id==2)
+            local words=ffi.new('uint64_t[2]')
+            ffi.copy(words,manifest,16)
+            selections[#selections+1]=tostring(words[0])..'/'..tostring(words[1])
+           end
+           return add(id,hex)
+          end
+          B.frame(40)
+          price=X4LAN_UI_REPLAY_CORE.encode_call({70,200ULL,'sellship'},3,R.ctx)
+          menu.buttonSellShips()
+          env.ConvertIDTo64Bit=function(u) return tonumber(ids[u]) end
+          q.ships[1][1]=make_id('100')
+          menu.buttonSellShips()
+          for _,bad in ipairs({0,-1,1.25,2^53,math.huge,0/0}) do
+           q.ships[1][1]=bad
+           menu.buttonSellShips()
+          end
+          q.ships[1][1]=100
+          q.shipyard=2^53
+          menu.buttonSellShips()
+        ''')
+        self.assertEqual(uirep.values(g.selections), ['200ULL/100ULL'] * 2)
+        self.assertEqual(uirep.values(g.build_added), ['2:' + g.price] * 2)
+        self.assertEqual(sum('why=incomplete_sale' in s for s in uirep.values(g.logs)), 7)
+
     def test_sale_capture_binds_the_exact_yard_and_all_eligible_hulls_without_changing_the_payment(self):
         lua, g = lua_client()
         lua.execute(r'''
