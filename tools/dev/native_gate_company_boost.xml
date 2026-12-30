@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own companies: NPC scripts calling BoostRelations against a player 2..N company ship swap the boost onto the NPC
+     object toward that player's company, as stock X4 does for player 1's ships (issue #79).
+
+     aiscripts/lib.boost.relations.xml (BoostRelations) applies object-to-faction relation boosts. As Egosoft's comment
+     in the stock script notes, when a player-owned ship is $_boostobject the boost must instead be placed on
+     $_otherboostobject toward the player's faction; otherwise the player's ship receives a temporary -kill boost
+     against the entire NPC faction while NPC ships do not yet appear hostile to the player. In own companies, NPC AI
+     scripts (sector police in order.move.recon.xml, station police in masstraffic.police.xml, station watchdogs in
+     masstraffic.watchdog.xml, station defence in fight.attack.object.station.xml) run outside slot 2..N's faction
+     scope, where g_PlayerFaction is player 1's faction: $_boostobject.isplayerowned was false for a player 2..N
+     company ship, so BoostRelations failed to swap and boosted the player 2..N ship against the entire NPC faction.
+
+     Here a ship of a company listed in global.$X4LAN_Companies (the slot factions' ids set at the same tick on every
+     client by native_gate_player_identity.xml) is treated as player-owned in both checks of BoostRelations. In the
+     swap check, we skip swapping when $_otherboostobject is itself player-1-owned (isplayerowned) so a boost between
+     two players stays on the non-g_PlayerFaction ship, which X4's Entity::GetRelationRangeToComponent queries for both
+     sides. Nothing listed (coop, the setting off, a game without the gate): the stock lines. Our own expressions only;
+     X4's diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/interrupts/library/actions[@name='BoostRelations']/do_if[@value='$_boostobject.isplayerowned and not @$_otherboostobject']/@value">($_boostobject.isplayerowned or (@global.$X4LAN_Companies.{'$' + $_boostobject.trueowner.id} == true)) and not @$_otherboostobject</replace>
+ <replace sel="/aiscript/interrupts/library/actions[@name='BoostRelations']/do_if[@value='@$_otherboostobject']/do_if[@value='$_boostobject.isplayerowned']/@value">$_boostobject.isplayerowned or ((@global.$X4LAN_Companies.{'$' + $_boostobject.trueowner.id} == true) and not $_otherboostobject.isplayerowned)</replace>
+</diff>

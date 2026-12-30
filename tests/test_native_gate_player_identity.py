@@ -732,7 +732,7 @@ class MdScriptTests(unittest.TestCase):
         self.assertIn('not $f.haslicence.{$lic} and $f.canholdlicence.{$lic} and $lic.price == 0', text)
         # The two patches: one condition each on a stock cue, nothing else, and every overlay gets them under the stock names.
         import native_gate_defaults as defaults
-        self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
+        self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
                                                        'aiscripts/lib.target.selection.xml', 'aiscripts/masstraffic.generic.xml',
                                                        'aiscripts/masstraffic.police.xml', 'aiscripts/masstraffic.watchdog.xml',
                                                        'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml', 'aiscripts/player.interaction.xml',
@@ -908,7 +908,7 @@ class MdScriptTests(unittest.TestCase):
                         'aiscripts/order.fight.protect.ship.xml', 'md/cover.xml', 'md/genericmissions.xml', 'md/npc_instantiation.xml', 'md/signal_leaks.xml',
                         'md/encounters.xml', 'md/lib_generic.xml', 'md/conversations.xml', 'md/rml_barterwares.xml',
                         'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'aiscripts/order.wait.xml', 'aiscripts/lib.request.orders.xml',
-                        'md/upkeep_management.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
+                        'md/upkeep_management.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
                         'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'md/npc_state_machines.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/player.interaction.xml',
                         'extensions/ego_dlc_terran/md/story_hq_discovery.xml',
                         'extensions/ego_dlc_split/md/story_split.xml', 'md/story_paranid.xml',
@@ -921,7 +921,7 @@ class MdScriptTests(unittest.TestCase):
                 # order.wait: test_a_slot_ship_stays_docked_as_player_ones; lib.request.orders: test_native_gate_player_defaultorder.py;
                 # order.build.equip: test_native_gate_player_yard_queue.py;
                 # orders.base, move.undock, npc_state_machines: test_native_gate_player_waiting.py; order.move.recon, player.interaction: _player_police_order;
-                # upkeep_management, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_orders.py;
+                # upkeep_management, lib.boost.relations, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_boost.py, test_native_gate_company_orders.py;
                 # story_hq_discovery: test_native_gate_hq_story_players.py; x4ep1_mentor_subscription: _hq_usual_way; story_timelines_epilogue: test_native_gate_raceship_payer.py)
                 continue
             diff = ET.fromstring((DEV / source).read_text(encoding='utf-8'))

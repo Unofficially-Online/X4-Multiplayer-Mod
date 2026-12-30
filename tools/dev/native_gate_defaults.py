@@ -140,7 +140,9 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # And md/upkeep_management.xml's upkeep missions come for every player's company in own companies, each player's own through
 # that player's relay (native_gate_company_upkeep.xml); and two stock AI scripts answer a company ship's halt by the police
 # or pirates and an attack on it by its company's standing orders, as the player faction's ships answer
-# (native_gate_company_halt.xml, native_gate_company_attacked.xml; the companies listed by native_gate_player_identity.xml).
+# (native_gate_company_halt.xml, native_gate_company_attacked.xml; the companies listed by native_gate_player_identity.xml);
+# and aiscripts/lib.boost.relations.xml swaps boosts against a company ship onto the NPC object toward that company
+# rather than boosting the company ship against the entire NPC faction (issue 79; native_gate_company_boost.xml).
 # And md/story_timelines_epilogue.xml hands the ship it sells to the player who paid for it (native_gate_raceship_payer.xml).
 # And md/story_hq_discovery.xml, the Terran cadet's way to the headquarters (one per game, no offer to accept), is the player's
 # who was given it and brings it on, not always player 1's (native_gate_hq_story_players.xml, with the approach relays).
@@ -181,6 +183,7 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/upkeep_management.xml': 'native_gate_company_upkeep.xml',
               'aiscripts/lib.respond.inspected.xml': 'native_gate_company_halt.xml',
               'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
+              'aiscripts/lib.boost.relations.xml': 'native_gate_company_boost.xml',
               'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
               'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml',
               'extensions/ego_dlc_mini_02/md/story_unbihexium.xml': 'native_gate_envoy_article.xml',
