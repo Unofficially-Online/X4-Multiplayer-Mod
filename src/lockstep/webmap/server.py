@@ -110,6 +110,16 @@ class _WebMapHandler(BaseHTTPRequestHandler):
         ae = self.headers.get('Accept-Encoding', '')
         return 'gzip' in ae.lower()
 
+    def _finish_response(self, payload: bytes = b'') -> None:
+        # A tab can close while the initial save is parsed. Only handle a
+        # disconnect writing to that client, never a failure preparing its data.
+        try:
+            self.end_headers()
+            if payload:
+                self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
     def _send_bytes(
         self,
         body: bytes,
@@ -123,7 +133,7 @@ class _WebMapHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.NOT_MODIFIED)
             self.send_header('ETag', etag)
             self.send_header('Cache-Control', cache_control)
-            self.end_headers()
+            self._finish_response()
             return
 
         use_gz = self._wants_gzip() and len(body) >= 1024
@@ -140,19 +150,18 @@ class _WebMapHandler(BaseHTTPRequestHandler):
         if use_gz:
             self.send_header('Content-Encoding', 'gzip')
             self.send_header('Vary', 'Accept-Encoding')
-        self.end_headers()
-        self.wfile.write(payload)
+        self._finish_response(payload)
 
     def do_HEAD(self) -> None:  # noqa: N802
         route, redir = self._strip_route(self.path)
         if redir:
             self.send_response(HTTPStatus.MOVED_PERMANENTLY)
             self.send_header('Location', redir)
-            self.end_headers()
+            self._finish_response()
             return
         if route in ('/', '/api/map.json', '/api/live.json', '/health'):
             self.send_response(HTTPStatus.OK)
-            self.end_headers()
+            self._finish_response()
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -179,7 +188,7 @@ class _WebMapHandler(BaseHTTPRequestHandler):
         if redir:
             self.send_response(HTTPStatus.MOVED_PERMANENTLY)
             self.send_header('Location', redir)
-            self.end_headers()
+            self._finish_response()
             return
 
         if route == '/':
@@ -192,10 +201,15 @@ class _WebMapHandler(BaseHTTPRequestHandler):
             return
 
         if route in ('/api/map.json', '/api/live.json') and self.server.lazy:
-            with self.server._start_lock:
-                if self.server.lazy:
-                    self.server.store.start()
-                    self.server.lazy = False
+            # The first reader initializes the store. A map request needs its
+            # result, but concurrent live polls can use the current snapshot.
+            if self.server._start_lock.acquire(blocking=route == '/api/map.json'):
+                try:
+                    if self.server.lazy:
+                        self.server.store.start()
+                        self.server.lazy = False
+                finally:
+                    self.server._start_lock.release()
 
         if route == '/api/map.json':
             raw, etag = self.server.store.get_map_bytes()

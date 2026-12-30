@@ -915,7 +915,7 @@ class MapStore:
 
         self._live_data: dict = {
             'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            'server': {'name': title, 'mode': 'factions', 'tick': None, 'hz': None, 'sync_state': 'waiting'},
+            'server': {'name': title, 'mode': None, 'mode_label': 'Loading', 'tick': None, 'hz': None, 'sync_state': 'waiting'},
             'players': [],
             'player_ships': [],
             'chat': [],

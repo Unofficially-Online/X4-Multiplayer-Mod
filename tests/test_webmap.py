@@ -1,7 +1,9 @@
 """Unit & integration tests for `x4ls webmap` (streaming save extractor, sidecar merger, HTTP server, and Lua opt-in hook)."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gzip
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -18,6 +21,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from lockstep.webmap import MapStore, WebMapOptions, create_server, extract_save, parse_chat_log  # noqa: E402
 from lockstep.webmap.galaxy_data import player_slot_for_owner, sector_display_name  # noqa: E402
+from lockstep.webmap.server import _WebMapHandler  # noqa: E402
 
 
 SAMPLE_SAVE_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -470,6 +474,56 @@ class TestTwoPilotMap(unittest.TestCase):
 
 
 class TestWebMapStoreAndHTTPServer(unittest.TestCase):
+    @staticmethod
+    def request(server, route, writes=None):
+        connection = Mock()
+        connection.makefile.return_value = BytesIO(f'GET {route} HTTP/1.0\r\n\r\n'.encode())
+        connection.sendall.side_effect = writes
+        _WebMapHandler(connection, ('127.0.0.1', 12345), server)
+        return [call.args[0] for call in connection.sendall.call_args_list]
+
+    def test_disconnect_only_during_response_writes(self):
+        server = Mock(lazy=False, base_path='', stop_token='')
+        server.store.get_live_dict.return_value = {}
+        for error in (ConnectionAbortedError(10053, 'closed'), ConnectionResetError(), BrokenPipeError()):
+            for writes in ([error], [None, error]):
+                with self.subTest(error=type(error), writes=len(writes)):
+                    sent = self.request(server, '/api/live.json', writes)
+                    self.assertEqual(len(sent), len(writes))
+        with self.assertRaises(OSError):
+            self.request(server, '/api/live.json', [None, OSError('unexpected I/O error')])
+        server.store.get_live_dict.side_effect = ConnectionAbortedError('upstream failed')
+        with self.assertRaisesRegex(ConnectionAbortedError, 'upstream failed'):
+            self.request(server, '/api/live.json')
+
+    def test_live_poll_can_report_waiting_during_first_map_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            save = Path(folder) / 'save.xml'
+            save.write_text(SAMPLE_SAVE_XML, encoding='utf-8')
+            store = MapStore(save_path=save)
+            server = Mock(lazy=True, base_path='', stop_token='', store=store, _start_lock=threading.Lock())
+            reading, resume = threading.Event(), threading.Event()
+
+            def read():
+                reading.set()
+                self.assertTrue(resume.wait(10))
+                store.refresh_once()
+
+            with patch.object(store, 'start', side_effect=read) as start, ThreadPoolExecutor(2) as pool:
+                first = pool.submit(self.request, server, '/api/map.json')
+                try:
+                    self.assertTrue(reading.wait(3))
+                    poll = pool.submit(self.request, server, '/api/live.json')
+                    loading = json.loads(poll.result(timeout=3)[1])
+                    self.assertEqual(loading['server']['sync_state'], 'waiting')
+                    self.assertEqual(loading['server']['mode_label'], 'Loading')
+                    self.assertFalse(loading['save_status']['loaded'])
+                finally:
+                    resume.set()
+                self.assertEqual(json.loads(first.result(timeout=3)[1])['stats']['sectors'], 3)
+                self.assertTrue(json.loads(self.request(server, '/api/live.json')[1])['save_status']['loaded'])
+                start.assert_called_once_with()
+
     def test_live_overlay_merge_and_http_endpoints_with_base_path(self):
         with tempfile.TemporaryDirectory() as td:
             lanes = Path(td) / 'lanes'
