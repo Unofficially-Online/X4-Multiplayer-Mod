@@ -478,7 +478,7 @@ def common_checks(check, clients, logs, run_dir, expected=(), expected_stops=())
 
 
 WATCH_FROM, WATCH_EVERY = 300, 300      # ticks into the window: the first reading, and the stride
-CAPTURE_EVERY = 1800                    # the clients hash the whole world every so many ticks (the digest's world part)
+CAPTURE_EVERY = 1800                    # nominal wait for the runner; only WORLD_HASH rows prove a capture
 
 
 def watch_rows(ops, minutes):
@@ -597,12 +597,29 @@ def relay_released(run_dir):
     return last
 
 
+def world_captures(worlds, end):
+    """Compare actual publications through the relay cutoff. The initial snapshot alone proves no later capture."""
+    captures = []
+    for tick in sorted(set().union(*worlds)):
+        if end is not None and tick > end:
+            break
+        states = [world.get(tick) for world in worlds]
+        if None in states:
+            return captures, 'missing, malformed or duplicate WORLD_HASH at tick %d' % tick
+        if len(set(states)) != 1:
+            return captures, 'WORLD_HASH differs at tick %d' % tick
+        if tick > 1:
+            captures.append(tick)
+    return captures, ''
+
+
 def sync_check(check, logs, run_dir, need_capture=False):
     # As station_walk_test.py: which part of the digest differed. The world, the records and the inputs must agree at
     # every tick; any step the relay saw mismatching (the runtime ID word included, healed or not) fails it too.
-    parts = [rig.digest_parts(path) for path in logs]
+    worlds = [{} for _ in logs]
+    parts = [rig.digest_parts(path, world=world) for path, world in zip(logs, worlds)]
     _, mismatch, _ = rig.relay_state(run_dir)
-    if all(parts):
+    if parts and all(parts):
         differ = {}
         both = sorted(set(parts[0]).intersection(*parts[1:]))
         # feature matrix rule: records compared up to the relay's last released tick (main 13 Dec): a client
@@ -617,23 +634,36 @@ def sync_check(check, logs, run_dir, need_capture=False):
             getattr(check, 'note', lambda *a: None)('after end', "ticks %d..%d logged after the relay's last released tick %d: not scored%s" % (
                 tail[0], tail[-1], end, ('; they differ in ' + '+'.join(late)) if late else ''))
         for tick in both:
-            for name in parts[0][tick]:
-                if name != 'hash' and any(parts[0][tick][name] != other[tick].get(name) for other in parts[1:]):
+            for name in set().union(*(client[tick] for client in parts)):
+                if name != 'hash' and any(parts[0][tick].get(name) != other[tick].get(name) for other in parts[1:]):
                     differ.setdefault(name, []).append(tick)
         hard = {name: ticks for name, ticks in differ.items() if name != 'rid'}
         relay = relay_split(mismatch, differ)
-        captures = len([tick for tick in both if tick % CAPTURE_EVERY == 0])
-        check('in sync', not hard and not relay and (captures > 0 or not need_capture), relay if relay and not hard else
-              'world, records and inputs agree at all %d ticks both clients logged (to tick %d; %d captures of the whole world)' %
-              (len(both), both[-1] if both else 0, captures) if not hard and (captures or not need_capture) else
-              'the run ended before the first capture of the whole world (tick %d): records and inputs agree at the %d ticks logged' % (CAPTURE_EVERY, len(both)) if not hard else
-              '; '.join('%s differs at %d ticks from tick %d' % (name, len(ticks), ticks[0]) for name, ticks in sorted(hard.items())) +
-              ('; ' + relay if relay else ''))
+        captures, problem = world_captures(worlds, end)
+        errors = ['%s differs at %d ticks from tick %d' % (name, len(ticks), ticks[0]) for name, ticks in sorted(hard.items())]
+        if relay:
+            errors.append(relay)
+        if not both:
+            errors.append('no shared DIGEST_PARTS ticks')
+        elif need_capture:
+            missing = set().union(*parts).difference(both, tail)
+            missing = [tick for tick in missing if end is None or tick <= end]
+            if missing:
+                errors.append('missing DIGEST_PARTS on a client at tick %d' % min(missing))
+        if problem:
+            errors.append(problem)
+        elif need_capture and not captures:
+            errors.append('no shared WORLD_HASH after tick 1')
+        check('in sync', not errors, '; '.join(errors) if errors else
+              'digest parts agree at %d shared ticks (last %d), %d shared WORLD_HASH rows after tick 1%s' %
+              (len(both), both[-1], len(captures), ' (last %d)' % captures[-1] if captures else ''))
         if 'world' in hard:          # which objects: the captures' per-object rows
             for line in world_difference(logs, hard['world'][0]):
                 print(line)
         if 'rid' in differ:
             check.note('ids', 'the runtime ID word differed at %d ticks, first %d (not counted as a failure)' % (len(differ['rid']), differ['rid'][0]))
+    elif need_capture:
+        check('in sync', False, relay_split(mismatch, {}) or 'missing DIGEST_PARTS for one or more clients')
     else:
         check('in sync', mismatch is None, 'no digest mismatch' if mismatch is None else 'first mismatch at tick %d, %d mismatching ticks' % mismatch)
 
