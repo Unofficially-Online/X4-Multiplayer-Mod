@@ -904,9 +904,15 @@ local function sale_selection(S,env,price,yard)
   end
  end
  assert(#list>=2 and #list<=255)
- local ids=ffi.new('uint64_t[?]',#list)
- for i,v in ipairs(list) do ids[i-1]=v end
- return ffi.string(ids,ffi.sizeof(ids))
+ -- X4 rejects a uint64_t array in ffi.string even with an explicit size.
+ -- Keep all eight bytes, including embedded zeroes, in the local gate's byte order.
+ local word=ffi.new('uint64_t[1]')
+ local b=ffi.cast('const uint8_t*',word)
+ for i,v in ipairs(list) do
+  word[0]=v
+  list[i]=string.char(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7])
+ end
+ return table.concat(list)
 end
 
 -- p: gate, C (ffi.C), env (the Lua globals), log, mask, replay (the replay core's session: codec context, ops, extras),

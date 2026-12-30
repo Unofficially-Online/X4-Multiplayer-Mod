@@ -398,6 +398,12 @@ class CoreTests(unittest.TestCase):
           local ffi=require('ffi')
           local yard=make_id('200')
           local high=9007199254740993ULL
+          -- The game requires a char pointer even when ffi.string gets an explicit size.
+          local original_string=ffi.string
+          ffi.string=function(p,n)
+            assert(not ffi.istype('uint64_t[?]',p),'X4 requires a char pointer')
+            return original_string(p,n)
+          end
           local function row(id) return {id,{}} end
           local quoted={{100ULL,{'Equip'}},row(high),row(high+1ULL)}
           local menu={name='MapMenu',contextMenuData={totalprice=70,shipyard=yard,ships=quoted}}
