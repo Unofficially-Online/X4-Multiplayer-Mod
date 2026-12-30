@@ -92,7 +92,7 @@ WORLD = r'''
   function trade_session(slot,extra)
     extra=extra or {}
     return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=extra.mask or 1024,slot_ships=function() return SLOT_SHIPS end,
-      own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,company_of=extra.company_of,
+      own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,company_of=extra.company_of,coop=extra.coop,
       notify=function(text) NOTES[#NOTES+1]=text end,say=function(kind,text) SAID[#SAID+1]=kind..'|'..text end})
   end
 '''
@@ -512,6 +512,106 @@ class ExchangeConfirmTests(unittest.TestCase):
         self.assertFalse(any('UI_TRADE_PLAN_UNDONE' in x for x in values(g.logs)))
         lua.execute("LOCAL=1;env.AddTradeToShipQueue(LIST[1].id,env.ConvertStringTo64Bit('500'),10,false);LOCAL=0")
         self.assertEqual([x for x in values(g.logs) if 'UI_REPLAY_REFUSED' in x], [])
+
+
+class StationOfferTests(unittest.TestCase):
+    def test_removal_beats_in_flight_slider_but_allows_a_fresh_offer(self):
+        # Both controls send a limit and the enabled flag. Exercise both sides of the
+        # 16-bit capture clock, up to 30 ticks between a click and its application.
+        for lag in (0, 1, 29):
+            for own in (1, 2, 8):
+                with self.subTest(lag=lag, own=own):
+                    lua, g = client(coop=True)
+                    g.lag, g.own = lag, own
+                    lua.execute('''
+                      SLOT_SHIPS['500']=8
+                      local S=trade_session(own,{coop=true})
+                      local wire,t=S.section(),65536
+                      local function edit(op,id,ware,arg)
+                       return op..gate.ui_replay_ref(id)..string.format('%02x',#ware)..
+                        X4LAN_UI_REPLAY_CORE.bin2hex(ware)..arg
+                      end
+                      DUE={}
+                      local function submit(slot,source,now,events,repeat_only)
+                       local payload=string.format('01%02x%02x%02x',source%256,math.floor(source/256)%256,#events)
+                       for _,h in ipairs(events) do
+                        payload=payload..string.format('59%02x',#h/2)..h
+                        if not repeat_only then DUE[now]=(DUE[now] or '')..slot..':89:'..h..';' end
+                       end
+                       local slots={'','','','','','','',''}
+                       slots[slot]=payload
+                       wire.apply(now,slots)
+                      end
+                      local remove={edit('05','300','ore',''),edit('01','300','ore','00')}
+                      local slider={edit('03','300','ore','50000000'),edit('01','300','ore','01')}
+                      submit(1,t-3,t,remove)
+                      if lag>0 then S.apply(t) end
+                      local source=t-(lag==0 and 2 or 1)
+                      submit(2,source,t+lag,slider)
+                      submit(8,source,t+lag,{edit('04','300','ore','11000000'),edit('02','300','ore','01'),
+                                          edit('03','400','ore','11000000'),edit('03','300','ice','11000000')})
+                      S.apply(t+lag)
+                      -- Re-observing an admitted section cannot make an identical new click stale.
+                      submit(2,source,t+lag,slider,true)
+                      submit(2,t+lag+1,t+lag+4,slider)
+                      S.apply(t+lag+4)
+                    ''')
+                    self.assertEqual([x[-1] for x in values(g.results)], list('1100111111'))
+                    self.assertEqual([x[:4] for x in values(g.runs)],
+                                     ['1:05', '1:01', '8:04', '8:02', '8:03', '8:03', '2:03', '2:01'])
+                    refusals = [s.split('what=')[1] for s in values(g.logs) if 'op=89 result=refused' in s]
+                    self.assertEqual(refusals, ['SetContainerBuyLimitOverride setting_changed',
+                                                'SetContainerWareIsBuyable setting_changed'])
+                    self.assertEqual(len(values(g.SAID)), int(own == 2))
+
+    def test_guest_removes_first_and_both_host_calls_already_staged_are_refused(self):
+        lua, g = client(coop=True)
+        lua.execute('''
+          local S=trade_session(1,{coop=true})
+          local wire=S.section()
+          local ref=gate.ui_replay_ref('300')..'036f7265'
+          local clear,off='05'..ref,'01'..ref..'00'
+          local set,on='03'..ref..'50000000','01'..ref..'01'
+          -- Clicks 218 and 219 are both in flight when the guest's removal runs at 223.
+          wire.apply(221,{'','01da00025911'..clear..'5912'..off})
+          wire.apply(222,{'01db00025915'..set..'5912'..on,''})
+          DUE={[223]='2:89:'..clear..';2:89:'..off,[224]='1:89:'..set..';1:89:'..on}
+          S.apply(223);S.apply(224)
+        ''')
+        self.assertEqual(values(g.results), ['223:1', '223:1', '224:0', '224:0'])
+        self.assertEqual([x[:4] for x in values(g.runs)], ['2:05', '2:01'])
+        self.assertEqual(values(g.SAID), ['order_refused|Another pilot changed this station offer. Check it and try again.'])
+
+    def test_separate_companies_still_require_the_subject_owner(self):
+        lua, g = client()
+        lua.execute('''
+          local S=trade_session(1,{coop=false})
+          local function enable(id) return '01'..gate.ui_replay_ref(id)..'036f726501' end
+          DUE={[50]='1:89:'..enable('300')..';1:89:'..enable('400')..';2:89:'..enable('300')..';2:89:'..enable('400')}
+          S.apply(50)
+        ''')
+        self.assertEqual(values(g.results), ['50:0', '50:1', '50:1', '50:0'])
+        self.assertEqual(sum('what=ffi not_owner' in s for s in values(g.logs)), 2)
+
+    def test_only_successful_coop_edits_reserve_the_offer(self):
+        for coop, failed in ((True, True), (False, False), (True, False)):
+            with self.subTest(coop=coop, failed=failed):
+                lua, g = client(coop=True)
+                g.coop, g.failed = coop, failed
+                lua.execute('''
+                  local S=trade_session(2,{coop=coop})
+                  local run=gate.ui_trade_run
+                  gate.ui_trade_run=function(slot,h)
+                   if failed and slot==1 then return 0,'gone' end
+                   return run(slot,h)
+                  end
+                  local ref=gate.ui_replay_ref('300')..'036f7265'
+                  DUE={[50]='1:89:04'..ref..'01000000;2:89:06'..ref..';2:89:02'..ref..'00'}
+                  S.apply(50)
+                ''')
+                self.assertEqual([x[:4] for x in values(g.runs)], ([] if failed else ['1:04']) +
+                                 (['2:06', '2:02'] if failed or not coop else []))
+                self.assertEqual(len(values(g.SAID)), int(coop and not failed))
 
 
 class ApplyTests(unittest.TestCase):
