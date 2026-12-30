@@ -957,11 +957,56 @@ def restart_steam(log=print):
         log(f'steam: not started again: {error}')
 
 
-def uninstall(kit, setup=None, lanes=None, shutdown=None, log=None, tell=None, restart=None):
+DESKTOP_SHORTCUT_KEY = r'Software\X4 Online\DesktopShortcut'
+
+
+def remove_desktop_shortcut(identity=RELEASE, desktop=None, log=None):
+    """Remove the product's desktop shortcut (<Desktop>\\<title>.lnk) during a real non-upgrade uninstall.
+    The MSI keeps PlayOnlineDesktop in a Permanent component so upgrades update it in place without resetting
+    Windows Explorer's desktop icon position; real uninstalls (helper.pyw --remove --uninstall) clean it up here."""
+    folder = desktop if desktop is not None else user_folder(0x10)
+    if folder is None:
+        return False
+    shortcut = Path(folder) / (identity.title + '.lnk')
+    try:
+        if not shortcut.is_file() or shortcut.is_dir():
+            return False
+        shortcut.unlink()
+    except OSError as error:
+        if log:
+            log(f'uninstall: desktop shortcut {shortcut} stays: {error}')
+        return False
+    if log:
+        log(f'uninstall: removed desktop shortcut {shortcut}')
+    return True
+
+
+def _remove_desktop_shortcut_registry(value_name='X4Online', log=None):
+    """Best-effort cleanup of the HKCU KeyPath marker written by the Permanent PlayOnlineDesktop MSI component."""
+    if os.name != 'nt':
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, DESKTOP_SHORTCUT_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, value_name)
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, DESKTOP_SHORTCUT_KEY)
+        except OSError:
+            pass
+        if log:
+            log(f'uninstall: removed registry marker HKCU\\{DESKTOP_SHORTCUT_KEY}\\{value_name}')
+        return True
+    except OSError:
+        return False
+
+
+def uninstall(kit, setup=None, lanes=None, shutdown=None, log=None, tell=None, restart=None, desktop=None,
+              clear_registry=None):
     """What X4 Online made outside its folder, taken out (helper.pyw --remove --uninstall: the installer's removal):
     the Steam library entry and X4's launch options (steamlib.SteamSetup.undo; Steam closes first when X4's Play is X4
-    Online's, so that Steam does not write the old options back), and the game views (the lanes folder: hard links and
-    junctions, removed by game.remove_view, which unlinks links and never enters them; a view an X4 runs from stays)."""
+    Online's, so that Steam does not write the old options back), the game views (the lanes folder: hard links and
+    junctions, removed by game.remove_view, which unlinks links and never enters them; a view an X4 runs from stays),
+    and the desktop shortcut (kept Permanent in the MSI so upgrades preserve its desktop icon position)."""
     log = log or (lambda text: None)
     fix_steam(kit, setup=setup, shutdown=shutdown, log=log, tell=tell, restart=restart)
     try:
@@ -970,6 +1015,13 @@ def uninstall(kit, setup=None, lanes=None, shutdown=None, log=None, tell=None, r
         folders = []
     for folder in folders:
         remove_lanes(folder, log)
+    identity = identity_of(kit)
+    remove_desktop_shortcut(identity, desktop=desktop, log=log)
+    if identity is RELEASE:
+        if clear_registry is not None:
+            clear_registry(log)
+        elif desktop is None:
+            _remove_desktop_shortcut_registry('X4Online', log=log)
 
 
 def removal_log(path=None):
