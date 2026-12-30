@@ -56,8 +56,13 @@ static int lua_ui_replay_take(lua_State *L) {
     double tick = p_lua_tonumber(L, 1), budget = p_lua_tonumber(L, 2), mode = p_lua_tonumber(L, 3);
     unsigned char section[UIREP_SECTION_MAX];
     char hex[2 * UIREP_SECTION_MAX + 1];
-    const int ok = accept_ui() && uirep_armed && isfinite(tick) && tick >= 1 && floor(tick) == tick &&
-                   isfinite(budget) && budget >= 0 && budget <= 255;
+    int ok = accept_ui() && uirep_armed && isfinite(tick) && tick >= 1 && tick < 0x1p64 &&
+             floor(tick) == tick && isfinite(budget) && budget >= 0 && budget <= 255;
+    /* No early pass after pilot_stop. Check before both reservation and take, using this proposal's delay. */
+    if (ok && pilot_stop) {
+        const uint64_t capture = (uint64_t)tick;
+        ok = capture <= pilot_stop && pilot_delay_for(capture) <= pilot_stop - capture;
+    }
     if (mode == 2) {
         p_lua_pushnumber(L, ok ? uirep_take_room((uint64_t)tick, (unsigned)budget) : 0);
         return 1;

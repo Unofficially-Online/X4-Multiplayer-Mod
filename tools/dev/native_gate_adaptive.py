@@ -499,6 +499,8 @@ class AdaptiveBarrier(Barrier):
     # ---- wire -------------------------------------------------------------------------------------
     def active(self, tick=None):
         """Slots still in the session (for tick: those not dropped at or before it)."""
+        if not self.dropped:
+            return self.slots
         return tuple(s for s in self.slots if s not in self.dropped or (tick is not None and tick < self.dropped[s]))
 
     def permitted(self):
@@ -517,13 +519,17 @@ class AdaptiveBarrier(Barrier):
         m = self.forward_window()
         return self.fwd_total if m and self.schedule.follow else m
 
-    def forward_out(self, slot, tick, blob):
+    def forward_out(self, slot, tick, blob, only=None):
         """NGFWD|5|<token>|<to>|<from>|<tick>|<blob>: slot's sealed proposal of tick for every other client still in the session
         (never a dropped slot's from its drop on: no client may hold what the permits will call empty)."""
         if not self.forward_window() or self.failed or self.done or (slot in self.dropped and tick >= self.dropped[slot]):
             return []
+        # issue() caps permits at the last tick. Copies arrive before NGSTOP and can run a step on their
+        # own. Keep the report for the final comparison, but never forward inputs beyond that same cap.
+        if self.schedule.apply(tick) > self.limit:
+            return []
         out = [(self.peers[t], f'NGFWD|5|{self.token}|{t}|{slot}|{tick}|{blob}'.encode('ascii'))
-               for t in self.active() if t != slot and t in self.peers]
+               for t in self.active() if t != slot and t in self.peers and (only is None or self.peers[t] in only)]
         self.forwarded += len(out)
         return out
 
@@ -533,17 +539,18 @@ class AdaptiveBarrier(Barrier):
         if not self.loss or not self.loss.on or slot in self.loss.carries:   # (its own copies go on, below)
             return []
         out = []
+        only = self.losing_peers()
         for older in range(tick-2, max(-1, tick-self.loss.CARRY-1), -1):
             row = self.states.get(older, {}).get(slot)
             if row:
-                out += self.to_losing(self.forward_out(slot, older, row['blob']))
+                out += self.forward_out(slot, older, row['blob'], only)
         self.loss.packets += len(out)
         self.loss.bytes += sum(len(packet) for _, packet in out)
         return out
 
-    def to_losing(self, forwards):
-        peers = {self.peers.get(s) for s in self.loss.on}
-        return [row for row in forwards if row[0] in peers]
+    def losing_peers(self):
+        """Filter before encoding: forwarded counts only the copies handed to the transport."""
+        return {self.peers.get(s) for s in self.loss.on}
 
     def receive(self, data, address, now):
         if len(data) > STATE_MAX[3] or (address[0] != '127.0.0.1' and not self.remote):
@@ -655,11 +662,10 @@ class AdaptiveBarrier(Barrier):
             if tick == 0 and self.measure_from is None and len(rows) == len(self.active()):
                 self.measure_from = now
             # Forwarding: the proposal goes on at once, again with every resend (the copy that reached a client may be lost).
-            forwards = self.forward_out(slot, tick, rows[slot]['blob']) if rows.get(slot) == row else []
+            only = self.losing_peers() if not first and self.loss and self.loss.only_a_copy(slot, tick) else None
+            forwards = self.forward_out(slot, tick, rows[slot]['blob'], only) if rows.get(slot) == row else []
             if first:
                 forwards += self.forward_older(slot, tick)
-            elif self.loss and self.loss.only_a_copy(slot, tick):
-                forwards = self.to_losing(forwards)
             if tick <= self.released:
                 return forwards+[(address, self.packet('NGGO', slot, permit)) for permit in self.released_by.get(tick, ())]
             return forwards+self.advance(now)

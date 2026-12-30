@@ -1171,6 +1171,56 @@ class AdaptiveSimulationTests(unittest.TestCase):
         f = adaptive.AdaptiveBarrier(TOKEN, clients=2, kmax=8, tick_hz=30, slack=1, pilot_max=10, forward=True)
         self.assertEqual(f.plan_pilot(4, 215.0), 6)
 
+    def test_forwarded_counts_only_the_extra_copies_sent_to_a_lossy_peer(self):
+        b, _, now = measured_barrier(clients=3, rtt=.05, kmax=8, forward=True, hello=True)
+        for t in (1, 2):
+            b.receive(state(1, t, blob='0101', clients=3, epoch=1), address(1), now)
+        b.loss.on.add(3)
+        before = b.forwarded
+        copies = b.forward_older(1, 4)
+        self.assertEqual(copies, [(address(3), f'NGFWD|5|{TOKEN}|3|1|{t}|0101'.encode()) for t in (2, 1)])
+        self.assertEqual(b.forwarded - before, len(copies))
+        self.assertEqual(b.loss.packets, len(copies))
+
+    def test_forwarding_stops_at_the_last_apply_tick_but_checks_both_final_reports(self):
+        # A final NGSTATE still has to be compared. Its copies could let the clients run past NGSTOP.
+        for rtt, mismatch in ((0.0, False), (.05, False), (.10, True)):
+            with self.subTest(rtt=rtt, mismatch=mismatch):
+                b, _, now = measured_barrier(ticks=24, rtt=rtt, kmax=8, forward=True, hello=True)
+                self.assertGreater(b.forward_window(), 0)
+                forwarded = set()
+                stops = set()
+                for t in range(1, b.limit+1):
+                    for s in (1, 2):
+                        digest = 'c'*64 if mismatch and t == b.limit and s == 2 else 'b'*64
+                        out = b.receive(state(s, t, blob='0102', epoch=1, digest=digest), address(s), now)
+                        for addr, data in out:
+                            if data.startswith(b'NGFWD|'):
+                                forwarded.add(int(data.split(b'|')[5]))
+                            if data.startswith(b'NGSTOP|'):
+                                stops.add(addr)
+                self.assertEqual(stops, {address(1), address(2)})
+                self.assertEqual(set(b.states[b.limit]), {1, 2})
+                self.assertEqual(max(b.meta), b.limit)
+                self.assertEqual(bool(b.failed), mismatch)
+                self.assertEqual(b.done, not mismatch)
+                self.assertEqual({b.schedule.apply(t) for t in forwarded},
+                                 set(range(b.schedule.apply(1), b.limit+1)))
+
+    def test_forwarded_clients_finish_together_even_when_stop_reaches_one_later(self):
+        for clients, delay in ((2, 0), (2, .025), (2, .1), (3, .06)):
+            with self.subTest(clients=clients, delay=delay):
+                def travel(slot, now):
+                    return delay if slot == 2 else 0
+
+                sim = AdaptiveSession(ticks=80, clients=clients, kmax=8, up=travel, down=travel, forward=True).run()
+                self.assertEqual(sim.barrier.summary()['verdict'], 'pass')
+                self.assert_exact(sim)
+                for c in sim.clients.values():
+                    self.assertEqual((c.stopped, c.completed, max(c.applied)), ('NGSTOP', 80, 80))
+                if delay >= .06:
+                    self.assertGreater(sim.clients[2].fwd_runs, 0)
+
     def test_forwarding_takes_reports_past_the_permits_and_makes_no_changes(self):
         # A client that did not say NGFWDON before the plan keeps the session on round trips: no window, nothing forwarded.
         b, out, now = measured_barrier(rtt=.05, kmax=8, forward=True)
