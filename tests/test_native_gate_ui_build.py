@@ -1135,6 +1135,30 @@ class LongTransferTests(unittest.TestCase):
         lua.execute("SM.haschanges=false;B.frame(92);SM.haschanges=true;SM.constructionplan=plan(5);SM.buttonConfirm()")
         self.assertEqual(list(uirep.values(g.confirms)), [5])
 
+    def test_new_builder_waits_until_a_superseded_draft_has_been_discarded(self):
+        lua, g = self.held_plan()
+        lua.execute("""
+          PLANNED='00000000000000aa'
+          gate.ui_build_planned=function(id) return PLANNED,2 end
+          env.getElapsedTime=function() return 7 end
+          SM.buildstorage=77;SM.holomap=2;SM.constructionvessels={};SM.refresh=nil
+          reads=0
+          C.GetNumAssignedConstructionVessels=function(storage)
+            assert(storage==77);reads=reads+1;return 1
+          end
+          commit(1,5001,1,40)
+          PLANNED='00000000000000cc';B.frame(41)
+          SM.buttonConfirm()
+          draft_size=#SM.constructionplan
+          refresh_before_cancel=SM.refresh
+          reads_before_cancel=reads
+          SM.haschanges=false;B.frame(42)
+        """)
+        self.assertIsNone(g.B.confirm_held)
+        self.assertEqual(list(uirep.values(g.confirms)), [20])
+        self.assertEqual((g.draft_size, g.reads_before_cancel, g.refresh_before_cancel), (23, 0, None))
+        self.assertEqual((g.reads, g.SM.refresh), (1, 6))
+
     def test_only_a_changed_shared_station_with_the_old_draft_still_open_is_held(self):
         for case in ('unrelated', 'rejected', 'factions', 'unchanged', 'reopened'):
             with self.subTest(case=case):
