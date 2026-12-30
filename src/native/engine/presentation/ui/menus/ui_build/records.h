@@ -62,8 +62,9 @@ static const char *uibuild_sale_ship(unsigned slot, const uibuild_claim *c, uint
 }
 
 /* The whole batch has already passed the batch check. Only the two component arguments of
- * a contiguous sale are read here. No other claim is decoded ahead of time. */
-static int uibuild_sale_check(uibuild_rx *x, unsigned slot, uint64_t tick, char *what, size_t capacity,
+ * a contiguous sale are read here. Leave the status row to uibuild_step: this helper requires
+ * a validated batch and a real slot, which the standalone status dump cannot provide. */
+static int uibuild_sale_check(uibuild_rx *x, unsigned slot, uint64_t tick, const char **declined,
                               const char **why) {
     const unsigned head = uibuild_record_head();
     unsigned at = x->at, next = x->record + 1;
@@ -116,9 +117,7 @@ static int uibuild_sale_check(uibuild_rx *x, unsigned slot, uint64_t tick, char 
         uibuild_fold(x, 0, 2);
         InterlockedIncrement64(&uibuild_records_skipped);
     }
-    status_row row = status_begin(what, capacity);
-    status_word(&row, "SellPlayerShip");
-    status_text(&row, "skipped", reason);
+    *declined = reason;
     return 1;
 }
 
@@ -169,7 +168,13 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
     }
     if (kind == 'L') {
         if (id == 2) { /* TransferMoneyToPlayer */
-            int sale = uibuild_sale_check(x, slot, tick, what, capacity, why);
+            const char *declined = NULL;
+            int sale = uibuild_sale_check(x, slot, tick, &declined, why);
+            if (sale > 0) {
+                status_row row = status_begin(what, capacity);
+                status_word(&row, "SellPlayerShip");
+                status_text(&row, "skipped", declined);
+            }
             if (sale) {
                 return sale;
             }
