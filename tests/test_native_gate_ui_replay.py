@@ -179,6 +179,62 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(lua.eval("select(2,K.decode_call('0105'..string.format('%016x',100)..'00000000',ctx))"), 'mismatch')
 
 
+class ConnectionTagTests(unittest.TestCase):
+    """Only stock connection queries, once per UI session, before any local input."""
+    def frames(self, setup="", *, slot=1, slots=2, first=1, ship=123):
+        lua, g = client(RUNTIME=ship)
+        lua.execute("""
+          calls={};tags={};known={}
+          gate.pilot_ship=function(k) assert(k==1);return RUNTIME end
+          C.IsComponentOperational=function(id) return id==RUNTIME end
+          C.IsComponentClass=function(id,cls) return id==RUNTIME and cls=='ship' end
+          env.HasTag=function(id,connection,tag)
+            assert(ids[id]==tostring(RUNTIME) and connection=='space')
+            calls[#calls+1]=tag
+            if tag=='ship' then return true end
+            if not known[tag] then known[tag]=true;tags[#tags+1]=tag end
+            return false
+          end
+          gate.ui_replay_lua=function(tick) calls[#calls+1]='apply:'..tick end
+        """+setup)
+        lua.execute(f"""
+          S=new_session({{slots={slots},own_slot={slot},coop=true}})
+          first=S.frame({first})
+          second=S.frame({first+1})
+        """)
+        self.assertEqual((g.first, g.second), ('PUIREP_1:x', 'PUIREP_1:x'))
+        self.assertFalse(values(g.stock_calls)+values(g.pushed))
+        return g
+
+    def test_same_queries_on_host_and_guest_before_first_apply(self):
+        for slot, runtime in ((1, 123), (2, 9876)):
+            g = self.frames(slot=slot, ship=runtime)
+            self.assertEqual(values(g.calls), ['ship', 'uisfx_eventm', 'uisfx_hud', 'apply:1', 'apply:2'])
+            self.assertEqual(values(g.tags), ['uisfx_eventm', 'uisfx_hud'])
+
+    def test_first_local_frame_of_a_joiner_even_with_existing_names(self):
+        for known, added in (("", ['uisfx_eventm', 'uisfx_hud']), ("known.uisfx_hud=true", ['uisfx_eventm']),
+                             ("known.uisfx_hud=true;known.uisfx_eventm=true", [])):
+            g = self.frames(known, slot=3, slots=4, first=4801)
+            self.assertEqual(values(g.calls), ['ship', 'uisfx_eventm', 'uisfx_hud', 'apply:4801', 'apply:4802'])
+            self.assertEqual(values(g.tags), added)
+
+    def test_no_unverified_component_or_fallback_to_the_local_cockpit(self):
+        for setup in ("gate.pilot_ship=nil", "gate.pilot_ship=function() return nil end",
+                      "gate.pilot_ship=function() return 0 end", "C.IsComponentOperational=function() return false end",
+                      "C.IsComponentClass=function() return true end", "C.IsComponentClass=function() return false end",
+                      "env.HasTag=nil", "env.ConvertStringToLuaID=nil", "C.IsComponentOperational=nil"):
+            self.assertEqual(values(self.frames(setup, slot=2).calls), ['apply:1', 'apply:2'])
+        self.assertEqual(values(self.frames(slots=1).calls), ['apply:1', 'apply:2'])
+
+    def test_no_retry_after_a_missing_connection_or_throwing_api(self):
+        for failure in ("return false", "error('no connection')", "return 1"):
+            g = self.frames("env.HasTag=function(_,_,tag) calls[#calls+1]=tag;"+failure+" end")
+            self.assertEqual(values(g.calls), ['ship', 'apply:1', 'apply:2'])
+        g = self.frames("env.HasTag=function(_,_,tag) calls[#calls+1]=tag;if tag=='ship' then return true end end")
+        self.assertEqual(values(g.calls), ['ship', 'uisfx_eventm', 'apply:1', 'apply:2'])
+
+
 class SessionTests(unittest.TestCase):
     def test_a_told_place_is_a_row_when_it_matters_and_one_line_when_the_ship_is_elsewhere(self):
         lua, g = client()
@@ -1245,6 +1301,25 @@ class ProbeTests(unittest.TestCase):
     def clients(self, **extra):
         cfg = dict(native_gate_pilot_present=True, native_gate_runtime_ids=True, native_gate_ui_replay=True, **extra)
         return [self.stock.StockClient(k, slots_all=True, prelude=PROBE_MOCK, **cfg) for k in (1, 2)]
+
+    def test_connection_queries_on_the_mocked_gate_leave_inputs_and_receipts_unchanged(self):
+        baseline, pair = self.clients(), self.clients()
+        for c in baseline+pair:
+            c.lua.execute("gate.pilot_ship=function(k) return 100+k end")
+        for c in pair:
+            c.lua.execute("""
+              checks={}
+              require('ffi').C.IsComponentClass=function(id,cls) return id==101 and cls=='ship' end
+              HasTag=function(id,connection,tag)
+                checks[#checks+1]=state.issued..':'..id..':'..connection..':'..tag
+                return tag=='ship'
+              end
+            """)
+        self.assertEqual(self.stock.run(pair, 12), self.stock.run(baseline, 12))
+        for c, old in zip(pair, baseline):
+            self.assertEqual(c.errors(), [])
+            self.assertEqual(c.values('checks'), ['1:101:space:ship', '1:101:space:uisfx_eventm', '1:101:space:uisfx_hud'])
+            self.assertEqual(c.values('hashes'), old.values('hashes'))
 
     def test_arming_the_section_and_the_receipt(self):
         clients = self.clients()
