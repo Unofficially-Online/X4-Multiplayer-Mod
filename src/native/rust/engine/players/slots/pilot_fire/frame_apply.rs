@@ -27,9 +27,10 @@ fn flown_by_other(slot: u32) -> bool {
             && (2..=c_api::slot_count()).any(|k| k != slot && c_api::at_helm(k, ship))
 }
 
-/// Before anybody leases: every slot whose last ship another player flies now lets its guns and launchers go. Two
-/// leases of one gun: the later slot's trigger is written over the earlier one's, and the first lease found gives the
-/// aim. False: the session stops (pfire_yield).
+/// Before anybody leases: every slot whose last ship another player flies now, or whose player left its controls (the
+/// main guns are its captain's then, as in X4), lets its guns and launchers go. Two leases of one gun: the later slot's
+/// trigger is written over the earlier one's, and the first lease found gives the aim. False: the session stops
+/// (pfire_yield).
 fn yield_flown(tick: u64) -> bool {
     if tick < c_api::pilot_start() {
         return true;
@@ -37,7 +38,11 @@ fn yield_flown(tick: u64) -> bool {
     for i in 0..c_api::slot_count() {
         let (f, launchers) = (&STATE.slots[i as usize], STATE.missiles[i as usize].count.get());
         let slot = i + 1;
-        if f.leased.get() == 0 && launchers == 0 || !flown_by_other(slot) {
+        if f.leased.get() == 0 && launchers == 0 {
+            continue;
+        }
+        let other = flown_by_other(slot);
+        if !other && !c_api::left_controls(slot) {
             continue;
         }
         let s = c_api::slot_at(i);
@@ -51,7 +56,8 @@ fn yield_flown(tick: u64) -> bool {
         }
         f.leased.set(0);
         f.count.set(0);
-        STATE.counts.yielded.bump();
+        let count = if other { &STATE.counts.yielded.other } else { &STATE.counts.yielded.captain };
+        count.bump();
     }
     true
 }
@@ -67,8 +73,8 @@ fn slot_step(i: usize, tick: u64) -> bool {
         }
         return true; // absent: its guns stay its AI's
     }
-    if flown_by_other(slot) {
-        return true; // on foot, its last ship another player's now
+    if flown_by_other(slot) || c_api::left_controls(slot) {
+        return true; // its last ship is another player's now, or its captain's
     }
     if (STATE.stock_mask.get() >> i) & 1 != 0 {
         return true; // test: a stock reference, X4's own controllers

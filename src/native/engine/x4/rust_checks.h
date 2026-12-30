@@ -3669,6 +3669,7 @@ uint64_t x4pfire_layout_pfire_gun(uint32_t index);
 uint64_t x4pfire_layout_pfire_slot(uint32_t index);
 uint64_t x4pfire_layout_pfire_missile_slot(uint32_t index);
 uint64_t x4pfire_layout_pfire_second_counts(uint32_t index);
+uint64_t x4pfire_layout_pfire_yields(uint32_t index);
 uint64_t x4pfire_layout_pfire_why_entry(uint32_t index);
 int64_t x4ppred_const_PREDICT_AXES(void);
 int64_t x4ppred_const_PREDICT_HORIZON_MAX(void);
@@ -38293,6 +38294,21 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pfire_layout_pfire_second_counts(7u) != (uint64_t)(offsetof(pfire_second_counts, no_target))) {
         printf("rust shells: players/slots/pilot_fire: pfire_second_counts: offsetof(pfire_second_counts, no_target) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pfire_layout_pfire_yields(0u) != (uint64_t)(sizeof(pfire_yields))) {
+        printf("rust shells: players/slots/pilot_fire: pfire_yields: sizeof(pfire_yields) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pfire_layout_pfire_yields(1u) != (uint64_t)(offsetof(pfire_yields, other))) {
+        printf("rust shells: players/slots/pilot_fire: pfire_yields: offsetof(pfire_yields, other) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pfire_layout_pfire_yields(2u) != (uint64_t)(offsetof(pfire_yields, captain))) {
+        printf("rust shells: players/slots/pilot_fire: pfire_yields: offsetof(pfire_yields, captain) differs\n");
         abort();
     }
     ++checked;

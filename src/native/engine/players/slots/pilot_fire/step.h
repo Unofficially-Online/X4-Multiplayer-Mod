@@ -16,8 +16,9 @@ static unsigned char pfire_wanted(const pilot_slot *s, unsigned slot, uint64_t t
     return s->driving && (s->record.buttons & 1) && !(s->record.mode & PILOT_MODE_TRAVEL);
 }
 
-/* The triggers of this step (PFIRE_PRIMARY, _SECONDARY, _SCANNING): the primary one as pfire_wanted has it, and with both
- * triggers the record's secondary one and the scan mode, for a slot flown through the stock path. */
+/* The triggers of this step (PFIRE_PRIMARY, _SECONDARY, _SCANNING): the primary one as pfire_wanted has
+ * it, and with both triggers the record's secondary one and the scan mode, for a slot flown through the
+ * stock path. */
 static unsigned char pfire_triggers(const pilot_slot *s, unsigned slot, uint64_t tick) {
     unsigned char triggers = pfire_wanted(s, slot, tick) ? PFIRE_PRIMARY : 0;
     if (!pfire_both() || pfire_mode != PFIRE_RECORD || pilot_slot_silent(slot, tick, pilot_delay)) {
@@ -31,9 +32,9 @@ static unsigned char pfire_triggers(const pilot_slot *s, unsigned slot, uint64_t
 
 /* ---- Two slots, one ship ---- */
 
-/* The ship slot `slot` flew last and has left, with another player at its controls now: its guns are that player's.
- * Asked of players 2..N alone: X4's one player is refused such a ship, unless it was given to them. And a ship given to
- * another player is not the slot's any more whoever sits in it, an AI captain too. */
+/* The ship slot `slot` flew last and has left, with another player at its controls now: its guns are that
+ * player's. Asked of players 2..N alone: X4's one player is refused such a ship, unless it was given to
+ * them. And a ship given to another player is not the slot's any more whoever sits in it, a captain too. */
 static int pfire_flown_by_other(unsigned slot) {
     const unsigned char *ship = pilot_slots[slot - 1].object;
     if (uitrade_ship_given(slot, ship)) {
@@ -46,13 +47,17 @@ static int pfire_flown_by_other(unsigned slot) {
     }
     return 0;
 }
-/* Before anybody leases: every slot whose last ship another player flies now lets its guns and launchers go. Two
- * leases of one gun: the later slot's trigger is written over the earlier one's, and the first lease found gives
- * the aim. 0: the session stops. */
+/* Before anybody leases: every slot whose last ship another player flies now, or whose player left its
+ * controls, lets its guns and launchers go. Two leases of one gun: the later slot's trigger is written over
+ * the earlier one's, and the first lease found gives the aim. 0: the session stops. */
 static int pfire_yield(uint64_t tick) {
     for (unsigned i = 0; tick >= pilot_start && i < pilot_slot_count; i++) {
         pfire_slot *f = &pfire_slots[i];
-        if ((!f->leased && !pfire_missiles[i].count) || !pfire_flown_by_other(i + 1)) {
+        if (!f->leased && !pfire_missiles[i].count) {
+            continue;
+        }
+        const int other = pfire_flown_by_other(i + 1);
+        if (!other && !pfire_left_controls(i + 1)) {
             continue;
         }
         if (pfire_missiles[i].count && pfire_both()) {
@@ -65,7 +70,7 @@ static int pfire_yield(uint64_t tick) {
         }
         f->leased = 0;
         f->count = 0;
-        ++pfire_yielded;
+        ++*(other ? &pfire_yielded.other : &pfire_yielded.captain);
     }
     return 1;
 }
@@ -94,8 +99,8 @@ static int pfire_before_release(void) {
             }
             continue; /* absent: its guns stay its AI's */
         }
-        if (pfire_flown_by_other(i + 1)) {
-            continue; /* on foot, its last ship another player's now */
+        if (pfire_flown_by_other(i + 1) || pfire_left_controls(i + 1)) {
+            continue; /* its last ship is another player's now, or its captain's */
         }
         if (pfire_stock_mask >> i & 1u) {
             continue; /* test: a stock reference, X4's own controllers */

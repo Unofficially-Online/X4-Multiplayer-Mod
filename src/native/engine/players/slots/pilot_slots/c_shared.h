@@ -18,6 +18,10 @@ static int pslot_at_helm(unsigned k, const unsigned char *ship) {
     return ship && k >= 2 && k <= PILOT_SLOTS && pslots[k].seated && !pslots[k].walking && !pslots[k].at_post &&
            pslots[k].ship == ship;
 }
+/* Slot k (2..N) has left the controls of the ship it flew last: on foot, or at another post (world state). */
+static int pslot_off_helm(unsigned k) {
+    return k >= 2 && k <= PILOT_SLOTS && pslots[k].seated && (pslots[k].walking || pslots[k].at_post);
+}
 /* The slots' life (frame thread; arming on the UI thread before tick 1). */
 static int pslot_armed, pslot_hook_installed, pslot_pins_checked;
 static unsigned pslot_mask; /* slots 2..N (bit s-1), as pstk_slot_mask */

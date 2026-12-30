@@ -103,6 +103,10 @@ typedef struct {
 typedef struct {
     uint64_t held, none, guns, fired, started, launching, no_target;
 } pfire_second_counts;
+/* Leases let go: another player sits at the controls of the slot's last ship; its own player left them. */
+typedef struct {
+    uint64_t other, captain;
+} pfire_yields;
 typedef void (*pfire_shoot_at_fn)(void *, void *, void *, unsigned char, float, unsigned char);
 /* Why a slot's ship had no gun to lease (pfire_why, the status's e<k>=). */
 typedef struct {
@@ -115,6 +119,7 @@ typedef struct {
 /* ui_replay.h: P_1 or slot k's P_k */
 static const unsigned char *uirep_slot_player(unsigned slot);
 static int pslot_at_helm(unsigned k, const unsigned char *ship); /* pilot_slots/c_shared.h */
+static int pslot_off_helm(unsigned k);                           /* the same */
 static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
 static uint64_t paim_receipt_take(void); /* players/input/pilot_aim.h: the aims since the last receipt */
 static int patk_arm(void);

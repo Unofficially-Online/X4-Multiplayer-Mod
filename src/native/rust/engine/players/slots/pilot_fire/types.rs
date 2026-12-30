@@ -217,6 +217,16 @@ impl MissileSlot {
     }
 }
 
+/// Leases let go (C's pfire_yields; status yielded=, captains=).
+#[repr(C)]
+pub struct Yields {
+    /// Another player sits at the controls of the slot's last ship.
+    pub other: Cell<u64>,
+    /// The slot's player left the controls: the guns are the captain's.
+    pub captain: Cell<u64>,
+}
+x4::cell_struct!(Yields { other, captain });
+
 /// What one player's secondary trigger did (C's pfire_second_counts; status 2nd<k>=).
 #[repr(C)]
 pub struct SecondCounts {

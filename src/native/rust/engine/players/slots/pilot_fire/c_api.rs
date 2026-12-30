@@ -19,7 +19,7 @@ use super::state::STATE;
 use super::triggers_write::{end, restore};
 use super::types::{
     AHEAD, AT_TARGET, DOMAIN, FireSlot, GUNS, Gun, MissileSlot, PRIMARY, SCANNING, SECONDARY, SecondCounts,
-    WhyEntry, mode,
+    WhyEntry, Yields, mode,
 };
 use super::{fire_arm, frame_apply, guns_read, missiles_apply, receipt_write, status_write, trigger_compute};
 
@@ -125,6 +125,12 @@ pub fn slot_resolved(s: Address) -> bool {
 /// Slot `k` (2..N, 1-based) sits at the controls of `ship` now.
 pub fn at_helm(k: c_uint, ship: Address) -> bool {
     is(at_helm_c(k, ship))
+}
+
+/// The player of slot `slot` (1-based) has left the controls of the ship it flew last: on foot, or at another post
+/// (pfire_left_controls).
+pub fn left_controls(slot: c_uint) -> bool {
+    is(left_controls_c(slot))
 }
 
 /// The ship slot `slot` (1-based) flew last is another player's company's now, and they sit at no post in it.
@@ -260,7 +266,7 @@ x4::c_api! {
         pfire_relets: u64 = STATE.counts.relets;
         pfire_follow_taken: u64 = STATE.counts.follow_taken;
         pfire_follow_left: u64 = STATE.counts.follow_left;
-        pfire_yielded: u64 = STATE.counts.yielded;
+        pfire_yielded: Yields = STATE.counts.yielded;
         pfire_last_tick: u64 = STATE.last.tick;
         pfire_last_slot: c_uint = STATE.last.slot;
         pfire_last_gun: c_uint = STATE.last.gun;
@@ -319,6 +325,7 @@ x4::c_api! {
         fn slot_fire_button_c(s: Address) -> c_int = "(((const pilot_slot *)s)->record.buttons & 1) != 0";
         fn slot_travel_c(s: Address) -> c_int = "(((const pilot_slot *)s)->record.mode & PILOT_MODE_TRAVEL) != 0";
         fn at_helm_c(k: c_uint, ship: Address) -> c_int = "pslot_at_helm(k, ship)";
+        fn left_controls_c(slot: c_uint) -> c_int = "pfire_left_controls(slot)";
         fn ship_given_c(slot: c_uint, ship: Address) -> c_int = "uitrade_ship_given(slot, ship)";
         fn slot_saved(i: c_uint) -> u64 = "pilot_slots[i].saved";
         fn slot_silent_c(slot: c_uint, tick: u64) -> c_int = "pilot_slot_silent(slot, tick, pilot_delay)";
@@ -375,6 +382,7 @@ x4::c_api! {
                                                 launchers: launchers };
         type pfire_second_counts = SecondCounts { held: held, none: none, guns: guns, fired: fired, started: started,
                                                   launching: launching, no_target: no_target };
+        type pfire_yields = Yields { other: other, captain: captain };
         type pfire_why_entry = WhyEntry { groups: groups, active: active, ids: ids, vtable: vtable, found: found,
                                           under: under };
     }

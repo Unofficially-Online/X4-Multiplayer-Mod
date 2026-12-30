@@ -51391,6 +51391,12 @@ void x4pfire_c_issued(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_FIRE
+void x4pfire_c_left_controls_c(void);
+void x4pfire_c_left_controls_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_FIRE
 void x4pfire_c_now_into_c(void);
 void x4pfire_c_now_into_c(void) {
     __builtin_trap();

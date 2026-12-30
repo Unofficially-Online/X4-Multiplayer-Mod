@@ -4,7 +4,7 @@
 use x4::{AtomicI64, CText, Cell};
 
 use super::c_api::{FindFn, PILOT_SLOTS, ShootAtFn};
-use super::types::{FireSlot, MissileSlot, SecondCounts, WhyEntry, mode};
+use super::types::{FireSlot, MissileSlot, SecondCounts, WhyEntry, Yields, mode};
 
 /// The step's counters (MoveWorker); `cleared` at the stop, the receipt's fields on the UI thread (slot 6).
 #[repr(C)]
@@ -45,8 +45,8 @@ pub struct Counts {
     pub follow_taken: Cell<u64>,
     /// Guns let go as they left the active group.
     pub follow_left: Cell<u64>,
-    /// Leases let go because another player sits at the controls of the slot's last ship.
-    pub yielded: Cell<u64>,
+    /// Leases let go.
+    pub yielded: Yields,
     /// Missile launchers given a target.
     pub missile_starts: Cell<u64>,
     /// Missile launchers stopped.
@@ -156,7 +156,7 @@ pub static STATE: State = State {
         relets: Cell::new(0),
         follow_taken: Cell::new(0),
         follow_left: Cell::new(0),
-        yielded: Cell::new(0),
+        yielded: Yields { other: Cell::new(0), captain: Cell::new(0) },
         missile_starts: Cell::new(0),
         missile_stops: Cell::new(0),
         missile_empty: Cell::new(0),

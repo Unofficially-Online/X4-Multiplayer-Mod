@@ -166,6 +166,26 @@ trigger, given the ship shoots.
 
 Status: `yielded=` how often a slot let go. Not in the native Linux gate yet.
 
+## The guns of a ship its player left are its captain's (2026-12-29)
+
+A player's report on 0.29.6: a miner with a mining laser as main gun, told to mine, looks at its asteroid and stalls. By
+READING: X4's script tells such a ship's guns to shoot once and then waits until the rock is broken. In a ship a player had
+flown last the slot still held the lease, on foot as well, and `pfire_replaced` threw the captain's controller out and put
+ours back, at rest, unless the gun was in a shot just then. A fighting captain asks again and again and so still shoots
+(stall-fighter-0296f14r, 29 Dec: its Xenon died, the gun taken back 19 times); the miner's captain asks once for a rock.
+In X4 the player's controllers go with the player.
+
+Now a slot leases only while its player is at the controls (`pfire_left_controls`): on foot, or at another post of a ship
+(a gunner's seat too), the triggers are cleared, the launchers stopped and the lease ends in that step. Player 1 by the foot
+states (`pfoot_stands`, `PFOOT_POST`, and `PFOOT_LEAVING` without a PlayerController: the one step in which they get up
+from another post, found in review, else the captain's gun was taken for that step), players 2..N by the seats' record (`pslot_off_helm`), both the same on every client at
+a step. Docked in the pilot's seat counts as at the controls. A save made on foot starts without a lease. Sitting down again
+leases as at the start: a gun in a shot makes it wait. Our controller, at rest, stays in the gun until the captain's order
+puts its own in its place. An order given before has asked once already: it has to be given again.
+
+Status: `captains=` how often a slot let go for this. Before, the captain's order stood as `large_target/sim` or
+`multiple/sim` in `last_replaced=`; `retaken=` alone says nothing, it rises in ordinary play too (`none`, `player`).
+
 ## The stock reference test
 
 native_gate_pilot_fire_stock (test only): the slots whose guns are never leased keep X4's own controllers, so X4's own

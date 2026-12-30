@@ -7,7 +7,7 @@ static int pfire_status(char *out, size_t capacity) {
             out, capacity,
             "mode=%s armed=%d frames=%llu tick=%llu triggered=%llu installs=%llu replaced_at_lease=%llu lease_waits=%llu "
             "replaced_by_sim=%llu retaken=%llu retake_waits=%llu trigger_restored=%llu guns_lost=%llu let_go=%llu relets=%llu "
-            "follow=%llu/%llu both=%d missiles=%llu/%llu/%llu/%llu yielded=%llu "
+            "follow=%llu/%llu both=%d missiles=%llu/%llu/%llu/%llu yielded=%llu captains=%llu "
             "last_replaced=t%llu/s%u/g%u/%s/%s filled=%llu/t%llu cleared=%llu firing=%u receipt=%016llx stage=%s failures=%lld",
             pfire_mode == PFIRE_RECORD   ? "record"
             : pfire_mode == PFIRE_SCRIPT ? "script"
@@ -21,7 +21,8 @@ static int pfire_status(char *out, size_t capacity) {
             (unsigned long long)pfire_relets, (unsigned long long)pfire_follow_taken,
             (unsigned long long)pfire_follow_left, pfire_both(), (unsigned long long)pfire_missile_starts,
             (unsigned long long)pfire_missile_stops, (unsigned long long)pfire_missile_empty,
-            (unsigned long long)pfire_missile_no_target, (unsigned long long)pfire_yielded,
+            (unsigned long long)pfire_missile_no_target, (unsigned long long)pfire_yielded.other,
+            (unsigned long long)pfire_yielded.captain,
             (unsigned long long)pfire_last_tick, pfire_last_slot, pfire_last_gun, pfire_last_class,
             pfire_last_local ? "local" : "sim",
             (unsigned long long)pfire_filled, (unsigned long long)pfire_filled_tick,

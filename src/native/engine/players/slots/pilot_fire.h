@@ -12,8 +12,8 @@
  * controller, the one the AI's <shoot> installs (no target, gimbals at rest). Every step, before the
  * component walk, the trigger is written from the record. A controller the simulation changed on every PC
  * is taken back; one that may differ on this PC alone (the local player's ship, a player controller class)
- * fails closed. The window's end and every stop clear the triggers that are still ours. A slot on foot keeps the
- * guns of the ship it flew last, until another player sits down at that ship's controls. */
+ * fails closed. The window's end and every stop clear the triggers that are still ours. A slot whose player
+ * left the controls lets the guns go: they are the captain's, until the player sits down there again. */
 
 /* Entry points (Lua methods in determinism/physics/hit_native/hit_native_lua.h; other callers named).
  *   pfire_arm(mode)                   gate.pilot_fire: UI thread, before the first tick; pilot_attack.h too
@@ -45,7 +45,7 @@
 
 /* Parts, in include order (each needs only the ones above it):
  *   pilot_fire/types.h     X4's code and data, the pins, the gun and slot records, the neighbours' functions
- *   pilot_fire/c_shared.h  the frame's game time reader (C in both builds)
+ *   pilot_fire/c_shared.h  the frame's game time, who left the controls (C in both builds)
  *   pilot_fire/guns.h      X4 lookups, which guns, the lease, who changed a leased gun
  *   pilot_fire/missiles.h  the missile launchers: at the slot's soft target, unguided ones straight ahead
  *   pilot_fire/step.h      the trigger a slot wants, and the step at path_release
@@ -87,7 +87,8 @@ static unsigned pfire_stock_mask;
 static uint64_t pfire_frames, pfire_tick, pfire_triggered, pfire_lease_waits, pfire_installs,
         pfire_replaced_at_lease, pfire_cleared, pfire_receipt_tick, pfire_receipt, pfire_replaced_by_sim,
         pfire_retaken, pfire_retake_waits, pfire_trigger_restored, pfire_guns_lost, pfire_let_go,
-        pfire_relets, pfire_follow_taken, pfire_follow_left, pfire_yielded;
+        pfire_relets, pfire_follow_taken, pfire_follow_left;
+static pfire_yields pfire_yielded;
 /* The last replacement seen: tick, slot (1-based), gun index, class, local. */
 static uint64_t pfire_last_tick;
 static unsigned pfire_last_slot, pfire_last_gun;

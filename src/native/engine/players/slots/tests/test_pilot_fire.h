@@ -867,16 +867,18 @@ static void test_pilot_fire(void) {
         memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));
         test_pfire_controller_count = 0;
     }
-    /* A ship another player flew last: the one on foot keeps its guns until somebody sits down at the controls, then
-     * they are that player's alone, whichever of the two numbers is higher; the launchers too. The one on foot in a ship
-     * nobody flies, or whose new pilot sits at another post, keeps them. */
+    /* A player who left the controls, for their feet or for another post, leaves the guns to the ship's captain, and has
+     * them back on sitting down there again. When another player sits down at the controls the guns are that player's
+     * alone, whichever of the two numbers is higher; the launchers too. */
     {
         static const unsigned pairs[4][2] = {{3, 2}, {2, 3}, {1, 2}, {2, 8}}; /* on foot, at the controls */
         const unsigned saved_families = uirep_families;
-        const int saved_both = pfire_both_on;
+        const int saved_both = pfire_both_on, saved_foot = pfoot_armed;
+        const unsigned saved_state = pfoot_state;
+        unsigned char *const saved_controller = pnat_controller;
         static pslot_slot saved_seats[PILOT_SLOTS + 1];
         memcpy(saved_seats, pslots, sizeof(pslots));
-        pfire_yielded = 0;
+        memset(&pfire_yielded, 0, sizeof(pfire_yielded));
         for (unsigned t = 0; t < 4; t++) {
             static unsigned char ship[0x800], other[0x800], gun[0x400], launcher[0x400], group[0x18];
             static uint64_t id[1] = {0x5002};
@@ -903,35 +905,87 @@ static void test_pilot_fire(void) {
             memset(pilot_slots, 0, sizeof(pilot_slots));
             memset(pslots, 0, sizeof(pslots));
             pilot_slot_count = 8;
-            pilot_start = 100;
+            pilot_start = 90;
             pilot_stop = 200;
-            /* the walker left the ship, the pilot flies another one: the guns are held, at rest */
-            pilot_slots[walker - 1] = (pilot_slot){.saved = 0x71, .object = ship, .resolved = 1};
+            /* the walker flies the ship, the pilot another one: the guns are the walker's */
+            pilot_slots[walker - 1] =
+                    (pilot_slot){.saved = 0x71, .object = ship, .resolved = 1, .driving = 1};
+            pilot_slots[walker - 1].record.buttons = 1;
             pilot_slots[pilot - 1] =
                     (pilot_slot){.saved = 0x72, .object = other, .resolved = 1, .driving = 1};
             pilot_slots[pilot - 1].record.buttons = 1;
-            pslots[walker].seated = pslots[walker].walking = 1;
+            pslots[walker].seated = 1;
             pslots[walker].ship = ship;
             pslots[pilot].seated = 1;
             pslots[pilot].ship = other;
-            stats.issued = pilot_frame_tick = 100;
+            pfoot_armed = 1;
+            pfoot_state = PFOOT_SEATED;
+            stats.issued = pilot_frame_tick = 95;
             assert(pfire_before_release() && left->leased && left->count == 1 && !flies->leased &&
-                   pfire_yielded == 3 * t);
+                   !pfire_yielded.captain);
             memcpy(&c, gun + PFIRE_CONTROLLER, 8);
-            assert(c && !c[PFIRE_FLAG]);
-            /* the pilot in the ship, but at another post: as before */
+            assert(c && c[PFIRE_FLAG] == 1);
+            /* up on their feet, the trigger still held: let go in the same step; the captain's controller stays */
+            unsigned char *captain = NULL, *now = NULL;
+            uint64_t list[3] = {0};
+            const unsigned fired = test_pfire_stops;
+            const uint64_t retaken = pfire_retaken;
+            pslots[walker].walking = walker != 1;
+            pfoot_state = walker == 1 ? PFOOT_WALKING : PFOOT_SEATED;
+            stats.issued = pilot_frame_tick = 96;
+            assert(pfire_before_release() && !left->leased && !left->count && !c[PFIRE_FLAG] &&
+                   pfire_yielded.captain == 1);
+            test_pfire_shoot_at(gun, other, list, 0, 0.0f, 0);
+            memcpy(&captain, gun + PFIRE_CONTROLLER, 8);
+            assert(captain && captain != c);
+            stats.issued = pilot_frame_tick = 97;
+            assert(pfire_before_release() && !left->leased && !flies->leased);
+            /* at another post: still the captain's */
+            pslots[walker].walking = 0;
+            pslots[walker].at_post = walker == 1 ? 0 : 5;
+            pfoot_state = walker == 1 ? PFOOT_POST : PFOOT_SEATED;
+            stats.issued = pilot_frame_tick = 98;
+            assert(pfire_before_release() && !left->leased && !flies->leased);
+            /* player 1 getting up from there, a step without a PlayerController: still the captain's */
+            pnat_controller = NULL;
+            pfoot_state = walker == 1 ? PFOOT_LEAVING : PFOOT_SEATED;
+            stats.issued = pilot_frame_tick = 98;
+            assert(pfire_before_release() && !left->leased && !flies->leased);
+            memcpy(&now, gun + PFIRE_CONTROLLER, 8);
+            assert(now == captain && test_pfire_stops == fired && pfire_retaken == retaken &&
+                   pfire_yielded.captain == 1);
+            /* back at the controls: the guns are the player's again, and stay so while X4 still has to take the
+             * PlayerController of one who gets up */
+            pslots[walker].at_post = 0;
+            pfoot_state = PFOOT_SEATED;
+            stats.issued = pilot_frame_tick = 99;
+            assert(pfire_before_release() && left->leased && left->count == 1 &&
+                   test_pfire_stops == fired + 1);
+            memcpy(&c, gun + PFIRE_CONTROLLER, 8);
+            assert(c && c != captain && c[PFIRE_FLAG] == 1);
+            pnat_controller = c;
+            pfoot_state = walker == 1 ? PFOOT_LEAVING : PFOOT_SEATED;
+            assert(pfire_before_release() && left->leased && c[PFIRE_FLAG] == 1);
+            pslots[walker].walking = walker != 1;
+            pfoot_state = walker == 1 ? PFOOT_WALKING : PFOOT_SEATED;
+            pilot_slots[walker - 1].driving = 0;
+            stats.issued = pilot_frame_tick = 100;
+            assert(pfire_before_release() && !left->leased && !flies->leased && !c[PFIRE_FLAG] &&
+                   pfire_yielded.captain == 2);
+            /* the pilot in the ship, but at another post: nobody's */
             pilot_slots[pilot - 1].object = ship;
             pslots[pilot].ship = ship;
             pslots[pilot].at_post = 5;
             stats.issued = pilot_frame_tick = 101;
-            assert(pfire_before_release() && left->leased && flies->leased && pfire_yielded == 3 * t);
+            assert(pfire_before_release() && !left->leased && !flies->leased && !c[PFIRE_FLAG] &&
+                   pfire_yielded.other == 2 * t);
             /* at the controls: the guns are theirs in the same step, and shoot in every step from there on */
             pslots[pilot].at_post = 0;
             for (uint64_t step = 102; step < 106; step++) {
                 stats.issued = pilot_frame_tick = step;
                 assert(pfire_before_release() && !left->leased && !left->count && flies->leased &&
                        flies->count == 1 && c[PFIRE_FLAG] == 1 && flies->guns[0].flag == 1 &&
-                       pfire_yielded == 3 * t + 1);
+                       pfire_yielded.other == 2 * t);
             }
             /* a trigger the walker still had set, and a launcher it still had at work, go with the lease */
             *left = *flies;
@@ -941,27 +995,30 @@ static void test_pilot_fire(void) {
             const unsigned stops = test_pfire_stops;
             stats.issued = pilot_frame_tick = 106;
             assert(pfire_before_release() && !left->leased && !pfire_missiles[walker - 1].count &&
-                   test_pfire_stops == stops + 1 && c[PFIRE_FLAG] == 1 && pfire_yielded == 3 * t + 2);
+                   test_pfire_stops == stops + 1 && c[PFIRE_FLAG] == 1 && pfire_yielded.other == 2 * t + 1);
             pfire_both_on = 1;
             uirep_families = UIREP_FAMILY_WEAPONS | UIREP_FAMILY_MISSILES;
             pfire_missiles[walker - 1].count = 1;
             pfire_missiles[walker - 1].launchers[0] = (pfire_gun){.object = launcher, .runtime = 0x5003};
             stats.issued = pilot_frame_tick = 107;
             assert(pfire_before_release() && !pfire_missiles[walker - 1].count &&
-                   test_pfire_stops == stops + 2 && c[PFIRE_FLAG] == 1 && pfire_yielded == 3 * t + 3);
+                   test_pfire_stops == stops + 2 && c[PFIRE_FLAG] == 1 && pfire_yielded.other == 2 * t + 2);
             pfire_both_on = 0;
             uirep_families = UIREP_FAMILY_WEAPONS;
-            /* the pilot gets up as well: nobody flies it, both hold it at rest again, as before */
+            /* the pilot gets up as well: nobody flies it, its guns are its captain's */
             pslots[pilot].walking = 1;
             pilot_slots[pilot - 1].driving = 0;
             stats.issued = pilot_frame_tick = 108;
-            assert(pfire_before_release() && left->leased && flies->leased && !c[PFIRE_FLAG] &&
-                   pfire_yielded == 3 * t + 3);
+            assert(pfire_before_release() && !left->leased && !flies->leased && !c[PFIRE_FLAG] &&
+                   pfire_yielded.other == 2 * t + 2 && pfire_yielded.captain == 3);
+            pfire_yielded.captain = 0;
         }
+        pfire_yielded.captain = 12;
         static char status[4096];
-        assert(pfire_status(status, sizeof(status)) && strstr(status, " yielded=12 last_replaced="));
-        /* A ship player 2 gave to player 1, who flies it. While it counts as player 2's their trigger, at rest, is
-         * written over player 1's; given, its guns are player 1's alone, and they stay so when nobody flies it. */
+        assert(pfire_status(status, sizeof(status)) &&
+               strstr(status, " yielded=8 captains=12 last_replaced="));
+        /* A ship player 2 gave to player 1, who flies it: a lease player 2 still has ends with the gift, the guns are
+         * player 1's alone, and they stay so when nobody flies it. */
         {
             static unsigned char ship[0x800], gun[0x400], group[0x18], anchor[0x30], node[0x60];
             static uint64_t id[1] = {0x5012};
@@ -993,23 +1050,26 @@ static void test_pilot_fire(void) {
             pilot_slots[1] = (pilot_slot){.saved = 0x72, .object = ship, .resolved = 1};
             pslots[2].seated = pslots[2].walking = 1;
             pslots[2].ship = ship;
-            pfire_yielded = 0;
+            pfoot_armed = 1;
+            pfoot_state = PFOOT_SEATED;
+            pfire_yielded.other = 0;
             stats.issued = pilot_frame_tick = 110;
-            assert(pfire_before_release() && left->leased && flies->leased && !pfire_yielded);
+            assert(pfire_before_release() && !left->leased && flies->leased && !pfire_yielded.other);
             memcpy(&c, gun + PFIRE_CONTROLLER, 8);
-            assert(c && !c[PFIRE_FLAG]);
+            assert(c && c[PFIRE_FLAG] == 1);
+            *left = *flies;
             uitrade_owner_fn = test_pfire_owner;
             fpres_anchor_test = test_pfire_anchor;
             assert(uitrade_company_keep(2, "x4lan_player2") == 1 && uitrade_ship_given(2, ship) == 1);
             for (uint64_t step = 111; step < 114; step++) {
                 stats.issued = pilot_frame_tick = step;
                 assert(pfire_before_release() && !left->leased && !left->count && flies->leased &&
-                       flies->count == 1 && c[PFIRE_FLAG] == 1 && pfire_yielded == 1);
+                       flies->count == 1 && c[PFIRE_FLAG] == 1 && pfire_yielded.other == 1);
             }
             pilot_slots[0].driving = 0;
             pilot_slots[0].record.buttons = 0;
             stats.issued = pilot_frame_tick = 114;
-            assert(pfire_before_release() && !left->leased && !c[PFIRE_FLAG] && pfire_yielded == 1);
+            assert(pfire_before_release() && !left->leased && !c[PFIRE_FLAG] && pfire_yielded.other == 1);
             assert(uitrade_company_keep(2, "") == 1 && !uitrade_ship_given(2, ship));
             uitrade_owner_fn = owner_was;
             fpres_anchor_test = anchor_was;
@@ -1020,7 +1080,10 @@ static void test_pilot_fire(void) {
         memset(pilot_slots, 0, sizeof(pilot_slots));
         uirep_families = saved_families;
         pfire_both_on = saved_both;
-        pfire_yielded = 0;
+        pfoot_armed = saved_foot;
+        pnat_controller = saved_controller;
+        pfoot_state = saved_state;
+        memset(&pfire_yielded, 0, sizeof(pfire_yielded));
         pfire_missile_stops = pfire_follow_taken = pfire_follow_left = pfire_guns_lost = pfire_lease_waits = 0;
         test_pfire_object_count = 0;
         memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));

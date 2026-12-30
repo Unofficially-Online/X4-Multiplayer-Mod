@@ -27811,6 +27811,11 @@ X4_API int x4pfire_c_at_helm_c(unsigned k, unsigned char *ship) {
     (void)ship;
     return pslot_at_helm(k, ship);
 }
+X4_API int x4pfire_c_left_controls_c(unsigned slot);
+X4_API int x4pfire_c_left_controls_c(unsigned slot) {
+    (void)slot;
+    return pfire_left_controls(slot);
+}
 X4_API int x4pfire_c_ship_given_c(unsigned slot, unsigned char *ship);
 X4_API int x4pfire_c_ship_given_c(unsigned slot, unsigned char *ship) {
     (void)slot;
