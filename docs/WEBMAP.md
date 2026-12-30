@@ -1,5 +1,7 @@
 # Local universe map
 
+**Use this view only in games where everyone agrees to share the whole map.** The session save can reveal unexplored stations and ships belonging to other companies. A local pilot report can show another player's ship, sector and coordinates even if that player has never opened the map. This includes neutral and hostile companies. The loopback address limits who can open the web page on the network. The page has no in-game visibility or consent filter.
+
 Add `--webmap` to an existing `x4ls lobby`, `host`, `join` or `play` command on each computer that wants a map. For a launcher started by a shortcut, set `X4LS_WEBMAP=1` in its environment before starting the game. Leave it unset to skip the local map. Use the launcher and the game overlay from the same build. Rebuild older overlays to include the Lua exporter.
 
 The launcher prints a loopback URL when it starts watching the local X4 clients. On Windows the loading window also offers **Open map** while it is visible. You can reopen the same page during play from the same checkout or kit. These examples use a source checkout.
