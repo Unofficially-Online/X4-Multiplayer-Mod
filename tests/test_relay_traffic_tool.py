@@ -57,3 +57,18 @@ class TrafficReport(unittest.TestCase):
         self.assertIsNone(changed['slots'])
         self.assertFalse(stable['attribution_uncertain'])
         self.assertEqual(stable['slots']['1']['out_bytes'], 25)
+
+    def test_unassigned_heartbeat_does_not_remove_slot_estimates(self):
+        traffic = Traffic(0)
+        peers = {1: ('localhost', 100)}
+        for size in (400, 200):
+            traffic.note(peers[1], size, True)
+        traffic.note(('localhost', 101), 46, False)
+        a = traffic.row(1200, peers, 40)
+        traffic.note(peers[1], 500, True)
+        traffic.note(('localhost', 101), 46, False)
+        b = traffic.row(2400, peers, 80)
+        first, next_interval = intervals([a, b])
+        self.assertEqual(first['slots']['1']['out_bytes'], 600)
+        self.assertEqual(next_interval['slots']['1']['out_bytes'], 500)
+        self.assertEqual(next_interval['slots']['-']['in_bytes'], 46)
