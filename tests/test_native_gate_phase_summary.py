@@ -159,6 +159,27 @@ class SummaryPhasesTests(unittest.TestCase):
         self.assertEqual([row.split()[0] for row in found['phases']], ['tick=1800', 'tick=3600'])
         self.assertEqual(reportsummary.timing(None, self.log(()), None), {})
 
+    def test_fractional_maximum_from_lua_in_both_report_paths(self):
+        samples = [phases_line(300).replace('700/1500', '7240/1423198.125'),
+                   phases_line(600).replace('700/1500', '7280/12000')]
+        path = self.root / 'engine-output.log'
+        path.write_text(''.join(samples))
+        self.assertIn('probe=7.26/1423', '\n'.join(report_pace.engine_lines(path)))
+        (self.root / 'files').mkdir()
+        rows = [s.split('PHASES ')[1].strip() for s in samples]
+        (self.root / 'files/summary.json').write_text(json.dumps({'slot': 1, 'players': 2,
+                                                                 'timing': {'relay_pace': [], 'phases': rows}}))
+        out = []
+        report_pace.report(self.root, out=out.append)
+        self.assertIn('probe=7.26/1423', '\n'.join(out))
+
+    def test_invalid_times_do_not_contribute_to_the_mean_or_peak(self):
+        bad = ('0/', '0/NaN', '0/inf', '0/1e9', '0/1.2.3', '0/100/2', '0//2000', '0/-3000.1', '0/+3000',
+               '0/1000ms', '0.5/5000', '-1/28', '/0', '0/' + '9'*400, '0/10.', '0/.5', '0/²')
+        rows = [{'probe': value} for value in bad]
+        self.assertNotIn('probe=', report_pace.phase_table(rows)[0])
+        self.assertIn('probe=1.00/4', report_pace.phase_table(rows + [{'probe': '1000/3999.7'}])[0])
+
     def test_report_pace_reads_the_summary(self):
         (self.root / 'files').mkdir()
         rows = [phases_line(t).split('PHASES ')[1].strip() for t in (1800, 3600)]

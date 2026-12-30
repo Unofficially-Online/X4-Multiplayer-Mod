@@ -237,6 +237,8 @@ def parse(log):
     replayed calls, stops."""
     out = {'steps': {}, 'end': None, 'ops': {}, 'money': [], 'applied': [], 'unapplied': [], 'built': [], 'stops': [], 'rows': [], 'refused': {}}
     for line in rig.read_lines(log):
+        if 'NATIVE_GATE TICK_RATE_ARMED ' in line or 'NATIVE_GATE TICK_RATE ' in line:
+            out.setdefault('seta_rates', []).append(line.strip())
         if 'NATIVE_GATE STOP' in line or 'PILOT_STOP_WHY' in line or 'FOOT_FIGURE_REFUSED' in line:
             out['stops'].append(line.split('[X4LAN] ')[-1][:300])
         if ' giveback=' in line or ' helm2=' in line:   # scenario apcrewl: the foot slots' and the helm's status, the last row wins
@@ -478,7 +480,7 @@ def common_checks(check, clients, logs, run_dir, expected=(), expected_stops=())
 
 
 WATCH_FROM, WATCH_EVERY = 300, 300      # ticks into the window: the first reading, and the stride
-CAPTURE_EVERY = 1800                    # the clients hash the whole world every so many ticks (the digest's world part)
+CAPTURE_EVERY = 1800                    # nominal wait for the runner; only WORLD_HASH rows prove a capture
 
 
 def watch_rows(ops, minutes):
@@ -597,12 +599,29 @@ def relay_released(run_dir):
     return last
 
 
+def world_captures(worlds, end):
+    """Compare actual publications through the relay cutoff. The initial snapshot alone proves no later capture."""
+    captures = []
+    for tick in sorted(set().union(*worlds)):
+        if end is not None and tick > end:
+            break
+        states = [world.get(tick) for world in worlds]
+        if None in states:
+            return captures, 'missing, malformed or duplicate WORLD_HASH at tick %d' % tick
+        if len(set(states)) != 1:
+            return captures, 'WORLD_HASH differs at tick %d' % tick
+        if tick > 1:
+            captures.append(tick)
+    return captures, ''
+
+
 def sync_check(check, logs, run_dir, need_capture=False):
     # As station_walk_test.py: which part of the digest differed. The world, the records and the inputs must agree at
     # every tick; any step the relay saw mismatching (the runtime ID word included, healed or not) fails it too.
-    parts = [rig.digest_parts(path) for path in logs]
+    worlds = [{} for _ in logs]
+    parts = [rig.digest_parts(path, world=world) for path, world in zip(logs, worlds)]
     _, mismatch, _ = rig.relay_state(run_dir)
-    if all(parts):
+    if parts and all(parts):
         differ = {}
         both = sorted(set(parts[0]).intersection(*parts[1:]))
         # feature matrix rule: records compared up to the relay's last released tick (main 13 Dec): a client
@@ -617,23 +636,36 @@ def sync_check(check, logs, run_dir, need_capture=False):
             getattr(check, 'note', lambda *a: None)('after end', "ticks %d..%d logged after the relay's last released tick %d: not scored%s" % (
                 tail[0], tail[-1], end, ('; they differ in ' + '+'.join(late)) if late else ''))
         for tick in both:
-            for name in parts[0][tick]:
-                if name != 'hash' and any(parts[0][tick][name] != other[tick].get(name) for other in parts[1:]):
+            for name in set().union(*(client[tick] for client in parts)):
+                if name != 'hash' and any(parts[0][tick].get(name) != other[tick].get(name) for other in parts[1:]):
                     differ.setdefault(name, []).append(tick)
         hard = {name: ticks for name, ticks in differ.items() if name != 'rid'}
         relay = relay_split(mismatch, differ)
-        captures = len([tick for tick in both if tick % CAPTURE_EVERY == 0])
-        check('in sync', not hard and not relay and (captures > 0 or not need_capture), relay if relay and not hard else
-              'world, records and inputs agree at all %d ticks both clients logged (to tick %d; %d captures of the whole world)' %
-              (len(both), both[-1] if both else 0, captures) if not hard and (captures or not need_capture) else
-              'the run ended before the first capture of the whole world (tick %d): records and inputs agree at the %d ticks logged' % (CAPTURE_EVERY, len(both)) if not hard else
-              '; '.join('%s differs at %d ticks from tick %d' % (name, len(ticks), ticks[0]) for name, ticks in sorted(hard.items())) +
-              ('; ' + relay if relay else ''))
+        captures, problem = world_captures(worlds, end)
+        errors = ['%s differs at %d ticks from tick %d' % (name, len(ticks), ticks[0]) for name, ticks in sorted(hard.items())]
+        if relay:
+            errors.append(relay)
+        if not both:
+            errors.append('no shared DIGEST_PARTS ticks')
+        elif need_capture:
+            missing = set().union(*parts).difference(both, tail)
+            missing = [tick for tick in missing if end is None or tick <= end]
+            if missing:
+                errors.append('missing DIGEST_PARTS on a client at tick %d' % min(missing))
+        if problem:
+            errors.append(problem)
+        elif need_capture and not captures:
+            errors.append('no shared WORLD_HASH after tick 1')
+        check('in sync', not errors, '; '.join(errors) if errors else
+              'digest parts agree at %d shared ticks (last %d), %d shared WORLD_HASH rows after tick 1%s' %
+              (len(both), both[-1], len(captures), ' (last %d)' % captures[-1] if captures else ''))
         if 'world' in hard:          # which objects: the captures' per-object rows
             for line in world_difference(logs, hard['world'][0]):
                 print(line)
         if 'rid' in differ:
             check.note('ids', 'the runtime ID word differed at %d ticks, first %d (not counted as a failure)' % (len(differ['rid']), differ['rid'][0]))
+    elif need_capture:
+        check('in sync', False, relay_split(mismatch, {}) or 'missing DIGEST_PARTS for one or more clients')
     else:
         check('in sync', mismatch is None, 'no digest mismatch' if mismatch is None else 'first mismatch at tick %d, %d mismatching ticks' % mismatch)
 
@@ -1697,7 +1729,6 @@ class MapDrag:
     marks = ('open_look', 'info_look')
     sets = ('native_gate_world_hash_stride=300',)
     LIMIT = 26000
-    state = {}
 
     @staticmethod
     def options(s):
@@ -1748,7 +1779,7 @@ class MapDrag:
         """The run loop's hook (every 3 s): while the map is shown on its client, drags across it; once the map's last
         look answered, the pointer over the information menu; ended at that menu's last look (or with the run)."""
         import threading
-        state = MapDrag.state
+        state = vars(a).setdefault('_drag', {})
         steps = clients[a.who]['steps']
         if state.get('thread') is None and steps.get('open_look') and not a.no_drag and len(pids) >= a.who:
             state['stop'] = threading.Event()
@@ -1760,7 +1791,6 @@ class MapDrag:
             state['stop'].set()
         # One capture of the map while it is dragged and one of the menu (an independent count of picture changes).
         now = time.time()
-        state['run_dir'] = run_dir
         if a.capture and state.get('thread') is not None and len(pids) >= a.who:
             state.setdefault('since', now)
             if 'map' not in state.get('captured', ()) and state.get('phase') != 'menu' and now - state['since'] > 60:
@@ -1833,26 +1863,79 @@ class MapDrag:
                 time.sleep(0.3)
                 if not menu:
                     m.put(x0, y0, 1, win.WM_LDOWN)
-                    time.sleep(0.12)
-                for i in range(1, 91):
-                    x, y = x0 + (x1 - x0) * i // 90, y0 + (y1 - y0) * i // 90
-                    m.put(x, y, flag)
-                    log.write('%.6f,%s,%d,%d,%d\n' % (time.time(), 'menu' if menu else 'map', x, y, flag))
-                    time.sleep(0.02)
-                if not menu:
-                    time.sleep(0.1)
-                    m.put(x1, y1, 0, win.WM_LUP)
-                m.put(x1, y1)
-                m.last = (x1, y1)
-                time.sleep(0.8)
-        except Exception as error:          # the input is extra: the run's report says what the session did
+                try:
+                    if not menu:
+                        time.sleep(0.12)
+                    for i in range(1, 91):
+                        if state['stop'].is_set() or (not menu and state.get('phase') == 'menu'):
+                            break
+                        x, y = x0 + (x1 - x0) * i // 90, y0 + (y1 - y0) * i // 90
+                        m.put(x, y, flag)
+                        log.write('%.6f,%s,%d,%d,%d\n' % (time.time(), 'menu' if menu else 'map', x, y, flag))
+                        time.sleep(0.02)
+                finally:
+                    if not menu:
+                        m.put(*m.last, 0, win.WM_LUP)
+                m.put(*m.last)
+                state['stop'].wait(0.8)
+        except Exception as error:
             log.write('# stopped: %s\n' % error)
         finally:
-            log.close()
             try:
                 win.release(pid)
-            except Exception:
-                pass
+            except Exception as error:
+                log.write('# release failed: %s\n' % error)
+            log.close()
+
+    @staticmethod
+    def stop(a):
+        state = getattr(a, '_drag', None)
+        if state and state.get('thread'):
+            state['stop'].set()
+            state['thread'].join(timeout=5)
+            if state['thread'].is_alive():
+                return False
+            del a._drag
+        return True
+
+    @staticmethod
+    def run_report(check, logs, run_dir, a):
+        """Menu visibility alone cannot show whether the input worker ran or stopped on a failed post."""
+        if a.no_drag:
+            return
+        if not MapDrag.stop(a):
+            check('drags', False, 'mouse worker still running')
+            return
+        if not run_dir:
+            check('drags', False, 'need --run for drags.csv (or --no-drag for a zoom-only run)')
+            return
+        path = Path(run_dir) / 'drags.csv'
+        last, moves = {}, {'map': 0, 'menu': 0}
+        try:
+            with path.open(encoding='utf-8') as stream:
+                if next(stream, '').strip() != 'time,phase,x,y,flags':
+                    raise ValueError('missing drag log header')
+                for line in stream:
+                    if line.startswith('#'):
+                        raise ValueError(line.strip())
+                    _, phase, x, y, flags = line.strip().split(',')
+                    if phase == 'question':
+                        continue
+                    if phase not in moves or flags != ('1' if phase == 'map' else '0'):
+                        raise ValueError('unexpected drag phase or buttons: ' + line.strip())
+                    point = int(x), int(y)
+                    if phase in last and point != last[phase]:
+                        moves[phase] += 1
+                    last[phase] = point
+        except (OSError, ValueError) as error:
+            check('drags', False, 'drags.csv: %s' % error)
+            return
+        check('drags', all(moves.values()), 'posted position changes: map %d (held), menu %d (free)' %
+              (moves['map'], moves['menu']))
+        for name in ('map', 'mapcrop', 'menu'):
+            got = MapDrag.capture_rate(Path(run_dir) / ('capture-%s.md5' % name))
+            if got and got[2] > 0:
+                check.note('capture', '%s: %d window updates in %.1f s, %d of them a changed picture (%.1f a second)' % (name, got[0], got[2], got[1], got[1] / got[2]))
 
     @staticmethod
     def report(check, clients, a):
@@ -1887,11 +1970,6 @@ class MapDrag:
                    (a.who, last.get('mode'), len(moving), fps[len(fps) // 2] if fps else 0, fps[-1] if fps else 0, age[len(age) // 2] if age else 0,
                     ui[len(ui) // 2] if ui else 0, len(ui), last.get('passes'), last.get('ui_mean_us'), last.get('maps'), last.get('map'),
                     last.get('moved'), last.get('age_us')))
-        for name in ('map', 'mapcrop', 'menu'):          # the window captures in the run directory
-            run_dir = MapDrag.state.get('run_dir')
-            got = MapDrag.capture_rate(run_dir / ('capture-%s.md5' % name)) if run_dir else None
-            if got:
-                check.note('capture', '%s: %d window updates in %.1f s, %d of them a changed picture (%.1f a second)' % (name, got[0], got[2], got[1], got[1] / got[2]))
 
 
 # ---- helpers of the fleet scenarios --------------------------------------------------------------------------------
@@ -5366,6 +5444,10 @@ class Apart:
         return bool(getattr(a, 'together', False)) or k == Apart.leaver(a)
 
     @staticmethod
+    def returns(k, a):
+        return k == Apart.leaver(a) and not getattr(a, 'together', False) and bool(getattr(a, 'return_after', None))
+
+    @staticmethod
     def chain(k, a):
         leaves, together = Apart.leaves(k, a), bool(getattr(a, 'together', False))
         back = together and bool(getattr(a, 'back', False))
@@ -5376,7 +5458,7 @@ class Apart:
                 [('away', 'op', 'goto_obj', a.away, [0, 0, side * 3000] if together else 3000),
                  ('arrived', 'poll', '^sector=' + getattr(a, 'arrive', 'cluster_08'), 5, 600, 'place')] if leaves else \
                 [('hold', 'wait', 600), ('here', 'op', 'place')]          # the other one is gone by now
-        if leaves and not together and getattr(a, 'return_after', None):   # back home, nothing more (see the option)
+        if Apart.returns(k, a):   # back home, nothing more (see the option)
             return first + [('stay', 'wait', a.return_after), ('home', 'op', 'goto_obj', a.home, 3000),
                             ('home_at', 'poll', '^sector=' + a.home_cluster, 5, 600, 'place'), ('home_stay', 'wait', 4800)]
         ram = [] if a.no_ram else [
@@ -5425,7 +5507,17 @@ class Apart:
                     'moved with the other into another cluster' if getattr(a, 'together', False) else 'left for another cluster') if leaves else 'stayed in the start sector'
             if leaves:
                 there = last_answer(c, 'arrived', 'sector=')
-                check('apart', bool(there), 'player %d %s: %s' % (k, role, there['text'][:90] if there else shown(c, 'arrived')))
+                away = getattr(a, 'arrive', 'cluster_08')
+                check('apart', Apart.in_sector(there, away), 'player %d %s (expected %s): %s' % (
+                    k, role, away, there['text'][:90] if there else shown(c, 'arrived')))
+                if Apart.returns(k, a):
+                    home = last_answer(c, 'home_at', 'sector=')
+                    elapsed = home['tick'] - there['tick'] if home and there else None
+                    check('return', Apart.in_sector(home, a.home_cluster) and elapsed is not None and elapsed >= a.return_after
+                          and rig.field(home['text'], 'sector') != rig.field(there['text'], 'sector'),
+                          'player %d expected %s at least %d ticks after arrival (observed %s): %s' %
+                          (k, a.home_cluster, a.return_after, elapsed, shown(c, 'home_at')))
+                    continue
             if not a.no_ram:
                 rows = [r for r in answers(c, 'ram') + answers(c, 'ram_end') if r['ok'] and r['text'].startswith('d=')]
                 dist = [(r['tick'], int(rig.field(r['text'], 'd') or -1), int(rig.field(r['text'], 'speed') or -1)) for r in rows
@@ -5460,6 +5552,13 @@ class Apart:
                       k, len(rows), first[1] if first else '-', first[3] if first else 0, low[3] if low else 0,
                       ': FELL THROUGH THE FLOOR' if fell else '', still_room, still_station, '' if on else ' (NOT ON THE STATION: back in its ship?)')
                   if rows else 'player %d: no figure row outside its ship (%s)' % (k, shown(c, 'still')))
+
+
+    @staticmethod
+    def in_sector(row, expected):
+        # A poll also logs intermediate misses with ok=true. Match the requested cluster or full sector.
+        sector = rig.field(row['text'], 'sector') if row else None
+        return bool(sector and (sector == expected or sector.startswith(expected + '_')))
 
 
 # ---- dock pair ------------------------------------------------------------------------------------------------------
@@ -12699,7 +12798,8 @@ class Seta:
         return out
 
     @staticmethod
-    def report(check, clients, a):
+    def report(check, clients, a, run_dir=None):
+        from action_seta_time import schedule, seconds
         looks = {k: Seta.looks(clients[k]) for k in PLAYERS}
         own = ('activity', 'sector', 'autopilot')
         common = sorted(set(looks[1]).intersection(*(set(looks[k]) for k in PLAYERS[1:])))
@@ -12711,6 +12811,12 @@ class Seta:
                                                                                  looks[1][differ[0][0]], looks[differ[0][1]][differ[0][0]]))
         rows = looks[1]
         ticks = sorted(rows)
+        try:
+            rates = schedule(clients, PLAYERS, run_dir, ticks[-1] if ticks else 0)
+        except ValueError as exc:
+            check('rate', False, str(exc))
+            return
+        check.note('rate', 'first step and Hz: %s' % rates[:12])
         num = lambda r, key: int(float(r.get(key, '-1')))
         # The session's rule at every reading: running exactly while the present players' votes that count (asking, not
         # held by a cancel) meet it.
@@ -12758,15 +12864,16 @@ class Seta:
             if on != state:
                 state, since = on, t
             speed = float(rows[t].get('speed', '-1'))
-            if on and t - since >= Seta.UP + Seta.EVERY and speed != Seta.FACTOR:
+            settled = seconds(rates, since, t - Seta.EVERY)
+            if on and settled >= Seta.UP / 30 and speed != Seta.FACTOR:
                 wrong.append((t, speed))
-            if not on and t - since >= Seta.DOWN + Seta.EVERY and speed != 1.0:
+            if not on and settled >= Seta.DOWN / 30 and speed != 1.0:
                 wrong.append((t, speed))
         check('speed', not wrong, 'the speed was 6.0 at every settled reading while SETA ran and 1.0 at every other' if not wrong else
               '%d readings with another speed, the first at tick %d: %s' % (len(wrong), wrong[0][0], wrong[0][1]))
-        # The game time per tick: 6/30 s between two readings at full speed, 1/30 s between two at rest.
+        # Compare game time to the independent step schedule, including changes inside a reading interval.
         fast = slow = 0
-        fast_game = fast_ticks = 0.0
+        fast_game = fast_seconds = 0.0
         bad = []
         for t1, t2 in zip(ticks, ticks[1:]):
             r1, r2 = rows[t1], rows[t2]
@@ -12774,27 +12881,32 @@ class Seta:
                 g = float(r2['game']) - float(r1['game'])
                 s1, s2 = float(r1['speed']), float(r2['speed'])
             except (KeyError, ValueError):
+                bad.append((t2, math.nan))
                 continue
+            if not all(map(math.isfinite, (g, s1, s2))) or g <= 0:
+                bad.append((t2, g))
+                continue
+            base_seconds = seconds(rates, t1, t2)
             if s1 == s2 == Seta.FACTOR and r1.get('engaged') == r2.get('engaged') == '1':
                 fast += 1
                 fast_game += g
-                fast_ticks += t2 - t1
-                if abs(g - (t2 - t1) * Seta.FACTOR / 30) > 1e-6:
+                fast_seconds += base_seconds
+                if abs(g - base_seconds * Seta.FACTOR) > 1e-6:
                     bad.append((t2, g))
             elif s1 == s2 == 1.0 and r1.get('engaged') == r2.get('engaged') == '0':
                 slow += 1
-                if abs(g - (t2 - t1) / 30) > 1e-6:
+                if abs(g - base_seconds) > 1e-6:
                     bad.append((t2, g))
         alone = getattr(a, 'alone', None)
-        factor = fast_game / (fast_ticks / 30) if fast_ticks else 0.0
+        factor = fast_game / fast_seconds if fast_seconds else 0.0
         check('factor', not bad and (fast or alone),
               'game time per tick: %d spans at 6x (%.1f game s in %.1f s of steps: factor %.4f), %d spans at 1x, all exact' %
-              (fast, fast_game, fast_ticks / 30, factor, slow) if not bad and (fast or alone) else
+              (fast, fast_game, fast_seconds, factor, slow) if not bad and (fast or alone) else
               'no span at full speed' if not bad else '%d spans off, the first ending at tick %d: %.6f game s' % (len(bad), bad[0][0], bad[0][1]))
         if ticks:
             first, last = float(rows[ticks[0]]['game']), float(rows[ticks[-1]]['game'])
             check('game time', alone or (last - first) / 60 >= 10, '%.1f game minutes in %d ticks (%.1f minutes of steps)' %
-                  ((last - first) / 60, ticks[-1] - ticks[0], (ticks[-1] - ticks[0]) / 1800))
+                  ((last - first) / 60, ticks[-1] - ticks[0], seconds(rates, ticks[0], ticks[-1]) / 60))
         if alone and Seta.RULES.get(getattr(a, 'seta', 'all') or 'all', 1) == 1:
             check('alone', all(r.get('engaged') == '0' and r.get('speed') == '1.0000' for r in rows.values()),
                   'player %d voted alone: the session never ran SETA, speed 1 at all %d readings' % (alone, len(rows)))
@@ -15256,7 +15368,10 @@ def report(scenario, logs, run_dir, args):
             check('parked', bool(held(clients[k], 'parked', '^sector=')), 'player %d in another cluster: %s' % (k, shown(clients[k], 'park_look', 120)))
         PLAYERS = acting(args)
     try:
-        scenario.report(check, clients, args)
+        if scenario is Seta:
+            scenario.report(check, clients, args, run_dir=run_dir)
+        else:
+            scenario.report(check, clients, args)
         if hasattr(scenario, 'logs_report'):
             scenario.logs_report(check, logs, args)
         if hasattr(scenario, 'run_report'):   # a scenario that also reads the run folder (errors.log: how each X4 ended)
@@ -15411,6 +15526,8 @@ def run(scenario, args):
             outcome = 1 if report(scenario, logs, run_dir, args) else 0
             print('run %s; pictures in %s' % (run_dir, run_dir / 'shots'))
     finally:
+        if scenario is MapDrag:
+            MapDrag.stop(args)
         if not args.keep:
             subprocess.run([sys.executable, str(ROOT / 'tools/x4ls.py'), 'clean'], cwd=ROOT, env=env, capture_output=True, text=True)
             try:

@@ -25,6 +25,7 @@ folder, or any folder holding them. Local files only; nothing is sent or changed
 """
 import argparse
 import json
+import math
 import re
 import statistics
 import sys
@@ -139,10 +140,13 @@ def phase_table(rows, keep=8):
     means, maxes = defaultdict(list), defaultdict(int)
     for row in rows:
         for key, value in row.items():
-            mean, _, top = value.partition('/')
-            if top and mean.isdigit() and top.isdigit():
-                means[key].append(int(mean))
-                maxes[key] = max(maxes[key], int(top))
+            # Lua floors the window mean but preserves fractional microseconds in its maximum.
+            times = re.fullmatch(r'([0-9]+)/([0-9]+(?:\.[0-9]+)?)', value)
+            if times:
+                mean, top = map(float, times.groups())
+                if math.isfinite(mean) and math.isfinite(top):
+                    means[key].append(mean)
+                    maxes[key] = max(maxes[key], top)
     order = sorted(means, key=lambda k: -statistics.fmean(means[k]))
     out = ['    ' + ' '.join(f'{k}={statistics.fmean(means[k]) / 1000:.2f}/{maxes[k] / 1000:.0f}' for k in order) +
            '  (ms a step: mean/max)']

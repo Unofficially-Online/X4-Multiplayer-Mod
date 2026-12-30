@@ -1996,6 +1996,16 @@ class OpenEntryTests(unittest.TestCase):
 
 
 
+def world_row(tick, root='a'):
+    return ('[X4LAN] NATIVE_GATE WORLD_HASH tick=%d objects=10 present=9 changed=1 unknown_class=0 unknown_motion=1 '
+            'unknown_references=0 created=0 state=WORLD_IMPORTED_2:%d:10:%s' % (tick, tick, ':'.join([root * 64] * 4)))
+
+
+def sync_rows(ticks=(1, 2, 1799, 1800)):
+    rows = ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in ticks]
+    return rows + [world_row(1800)]
+
+
 def rows_of(steps, slot):
     """Log rows of a finished trade chain."""
     out, n = [], 0
@@ -2022,7 +2032,7 @@ class ReportTests(unittest.TestCase):
         paths = []
         for k in (1, 2):
             lines = rows_of(self.STEPS, k) + ['[X4LAN] NATIVE_GATE ' + x for x in self.MONEY + self.APPLIED]
-            lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 3, 1799, 1800)]          # to the first capture of the world
+            lines += sync_rows((1, 2, 3, 1799, 1800))          # to the first capture of the world
             # the watch: both players' holds read on this client at the same ticks (not in the presentation scope)
             lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=cargo ok=true result=amount=%d ware=foodrations wares=0 money=60000' % (t, n)
                       for t in (340, 640) for n in (0, 20)]
@@ -2074,7 +2084,7 @@ class ReportTests(unittest.TestCase):
                 for k in (1, 2):
                     s = steps(k, 'research_%s' % 'xy'[k - 1], earlier='research_x' if k == 2 else '')
                     lines = rows_of(change(k, s) if change else s, k)
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     lines += ['[X4LAN] NATIVE_GATE UI_GUARD_REFUSED tick=520 op=UpdateProduction group=build' + ('' if notice and k == 1 else ' quiet=1')]
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text('\n'.join(lines), encoding='utf-8')
@@ -2125,7 +2135,7 @@ class ReportTests(unittest.TestCase):
                 paths = []
                 for k in (1, 2):
                     lines = rows_of(change(k, steps[k]) if change else steps[k], k)
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     lines += ['[X4LAN] NATIVE_GATE UI_DOCKED_MENU kept=0 passed=0 person=1 via=tab'] if k == 2 else []
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=ship_look ok=true result=ship=%d at=1/2/3' % (t, s) for t in (340, 640) for s in (1, 2)]
                     path = Path(tmp)/('c%d.log' % k)
@@ -2240,6 +2250,30 @@ class ReportTests(unittest.TestCase):
             paths[0].write_text(paths[0].read_text().replace('j2=0:1', 'j2=0:0'))
             self.assertEqual(failures(), 6)  # all three on-foot observations failed for player 2
 
+    def test_apart_checks_the_trip_instead_of_docking_for_the_returning_player_only(self):
+        def row(tick, sector):
+            return {'tick': tick, 'ok': True, 'text': 'sector=' + sector + ' zone=z'}
+
+        def verdict(swap, arrival, home):
+            args = SimpleNamespace(swap=swap, return_after=900, home_cluster='cluster_14', arrive='cluster_08', no_ram=False)
+            k = 2 if swap else 1
+            steps = {'arrived': [arrival], 'home_at': [home] if home else []}
+            clients = {k: {'steps': steps}, 3 - k: {'steps': {}}}
+            result = []
+            action_tests.Apart.report(lambda name, ok, text: result.append((name, bool(ok))), clients, args)
+            # The other pilot still owes all four checks.
+            self.assertEqual([name for name, ok in result if name not in ('apart', 'return')], ['hull', 'docked', 'out', 'floor'])
+            return dict(result)
+
+        away = row(110, 'cluster_08_sector001_macro')
+        back = row(1010, 'cluster_14_sector001_macro')
+        for swap in (True, False):
+            good = verdict(swap, away, back)
+            self.assertTrue(good['apart'] and good['return'])
+            self.assertFalse(verdict(swap, row(110, 'cluster_080_sector001_macro'), back)['apart'])
+            for bad in (None, row(1009, 'cluster_14_sector001_macro'), row(1010, 'cluster_140_sector001_macro')):
+                self.assertFalse(verdict(swap, away, bad)['return'])
+
     def test_the_apart_report_wants_the_hull_and_the_floor_for_each_player(self):
         import contextlib
         import io
@@ -2270,7 +2304,7 @@ class ReportTests(unittest.TestCase):
                 paths = []
                 for k in (1, 2):
                     lines = rows_of(steps(k, through == k), k) + figures(k, fall == k)
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text('\n'.join(lines), encoding='utf-8')
                     paths.append(path)
@@ -2354,7 +2388,7 @@ class ReportTests(unittest.TestCase):
                     if sound and k == 2:
                         lines.append('[X4LAN] NATIVE_GATE SOUND_WATCH tick=%d start=ui_modes_scan_long_on emitter=0 n=2' % (500 + 1100))
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=ship_look ok=true result=ship=%d at=1/2/3' % (t, s) for t in (340, 640) for s in (1, 2)]
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     if bar:    # the autopilot bar: installed, shown, hidden, the other player's left out
                         lines.append('[X4LAN] NATIVE_GATE PLAYER_SOUND tick=5990 why=- installed=1 computer=1/1/4/2/0/111/0/0 bar=%d/%d/%d/%d' % bar)
                     path = Path(tmp)/('c%d.log' % k)
@@ -2635,7 +2669,7 @@ class ReportTests(unittest.TestCase):
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=mode_look ok=true result=%s scope=1' % (t, other_look(k, t))
                               for t in range(100, 3300 * players[-1] + 200, 10)]
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=ship_look ok=true result=ship=%d at=1/2/3' % (t, s) for t in (340, 640) for s in (1, 2)]
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text('\n'.join(lines), encoding='utf-8')
                     paths.append(path)
@@ -2674,7 +2708,7 @@ class ReportTests(unittest.TestCase):
         import io
         S = action_tests.Seta
 
-        def model(alone=None, bad=None, players=(1, 2)):
+        def model(alone=None, bad=None, players=(1, 2), switch=None):
             a = SimpleNamespace(alone=alone, clients=len(players))
             action_tests.set_players(len(players))
             keys = S.keys(a)
@@ -2696,17 +2730,19 @@ class ReportTests(unittest.TestCase):
                     want = False
                 if want != bool(engaged):
                     engaged, since, start = int(want), t, speed
-                n = S.UP if engaged else S.DOWN
+                hz = 20 if switch and t >= switch else 30
+                n = (S.UP if engaged else S.DOWN) * hz / 30
                 x = min(1.0, (t - since + 1) / n) if since else 1.0
                 target = S.FACTOR if engaged else 1.0
                 speed = target if x >= 1.0 else start + (target - start) * x * x * (3 - 2 * x)
-                game += speed / 30
+                game += speed / hz
                 if t % 10 == 0:
-                    rows[t] = (speed, engaged, sorted(asking), game)
+                    offset = .01 if bad == 'clock' and t == 1200 else 0
+                    rows[t] = (speed, engaged, sorted(asking), game + offset)
             return a, rows
 
-        def run(alone=None, bad=None, players=(1, 2)):
-            a, rows = model(alone, bad, players)
+        def run(alone=None, bad=None, players=(1, 2), switch=None):
+            a, rows = model(alone, bad, players, switch)
             with tempfile.TemporaryDirectory() as tmp:
                 paths = []
                 for k in players:
@@ -2720,10 +2756,16 @@ class ReportTests(unittest.TestCase):
                               'true' if S.COURSES[0][2] + 30 <= t <= S.COURSE_END else 'false')
                              for t, (speed, engaged, asking, game) in sorted(rows.items())]
                     lines.append('[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=10700 op=chain ok=true result=chain_end ok=true steps=3/3 scope=1')
+                    if switch:
+                        at = switch + int(bad == 'boundary')
+                        events = ['[X4LAN] NATIVE_GATE TICK_RATE_ARMED hz=30 pace=true']
+                        if not (bad == 'missing' and k == 2):
+                            events.append('[X4LAN] NATIVE_GATE TICK_RATE tick=%d hz=30->20 dynamic=1' % at)
+                        lines = events + lines
                     lines += ['[X4LAN] NATIVE_GATE SETA_NOTICE tick=%d text=%s' % (t, text) for t, text in
                               ((310, 'SETA: 1 of 2 voted, all needed - waiting for Tobi'), (910, 'SETA 6x (all voted)'),
                                (2410, 'SETA stopped: Tobi turned it off - every vote cleared'))]
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 1800, 3600)]
+                    lines += sync_rows((1, 1800, 3600))
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text(chr(10).join(lines), encoding='utf-8')
                     paths.append(path)
@@ -2758,6 +2800,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(n, 0, text)
         self.assertIn('same      ok   all 3 clients read the same SETA', text)
         self.assertIn('keys      ok   all %d SETA keys answered' % len(S.KEYS3), text)
+        n, text = run(switch=185)  # step 185 is 1/20 s, even though the bounding samples are at 180 and 190
+        self.assertEqual(n, 0, text)
+        self.assertIn('factor 6.0000', text)
+        for bad, label in (('clock', 'factor'), ('boundary', 'factor'), ('missing', 'rate')):
+            n, text = run(switch=185, bad=bad)
+            self.assertGreater(n, 0, text)
+            self.assertIn('%-9s FAIL' % label, text)
 
     def test_the_provoke_report_wants_hostility_fire_back_bail_and_claim_for_each_player(self):
         import contextlib
@@ -2781,7 +2830,7 @@ class ReportTests(unittest.TestCase):
                         lines.append('[Scripts] 41.0 *** [X4LAN] FRIENDLY_WATCH name=PV %d time=41 hull=1 owner=terran' % j)
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=friendly_look ok=true result=owner=terran hostile=false scope=1' % t for t in (300, 600)]
                     lines.append('[X4LAN] NATIVE_GATE PILOT_FIRE_STATUS fire=1 attacks=armed own=0 group=3 told=9 boosts=0/9/9')
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text('\n'.join(lines), encoding='utf-8')
                     paths.append(path)
@@ -2816,7 +2865,7 @@ class ReportTests(unittest.TestCase):
                              (t, name, n, t, text) for n, (name, t, text) in enumerate(steps, 1)]
                     lines.append('[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=1000 op=chain ok=true result=chain_end ok=true steps=10/10 scope=1')
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=ship_look ok=true result=ship=%d at=1/2/3' % (t, s) for t in (340, 640) for s in (1, 2)]
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     other = 2 if k == 1 else 1
                     lines.append('[X4LAN] NATIVE_GATE OWN_PREDICT_STATUS tick=1200 mode=present s%d: own=1 samples=1200 stale=40 frame_steps=2400/%d/180/400 '
                                  'resets=read:0,parent:2,jump:%d,ship:0,dead:0 ready=0000 s%d: own=0 samples=1200 stale=0 resets=read:0,parent:0,jump:600,ship:0,dead:0'
@@ -2879,7 +2928,7 @@ class ReportTests(unittest.TestCase):
                     lines = ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=chain ok=true result=step=%s n=%d at=%d ok=true %s scope=1' %
                              (t, name, n, t, text) for n, (name, t, text) in enumerate(steps, 1)]
                     lines.append('[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=20000 op=chain ok=true result=chain_end ok=true steps=5/5 scope=1')
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     lines.append('[X4LAN] NATIVE_GATE SAMPLE_SPIKE_ARMED ms=1000')
                     lines.append('[X4LAN] NATIVE_GATE HIGHWAY_PLAYERS_STOP installed=1 calls=9/9/9 follow=0 players=40 ids=40 recorded=18 '
                                  'released=0 stale=16 live=0 entries=3/16 table_full=%d no_highway=0 why=- check=ok' % (1 if bad == 'full' else 0))
@@ -2887,7 +2936,8 @@ class ReportTests(unittest.TestCase):
                         lines.append('[X4LAN] NATIVE_GATE SAMPLE_SPIKE tick=5400 dur_us=1350000 samples=135 lost=0 marks=')
                     if stall in ('census', 'spread'):       # hwseat1, 5 Dec: every client 1.1-1.3 s at each census tick
                         for t in (1800, 3600):
-                            lines.append('[X4LAN] NATIVE_GATE WORLD_HASH tick=%d objects=528456 present=433097 changed=39063' % t)
+                            if t == 3600:
+                                lines.append(world_row(t))
                             if stall == 'spread' and t == 3600:
                                 lines.append('[X4LAN] NATIVE_GATE WORLD_HASH_SPREAD tick=3600 spread=900 parts=900')
                             lines.append('[X4LAN] NATIVE_GATE SAMPLE_SPIKE tick=%d dur_us=1131040 samples=112 lost=0 marks=ui_move:109' % t)
@@ -3051,7 +3101,7 @@ class ReportTests(unittest.TestCase):
                     lines = ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=chain ok=true result=step=%s n=%d at=%d ok=true %s scope=1' %
                              (t + 3000 * (k - 1), name, n, t, text) for n, (name, t, text) in enumerate(steps, 1)]
                     lines.append('[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=chain ok=true result=chain_end ok=true steps=9/9 scope=1' % (3000 * k))
-                    lines += ['[X4LAN] NATIVE_GATE DIGEST_PARTS tick=%d hash=%d world=aa records=bb inputs=cc rid=dd' % (t, t) for t in (1, 2, 1799, 1800)]
+                    lines += sync_rows()
                     lines += ['[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=ship_look ok=true result=ship=%d at=1/2/3' % (t, s) for t in (340, 640) for s in (1, 2)]
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text('\n'.join(lines), encoding='utf-8')
@@ -3116,10 +3166,10 @@ class ReportTests(unittest.TestCase):
         self.assertIn('in sync   FAIL world differs at 1 ticks from tick 1800', text)
 
         def short(k, lines):          # a run that ends before the first capture of the world has compared no world
-            return [x for x in lines if 'DIGEST_PARTS tick=1799' not in x and 'DIGEST_PARTS tick=1800' not in x]
+            return [x for x in lines if 'tick=1799 ' not in x and 'tick=1800 ' not in x]
         n, text = self.failed(short)
         self.assertEqual(n, 1, text)
-        self.assertIn('in sync   FAIL the run ended before the first capture of the whole world (tick 1800)', text)
+        self.assertIn('in sync   FAIL no shared WORLD_HASH after tick 1', text)
 
         def stopped(k, lines):
             return lines[:5] + ['[X4LAN] NATIVE_GATE STOP reason=3'] if k == 1 else lines
@@ -3392,6 +3442,42 @@ class MapDragTests(unittest.TestCase):
                                                                     (open_at + 240, 240, 'onRenderTargetCombinedScrollUp')])
         self.assertTrue(all(open_at + 90 < e[0] and e[3] < close_at for e in zoom))   # only while the map is shown
         self.assertEqual([e for e in action_tests.MapDrag.plan(self.args(who=1))[1] if e[1] == 'every'], [])
+
+    def test_failed_map_move_releases_button_and_fails_the_recorded_run(self):
+        win = mock.Mock(WM_LDOWN=1, WM_LUP=2)
+        mouse = win.mouse.return_value
+        mouse.at.return_value = mouse.last = (50, 40)
+        mouse.put.side_effect = [None, None, OSError('move rejected'), None]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, {'ui_window_input': win}), \
+                mock.patch.object(action_tests.time, 'sleep'):
+            stop = mock.Mock()
+            stop.is_set.return_value = False
+            action_tests.MapDrag.drive(42, {'stop': stop}, Path(tmp))
+            mouse.put.assert_called_with(50, 40, 0, win.WM_LUP)
+            win.release.assert_called_once_with(42)
+            check = mock.Mock()
+            action_tests.MapDrag.run_report(check, [], Path(tmp), self.args())
+            self.assertFalse(check.call_args.args[1])
+            self.assertIn('move rejected', check.call_args.args[2])
+
+    def test_drags_require_posted_movement_and_a_clean_worker_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'drags.csv'
+            def result(no_drag=False):
+                check = mock.Mock()
+                action_tests.MapDrag.run_report(check, [], Path(tmp), self.args(no_drag=no_drag))
+                return check.call_args.args[1] if check.called else None
+            self.assertFalse(result())
+            self.assertIsNone(result(no_drag=True))
+            rows = 'time,phase,x,y,flags\n1,question,25,25,0\n2,map,50,40,1\n3,map,50,40,1\n'
+            path.write_text(rows)
+            self.assertFalse(result())
+            rows += '4,map,51,40,1\n5,menu,60,55,0\n6,menu,62,55,0\n'
+            path.write_text(rows)
+            self.assertTrue(result())
+            for tail in ('# stopped: PostMessageW failed\n', '7,map,52,'):
+                path.write_text(rows + tail)
+                self.assertFalse(result())
 
     def test_the_report_reads_the_ui_frames_rows(self):
         rows = ['[X4LAN] NATIVE_GATE UI_FRAMES tick=%d mode=on stage=running passes=%d ui_mean_us=900 maps=%d map=10/20/30 moved=9/19/29 '
@@ -3864,11 +3950,41 @@ class SyncVerdictTests(unittest.TestCase):
                 if way:
                     self.assertEqual(names.index('scout_way') + 1, names.index('scout'))
 
+    def test_world_evidence_comes_from_both_logs_not_the_nominal_schedule(self):
+        def result(first, second, *, digests=(1, 900, 1800), end=1800):
+            with tempfile.TemporaryDirectory() as tmp:
+                paths = [Path(tmp) / name for name in ('a.log', 'b.log')]
+                for path, rows in zip(paths, (first, second)):
+                    lines = ['NATIVE_GATE DIGEST_PARTS tick=%d world=a inputs=b' % t for t in digests]
+                    path.write_text('\n'.join(lines + rows) + '\n')
+                (Path(tmp) / 'relay.log').write_text('NATIVE_GATE tick=%d failure=none\n' % end)
+                check = self.Check()
+                action_tests.sync_check(check, paths, tmp, need_capture=True)
+                return check.results[0][1:]
+
+        base, early, later = world_row(1), world_row(900), world_row(1800)
+        self.assertFalse(result([], [])[0])
+        self.assertFalse(result([base], [base])[0])
+        self.assertFalse(result([early, later], [early])[0])
+        self.assertFalse(result([early], [world_row(900, 'b')])[0])
+        self.assertFalse(result([later], [later], end=1799)[0])
+        self.assertFalse(result([later], [later], digests=())[0])
+        extra = 'NATIVE_GATE DIGEST_PARTS tick=901 world=a inputs=b'
+        self.assertFalse(result([early], [early, extra])[0])
+        self.assertTrue(result([early], [early, extra], end=900)[0])
+        self.assertFalse(result([early], [early, extra.replace('901', '900') + ' motion=c'])[0])
+        for bad in ([early, early], [early[:-3]], [early.replace(':900:', ':999:')]):
+            self.assertFalse(result(bad, bad)[0])
+        ok, text = result([early], [early], digests=(1, 900), end=900)
+        self.assertTrue(ok, text)
+        self.assertIn('1 shared WORLD_HASH', text)
+        self.assertTrue(result([early, later], [early], end=900)[0])
+
     def sync(self, tmp, relay_row, rid_apart=()):
         logs = []
         for k in (1, 2):
             path = Path(tmp) / ('client%d.log' % k)
-            path.write_text(''.join('NATIVE_GATE DIGEST_PARTS tick=%d world=a records=b inputs=c rid=%s\n' % (
+            path.write_text(world_row(1800) + '\n' + ''.join('NATIVE_GATE DIGEST_PARTS tick=%d world=a records=b inputs=c rid=%s\n' % (
                 t, 'x%d' % k if t in rid_apart else 'r') for t in range(1800, 3601, 300)), encoding='latin1')
             logs.append(path)
         (Path(tmp) / 'relay.log').write_text('NATIVE_GATE tick=3600 failure=none%s\n' % relay_row, encoding='latin1')

@@ -221,12 +221,25 @@ def parse(log):
     return out
 
 
-def digest_parts(log):
-    """tick -> {part: value} of one client's DIGEST_PARTS rows (native_gate_digest_parts)."""
+def digest_parts(log, *, world=None):
+    """Read DIGEST_PARTS and optionally collect WORLD_HASH states in the same pass over a large client log."""
+    if world is not None:
+        from native_world_evidence import SUMMARY
     out = {}
     try:
         with open(log, 'rb') as f:
             for line in f:
+                if world is not None and b'NATIVE_GATE WORLD_HASH ' in line:
+                    summary = SUMMARY.search(line.decode('latin1'))
+                    if summary:
+                        tick = int(summary[1])
+                        valid = tick > 0 and tick not in world and summary[1] == summary[9] and summary[2] == summary[10]
+                        world[tick] = summary[8] if valid else None
+                    else:
+                        # A truncated line must not disappear, even if both clients lost the same fields.
+                        match = re.search(rb'WORLD_HASH tick=(\d+)', line)
+                        world[int(match[1]) if match else 0] = None
+                    continue
                 at = line.find(b'DIGEST_PARTS')
                 if at < 0:
                     continue

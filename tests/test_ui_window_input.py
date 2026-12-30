@@ -19,6 +19,34 @@ def load_helper():
 
 
 class WindowInputTests(unittest.TestCase):
+    def test_mouse_reports_failed_window_calls_instead_of_claiming_a_move(self):
+        w = self.w
+        m = w.Mouse.__new__(w.Mouse)
+        m.hwnd, m.state, m.h, m.last = 17, {'point': 100}, 1, None
+        w.u.GetClientRect.return_value = 0
+        with self.assertRaisesRegex(OSError, 'GetClientRect'):
+            m.at(.5, .5)
+        w.u.ClientToScreen.return_value = 0
+        with self.assertRaisesRegex(OSError, 'ClientToScreen'):
+            m.put(45, 50)
+        w.u.PostMessageW.assert_not_called()
+        w.u.ClientToScreen.return_value = 1
+        w.u.PostMessageW.return_value = 0
+        with self.assertRaisesRegex(OSError, 'PostMessageW'):
+            m.put(45, 50)
+        self.assertIsNone(m.last)
+
+    def test_interrupted_drag_releases_at_last_successful_position(self):
+        w = self.w
+        m = w.Mouse.__new__(w.Mouse)
+        m.hwnd, m.state, m.h, m.last = 17, {'point': 100}, 1, None
+        m.at = Mock(side_effect=[(10, 10), (210, 210)])
+        # Eight approach moves, button down, first drag move, failed second move, release.
+        w.u.PostMessageW.side_effect = [1] * 10 + [0, 1]
+        with patch.object(w.time, 'sleep'), self.assertRaisesRegex(OSError, 'PostMessageW'):
+            m.drag(.1, .1, .9, .9, right=True)
+        self.assertEqual(w.u.PostMessageW.call_args.args, (17, w.WM_RUP, 0, (20 << 16) | 20))
+
     def setUp(self):
         w = self.w = load_helper()
         self.base = 10000

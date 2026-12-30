@@ -62,6 +62,8 @@ def window_of(pid):
         return True
 
     u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    if not found:
+        raise OSError('no visible X4 client window for pid %d' % pid)
     return found[0]
 
 
@@ -188,14 +190,18 @@ class Mouse:
 
     def at(self, fx, fy):
         r = wintypes.RECT()
-        u.GetClientRect(self.hwnd, ctypes.byref(r))
+        if not u.GetClientRect(self.hwnd, ctypes.byref(r)) or r.right <= 0 or r.bottom <= 0:
+            raise OSError('GetClientRect failed or empty for window %x' % self.hwnd)
         return int(fx * r.right), int(fy * r.bottom)
 
     def put(self, x, y, flags=0, message=WM_MOUSEMOVE):
         p = wintypes.POINT(x, y)
-        u.ClientToScreen(self.hwnd, ctypes.byref(p))
+        if not u.ClientToScreen(self.hwnd, ctypes.byref(p)):
+            raise OSError('ClientToScreen failed for window %x' % self.hwnd)
         write(self.h, self.state['point'], struct.pack('<ii', p.x, p.y))
-        u.PostMessageW(self.hwnd, message, flags, (y << 16) | (x & 0xffff))
+        if not u.PostMessageW(self.hwnd, message, flags, (y << 16) | (x & 0xffff)):
+            raise OSError('PostMessageW failed for mouse message %x to window %x' % (message, self.hwnd))
+        self.last = (x, y)
 
     def move(self, fx, fy, flags=0, steps=8):
         x, y = self.at(fx, fy)
@@ -203,7 +209,6 @@ class Mouse:
         for i in range(1, steps + 1):
             self.put(x0 + (x - x0) * i // steps, y0 + (y - y0) * i // steps, flags)
             time.sleep(0.03)
-        self.last = (x, y)
         return x, y
 
     def press(self, fx, fy, down, up, flag, hover=0.5, hold=0.10):
@@ -220,10 +225,12 @@ class Mouse:
         x, y = self.move(fx, fy)
         time.sleep(0.4)
         self.put(x, y, flag, down)
-        time.sleep(0.15)
-        x, y = self.move(fx2, fy2, flag, steps=20)
-        time.sleep(0.2)
-        self.put(x, y, 0, up)
+        try:
+            time.sleep(0.15)
+            x, y = self.move(fx2, fy2, flag, steps=20)
+            time.sleep(0.2)
+        finally:
+            self.put(*self.last, 0, up)
         self.put(x, y)
 
     def key(self, vk):
