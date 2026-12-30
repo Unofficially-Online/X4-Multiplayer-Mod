@@ -10,6 +10,7 @@
 #endif
 #include <assert.h>
 #include "core/tests/test_go_on.h" /* a failed check is printed and the program goes on: one run names them all */
+#include "core/net/tests/test_udp_ready.h"
 #include "x4/tests/test_unwind.h"
 #include "diagnostics/tests/test_status_row.h"
 #include "diagnostics/tests/test_status_builder.h"

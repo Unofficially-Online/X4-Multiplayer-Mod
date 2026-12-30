@@ -8,6 +8,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include "core/net/tests/test_udp_ready.h"
 
 /* ---- The Rust side (src/native/rust/x4/src/net/selftest.rs) ---- */
 
@@ -64,6 +65,7 @@ static void test_xn_sockets(void) {
     u_long count = 1;
     test_xn_compare(s, &count);
     assert(count == 0);
+    assert(test_udp_ready(s, s, &at));
     static const int sizes[] = {10, 200, 1, 1400};
     char data[1400];
     memset(data, 'x', sizeof data);
