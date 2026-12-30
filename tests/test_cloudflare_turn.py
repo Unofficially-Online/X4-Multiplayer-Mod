@@ -309,7 +309,8 @@ class TurnHostBridgeTests(unittest.TestCase):
         self.assertGreaterEqual(bridge.stats['channel_tx'], 1)
 
         bridge.close()
-        self.assertIn(0, fake.refreshes)   # clean lifetime=0 release
+        # close sends the final datagram. The server processes it on its own thread.
+        self.assertTrue(self.until(lambda: 0 in fake.refreshes), fake.refreshes)
 
     # A request counts when it is answered. Before, each counted when it was SENT: one lost renewal (or one answered 'stale
     # nonce') was next tried 200 s later, and the permission of 300 s ended in between: that player's X4 heard nothing for
