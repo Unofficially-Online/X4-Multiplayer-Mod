@@ -1031,6 +1031,12 @@ function K.session(p)
    if not K.CONSTRUCTION[name] then return 'factions' end
    if not trade then return 'needs_trade' end
   end
+  -- The credit belongs to build, SellPlayerShip to assets. With either missing the click
+  -- could otherwise reach a different money handler or send just one half of the sale.
+  if (name=='MapMenu.buttonSellShips' or name=='script.sell') and not native_linux() then
+   if not build then return 'needs_build' end
+   if not assets then return 'needs_assets' end
+  end
   local ok,missing=K.has_all(p.mask,K.HIRE[name])
   if not ok then return 'needs_'..missing end
  end

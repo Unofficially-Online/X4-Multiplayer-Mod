@@ -347,11 +347,38 @@ class CoreTests(unittest.TestCase):
                 ''')
                 self.assertEqual(len(uirep.values(g.stock_calls)), expected)
 
+    def test_sale_requires_both_replay_families_before_the_menu_or_script_can_pay(self):
+        for mask, missing in ((4096, 'assets'), (8192, 'build'), (8192 + 1024, 'build')):
+            with self.subTest(mask=mask):
+                lua, g = lua_client()
+                g.mask = mask
+                lua.execute(r'''
+                  calls=0
+                  local yard=make_id('200')
+                  local function confirm()
+                   calls=calls+1
+                   env.TransferMoneyToPlayer(70,yard,'sellship')
+                  end
+                  MENUS={{name='MapMenu',buttonSellShips=confirm,
+                    contextMenuData={totalprice=70,shipyard=yard,ships={{make_id('100'),{}}}}}}
+                  B=new_build({mask=mask})
+                  B.frame(40)
+                  MENUS[1].buttonSellShips()
+                  B.with_scope('script.sell',confirm)
+                ''')
+                self.assertEqual(g.calls, 0)
+                self.assertFalse(uirep.values(g.stock_calls))
+                self.assertFalse(uirep.values(g.build_added))
+                for name in ('MapMenu.buttonSellShips', 'script.sell'):
+                    self.assertTrue(any(f'op={name} why=needs_{missing}' in s for s in uirep.values(g.logs)))
+
     def test_only_the_native_linux_gate_still_captures_sales_without_a_native_selection(self):
-        for platform, expected in (('linux', [3]), ('windows', [])):
-            with self.subTest(platform=platform):
+        both = 4096 + 8192
+        for platform, mask, expected in (('linux', 4096, [3]), ('linux', both, [3]), ('windows', both, [])):
+            with self.subTest(platform=platform, mask=mask):
                 lua, g = lua_client()
                 g.host_os = platform
+                g.mask = mask
                 lua.execute(r'''
                   calls={}
                   gate.platform=function() return host_os end
@@ -359,7 +386,7 @@ class CoreTests(unittest.TestCase):
                   MENUS={{name='MapMenu',buttonSellShips=function()
                    env.TransferMoneyToPlayer(70,make_id('200'),'sellship')
                   end}}
-                  B=new_build()
+                  B=new_build({mask=mask})
                   B.frame(40)
                   MENUS[1].buttonSellShips()
                 ''')
