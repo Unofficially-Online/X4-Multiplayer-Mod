@@ -524,6 +524,10 @@ class AdaptiveBarrier(Barrier):
         (never a dropped slot's from its drop on: no client may hold what the permits will call empty)."""
         if not self.forward_window() or self.failed or self.done or (slot in self.dropped and tick >= self.dropped[slot]):
             return []
+        # issue() caps permits at the last tick. Copies arrive before NGSTOP and can run a step on their
+        # own. Keep the report for the final comparison, but never forward inputs beyond that same cap.
+        if self.schedule.apply(tick) > self.limit:
+            return []
         out = [(self.peers[t], f'NGFWD|5|{self.token}|{t}|{slot}|{tick}|{blob}'.encode('ascii'))
                for t in self.active() if t != slot and t in self.peers and (only is None or self.peers[t] in only)]
         self.forwarded += len(out)
