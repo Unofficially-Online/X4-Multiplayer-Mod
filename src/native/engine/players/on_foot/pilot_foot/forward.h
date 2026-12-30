@@ -10,6 +10,7 @@ static void pnat_async_fail(const char *why);
 static int pfoot_claim(void);
 static int uics_hooks_wanted(void); /* presentation/ui/menus/ui_compslot.h: armed */
 static int pfslot_armed; /* players/on_foot/pilot_foot_slots.h (pilot_stock reads it) */
+static int pfslot_canon_seated(void); /* the same: X4's own player holds a control position */
 
 /* Conversation owner runs after the input modules in the gate unit. */
 static int cvo_own_choices(unsigned slot);

@@ -3275,6 +3275,7 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(ui_build_lua_done);
     METHOD(ui_build_plan);
     METHOD(ui_build_planned);
+    METHOD(ui_build_plot);
     METHOD(ui_build_frame);
     METHOD(ui_build_status);
     METHOD(ui_build_refusals);

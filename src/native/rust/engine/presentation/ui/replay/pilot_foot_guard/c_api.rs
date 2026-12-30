@@ -35,8 +35,7 @@ x4::c_api! {
         fn live() -> c_int = "pnat_is_live()";
         fn capturing() -> c_int = "pstk_capturing";
         fn slot() -> c_uint = "pstk_capture_slot";
-        fn first_seated() -> c_int =
-            "(pfoot_state == PFOOT_SEATED || pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST)";
+        fn first_seated() -> c_int = "pfoot_sits()";
         fn slot_ready(k: c_uint) -> c_int = "pfslot_claim_ok(k)";
         fn talk_keeps() -> c_int = "cvo_key_kept(pstk_capture_slot, PFOOT_GET_UP)";
         fn record_key() -> c_int = "pstk_record_event(0u, PFOOT_GET_UP, 0u)";

@@ -95,8 +95,8 @@ A player of 0.29.4 reported it with three logs: player 2 sent twelve scans, all 
 the map; player 1 had not scanned and saw land he had not been to. READING of X4 9.00: the scan (0x731bc0) posts a
 LongRangeScanPing event on every object in reach, due when the ping is there. What it meets (0x6d0f70, the same for all
 objects) goes into the long-range memory of the universe's player (+0x4d9d0), who hears of it by PlayerDetectedObject. The
-event is delivered in nobody's scope, so that player is player 1 on every PC. The map asks the memory of the player of
-its PC. No two worlds parted by it.
+event is delivered in nobody's scope, so that player is player 1 on every PC. No two worlds parted by it. (It said here
+that the map asks the memory of the player of its PC. It does not: see the next chapter.)
 
 `scan_long/finds.rs` takes the scan's three posts and the one call that stores a find. A ping carries its sender in the
 seven bytes of the event that X4 allocates and does not write (+0x19 to +0x1f). The find goes to that player, with X4's
@@ -112,3 +112,16 @@ mark of this world, and behind the save of a player who comes in later the other
 Left open (READING): X4 stores no find of a thing that its one player faction sees at that moment (0x6d0f70 asks the
 object, slot 799, before it comes to our place). So where the players have companies of their own, player 2's scan does
 not remember what player 1's company sees just then.
+
+## 2026-12-29, later: the map shows the finds of the player who looks at it
+
+Pictures of both windows, two players with companies of their own: behind player 2's scan (six finds, all in his memory)
+nothing on his map; behind player 1's (four finds) four question marks on player 1's map, and the same four on player 2's.
+READING of X4 9.00: the map's drawing (0xdc3a00, UniverseMapBehavior slot 144) asks 0x728f20 at 0xdc728e, its only call,
+what the universe's player remembers there. The picture of a player from 2 on (pilot_present) leaves X4's one player
+object where it is and lends it that player's ship, seat and settings. The memory is a part of the object and is not lent,
+so every map drew player 1's. Before the finds were their player's, that memory held everybody's.
+
+The call now goes to `asked`: the same question to the PC's own player's memory. It is asked in the drawing alone and only
+read there; no step knows of it. In one company nothing looks different, for its players share their finds. SCAN_LONG
+`map`: the questions that went to a player from 2 on (0 on player 1's PC) / the things in the last answer, each PC's own.

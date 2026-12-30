@@ -2105,7 +2105,21 @@ function M.note_pictures()
  M.picture_mark=mark;M.picture_at=t;M.picture_rows=(M.picture_rows or 0)+1
  if M.picture_rows<=M.PICTURE_ROWS then log('PICTURE_WAIT step='..tostring(M.section and M.section.applied)..' '..row) end
 end
+-- The row of AMD's frame generation behind a left window (presentation/render/framegen_left.h, gate.framegen_left_status): once
+-- when the game runs and whenever its byte is set or given back; at most PICTURE_ROWS a game. The last one before an end of X4
+-- says what the window and the frame generation were.
+function M.note_framegen()
+ local g=M.gate
+ if not g or type(g.framegen_left_status)~='function' then return end
+ local ok,row=pcall(g.framegen_left_status)
+ if not ok or type(row)~='string' then return end
+ local mark=(row:match('state=%S+') or '')..(row:match(' generation=%d+') or '')..(row:match(' left=%d+') or '')..(row:match(' held=%d+') or '')..(row:match(' lefts=%d+') or '')
+ if mark==M.framegen_mark then return end
+ M.framegen_mark=mark;M.framegen_rows=(M.framegen_rows or 0)+1
+ if M.framegen_rows<=M.PICTURE_ROWS then log('FRAMEGEN_LEFT step='..tostring(M.section and M.section.applied)..' '..row) end
+end
 function M.poll_foreground()
+ if M.frames%5==0 then M.note_framegen() end
  if M.frames%30==0 then M.note_pictures() end
  if M.frames%5~=0 or not M.gate or type(M.gate.ui_foreground)~='function' then return end
  local ok,v,kind,text=pcall(M.gate.ui_foreground)
@@ -2154,6 +2168,19 @@ function M.say_left_out()
   end
  end
 end
+-- What this PC's launcher wants its own player told in the game (native_gate_chat_told={id,text}: framegen.py), once for an
+-- id: the id shown last stays in this profile (X4LAN_CHAT_SAVED), so a Resync of the same evening does not say it again.
+-- The letter before it: X4 keeps a text of digits alone as a number (test game, 29 Dec: the line came again).
+M.TOLD_S=20
+function M.say_told()
+ local t=M.cfg and M.cfg.native_gate_chat_told
+ if type(t)~='table' or type(t.text)~='string' or t.text=='' then return end
+ local id='t'..tostring(t.id)
+ if X4LAN_CHAT_SAVED.told==id then log('CHAT_TOLD again id='..K.pct(id));return end
+ X4LAN_CHAT_SAVED.told=id
+ M.notice(t.text,'text_warning','told',M.TOLD_S)
+end
+
 function M.update()
  if not M.started then return end
  M.frames=M.frames+1
@@ -2166,6 +2193,7 @@ function M.update()
  if not M.hinted and M.section.applied>0 then
   M.hinted=true
   if M.switched_text then M.notice(M.switched_text) end   -- only when this player's key changed (chatkeys.py)
+  M.say_told()
   if M.hint then M.notice('Press '..M.keys_text()..' to chat with the other players.',nil,'hint') end
   M.say_left_out()
  end

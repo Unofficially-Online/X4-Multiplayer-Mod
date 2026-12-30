@@ -7905,6 +7905,9 @@ pub mod player {
         /// audited: what a ping meets (object, object, event's time): an object nobody sees now goes into the memory of X4's player
         pub const LRS_PING_MET: Function =
             Function::new(0x6d0f70, 0xa9, c"d3bc3490e8e6b7b248036e54370debb795354cee40bdde64547574ec677727c2", c"player.lrs_ping_met");
+        /// audited: what a player's long-range scans found within a place (player, list, place, filter): only reads
+        pub const LRS_FOUND_WITHIN: Function =
+            Function::new(0x728f20, 0xc, c"b6a6d00d9ef9d366b2550e6bc12e1dc51113d64d06a21bbef286e0bfa975a631", c"player.lrs_found_within");
         /// audited: a player remembers an object a ping met (player, object, seconds) and hears of it when it is new
         pub const LRS_REMEMBER: Function =
             Function::new(0x728e40, 0xd4, c"63fe5fa72137bdb8def8d4d9412845b1e150ff8fc91df716cdfb80e4a89d6028", c"player.lrs_remember");
@@ -8013,6 +8016,15 @@ pub mod player {
             &[],
             None,
             0x728e40,
+            SiteKind::Call,
+            0x00,
+        );
+        /// audited: the map's drawing asks what the player at it has found (e8 rel32)
+        pub const LRS_MAP_ASKS_CALL: Site = Site::new(
+            0xdc728e,
+            &[],
+            None,
+            0x728f20,
             SiteKind::Call,
             0x00,
         );

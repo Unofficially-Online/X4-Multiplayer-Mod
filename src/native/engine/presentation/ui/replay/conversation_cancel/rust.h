@@ -35,6 +35,10 @@ volatile int64_t (*x4cvc_state_cvc_phase_hits(void))[CVC_PHASES];
 #define cvc_phase_hits (*x4cvc_state_cvc_phase_hits())
 volatile int64_t (*x4cvc_state_cvc_dialog(void))[12];
 #define cvc_dialog (*x4cvc_state_cvc_dialog())
+uint64_t *x4cvc_state_cvc_page_until(void);
+#define cvc_page_until (*x4cvc_state_cvc_page_until())
+volatile int64_t *x4cvc_state_cvc_page_kept(void);
+#define cvc_page_kept (*x4cvc_state_cvc_page_kept())
 volatile int64_t *x4cvc_state_cvc_skip_applied(void);
 #define cvc_skip_applied (*x4cvc_state_cvc_skip_applied())
 volatile int64_t *x4cvc_state_cvc_skip_refused(void);
@@ -77,6 +81,10 @@ static inline void cvc_restore(void) {
 int x4cvc_cvc_pins(void);
 static inline int cvc_pins(void) {
     return x4cvc_cvc_pins();
+}
+void x4cvc_cvc_page_asked(void);
+static inline void cvc_page_asked(void) {
+    x4cvc_cvc_page_asked();
 }
 int x4cvc_cvc_rule(size_t ret_rva);
 static inline int cvc_rule(size_t ret_rva) {

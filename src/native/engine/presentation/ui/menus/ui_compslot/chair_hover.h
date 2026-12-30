@@ -31,7 +31,7 @@ static void uics_seat_pick(unsigned char *player) {
     if (picked < 0 || !uics_seat_pick_on || !uirep_capture_now()) {
         return;
     }
-    if (uics_seat_record_at(picked, 1)) {
+    if (uics_seat_record_at(picked, 1, pfslot_carrier(k) != NULL)) { /* the probe picks in the ship around it only */
         InterlockedIncrement64(&uics_seat_picks);
         InterlockedIncrement64(&uics_seat_clicks);
     }

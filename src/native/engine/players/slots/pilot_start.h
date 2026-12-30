@@ -298,7 +298,7 @@ static int pstart_pass(unsigned k, uint64_t tick) {
             pfbody_room_notice(k, old, room);
         }
         if (!fault && p.post[0]) {
-            unsigned char *const ship = pfslot_ship_here(k);
+            unsigned char *const ship = pfslot_ship_aboard(k); /* its own ship may be docked in it */
             const int position = pslot_post_index(p.post);
             int pilot = 0;
             if (ship && position && read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), &pilot, 4) &&

@@ -52,6 +52,7 @@ _Static_assert(UIBUILD_BATCH_MAX <= UIBUILD_BATCH_CAP, "the short batch fits the
 #define UIBUILD_STR_NULL 0xfeu
 #define UIBUILD_FLAG_AFTER 1u /* 'N': runs only if the record before answered nonzero */
 #define UIBUILD_FLAG_SCOPED 2u /* 'L': made inside a construction scope (factions: the slot's scope) */
+#define UIBUILD_FLAG_REACH 4u /* 'N', a plot's resize: its sizes are to be reached, not added (plot.h) */
 /* A component argument's tag: zero, a runtime ID with its portable check, the answer of an earlier record. */
 enum {
     UIBUILD_REF_ZERO = 0,

@@ -3,7 +3,7 @@
 use x4::data::{player_controller, walking_bank};
 
 use super::keys_apply;
-use super::posts_resolve::seated_off_controls;
+use super::posts_resolve::{in_chair, seated_off_controls};
 use super::spaces_resolve::{canon_lock, k1, own_seated, walk_controls};
 use super::state::{STATE, count};
 use super::types::{FootState, SPACE_RECORD_ID, kind};
@@ -155,7 +155,10 @@ fn refresh_walk() {
     let slot = c_api::capture_slot();
     let first = slot < 2;
     let walks = if first {
-        STATE.armed.is_set() && STATE.state.get() == FootState::WALKING && c_api::own_choices(1) == 0
+        STATE.armed.is_set()
+            && STATE.state.get() == FootState::WALKING
+            && !in_chair()
+            && c_api::own_choices(1) == 0
     } else {
         walk_controls()
     };

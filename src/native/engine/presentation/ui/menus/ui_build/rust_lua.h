@@ -33,6 +33,10 @@ int x4ubld_lua_ui_build_planned(lua_State *L);
 static int lua_ui_build_planned(lua_State *L) {
     return x4ubld_lua_ui_build_planned(L);
 }
+int x4ubld_lua_ui_build_plot(lua_State *L);
+static int lua_ui_build_plot(lua_State *L) {
+    return x4ubld_lua_ui_build_plot(L);
+}
 int x4ubld_lua_ui_build_frame(lua_State *L);
 static int lua_ui_build_frame(lua_State *L) {
     return x4ubld_lua_ui_build_frame(L);

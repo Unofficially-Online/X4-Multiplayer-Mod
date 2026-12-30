@@ -6,7 +6,7 @@ use x4::data::{class_id, component, first_person_controller, player};
 use super::c_api;
 use super::docks_resolve::ship_docked;
 use super::fail_with;
-use super::ships_resolve::{may_sit, ship_here};
+use super::ships_resolve::{may_sit, ship_aboard};
 use super::state::{STATE, bump, slot};
 use super::types::BANK_BYTES;
 
@@ -24,7 +24,7 @@ pub fn reseat(k: u32) -> bool {
         && c_api::pilot_dead(k) == 0
         && ship.offset(component::RUNTIME_ID.offset).read::<u64>() == Some(walk.reseat_id.get())
         && may_sit(k, ship)
-        && ship_here(k) == ship;
+        && (ship == c_api::slot_ship(k) || ship_aboard(k) == ship);
     if !still_due {
         bump(&STATE.foreign);
         return true;

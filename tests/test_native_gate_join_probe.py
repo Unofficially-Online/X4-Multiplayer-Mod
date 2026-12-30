@@ -772,9 +772,21 @@ g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.re
         # Somebody turned the autosave on after the start (off in a game with open slots): a joiner's settings know nothing of it.
         after, _, text = self.saves(200, 640, every=300)
         self.assertEqual(after, ['300@270', '600@570'])
-        self.assertIn('|300|-|0|0\n', text[text.index('\nperiodic_save='):])
+        self.assertIn('|300|-|0|0|0\n', text[text.index('\nperiodic_save='):])
         after, _, _ = self.saves(200, 640, every='nil', joiner_every=300)       # ...or off
         self.assertEqual(after, [])
+
+    def test_a_joiner_knows_how_many_autosaves_have_met_a_call(self):
+        # the last number of the row (calls=, PERIODIC_SAVE_RETRY); the retry under way and its tries stand before it
+        _, _, text = self.saves(200, 210, every=300)
+        at = text.index('\nperiodic_save=')
+        end = text.index('\n', at+1)
+        self.assertEqual(text[end-len('|300|-|0|0|0'):end], '|300|-|0|0|0')
+        told = text[at:end-len('|-|0|0|0')] + '|500|2|0|4'
+        joiner = self.runtime('p3', "{joiner={package='./extensions/x4_lan_lab/native/join.x4join',sha=string.rep('d',64),mode='report'},absent={3}}",
+                              200, self.SAVES % 'nil', join_base='200', text=_lua_string(text[:at]+told+text[end:]))
+        joiner.execute("world.tick=201;state.issued=201;state.report_tick=200;state.inputs={'','',''};update()")
+        self.assertIn(told+'\n', joiner.eval('X4LAN_JOIN_CORE.state_text()'))
 
     def test_a_change_of_the_autosave_that_is_due_reaches_a_joiner(self):
         # asked at 90 (its time names step 61), due 2 s and 60 steps later, at 241; the save of the joiner at 200

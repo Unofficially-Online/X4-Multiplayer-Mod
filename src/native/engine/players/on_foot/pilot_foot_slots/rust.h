@@ -65,6 +65,8 @@ volatile int64_t *x4pfslot_state_pfslot_reseats(void);
 #define pfslot_reseats (*x4pfslot_state_pfslot_reseats())
 volatile int64_t *x4pfslot_state_pfslot_foreign(void);
 #define pfslot_foreign (*x4pfslot_state_pfslot_foreign())
+volatile int64_t *x4pfslot_state_pfslot_carrier_seats(void);
+#define pfslot_carrier_seats (*x4pfslot_state_pfslot_carrier_seats())
 volatile int64_t *x4pfslot_state_pfslot_post_sits(void);
 #define pfslot_post_sits (*x4pfslot_state_pfslot_post_sits())
 volatile int64_t *x4pfslot_state_pfslot_post_getups(void);
@@ -168,9 +170,17 @@ uint8_t *x4pfslot_pfslot_ship_of(uint8_t *c);
 static inline uint8_t *pfslot_ship_of(uint8_t *c) {
     return x4pfslot_pfslot_ship_of(c);
 }
-uint8_t *x4pfslot_pfslot_ship_at(unsigned k, int own);
-static inline uint8_t *pfslot_ship_at(unsigned k, int own) {
-    return x4pfslot_pfslot_ship_at(k, own);
+uint8_t *x4pfslot_pfslot_ship_aboard(unsigned k);
+static inline uint8_t *pfslot_ship_aboard(unsigned k) {
+    return x4pfslot_pfslot_ship_aboard(k);
+}
+uint8_t *x4pfslot_pfslot_carrier(unsigned k);
+static inline uint8_t *pfslot_carrier(unsigned k) {
+    return x4pfslot_pfslot_carrier(k);
+}
+uint8_t *x4pfslot_pfslot_ship_at(unsigned k, int probe);
+static inline uint8_t *pfslot_ship_at(unsigned k, int probe) {
+    return x4pfslot_pfslot_ship_at(k, probe);
 }
 uint8_t *x4pfslot_pfslot_ship_here(unsigned k);
 static inline uint8_t *pfslot_ship_here(unsigned k) {

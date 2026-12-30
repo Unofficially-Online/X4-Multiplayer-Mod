@@ -177,6 +177,7 @@ class NoCommandEndsAGame(unittest.TestCase):
             def __init__(self, path, ends):
                 self.path, self.lines, self.log = path, [], lambda line: self.lines.append(line)
                 self.lock, self.form, self.record = threading.RLock(), object(), {'pids': []}
+                self.profile_id = 1
                 self.closed_here, self.tried_again, self.start_wait, self.ends = None, False, 20, list(ends)
                 self.proc = self.first = self.spawn(self.form)
 

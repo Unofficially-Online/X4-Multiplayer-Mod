@@ -356,6 +356,7 @@ function lrs_charge_sound  0x731730  pin=0xa7  status=audited  -- starts the cha
 function lrs_charge_sound_stop  0x7317e0  pin=0x49  status=audited  -- ends that voice (player); the send does it itself
 pin lrs_ping_met  0x6d0f70  len=0xa9  status=audited  -- what a ping meets (object, object, event's time): an object nobody sees now goes into the memory of X4's player
 function lrs_memory_add  0x727d80  pin=0x26a  status=audited  -- a long-range memory takes an object's ID (memory, ID, seconds it lasts, -1 for good): 1 when it was new
+pin lrs_found_within  0x728f20  len=0xc  status=audited  -- what a player's long-range scans found within a place (player, list, place, filter): only reads
 pin lrs_remember  0x728e40  len=0xd4  status=audited  -- a player remembers an object a ping met (player, object, seconds) and hears of it when it is new
 pin lrs_ping_post_1_block  0x732a5f  len=0x43  status=audited  -- the scan makes a ping and posts it on what it will meet; the event has 0x20 bytes, X4 writes 0x19 of them
 pin lrs_ping_post_2_block  0x732cbb  len=0x42  status=audited  -- the same, at another place of the scan
@@ -545,6 +546,7 @@ site scan_memory_flush_call  0x727533  kind=call  target=0x719e90  status=propos
 site long_range_scan_memory_flush_call  0x7283a3  kind=call  target=0x719e90  status=proposed  -- call 0x719e90 in U::Player::LongRangeScanMemoryType slot 7 (+0x233)
 site control_panel_hack_memory_flush_call  0x7294e1  kind=call  target=0x719e90  status=proposed  -- call 0x719e90 in U::Player::ControlPanelHackMemoryType slot 7 (+0x141)
 site lrs_ping_met_call  0x6d1009  kind=call  target=0x728e40  status=audited  -- the ping's object goes into the player's memory (e8 rel32)
+site lrs_map_asks_call  0xdc728e  kind=call  target=0x728f20  status=audited  -- the map's drawing asks what the player at it has found (e8 rel32)
 site lrs_ping_post_1  0x732a9d  kind=call  target=event_source.post_event  status=audited  -- the scan's post of a ping (e8 rel32)
 site lrs_ping_post_2  0x732cf8  kind=call  target=event_source.post_event  status=audited  -- the scan's post of a ping (e8 rel32)
 site lrs_ping_post_3  0x733d7f  in=lrs_ping_zone  kind=call  target=event_source.post_event  status=audited  -- the scan's post of a ping (e8 rel32)

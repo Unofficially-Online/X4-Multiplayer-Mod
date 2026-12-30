@@ -52,6 +52,7 @@ RETRY_KINDS = ('HOST', 'JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')   # a failed o
 SIMPLE_REQUESTS = ('BROWSE', 'START', 'READY', 'CANCEL', 'COPY', 'LEAVE', 'JOIN', 'HOST', 'FIREWALL', 'SINGLEPLAYER',
                    'STEAMRESTART', 'OPENLOG', 'OPENSAVES', 'CHANGESAVESDIR', 'RESETSAVESDIR', 'COPYREPORT',
                    'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS', 'MPPROFILE', 'OPENUPDATE', 'CHECKUPDATE')
+SWITCH_REQUESTS = ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING', 'FRAMEGEN')   # KIND|<0/1>
 # MPPROFILE: the Steam-started X4's 'Restart in the multiplayer profile' (host-norestart): X4 starts again once, on the
 # Multiplayer page of its multiplayer profile, with no request: hosting and joining need no restart from there.
 # MODS|<folder>,<folder>: the Host form's mods (mods.py): the ones ticked, kept for the next games; MODS| none.
@@ -70,6 +71,7 @@ MOD_FOLDER = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\- ]{0,79}')
 # shown any more: kept for older pages). HOSTREPORT|<0/1>: the page's "Send problem data to the host" (hostreports.py: on
 # unless the player turns it off); OPENHOSTREPORTS: the host's folder of the players' records (Explorer).
 # LOADING|<0/1>: the Host form's "Dynamic Sector Loading" for the games made or continued here (loadingchoice.py).
+# FRAMEGEN|<0/1>: AMD FSR Frame Generation in multiplayer, on again or off, once X4 closed inside it (framegen.py).
 # REPORTNAME|<0/1>: the page's "Include username in reports" (on unless the player turns it off: attaches the player's
 # display / Steam username to problem reports and preserves usernames in reported logs).
 REPORT_KINDS = ('manual', 'error', 'ended', 'desync', 'session')
@@ -447,7 +449,7 @@ def parse_request(text):
         if len(note.encode('utf-8')) > 3 * REPORT_NOTE_MAX_BYTES:
             return None
         return Request('REPORT', on=names.strip() == '1', about=about.strip(), text=note.strip())
-    if kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING'):
+    if kind in SWITCH_REQUESTS:
         if fields.strip() not in ('0', '1'):
             return None
         return Request(kind, on=fields.strip() == '1')
@@ -585,7 +587,7 @@ def request_text(request):
         return f'X4COPY|{request.text}'
     if request.kind == 'REPORT':
         return f'REPORT|{1 if request.on else 0}|{request.about}|{request.text}'
-    if request.kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING'):
+    if request.kind in SWITCH_REQUESTS:
         return f'{request.kind}|{1 if request.on else 0}'
     return request.kind
 
@@ -1967,6 +1969,7 @@ class Flow:
         self.show_player_name()
         self.show_chat_keys()
         self.show_loading()
+        self.show_frame_generation()
         self.show_join_way()
         self.show_my_cards()
         threading.Thread(target=self.show_saved_games, name='netplay-saved-games', daemon=True).start()
@@ -2059,6 +2062,32 @@ class Flow:
             self.log(f'netplay: the chat keys could not be kept: {error}')
             return
         self.show_chat_keys()
+
+    # AMD FSR Frame Generation held off in multiplayer after X4 closed inside it (framegen.py): state 'framegen' {'on'},
+    # there only once that has happened, and FRAMEGEN|<0/1>
+    def show_frame_generation(self, on=None):
+        from . import framegen
+        held = framegen.note()
+        if held or on is not None:
+            self.state.stick(framegen={'on': not held})
+
+    def set_frame_generation(self, on):
+        from . import framegen
+        try:
+            framegen.choose(on)
+        except OSError as error:
+            self.log(f'netplay: the choice of AMD FSR Frame Generation could not be kept: {error.strerror or "the file"}')
+        else:
+            self.log(f'netplay: AMD FSR Frame Generation {"as the settings have it" if on else "off"} in multiplayer from the '
+                     'next start of X4 on')
+        self.show_frame_generation(on)
+
+    def frame_generation_ended(self, result, run_dir):
+        """X4 closed inside its frame generation: off from the next start on, which may come before game_over
+        (netlobby.game_over)."""
+        from . import framegen, report
+        if framegen.ended(report.frame_generation_end(result, run_dir), self.log):
+            self.show_frame_generation()
 
     # the Host form's Dynamic Sector Loading (loadingchoice.py): state 'loading' and LOADING|<0/1>
     def show_loading(self):
@@ -2846,6 +2875,9 @@ class Flow:
             return
         if request.kind == 'SAVEREPORT':
             self.set_save_reports(request.on)
+            return
+        if request.kind == 'FRAMEGEN':
+            self.set_frame_generation(request.on)
             return
         if request.kind == 'OPENHOSTREPORTS':
             self.open_host_reports()
@@ -4053,7 +4085,7 @@ class Flow:
 
     def game_over(self, result, run_dir=None):
         """The backend: a session ended and its folder is complete (summary.json, the X4 logs)."""
-        from . import report
+        from . import framegen, report
         job = self.desync_job
         if job is not None:   # no part of the desync report from now on; one being made or sent is waited for
             job.cancel.set()
@@ -4063,11 +4095,17 @@ class Flow:
         if pieces is not None and not pieces.stop(self.SAVE_PIECE_WAIT_S, close=True):
             self.log('netplay: a piece of the report at an autosave does not stop; the game-end report goes on')
         kind = report.game_end_kind(result, run_dir, self.desync_tick)
+        words = ()
         outside = report.outside_end_why(result, run_dir) if kind == 'ended' else {}
         self.end_why = '; '.join(f'{client}: {why}' for client, why in sorted(outside.items()))
         if outside:   # ended from outside (End task, taskkill): no crash; the page says so in plain words
             self.log(f'netplay: the game ended from outside, not by a crash: {self.end_why}')
-            self.end_lines = report.OUTSIDE_END_LINES
+            words = report.OUTSIDE_END_LINES
+        elif kind == 'crash' and report.frame_generation_end(result, run_dir):
+            self.log('netplay: X4 ended itself inside its own frame generation (AMD FSR 3)')
+            words = framegen.OFF_LINES if framegen.note() else framegen.END_LINES
+        if words:
+            self.end_lines = words
             with self.lock:
                 if self.state.phase == 'idle':
                     self.idle()

@@ -73,3 +73,19 @@ station plans' ID counter kept canonical, `:C<counter>` follows (ui_construct).
 A claim the guard table does not hold, a pin that differs, a stock struct layout that differs (Lua checks the cdefs with
 ffi.offsetof at the arming), a malformed batch, references that differ, a fault in a replayed call: arming refused or
 stop 164.
+
+## A plot's size (29 December 2026)
+
+The station's build menu fell at every opening (row 242; players' games on 0.29.5.6 and 0.29.6, player 2's PC alone:
+X4's rows "Start value is bigger than max select value" and "Failed to create view for menu StationConfigurationMenu").
+X4's plot sliders send a change (the new kilometres less the size the menu read last) through `ExtendBuildPlot`, which
+only adds and knows no limit; the 20 km an axis stand in the menus. Each time a slider is let go the menu reads the plot
+again: in a session the size was still the old one, the slider jumped back, the player drew it there once more, and the
+same growth was added twice. Once both halves of an axis are more than 20 km together no slider can show it and X4
+throws the menu away. Now the capture sends the size to reach (record flag 4, `plot_size.rs`), the menus read this
+player's own size until it has landed (`gate.ui_build_plot` behind `Helper.getPlotData`, `K.plot_reader`), and the apply
+works out X4's addition from the plot as it stands on every PC and holds growth at X4's own limit. Counters in
+UI_BUILD_STATUS: `plot=` sizes asked for / counted from an own size on its way / axes held at the limit, `plot_at=` the
+halves of the plot resized last. Not covered: two players of one company at the same plot in the same moment, one making
+it smaller while the other's building plan is on its way (the smallest size is asked in the menu alone, as in X4). The
+native Linux half sends X4's own call as before.

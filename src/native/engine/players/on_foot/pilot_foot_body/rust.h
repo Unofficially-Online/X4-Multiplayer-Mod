@@ -97,6 +97,8 @@ volatile int64_t *x4pfbody_state_pfbody_rooms_moved(void);
 #define pfbody_rooms_moved (*x4pfbody_state_pfbody_rooms_moved())
 volatile int64_t *x4pfbody_state_pfbody_rooms_home(void);
 #define pfbody_rooms_home (*x4pfbody_state_pfbody_rooms_home())
+volatile int64_t *x4pfbody_state_pfbody_rooms_sat(void);
+#define pfbody_rooms_sat (*x4pfbody_state_pfbody_rooms_sat())
 uint64_t *x4pfbody_state_pfbody_room_asked(void);
 #define pfbody_room_asked (*x4pfbody_state_pfbody_room_asked())
 

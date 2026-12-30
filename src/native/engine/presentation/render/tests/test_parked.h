@@ -113,6 +113,7 @@ static void test_park_native_image(const char *path) {
     park_pins_checked = 0;
     test_minimize_native_image();
     test_picture_native_image();
+    test_framegen_native_image();
     assert(hash_ok(X4P(PARK_PIN), PARK_PIN_SIZE, PARK_PIN_SHA));
     const unsigned char *at = park_site();
     assert(at == X4P(0xfa344du));

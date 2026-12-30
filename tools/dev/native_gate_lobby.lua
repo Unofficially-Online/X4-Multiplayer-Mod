@@ -505,6 +505,9 @@ UI.SAVE_TIP = 'On (the default): the starting save and input journal of a sessio
 UI.HOST_TIP = 'On (the default): when something goes wrong, and at each game\'s end, your game\'s logs for that moment go '
   .. 'to this game\'s host (names and paths taken out; never a save). Off: nothing goes to the host.'
 
+UI.FRAMEGEN_TIP = 'X4 closed inside its AMD FSR Frame Generation, so it was turned off in multiplayer. On: as in your X4 '
+  .. 'settings. Counts from the next start of X4. Your single player settings are never changed.'
+
 -- Players' logs to the host (hostreports.py): the switch (state.report_host = {on, text}) and, on the host, what
 -- arrived (state.host_reports = {rows = {text...}, count, folder}). Returns {kind, id, label, value, request, tip}.
 function UI.host_report_rows(state)
@@ -517,6 +520,12 @@ function UI.host_report_rows(state)
     if type(host.text) == 'string' and host.text ~= '' then
       out[#out + 1] = {kind = 'text', id = 'x4lan_report_host_line', label = host.text}
     end
+  end
+  local made = type(state) == 'table' and type(state.framegen) == 'table' and state.framegen or nil
+  if made then   -- only once X4 has closed inside it (framegen.py)
+    out[#out + 1] = {kind = 'switch', id = 'x4lan_framegen', label = 'AMD FSR Frame Generation in multiplayer',
+      value = made.on and 'On' or 'Off', request = 'FRAMEGEN|' .. (made.on and '0' or '1'), tip = UI.FRAMEGEN_TIP,
+      on = made.on and true or false}
   end
   local got = type(state) == 'table' and type(state.host_reports) == 'table' and state.host_reports or nil
   if got and type(got.rows) == 'table' and #got.rows > 0 then

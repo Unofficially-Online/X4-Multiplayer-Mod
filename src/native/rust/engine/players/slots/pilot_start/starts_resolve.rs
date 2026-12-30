@@ -196,7 +196,7 @@ fn foot_start(slot: u32, start: &Start) -> bool {
 
 /// Sits slot `slot` at the saved post aboard the ship it stands in, unless that post is the pilot's or not allowed.
 fn post_sit(slot: u32, post: &[u8; POST_NAME_MAX + 1]) {
-    let ship = c_api::ship_here(slot);
+    let ship = c_api::ship_aboard(slot); // its own ship may be docked in it
     let position = c_api::post_index(post);
     if ship.is_null() || position == 0 {
         return;

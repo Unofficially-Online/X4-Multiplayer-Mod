@@ -12,12 +12,13 @@ use super::arguments_encode::encode;
 use super::batch_flush::flush;
 use super::c_api::{self, Claim, Writer};
 use super::claims_refuse::{other_ship, slot_refusal};
+use super::plot_size::{self, Halves};
 use super::refusal_note::note;
 use super::state::STATE;
 use super::types::{
-    ARGS, BATCH_MAX, FAMILY_BUILD, FLAG_AFTER, FLAG_SCOPED, GUARD_MAX, HEAD, KIND_CALL, KIND_LUA, KIND_PLOT,
-    LUA_MAX, PLOT_BOX_BYTES, PLOT_XFORM_BYTES, PRED_CHECK, PRED_TOKEN, PRED_TRUE, RECORD_HEAD, RECORDS_MAX,
-    RET_REASON, RET_STRUCT_REASON, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT, TOKEN,
+    ARGS, BATCH_MAX, FAMILY_BUILD, FLAG_AFTER, FLAG_REACH, FLAG_SCOPED, GUARD_MAX, HEAD, KIND_CALL, KIND_LUA,
+    KIND_PLOT, LUA_MAX, PLOT_BOX_BYTES, PLOT_XFORM_BYTES, PRED_CHECK, PRED_TOKEN, PRED_TRUE, RECORD_HEAD,
+    RECORDS_MAX, RET_REASON, RET_STRUCT_REASON, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT, TOKEN,
 };
 
 /// The claim that commits a plan (UIBUILD_PLAN_CLAIM).
@@ -127,6 +128,40 @@ fn arguments(frame: Address) -> [u64; ARGS] {
     core::array::from_fn(|i| c_api::arg(frame, i))
 }
 
+/// The resize of `station`'s plot just written to `w` as a wish: the halves to reach stand in the record in the place
+/// of the additions. They, and the plot as it stands; None: it goes out as X4's own call (one that allows no smaller
+/// plot is no slider's).
+fn plot_wish(station: u64, w: &mut Writer) -> Option<(Halves, Halves)> {
+    let end = (w.n as usize).checked_sub(1)?;
+    let from = end.checked_sub(size_of::<Halves>())?;
+    let stands = plot_stands(station)?;
+    let bytes = w.bytes();
+    if bytes[end] == 0 {
+        return None;
+    }
+    let mut change = [0.0; 6];
+    for (half, bytes) in change.iter_mut().zip(bytes[from..end].chunks_exact(4)) {
+        *half = f32::from_le_bytes(bytes.try_into().ok()?);
+    }
+    let want = plot_size::ask(station, &change, &stands, c_api::tick());
+    for (bytes, half) in bytes[from..end].chunks_exact_mut(4).zip(want) {
+        bytes.copy_from_slice(&half.to_le_bytes());
+    }
+    Some((want, stands))
+}
+
+/// The halves of `station`'s plot as it stands; None before X4's two functions are bound.
+pub fn plot_stands(station: u64) -> Option<Halves> {
+    let fns = STATE.fns.get();
+    let (mut size, mut center) = ([0.0_f32; 3], [0.0_f32; 3]);
+    c_api::coord_call(fns.plot_size?, size.as_mut_ptr() as u64, station);
+    c_api::coord_call(fns.plot_center?, center.as_mut_ptr() as u64, station);
+    Some(core::array::from_fn(|n| {
+        let (half, off) = (size[n % 3] * 0.5, center[n % 3]);
+        if n < 3 { half + off } else { half - off }
+    }))
+}
+
 /// The claimed call at guard index `index` with its arguments in `frame`, in a local phase (the guard's rule):
 /// Some(the menu's answer) when this family handled it, None when the guard decides.
 pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
@@ -195,6 +230,10 @@ pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
         if !encode(claim, frame, &mut w) {
             return refuse(w.why);
         }
+        // a plot's size goes out as the size to reach, not as X4's addition to what the menu read
+        let station = c_api::arg(frame, 0);
+        let wish = if claim.name.is(c"ExtendBuildPlot") { plot_wish(station, &mut w) } else { None };
+        let reach = if wish.is_some() { FLAG_REACH } else { 0 };
         let mut flags = 0;
         let records = STATE.open_records.get();
         if !claim.after.is_null() && records != 0 {
@@ -203,8 +242,11 @@ pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
                 flags |= FLAG_AFTER;
             }
         }
-        let appended = append(u32::from(KIND_CALL), id, flags, w.record(), w.n, Some(&w));
+        let appended = append(u32::from(KIND_CALL), id, flags | reach, w.record(), w.n, Some(&w));
         if appended > 0 {
+            if let Some((want, stands)) = &wish {
+                plot_size::sent(station, want, stands, c_api::tick());
+            }
             break;
         }
         if sale || appended == 0 || attempt != 0 || records == 0 {

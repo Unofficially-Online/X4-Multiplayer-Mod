@@ -2113,10 +2113,11 @@ X4_API int x4uics_c_seat_click_record(uint32_t value) {
     (void)value;
     return pstk_record_event(PSTK_ACTION, PFOOT_GET_UP, value);
 }
-X4_API uint32_t x4uics_c_seat_word(int position);
-X4_API uint32_t x4uics_c_seat_word(int position) {
+X4_API uint32_t x4uics_c_seat_word(int position, int carried);
+X4_API uint32_t x4uics_c_seat_word(int position, int carried) {
     (void)position;
-    return uics_seat_word(position);
+    (void)carried;
+    return uics_seat_word(position, carried);
 }
 X4_API unsigned x4uics_c_seat_tell(uint32_t klass, unsigned action, unsigned char *component);
 X4_API unsigned x4uics_c_seat_tell(uint32_t klass, unsigned action, unsigned char *component) {
@@ -2145,11 +2146,12 @@ X4_API void x4uics_c_seat_unhide(void);
 X4_API void x4uics_c_seat_unhide(void) {
     uics_seat_unhide();
 }
-X4_API int x4uics_c_seat_walked(int position, int fallback);
-X4_API int x4uics_c_seat_walked(int position, int fallback) {
+X4_API int x4uics_c_seat_walked(int position, int fallback, int carried);
+X4_API int x4uics_c_seat_walked(int position, int fallback, int carried) {
     (void)position;
     (void)fallback;
-    return uics_seat_walked(position, fallback);
+    (void)carried;
+    return uics_seat_walked(position, fallback, carried);
 }
 X4_API int x4uics_c_seat_walked_run(unsigned k, unsigned char *ship, const char *name, unsigned length);
 X4_API int x4uics_c_seat_walked_run(unsigned k, unsigned char *ship, const char *name, unsigned length) {
@@ -2188,6 +2190,16 @@ X4_API unsigned char *x4uics_c_ship_here(unsigned k);
 X4_API unsigned char *x4uics_c_ship_here(unsigned k) {
     (void)k;
     return pfslot_ship_here(k);
+}
+X4_API unsigned char *x4uics_c_ship_aboard(unsigned k);
+X4_API unsigned char *x4uics_c_ship_aboard(unsigned k) {
+    (void)k;
+    return pfslot_ship_aboard(k);
+}
+X4_API unsigned char *x4uics_c_carrier(unsigned k);
+X4_API unsigned char *x4uics_c_carrier(unsigned k) {
+    (void)k;
+    return pfslot_carrier(k);
 }
 X4_API const char *x4uics_c_sit_term(unsigned k, unsigned char *here);
 X4_API const char *x4uics_c_sit_term(unsigned k, unsigned char *here) {
@@ -3418,10 +3430,10 @@ X4_API int x4pstart_c_stand(unsigned k, double now) {
     (void)now;
     return pfslot_stand(k, now, 0, NULL);
 }
-X4_API unsigned char *x4pstart_c_ship_here(unsigned k);
-X4_API unsigned char *x4pstart_c_ship_here(unsigned k) {
+X4_API unsigned char *x4pstart_c_ship_aboard(unsigned k);
+X4_API unsigned char *x4pstart_c_ship_aboard(unsigned k) {
     (void)k;
-    return pfslot_ship_here(k);
+    return pfslot_ship_aboard(k);
 }
 X4_API int x4pstart_c_may_post(unsigned k, unsigned char *ship);
 X4_API int x4pstart_c_may_post(unsigned k, unsigned char *ship) {
@@ -6982,6 +6994,12 @@ X4_API int x4pfslot_c_own_companies(void) {
 X4_API unsigned char *x4pfslot_c_player_faction_now(void);
 X4_API unsigned char *x4pfslot_c_player_faction_now(void) {
     return (unsigned char *)*uitrade_player_faction();
+}
+X4_API void x4pfslot_c_death_event(const char *kind, unsigned k);
+X4_API void x4pfslot_c_death_event(const char *kind, unsigned k) {
+    (void)kind;
+    (void)k;
+    pdeath_event(kind, k);
 }
 X4_API int x4pfslot_c_helm_sit(unsigned k, int told);
 X4_API int x4pfslot_c_helm_sit(unsigned k, int told) {
@@ -26302,6 +26320,10 @@ X4_API unsigned char *x4cvc_c_image_base(void) {
 X4_API uint32_t x4cvc_c_session_active(void);
 X4_API uint32_t x4cvc_c_session_active(void) {
     return stats.active;
+}
+X4_API uint64_t x4cvc_c_step_now(void);
+X4_API uint64_t x4cvc_c_step_now(void) {
+    return stats.issued;
 }
 X4_API uint32_t x4cvc_c_own_slot(void);
 X4_API uint32_t x4cvc_c_own_slot(void) {
@@ -51012,6 +51034,10 @@ X4_API uint64_t x4gate_c_shape_total_calls_c(unsigned i, unsigned j) {
     (void)j;
     return shape_samples[i][j].total_calls;
 }
+X4_API void x4gate_c_framegen_frame_c(void);
+X4_API void x4gate_c_framegen_frame_c(void) {
+    framegen_frame();
+}
 X4_API void x4gate_c_rmid_draw_due_c(int force);
 X4_API void x4gate_c_rmid_draw_due_c(int force) {
     (void)force;
@@ -54481,7 +54507,7 @@ X4_API unsigned x4pfg_c_slot(void) {
 }
 X4_API int x4pfg_c_first_seated(void);
 X4_API int x4pfg_c_first_seated(void) {
-    return (pfoot_state == PFOOT_SEATED || pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST);
+    return pfoot_sits();
 }
 X4_API int x4pfg_c_slot_ready(unsigned k);
 X4_API int x4pfg_c_slot_ready(unsigned k) {

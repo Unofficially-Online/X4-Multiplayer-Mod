@@ -11,7 +11,9 @@ use super::seats_find::{fpc_of, seat_lookup};
 use super::ships_resolve::ship_here;
 use super::sit_apply::sit_down_at;
 use super::state::{STATE, bump, slot};
-use super::types::{BANK_BYTES, CLICK_POSITION_SHIFT, IDENTITY_POSE, Pose, SEAT_CLICK, SEAT_TOLD};
+use super::types::{
+    BANK_BYTES, CLICK_POSITION_SHIFT, IDENTITY_POSE, Pose, SEAT_ABOARD, SEAT_CLICK, SEAT_TOLD, TOLD_ABOARD,
+};
 use super::{armed, at, fail_with, moves, read_object};
 
 /// Dynamic sector loading, as `x4::perf_hooks::satt_mode` says it.
@@ -183,6 +185,10 @@ pub fn get_up(k: u32, now: f64, value: u32) -> bool {
         if walk.walking.get() != 0 {
             let above = value >> CLICK_POSITION_SHIFT;
             let told = if (SEAT_TOLD + 1..=SEAT_TOLD + 3).contains(&above) { above - SEAT_TOLD } else { 0 };
+            if told == 0 && (SEAT_ABOARD..2 * SEAT_ABOARD).contains(&above) {
+                let named = (above - SEAT_ABOARD) as i32;
+                return sit_down_at(k, if named != 0 { named - 1 } else { 0 }, TOLD_ABOARD);
+            }
             let position = if above != 0 && told == 0 { above as i32 - 1 } else { 0 };
             // sector loading on: this click means the slot's own ship (another one's goes as an event, ui_compslot),
             // whatever room this PC has it in

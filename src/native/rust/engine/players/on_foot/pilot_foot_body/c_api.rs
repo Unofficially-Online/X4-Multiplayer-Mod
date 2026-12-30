@@ -191,6 +191,7 @@ x4::c_api! {
         pfbody_rooms_held: Volatile<i64> = STATE.rooms_held;
         pfbody_rooms_moved: Volatile<i64> = STATE.rooms_moved;
         pfbody_rooms_home: Volatile<i64> = STATE.rooms_home;
+        pfbody_rooms_sat: Volatile<i64> = STATE.rooms_sat;
         pfbody_room_asked: u64 = STATE.room_asked;
     }
     functions {

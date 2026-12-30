@@ -190,8 +190,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_why), const cha
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_hover), void (uint8_t *player)), "c_api.rs function uics_seat_hover: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_hint_take), int (void)), "c_api.rs function uics_seat_hint_take: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_pick), void (uint8_t *player)), "c_api.rs function uics_seat_pick: not the C prototype");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_record_at), int (int position, int fallback)), "c_api.rs function uics_seat_record_at: not the C prototype");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_record), int (void)), "c_api.rs function uics_seat_record: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_carried), int (unsigned k, const uint8_t *component)), "c_api.rs function uics_seat_carried: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_record_at), int (int position, int fallback, int carried)), "c_api.rs function uics_seat_record_at: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_seat_record), int (int carried)), "c_api.rs function uics_seat_record: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_hack_question), int (uint64_t component, const char *connection)), "c_api.rs function uics_hack_question: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_talk_click), int (unsigned slot, int walking, uint32_t klass, uint8_t *action, uint64_t person)), "c_api.rs function uics_talk_click: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_talk_take), uint64_t (void)), "c_api.rs function uics_talk_take: not the C prototype");

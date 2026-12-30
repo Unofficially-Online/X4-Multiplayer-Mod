@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modoptions, mods, netkit, netlan, netplay, netprep, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, timelines, waitroom
+from . import console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modoptions, mods, netkit, netlan, netplay, netprep, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines, waitroom
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -1056,7 +1056,7 @@ class LobbyGame:
                 config = lobby.session_config(overlay, files, slot, port, token, clients, self.profile_id, None, relay_host,
                                               adaptive=bool(adaptive), window=window,
                                               chat_name=player_name(self.o, self.profile_id)[0] or None,
-                                              chat_keys=chat_key_lines(self.o, self.profile_id, self.log),
+                                              chat_keys=own_chat_lines(self.o, self.profile_id, self.log),
                                               timelines=timelines.own_line(self.log), hosted_rows=self.hosted_rows)
                 # the in-place switches, as every session of the release (the host's too): with them the probe of a kept
                 # X4 takes its next gate DLL copy (J4 14 Dec: without them the spent copy refused the join)
@@ -1213,7 +1213,7 @@ class LobbyGame:
         """Until X4 stands in its start menu. False: this launcher itself closed that X4 before (a host whose new game began
         the moment X4 had started: 'X4 exited before its start menu' ended the launcher and the game, 26 Dec)."""
         proc = self.proc
-        watch = menuwait.MenuWait(self.log, progress.menu_late, progress.load_asked)
+        watch = menuwait.MenuWait(self.log, progress.menu_late, progress.load_asked, stuck=self.stuck_watch())
         while True:
             try:
                 session.wait_for_log(self.log_path, 'Entering startmenu', proc, getattr(self, 'start_wait', START_MENU_WAIT_S),
@@ -1236,6 +1236,10 @@ class LobbyGame:
         watch.over()
         self.log(f'lobby: released {instance.freed(proc.pid)} instance mutex handle(s)')
         return True
+
+    def stuck_watch(self):
+        """Linux: an X4 that never begins is started once more by itself (stuckstart)."""
+        return stuckstart.StuckStart(self.profile_id, self.log) if sys.platform.startswith('linux') else None
 
     def note_process(self):
         """The X4 of this launcher in its record: whoever clears up behind it finds it."""
@@ -1275,6 +1279,9 @@ class LobbyGame:
                     proc.wait(30)
                 except subprocess.TimeoutExpired:   # no second X4 beside it, on the same profile
                     raise SystemExit(menuwait.STAYS) from None
+            if why.stood is not None:   # without Steam's container X4 is no child of the process started here any more
+                session.kill(why.stood.x4, recorded_at=why.stood.created)
+        stuckstart.clear_wine(why.stood, self.log)
         time.sleep(NEVER_BEGAN_PAUSE_S + why.pause_s)
         with self.lock:
             if self.proc is not proc:
@@ -1523,6 +1530,17 @@ def chat_key_lines(o, profile_id, log):
         return chatkeys.session_lines(getattr(o, 'chat_key', None) or '', profile.profile_dir(profile_id), log=log)
     except (OSError, ValueError, SystemExit):
         return ''
+
+
+def own_chat_lines(o, profile_id, log):
+    """What this PC's own chat gets in the session config: the player's keys, and the word on X4's frame generation on
+    Linux (framegen)."""
+    from . import framegen
+    try:
+        told = framegen.chat_line(profile.profile_dir(profile_id), log=log)
+    except (OSError, ValueError, SystemExit):
+        told = ''
+    return chat_key_lines(o, profile_id, log) + told
 
 
 class LobbyBackend(netplay.Backend):
@@ -2527,7 +2545,13 @@ def game_over(flow, result, run_dir, handed, log, beside=False):
     continue does not wait for them (13 Dec, fastsync-1: the report's zip held the owner's resyncs 12 and 22 s between
     'is at its start menu' and the continue). beside: a resync's next round follows with X4 restarted (resync_follows):
     the same thread. That thread waits first until the next round's game loads (REPORT_HOLD_SWITCH: hold_report,
-    release_reports). Returns that thread, else None (made here, before the launcher goes on)."""
+    release_reports). Returns that thread, else None (made here, before the launcher goes on).
+    First of all, for the next X4 may start before the rest: an end inside X4's frame generation (framegen)."""
+    if callable(getattr(flow, 'frame_generation_ended', None)):
+        try:
+            flow.frame_generation_ended(result, run_dir)
+        except Exception as error:   # noqa: BLE001 - never stops the report or the next round
+            log(f'netplay: the ended round\'s frame generation: {type(error).__name__}: {error}')
     if not handed and not beside:
         flow.game_over(result, run_dir)
         return None
@@ -2941,7 +2965,7 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
     text = lobby.session_config(start.overlay, lobby_game.files, start.slot, start.port, start.token, start.clients,
                                 lobby_game.profile_id, arm_at, start.relay_host, adaptive=start.adaptive,
                                 window=start.window, chat_name=player_name(o, lobby_game.profile_id)[0] or None,
-                                chat_keys=chat_key_lines(o, lobby_game.profile_id, log),
+                                chat_keys=own_chat_lines(o, lobby_game.profile_id, log),
                                 timelines=timelines.own_line(log), hosted_rows=getattr(lobby_game, 'hosted_rows', False),
                                 host_slot=getattr(start, 'host_slot', 1) or 1)
     again = bool(getattr(lobby_game, 'again', False))

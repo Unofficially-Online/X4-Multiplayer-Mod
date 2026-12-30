@@ -888,6 +888,14 @@ def picture_wait_rules(config_text, enabled):
     return failures
 
 
+def framegen_left_rules(config_text, enabled):
+    """native_gate_framegen_left (presentation/render/framegen_left.h): true or false."""
+    value = lua_value(config_text, 'native_gate_framegen_left')
+    if value in (None, 'true', 'false', 'nil'):
+        return []
+    return [dict(rule='native_gate_framegen_left must be true or false', bits=[value])]
+
+
 def render_fps_rules(config_text, enabled):
     """native_gate_render_fps (presentation/render/render_frames.h): an integer above the tick rate (at most 360) and
     every module a render-only frame relies on; the gate also caps the rate at X4's own frame-rate target."""
@@ -1176,7 +1184,7 @@ def probe_rules(config_text, enabled):
     for rule in (predict_rules, hit_claim_rules, pilot_fire_rules, capture_source_rules, pilot_stock_rules, pilot_present_rules,
                  pilot_death_rules, pilot_foot_rules, pilot_foot_bodies_rules, pilot_foot_slots_rules, pilot_slots_room_attention_rules,
                  ui_replay_rules,
-                 player_settings_rules, crash_note_rules, step_watch_rules, picture_wait_rules, render_fps_rules, render_display_rules, own_predict_rules, own_solver_rules, own_throttle_rules, hybrid_rules):
+                 player_settings_rules, crash_note_rules, step_watch_rules, picture_wait_rules, framegen_left_rules, render_fps_rules, render_display_rules, own_predict_rules, own_solver_rules, own_throttle_rules, hybrid_rules):
         failures += rule(config_text, enabled)
     if lua_value(config_text, 'native_gate_pilot_stock_script') is not None and 'native_gate_pilot_stock' not in enabled:
         failures.append(dict(rule='native_gate_pilot_stock_script needs native_gate_pilot_stock', bits=['native_gate_pilot_stock']))

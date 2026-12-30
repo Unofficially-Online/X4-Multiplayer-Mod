@@ -5,19 +5,20 @@ use super::c_api;
 use super::c_api::PLAYER_SLOTS;
 use super::state::STATE;
 
-/// " helm=<stage>/<left>/<returned>/<waited>/<refused>/<digest> helm_why=<why>", then " helm<slot>=" with the six
-/// counters of every slot in the mask, while the text fits (phelm_status). With sector loading on also
+/// " helm=<stage>/<left>/<returned>/<first>/<refused>/<digest> helm_why=<why>", then " helm<slot>=" with the six
+/// counters of every slot in the mask, while the text fits (phelm_status), then " helm_first=" with the first clicks
+/// that sent the NPC away and seated: player 1's / the others'. With sector loading on also
 /// " helm_told=<clicks carried out as told>/<those this PC's world had otherwise>".
 pub fn status(row: &mut Row) {
-    let (mut left, mut returned, mut waited, mut refused) = (0i64, 0i64, 0i64, 0i64);
+    let (mut left, mut returned, mut first, mut refused) = (0i64, 0i64, 0i64, 0i64);
     for helm in &STATE.slots[2..=PLAYER_SLOTS] {
         left = left.wrapping_add(helm.left.load(Ordering::Relaxed));
         returned = returned.wrapping_add(helm.returned.load(Ordering::Relaxed));
-        waited = waited.wrapping_add(helm.waited.load(Ordering::Relaxed));
+        first = first.wrapping_add(helm.first.load(Ordering::Relaxed));
         refused = refused.wrapping_add(helm.refused.load(Ordering::Relaxed));
     }
     row.append_text(" helm=").append_ctext(STATE.stage.get()).append_text("/");
-    row.append_i64(left).append_text("/").append_i64(returned).append_text("/").append_i64(waited);
+    row.append_i64(left).append_text("/").append_i64(returned).append_text("/").append_i64(first);
     row.append_text("/").append_i64(refused).append_text("/").append_hex64(STATE.digest.get());
     row.append_text(" helm_why=").append_ctext(STATE.why.get());
     for slot in 2..=PLAYER_SLOTS as u32 {
@@ -31,10 +32,14 @@ pub fn status(row: &mut Row) {
         row.append_text(" helm").append_uint(slot).append_text("=");
         row.append_i64(helm.left.load(Ordering::Relaxed)).append_text("/");
         row.append_i64(helm.returned.load(Ordering::Relaxed)).append_text("/");
-        row.append_i64(helm.waited.load(Ordering::Relaxed)).append_text("/");
+        row.append_i64(helm.first.load(Ordering::Relaxed)).append_text("/");
         row.append_i64(helm.refused.load(Ordering::Relaxed)).append_text("/");
         row.append_i64(helm.kept.load(Ordering::Relaxed)).append_text("/");
         row.append_i64(helm.held.load(Ordering::Relaxed));
+    }
+    if !row.is_empty() && row.fits() {
+        row.append_text(" helm_first=").append_i64(STATE.slots[1].first.load(Ordering::Relaxed));
+        row.append_text("/").append_i64(first);
     }
     let told = STATE.told.load(Ordering::Relaxed);
     if told != 0 && !row.is_empty() && row.fits() {

@@ -336,13 +336,17 @@ void x4uics_uics_seat_pick(uint8_t *player);
 static inline void uics_seat_pick(uint8_t *player) {
     x4uics_uics_seat_pick(player);
 }
-int x4uics_uics_seat_record_at(int position, int fallback);
-static inline int uics_seat_record_at(int position, int fallback) {
-    return x4uics_uics_seat_record_at(position, fallback);
+int x4uics_uics_seat_carried(unsigned k, const uint8_t *component);
+static inline int uics_seat_carried(unsigned k, const uint8_t *component) {
+    return x4uics_uics_seat_carried(k, component);
 }
-int x4uics_uics_seat_record(void);
-static inline int uics_seat_record(void) {
-    return x4uics_uics_seat_record();
+int x4uics_uics_seat_record_at(int position, int fallback, int carried);
+static inline int uics_seat_record_at(int position, int fallback, int carried) {
+    return x4uics_uics_seat_record_at(position, fallback, carried);
+}
+int x4uics_uics_seat_record(int carried);
+static inline int uics_seat_record(int carried) {
+    return x4uics_uics_seat_record(carried);
 }
 int x4uics_uics_hack_question(uint64_t component, const char *connection);
 static inline int uics_hack_question(uint64_t component, const char *connection) {

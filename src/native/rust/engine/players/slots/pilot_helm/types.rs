@@ -76,8 +76,8 @@ pub struct HelmSlot {
     pub left: AtomicI64,
     /// Return signals posted.
     pub returned: AtomicI64,
-    /// Sit-downs that waited for the NPC to leave.
-    pub waited: AtomicI64,
+    /// Sit-downs at the first click: the NPC was in the seat and is told to leave (slot 1: player 1's own clicks).
+    pub first: AtomicI64,
     /// Sit-downs X4's click refuses (a critical order).
     pub refused: AtomicI64,
     /// Seats and sit-downs with nobody to send away, or an NPC gone before the flush.
@@ -89,7 +89,7 @@ pub struct HelmSlot {
     /// How many of `due` are set.
     pub dues: Cell<u32>,
 }
-x4::cell_struct!(HelmSlot { left, returned, waited, refused, kept, held, due, dues });
+x4::cell_struct!(HelmSlot { left, returned, first, refused, kept, held, due, dues });
 
 impl HelmSlot {
     /// A zeroed slot (a static's initial value).
@@ -97,7 +97,7 @@ impl HelmSlot {
         Self {
             left: AtomicI64::new(0),
             returned: AtomicI64::new(0),
-            waited: AtomicI64::new(0),
+            first: AtomicI64::new(0),
             refused: AtomicI64::new(0),
             kept: AtomicI64::new(0),
             held: AtomicI64::new(0),

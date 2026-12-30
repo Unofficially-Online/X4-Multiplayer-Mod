@@ -67,8 +67,9 @@ pub fn ask(ship: Address, room: Address) -> Seat {
     .unwrap_or(Seat::UNKNOWN)
 }
 
-/// In slot `slot`'s scope, a sit-down due: true sit down now, false stay on foot (the NPC leaves first, or X4's
-/// click refuses) (phelm_sit). With sector loading on the ship's NPC walks on each PC by itself, so two PCs can have
+/// In slot `slot`'s scope, a sit-down due: true sit down now, false stay on foot (X4's click refuses) (phelm_sit).
+/// An NPC in the seat is told to leave and the player sits in the same step, as at X4's own seat after a teleport;
+/// X4's click would only send it away and leave the seat to a second click. With sector loading on the ship's NPC walks on each PC by itself, so two PCs can have
 /// it in its seat and on its way: `told` is then the seat as the PC of the player who clicked had it, and every PC
 /// goes by that; an NPC still there on another PC is told to leave, as at a seat just made. Unknown: this PC's own
 /// world, the same on every PC with sector loading off.
@@ -110,10 +111,8 @@ pub fn sit(slot: u32, told: Seat) -> bool {
         queue(slot, leaves, Signal::LEAVE);
     }
     if seat == Seat::TAKEN {
-        helm.waited.fetch_add(1, Ordering::SeqCst);
-        return false;
-    }
-    if leaves.is_null() {
+        helm.first.fetch_add(1, Ordering::SeqCst);
+    } else if leaves.is_null() {
         helm.kept.fetch_add(1, Ordering::SeqCst);
     }
     true

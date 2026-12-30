@@ -13,6 +13,7 @@
  *   gate.ui_build_step(slot, tick)       the build core, the next record of a whole batch at the apply
  *   gate.ui_build_lua_done(slot, ok)     the build core, after it ran a Lua record
  *   gate.ui_build_plan(station, spec)    the build core, a scripted plan (native_gate_ui_build_script 'plan')
+ *   gate.ui_build_plot(station,...)          the build core: a plot's size as the menus show it
  *   gate.ui_build_planned(station)       the build and replay cores, a read
  *   gate.ui_build_frame(tick)            the build core, every frame: UI_BUILD_FRAME
  *   gate.ui_build_status()               the build core, every status tick: UI_BUILD_STATUS
@@ -259,6 +260,35 @@ static int lua_ui_build_planned(lua_State *L) {
     p_lua_pushlstring(L, hex, 16);
     p_lua_pushnumber(L, (double)count);
     return 2;
+}
+
+/* gate.ui_build_plot(station, least...): what the menus show of a station's build plot whose modules need six halves of
+ * at least so many metres: 0 as it stands, 1 this player's own size, still on its way, 2 cut to what the sliders can
+ * show; then its six halves in metres (+x, +y, +z, -x, -y, -z). nil: not known. */
+static int lua_ui_build_plot(lua_State *L) {
+    size_t length = 0;
+    const char *station = p_lua_tolstring(L, 1, &length);
+    uint64_t runtime = 0;
+    int ok = accept_ui() && uibuild_armed && station && length && length < 21;
+    for (size_t i = 0; ok && i < length; i++) {
+        ok = station[i] >= '0' && station[i] <= '9';
+        runtime = runtime * 10 + (uint64_t)(station[i] - '0');
+    }
+    float stands[UIBUILD_HALVES], least[UIBUILD_HALVES], shown[UIBUILD_HALVES];
+    for (int i = 0; ok && i < (int)UIBUILD_HALVES; i++) {
+        const double need = p_lua_tonumber(L, 2 + i);
+        ok = isfinite(need);
+        least[i] = (float)need;
+    }
+    if (!ok || !uirep_component(runtime) || !uibuild_plot_stands(runtime, stands)) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    p_lua_pushnumber(L, x4plot_show(runtime, stands, least, stats.issued, shown));
+    for (unsigned i = 0; i < UIBUILD_HALVES; i++) {
+        p_lua_pushnumber(L, shown[i]);
+    }
+    return 1 + (int)UIBUILD_HALVES;
 }
 
 /* ---- Rows ---- */

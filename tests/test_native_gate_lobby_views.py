@@ -1865,6 +1865,19 @@ class ReportViews(unittest.TestCase):
         drawn.press('Open folder')
         self.assertEqual(self.requests(g), ['HOSTREPORT|0', 'OPENHOSTREPORTS'])
 
+    def test_frame_generation_held_off_after_a_crash(self):
+        # gate row 239: the switch is on the page only once X4 has closed inside its frame generation
+        lua, g = self.start()
+        drawn = self.show(lua, g, "{stamp = 1, phase = 'idle', lines = {}}")
+        self.assertNotIn('AMD FSR Frame Generation in multiplayer', drawn.texts())
+        drawn = self.show(lua, g, "{stamp = 2, phase = 'idle', lines = {}, framegen = {on = false}}")
+        self.clean(g)
+        self.assertIn('AMD FSR Frame Generation in multiplayer', drawn.texts())
+        drawn.press('Off')
+        drawn = self.show(lua, g, "{stamp = 3, phase = 'idle', lines = {}, framegen = {on = true}}")
+        drawn.press('On')
+        self.assertEqual(self.requests(g), ['FRAMEGEN|1', 'FRAMEGEN|0'])
+
     def test_the_report_states_and_copy(self):
         lua, g = self.start()
         drawn = self.show(lua, g, "{stamp = 1, phase = 'idle', lines = {}, report = {state = 'sending'}}")

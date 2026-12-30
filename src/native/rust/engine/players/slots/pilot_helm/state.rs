@@ -11,7 +11,7 @@ use super::types::{DIGEST_DOMAIN, HelmSlot};
 pub struct State {
     /// X4's functions the module calls (set at arming from the image; C tests set fakes).
     pub functions: Cell<Functions>,
-    /// Per slot (index = slot number, 0 and 1 unused): counters and the signals due at the flush.
+    /// Per slot (index = slot number, 0 unused, 1 only its `first`): counters and the signals due at the flush.
     pub slots: [HelmSlot; PLAYER_SLOTS + 1],
     /// Pins checked: 0 not yet, 1 matched, -1 failed (set by the arming; C tests reset it).
     pub pins_checked: Cell<i32>,

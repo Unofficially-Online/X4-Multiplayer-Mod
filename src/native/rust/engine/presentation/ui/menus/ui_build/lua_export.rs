@@ -11,7 +11,7 @@ use super::c_api;
 use super::sale_quote::Quote;
 use super::state::STATE;
 use super::types::{EVENT_MAX, FACTION_ID, LUA_MAX, SLOTS};
-use super::{batch_flush, claims_arm, parts_join, record_apply, rows_write};
+use super::{batch_flush, claims_arm, parts_join, plot_size, record_apply, rows_write};
 
 /// `value` is a whole number in `low..=high` (C's isfinite, floor and range checks).
 fn whole_in(value: f64, low: f64, high: f64) -> bool {
@@ -269,6 +269,30 @@ pub fn ui_build_planned(lua: &mut Lua) -> i32 {
     lua.push_text(&hex[..16]);
     lua.push_number(count as f64);
     2
+}
+
+/// gate.ui_build_plot(station, least...): what the menus show of a station's build plot whose modules need six halves of
+/// at least so many metres: 0 as it stands, 1 this player's own size, still on its way, 2 cut to what the sliders can
+/// show; then its six halves in metres (+x, +y, +z, -x, -y, -z). nil: not known.
+pub fn ui_build_plot(lua: &mut Lua) -> i32 {
+    let (station, digits) = lua.text(1).map_or((0, false), runtime_of);
+    let least = [2, 3, 4, 5, 6, 7].map(|n| lua.number(n) as f32);
+    let on = c_api::accept_ui() != 0
+        && STATE.armed.get() != 0
+        && digits
+        && station != 0
+        && least.iter().all(|half| half.is_finite())
+        && !c_api::component_of(station).is_null();
+    let Some(stands) = on.then(|| super::calls_capture::plot_stands(station)).flatten() else {
+        lua.push_nil();
+        return 1;
+    };
+    let (shown, halves) = plot_size::show(station, &stands, &least, c_api::tick());
+    lua.push_number(f64::from(shown as u8));
+    for half in halves {
+        lua.push_number(f64::from(half));
+    }
+    7
 }
 
 /// A row of `capacity` bytes from `write` pushed, nil when it is empty or cut (C's 0 < n < capacity).

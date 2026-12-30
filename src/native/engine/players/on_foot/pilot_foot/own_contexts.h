@@ -87,10 +87,6 @@ static int pfoot_space_foreign(unsigned char active) {
     pfoot_k1_held = 0;
     return 0; /* a menu, the map, a lock, its own stand-up or seat: this client's own, recorded */
 }
-/* X4's first-person count holds one for the canonical player's seat. While this client's own slot walks and
- * the canonical player sits, the refresh sees the count without that one. */
-static int
-pfslot_canon_seated(void); /* players/on_foot/pilot_foot_slots.h: X4's own player holds a control position */
 /* A run of unclaimed first-person holds on this client. Keep cumulative counters across arms. */
 static struct {
     int menus, active, due;

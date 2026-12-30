@@ -6,9 +6,9 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 use x4::c::*;
 use x4::{Address, CText, data};
 
-use super::cancels_resolve::{resolve_cancel, resolve_rule};
+use super::cancels_resolve::{page_asked, resolve_cancel, resolve_rule};
 use super::state::STATE;
-use super::types::{HEAD, KEYS, KINDS, OUTCOMES, PATCHED, PHASES, SITES, STUB, TRAMPOLINE};
+use super::types::{HEAD, KEYS, KINDS, OUTCOMES, PAGE_STEPS, PATCHED, PHASES, SITES, STUB, TRAMPOLINE};
 use super::{dialog_apply, entry_install, entry_restore, entry_verify, pins_verify, x4_needs};
 
 /// C's site count as an array bound.
@@ -46,6 +46,8 @@ x4::c_api! {
         cvc_site_hits: [Volatile<i64>; CVC_SITES] = STATE.sites;
         cvc_phase_hits: [Volatile<i64>; CVC_PHASES] = STATE.phases;
         cvc_dialog: [Volatile<i64>; 12] = STATE.dialog;
+        cvc_page_until: u64 = STATE.page_until;
+        cvc_page_kept: Volatile<i64> = STATE.page_kept;
         cvc_skip_applied: Volatile<i64> = STATE.applied;
         cvc_skip_refused: Volatile<i64> = STATE.skipped;
         cvc_dialog_ptr: Option<extern "C" fn(c_int)> = STATE.handler;
@@ -61,6 +63,7 @@ x4::c_api! {
         fn cvc_intact() -> c_int = flag(entry_verify::verify_intact());
         fn cvc_restore() = entry_restore::restore();
         fn cvc_pins() -> c_int = flag(pins_verify::verify_pins());
+        fn cvc_page_asked() = page_asked();
         fn cvc_rule(ret_rva: usize) -> c_int = resolve_rule(ret_rva);
         fn cvc_dispatch(ret_rva: usize, manager: *mut c_void, force: u8) -> u8 = resolve_cancel(ret_rva, Opaque::of_value(manager as usize), force);
     }
@@ -76,6 +79,7 @@ x4::c_api! {
         fn dialog_pin() -> c_int = "hash_ok(X4B(image, CVC_DIALOG), CVC_DIALOG_SIZE, CVC_DIALOG_SHA)";
         fn image_base() -> Address = "image";
         fn session_active() -> u32 = "stats.active";
+        fn step_now() -> u64 = "stats.issued";
         fn own_slot() -> u32 = "stats.slot";
         fn ui_thread() -> c_uint = "ui_thread";
         fn owner_now() -> c_uint = "cvo_owner_now()";
@@ -94,6 +98,7 @@ x4::c_api! {
         CVC_ID_SKIPLINE = x4_needs::SKIP;
         CVC_DIALOG_KEYS = KEYS;
         CVC_OUTCOMES = OUTCOMES;
+        CVC_PAGE_STEPS = PAGE_STEPS;
         CVC_PHASES = PHASES;
         UIMIS_C_BACK = KINDS[0];
         UIMIS_C_CANCEL = KINDS[1];

@@ -62,8 +62,10 @@ typedef struct {
     uint64_t id;
     int kind;
 } phelm_due_entry;
+/* One slot's counters and due signals. phelms[1]: player 1, whose click is X4's own; only `first` is kept there
+ * (presentation/ui/menus/ui_compslot/c_kept_seat.h). */
 typedef struct {
-    volatile LONG64 left, returned, waited, refused, kept, held;
+    volatile LONG64 left, returned, first, refused, kept, held;
     phelm_due_entry due[2];
     unsigned dues;
 } phelm_slot;

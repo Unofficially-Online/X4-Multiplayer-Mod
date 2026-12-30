@@ -1,28 +1,36 @@
-/* UI compslot, part kept in C in both builds: the pilot's seat as the clicking player's PC had it.
- * A click on the seat of the ship's NPC pilot seats nobody: X4 tells the pilot to leave, and the next click finds
- * the seat free. With sector loading on the pilot walks on each PC by itself, so the same click found the seat free
- * on one PC and taken on the other, and the player sat on one and stood on the other. So the PC of the player who
- * clicks says what it found, in the click's own event, and every PC goes by that. With sector loading off nothing
- * is said and each PC asks its own world, which is the same everywhere. */
+/* UI compslot, part kept in C in both builds: the pilot's seat at the first click, on every PC alike.
+ * X4's click on the seat of the ship's NPC pilot seats nobody: it tells the pilot to leave, and the next click finds
+ * the seat free. The pilot takes the seat whenever the player gets up or goes out, so the first click behind that
+ * never seated. Here the first click does both: the pilot is told to leave and the player sits, in the same step
+ * (counted: helm_first= in the PILOT_INPUTS row). A pilot under a critical order refuses, as in X4.
+ * With sector loading on the pilot walks on each PC by itself, so the same click can find the seat free on one PC
+ * and refused on the other. So the PC of the player who clicks says what it found, in the click's own event, and
+ * every PC goes by that. With sector loading off nothing is said and each PC asks its own world, which is the same
+ * everywhere. */
 
 static int cvo_talk_local(void); /* sector loading is on (presentation/ui/replay/conversation_owner) */
 
+/* `position` is X4's pilot position. */
+static int uics_seat_pilots(int position) {
+    int pilot = uics_pilot_position_test;
+    return (pilot || read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), &pilot, sizeof(pilot))) && pilot &&
+           position == pilot;
+}
 /* The pilot's seat (position 0, or X4's pilot position) in this PC's world: PHELM_FREE, _TAKEN, _REFUSES; 0 nothing
  * to say: sector loading off, another seat, or not readable. */
 static int uics_seat_ask(int position, unsigned char *ship, unsigned char *room) {
-    int pilot = uics_pilot_position_test;
-    if (!cvo_talk_local() || !ship) {
-        return 0;
-    }
-    if (position && ((!pilot && !read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), &pilot, sizeof(pilot))) ||
-                     position != pilot)) {
+    if (!cvo_talk_local() || !ship || (position && !uics_seat_pilots(position))) {
         return 0;
     }
     return phelm_ask(ship, room);
 }
-/* A slot 2..N's click on a seat of its own ship: what goes above the low byte of its GET_UP. */
-static uint32_t uics_seat_word(int position) {
+/* A slot 2..N's click on a seat of its own ship, or (carried) of the ship that carries it: what goes above the low
+ * byte of its GET_UP. */
+static uint32_t uics_seat_word(int position, int carried) {
     const unsigned k = pstk_capture_slot;
+    if (carried) {
+        return PFOOT_SEAT_ABOARD + (position ? (uint32_t)position + 1u : 0u);
+    }
     const int told = k >= 2 && k <= PILOT_SLOTS ? uics_seat_ask(position, pslots[k].ship, pslots[k].room) : 0;
     if (told) {
         return PFOOT_SEAT_TOLD + (uint32_t)told;
@@ -35,6 +43,8 @@ static uint32_t uics_seat_word(int position) {
 /* the action's number in its menu: below this, what was found in the two bits above */
 #define UICS_SEAT_ACTIONS 64u
 static int uics_seat_told, uics_seat_here; /* the click being carried out: as told, and in this PC's world */
+static unsigned char *uics_seat_at; /* the ship or room it is made in */
+static int uics_seat_sat_test; /* tests: player 1 sits at the controls, 1; -1 it does not; 0 X4's player */
 static unsigned char *uics_seat_hidden; /* the action whose seat type is hidden, and that type */
 static int uics_seat_type;
 
@@ -54,6 +64,7 @@ static unsigned uics_seat_tell(uint32_t klass, unsigned action, const unsigned c
 static unsigned uics_seat_heard(uint32_t klass, unsigned action, unsigned char *component) {
     uics_seat_told = 0;
     uics_seat_here = 0;
+    uics_seat_at = klass == UICS_CLASS_CONTROL ? component : NULL;
     if (klass != UICS_CLASS_CONTROL || !cvo_talk_local()) {
         return action;
     }
@@ -67,18 +78,38 @@ static unsigned uics_seat_heard(uint32_t klass, unsigned action, unsigned char *
     }
     return action % UICS_SEAT_ACTIONS;
 }
-/* What this PC does with it: X4's click where its own world agrees or nothing was told. Else, told free: the player
- * sits here too, after X4's click has told the pilot to leave; told anything else: the player stays on foot. */
+/* Player 1 sits at a pilot's seat already: the second click of a pair in quick succession. */
+static int uics_seat_sat(void) {
+    const unsigned char *const player = uics_seat_sat_test ? NULL : pnat_player();
+    int position = 0;
+    return uics_seat_sat_test > 0 ||
+           (player && read_local(player + PFSLOT_POSITION, &position, 4) && uics_seat_pilots(position));
+}
+/* What this PC does with it: X4's click for another seat, a free one, and a pilot who refuses here as told. Else the
+ * player sits: where the pilot is in the seat, after X4's click has told it to leave. Told that it refuses, and here
+ * it does not: the player stays on foot. */
 static int uics_seat_way(void) {
-    const int told = uics_seat_told, here = uics_seat_here;
+    unsigned char *const at = uics_seat_at;
+    const int told = uics_seat_told;
+    int here = uics_seat_here;
     uics_seat_told = 0;
-    if (!told || told == here) {
-        return UICS_SEAT_CLICK;
+    uics_seat_at = NULL;
+    if (!told) {
+        here = at && uics_seat_pilots(uics_seen_position) ? phelm_ask(pfslot_ship_of(at), at) : 0;
     }
-    if (told != PHELM_FREE) {
-        return 0;
+    const int seat = told ? told : here;
+    if (!seat || (here == PHELM_TAKEN && uics_seat_sat())) {
+        return UICS_SEAT_CLICK; /* sat down already, the pilot still on his way out: he is told once more, no more */
     }
-    return here == PHELM_TAKEN ? UICS_SEAT_CLICK | UICS_SEAT_HIDDEN : UICS_SEAT_HIDDEN;
+    if (seat == PHELM_REFUSES) {
+        return here == PHELM_REFUSES ? UICS_SEAT_CLICK : 0;
+    }
+    if (seat == PHELM_TAKEN) {
+        InterlockedIncrement64(&phelms[1].first);
+    }
+    return here == PHELM_FREE    ? UICS_SEAT_CLICK
+           : here == PHELM_TAKEN ? UICS_SEAT_CLICK | UICS_SEAT_HIDDEN
+                                 : UICS_SEAT_HIDDEN;
 }
 /* X4's click looks for the occupant by the action's seat type and seats the player by its control position. With a
  * type nobody has it finds nobody. The position stays, so the seat is the same one. */
@@ -112,10 +143,13 @@ static void uics_seat_unhide(void) {
 static volatile LONG64 uics_walked_seats, uics_walked_moved, uics_walked_lost;
 static uint64_t uics_walked_tick; /* the last click's tick, plus one */
 
-/* This client's slot clicks a seat: 1 it went as that event, -1 refused, 0 its own ship's or sector loading off. */
-static int uics_seat_walked(int position, int fallback) {
+/* This client's slot clicks a seat: 1 it went as that event, -1 refused, 0 its own ship's or sector loading off.
+ * carried: a seat of the ship that carries its own. */
+static int uics_seat_walked(int position, int fallback, int carried) {
     const unsigned k = pstk_capture_slot;
-    unsigned char *const ship = cvo_talk_local() && k >= 2 && k <= PILOT_SLOTS ? pfslot_ship_here(k) : NULL;
+    unsigned char *const ship = !cvo_talk_local() || k < 2 || k > PILOT_SLOTS ? NULL
+                                : carried                                     ? pfslot_carrier(k)
+                                                                              : pfslot_ship_here(k);
     uint64_t id = 0;
     if (!ship) {
         return 0;
@@ -149,9 +183,10 @@ static int uics_seat_walked_run(unsigned k, unsigned char *ship, const char *nam
     }
     memcpy(&position, name, sizeof(position));
     InterlockedIncrement64(&uics_walked_seats);
-    if (ship == pslots[k].ship) { /* its own by now */
+    const int own = ship == pslots[k].ship;
+    if (own) { /* its own by now */
         pfbody_walk_home(k, 1);
-    } else if (pfslot_ship_here(k) != ship) {
+    } else if (pfslot_ship_aboard(k) != ship) {
         if (!read_local(ship + PSLOT_ROOM, &room, 8) || !room || !pfbody_walk_to(k, room)) {
             InterlockedIncrement64(&uics_walked_lost);
             InterlockedIncrement64(&uics_stale);
@@ -160,7 +195,7 @@ static int uics_seat_walked_run(unsigned k, unsigned char *ship, const char *nam
         InterlockedIncrement64(&uics_walked_moved);
     }
     InterlockedIncrement64(&uics_applied);
-    return pfslot_sit_down_at(k, position, 0);
+    return pfslot_sit_down_at(k, position, own ? 0 : PFOOT_TOLD_ABOARD);
 }
 /* Test scripts only (gate.ui_compslot_walk_back): slot k, on foot in another ship, back into its own ship's cockpit on
  * this PC alone, as a PC has it that did not run the steps of its walk. 1 put back, 0 not in another ship. */

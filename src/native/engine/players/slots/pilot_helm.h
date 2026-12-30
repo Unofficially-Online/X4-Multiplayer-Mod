@@ -12,7 +12,7 @@
  *   phelm_seat(k)             players/slots/pilot_slots.h, in slot k's scope: a seat at the controls just
  * made
  *   phelm_sit(k, told)        players/on_foot/pilot_foot_slots.h, in slot k's scope: 1 sit now, 0 stay on
- * foot; told: the seat as the PC of the player who clicked had it, 0 each PC asks its own world
+ * foot (refused); told: the seat as the PC of the player who clicked had it, 0 each PC asks its own world
  *   phelm_ask(ship, room)     presentation/ui/menus/ui_compslot/c_kept_seat.h: the seat in this PC's world
  *   phelm_stand(k)            pilot_foot_slots, in slot k's scope: a stand-up, before the placement
  *   phelm_flush(k)            pilot_slots, after slot k's scope closed: its signals, outside every scope
@@ -295,7 +295,8 @@ static void phelm_seat(unsigned k) {
     phelm_queue(k, npc, PHELM_LEAVE);
 }
 /* In slot k's scope, a sit-down due (pfslot_sit_down, its own seat's ship): 1 sit down now, 0 the slot stays
- * on foot (X4's click on an occupied seat: the NPC leaves, or refuses).
+ * on foot (the NPC refuses). An NPC in the seat is told to leave and the player sits in the same step, as at X4's
+ * own seat after a teleport; X4's click would only send it away and leave the seat to a second click.
  * With sector loading on the ship's NPC walks on each PC by itself, so two PCs can have it in its seat and on
  * its way: told is then the seat as the PC of the player who clicked had it, and every PC goes by that. An NPC
  * still there on another PC is told to leave, as at a seat just made (phelm_seat). told 0: this PC's own
@@ -342,10 +343,8 @@ static int phelm_sit(unsigned k, int told) {
         phelm_queue(k, leaves, PHELM_LEAVE);
     }
     if (seat == PHELM_TAKEN) {
-        InterlockedIncrement64(&h->waited);
-        return 0;
-    }
-    if (!leaves) {
+        InterlockedIncrement64(&h->first);
+    } else if (!leaves) {
         InterlockedIncrement64(&h->kept);
     }
     return 1;
@@ -457,26 +456,34 @@ static int phelm_arm(void) {
     return phelm_arm_using();
 }
 static int phelm_status(char *out, size_t capacity) {
-    long long left = 0, returned = 0, waited = 0, refused = 0;
+    long long left = 0, returned = 0, first = 0, refused = 0;
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         left += phelms[k].left;
         returned += phelms[k].returned;
-        waited += phelms[k].waited;
+        first += phelms[k].first;
         refused += phelms[k].refused;
     }
     int n = snprintf(out, capacity, " helm=%s/%lld/%lld/%lld/%lld/%016llx helm_why=%s", phelm_stage, left,
-                     returned, waited, refused, (unsigned long long)phelm_digest, phelm_why);
+                     returned, first, refused, (unsigned long long)phelm_digest, phelm_why);
     for (unsigned k = 2; n > 0 && (size_t)n < capacity && k <= PILOT_SLOTS; k++) {
         const phelm_slot *h = &phelms[k];
         if (!(pslot_mask >> (k - 1) & 1u)) {
             continue;
         }
-        /* left/returned/waited/refused/kept/held: the signals posted; the sit-downs that waited for the NPC
-         * or were refused; the seats and sit-downs with nobody to send away (or an NPC gone before the
+        /* left/returned/first/refused/kept/held: the signals posted; the sit-downs that sent the NPC out of the
+         * seat at the first click, or were refused; the seats and sit-downs with nobody to send away (or an NPC gone before the
          * flush); a joiner's rebuilds */
         int more = snprintf(out + n, capacity - (size_t)n, " helm%u=%lld/%lld/%lld/%lld/%lld/%lld", k,
-                            (long long)h->left, (long long)h->returned, (long long)h->waited,
+                            (long long)h->left, (long long)h->returned, (long long)h->first,
                             (long long)h->refused, (long long)h->kept, (long long)h->held);
+        if (more < 0) {
+            return 0;
+        }
+        n += more;
+    }
+    if (n > 0 && (size_t)n < capacity) { /* first clicks that sent the NPC away and seated: player 1 / the others */
+        const int more = snprintf(out + n, capacity - (size_t)n, " helm_first=%lld/%lld",
+                                  (long long)phelms[1].first, first);
         if (more < 0) {
             return 0;
         }

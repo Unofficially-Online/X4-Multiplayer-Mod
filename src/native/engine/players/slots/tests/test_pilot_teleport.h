@@ -551,11 +551,11 @@ static void test_seatp_terms(unsigned k, int pilot_fixture) {
             assert(pstk_build.events[0].kind == PSTK_ACTION && pstk_build.events[0].id == PFOOT_GET_UP &&
                    pstk_build.events[0].value == seat);
             /* A native action arriving in either order wins, once. */
-            assert(uics_seat_record() && pstk_build.count == 1 &&
+            assert(uics_seat_record(0) && pstk_build.count == 1 &&
                    (pstk_build.events[0].value >> 8) == (uint32_t)(pilot + 8));
             pstk_build.count = 0;
             uics_seen_position = pilot;
-            assert(uics_seat_record());
+            assert(uics_seat_record(0));
             uics_seat_pick(test_seatp_player);
             assert(pstk_build.count == 1 && pstk_build.events[0].value == seat &&
                    uics_seat_picks == picks + 2);
@@ -625,20 +625,20 @@ static void test_ptele_seat_walked(unsigned char *P2, unsigned char *claim, unsi
     uics_walked_tick = 0;
     memset(&pstk_build, 0, sizeof(pstk_build));
     cvo_talk_local_test = 0;
-    assert(uics_seat_record_at(position, 0) && pstk_build.count == 1 && uirep_queue_count == count_was);
+    assert(uics_seat_record_at(position, 0, 0) && pstk_build.count == 1 && uirep_queue_count == count_was);
     pstk_build.count = 0;
     cvo_talk_local_test = 1;
-    assert(uics_seat_record_at(position, 0) && !pstk_build.count && uirep_queue_count == count_was + 1);
+    assert(uics_seat_record_at(position, 0, 0) && !pstk_build.count && uirep_queue_count == count_was + 1);
     const uirep_event event = uirep_queue[(uirep_queue_head + count_was) % UIREP_QUEUE];
     memcpy(&id, event.data, 8);
     assert(event.op == UICS_OP && event.length == UIREP_REF + 6u + UICS_WALKED_BYTES && id == 0x9001u &&
            !memcmp(event.data + UIREP_REF + 6u, &position, 4) &&
            uics_event_ok(2, UICS_OP, event.data, event.length, &why));
-    assert(!uics_seat_record_at(pilot, 1) &&
+    assert(!uics_seat_record_at(pilot, 1, 0) &&
            uirep_queue_count == count_was + 1); /* the crosshair's, same step */
     x->walk_room = NULL;
     *(void **)(P2 + 0x70) = x->room;
-    assert(!pfslot_ship_here(2) && uics_seat_record_at(position, 0) && pstk_build.count == 1 &&
+    assert(!pfslot_ship_here(2) && uics_seat_record_at(position, 0, 0) && pstk_build.count == 1 &&
            uirep_queue_count == count_was + 1); /* in its own ship: the record */
     uirep_queue_count = count_was;
 
@@ -687,6 +687,154 @@ static void test_ptele_seat_walked(unsigned char *P2, unsigned char *claim, unsi
     pilot_stop = stop_was;
     stats.issued = issued_was;
     uics_walked_tick = tick_was;
+    pnat_live = live_was;
+    ui_thread = thread_was;
+    pstk_build = build_was;
+}
+/* A player's report of 29 Dec: slot 2 on foot aboard its company's big ship (`claim`, its room `inside`) with the ship
+ * it flew last docked in it. A click on the big ship's chair names that ship and seats the slot there, a post of it
+ * too; a click on the docked ship's own seat, and a sit-down that names no seat, still lead into the docked one. */
+static void test_ptele_seat_carrier(unsigned char *P2, unsigned char *claim, unsigned char *inside,
+                                    int pilot) {
+    pslot_slot *const x = &pslots[2];
+    pfslot_slot *const f = &pfslots[2];
+    const LONG64 taken = pfslot_carrier_seats, foreign = pfslot_foreign, aboard = pfslot_aboard_sits;
+    const int events_was = pvehk_events_on, talk_was = cvo_talk_local_test, capturing_was = pstk_capturing,
+              armed_was = uics_armed, foot_was = pfslot_armed, seen_was = uics_seen_position;
+    const unsigned slot_was = pstk_capture_slot;
+    const uint64_t start_was = pstk_capture_start, stop_was = pilot_stop, issued_was = stats.issued;
+    const LONG live_was = pnat_live;
+    const DWORD thread_was = ui_thread;
+    const pstk_record build_was = pstk_build;
+    const uint32_t loading_was = x4perf_satt_mode_test(0);
+    const pslot_slot xwas = *x, x3was = pslots[3];
+    const pfslot_slot fwas = *f, f3was = pfslots[3];
+    unsigned char fpc_was[sizeof(test_ptele_fpc[0])];
+    unsigned char *const fpc = f->fpc, *const own = x->ship, *const cockpit = x->room;
+    unsigned char *const p3 = pslots[3].player, *own_at = NULL, *p3_at = NULL, flag_was = P2[PFOOT_PLAYER_FLAG];
+    const unsigned char active_was = X4B(pnat_base, PFOOT_ACTIVE)[0];
+    const uint32_t chair = PFOOT_SEAT_CLICK | (PFOOT_SEAT_ABOARD + (uint32_t)pilot + 1u) << 8;
+    const int post = pilot + 7;
+    const double hull = 100.0;
+    double hull_was = 0.0;
+    int stood = 0, stood3 = 0;
+    memcpy(fpc_was, fpc, sizeof(fpc_was));
+    memcpy(&stood, P2 + PFSLOT_POSITION, 4);
+    memcpy(&stood3, p3 + PFSLOT_POSITION, 4);
+    memcpy(&hull_was, own + PDEATH_HULL, 8);
+    memcpy(own + PDEATH_HULL, &hull, 8);
+    memcpy(&own_at, own + 0x70, 8);
+    memcpy(&p3_at, p3 + 0x70, 8);
+    pvehk_events_on = cvo_talk_local_test = 0;
+    ui_thread = GetCurrentThreadId();
+    pfslot_armed = uics_armed = pstk_capturing = 1;
+    pstk_capture_slot = 2;
+    pstk_capture_start = 10;
+    pilot_stop = 1000;
+    stats.issued = 100;
+    pnat_live = 1;
+    memset(&pstk_build, 0, sizeof(pstk_build));
+    uics_seen_position = pilot;
+
+    /* its ship elsewhere: any other ship of the company, as before; the click names no ship */
+    assert(pfslot_ship_here(2) == claim && pfslot_ship_aboard(2) == claim && !pfslot_carrier(2) &&
+           !uics_seat_carried(2, inside) && !uics_seat_term(2, UICS_CLASS_CONTROL, inside));
+    assert(uics_seat_record(0) && pstk_build.count == 1 &&
+           pstk_build.events[0].value == (PFOOT_SEAT_CLICK | ((uint32_t)pilot + 1u) << 8));
+    assert(pslot_enter(2) && pfslot_get_up(2, 100.0, pstk_build.events[0].value) && pslot_leave(2) &&
+           f->reseat == claim && pfslot_carrier_seats == taken);
+    f->reseat = NULL;
+
+    /* docked in it */
+    memcpy(own + 0x70, &claim, 8);
+    assert(!pfslot_ship_here(2) && pfslot_ship_at(2, 1) == claim && pfslot_ship_aboard(2) == claim &&
+           pfslot_carrier(2) == claim && uics_seat_carried(2, inside) && !uics_seat_carried(2, cockpit));
+    assert(!uics_seat_term(2, UICS_CLASS_CONTROL, inside)); /* was no_ship_here */
+    pstk_build.count = 0;
+    assert(uics_seat_record(1) && pstk_build.count == 1 && pstk_build.events[0].value == chair);
+    assert(pslot_enter(2) && pfslot_get_up(2, 100.0, chair) && pslot_leave(2) && f->walking &&
+           x->ship == own && f->reseat == claim && f->reseat_id == 0x9001u &&
+           pfslot_carrier_seats == taken + 1 && pfslot_foreign == foreign);
+    f->reseat = NULL;
+    uics_seat_note("elsewhere", 2, inside);
+    assert(strstr(uiguard_detail, "/here9001/"));
+    uiguard_detail[0] = 0;
+
+    /* another company's, or somebody's at its controls: neither the click nor its replay */
+    test_ptele_claimed = 0;
+    assert(!strcmp(uics_seat_term(2, UICS_CLASS_CONTROL, inside), "owner"));
+    assert(pslot_enter(2) && pfslot_get_up(2, 100.0, chair) && pslot_leave(2) && f->walking && !f->reseat &&
+           x->ship == own && pfslot_foreign == foreign + 1);
+    test_ptele_claimed = 1;
+    pslots[3].seated = 1;
+    pslots[3].ship = claim;
+    memcpy(p3 + PFSLOT_POSITION, &pilot, 4);
+    assert(!strcmp(uics_seat_term(2, UICS_CLASS_CONTROL, inside), "slot_seat"));
+    assert(pslot_enter(2) && pfslot_get_up(2, 100.0, chair) && pslot_leave(2) && f->walking && !f->reseat &&
+           pfslot_foreign == foreign + 2 && pfslot_carrier_seats == taken + 1);
+    memcpy(p3 + PFSLOT_POSITION, &stood3, 4);
+    pslots[3] = x3was;
+    pfslots[3] = f3was;
+
+    /* somebody at the controls of a ship docked in it is not at its own: both chairs are what they are */
+    *(void **)(p3 + 0x70) = cockpit;
+    memcpy(p3 + PFSLOT_POSITION, &pilot, 4);
+    assert(pfslot_at_controls(3, own) && !pfslot_at_controls(3, claim) && pfslot_may_sit(2, claim));
+    *(void **)(p3 + 0x70) = inside;
+    assert(pfslot_at_controls(3, claim) && !pfslot_at_controls(3, own));
+    *(void **)(p3 + 0x70) = p3_at;
+    memcpy(p3 + PFSLOT_POSITION, &stood3, 4);
+
+    /* the way back: the docked ship's own seat goes without the ship's name, and to the docked ship */
+    uics_seen_position = post;
+    assert(!uics_seat_term(2, UICS_CLASS_CONTROL, cockpit) && !uics_seat_carried(2, cockpit));
+    assert(pslot_enter(2) &&
+           pfslot_get_up(2, 100.0, PFOOT_SEAT_CLICK | ((uint32_t)post + 1u) << 8) && pslot_leave(2) &&
+           !f->walking && x->ship == own && !x->aboard && x->at_post == post && !f->reseat);
+    *x = xwas;
+    *f = fwas;
+    memcpy(fpc, fpc_was, sizeof(fpc_was));
+    *(void **)(P2 + 0x70) = inside;
+
+    /* a post of the big ship: aboard it, its own ship kept */
+    assert(!uics_seat_term(2, UICS_CLASS_CONTROL, inside));
+    assert(pslot_enter(2) &&
+           pfslot_get_up(2, 100.0, PFOOT_SEAT_CLICK | (PFOOT_SEAT_ABOARD + (uint32_t)post + 1u) << 8) &&
+           pslot_leave(2) && !f->walking && x->ship == own && x->aboard == claim && x->at_post == post &&
+           pfslot_aboard_sits == aboard + 1 && pfslot_carrier_seats == taken + 2);
+    *x = xwas;
+    *f = fwas;
+    memcpy(fpc, fpc_was, sizeof(fpc_was));
+
+    /* out of the big ship by the time the click is carried out: no other seat instead */
+    *(void **)(P2 + 0x70) = cockpit;
+    x->walk_room = NULL;
+    assert(!pfslot_ship_aboard(2) && pslot_enter(2) && pfslot_get_up(2, 100.0, chair) && pslot_leave(2) &&
+           f->walking && !f->reseat && x->ship == own && pfslot_foreign == foreign + 3);
+
+    *x = xwas;
+    *f = fwas;
+    memcpy(own + 0x70, &own_at, 8);
+    memcpy(own + PDEATH_HULL, &hull_was, 8);
+    memcpy(fpc, fpc_was, sizeof(fpc_was));
+    memcpy(P2 + PFSLOT_POSITION, &stood, 4);
+    P2[PFOOT_PLAYER_FLAG] = flag_was;
+    X4B(pnat_base, PFOOT_ACTIVE)[0] = active_was;
+    *(void **)(P2 + 0x70) = inside;
+    pfslot_carrier_seats = taken;
+    pfslot_foreign = foreign;
+    pfslot_aboard_sits = aboard;
+    x4perf_satt_mode_test(loading_was);
+    pvehk_events_on = events_was;
+    cvo_talk_local_test = talk_was;
+    pstk_capturing = capturing_was;
+    uics_armed = armed_was;
+    pfslot_armed = foot_was;
+    uics_seen_position = seen_was;
+    pstk_capture_slot = slot_was;
+    pstk_capture_start = start_was;
+    pilot_stop = stop_was;
+    stats.issued = issued_was;
     pnat_live = live_was;
     ui_thread = thread_was;
     pstk_build = build_was;
@@ -2037,6 +2185,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                    !pfslots[2].reseat && pfslot_foreign == foreign + 1);
             test_ptele_claimed = 1;
             test_ptele_seat_walked(P2, test_ptele_claim, test_ptele_claim_room, claim_pilot);
+            test_ptele_seat_carrier(P2, test_ptele_claim, test_ptele_claim_room, claim_pilot);
             assert(pslot_enter(2) && pfslot_sit_down(2) && pslot_leave(2) && pslots[2].walking &&
                    pfslots[2].reseat == test_ptele_claim);
             assert(pfslot_reseat(2) && !pfslots[2].reseat && pfslot_reseats == reseats + 1);

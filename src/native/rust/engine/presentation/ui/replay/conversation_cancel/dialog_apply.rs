@@ -84,6 +84,8 @@ pub fn reset() {
     }
     STATE.applied.store(0, Ordering::SeqCst);
     STATE.skipped.store(0, Ordering::SeqCst);
+    STATE.page_until.set(0);
+    STATE.page_kept.store(0, Ordering::SeqCst);
 }
 
 /// Ordered counts for the menu sites, phases, key outcomes and skip replay.
@@ -113,6 +115,7 @@ pub fn status(row: &mut Row<'_>) {
     }
     row.i64("skip", STATE.applied.load(Ordering::SeqCst));
     row.append_text("/").append_i64(STATE.skipped.load(Ordering::SeqCst));
+    row.i64("page", STATE.page_kept.load(Ordering::SeqCst));
 }
 
 /// The three action-to-event mappings do not claim unrelated keys.
@@ -132,6 +135,7 @@ mod tests {
         assert!(fields.starts_with(" cancel_by="));
         assert!(fields.contains(" dialog="));
         assert!(fields.contains(" skip="));
+        assert!(fields.contains(" page="));
     }
 
     /// Dialog actions have separate wire values even though both back and close can end a conversation.

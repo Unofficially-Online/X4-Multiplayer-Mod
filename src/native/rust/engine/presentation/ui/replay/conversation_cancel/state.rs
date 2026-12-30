@@ -36,6 +36,10 @@ pub struct State {
     pub handler: Cell<Option<DialogFn>>,
     /// Tests replace the current-conversation query.
     pub current: Cell<Option<extern "C" fn() -> i32>>,
+    /// The last step in which a menu change is the talk's own page coming up; 0: none was asked for (UI thread).
+    pub page_until: Cell<u64>,
+    /// Ends of the talk not sent for that.
+    pub page_kept: AtomicI64,
     /// Successful skips at replay.
     pub applied: AtomicI64,
     /// Skips refused at replay.
@@ -58,6 +62,8 @@ pub static STATE: State = State {
     dialog: [const { AtomicI64::new(0) }; KEYS * OUTCOMES],
     handler: Cell::new(None),
     current: Cell::new(None),
+    page_until: Cell::new(0),
+    page_kept: AtomicI64::new(0),
     applied: AtomicI64::new(0),
     skipped: AtomicI64::new(0),
 };

@@ -1,8 +1,8 @@
 //! What a player's long-range scan finds is that player's.
 //!
 //! A scan sends a ping to everything in reach; each arrives when its way is done. X4 has one player and puts what a ping
-//! meets into the memory of that one: in a session player 1, whoever scanned, on every PC alike. The map asks the memory
-//! of the player who looks at it, so players 2 and up saw nothing of their own scans, and player 1 saw it all.
+//! meets into the memory of that one: in a session player 1, whoever scanned, on every PC alike. X4's map asks the memory
+//! of that one as well, on every PC.
 //!
 //! Here a ping carries who sent it, in the bytes of the event that X4 leaves as they were, and what it meets goes into
 //! that player's memory, and his scripts hear of it as X4's one player's do: X4's scripts take that event from the
@@ -10,13 +10,17 @@
 //! know of the world: each of them remembers it too, without the word to his scripts. All of it is in the step, on every
 //! PC alike.
 //!
+//! The map of each PC asks its own player's memory (`asked`): X4's one player lends a player from 2 on the picture's place,
+//! ship and seat, not what he remembers. Only the map's marks; nothing of it is in the step.
+//!
 //! A save keeps no such bytes. The pings that are under way in one are player 1's, as before, on every PC: a load begins
 //! with another mark, and in the first step behind the save of a player who comes in the others change theirs as well.
 //!
 //! Always on in a session. A PC that cannot take X4's four calls, or loses one, ends the session (perf/stations.rs).
 //! In the SCAN_LONG row, on every PC the same: `pings` posted; `finds` for each player k:new/known, things his memory got
 //! from his own scans and things it holds; `finds_mates` new in the memory of a player's company; `finds_unsigned` things
-//! met by a ping of a save; `finds_unheard` things his scripts were not told of, his scope did not open.
+//! met by a ping of a save; `finds_unheard` things his scripts were not told of, his scope did not open. Each PC's own:
+//! `map` the map's questions that went to a player from 2 on / the things in its last answer.
 //! History: docs/native/history/scan_long.md
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -37,8 +41,12 @@ type Remember = extern "C" fn(Address, Address, f64);
 /// A memory takes an object's ID: (memory, ID, seconds), 1 when it was new.
 type Add = extern "C" fn(Address, u64, f64) -> u8;
 
-/// X4's code as it was read: the scan's three ways to a ping, what a ping meets, and both functions of the memory.
-const READ: [&Function; 7] = [
+/// The map asks what a player's scans found: (player, list, place, filter).
+type Ask = extern "C" fn(Address, Address, Address, Address);
+
+/// X4's code as it was read: the scan's three ways to a ping, what a ping meets, and the functions of the memory.
+const READ: [&Function; 8] = [
+    &player::pin::LRS_FOUND_WITHIN,
     &player::pin::LRS_PING_POST_1_BLOCK,
     &player::pin::LRS_PING_POST_2_BLOCK,
     &player::function::LRS_PING_ZONE,
@@ -52,6 +60,8 @@ const POSTS: [&Place; 3] =
     [&player::site::LRS_PING_POST_1, &player::site::LRS_PING_POST_2, &player::site::LRS_PING_POST_3];
 /// What a ping met goes into the memory.
 const MET: &Place = &player::site::LRS_PING_MET_CALL;
+/// The map asks the memory.
+const ASKS: &Place = &player::site::LRS_MAP_ASKS_CALL;
 
 /// In a ping: who sent it, a byte. X4 writes the 0x19 bytes before it.
 const SENDER_AT: usize = 0x19;
@@ -79,10 +89,14 @@ static ARMED: AtomicU32 = AtomicU32::new(UNTRIED);
 static POSTED: [Site; 3] = [const { Site::new() }; 3];
 /// The find, patched.
 static FOUND: Site = Site::new();
+/// The map's question, patched.
+static ASKED: Site = Site::new();
 /// The posts' jump (kept across sessions).
 static POST_STUB: Cell<Option<Stub<PAGE>>> = Cell::new(None);
 /// The find's jump (kept across sessions).
 static MET_STUB: Cell<Option<Stub<PAGE>>> = Cell::new(None);
+/// The map's jump (kept across sessions).
+static ASK_STUB: Cell<Option<Stub<PAGE>>> = Cell::new(None);
 
 /// Another number behind every load and every player who came in: what was sent before has no sender any more.
 static WORLD: AtomicU32 = AtomicU32::new(0);
@@ -101,6 +115,10 @@ static MATES: AtomicU64 = AtomicU64::new(0);
 static UNSIGNED: AtomicU64 = AtomicU64::new(0);
 /// Things met while the finder's scope could not be opened.
 static UNHEARD: AtomicU64 = AtomicU64::new(0);
+/// The map's questions that went to this PC's own player instead of X4's.
+static MAP_ASKS: AtomicU64 = AtomicU64::new(0);
+/// Things in the map's last answer.
+static MAP_FOUND: AtomicU64 = AtomicU64::new(0);
 
 /// Slot `k`'s scan goes out in `send`.
 pub fn send_of(k: u32, send: impl FnOnce()) {
@@ -121,12 +139,12 @@ pub(crate) fn step_begin(tick: u64) {
                 let _ = put_back();
             }
             WORLD.fetch_add(1, Relaxed);
-            for counter in NEW.iter().chain([&PINGS, &MATES, &UNSIGNED, &UNHEARD]) {
+            for counter in NEW.iter().chain([&PINGS, &MATES, &UNSIGNED, &UNHEARD, &MAP_ASKS, &MAP_FOUND]) {
                 counter.store(0, Relaxed);
             }
             ARMED.store(if is_taken { OURS } else { REFUSED }, Relaxed);
         }
-        OURS if !(FOUND.owned() && POSTED.iter().all(Site::owned)) => ARMED.store(REFUSED, Relaxed),
+        OURS if !(FOUND.owned() && ASKED.owned() && POSTED.iter().all(Site::owned)) => ARMED.store(REFUSED, Relaxed),
         _ => {}
     }
 }
@@ -147,11 +165,12 @@ pub(crate) fn restore() -> bool {
     ARMED.swap(UNTRIED, Relaxed) == UNTRIED || put_back()
 }
 
-/// All four calls ours, or false.
+/// All five calls ours, or false.
 fn take() -> bool {
     let posts = POSTED.each_ref();
     take_calls(&posts, &POSTS, &POST_STUB, Code::of(posted as Post))
         && take_calls(&[&FOUND], &[MET], &MET_STUB, Code::of(met as Remember))
+        && take_calls(&[&ASKED], &[ASKS], &ASK_STUB, Code::of(asked as Ask))
 }
 
 /// X4's calls at `places` go to `ours` through one jump, or false.
@@ -178,7 +197,7 @@ fn take_calls(
 
 /// X4's calls as they were; false: one did not go back.
 fn put_back() -> bool {
-    POSTED.iter().chain([&FOUND]).fold(true, |back, site| (!site.installed() || site.restore()) && back)
+    POSTED.iter().chain([&FOUND, &ASKED]).fold(true, |back, site| (!site.installed() || site.restore()) && back)
 }
 
 /// In place of the scan's post of a ping: it gets its sender first.
@@ -246,6 +265,23 @@ extern "C" fn met(x4s: Address, object: Address, seconds: f64) {
     }
 }
 
+/// In place of the map's question: `x4s` is X4's one player, player 1's on every PC.
+extern "C" fn asked(x4s: Address, list: Address, place: Address, filter: Address) {
+    let looker = looker(c_api::own_slot(), x4s, c_api::slot_player);
+    if looker != x4s {
+        MAP_ASKS.fetch_add(1, Relaxed);
+    }
+    player::pin::LRS_FOUND_WITHIN.as_c_fn::<Ask>()(looker, list, place, filter);
+    let end = |at: usize| list.offset(at * size_of::<Address>()).load_plain::<usize>();
+    MAP_FOUND.store((end(1).wrapping_sub(end(0)) / size_of::<Address>()) as u64, Relaxed);
+}
+
+/// Who looks at the map of the PC of slot `own`.
+fn looker(own: u32, x4s: Address, player_of: impl Fn(u32) -> Address) -> Address {
+    let other = if own > 1 { player_of(own) } else { Address::NULL };
+    if other.is_null() { x4s } else { other }
+}
+
 /// `remember` with slot `k`'s player as the universe's.
 fn as_player(k: u32, remember: impl FnOnce()) {
     let is_opened = k != 1 && c_api::scope_slot() != k && c_api::scope_enter(k);
@@ -293,6 +329,10 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     ] {
         row.u64(name, counter.load(Relaxed));
     }
+    row.key("map");
+    row.append_u64(MAP_ASKS.load(Relaxed));
+    row.append_text("/");
+    row.append_u64(MAP_FOUND.load(Relaxed));
 }
 
 #[cfg(test)]
@@ -322,6 +362,16 @@ mod tests {
             sign(at, nobody, 7);
             assert_eq!(sender_of(at, 7), None);
         }
+    }
+
+    /// Every PC's map asks its own player; X4's one player where that is him, or where a slot has nobody.
+    #[test]
+    fn the_map_asks_who_looks_at_it() {
+        let x4s = Address::new(0x1000);
+        let of = |k: u32| Address::new(0x1000 * k as usize);
+        assert_eq!((looker(0, x4s, of), looker(1, x4s, of)), (x4s, x4s));
+        assert!((2..=PLAYER_SLOTS).all(|k| looker(k, x4s, of) == of(k) && of(k) != x4s));
+        assert_eq!(looker(2, x4s, |_| Address::NULL), x4s);
     }
 
     /// The traffic is quiet from six steps before a save to two behind it.

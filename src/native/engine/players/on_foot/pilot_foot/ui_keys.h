@@ -111,7 +111,7 @@ static void pfoot_k1_getup(void) {
         if (pfoot_state == PFOOT_LEAVING) {
             return;
         }
-        want = pfoot_state == PFOOT_SEATED || pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST;
+        want = pfoot_sits();
     } else {
         want = vpl_slot_seated(k) != 0;
     }

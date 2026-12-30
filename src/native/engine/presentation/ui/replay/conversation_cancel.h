@@ -2,6 +2,7 @@
  * X4 cancels the world's one conversation whenever its UI opens a menu, but a menu is one client's own.
  * A local cancel from another player keeps the conversation. The owner sends back, close and skip
  * for replay in the same step on every client. Outside local input and menus, X4 handles its own calls.
+ * When the talk itself opens a page, the menu that stood there closes for it; that ends no talk.
  * No switch of its own: armed with conversation_owner (native_gate_conversation_slots, on in every session).
  * Limits: when X4's code differs from the pinned build it stays off; the CONVERSATION_OWNER row says so.
  * History: docs/native/history/conversation_cancel.md */
@@ -25,6 +26,10 @@ static unsigned char cvc_patched[5];
 static int cvc_installed;
 static const char *cvc_why = "off";
 static cvc_fn cvc_original_test;   /* tests: in place of the trampoline */
+/* The last step in which a menu change is the talk's own page coming up (0: none was asked for), and so many ends of the
+ * talk were not sent for that. UI thread; the count is interlocked. */
+static uint64_t cvc_page_until;
+static volatile LONG64 cvc_page_kept;
 /* Interlocked capture counters and the handler verified at install. */
 static struct {
     volatile LONG64 kept, refused, passed, sent;
@@ -79,6 +84,16 @@ static int cvc_owner_rule(void) {
     return owner != own;
 }
 
+/* The talk of this client's player asks for its page (conversation_owner's menu slot). X4 only notes that; its Lua shows the
+ * page behind the step, and shuts the menu that stood there. */
+static void cvc_page_asked(void) {
+    cvc_page_until = stats.issued + CVC_PAGE_STEPS;
+}
+/* An end of the talk that comes from that menu's closing: it opens X4's small menu, by Lua's OpenMenu. */
+static int cvc_page_comes(uintptr_t ret_rva) {
+    return cvc_page_until && stats.issued <= cvc_page_until && cvc_site_of(ret_rva) == 0;
+}
+
 static int cvc_rule(uintptr_t ret_rva) {
     if (!stats.active || GetCurrentThreadId() != ui_thread) {
         return -1;
@@ -98,6 +113,10 @@ static unsigned char cvc_dispatch(uintptr_t ret_rva, void *manager, unsigned cha
     }
     if (rule == 1) {
         InterlockedIncrement64(&cvc_kept);
+        return 1;
+    }
+    if (rule == 0 && cvc_page_comes(ret_rva)) {
+        InterlockedIncrement64(&cvc_page_kept);
         return 1;
     }
     if (rule == 0) {

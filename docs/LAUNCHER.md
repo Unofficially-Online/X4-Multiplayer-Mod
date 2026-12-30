@@ -208,6 +208,18 @@ every default map binds F11 to one). The defaults are `slash`, `backslash` and `
 free key in `/ \ ] [ ; ' = -`. The session records the resulting keys in `native_gate_chat_keys` and any conflicts in
 `native_gate_chat_switched`. Chat announces a change once when the session starts.
 
+On Linux, `framegen.py` reads the `fsr3g` setting in the multiplayer profile's `config.xml`. If X4's AMD FSR Frame
+Generation is on, the session gets `native_gate_chat_told` and that player's own chat shows one line about it, once per
+launcher start: X4 has crashed inside it for some players, and the line says where the switch is. Other players do not see
+the line, and FSR's upscaling alone does not cause it. If X4 ends inside frame generation (`exitwhy.in_frame_generation`),
+the Multiplayer page says so and names the same switch. Nobody has shown yet that turning it off prevents the crash.
+On Windows with an AMD card the same call ends in a fault of the card's driver; what follows such an end is the same there.
+
+After such an end the next start of the multiplayer X4 has `fsr3g` off. The note is `framegen.json` beside `player.json`, and
+`profile.prepare` writes the setting over the import into the multiplayer profile only; the player's own profile is not
+changed. The player sees it on the Multiplayer page (with a switch under "Problem report", request `FRAMEGEN|0/1`) and once
+in the chat. Turning the setting on in X4 during a multiplayer game puts it back as well.
+
 A player's X4 runs in a launcher profile, so it used to start with X4's default window, graphics, sound and key
 bindings. `ownsettings.py` copies the player's own ones in at every start of a player path: `x4ls lobby` and the netplay
 page (`netlobby.py`, what the Steam helper and the "X4 Online" shortcuts run). Not for test windows (`--display`,
@@ -877,8 +889,9 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
   first desync tick, the newest ones before it and the first one after it stay for good, and of the later ones the
   newest `--keep-saves`, as before the desync. A client keeps
   `--save-keep` (3) files in its own profile (a remote PC's are not collected). X4 refuses a save while a talk, a call or a
-  cutscene of the simulation runs (`is_saving_possible_6`, `7`, `9`; seen 30 s into a cadet start on both clients alike): that
-  autosave is left out (`PERIODIC_SAVE left_out`), and the next one comes at its time. Refused for another reason, the
+  cutscene of the simulation runs (`is_saving_possible_6`, `7`, `9`; seen 30 s into a cadet start on both clients alike): in a
+  talk or a full-screen scene that autosave is left out (`PERIODIC_SAVE left_out`), and the next one comes at its time; behind
+  a video call or a spoken line it is tried again every 300 ticks, twelve times at most (`calls=` counts them). Refused for another reason, the
   save is tried again 300 ticks later, five times, by every client or by none: refusals travel in the `save` input
   section, and a save that any client made is not tried again (`PERIODIC_SAVE_RETRY`). A save has effects on the world that made it; a save only some
   clients made is therefore named (`PERIODIC SAVE UNEVEN` on the console, `PERIODIC_SAVE_FAILED` rows in

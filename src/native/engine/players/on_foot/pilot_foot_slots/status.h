@@ -64,6 +64,7 @@ static void pfslot_status_docks(status_row *row) {
     status_append_i64(row, pfslot_reseats);
     status_append_text(row, "/");
     status_append_i64(row, pfslot_foreign);
+    status_i64(row, "carrier_seat", pfslot_carrier_seats);
     status_i64(row, "docked_seats", pslot_docked_seats);
     status_i64(row, "dock_left", pfslot_dock_leftovers);
     status_i64(row, "giveback", pfslot_giveback_drops);

@@ -166,6 +166,11 @@ client decides it from the same reports at the same step (`refusal_heard`, as a 
 no state of a voice in it. Row PERIODIC_SAVE left_out tick= for=talk|scene count= slot= why=, one a save; no error row, nothing
 on the screen.
 
+29 Dec: X4's code 9 is also a video call or a line somebody speaks. In r6-dock2-a-0296f13 a call of 1,000 ticks stood in the
+way 20 ticks before the end of its last line, and the next autosave was a whole interval off. A client now says in its report
+whether a full-screen scene is on (code 249, left out as before) or not (9): then the autosave is tried again every 300 ticks,
+twelve times (a minute at 60 ticks a second, two at 30), and only then left out (for=call).
+
 A talk that stood open at one autosave and still stands at the next, with no click of its own player in between, has nobody in
 front of it: the second autosave ends it (CONVERSATION_ENDED save=periodic-t...), and is tried again while the last words are
 spoken. At ten minutes between two autosaves an abandoned talk holds them for ten to twenty minutes.

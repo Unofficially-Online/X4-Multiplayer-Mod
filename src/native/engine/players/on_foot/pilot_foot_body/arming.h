@@ -206,7 +206,7 @@ static int pfbody_arm_using(void) {
     memset(pfbody_no_camera, 0, sizeof(pfbody_no_camera));
     pfbody_moves_scoped = pfbody_moves_parked = pfbody_moves_plain = 0;
     pfbody_drives = pfbody_drive_skips = pfbody_rooms_held = pfbody_rooms_passed = 0;
-    pfbody_rooms_moved = pfbody_rooms_home = pfbody_room_notices = 0;
+    pfbody_rooms_moved = pfbody_rooms_home = pfbody_rooms_sat = pfbody_room_notices = 0;
     memset(pfground, 0, sizeof(pfground));
     pfbody_moves_install(1);
     pfbody_stage = "armed";

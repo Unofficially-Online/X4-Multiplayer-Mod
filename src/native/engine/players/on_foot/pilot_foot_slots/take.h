@@ -117,17 +117,18 @@ static int pfslot_take(unsigned k) {
 /* ---- A sit-down in another ship than the seat's ----
  *
  * A slot on foot can stand in another ship than its seat's (the board, a transporter). As X4's own player:
- *   its seat's ship, a ship docked or stored under it, or no ship: the sit-down below
+ *   its seat's ship, one that carries its seat's ship, or no ship: the sit-down below
+ *   a click on a seat of that carrier itself: as the next one (pfslot_carrier, PFOOT_SEAT_ABOARD)
  *   another ship of the slot's own faction, alive, nobody else's: the seat changes there, in the next pass
  *   any other: nothing (counted foreign)
- * Status reseat=done/foreign. */
+ * Status reseat=done/foreign, carrier_seat= the seats taken in a ship that carries the slot's own. */
 static struct {
     int (*owner)(unsigned char *ship, unsigned char *seat);
     int pilot_position;
 } pfslot_test;
 #define pfslot_owner_test pfslot_test.owner
 #define pfslot_pilot_position_test pfslot_test.pilot_position
-static volatile LONG64 pfslot_reseats, pfslot_foreign;
+static volatile LONG64 pfslot_reseats, pfslot_foreign, pfslot_carrier_seats;
 static unsigned char *pfslot_ship_of(unsigned char *c) {
     for (unsigned depth = 0; c && depth < 32; depth++) {
         void **vt = NULL;
@@ -154,14 +155,23 @@ static unsigned char *pfslot_ship_of(unsigned char *c) {
     }
     return NULL;
 }
-/* The local chair probe can include the assigned ship. Reseating cannot. */
-static unsigned char *pfslot_ship_at(unsigned k, int include_own) {
-    pslot_slot *s = &pslots[k];
-    unsigned char *here = pfslot_ship_of(pslot_at(s));
-    if (!here || here == s->ship) {
-        return include_own ? here : NULL;
+/* The other ship slot k stands in, also one that carries its seat's ship: NULL in its seat's ship or none. */
+static unsigned char *pfslot_ship_aboard(unsigned k) {
+    unsigned char *here = pfslot_ship_of(pslot_at(&pslots[k]));
+    return here == pslots[k].ship ? NULL : here;
+}
+/* That ship when its seat's ship is docked or stored in it, else NULL. */
+static unsigned char *pfslot_carrier(unsigned k) {
+    unsigned char *here = pfslot_ship_aboard(k);
+    return here && uics_under(pslots[k].ship, here) ? here : NULL;
+}
+/* The local chair probe can include the assigned ship and its carrier. A sit-down that names no seat cannot:
+ * aboard the carrier it leads home into the docked ship. */
+static unsigned char *pfslot_ship_at(unsigned k, int probe) {
+    if (probe) {
+        return pfslot_ship_of(pslot_at(&pslots[k]));
     }
-    return uics_under(s->ship, here) ? NULL : here;
+    return pfslot_carrier(k) ? NULL : pfslot_ship_aboard(k);
 }
 static unsigned char *pfslot_ship_here(unsigned k) {
     return pfslot_ship_at(k, 0);
@@ -178,8 +188,8 @@ static unsigned char *pfslot_p1_place(void) {
     }
     return read_local(pslot_p1 + 0x70, &at, 8) ? at : NULL;
 }
-/* The seat or the player's control position identifies the pilot. Use player 1's saved parent
- * inside the presentation scope, where its live parent can be another player's room. */
+/* The seat or the player's control position identifies the pilot, of the ship they are in: not of one that carries
+ * it. Use player 1's saved parent inside the presentation scope, where its live parent can be another player's room. */
 static unsigned char *pfslot_walking_fpc(unsigned k);
 static int pfslot_at_controls(unsigned j, unsigned char *ship) {
     unsigned char *const player = j == 1 ? pslot_p1 : (j >= 2 && j <= PILOT_SLOTS ? pslots[j].player : NULL);
@@ -201,10 +211,10 @@ static int pfslot_at_controls(unsigned j, unsigned char *ship) {
         return 0;
     }
     if (j == 1) {
-        return uics_under(pfslot_p1_place(), ship);
+        return pfslot_ship_of(pfslot_p1_place()) == ship;
     }
     return pslots[j].ship == ship ||
-           (read_local(player + X4_OFF_COMPONENT_PARENT, &at, 8) && uics_under(at, ship));
+           (read_local(player + X4_OFF_COMPONENT_PARENT, &at, 8) && pfslot_ship_of(at) == ship);
 }
 /* included later: ui_trade/factions.h, faction_present.h, ui_build/state.h */
 static void *uitrade_slot_faction(unsigned slot);
@@ -279,7 +289,7 @@ static int pfslot_reseat(unsigned k) {
     f->reseat = NULL;
     if (!pdeath_armed || !s->seated || !f->walking || pilot_slots[k - 1].dead ||
         !read_local(ship + 8, &id, 8) || id != f->reseat_id || !pfslot_may_sit(k, ship) ||
-        (ship != s->ship && pfslot_ship_here(k) != ship)) {
+        (ship != s->ship && pfslot_ship_aboard(k) != ship)) {
         InterlockedIncrement64(&pfslot_foreign);
         return 1;
     }

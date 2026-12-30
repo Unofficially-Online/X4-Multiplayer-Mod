@@ -2983,6 +2983,12 @@ static int lua_ui_build_planned(lua_State *L) {
     return 2;
 }
 
+/* The menus show the plot as it stands: this half sends a resize as X4's own call. */
+static int lua_ui_build_plot(lua_State *L) {
+    p_lua_pushnil(L);
+    return 1;
+}
+
 static int lua_ui_build_frame(lua_State *L) {
     double tick = p_lua_tonumber(L, 1);
     char out[96];

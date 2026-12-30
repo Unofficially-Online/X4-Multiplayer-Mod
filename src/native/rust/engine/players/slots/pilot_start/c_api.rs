@@ -103,7 +103,7 @@ x4::c_api! {
         fn room_notice(k: c_uint, old: Address, room: Address) = "pfbody_room_notice(k, old, room)";
         fn foot_armed() -> c_int = "pfslot_armed";
         fn stand(k: c_uint, now: f64) -> c_int = "pfslot_stand(k, now, 0, NULL)";
-        fn ship_here(k: c_uint) -> Address = "pfslot_ship_here(k)";
+        fn ship_aboard(k: c_uint) -> Address = "pfslot_ship_aboard(k)";
         fn may_post(k: c_uint, ship: Address) -> c_int = "pfslot_may_post(k, ship)";
         fn sit_post_aboard(k: c_uint, position: c_int, ship: Address) -> c_int = "pfslot_sit_post_aboard(k, position, ship)";
     }

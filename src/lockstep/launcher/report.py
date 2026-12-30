@@ -3051,6 +3051,18 @@ OUTSIDE_END_LINES = ('X4 was closed from outside (Task Manager, End task or a to
                      'to close.')
 
 
+def frame_generation_end(result, run_dir):
+    """The clients whose X4 ended itself in its own frame generation (exitwhy.in_frame_generation), by the crash notes of
+    those that have exited; the page then says so (framegen.END_LINES)."""
+    from . import exitwhy
+    exited = result.get('exited') if isinstance(result, dict) and isinstance(result.get('exited'), dict) else {}
+    if run_dir is None:
+        return []
+    return [note.parent.name for note in sorted(Path(run_dir).glob('client*/x4lan-crash.txt'))
+            if exited.get(note.parent.name) not in (None, 0)
+            and exitwhy.in_frame_generation(exitwhy.note_text(note), exited[note.parent.name])]
+
+
 def game_end_kind(result, run_dir=None, seen=None):
     """What a finished session's result (session.monitor_play's, netlobby's) says happened: crash (a client's crash
     note that tells of one, crash_noted), desync (a digest mismatch, or the session ended for the restart after one), stop (a client's gate stopped), error (it

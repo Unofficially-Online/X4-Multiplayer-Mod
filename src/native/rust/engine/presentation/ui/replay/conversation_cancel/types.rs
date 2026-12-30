@@ -5,6 +5,8 @@ use x4::c::Opaque;
 pub const HEAD: usize = 6;
 /// The menu-open call sites whose cancel answers from the owner (CVC_SITES).
 pub const SITES: usize = 8;
+/// So many steps the menu change for the talk's own page may take (CVC_PAGE_STEPS): X4's Lua shows it behind the step that asks.
+pub const PAGE_STEPS: u64 = 2;
 /// The bytes of our page (C's 0x1000 page).
 pub const PAGE_BYTES: usize = 4096;
 /// The stub's offset on the page: our hook's absolute jump (CVC_STUB).

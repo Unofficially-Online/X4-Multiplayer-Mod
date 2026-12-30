@@ -14,6 +14,10 @@
 /* above the low byte of that value: the seat's control position plus one, 0 the pilot's seat, or this plus
  * 1..3: the pilot's seat as the PC of the player who clicked had it (PHELM_FREE, _TAKEN, _REFUSES) */
 #define PFOOT_SEAT_TOLD 0xfffff0u
+/* or this plus that position plus one: a seat of the ship around the player that carries the ship they flew last */
+#define PFOOT_SEAT_ABOARD 0x400000u
+/* pfslot_sit_down_at's told for such a seat (1..3: PFOOT_SEAT_TOLD's) */
+#define PFOOT_TOLD_ABOARD 4
 #define PFOOT_PICK_CLICK 0x78u            /* INPUT_STATE_FP_INTERACTION_MENU_MOUSECLICK */
 #define PFOOT_BANK 0x38f4e40u             /* the walking bank, through 0x38f4e93 */
 #define PFOOT_BANK_SIZE 0x54u

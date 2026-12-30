@@ -56,3 +56,15 @@ slot's player that stands on a transporter when another player travels is not ca
 
 Status (the bodies row): `travel=installed/noted/carried/skipped/idle`. Idle: the slot did not stand on the source
 transporter, so nobody was to be carried; in a small ship the menu's only target is its own cockpit.
+
+## The ship's pilot took a seated player along (29 Dec 2026)
+
+Player 1 came back from the spacesuit into a battleship and clicked the pilot's seat from the place where he had come
+aboard, which is the ship's transporter. X4's click told the captain to leave. The captain walked to that transporter
+and used it (the script action activate_transporter, which calls the same 0x445bf0), and X4 carries everybody who stands
+on it: the player was in the crew's quarters 7 s later, and from there no click finds the seat. The same happened with
+the player already in the seat: X4 leaves the player where they stood when the seat is taken from afar.
+
+Somebody on foot on the transporter is taken along as X4 has it. A player at the pilot's seat stays: the Player's room
+handler drops a change of room with an offset for them (pilot_foot_body, `room_sat=`). Players 2 to 8 are not in the
+container's tree and were never taken along.

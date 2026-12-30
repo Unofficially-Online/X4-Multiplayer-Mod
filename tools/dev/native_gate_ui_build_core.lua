@@ -310,8 +310,12 @@ end
 -- override was set on every client (run mg2, 18 Nov). The menu's own draw functions are noted (wrapped once); when a
 -- station call of this client's own player lands shortly after such a draw, the menu draws again, by its own flags.
 -- A slider's own steps make no draw in the stock menu and make none here (a draw would take the slider from the hand).
+-- 'Shortly' in seconds or in steps of the game: a call lands a few steps after it was made (3 to 8, 26 seen on a slow line),
+-- but an autosave stops the steps for seconds, and a page not drawn then kept a button that did the opposite (test game,
+-- 29 Dec: 'create' behind a save of 4.2 s, so the next click made the offer again instead of taking it away).
 K.OVERVIEW_WINDOW=0.75
-function K.overview_frame(S,p,R,now)
+K.OVERVIEW_STEPS=40
+function K.overview_frame(S,p,R,now,tick)
  local menu=K.shown_menu(p,'StationOverviewMenu')
  if not menu then return end
  if not menu.x4lan_draw_noted then
@@ -321,22 +325,24 @@ function K.overview_frame(S,p,R,now)
    if type(orig)=='function' then
     menu[name]=function(...)
      local t=p.env.getElapsedTime and p.env.getElapsedTime() or 0
-     if name=='display' then S.overview_whole=t else S.overview_node=t end
+     if name=='display' then S.overview_whole,S.overview_whole_at=t,S.overview_tick else S.overview_node,S.overview_node_at=t,S.overview_tick end
      return orig(...)
     end
    end
   end
  end
+ S.overview_tick=tick
  K.overview_limits(S,p)
  if S.limits and K.limits_sweep(S.limits,p) then pcall(K.limits_shown,S.limits,p,menu) end
  if not R or R.applied_station==S.station_seen then return end
  S.station_seen=R.applied_station
  if S.limits then pcall(K.limits_shown,S.limits,p,menu) end
- if S.overview_whole and now-S.overview_whole<K.OVERVIEW_WINDOW then
+ local function shortly(drawn,at) return drawn and (now-drawn<K.OVERVIEW_WINDOW or tick and at and tick-at<=K.OVERVIEW_STEPS) end
+ if shortly(S.overview_whole,S.overview_whole_at) then
   -- the chart's nodes are read by the menu's own setup, as its trade ware Confirm does before it draws
   if type(menu.setupFlowchartData)=='function' then K.viewed(p,menu.setupFlowchartData) end
   menu.refresh=true
- elseif S.overview_node and now-S.overview_node<K.OVERVIEW_WINDOW then menu.refreshnode=now end
+ elseif shortly(S.overview_node,S.overview_node_at) then menu.refreshnode=now end
 end
 -- The limits and prices of the overview's open ware: X4's page reads them back right after its own call and once more in
 -- every frame, and in two cases it also WRITES while it draws: a product that is bought too gets its buy limit set to the
@@ -349,6 +355,8 @@ end
 -- So, on this client's screen: a write the page makes while it draws goes out only when it changes something and no call of
 -- this player for the same limit is on its way, and the value asked last is shown for K.LIMIT_KEEP seconds, by when its call has run (the world
 -- holds the same value then) or was refused (the world's value shows again). Every slot's client alike.
+-- A limit taken away (the page's 'remove offer') is such a call too: the page is drawn at once, still finds the offer, and
+-- would write it back; X4 writes at least 1, so where the world's limit is 0 its value is never the one that stands.
 K.LIMIT_KEEP=2
 K.LIMITS={buy={set='setBuyLimit',clear='clearBuyLimit',get='GetContainerBuyLimit',has='HasContainerBuyLimitOverride',on='GetContainerWareIsBuyable',
   slider='slider1',show='updateSlider1',cell='LSOStorageNodeBuySlider'},
@@ -357,8 +365,8 @@ K.LIMITS={buy={set='setBuyLimit',clear='clearBuyLimit',get='GetContainerBuyLimit
 K.LIMIT_ROWS={autostorageslider='stock',autobuylimitslider='buy',autoselllimitslider='sell',autobuypriceslider='buyprice',autosellpriceslider='sellprice'}
 local function limit_now(p) return p.env.GetCurRealTime and p.env.GetCurRealTime() or p.env.getElapsedTime() end
 local function limit_key(container,ware,kind) return tostring(container)..'|'..tostring(ware)..'|'..kind end
-function K.limit_ask(L,p,container,ware,kind,value)
- L.asked[limit_key(container,ware,kind)]=value and {value=tonumber(value),at=limit_now(p)} or nil
+function K.limit_ask(L,p,container,ware,kind,value,cleared)   -- cleared: taken away, no value to show
+ L.asked[limit_key(container,ware,kind)]=(value or cleared) and {value=tonumber(value),at=limit_now(p)} or nil
 end
 function K.limit_asked(L,container,ware,kind)
  local a=L.asked[limit_key(container,ware,kind)]
@@ -419,7 +427,7 @@ function K.overview_limits(S,p)
   H[d.set]=function(menu,container,ware,limit,...)
    if L.drawing then
     local C=p.C
-    if K.limit_asked(L,container,ware,kind) or (C[d.has](container,ware) and C[d.on](container,ware) and tonumber(C[d.get](container,ware))==tonumber(limit)) then
+    if L.asked[limit_key(container,ware,kind)] or (C[d.has](container,ware) and C[d.on](container,ware) and tonumber(C[d.get](container,ware))==tonumber(limit)) then
      L.kept=L.kept+1
      return
     end
@@ -429,7 +437,7 @@ function K.overview_limits(S,p)
    return set(menu,container,ware,limit,...)
   end
   H[d.clear]=function(menu,container,ware,...)
-   K.limit_ask(L,p,container,ware,kind,nil)
+   K.limit_ask(L,p,container,ware,kind,nil,true)
    return clear(menu,container,ware,...)
   end
  end
@@ -782,6 +790,51 @@ function K.plot_settled(S,p,now)
   map.updatePlotData(map.plotData.component,true)
   map.refreshInfoFrame()
  end
+end
+-- A plot's size while this player's own is on its way. The stock menus send a slider's move as an addition to the size
+-- they read last, and read it again as soon as the slider is let go: in a session that was the old size still, the slider
+-- jumped back, and the growth drawn once more was added once more, past X4's 20 km an axis; from then on X4 threw the
+-- menu away at every opening ("Start value is bigger than max select value", players' games, 29 Dec). The gate sends the
+-- size to reach (plot_size.rs) and says here what the menus are to show: the stock record with that size and its price.
+-- A plot that is too long already (a save of before) is shown cut to the limit, not below what the station's modules
+-- need, those of the plan on the screen and those that stand; the next size this player draws puts it right everywhere.
+function K.plot_shown(p,station,data)
+ local env,C=p.env,p.C
+ if type(data)~='table' or type(data.dimensions)~='table' then return end
+ local id=tostring(env.ConvertStringTo64Bit(tostring(station))):gsub('ULL$','')
+ local need,size,off=data.minimumdimensions or {},C.GetMinimumBuildPlotSize(station),C.GetMinimumBuildPlotCenterOffset(station)
+ local least={}
+ for i,side in ipairs({'posX','posY','posZ','negX','negY','negZ'}) do
+  local axis=side:sub(4):lower()
+  least[i]=math.max((need[side] or 0)*1000,size[axis]/2+(i<4 and off[axis] or -off[axis]))
+ end
+ local shown,px,py,pz,nx,ny,nz=p.gate.ui_build_plot(id,unpack(least))
+ if shown~=1 and shown~=2 then return end
+ local up,down=function(m) return math.ceil(m/1000) end,function(m) return math.floor(m/1000) end
+ data.dimensions={posX=up(px),negX=down(nx),posY=up(py),negY=down(ny),posZ=up(pz),negZ=down(nz)}
+ data.size={x=(px+nx)/1000,y=(py+ny)/1000,z=(pz+nz)/1000}
+ local paid=tonumber(C.GetBuildPlotPayment(station,require('ffi').new('bool[1]',0))) or 0
+ data.price=tonumber(C.GetBuildPlotPrice(data.sector,data.position,px+nx,py+ny,pz+nz,env.GetComponentData(env.ConvertStringTo64Bit(tostring(station)),'owner')))-paid
+ data.affordable=env.GetPlayerMoney()>=data.price
+ data.fullypaid=not data.isinownedspace or data.price<=0
+ return shown
+end
+-- The stock reader of a plot (Helper.getPlotData, every menu's) with K.plot_shown behind it; looked at each frame: a UI
+-- reload makes a new one, a mod may put its own there.
+function K.plot_reader(S,p)
+ local H=p.env.Helper
+ if type(H)~='table' or type(H.getPlotData)~='function' or not p.gate.ui_build_plot then return end
+ local mine=H.x4lan_plot_reader
+ if mine and mine.session==S and mine.reads==H.getPlotData then return end
+ local stock=mine and mine.reads==H.getPlotData and mine.stock or H.getPlotData
+ mine={session=S,stock=stock}
+ mine.reads=function(station,...)
+  local data=stock(station,...)
+  local ok,why=pcall(K.plot_shown,p,station,data)
+  if not ok and not S.plot_shown_why then S.plot_shown_why=true;p.log('UI_BUILD_MENU_ERROR tick='..tostring(S.tick)..' plot_shown why='..tostring(why)) end
+  return data
+ end
+ H.x4lan_plot_reader,H.getPlotData=mine,mine.reads
 end
 -- A plot that was fully paid and is not any more after another player's resize (owner's game, 13 Dec 2026: "station
 -- plots are getting unbought sometimes": a player enlarged a plot the other had bought; X4 leaves the added part of a
@@ -1270,9 +1323,11 @@ function K.session(p)
    local station=K.shown_menu(p,'StationConfigurationMenu')
    if station and env.getElapsedTime then station.refresh=station.refresh or (env.getElapsedTime()+0.2) end
   end
+  local read,rwhy=pcall(K.plot_reader,S,p)
+  if not read then log('UI_BUILD_MENU_ERROR tick='..tick..' plot_reader why='..tostring(rwhy)) end
   local counted,bwhy=pcall(K.builders_frame,S,p,tick)
   if not counted then log('UI_BUILD_MENU_ERROR tick='..tick..' builders why='..tostring(bwhy)) end
-  local drawn,why=pcall(K.overview_frame,S,p,R,env.getElapsedTime and env.getElapsedTime() or 0)
+  local drawn,why=pcall(K.overview_frame,S,p,R,env.getElapsedTime and env.getElapsedTime() or 0,tick)
   if not drawn then log('UI_BUILD_MENU_ERROR tick='..tick..' overview why='..tostring(why)) end
   run_script(tick)
   -- a Confirm held while this player's plan was on its way: that one landed or was lost, the held one goes out now

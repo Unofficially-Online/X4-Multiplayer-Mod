@@ -990,6 +990,7 @@ x4::c_api! {
         fn shape_extra_record_c(d: c_uint, r: c_uint) -> c_int = "shape_extra[d][r].record != NULL";
         fn shape_init_total_c(i: c_uint, j: c_uint) -> u64 = "shape_samples[i][j].init_total";
         fn shape_total_calls_c(i: c_uint, j: c_uint) -> u64 = "shape_samples[i][j].total_calls";
+        fn framegen_frame_c() = "framegen_frame()";
         fn rmid_draw_due_c(force: c_int) = "rmid_draw_due(force)";
         fn sclock_frame_c() = "sclock_frame()";
         fn speak_order_frame_c() = "speak_order_frame()";

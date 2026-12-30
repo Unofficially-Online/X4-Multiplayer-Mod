@@ -33,3 +33,22 @@ passes to X4's code through a trampoline of the entry's first two instructions.
 
 The entry's bytes are pinned, and each site is checked to be a call of the entry. When either check fails, the
 module stays off and the status says why. The status counts cancel calls as kept, refused or passed.
+
+## The talk's own page was shut by our late end (29 Dec)
+
+A player's report (0.29.5.5): the police find forbidden wares in player 1's pocket, player 1 chooses 'cooperate', and the
+police open fire. MEASURED in the whole logs of both PCs, sector loading off: the map was open when they answered. In step
+76,920 the talk asked for its page (the player's own page, where the wares are thrown away), X4 shut the map for it, and the
+map's closing opened X4's small menu by Lua's OpenMenu without the word that keeps the talk. That call is this module's
+place 0, so the end of the talk was sent round and came in step 76,926, 0.17 s after the page: the page was shut under the
+player's hands. X4's police wait for the end of the talk and then look for the wares; they were still there.
+
+READING: X4's action open_conversation_menu (0xbf4320) only queues the page's event (0xb39a50); its Lua shows the page
+behind the step, and shuts the menu that stood there. So whatever menu was open ends the talk that way: the map, or X4's
+menu of a docked ship.
+
+Now the menu slot of conversation_owner tells this module when a talk asks for its page on its owner's PC
+(`cvc_page_asked`), and an end by place 0 in that step or the next two (`CVC_PAGE_STEPS`) is not sent: the menu change was
+the talk's own. The page then stands until the player shuts it, and that ends the talk as before. The other PCs show no
+page and send nothing. All other places, and place 0 at any other time, are as before. The CONVERSATION_OWNER row counts
+them: `page=`.

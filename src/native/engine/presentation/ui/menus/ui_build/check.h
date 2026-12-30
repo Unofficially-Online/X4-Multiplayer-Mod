@@ -24,7 +24,7 @@ static int uibuild_batch_ok(uibuild_rx *x, const char **why) {
             length |= (unsigned)x->buf[at + 3 + i] << (8 * i);
         }
         at += head;
-        if (length > x->length - at || (kind == 'N' && flags & ~UIBUILD_FLAG_AFTER) ||
+        if (length > x->length - at || (kind == 'N' && flags & ~(UIBUILD_FLAG_AFTER | UIBUILD_FLAG_REACH)) ||
             (kind == 'L' && flags & ~UIBUILD_FLAG_SCOPED) || (kind == UIBUILD_KIND_PLOT && flags)) {
             *why = "ui_build_batch";
             return 0;
@@ -56,6 +56,10 @@ static int uibuild_batch_ok(uibuild_rx *x, const char **why) {
         } else if (kind == 'N') {
             if (id >= UIBUILD_CLAIMS || !(uirep_families & uibuild_claims[id].family)) {
                 *why = "ui_build_claim";
+                return 0;
+            }
+            if ((flags & UIBUILD_FLAG_REACH) && !uibuild_is_resize(&uibuild_claims[id])) {
+                *why = "ui_build_batch";
                 return 0;
             }
             uibuild_reader r = {x->buf + at, length, 0, NULL, x, 0};

@@ -54,6 +54,8 @@ pub struct State {
     pub reseats: AtomicI64,
     /// Sit-downs refused in a foreign ship.
     pub foreign: AtomicI64,
+    /// Seats taken in a ship that carries the slot's own.
+    pub carrier_seats: AtomicI64,
     /// Sit-downs at a secondary post.
     pub post_sits: AtomicI64,
     /// Get-ups from a secondary post.
@@ -123,6 +125,7 @@ pub static STATE: State = State {
     dock_leftovers: AtomicI64::new(0),
     reseats: AtomicI64::new(0),
     foreign: AtomicI64::new(0),
+    carrier_seats: AtomicI64::new(0),
     post_sits: AtomicI64::new(0),
     post_getups: AtomicI64::new(0),
     aboard_sits: AtomicI64::new(0),

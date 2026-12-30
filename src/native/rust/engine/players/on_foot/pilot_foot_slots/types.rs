@@ -37,6 +37,11 @@ pub const SEAT_CLICK: u32 = 1;
 pub const CLICK_POSITION_SHIFT: u32 = 8;
 /// Above the low byte, this plus 1..3: the pilot's seat as the clicking player's PC had it (PFOOT_SEAT_TOLD).
 pub const SEAT_TOLD: u32 = 0xff_fff0;
+/// Or this plus the position plus one: a seat of the ship around the player that carries the ship they flew last
+/// (PFOOT_SEAT_ABOARD).
+pub const SEAT_ABOARD: u32 = 0x40_0000;
+/// sit_down_at's `told` for such a seat (PFOOT_TOLD_ABOARD).
+pub const TOLD_ABOARD: i32 = 4;
 
 /// The identity pose X4's seated update glides its own player's controller to (pfslot_settle).
 pub const IDENTITY_POSE: [f32; POSE_FLOATS] =

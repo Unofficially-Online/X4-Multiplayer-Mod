@@ -37,6 +37,7 @@
  *   presentation/ui/menus/ui_build/state.h           the state; refusals
  *   presentation/ui/menus/ui_build/writer.h          the record writer: numbers, strings, components, arrays
  *   presentation/ui/menus/ui_build/capture.h         a claimed call's record; the slot rules; the append
+ *   presentation/ui/menus/ui_build/plot.h            a plot's size: the size to reach in place of an addition
  *   presentation/ui/menus/ui_build/decide.h          a call or a Lua record into the open batch
  *   presentation/ui/menus/ui_build/batches.h         batches out; a received part's check
  *   presentation/ui/menus/ui_build/reader.h          the record reader: numbers, strings, components, arrays
@@ -52,6 +53,7 @@
 #include "presentation/ui/menus/ui_build/state.h"
 #include "presentation/ui/menus/ui_build/writer.h"
 #include "presentation/ui/menus/ui_build/capture.h"
+#include "presentation/ui/menus/ui_build/plot.h"
 #include "presentation/ui/menus/ui_build/decide.h"
 #include "presentation/ui/menus/ui_build/batches.h"
 #include "presentation/ui/menus/ui_build/reader.h"

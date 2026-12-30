@@ -75,6 +75,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_posts), volatile in
 _Static_assert(_Generic(&(pfoot_posts), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfoot_posts: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_post_leaves), volatile int64_t), "c_api.rs state pfoot_post_leaves: not the C type");
 _Static_assert(_Generic(&(pfoot_post_leaves), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfoot_post_leaves: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_chair_leaves), volatile int64_t), "c_api.rs state pfoot_chair_leaves: not the C type");
+_Static_assert(_Generic(&(pfoot_chair_leaves), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfoot_chair_leaves: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_post_player_test), const uint8_t *(*)(void)), "c_api.rs state pfoot_post_player_test: not the C type");
 _Static_assert(_Generic(&(pfoot_post_player_test), const uint8_t *(*volatile (*))(void): 1, default: 0) == 0, "c_api.rs state pfoot_post_player_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_posts_other), volatile int64_t), "c_api.rs state pfoot_posts_other: not the C type");
@@ -169,6 +171,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_replay_clock), int 
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_replay_state), void (void *handler, int id, uint8_t active)), "c_api.rs function pfoot_replay_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_walking), int (void)), "c_api.rs function pfoot_walking: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_seated_off_controls), int (void)), "c_api.rs function pfoot_seated_off_controls: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_in_chair), int (void)), "c_api.rs function pfoot_in_chair: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_sits), int (void)), "c_api.rs function pfoot_sits: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_stands), int (void)), "c_api.rs function pfoot_stands: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_post_start), int (uint64_t tick, const uint8_t *controller, const uint8_t *ship)), "c_api.rs function pfoot_post_start: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_ship_docks), int (const uint8_t *ship)), "c_api.rs function pfoot_ship_docks: not the C prototype");

@@ -1,8 +1,10 @@
 /* A participant whose window is minimized, or in full screen without the focus (Alt+Tab), must keep stepping. X4 does all it
  * did (window state, screen mode, mouse), only its suspend flag stays clear; every other suspension path and the way back are
  * intact. docs/native/history/window_left.md
- * A window nobody sees may get its images back seldom: presentation/render/picture_wait.h, taken and given back here. */
+ * A window nobody sees may get its images back seldom: presentation/render/picture_wait.h, taken and given back here.
+ * No frame generation there: presentation/render/framegen_left.h, the same. */
 #include "x4/graphics/minimize.h"
+#include "presentation/render/framegen_left.h"
 static int minimize_installed;
 
 static int minimize_owned(void) {
@@ -23,10 +25,12 @@ static int minimize_arm(void) {
         return 0;
     }
     minimize_installed = 1;
+    framegen_arm(); /* the same */
     return 1;
 }
 static int minimize_restore(void) {
     picture_restore();
+    framegen_restore();
     if (!minimize_installed) {
         return 1;
     }

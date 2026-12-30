@@ -42,19 +42,30 @@ pub fn ship_here(k: u32) -> Address {
     ship_at(k, false)
 }
 
-/// Keep the assigned ship only for a local chair lookup.
-fn assigned(here: Address, include_own: bool) -> Address {
-    if include_own { here } else { Address::NULL }
+/// The ship around a slot, or null where that is its seat's ship.
+fn other(here: Address, seat_ship: Address) -> Address {
+    if here == seat_ship { Address::NULL } else { here }
 }
 
-/// A chair probe may include the player's own ship, never a carrier holding it.
-pub fn ship_at(k: u32, include_own: bool) -> Address {
-    let here = ship_of(c_api::slot_at(k));
-    let seat_ship = c_api::slot_ship(k);
-    if here.is_null() || here == seat_ship {
-        return assigned(here, include_own);
+/// The other ship slot k stands in, also one that carries its seat's ship: null in its seat's ship or none
+/// (pfslot_ship_aboard).
+pub fn ship_aboard(k: u32) -> Address {
+    other(ship_of(c_api::slot_at(k)), c_api::slot_ship(k))
+}
+
+/// That ship when its seat's ship is docked or stored in it, else null (pfslot_carrier).
+pub fn carrier(k: u32) -> Address {
+    let here = ship_aboard(k);
+    if !here.is_null() && c_api::under(c_api::slot_ship(k), here) != 0 { here } else { Address::NULL }
+}
+
+/// The local chair probe can include the assigned ship and its carrier. A sit-down that names no seat cannot: aboard
+/// the carrier it leads home into the docked ship (pfslot_ship_at).
+pub fn ship_at(k: u32, probe: bool) -> Address {
+    if probe {
+        return ship_of(c_api::slot_at(k));
     }
-    if c_api::under(seat_ship, here) != 0 { Address::NULL } else { here }
+    if carrier(k).is_null() { ship_aboard(k) } else { Address::NULL }
 }
 
 /// Where player 1 is: what its Player is under; inside this client's presentation scope that pointer is the room
@@ -109,7 +120,7 @@ fn pilot_matches(position: i32, pilot: i32) -> bool {
 }
 
 /// A seated pilot holds the controls until walking. Otherwise check the player's actual position and
-/// which ship contains it. Player 1's parent can be swapped by the presentation scope.
+/// which ship they are in, not one that carries it. Player 1's parent can be swapped by the presentation scope.
 pub fn at_controls(j: u32, ship: Address) -> bool {
     let who = if j == 1 {
         c_api::p1_player()
@@ -145,10 +156,10 @@ pub fn at_controls(j: u32, ship: Address) -> bool {
         return false;
     }
     if j == 1 {
-        return c_api::under(p1_place(), ship) != 0;
+        return ship_of(p1_place()) == ship;
     }
     c_api::slot_ship(j) == ship
-        || read_pointer(who.offset(component::PARENT.offset)).is_some_and(|at| c_api::under(at, ship) != 0)
+        || read_pointer(who.offset(component::PARENT.offset)).is_some_and(|at| ship_of(at) == ship)
 }
 
 /// Why slot k may not sit down at that ship's controls: None it may, else the term the click's row names
@@ -219,16 +230,16 @@ mod tests {
 }
 
 #[cfg(test)]
-/// The chair probe's view of the assigned ship.
+/// The ship around a slot against its seat's ship.
 mod chair_tests {
     use super::*;
 
-    /// Only the local chair probe counts the assigned ship as the ship the slot stands in.
+    /// The assigned ship is never another ship, any other one is, and none stays none.
     #[test]
-    fn only_the_chair_probe_can_include_the_assigned_ship() {
-        let ship = Address::new(16);
-        assert!(assigned(ship, false).is_null());
-        assert!(assigned(ship, true) == ship);
-        assert!(assigned(Address::NULL, true).is_null());
+    fn the_assigned_ship_is_not_another_ship() {
+        let (ship, big) = (Address::new(16), Address::new(32));
+        assert!(other(ship, ship).is_null());
+        assert!(other(big, ship) == big && other(big, Address::NULL) == big);
+        assert!(other(Address::NULL, ship).is_null() && other(Address::NULL, Address::NULL).is_null());
     }
 }

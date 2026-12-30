@@ -295,10 +295,14 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         *why = r.why ? "ui_build_record" : "ui_ref_mismatch";
         return -1;
     }
+    if ((flags & UIBUILD_FLAG_REACH) && slot == pstk_capture_slot) {
+        x4plot_landed(a[0], stats.issued);
+    }
     const char *skip = NULL;
     int plan = !strcmp(c->name, UIBUILD_PLAN_CLAIM), scoped = uibuild_factions && slot >= 2;
     const uint64_t inv_arg =
-            (c->slots == UIBUILD_SLOTS_INVENTORY_ARG || c->slots == UIBUILD_SLOTS_TASK6_PAINT) ? a[c->arg] : 0;
+            (c->slots == UIBUILD_SLOTS_INVENTORY_ARG || c->slots == UIBUILD_SLOTS_TASK6_PAINT) ? a[c->arg]
+                                                                                               : 0;
     if (uibuild_slot_refusal(c, slot, inv_arg, &skip)) {
     } else if (gone == 1) {
         skip = "gone";
@@ -355,6 +359,9 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         uibuild_fn.plot_size((void *)(uintptr_t)a[1], a[0]);
         uibuild_fn.plot_center((void *)(uintptr_t)a[2], a[0]);
     }
+    /* A plot that has the asked size already: X4 has nothing to add. */
+    const int reached = (flags & UIBUILD_FLAG_REACH) &&
+                        !uibuild_plot_reach(a[0], (void *)(uintptr_t)a[1], (void *)(uintptr_t)a[2]);
     void *entry = plan ? NULL : uibuild_entry_of(id);
     uint64_t result = 0;
     int fault = 0, plan_ran = 0;
@@ -391,9 +398,11 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
             paint_swapped = 1;
         }
     }
-    const uint64_t expected = plan ? 0 : mpp_expect_push(slot, c->name);
+    const uint64_t expected = plan || reached ? 0 : mpp_expect_push(slot, c->name);
     __try {
-        if (plan) {
+        if (reached) {
+            result = 1;
+        } else if (plan) {
             result = uicons_apply(slot, a[0], &plan_skip,
                                   &plan_ran); /* X4's commit path with the carried plan */
         } else if (strchr(c->spec, 'f')) {

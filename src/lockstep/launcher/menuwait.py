@@ -12,6 +12,7 @@ came to its menu in a test game after four tries of each. It is started once mor
 player reads what Steam has to confirm."""
 import re
 import shutil
+import sys
 import time
 
 from . import steamwhy
@@ -49,11 +50,12 @@ def keep_log(path, folder):
 
 
 class StartAgain(Exception):
-    """This X4 is ended and started once more; pause_s: so long after its end."""
+    """This X4 is ended and started once more; pause_s: so long after its end. stood: the stuckstart.Work of an X4 that never
+    began: the process the launcher started is a script around X4's own (Linux)."""
 
-    def __init__(self, why, pause_s=0):
+    def __init__(self, why, pause_s=0, stood=None):
         super().__init__(why)
-        self.pause_s = pause_s
+        self.pause_s, self.stood = pause_s, stood
 
 
 def minutes(seconds):
@@ -86,8 +88,9 @@ class MenuWait:
     """One launch's wait. show(words or None): the window's lines and button (progress.menu_late); asked(): True once when
     the button was pressed (progress.load_asked)."""
 
-    def __init__(self, log=print, show=None, asked=None, box=None, facts=None):
+    def __init__(self, log=print, show=None, asked=None, box=None, facts=None, stuck=None):
         self.log = log
+        self.stuck = stuck            # stuckstart.StuckStart: an X4 that never begins is started once more (Linux)
         self.box, self.facts = box or steamwhy.box, facts or steamwhy.facts
         self.show = show or (lambda words: None)
         self.asked = asked or (lambda: False)
@@ -103,6 +106,8 @@ class MenuWait:
         self.stopped = None           # X4 stands at its own startup box: what our window says to it
         self.looked, self.gone = float('-inf'), None
         self.wrote = self.crashed = False   # behind its box: X4's log goes on; its crash question stands there
+        if self.stuck is not None:
+            self.stuck.begin()
         self.over()
 
     def over(self):
@@ -114,6 +119,8 @@ class MenuWait:
         """X4 may stop at a box of its own before it writes a log (steamwhy.box): the window says at once what to do."""
         if self.stopped is not None and self.asked():
             raise StartAgain('its player asked for it')
+        if self.stuck is not None and not self.wrote and (why := self.stuck.look(pid)):
+            raise StartAgain(why, stood=self.stuck.last)
         now = time.monotonic()
         if now < self.looked + BOX_LOOK_S:
             return
@@ -193,7 +200,8 @@ class MenuWait:
             if self.said is None or self.said[0] != what:
                 self.log(f'lobby: X4 is not at its start menu after {int(waited)} s: ' + (
                     'it has written no log yet' if what == 'none' else f'nothing in its log for {int(quiet)} s' if what == 'quiet'
-                    else f'its log still grows ({size} bytes)') + '; the wait goes on, the window offers to start it again')
+                    else f'its log still grows ({size} bytes)') + '; the wait goes on' +
+                    (', the window offers to start it again' if sys.platform == 'win32' else ''))   # no window on Linux
             self.said = said
             left, note = words(what, waited, quiet)
             self.show({'left': left, 'note': note, 'ask': dict(BUTTON)})
