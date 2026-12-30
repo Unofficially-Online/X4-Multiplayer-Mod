@@ -1727,7 +1727,6 @@ class MapDrag:
     marks = ('open_look', 'info_look')
     sets = ('native_gate_world_hash_stride=300',)
     LIMIT = 26000
-    state = {}
 
     @staticmethod
     def options(s):
@@ -1778,7 +1777,7 @@ class MapDrag:
         """The run loop's hook (every 3 s): while the map is shown on its client, drags across it; once the map's last
         look answered, the pointer over the information menu; ended at that menu's last look (or with the run)."""
         import threading
-        state = MapDrag.state
+        state = vars(a).setdefault('_drag', {})
         steps = clients[a.who]['steps']
         if state.get('thread') is None and steps.get('open_look') and not a.no_drag and len(pids) >= a.who:
             state['stop'] = threading.Event()
@@ -1790,7 +1789,6 @@ class MapDrag:
             state['stop'].set()
         # One capture of the map while it is dragged and one of the menu (an independent count of picture changes).
         now = time.time()
-        state['run_dir'] = run_dir
         if a.capture and state.get('thread') is not None and len(pids) >= a.who:
             state.setdefault('since', now)
             if 'map' not in state.get('captured', ()) and state.get('phase') != 'menu' and now - state['since'] > 60:
@@ -1863,26 +1861,79 @@ class MapDrag:
                 time.sleep(0.3)
                 if not menu:
                     m.put(x0, y0, 1, win.WM_LDOWN)
-                    time.sleep(0.12)
-                for i in range(1, 91):
-                    x, y = x0 + (x1 - x0) * i // 90, y0 + (y1 - y0) * i // 90
-                    m.put(x, y, flag)
-                    log.write('%.6f,%s,%d,%d,%d\n' % (time.time(), 'menu' if menu else 'map', x, y, flag))
-                    time.sleep(0.02)
-                if not menu:
-                    time.sleep(0.1)
-                    m.put(x1, y1, 0, win.WM_LUP)
-                m.put(x1, y1)
-                m.last = (x1, y1)
-                time.sleep(0.8)
-        except Exception as error:          # the input is extra: the run's report says what the session did
+                try:
+                    if not menu:
+                        time.sleep(0.12)
+                    for i in range(1, 91):
+                        if state['stop'].is_set() or (not menu and state.get('phase') == 'menu'):
+                            break
+                        x, y = x0 + (x1 - x0) * i // 90, y0 + (y1 - y0) * i // 90
+                        m.put(x, y, flag)
+                        log.write('%.6f,%s,%d,%d,%d\n' % (time.time(), 'menu' if menu else 'map', x, y, flag))
+                        time.sleep(0.02)
+                finally:
+                    if not menu:
+                        m.put(*m.last, 0, win.WM_LUP)
+                m.put(*m.last)
+                state['stop'].wait(0.8)
+        except Exception as error:
             log.write('# stopped: %s\n' % error)
         finally:
-            log.close()
             try:
                 win.release(pid)
-            except Exception:
-                pass
+            except Exception as error:
+                log.write('# release failed: %s\n' % error)
+            log.close()
+
+    @staticmethod
+    def stop(a):
+        state = getattr(a, '_drag', None)
+        if state and state.get('thread'):
+            state['stop'].set()
+            state['thread'].join(timeout=5)
+            if state['thread'].is_alive():
+                return False
+            del a._drag
+        return True
+
+    @staticmethod
+    def run_report(check, logs, run_dir, a):
+        """Menu visibility alone cannot show whether the input worker ran or stopped on a failed post."""
+        if a.no_drag:
+            return
+        if not MapDrag.stop(a):
+            check('drags', False, 'mouse worker still running')
+            return
+        if not run_dir:
+            check('drags', False, 'need --run for drags.csv (or --no-drag for a zoom-only run)')
+            return
+        path = Path(run_dir) / 'drags.csv'
+        last, moves = {}, {'map': 0, 'menu': 0}
+        try:
+            with path.open(encoding='utf-8') as stream:
+                if next(stream, '').strip() != 'time,phase,x,y,flags':
+                    raise ValueError('missing drag log header')
+                for line in stream:
+                    if line.startswith('#'):
+                        raise ValueError(line.strip())
+                    _, phase, x, y, flags = line.strip().split(',')
+                    if phase == 'question':
+                        continue
+                    if phase not in moves or flags != ('1' if phase == 'map' else '0'):
+                        raise ValueError('unexpected drag phase or buttons: ' + line.strip())
+                    point = int(x), int(y)
+                    if phase in last and point != last[phase]:
+                        moves[phase] += 1
+                    last[phase] = point
+        except (OSError, ValueError) as error:
+            check('drags', False, 'drags.csv: %s' % error)
+            return
+        check('drags', all(moves.values()), 'posted position changes: map %d (held), menu %d (free)' %
+              (moves['map'], moves['menu']))
+        for name in ('map', 'mapcrop', 'menu'):
+            got = MapDrag.capture_rate(Path(run_dir) / ('capture-%s.md5' % name))
+            if got and got[2] > 0:
+                check.note('capture', '%s: %d window updates in %.1f s, %d of them a changed picture (%.1f a second)' % (name, got[0], got[2], got[1], got[1] / got[2]))
 
     @staticmethod
     def report(check, clients, a):
@@ -1917,11 +1968,6 @@ class MapDrag:
                    (a.who, last.get('mode'), len(moving), fps[len(fps) // 2] if fps else 0, fps[-1] if fps else 0, age[len(age) // 2] if age else 0,
                     ui[len(ui) // 2] if ui else 0, len(ui), last.get('passes'), last.get('ui_mean_us'), last.get('maps'), last.get('map'),
                     last.get('moved'), last.get('age_us')))
-        for name in ('map', 'mapcrop', 'menu'):          # the window captures in the run directory
-            run_dir = MapDrag.state.get('run_dir')
-            got = MapDrag.capture_rate(run_dir / ('capture-%s.md5' % name)) if run_dir else None
-            if got:
-                check.note('capture', '%s: %d window updates in %.1f s, %d of them a changed picture (%.1f a second)' % (name, got[0], got[2], got[1], got[1] / got[2]))
 
 
 # ---- helpers of the fleet scenarios --------------------------------------------------------------------------------
@@ -15462,6 +15508,8 @@ def run(scenario, args):
             outcome = 1 if report(scenario, logs, run_dir, args) else 0
             print('run %s; pictures in %s' % (run_dir, run_dir / 'shots'))
     finally:
+        if scenario is MapDrag:
+            MapDrag.stop(args)
         if not args.keep:
             subprocess.run([sys.executable, str(ROOT / 'tools/x4ls.py'), 'clean'], cwd=ROOT, env=env, capture_output=True, text=True)
             try:

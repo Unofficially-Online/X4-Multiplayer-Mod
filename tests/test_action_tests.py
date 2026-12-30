@@ -3428,6 +3428,42 @@ class MapDragTests(unittest.TestCase):
         self.assertTrue(all(open_at + 90 < e[0] and e[3] < close_at for e in zoom))   # only while the map is shown
         self.assertEqual([e for e in action_tests.MapDrag.plan(self.args(who=1))[1] if e[1] == 'every'], [])
 
+    def test_failed_map_move_releases_button_and_fails_the_recorded_run(self):
+        win = mock.Mock(WM_LDOWN=1, WM_LUP=2)
+        mouse = win.mouse.return_value
+        mouse.at.return_value = mouse.last = (50, 40)
+        mouse.put.side_effect = [None, None, OSError('move rejected'), None]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, {'ui_window_input': win}), \
+                mock.patch.object(action_tests.time, 'sleep'):
+            stop = mock.Mock()
+            stop.is_set.return_value = False
+            action_tests.MapDrag.drive(42, {'stop': stop}, Path(tmp))
+            mouse.put.assert_called_with(50, 40, 0, win.WM_LUP)
+            win.release.assert_called_once_with(42)
+            check = mock.Mock()
+            action_tests.MapDrag.run_report(check, [], Path(tmp), self.args())
+            self.assertFalse(check.call_args.args[1])
+            self.assertIn('move rejected', check.call_args.args[2])
+
+    def test_drags_require_posted_movement_and_a_clean_worker_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'drags.csv'
+            def result(no_drag=False):
+                check = mock.Mock()
+                action_tests.MapDrag.run_report(check, [], Path(tmp), self.args(no_drag=no_drag))
+                return check.call_args.args[1] if check.called else None
+            self.assertFalse(result())
+            self.assertIsNone(result(no_drag=True))
+            rows = 'time,phase,x,y,flags\n1,question,25,25,0\n2,map,50,40,1\n3,map,50,40,1\n'
+            path.write_text(rows)
+            self.assertFalse(result())
+            rows += '4,map,51,40,1\n5,menu,60,55,0\n6,menu,62,55,0\n'
+            path.write_text(rows)
+            self.assertTrue(result())
+            for tail in ('# stopped: PostMessageW failed\n', '7,map,52,'):
+                path.write_text(rows + tail)
+                self.assertFalse(result())
+
     def test_the_report_reads_the_ui_frames_rows(self):
         rows = ['[X4LAN] NATIVE_GATE UI_FRAMES tick=%d mode=on stage=running passes=%d ui_mean_us=900 maps=%d map=10/20/30 moved=9/19/29 '
                 'age_us=20000/1/2 win_moved=%d map_fps_x10=%d ui_fps_x10=%d win_age_us=%d' % (t, t, t, moved, fps, ui, age)
