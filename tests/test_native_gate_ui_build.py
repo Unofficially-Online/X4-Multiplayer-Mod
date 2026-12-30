@@ -329,6 +329,23 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(g.BYPASS, 0)
         self.assertFalse(lua.eval('B.applying'))
 
+    def test_four_value_build_step_only_keeps_the_native_linux_payment_path(self):
+        for platform, expected in (('linux', 1), ('windows', 0)):
+            with self.subTest(platform=platform):
+                lua, g = lua_client()
+                g.host_os = platform
+                lua.execute(r'''
+                  gate.platform=function() return host_os end
+                  B=new_build()
+                  local pay=X4LAN_UI_REPLAY_CORE.encode_call
+                  local offer=assert(pay({500,make_id('200'),'sellship'},3,R.ctx))
+                  PARTS={aa=1}
+                  STEPS={{'lua',2,offer,0},{'done','batch seq=0 records=1'}}
+                  DUE={[50]='1:80:aa'}
+                  R.apply(50)
+                ''')
+                self.assertEqual(len(uirep.values(g.stock_calls)), expected)
+
     def test_sale_payment_needs_the_native_selection_and_other_payments_are_independent(self):
         lua, g = lua_client()
         lua.execute(r'''

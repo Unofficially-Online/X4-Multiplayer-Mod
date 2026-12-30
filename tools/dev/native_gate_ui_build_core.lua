@@ -1075,7 +1075,10 @@ function K.session(p)
   if not stock[name] then return false,name..' missing' end
   -- The gate checks the following native sale records before the stock payment.
   -- Do not pay a quote left alone when the selected ship was refused at capture.
-  if id==2 and ((args[3]=='sellship')~=(sale==1)) then
+  -- The native Linux gate only replays Lua records. Its four-value step has no
+  -- native selection to pair. Windows and Proton must still supply the marker.
+  local lua_only=sale==nil and type(gate.platform)=='function' and gate.platform()=='linux'
+  if id==2 and not lua_only and ((args[3]=='sellship')~=(sale==1)) then
    if slot==own_slot and args[3]=='sellship' then word(K.SALE_REFUSED) end
    return false,name..' skipped=unpaired_sale'
   end
