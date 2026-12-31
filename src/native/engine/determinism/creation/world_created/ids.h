@@ -20,6 +20,16 @@ static int created_read(const void *source, void *dest, size_t bytes) {
     }
     return 1;
 }
+/* An address range without memory, memory in a part of it (zeroed; 0: none left), and the range given back. */
+static void *created_reserve(size_t bytes) {
+    return VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_NOACCESS);
+}
+static int created_commit(void *at, size_t bytes) {
+    return VirtualAlloc(at, bytes, MEM_COMMIT, PAGE_READWRITE) != NULL;
+}
+static void created_unreserve(void *range) {
+    VirtualFree(range, 0, MEM_RELEASE);
+}
 #endif
 static int created_fail(const char *stage) {
     created_stage = stage;

@@ -13,6 +13,7 @@ pub mod hit_native;
 pub mod island_order;
 pub mod mass_traffic;
 pub mod physics_calls;
+pub(crate) mod ray_ties;
 pub mod shape;
 pub mod shape_order;
 pub mod shield_state;

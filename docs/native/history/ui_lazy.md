@@ -229,3 +229,12 @@ Status: `reserved=<menus>/<simulation>/<other threads>/<map>` of all three, of t
 over: the simulation's number is the same on every client. `reservedlooks` lists lent, `reservedleft` reservations left
 out of them; in a row `a1` is how many were over, `state` how many lay in the list. In UI_LAZY_CALLERS they are `r`, `s`
 and `a`; `t:4132d5/b90840` counts the renewals behind a removal.
+
+## 31 December: the menus beside the load
+
+The looks were held from step 1 on. While a world loads X4's main thread runs the menus and their Lua beside the load
+(`ui_guard.md`, "The wait before the first step"), and a page that was open there brought containers up to date on one PC alone.
+Now a look on the main thread before the first step is held as well, in 'block' and 'key', when X4's Lua or one of its display
+sites is above it. It leaves no row, since the identities are being read, and is counted: `early=`. The load's own calls come on the
+MoveWorker and pass. Not covered: the one round in which the MoveWorker runs the Lua behind the load; telling it from the load's
+own work would take a stack walk for each of the load's calls.

@@ -517,6 +517,20 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual([p[2] for p in uirep.values(g.pushed)], ['0600', '0500'])
         self.assertEqual((uirep.values(g.notices), self.refusals(g)), ([], []))
 
+    def test_a_call_while_somebody_else_talks_is_heard_by_its_player_alone(self):
+        for own, slot, owner, heard in ((2, 2, 1, 1), (1, 1, 2, 1), (2, 2, 0, 1), (3, 2, 1, 0), (2, 2, 2, 0), (1, 2, 1, 0)):
+            with self.subTest(own=own, slot=slot, owner=owner):
+                lua, g = self.status_session(own, 0)
+                lua.execute("sounds={};env.PlaySound=function(name) sounds[#sounds+1]=name end;"
+                            "env.StartConversationFromMenu('default',make_id('100'),make_id('200'))")
+                [record] = [p[2] for p in uirep.values(g.pushed)]
+                lua.execute(f"CONV_OWNER,CONV_MANAGER={owner},'3.1';LOCAL=0;S.tick=110;DUE={{[110]='{slot}:73:{record}'}};S.apply(110)")
+                self.assertEqual(uirep.values(g.sounds), ['ui_target_set_fail'] * heard)
+                rows = [l for l in uirep.values(g.logs) if l.startswith('UI_TALK_REFUSED')]
+                self.assertEqual(rows, [f'UI_TALK_REFUSED tick=110 slot={slot} owner={owner} sound=true'] * heard)
+                self.assertEqual(uirep.values(g.stock_calls), [])
+                self.assertIsNone(g.FAILED)
+
     def test_closing_a_menu_while_another_player_talks_says_nothing(self):
         for slot, owner in ((1, 2), (2, 1), (3, 2), (8, 3)):
             lua, g = self.status_session(slot, owner, '4.1')

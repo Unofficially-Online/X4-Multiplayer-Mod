@@ -161,6 +161,7 @@ static int lua_load_requested(lua_State *L) {
         boot_phase = 1;
         rc_lt_begin(); /* X4MP_LOAD_TRAFFIC_ONCE (determinism/attention/region_camera/site_states.h) */
         (void)mnode_load(); /* no mining nodes in the loading frames (x4/physics/mining_nodes.h) */
+        uiguard_admit_wait(); /* X4's Lua runs in the loading frames, and nothing captures its calls yet */
     }
     p_lua_pushnumber(L, ok);
     return 1;

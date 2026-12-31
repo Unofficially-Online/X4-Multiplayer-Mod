@@ -171,3 +171,21 @@ static int uiguard_selected(const uiguard_entry *e) {
     return (uiguard_groups >> e->group) & 1u;
 }
 #endif
+
+/* ---- X4's Lua in the wait before the first step ---- */
+
+/* While a world loads X4's MoveWorker is inside the load, and FrameTick, called with its loading flag, runs the interface and
+ * its Lua itself, on the main thread: 1. The MoveWorker read the loading mark before its round over the places (0xef4400), so
+ * behind the load that round goes on and runs the Lua once more, in the finished world: 2, told from the load's and the
+ * scripts' own calls by the caller, which is not in X4's image. Then no Lua runs before the first pass, which ends the wait.
+ * Phase 1, the load asked for and not begun, is 0: LoadGame is called in it. Phase 3 may begin while that round still runs. */
+static int uiguard_in_load(uint64_t caller) {
+    if (!boot_mode) {
+        return 0;
+    }
+    if (GetCurrentThreadId() == main_thread) {
+        return boot_phase < 3;
+    }
+    return boot_phase >= 2 && caller - (uint64_t)(uintptr_t)pnat_base >= x4_builds[x4_build].image_size ? 2 : 0;
+}
+static int (*uiguard_wait_asks)(uint64_t caller) = uiguard_in_load; /* tests swap it */

@@ -105,6 +105,8 @@ class RoomOver(netplay.JobFailed):
 
 
 NOT_LET_IN = ('The host did not let you in, or the game has no place left.', 'Ask the host, then press Try again.')
+NOT_NOW = ("This server does not let you in now: your game did not match the others' twice, or no place is left.",
+           'The others play on. Close X4, wait ten minutes, then press Try again.')   # (failedjoin.py)
 
 
 MADE_AGAIN_S = 180   # so long a session the host is just making again is waited for (made_again)
@@ -514,6 +516,7 @@ class JoinJob(netplay.Job):
             game['session_pending'] = True
             game['manifest'] = manifest
             game['room'] = waitroom.is_room_manifest(manifest)
+            game['room_of_server'] = game['room'] and manifest.get('server') is True
             self.followed = None
             game['save_listed'] = ''
             game['files_now'] = {}
@@ -1774,7 +1777,7 @@ class JoinJob(netplay.Job):
                 if getattr(error, 'status', 0) == 404:
                     raise RoomOver('The waiting room is closed.') from None
                 if getattr(error, 'status', 0) == 403:
-                    raise netplay.JobFailed(*NOT_LET_IN) from None
+                    raise netplay.JobFailed(*(NOT_NOW if game.get('room_of_server') else NOT_LET_IN)) from None
             raise failed('The master server did not take this player as ready:', netplay.error_why(error)) from None
         self.ready_sent = True
         self.start_sent = extra['card']['name'] if extra.get('card') else None
@@ -1809,7 +1812,7 @@ class JoinJob(netplay.Job):
                 raise (RoomOver if game.get('room') else netplay.JobFailed)('The game is gone: the host left or cancelled it.')
             if watch.removed():
                 if game.get('room'):
-                    raise netplay.JobFailed(*NOT_LET_IN)
+                    raise netplay.JobFailed(*(NOT_NOW if game.get('room_of_server') else NOT_LET_IN))
                 raise netplay.JobFailed('The host removed you from this game.')
             answer = watch.latest()
             start = (answer or {}).get('start')
@@ -1862,13 +1865,15 @@ class JoinJob(netplay.Job):
                                             else 'creative' if m_cards.get('creative') else 'budget')
                 if m_cards.get('budget'):
                     card_fields['card_budget'] = int(m_cards['budget'])
+            begins, no_start = start_fields(game, self.flow)
+            card_fields.update(begins)
             if game.get('room'):
                 says = waitroom.host_says(answer)
                 game['says'] = says
                 running = waitroom.by_himself(says, game)
                 if running:
                     raise ByHimself(running)
-                self.show('waiting', *room_lines(game, players, says), code=game['code'] or None, host=False,
+                self.show('waiting', *room_lines(game, players, says), *no_start, code=game['code'] or None, host=False,
                           network=game['network'], players=players, slot=game['slot'],
                           game={'name': game['name'], 'players_max': int(players_max), 'open': [], 'mode': mode_val, **card_fields},
                           **slot_fields(game, netplay.merged_slot_info(netplay.answer_slot_info(answer, players_max), {}, players_max, ()),
@@ -1877,7 +1882,7 @@ class JoinJob(netplay.Job):
                 continue
             self.show('waiting', f'Joined {game["name"]} as player {game["slot"]} of {players_max}.',
                       f'{len(players)} of {players_max} players here, {ready} ready.',
-                      last, *new_player_lines(game, self.flow), code=game['code'] or None, host=False,
+                      last, *new_player_lines(game, self.flow), *no_start, code=game['code'] or None, host=False,
                       network=game['network'], players=players, slot=game['slot'],
                       game={'name': game['name'], 'players_max': int(players_max), 'open': list(game.get('open') or ()),
                             'mode': mode_val, **card_fields},
@@ -1907,6 +1912,7 @@ class JoinJob(netplay.Job):
                       + (' (virtual LAN)' if start.get('path') == 'vlan' else ' (Cloudflare TURN)' if start.get('path') == 'turn' else '')
                       + f': player {game["slot"]}, relay {relay_host}:'
                       f'{start["port"]}, ' + ('a drop-in join' if game.get('late') else f'load at {start["load_at"]}'))
+        self.flow.refusals.at_start()
         # the master's second by this PC's clock (armclock; a drop-in join has no load second)
         shift = 0 if game.get('late') else netplay.master_arm_shift(game, self.config.master_url, start['load_at'],
                                                                     self.flow.log)
@@ -2540,9 +2546,11 @@ class JoinJob(netplay.Job):
                                             else 'creative' if m_cards.get('creative') else 'budget')
                 if m_cards.get('budget'):
                     card_fields['card_budget'] = int(m_cards['budget'])
+            begins, no_start = start_fields(game, self.flow)
+            card_fields.update(begins)
             self.show('waiting', f'Joined the host\'s game as player {game["slot"]} of {players_max}.',
                       f'{here} of {players_max} players are here.', last,
-                      *new_player_lines(game, self.flow),
+                      *new_player_lines(game, self.flow), *no_start,
                       host=False, network=game['network'], players=players, slot=game['slot'],
                       game={'players_max': int(players_max), 'mode': mode_val, **card_fields},
                       **slot_fields(game, with_own_record(info, game.get('own_record')), choice))
@@ -2706,6 +2714,23 @@ def room_lines(game, players, says):
             when.get(what, 'It is saved and reloaded for everybody, then you are in it.'),
             'The reload takes about two minutes; this page goes on by itself.',
             *([f'Waiting with you: {", ".join(others)}.'] if others else []))
+
+
+def start_fields(game, flow):
+    """(fields, lines) for the page of a friend who waits at the host's game, by its manifest: the game's own start, the starts
+    of this PC it cannot give, each with the reason (the page greys them), and a line when the one he picked is among them."""
+    from . import hoststarts
+    manifest = game.get('manifest') if isinstance(game.get('manifest'), dict) else {}
+    own, rows = str(manifest.get('base_start') or ''), getattr(getattr(flow, 'host_starts', None), 'rows', None)
+    gone = hoststarts.not_given(rows, manifest)
+    fields = {**({'start': own} if own else {}), **({'no_starts': [{'id': sid, 'why': why} for sid, why in gone.items()]} if gone else {})}
+    picked = customstarts.my_pick()
+    if picked not in gone:
+        return fields, []
+    begins = start_label(flow, own)
+    return fields, [f'You cannot start as {start_label(flow, picked)} here. {gone[picked]}.',
+                    'You begin ' + (f'with {begins}' if begins else 'as the game does')
+                    + ', or where you were if you have played here before. You may pick another start below.']
 
 
 def waiting_line(players, present):

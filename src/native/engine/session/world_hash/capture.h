@@ -27,13 +27,25 @@ static int world_view_local(unsigned char *object) {
     }
     return 0;
 }
+/* The anchor X4 hangs the HUD on (ui_screen_positions_macro, and one more for cutscenes). Every X4 hangs it where its
+ * own player looks from, takes it off again and makes a new one: its parent is that PC's alone, and so is a wreck
+ * mark it got there (31 Dec 2026, step 180,000: one of 643,790 things, marked on one PC and not on the other, all
+ * else of it alike; both players were told that they are out of step). Known by its controller, not by
+ * Universe+0x470/+0x478: X4 lets go of one that still exists. Linux: linux/gate_world.h. */
+static int world_ui_anchor(unsigned char *object) {
+    void *vtable = NULL, *kind = NULL;
+    unsigned char *controller = NULL;
+    return world_hash_reader(object, &vtable, 8) && vtable == (void *)(X4P(X4_RVA_POSITIONAL_VTABLE)) &&
+           world_hash_reader(object + X4_OFF_POSITIONAL_MOVEMENT_CONTROLLER, &controller, 8) && controller &&
+           world_hash_reader(controller, &kind, 8) && kind == (void *)(X4P(X4_RVA_UI_ANCHOR_CONTROLLER_VTABLE));
+}
 static void *world_hash_find_live(void *map, uint64_t id, unsigned mode) {
     unsigned char *object = world_hash_find_raw ? world_hash_find_raw(map, id, mode) : NULL, life = 0;
     if (object && world_hash_reader(object + 0xd3, &life, 1) && life == 2) {
         ++world_hash_dead_skipped;
         return NULL;
     }
-    if (object && world_view_anchor && world_view_local(object)) {
+    if (object && ((world_view_anchor && world_view_local(object)) || world_ui_anchor(object))) {
         ++world_view_left;
         return NULL;
     }

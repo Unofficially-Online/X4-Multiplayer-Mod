@@ -6,6 +6,7 @@ use x4::{Address, os};
 use super::c_api;
 use super::state::{STATE, bump, clear};
 use super::types::MD_PENDING;
+use super::waiting_talks;
 
 /// An active secondary frame wins over a pending mark. A queued mark is valid through its last tick.
 fn select(slot: u32, slots: u32, pending: u32, tick: u64, now: u64) -> u32 {
@@ -16,23 +17,33 @@ fn select(slot: u32, slots: u32, pending: u32, tick: u64, now: u64) -> u32 {
     }
 }
 
-/// The player who should receive this unowned started event.
-pub fn owner(slot: u32) -> u32 {
-    select(slot, c_api::player_slots(), STATE.pending.get(), STATE.pending_tick.get(), c_api::issued())
+/// The player of the talk that begins, 0 nobody, and the name one of ours was kept under. With the waiting talks kept:
+/// one of ours is its own player's (one that is nobody's stays nobody's), any other the player's whose frame runs.
+pub fn owner(slot: u32) -> (u32, Option<u32>) {
+    let slots = c_api::player_slots();
+    let marked = select(slot, slots, STATE.pending.get(), STATE.pending_tick.get(), c_api::issued());
+    let framed = if (2..=slots).contains(&slot) { slot } else { 0 };
+    let before = if (2..=slots).contains(&marked) { marked } else { 0 };
+    if waiting_talks::on() {
+        let named = waiting_talks::begin(waiting_talks::manager(), before);
+        return (named.unwrap_or(framed), named);
+    }
+    (before, None)
 }
 
 /// X4 executes the action exactly once. Only a changed request vector updates or clears the mark.
 pub fn execute(action: Opaque, state: Opaque, frame: Opaque) -> u64 {
-    let manager = STATE.manager.get().map_or(Address::new(0), |get| get());
+    let manager = waiting_talks::manager();
+    let line = waiting_talks::before(manager);
     let end = c_api::queue_end(manager);
     let original = STATE.start_original.get().expect("cvo_start_original");
     let result = original(action, state, frame);
-    if STATE.armed.get() != 0
-        && !manager.is_null()
-        && os::thread_id() == c_api::ui_thread()
-        && c_api::queue_end(manager) != end
-    {
-        let slot = c_api::show_slot();
+    if STATE.armed.get() == 0 || manager.is_null() || os::thread_id() != c_api::ui_thread() {
+        return result;
+    }
+    let slot = c_api::show_slot();
+    waiting_talks::queue(&line, manager, slot);
+    if c_api::queue_end(manager) != end {
         let valid = (2..=c_api::player_slots()).contains(&slot);
         STATE.pending.set(if valid { slot } else { 0 });
         STATE.pending_tick.set(c_api::issued());
@@ -49,6 +60,7 @@ pub fn arm() {
     STATE.pending.set(0);
     STATE.pending_tick.set(0);
     clear(&STATE.md_queued);
+    waiting_talks::reset(waiting_talks::asked());
     let at = c_api::image_base();
     if c_api::start_pins(at) != 0 {
         install(at);
@@ -80,6 +92,7 @@ pub fn restore(at: Address) {
         }
     }
     STATE.pending.set(0);
+    waiting_talks::reset(false);
 }
 
 /// The action and the start need not run in the same frame.

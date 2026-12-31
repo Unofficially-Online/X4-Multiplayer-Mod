@@ -25,6 +25,12 @@ const CLEAR_HEAD: [u8; 8] = [0x48, 0x8b, 0xd8, 0x48, 0x85, 0xc0, 0x75, 0x0e];
 const MOV_RCX_RBX: [u8; 3] = [0x48, 0x89, 0xd9];
 /// `mov rdx,r13`: the element, the set block's second argument.
 const MOV_RDX_R13: [u8; 3] = [0x4c, 0x89, 0xea];
+/// The label's block: again: cmp esi,1000; jb test; sub esi,1000; jmp again; test: cmp esi,24; ja over the 14-byte jump
+/// that follows (the point's number without its company's thousands, then X4's own test).
+const LABEL_NUMBER: [u8; 21] = [
+    0x81, 0xfe, 0xe8, 0x03, 0x00, 0x00, 0x72, 0x08, 0x81, 0xee, 0xe8, 0x03, 0x00, 0x00, 0xeb, 0xf0, 0x83, 0xfe,
+    0x18, 0x77, 0x0e,
+];
 /// `call rax; nop`: a jmp right behind the call reads as a function's end in Wine's unwinder (x4/unwind.h).
 const CALL_RAX: [u8; 3] = [0xff, 0xd0, 0x90];
 /// A stride's bytes.
@@ -89,7 +95,13 @@ pub fn stride(i: u32) -> Address {
     Address::new(page_start().wrapping_add(STRIDE_BYTES * i as usize))
 }
 
-/// Soft target site `i`'s stride, behind the hooks' (C's uirep_site_stride).
+/// Whether site `i` is patched: its family is armed, the queue's for the label, else the soft target's (C's uirep_site_used).
+fn site_used(i: u32) -> bool {
+    let wanted = if i == site::POINT_LABEL { family::QUEUE } else { family::TARGET };
+    c_api::families() & wanted != 0
+}
+
+/// Site `i`'s stride, behind the hooks' (C's uirep_site_stride).
 pub fn site_stride(i: u32) -> Address {
     stride(HOOKS + i)
 }
@@ -110,11 +122,18 @@ pub fn page_alloc() -> Option<CodePage<PAGE_BYTES>> {
 
 // The frame is X4's, aligned, with its shadow space; rbx, r13 and rdi (zero) survive the block's call.
 /// Site `i`'s stride and its length: the clear block's head and jump to the stock error path, `mov rcx,rbx`, the set
-/// block's `mov rdx,r13`, the call of the block's function, the jump back behind the site (C's uirep_write_site).
+/// block's `mov rdx,r13`, the call of the block's function, the jump back behind the site; the label's own
+/// block (C's uirep_write_site).
 pub fn site_bytes(i: u32) -> ([u8; STRIDE_BYTES], u32) {
     let base = c_api::pnat_base();
     let call = if i == site::TARGET_SET { c_api::target_set_code() } else { c_api::target_clear_code() };
     let mut stride = StrideBytes::new();
+    if i == site::POINT_LABEL {
+        stride.put(&LABEL_NUMBER);
+        stride.jump(image::address_in(base, c_api::site_resume(i)));
+        stride.jump(image::address_in(base, c_api::label_numbered_rva()));
+        return (stride.bytes, stride.at as u32);
+    }
     if i == site::TARGET_CLEAR {
         stride.put(&CLEAR_HEAD);
         stride.jump(image::address_in(base, c_api::clear_error_rva()));
@@ -129,21 +148,22 @@ pub fn site_bytes(i: u32) -> ([u8; STRIDE_BYTES], u32) {
     (stride.bytes, stride.at as u32)
 }
 
-/// Hook `i`'s stride: X4's first bytes, the jump back behind them, and at the stub the jump to the hook's wrapper
+/// Hook `i`'s stride: X4's first bytes (as they run there), the jump back behind them, and at the stub the jump to the hook's wrapper
 /// (C's uirep_write_hook).
 fn hook_bytes(i: u32) -> [u8; STRIDE_BYTES] {
     let prefix = c_api::hook_prefix(i) as usize;
     let back = image::address_in(c_api::pnat_base(), c_api::hook_rva(i)).offset(prefix);
     let mut stride = StrideBytes::new();
-    stride.put(&c_api::hook_bytes(i)[..prefix]);
+    let (copy, length) = c_api::hook_copy(i);
+    stride.put(&copy[..length]);
     stride.jump(back);
     stride.at = STUB as usize;
     stride.jump(c_api::hook_wrapper(i));
     stride.bytes
 }
 
-/// The site strides' unwind entries: each runs in the UI target writer's frame (jumped to) and moves no stack to its
-/// call (C's uirep_unwind).
+/// The site strides' unwind entries: each runs in its site's frame (jumped to) and moves no stack to its call (C's
+/// uirep_unwind).
 fn unwind() -> bool {
     (0..SITES).all(|i| {
         patch::add_unwind(c_api::pnat_base(), UNWIND_NAME, site_stride(i), STRIDE, c_api::site_rva(i), &[])
@@ -169,11 +189,6 @@ fn jump_patch(rva: u32, to: Address) -> Patch {
     [JMP_REL32, d[0], d[1], d[2], d[3]]
 }
 
-/// The soft target family is armed.
-fn target_armed() -> bool {
-    c_api::families() & family::TARGET != 0
-}
-
 /// X4's bytes back wherever our jump still is, sites first, last to first; restored when every used entry (and
 /// site) holds X4's bytes again, then not installed (C's uirep_uninstall).
 pub fn uninstall() {
@@ -186,7 +201,7 @@ pub fn uninstall() {
     let site_patched = STATE.install.site_patched.get();
     for i in (0..SITES).rev() {
         let rva = c_api::site_rva(i);
-        if !target_armed() || !have_page || !holds(rva, &site_patched[i as usize]) {
+        if !site_used(i) || !have_page || !holds(rva, &site_patched[i as usize]) {
             continue;
         }
         let bytes = c_api::site_bytes(i);
@@ -207,11 +222,9 @@ pub fn uninstall() {
             clean = false;
         }
     }
-    if target_armed() {
-        for i in 0..SITES {
-            if have_page && !holds(c_api::site_rva(i), &c_api::site_bytes(i)) {
-                clean = false;
-            }
+    for i in 0..SITES {
+        if site_used(i) && have_page && !holds(c_api::site_rva(i), &c_api::site_bytes(i)) {
+            clean = false;
         }
     }
     STATE.restored.set(i32::from(clean));
@@ -253,7 +266,7 @@ pub fn install() -> bool {
             return false;
         }
     }
-    if target_armed() && !(0..SITES).all(|i| holds(c_api::site_rva(i), &c_api::site_bytes(i))) {
+    if (0..SITES).any(|i| site_used(i) && !holds(c_api::site_rva(i), &c_api::site_bytes(i))) {
         return false;
     }
     let page = match STATE.install.page.get() {
@@ -293,13 +306,11 @@ pub fn install() -> bool {
             return false;
         }
     }
-    if target_armed() {
-        for i in 0..SITES {
-            if !write(c_api::site_rva(i), &c_api::site_bytes(i), &site_patched[i as usize]) {
-                uninstall();
-                STATE.installed.set(0);
-                return false;
-            }
+    for i in 0..SITES {
+        if site_used(i) && !write(c_api::site_rva(i), &c_api::site_bytes(i), &site_patched[i as usize]) {
+            uninstall();
+            STATE.installed.set(0);
+            return false;
         }
     }
     super::ui_scope::install(c_api::ui_thread());
@@ -320,5 +331,5 @@ pub fn intact() -> bool {
         return false;
     }
     let site_patched = STATE.install.site_patched.get();
-    !target_armed() || (0..SITES).all(|i| holds(c_api::site_rva(i), &site_patched[i as usize]))
+    (0..SITES).all(|i| !site_used(i) || holds(c_api::site_rva(i), &site_patched[i as usize]))
 }

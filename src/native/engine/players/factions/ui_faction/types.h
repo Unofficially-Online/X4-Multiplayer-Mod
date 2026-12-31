@@ -12,6 +12,16 @@
 #define UIFAC_STR_NULL 0xffu
 #define UIFAC_ARRAY_MAX 255u
 #define UIFAC_ARGS 6u
+#define UIFAC_PLACE 6u /* floats of a UIPosRot */
+/* A pad is held for so many seconds of the game, and asked for again so many steps after the last word: 17 s at 30
+ * steps a second, 25 s at 20, always before the hold is over. */
+#define UIFAC_PAD_HOLD 40.0
+#define UIFAC_PAD_AGAIN 500u
+/* What X4's faction page declares war with; a company of this session: the host's, and the other players'. */
+#define UIFAC_WAR_REASON "wardeclaration"
+#define UIFAC_WAR_STEP (-0.32f)
+#define UIFAC_HOSTS "player"
+#define UIFAC_POOL "x4lan_player"
 #define UIFAC_TOKEN 0x7f000000u
 #define UIFAC_TOKEN_MASK 0xff000000u
 #define UIFAC_TOKENS 256u
@@ -39,6 +49,11 @@ enum {
 /* Notification types share the rule tree layout, with the two flags in a separate allocation. */
 #define UIFAC_NOTIFY 0x6cf1790u
 #define UIFAC_NOTIFY_FLAGS 0xf0u
+/* The head of X4's map of the fleets; of a node: its fleet's company and its fleet units' numbers, from and to. */
+#define UIFAC_FLEETS 0x6cf1870u
+#define UIFAC_FLEET_COMPANY 0x30u
+#define UIFAC_FLEET_UNITS 0x38u
+#define UIFAC_FLEET_UNITS_END 0x40u
 /* The player entity's settings, where X4's setters write them on the universe's player. */
 #define UIFAC_GAME X4_RVA_UNIVERSE_INSTANCE
 #define UIFAC_GAME_PLAYER X4_OFF_UNIVERSE_PLAYER
@@ -52,7 +67,8 @@ enum {
 enum {
     UIFAC_RET_VOID = 0,
     UIFAC_RET_BOOL,
-    UIFAC_RET_ID
+    UIFAC_RET_ID,
+    UIFAC_RET_LUA /* the run checks the record, the Lua half makes the call */
 };
 enum {
     UIFAC_PRED_VOID = 0,
@@ -60,13 +76,20 @@ enum {
     UIFAC_PRED_TOKEN
 };
 /* Argument specs, one letter per C argument:
- *   I  a component; the subject when `subject` names it
+ *   I  a component; the subject when `subject` names it;  C  the same, or 0 for none
+ *   U  a fleet unit's number: a lost ship that waits to be built again;  u  the same, or 0 for none
  *   r  a rule ID of the claim's kind (int32; a token, -1 or 0 pass as they are)
  *   s  a string;  F  a faction ID string ("player" = the slot's faction)
  *   b  a bool;  i  an int32;  f  a float (in xmm(i), from the fifth argument on in its stack slot)
- *   d  a double on the stack
+ *   d  a double on the stack;  P  UIPosRot*, a place in a sector
  *   B  BlacklistInfo2*;  G  FightRuleInfo*;  T  TradeRuleInfo*;  L  UILogo*
  *   O  SupplyOverride*, with its count next (n)
+ *   h  how long a pad is held (a double in xmm1): ours is longer than X4's page asks for, and not sent
+ *   H  where X4 writes the struct it answers with: the page gets an empty one
+ *   q  an order's place in the subject's queue (0 none), the one the menu meant when the call runs
+ *   W  WeaponSystemInfo*, with its count next (n)
+ *   X  another faction's ID, no player's company's;  w, v  a declaration of war's reason and step: X4's own
+ *      or refused, and not sent
  * A struct the stock prototype takes by value arrives by pointer, as Win64 passes one over 8 bytes. */
 typedef struct {
     const char *name, *spec;
@@ -113,6 +136,10 @@ typedef struct {
     const char *macro;
     int32_t amount;
 } uifac_supply;
+typedef struct {
+    const char *id, *name; /* the menu leaves the name out, X4 does not read it */
+    unsigned char active;
+} uifac_weapon;
 
 /* ---- Pins ---- */
 
@@ -157,6 +184,7 @@ typedef struct {
     const char *why;
     int run;
     const char *self;
+    unsigned other_at; /* the reference of a component that is not the subject, 0 none */
 } uifac_reader;
 /* One record of slot k as it reassembles: the probe's frame, every client, in the slot's order. */
 enum {

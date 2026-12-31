@@ -60,3 +60,4 @@ mod x4_needs;
 mod zone;
 
 pub(crate) use arm::suit_die;
+pub(crate) use md_events::Event;

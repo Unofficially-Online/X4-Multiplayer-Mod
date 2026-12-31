@@ -216,7 +216,7 @@ def start_defaults(catalog, gamestart, mode):
 
 
 def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), unpiloted=(), piloted=(), hulls=None,
-               template=False, story_if=()):
+               template=False, story_if=(), turns=None):
     """The session-start spec: base start S for slot 1 and a resolved per-player start (kit + hull) per slot.
     story: slots that ask for their start's story by name (a start in gamestarts.STORY_DEFAULT has it without asking).
     story_if: slots that take their start's story when it has one of the game's own (a start picked on the Host page): as
@@ -230,7 +230,9 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
     (tests of a ship with a
     bridge and its consoles: the gunner's and the other secondary posts, players/on_foot/pilot_foot_slots.h).
     unpiloted: accepted for the sessions scripted before the default changed; it names what every hull now is.
-    template: True for a reusable base-start template save (players=1, 0 baked slot 2..N hulls, pool factions included)."""
+    template: True for a reusable base-start template save (players=1, 0 baked slot 2..N hulls, pool factions included).
+    turns: {slot: n}: a place of a running game that begins anew has other copies than those the save knows (plot_copies.suffix)."""
+    turns = turns or {}
     omit = {k: [p for p in v.split(',') if p] if isinstance(v, str) else list(v) for k, v in (omit or {}).items()}
     story, story_if = set(story or ()), set(story_if or ())
     for k in sorted(story | story_if):
@@ -355,14 +357,15 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
             _check_story(own, k)
             follow = [pid for pid in plot_copies.follow_on(tpl['gamestart']) if pid not in parts]
             # The Terran way (ON BY DEFAULT; --omit K=terran_way): with a company each the slot's own copy of it and of the
-            # headquarters plot it ends in; with one company the game's one script, begun for the first slot that needs it
-            # when the base start does not begin it by itself.
+            # headquarters plot it ends in; with one company too (30 Dec: two cadets, one of whom flew to a ship the other had
+            # taken), and X4's own script is player 1's. Without the headquarters plot (--omit K=hq): the game's one script,
+            # begun for the first slot that needs it when the base start does not begin it by itself.
             terran = tpl['gamestart'] in way_starts and plot_copies.TERRAN_WAY not in parts
-            way = start_states(catalog, tpl['gamestart']) if terran and mode == 'factions' and plot_copies.HQ not in parts else None
+            way = start_states(catalog, tpl['gamestart']) if terran and plot_copies.HQ not in parts else None
             if tpl['gamestart'] == base_start or own['script'] in claimed or follow or picked or terran:
                 def copied(way):
                     return plot_copies.story_entries(own, tpl['gamestart'], k, catalog.scripts,
-                                                     identity.pool(k) if mode == 'factions' else None, follow, way)
+                                                     identity.pool(k) if mode == 'factions' else None, follow, way, mode != 'factions', turns.get(k))
                 try:
                     try:
                         copies_k = copied(way)
@@ -370,7 +373,8 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
                         if way is None:
                             raise
                         copies_k = copied(None)   # the story alone is there: only the way behind it is not
-                        left_out.append({'slot': k, 'what': plot_copies.TERRAN_WAY, 'why': str(error)})
+                        if mode == 'factions':   # in one company the game's one script is there for them, as before
+                            left_out.append({'slot': k, 'what': plot_copies.TERRAN_WAY, 'why': str(error)})
                 except plot_copies.PlotError as error:
                     if not picked:
                         raise SessionError(f'slot {k}: its story as its own copy: {error}') from None
@@ -381,20 +385,23 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
         # The headquarters plot (X4Ep1_Mentor_Subscriptions) as this slot's own copy when its start comes with the
         # headquarters, in own companies, ON BY DEFAULT (--omit K=hq leaves it out): X4 runs it for player 1 alone, so
         # player 2's headquarters had no office, no lab and no mentor (19 Dec, the owner's game). See hq_plot.
-        hq = None if plot_copies.HQ in parts else hq_plot(catalog, tpl['gamestart'], k, mode, [e['script'] for e in copies_k])
+        hq = None if plot_copies.HQ in parts else hq_plot(catalog, tpl['gamestart'], k, mode, [e['script'] for e in copies_k], turns.get(k))
         # And every other player with a company of its own: X4's usual way to its own headquarters, as player 1's company has
         # it, whatever the base start is (a Terran base start switches it off for the whole game). ON BY DEFAULT.
         if hq is None and mode == 'factions' and plot_copies.HQ not in parts and \
                 plot_copies.PLOTS[plot_copies.HQ]['script'] not in [e['script'] for e in copies_k]:
             try:
-                hq = plot_copies.own_hq_entry(k, catalog.scripts, identity.pool(k), tpl['gamestart'], start_states(catalog, tpl['gamestart']))
+                hq = plot_copies.own_hq_entry(k, catalog.scripts, identity.pool(k), tpl['gamestart'], start_states(catalog, tpl['gamestart']),
+                                              turn=turns.get(k))
             except plot_copies.PlotError as error:   # nobody asked for it by name: the game begins without it
                 left_out.append({'slot': k, 'what': plot_copies.HQ, 'why': str(error)})
         # And in one shared company every player's own way to a headquarters (owner, 27 Dec): the company gets every station
         # that is played for, research stays one list. ON BY DEFAULT; player 1's own is 'own_plots' (below).
-        if mode == 'coop' and not template and plot_copies.HQ not in parts:
+        if mode == 'coop' and not template and plot_copies.HQ not in parts and \
+                plot_copies.PLOTS[plot_copies.HQ]['script'] not in [e['script'] for e in copies_k]:
             try:
-                hq = plot_copies.shared_hq_entry(k, catalog.scripts, tpl['gamestart'] in way_starts and plot_copies.TERRAN_WAY not in parts)
+                hq = plot_copies.shared_hq_entry(k, catalog.scripts, tpl['gamestart'] in way_starts and plot_copies.TERRAN_WAY not in parts,
+                                                 turns.get(k))
             except plot_copies.PlotError as error:
                 left_out.append({'slot': k, 'what': plot_copies.HQ, 'why': str(error)})
         if hq is not None:
@@ -404,6 +411,10 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
                          'inventory_not_applied': tpl['inventory'] if 'inventory' in parts else {}, 'world_omitted': tpl['world_omitted'], 'story': story_k}
         if copies_k:
             slots[str(k)]['plots'] = copies_k
+        if turns.get(k):   # launchers before it make no such copies and would refuse the save: for them the place has none
+            slots[str(k)]['plots_before'] = []
+        elif mode != 'factions' and any(e['id'] == plot_copies.TERRAN_WAY for e in copies_k):
+            slots[str(k)]['plots_before'] = before_the_way(own, tpl['gamestart'], k, catalog, follow)
         if tpl.get('copies') and 'copies' not in parts:
             # COPIES (docs/MODS.md "The mod's own starts"): the start's stations and further ships, this slot's own copy,
             # made by the capture beside its hull; the n-th copy of one start (slot 1 taking it is copy 0) shifted by
@@ -436,7 +447,7 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
             'base_story': base_story(catalog, base_start),
             **({'own_plots': own_plots} if own_plots else {}),
             **({'left_out': left_out} if left_out else {}),
-            **way_field(slots, mode, base_start, catalog, [k for k in omit if plot_copies.TERRAN_WAY in omit[k]])}
+            **way_fields(slots, mode, base_start, catalog, [k for k in omit if plot_copies.TERRAN_WAY in omit[k]])}
 
 
 LEFT_OUT = {'story': "their start's story", plot_copies.TERRAN_WAY: 'the Terran way to a headquarters',
@@ -468,21 +479,49 @@ def way_data(catalog):
         return [], None, str(error)
 
 
-def way_field(slots, mode, base_start, catalog, without=()):
+def before_field(slot):
+    """A slot's 'plots_before' (before_the_way), kept beside its 'plots', {} without."""
+    return {'plots_before': slot['plots_before']} if 'plots_before' in slot else {}
+
+
+def before_the_way(story, start, k, catalog, follow):
+    """Slot k's copies in one shared company as launchers without its own Terran way make them (0.29.7 and before): their start's
+    story, the plots after it and the usual way. A save names them where those launchers look (saves.for_older): they make each
+    copy again from the game's files, compare it, and would refuse a save that names one they cannot make."""
+    try:
+        return (plot_copies.story_entries(story, start, k, catalog.scripts, None, follow) +
+                [plot_copies.shared_hq_entry(k, catalog.scripts, True)])
+    except plot_copies.PlotError as error:   # not reached with the same scripts' own way made a moment ago
+        raise SessionError(f'slot {k}: its story as its own copy: {error}') from None
+
+
+def way_fields(slots, mode, base_start, catalog, without=(), own_plots=()):
+    """way_field, and beside it what a launcher without copies of the way in one shared company has instead (saves.for_older)."""
+    out = way_field(slots, mode, base_start, catalog, without, own_plots)
+    if any('plots_before' in v for v in slots.values()) or 1 in (out.get('terran_way') or {}).get('slots', ()):
+        before = {k: {'plots': v['plots_before'] if 'plots_before' in v else v.get('plots')} for k, v in slots.items()}
+        out['terran_way_before'] = way_field(before, mode, base_start, catalog, without).get('terran_way')
+    return out
+
+
+def way_field(slots, mode, base_start, catalog, without=(), own_plots=()):
     """{'terran_way': ...} of a new or a continued session (terran_way), {} when no slot needs it. slots: those with a copy
-    of the Terran way have a station each. shared: with one company, whose game has one story, every slot 2..N that plays
-    the story of a start the way begins with, when the base start does not begin it (without: slots that left it out). The
-    first of them who comes begins it (way_actions); a friend who never comes keeps it from nobody."""
+    of the Terran way have a station each. shared: with one company, every slot 2..N without a copy that plays the story of a
+    start the way begins with, when the base start does not begin it (without: slots that left it out): the first of them who
+    comes begins the game's one script (way_actions); a friend who never comes keeps it from nobody. one: one shared company
+    in which slots have copies (way_actions marks them: X4's own script is nobody of theirs)."""
     begins, station, _ = way_data(catalog)
-    own, shared = [], []
+    own, shared = [1] if any(e.get('id') == plot_copies.TERRAN_WAY for e in own_plots) else [], []   # player 1: a game carried on
     for k in sorted(slots, key=int):
+        if any(e.get('id') == plot_copies.TERRAN_WAY for e in slots[k].get('plots') or ()):
+            own.append(int(k))
+            continue
         for e in slots[k].get('plots') or ():
-            if e.get('id') == plot_copies.TERRAN_WAY:
-                own.append(int(k))
-            elif (e.get('id') == plot_copies.STORY and mode != 'factions' and base_start not in begins and
-                  e.get('module') in begins and int(k) not in without):
+            if (e.get('id') == plot_copies.STORY and mode != 'factions' and base_start not in begins and
+                    e.get('module') in begins and int(k) not in without):
                 shared.append({'slot': int(k), 'start': e['module']})
-    return {'terran_way': {'station': station, 'slots': own, 'shared': shared}} if station and (own or shared) else {}
+    one = {'one': True} if own and mode != 'factions' else {}
+    return {'terran_way': {'station': station, 'slots': own, 'shared': shared, **one}} if station and (own or shared) else {}
 
 
 def start_states(catalog, start):
@@ -497,7 +536,7 @@ def terran_way(data):
     way = (data or {}).get('terran_way')
     if way is None:
         return None
-    ok = (isinstance(way, dict) and isinstance(way.get('slots'), list) and all(type(k) is int and 2 <= k <= 8 for k in way['slots']) and
+    ok = (isinstance(way, dict) and way.get('one') in (None, True) and isinstance(way.get('slots'), list) and all(type(k) is int and (1 if way.get('one') else 2) <= k <= 8 for k in way['slots']) and
           isinstance(way.get('shared'), list) and
           all(isinstance(s, dict) and type(s.get('slot')) is int and 2 <= s['slot'] <= 8 and
               isinstance(s.get('start'), str) and plot_copies.START.fullmatch(s['start']) for s in way['shared']))
@@ -541,6 +580,10 @@ def way_actions(branch, way, k):
         none = ET.SubElement(new, 'do_if', {'value': f'not {group}?'})
         ET.SubElement(none, 'create_group', {'groupname': group})
         ET.SubElement(new, 'add_to_group', {'groupname': group, 'object': '$waystation'})
+    if way.get('one') and not shared:   # X4's own script never goes to a player who has a copy (X4LAN_StoryAsk)
+        none = ET.SubElement(branch, 'do_if', {'value': f'not {plot_copies.WAY_COPIES}?'})
+        ET.SubElement(none, 'set_value', {'name': plot_copies.WAY_COPIES, 'exact': 'table[]'})
+        ET.SubElement(branch, 'set_value', {'name': f'{plot_copies.WAY_COPIES}.{{{k}}}', 'exact': 'true'})
     if shared:
         ET.SubElement(branch, 'set_value', {'name': 'md.$X4LAN_TerranWay', 'exact': f"'{shared['start']}'"})
         plot = plot_copies.PLOTS[plot_copies.TERRAN_WAY]
@@ -565,7 +608,7 @@ def sleep_actions(branch, e, everybody=True):
     ET.SubElement(new, 'signal_cue_instantly', {'cue': sleep})
 
 
-def hq_plot(catalog, start, k, mode, scripts=()):
+def hq_plot(catalog, start, k, mode, scripts=(), turn=None):
     """Slot k's own copy of the headquarters plot (native_gate_plot_copies.hq_entry), or None: own companies (factions
     mode: each company its own headquarters, decision of 16 Nov) and a start whose story states give its player the
     headquarters (catalog.story_states; X4's own plot reads them for player 1 alone), the copy made from the catalog's
@@ -576,7 +619,7 @@ def hq_plot(catalog, start, k, mode, scripts=()):
     if mode != 'factions' or not plot_copies.hq_start(states) or plot_copies.PLOTS[plot_copies.HQ]['script'] in scripts:
         return None
     try:
-        return plot_copies.hq_entry(int(k), catalog.scripts, identity.pool(int(k)), start, states)
+        return plot_copies.hq_entry(int(k), catalog.scripts, identity.pool(int(k)), start, states, turn)
     except plot_copies.PlotError as error:
         raise SessionError(f'slot {k}: the headquarters plot as its own copy: {error}') from None
 
@@ -653,6 +696,9 @@ def add_plots(spec, plots, root):
     return spec
 
 
+BEGUN_TURN = 10000   # what a place's later copies are kept under in md.$X4LAN_StoryBegun: their code and this for every turn
+
+
 def story_code(slot, index=0):
     """What X4LAN_Story.Begin is signalled with (event.param2): the slot for its start's story, the slot plus 100 times
     i for its i-th plot copy (i from 1). The probe's S.slot_story computes the same."""
@@ -688,7 +734,9 @@ def story_md(stories, plots=None, first=None, way=None):
     The generated MD that begins slot k's story: the probe signals the galaxy inside slot k's scope at the same tick
     on every client (native_gate_story; tools/dev/native_gate_ui_replay_core.lua slot_story), this cue signals the
     start script's cue at once, so its first frame runs in that scope, where the gate claims it for slot k. A slot's
-    story begins once (md.$X4LAN_StoryBegun is in every save, a join save too). way: terran_way (way_actions)."""
+    story begins once (md.$X4LAN_StoryBegun is in every save, a join save too); the copies of a place that began anew are other
+    scripts (plot_copies.suffix) and are kept there under codes of their own (BEGUN_TURN): the save holds the code of the copy
+    that stood at their place in the list before. way: terran_way (way_actions)."""
     root = ET.Element('mdscript', {'name': STORY_SCRIPT, 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
                                    'xsi:noNamespaceSchemaLocation': 'md.xsd'})
     cue = ET.SubElement(ET.SubElement(root, 'cues'), 'cue', {'name': STORY_BEGIN, 'instantiate': 'true'})
@@ -698,7 +746,15 @@ def story_md(stories, plots=None, first=None, way=None):
     ET.SubElement(actions, 'set_value', {'name': '$slot', 'exact': 'event.param2'})
     new = ET.SubElement(actions, 'do_if', {'value': 'not md.$X4LAN_StoryBegun?'})
     ET.SubElement(new, 'set_value', {'name': 'md.$X4LAN_StoryBegun', 'exact': '[]'})
-    again = ET.SubElement(actions, 'do_if', {'value': 'md.$X4LAN_StoryBegun.indexof.{$slot}'})
+    turned = {story_code(k, i): BEGUN_TURN * e['turn'] + story_code(k, i)
+              for k, entries in sorted((plots or {}).items()) for i, e in enumerate(entries, 1) if e.get('turn')}
+    begun = '$begun' if turned else '$slot'
+    if turned:
+        ET.SubElement(actions, 'set_value', {'name': begun, 'exact': '$slot'})
+        for i, (code, mark) in enumerate(sorted(turned.items())):
+            branch = ET.SubElement(actions, 'do_elseif' if i else 'do_if', {'value': f'$slot == {code}'})
+            ET.SubElement(branch, 'set_value', {'name': begun, 'exact': str(mark)})
+    again = ET.SubElement(actions, 'do_if', {'value': f'md.$X4LAN_StoryBegun.indexof.{{{begun}}}'})
     ET.SubElement(again, 'debug_text', {'text': "'[X4LAN] STORY_MD slot=%s begun=before time=%s'.[$slot, player.age]"})
     for k, story in sorted(stories.items()):
         branch = ET.SubElement(actions, 'do_elseif', {'value': f'$slot == {int(k)}'})
@@ -709,12 +765,24 @@ def story_md(stories, plots=None, first=None, way=None):
     for k, entries in sorted((plots or {}).items()):
         for i, e in enumerate(entries, 1):
             branch = ET.SubElement(actions, 'do_elseif', {'value': f'$slot == {story_code(k, i)}'})
-            ET.SubElement(branch, 'append_to_list', {'name': 'md.$X4LAN_StoryBegun', 'exact': '$slot'})
-            if e.get('shares'):   # player 1 has a copy too: X4's own script waits for the first of them
+            ET.SubElement(branch, 'append_to_list', {'name': 'md.$X4LAN_StoryBegun', 'exact': begun})
+            if e.get('shares') and e['id'] == plot_copies.HQ:   # player 1 has a copy too: X4's own script waits for the first of them
                 sleep_actions(branch, e, bool((plots or {}).get(1)))
             ET.SubElement(branch, 'debug_text', {'text': f"'[X4LAN] STORY_MD slot={int(k)} plot={e['id']} script={e['copy']} player=%s "
                                                          "ship=%s sector=%s time=%s'.[player.entity, player.ship, player.sector, player.age]"})
-            if i == 1:
+            carried = e['id'] == plot_copies.TERRAN_WAY and e.get('carried')
+            if carried:   # a game saved before players had it: the running game says who still wants one
+                wanted = plot_copies.way_wanted(int(k))
+                ET.SubElement(branch, 'debug_text', {'text': f"'[X4LAN] WAY_CARRIED slot={int(k)} wanted=%s time=%s'.[{wanted}, player.age]"})
+                branch = ET.SubElement(branch, 'do_if', {'value': wanted})
+                stock = f"md.{plot_copies.PLOTS[plot_copies.TERRAN_WAY]['script']}.{plot_copies.PLOTS[plot_copies.TERRAN_WAY]['cue']}"
+                # begun for the friends alone (way_actions 'shared') and nobody's yet: they all have their own now
+                idle = ET.SubElement(branch, 'do_if', {'value': f'md.$X4LAN_TerranWay? and not @{stock}.$X4LAN_Taker and '
+                                                                f'@{stock}.state != cuestate.cancelled'})
+                ET.SubElement(ET.SubElement(idle, 'do_if', {'value': f'@{stock}.$MissionCue.hasmission'}),
+                              'remove_mission', {'cue': f'{stock}.$MissionCue'})
+                ET.SubElement(idle, 'cancel_cue', {'cue': stock})
+            if carried or (i == 1 and not any(x.get('carried') for x in entries)):
                 way_actions(branch, way, int(k))
             for name in e.get('before') or ():   # as X4's setup of a start tells the plot before it begins
                 ET.SubElement(branch, 'set_value', {'name': f"md.{e['copy']}.{e['cue']}.{name}", 'exact': 'true'})
@@ -1100,7 +1168,7 @@ def session_from_template(template_session, spec, snapshot_path):
         slots[k] = {'gamestart': v['gamestart'], 'class': v['class'], 'sector': v['hull']['sector'],
                     'ship': v['hull']['macro'], 'hull': v['hull'], 'late': True,
                     'world_omitted': v.get('world_omitted', []), 'story': None,
-                    'plots': v.get('plots') or [], 'kit': v['kit']}
+                    'plots': v.get('plots') or [], 'kit': v['kit'], **before_field(v)}
     out = {'format': SESSION_FORMAT, 'base_start': spec['base_start'], 'base_class': spec['base_class'],
            'mode': spec['mode'], 'players': spec['players'],
            'snapshot': {'path': 'session-save.xml.gz', 'sha256': sha, 'bytes': snapshot.stat().st_size},
@@ -1114,6 +1182,7 @@ def session_from_template(template_session, spec, snapshot_path):
            **({'own_plots': spec['own_plots']} if spec.get('own_plots') else {}),
            'base_story': session_base_story(spec),
            **({'terran_way': terran_way(spec)} if terran_way(spec) else {}),
+           **{key: spec[key] for key in ('terran_way_before', 'own_plots_before') if key in spec},
            **({'left_out': spec['left_out']} if spec.get('left_out') else {}),
            'spec_sha256': hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()}
     if template_session.get('shipless'):
@@ -1661,12 +1730,13 @@ def register(spec, snapshot):
             'fixture_form': 'none' if spec.get('fixture') == 'none' else 'battle',
             'hulls': hulls, 'slots': {k: {'gamestart': v['gamestart'], 'class': v['class'], 'sector': v['hull']['sector'],
                                           'ship': v['hull']['macro'], 'world_omitted': v.get('world_omitted', []),
-                                          'story': v.get('story'), 'plots': v.get('plots') or [], 'kit': v['kit']}
+                                          'story': v.get('story'), 'plots': v.get('plots') or [], 'kit': v['kit'], **before_field(v)}
                                       for k, v in spec['slots'].items()},
             'first_plots': plot_copies.first_plots(spec),
             **({'own_plots': spec['own_plots']} if spec.get('own_plots') else {}),
             'base_story': session_base_story(spec),
             **({'terran_way': terran_way(spec)} if terran_way(spec) else {}),
+           **{key: spec[key] for key in ('terran_way_before', 'own_plots_before') if key in spec},
             **({'left_out': spec['left_out']} if spec.get('left_out') else {}),
             'spec_sha256': hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()}
 

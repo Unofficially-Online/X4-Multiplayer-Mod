@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X4's companies pay for the ships they order at any player's yard, as at player 1's (row 361).
+
+     md/job_helper.xml orders the ships X4's companies want. It writes a price into the order only when the yard is the
+     player's, and X4 takes that money when the ship is handed over; at its own yards nobody pays.
+     In own companies X4's player faction is player 1's company alone, and this script runs in nobody's name, so the yard of a
+     player 2..N was one of X4's own to it: their ships were built there for
+     0 Cr, out of that player's wares.
+     Here a yard of any player's company counts (global.$X4LAN_Companies, the same on every client; native_gate_player_identity.xml).
+     The money itself: players/factions/company_accounts/delivery.rs.
+     Nothing listed (one company, a game without the gate): the stock lines. Our own expressions only; X4's diff loading
+     patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/mdscript/cues/library[@name='Manager']/cues/cue[@name='Process_Ships']/actions/do_if[@value='$Shipyards.count']/do_all[@exact='$ShipsToBuild.count']/do_if[@value='$ScoredShipyardTable.keys.count']/add_build_to_construct_ship/@price">if ($Shipyard.isplayerowned or @global.$X4LAN_Companies.{'$' + $Shipyard.owner.id} == true) then $ShipCostTable.{$Shipyard} else 0Cr</replace>
+</diff>

@@ -140,6 +140,14 @@ int x4uitrade_uitrade_friends_ship(unsigned slot, const uint8_t *ship);
 static inline int uitrade_friends_ship(unsigned slot, const uint8_t *ship) {
     return x4uitrade_uitrade_friends_ship(slot, ship);
 }
+int x4uitrade_uitrade_companies_differ(void);
+static inline int uitrade_companies_differ(void) {
+    return x4uitrade_uitrade_companies_differ();
+}
+int x4uitrade_uitrade_company_number(unsigned slot);
+static inline int uitrade_company_number(unsigned slot) {
+    return x4uitrade_uitrade_company_number(slot);
+}
 int x4uitrade_uitrade_account_ensure(unsigned slot);
 static inline int uitrade_account_ensure(unsigned slot) {
     return x4uitrade_uitrade_account_ensure(slot);

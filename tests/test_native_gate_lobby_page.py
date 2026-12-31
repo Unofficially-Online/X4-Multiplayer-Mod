@@ -1075,8 +1075,8 @@ class Page(unittest.TestCase):
         lobby.request('JOINCODE|' + 'x' * 192)
         self.assertEqual(len(g.pipes), count)
         self.assertTrue(any(t.startswith('[X4LAN] LOBBY REQUEST_UNSENT JOINCODE: it is longer than 200 bytes') for t in self.logs(g)))
-        self.assertEqual(g.X4LAN_LOBBY.state.phase, 'error')   # the page says so (#130), and names the helper's log
-        self.assertIn('helper.log', g.X4LAN_LOBBY.state.lines[4])
+        self.assertEqual(g.X4LAN_LOBBY.state.phase, 'error')   # the page says so (#130), and names Send report
+        self.assertIn('press Send report', g.X4LAN_LOBBY.state.lines[3])
         self.frames(g, 1)
         # the end's answer is the state now: the page shows it at the next frame
         refreshes = g.menu.refreshes

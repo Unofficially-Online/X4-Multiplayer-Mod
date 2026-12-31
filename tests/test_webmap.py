@@ -361,6 +361,13 @@ class TestTwoPilotMap(unittest.TestCase):
         a, b = self.read()
         self.assertEqual((a['speed'], b['speed']), (0, 321.5))
 
+    def test_a_players_own_colour_and_none_that_is_no_colour(self):
+        self.primary['players'][0]['color'] = '#be6e28'
+        self.primary['players'][1]['color'] = 'red;x'
+        self.a.write_text(json.dumps(self.primary))
+        a, b = self.read()
+        self.assertEqual((a['color'], b['color']), ('#be6e28', '#06b6d4'))
+
     def test_two_live_feeds_never_claim_to_have_checked_the_world(self):
         def state():
             self.read()
@@ -889,6 +896,7 @@ class TestLuaOptInWebMapExporter(unittest.TestCase):
             step(180, false, true)
             step(240, false, false)
             missing()
+            X4LAN_CHAT = {color_of = function(k) return k == 2 and {r = 190, g = 110, b = 40} or nil end}
             step(300, false, false)
         """)
         self.assertEqual(lua.globals().first_query, 'player/x4lan_player2')
@@ -896,6 +904,7 @@ class TestLuaOptInWebMapExporter(unittest.TestCase):
         samples = [json.loads(v) for v in lua.globals().samples.values()]
         self.assertTrue(all(s['company_filter'] for s in samples))
         self.assertEqual([[p['slot'] for p in s['players']] for s in samples], [[1, 2], [2], [2], [1, 2], [2]])
+        self.assertEqual([samples[k]['players'][-1].get('color') for k in (3, 4)], [None, '#be6e28'])   # what /color gave
 
     def test_probe_log_export_in_restricted_game_lua(self):
         from lupa.luajit21 import LuaRuntime

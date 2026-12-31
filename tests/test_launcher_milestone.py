@@ -156,6 +156,35 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(data['clients']['1']['verified'])
         self.assertIn('2', data['slots'])
 
+    def test_a_local_save_x4_still_writes_is_waited_for_by_the_clock(self):
+        """31 Dec 2026, a real game: X4 said 'written', its file had its name only 10 s later. The launcher looked 30 times in
+        3 s, gave the save up, and a server went on from the one before."""
+        path = self.profiles[1] / 'x4online_lost.xml.gz'
+        row = ('[X4LAN] NATIVE_GATE LOCAL_SAVE written name=connection-lost-t{0} tick={0} file=x4online_lost.xml.gz slot=1 '
+               'save=x4online_lost ok=true at={0}')
+        folder = Path(self.dir.name) / 'run/saves/player'
+        began = time.monotonic()
+        with mock.patch.object(saves.time, 'monotonic', return_value=began) as clock:
+            self.keeper.line(1, row.format(1234), self.profiles[1])
+            for i in range(200):                   # ten looks a second, as in a game
+                clock.return_value = began + i / 10
+                self.keeper.poll()
+            self.assertEqual((len(self.keeper.milestone_pending), self.log), (1, []))
+            path.write_bytes(b'the world at the stop')
+            old = time.time() - 10
+            os.utime(path, (old, old))
+            self.keeper.poll()
+            self.keeper.poll()
+            self.assertTrue((folder / 'connection-lost-t1234.xml.gz').is_file())
+            self.keeper.line(1, row.format(2000), self.profiles[1])   # one that never comes
+            clock.return_value += saves.LOCAL_COMES_S - 1
+            self.keeper.poll()
+            self.assertEqual(len(self.keeper.milestone_pending), 1)
+            clock.return_value += 1
+            self.keeper.poll()
+            self.assertEqual(self.keeper.milestone_pending, [])
+        self.assertIn('connection-lost-t2000 not found', self.log[-1])
+
     def test_an_earlier_games_file_of_that_name_is_not_this_local_save(self):
         """The row names the file only (no hash): an X4 kept from round to round may still hold an earlier game's
         save_010 that was never collected. That older file is not this step's save (it would be taken as 'verified' and
@@ -404,6 +433,8 @@ def save_text(players, p1_in_ship=True, slot2_owner='player', flying=False, slot
               '<script id="312" name="X4LAN_PlayerIdentity">', '<cue id="7" name="State" state="complete">', '<vars>',
               '<value name="$ordinal" type="largefloat" value="38"/>', '</vars>', '</cue>', '</script>',
               '<script id="313" name="X4LAN_UiReplay">', '</script>',
+              '<script id="373" name="X4LAN_LateHulls">', '<cue id="690281" name="Create" state="complete" time="12.1887">',
+              '<vars>', '<value name="$ship" type="component" value="[0x1cecf5]"/>', '</vars>', '</cue>', '</script>',
               '<value name="$x" type="component" value="[0x160455]"/>', '</md>', '</savegame>']
     return '\n'.join(lines) + '\n'
 
@@ -482,6 +513,8 @@ class ContinueTests(unittest.TestCase):
         self.assertNotIn('0x160456', text)                            # slot 2's, with what it held
         self.assertIn('value="[0x160455]"', text)                     # scripts' references stay (X4 drops them at the load)
         self.assertNotIn('X4LAN_PlayerIdentity', text)                # its setup runs again (its step counter was the last session's)
+        self.assertNotIn('X4LAN_LateHulls', text)                     # it makes the next new players' ships, too
+        self.assertIn('X4LAN_UiReplay', text)
         self.assertEqual(text.count('<movement forceposition="0" player="1" class="player">'), 1)   # X4's own player's ship keeps it
         self.assertNotIn('playerautopilot2', text)                    # slot 2's ship: no PlayerController for the gate to refuse
         self.assertIn('<position x="1" z="2"/>', text)                # ...its place kept
@@ -665,7 +698,7 @@ class ContinueTests(unittest.TestCase):
         self.assertIn('<transition/>', text)
         state = json.loads((self.root / 'new/continued-from.json').read_text())
         self.assertEqual({k: v for k, v in state['flight'].items() if k != 'ships'},
-                         {'form': 'rest', 'still': 4, 'travel': 1, 'effects': 2, 'boost': 1, 'autopilot': 1, 'places': 0})
+                         {'form': 'rest', 'still': 4, 'travel': 1, 'effects': 2, 'boost': 1, 'autopilot': 1, 'helms': 0, 'places': 0})
         self.assertEqual(state['flight']['ships'], ['000000000003ce11', '0000000000069534'])
         # the flag keeps the flight as saved (only the second ship's PlayerController goes, as before)
         shutil.rmtree(self.root / 'new')
@@ -1120,8 +1153,8 @@ class ContinueTests(unittest.TestCase):
 
     def test_a_player_on_foot_in_a_ship_of_the_game_sits_in_its_own(self):
         # 25 Dec 2026: behind a load a player stood in a small ship with an NPC at its helm, which took off with them and put
-        # them out at the next dock: a stranger's, nobody's, one of the players' own
-        for owner, why in (('argon', 'stranger'), (None, 'stranger'), ('player', 'npc_ship'), ('x4lan_player2', 'npc_ship')):
+        # them out at the next dock: a stranger's, nobody's
+        for owner, why in (('argon', 'stranger'), (None, 'stranger')):
             self.setUp()
             logs = []
             self.prepare(self.in_a_ship(owner), log=logs.append)
@@ -1133,8 +1166,9 @@ class ContinueTests(unittest.TestCase):
                                 in line for line in logs), logs)
             line, = milestone.tools()[1].continue_lines(session)
             self.assertIn(f"put_back='{why}'", line)
-        # a large ship of the players', the ship the player flies, a stranger's station: in that room again
-        for owner, form in (('player', {'size': 'xl'}), ('x4lan_player2', {'size': 'l'}), ('player', {'flown': True}), ('argon', {'station': True})):
+        # any ship of the players', whoever flies it (refused in a small one from 25 to 30 Dec), a stranger's station: in that room again
+        for owner, form in (('player', {}), ('x4lan_player2', {'size': 's'}), ('x4lan_player3', {}), ('player', {'size': 'xl'}), ('x4lan_player2', {'size': 'l'}),
+                            ('player', {'flown': True}), ('argon', {'station': True})):
             self.setUp()
             self.prepare(self.in_a_ship(owner, **form))
             two = json.loads((self.root / 'new/session.json').read_text())['continue']['slots']['2']

@@ -5,6 +5,7 @@ use x4::{CText, Row};
 
 use super::c_api::{self, FAMILY_CONVERSATION, FAMILY_MISSIONS, GROUP_CONVERSATION, GROUP_MISSIONS};
 use super::kinds_find::{find_conversation_kind, find_mission_kind};
+use super::persons_hand;
 use super::pins_verify::verify_pins;
 use super::sends_push;
 use super::state::STATE;
@@ -50,9 +51,10 @@ fn use_image() {
     for (k, export) in EXPORTS.iter().enumerate().skip(1) {
         STATE.functions.set_at(k, export.map(|function| function.as_c_fn()));
     }
+    persons_hand::use_image();
 }
 
-/// Claims the families' entries (five exports, four conversation functions): false and `why` when another
+/// Claims the families' entries (six exports, four conversation functions): false and `why` when another
 /// family holds one, then nothing is claimed (uimis_claim_entries).
 pub fn arm_entries() -> bool {
     c_api::unclaim();

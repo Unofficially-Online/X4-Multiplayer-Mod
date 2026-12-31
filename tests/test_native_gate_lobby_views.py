@@ -1070,6 +1070,20 @@ function ReadText(page, line) if page == 1021 and line == 7 then return 'Der Kam
         drawn = self.show(lua, g, state.removeprefix('return '))
         self.assertNotIn('Try again', drawn.buttons())
 
+    def test_a_mod_steam_refused_has_its_workshop_page(self):
+        lua, g = self.start()
+        get = {'items': [{'workshop': '5', 'name': 'A Mod', 'version': '1'}], 'text': 'Get them.'}
+        drawn = self.show(lua, g, launcher_lobby.state_text(4, 'error', ['Not there.'], mods_get=get).removeprefix('return '))
+        self.assertIn("Get this game's mods", drawn.buttons())
+        self.assertNotIn('Open its Workshop page', drawn.buttons())   # nothing was asked of Steam yet
+        lua, g = self.start()
+        get['page'] = 'A Mod'
+        drawn = self.show(lua, g, launcher_lobby.state_text(5, 'error', ['Refused.'], mods_get=get).removeprefix('return '))
+        drawn.press('Open its Workshop page')
+        drawn.press("Get this game's mods")
+        self.clean(g)
+        self.assertEqual(self.requests(g), ['MODPAGE', 'GETMODS'])
+
     def test_no_helper_and_try_again(self):
         lua, g = self.start("{netplay = true, pipe = 'x4mp-page'}")
         g.helper_state = None
@@ -1100,7 +1114,9 @@ function ReadText(page, line) if page == 1021 and line == 7 then return 'Der Kam
         texts = drawn.texts()
         self.assertIn("X4 Online's helper did not get the request (HOST)", texts)
         self.assertTrue(any(str(t).startswith('the helper stopped answering at 1 of 28: cannot open') for t in texts), texts)
-        self.assertIn(r'C:\Users\p\X4 Online\helper.log', texts)
+        self.assertTrue(any('press Send report here' in str(t) for t in texts), texts)
+        self.assertFalse(any('helper.log' in str(t) or 'send us' in str(t) for t in texts), texts)   # row 328: no log to send
+        self.assertIn('Send report', drawn.buttons())
         self.assertTrue(any('REQUEST_UNSENT HOST: the helper stopped answering at 1 of 28' in t for t in self.logs(g)))
         self.assertIn('Try again', drawn.buttons())
         opens = len(g.pipes)
@@ -1903,6 +1919,54 @@ class ReportViews(unittest.TestCase):
         self.assertIn("Last game's logs: R-9XYZ", drawn.texts())
         drawn.press('Copy')
         self.assertEqual(self.requests(g), ['COPYREPORT', 'COPYREPORT'])
+
+    def test_a_launcher_that_ended_in_the_middle_is_not_waited_for(self):
+        """Nobody writes the state any more: the last word on a report would stand on the page for good."""
+        lua, g = self.start()
+
+        def picture(clock, word=None):
+            g.clock = clock
+            if word:
+                lua.execute("X4LAN_LOBBY.state = {stamp = %d, phase = 'idle', lines = {}, report = {state = 'sending', %s}}" % (clock, word))
+                lua.execute('X4LAN_LOBBY.redraw_next = true')
+            g.scripts.onUpdate()
+            return fake.Drawn(lua, g)
+        g.clock = 100
+        self.show(lua, g, "{stamp = 1, phase = 'idle', lines = {}}").press('Send report')
+        for clock, sent in ((110, '1.0'), (280, '2.0'), (450, '3.0')):   # slow, but it moves
+            self.assertIn('Sending...', picture(clock, "step = 'sending', sent = '%s', size = '9.0'" % sent).buttons())
+        self.assertIn('Sending...', picture(629).buttons())
+        drawn = picture(631)
+        self.assertTrue(drawn.active('Send report'))
+        self.assertIn('X4 Online has said nothing more of your report for 3 minutes.', drawn.texts())
+        self.assertTrue([t for t in drawn.texts() if 'goes by itself' in t])
+        self.assertIn('Sending...', picture(700, "step = 'answer', sent = '9.0', size = '9.0'").buttons())   # it was there after all
+        self.clean(g)
+
+    def test_how_far_a_report_is(self):
+        """Row 299: 'Sending the report...' stood for minutes. What is being done, the MB out, a second press, a slow line's end."""
+        lua, g = self.start()
+        for stamp, (fields, title, text) in enumerate((
+                ("state = 'sending', step = 'making', doing = 'Taking out personal data and packing, file 12'",
+                 'Making the report...', 'Taking out personal data and packing, file 12. This takes up to a minute'),
+                ("state = 'sending', step = 'sending', sent = '4.2', size = '10.6'",
+                 'Sending the report: 4.2 of 10.6 MB.', 'You can play on meanwhile.'),
+                ("state = 'sending', step = 'sending', sent = '4.2', size = '10.6', again = true",
+                 'Sending the report: 4.2 of 10.6 MB.', 'One report at a time: press again once this one is out.'),
+                ("state = 'sending', step = 'answer', sent = '10.6', size = '10.6'",
+                 'Sending the report: all 10.6 MB are out.', 'Waiting for its code from the server.'),
+                ("state = 'kept', slow = true, why = '1.8 of 10.0 MB in 3 minutes'",
+                 'Your line is too slow just now (1.8 of 10.0 MB in 3 minutes): your report is kept on this PC.',
+                 'sends it by itself while no game runs'),
+                ("state = 'kept', waiting = true", 'A report of yours is still kept on this PC.', 'Nothing else to do'),
+                ("state = 'there'", 'Your report has arrived; its code was lost on the way.', 'Nothing else to do'),
+                ("state = 'sent', code = 'R-7KQ2', later = true", 'Report R-7KQ2 sent.', '(Copy puts it on your clipboard)')), 1):
+            drawn = self.show(lua, g, "{stamp = %d, phase = 'idle', lines = {}, report = {%s}}" % (stamp, fields))
+            self.clean(g)
+            self.assertIn(title, drawn.texts())
+            self.assertTrue([t for t in drawn.texts() if text in t], (text, drawn.texts()))
+            if "'sending'" in fields:
+                self.assertFalse(drawn.active('Sending...'))
 
     def test_send_report_says_sending_at_the_press_and_is_free_again_without_an_answer(self):
         """28 Dec, a player: "the send report button takes like 5s to respond". The page says it in the next picture, before

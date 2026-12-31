@@ -117,7 +117,7 @@ static uint64_t pres_plan_kick_due;
 static unsigned char pres_site_patched[5], pres_pick_patched[5];
 static uint64_t pres_started_tick, pres_asked_ship, pres_asked_controlled, pres_asked_zone;
 static volatile LONG64 pres_scopes, pres_ui, pres_render, pres_local, pres_refills, pres_picks, pres_clicks,
-        pres_refused, pres_refused_player, pres_faults, pres_skipped, pres_anchor_moves, pres_rng_moved;
+        pres_menu_clicks, pres_refused, pres_refused_player, pres_faults, pres_skipped, pres_anchor_moves, pres_rng_moved;
 
 /* ---- The thread's simulation RNG word ---- */
 

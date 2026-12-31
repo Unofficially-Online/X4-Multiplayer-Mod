@@ -19,7 +19,7 @@ use super::types::{
 };
 use super::{
     calls_encode, cues_find, events_verify, kinds_find, lua_export, managers_read, missions_apply,
-    missions_arm, pins_verify, references_encode, references_resolve, rows_write, status_write,
+    missions_arm, persons_hand, pins_verify, references_encode, references_resolve, rows_write, status_write,
 };
 use crate::determinism::scripts::md::cue_name;
 
@@ -63,9 +63,14 @@ pub fn push(op: u32, data: &[u8]) -> c_int {
     push_raw(op, data.as_ptr(), data.len() as c_uint)
 }
 
-/// The mission export `k`'s name (uimis_exports[k].name, a C table tests read).
+/// The mission export `k`'s name: uimis_exports[k].name, a C table tests read; the handover's (persons_hand), which is
+/// no entry there; "?" for a number that names none, so no number reads past the table.
 pub fn export_name(k: u8) -> CText {
-    export_name_raw(c_uint::from(k))
+    match k {
+        types::PERSON => CText::of(persons_hand::NAME),
+        _ if usize::from(k) < KINDS => export_name_raw(c_uint::from(k)),
+        _ => CText::of(c"?"),
+    }
 }
 
 /// The conversation global `k`'s name (uimis_conv_names[k], a C table tests read).
@@ -82,6 +87,13 @@ pub fn component_here(reference: &[u8]) -> u64 {
     } else {
         0
     }
+}
+
+/// The reference of the object with runtime ID `runtime`, None when it is not here or has no identity to travel with.
+pub fn component_reference(runtime: u64) -> Option<[u8; REF]> {
+    let mut reference = [0; REF];
+    put_ref_raw(reference.as_mut_ptr(), runtime);
+    (runtime != 0 && component_here(&reference) == runtime).then_some(reference)
 }
 
 /// The script module's name at `at` into `out` through npc_string_with and this module's reader: false when
@@ -334,6 +346,7 @@ x4::c_api! {
         fn pin_failed() -> c_uint = "pin_failed_rva";
         fn export_name_raw(k: c_uint) -> CText = "uimis_exports[k].name";
         fn conversation_name_raw(k: c_uint) -> CText = "uimis_conv_names[k]";
+        fn put_ref_raw(out: *mut u8, runtime: u64) = "uirep_put_ref(out, runtime)";
         fn component_raw(reference: *const u8, runtime: &mut u64, component: &mut Address) -> c_int = "uirep_resolve(reference, runtime, component)";
         fn parse_decimal_raw(text: *const c_char) -> u64 = "(uint64_t)strtoull(text, NULL, 10)";
     }

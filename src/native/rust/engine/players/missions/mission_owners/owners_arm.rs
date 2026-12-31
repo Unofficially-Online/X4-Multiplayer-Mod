@@ -71,7 +71,8 @@ pub fn arm() -> bool {
     STATE.shown_depth.set(0);
     STATE.shown_slot.set(0);
     STATE.shown_count.set(0);
-    zero(&[&c.shown_frames]);
+    STATE.talks.reset();
+    zero(&[&c.shown_frames, &c.talks_made, &c.talk_frames]);
     STATE.first_scripts.fill(0);
     STATE.first_not.fill(0);
     STATE.notice_depth.set(0);
@@ -94,7 +95,7 @@ pub fn arm() -> bool {
     STATE.tree_roots.set(0);
     STATE.tree_slot.set(0);
     zero(&[&c.tree_full, &c.tree_claims, &c.tree_watched, &c.place1_frames]);
-    zero(&[&c.notice_param, &c.notice_scoped, &c.notice_deeds1, &c.camera_frames]);
+    zero(&[&c.notice_param, &c.notice_scoped, &c.notice_other, &c.notice_deeds1, &c.camera_frames]);
     STATE.camera_by.set(0);
     STATE.place_scripts_denied.fill(0);
     STATE.place_scripts_allowed.fill(0);

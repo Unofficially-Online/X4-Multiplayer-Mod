@@ -9,6 +9,7 @@ use super::c_api;
 use super::sample_begin::{sample_begin, sample_end, unwind_fault};
 use super::state::STATE;
 use super::types::{EventFn, FRAME_BYTES, FrameScope, KIND_EVENT, OPTION_NPC_DIAG, PilotScope};
+use crate::determinism::creation::dead_objects;
 
 /// X4's event delivery to `context` entered from `back` (C's interrupt_event: X4's handler itself, the thread's
 /// RNG word).
@@ -16,6 +17,7 @@ pub extern "C" fn event_body(context: Opaque, back: Address) {
     let original = image::address(ai_script_context::function::HANDLE_SCRIPT_EVENT.rva)
         .as_c_fn::<EventFn>()
         .expect("AIScriptContext::HandleScriptEvent");
+    dead_objects::event_told(Address::new(context.value()));
     event_observe(original, tls::random_word_address(), context, back.value());
 }
 

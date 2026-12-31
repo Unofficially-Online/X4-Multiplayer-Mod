@@ -123,6 +123,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_notice_scoped), volat
 _Static_assert(_Generic(&(mpp_notice_scoped), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_notice_scoped: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_notice_param), volatile int64_t), "c_api.rs state mpp_notice_param: not the C type");
 _Static_assert(_Generic(&(mpp_notice_param), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_notice_param: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_notice_other), volatile int64_t), "c_api.rs state mpp_notice_other: not the C type");
+_Static_assert(_Generic(&(mpp_notice_other), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_notice_other: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_notice_deeds1), volatile int64_t), "c_api.rs state mpp_notice_deeds1: not the C type");
 _Static_assert(_Generic(&(mpp_notice_deeds1), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_notice_deeds1: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_camera_by), unsigned), "c_api.rs state mpp_camera_by: not the C type");

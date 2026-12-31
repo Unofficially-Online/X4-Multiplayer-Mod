@@ -1171,7 +1171,9 @@ def refs_md(refs):
     ET.SubElement(each, 'set_value', {'name': '$was', 'exact': 'null'})
     ET.SubElement(each, 'set_value', {'name': '$now', 'exact': 'null'})
     ET.SubElement(each, 'set_value', {'name': '$result', 'exact': "'gone'"})
-    alive = ET.SubElement(each, 'do_if', {'value': 'typeof $c == datatype.cue'})
+    # an offer that ended with the load is a cue still, one that is no more: nothing of it is left to set (31 Dec: 40 errors in
+    # a game of eight places)
+    alive = ET.SubElement(each, 'do_if', {'value': 'typeof $c == datatype.cue and $c.exists'})
     # a container (paths): this entry's element of a list, or a member of a group, by the entry's own number
     paths = refs.get('paths') or []
     first = True
@@ -1216,11 +1218,11 @@ def refs_md(refs):
     again = ET.SubElement(a, 'do_all', {'exact': '$resets.count', 'counter': '$i'})
     ET.SubElement(again, 'set_value', {'name': '$r', 'exact': '$resets.{$i}'})
     ET.SubElement(again, 'set_value', {'name': '$result', 'exact': "'gone'"})
-    waits = ET.SubElement(again, 'do_if', {'value': 'typeof $r == datatype.cue and $r.state == cuestate.waiting'})
+    waits = ET.SubElement(again, 'do_if', {'value': 'typeof $r == datatype.cue and $r.exists and $r.state == cuestate.waiting'})
     ET.SubElement(waits, 'reset_cue', {'cue': '$r'})
     ET.SubElement(waits, 'set_value', {'name': '$reset', 'exact': '1', 'operation': 'add'})
     ET.SubElement(waits, 'set_value', {'name': '$result', 'exact': "'reset'"})
-    other = ET.SubElement(again, 'do_elseif', {'value': 'typeof $r == datatype.cue'})
+    other = ET.SubElement(again, 'do_elseif', {'value': 'typeof $r == datatype.cue and $r.exists'})
     ET.SubElement(other, 'set_value', {'name': '$result', 'exact': "'not_waiting'"})
     ET.SubElement(again, 'debug_text', {'text': "'[X4LAN] PLAYER_REF_RESET n=%s cue=%s result=%s time=%s'.[$i, $r, $result, player.age]"})
     signal = ET.SubElement(a, 'do_all', {'exact': '$ships.count', 'counter': '$i'})

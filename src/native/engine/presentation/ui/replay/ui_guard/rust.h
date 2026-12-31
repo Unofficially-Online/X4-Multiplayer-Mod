@@ -61,6 +61,18 @@ volatile int64_t *x4uig_state_uiguard_allowed(void);
 #define uiguard_allowed (*x4uig_state_uiguard_allowed())
 volatile int64_t (*x4uig_state_uiguard_refused_by(void))[320];
 #define uiguard_refused_by (*x4uig_state_uiguard_refused_by())
+int *x4uig_state_uiguard_wait(void);
+#define uiguard_wait (*x4uig_state_uiguard_wait())
+unsigned *x4uig_state_uiguard_wait_groups(void);
+#define uiguard_wait_groups (*x4uig_state_uiguard_wait_groups())
+uint8_t (*x4uig_state_uiguard_wait_only(void))[320];
+#define uiguard_wait_only (*x4uig_state_uiguard_wait_only())
+volatile int64_t (*x4uig_state_uiguard_wait_calls(void))[320];
+#define uiguard_wait_calls (*x4uig_state_uiguard_wait_calls())
+volatile int64_t (*x4uig_state_uiguard_wait_refused(void))[320];
+#define uiguard_wait_refused (*x4uig_state_uiguard_wait_refused())
+volatile int64_t *x4uig_state_uiguard_wait_late(void);
+#define uiguard_wait_late (*x4uig_state_uiguard_wait_late())
 unsigned *x4uig_state_uiguard_count(void);
 #define uiguard_count (*x4uig_state_uiguard_count())
 unsigned char **x4uig_state_uiguard_region(void);
@@ -91,6 +103,10 @@ static inline int uiguard_pins(void) {
 uint64_t x4uig_uiguard_arg(const uint64_t *frame, unsigned i);
 static inline uint64_t uiguard_arg(const uint64_t *frame, unsigned i) {
     return x4uig_uiguard_arg(frame, i);
+}
+uint64_t x4uig_uiguard_empty_record(unsigned index, const uint64_t *frame);
+static inline uint64_t uiguard_empty_record(unsigned index, const uint64_t *frame) {
+    return x4uig_uiguard_empty_record(index, frame);
 }
 int x4uig_uiguard_decide(uint64_t index, const uint64_t *frame);
 #define uiguard_decide x4uig_uiguard_decide
@@ -125,6 +141,22 @@ static inline int uiguard_arm_using(unsigned groups) {
 int x4uig_uiguard_arm(unsigned groups);
 static inline int uiguard_arm(unsigned groups) {
     return x4uig_uiguard_arm(groups);
+}
+int x4uig_uiguard_arm_wait(unsigned groups);
+static inline int uiguard_arm_wait(unsigned groups) {
+    return x4uig_uiguard_arm_wait(groups);
+}
+void x4uig_uiguard_admit_wait(void);
+static inline void uiguard_admit_wait(void) {
+    x4uig_uiguard_admit_wait();
+}
+int x4uig_uiguard_end_wait(void);
+static inline int uiguard_end_wait(void) {
+    return x4uig_uiguard_end_wait();
+}
+int x4uig_uiguard_wait_status(char *out, size_t capacity);
+static inline int uiguard_wait_status(char *out, size_t capacity) {
+    return x4uig_uiguard_wait_status(out, capacity);
 }
 int x4uig_uiguard_refusals_text(char *out, size_t capacity);
 static inline int uiguard_refusals_text(char *out, size_t capacity) {

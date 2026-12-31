@@ -142,6 +142,97 @@ static void test_uiguard_entry(unsigned i, const char *name, unsigned rva, const
     test_uiguard_sha(code, length, test_uiguard_shas[i]);
     e->sha = test_uiguard_shas[i];
 }
+/* The wait before the first step: armed by Lua, in at the load's request, over at the first pass. Afterwards the guard is
+ * armed and out again, as the caller had it. */
+static int test_uiguard_is_menus; /* this thread runs X4's Lua, as the wait asks */
+static int test_uiguard_wait_asks(uint64_t caller) {
+    return caller ? test_uiguard_is_menus : 0;
+}
+static void test_ui_guard_wait(unsigned char *region) {
+    tug_int_fn int_fn = (tug_int_fn)(void *)(region + 0x1000);
+    tug_float_fn float_fn = (tug_float_fn)(void *)(region + 0x1100);
+    tug_stack_fn stack_fn = (tug_stack_fn)(void *)(region + 0x1200);
+    tug_lua_fn covered_fn = (tug_lua_fn)(void *)(region + 0x1900);
+    const unsigned deeds = (1u << UIGUARD_G_ORDERS) | (1u << UIGUARD_G_TRADE);
+    char text[4096];
+    int (*const saved)(uint64_t) = uiguard_wait_asks;
+    uiguard_wait_asks = test_uiguard_wait_asks;
+    uiguard_admit_wait();
+    assert(!uiguard_installed && uiguard_wait == UIGUARD_WAIT_OFF); /* nobody armed it */
+    assert(!uiguard_arm_wait(UIGUARD_ALL_GROUPS + 1) && !strcmp(uiguard_arm_why, "groups"));
+    assert(uiguard_arm_wait(deeds) && uiguard_wait == UIGUARD_WAIT_ARMED && !uiguard_installed);
+    assert(uiguard_arm_wait(deeds) && !uiguard_arm_wait(0) && !strcmp(uiguard_arm_why, "rerun"));
+    uiguard_admit_wait();
+    assert(uiguard_wait == UIGUARD_WAIT_ON && uiguard_installed && !strcmp(uiguard_stage, "wait"));
+    /* With what the replay hooks itself at the first pass, and without what no armed group holds. */
+    assert(region[0x1900] == 0xe9 && uiguard_wait_only[TUG_COVERED] && region[0x1a00] != 0xe9 &&
+           !uiguard_wait_only[TUG_INT] && uiguard_installed_count() == TUG_COUNT - 1);
+    /* X4's own threads: everything runs and nothing is counted. */
+    test_uiguard_is_menus = 0;
+    assert(int_fn(1, 2, 3, 40) == 46 && float_fn(1.5, 2.0, 3.25, 4.0) == 10.75 &&
+           stack_fn(0, 0, 0, 0, 5, 0) == 5);
+    assert(uiguard_wait_status(text, sizeof(text)) && !strcmp(text, "wait=2 in=10 groups=a refused=0 late=0 by=-"));
+    /* The menus' thread: the wait's groups refused, the others counted, a check runs. */
+    test_uiguard_is_menus = 1;
+    assert(int_fn(1, 2, 3, 40) == 46 && float_fn(1.5, 2.0, 3.25, 4.0) == 0.0 &&
+           !stack_fn(0, 0, 0, 0, 5, 0) && !stack_fn(0, 0, 0, 0, 5, 0) && stack_fn(0, 0, 0, 0, 5, 1) == 6);
+    assert(uiguard_wait_status(text, sizeof(text)) &&
+           !strcmp(text, "wait=2 in=10 groups=a refused=3 late=0 by=IntFn:1:0,FloatFn:1:1,StackFn:2:2"));
+    assert(!uiguard_refused && !uiguard_refusals_text(text, sizeof(text))); /* the session's rows stay its own */
+    /* The real question: the main thread while a boot loads; on the load's own thread a caller outside X4's image, once the
+     * load has begun; on the main thread nothing behind the load. */
+    {
+        const int mode = boot_mode, phase = boot_phase;
+        const DWORD main_was = main_thread;
+        const uint64_t inside = (uint64_t)(uintptr_t)pnat_base + 0x1000;
+        const uint64_t outside = (uint64_t)(uintptr_t)pnat_base + x4_builds[x4_build].image_size;
+        uiguard_wait_asks = uiguard_in_load;
+        boot_mode = 1;
+        boot_phase = 1;
+        main_thread = GetCurrentThreadId() + 1;
+        assert(!uiguard_wait_asks(inside) && !uiguard_wait_asks(outside));
+        assert(float_fn(1.5, 2.0, 3.25, 4.0) == 10.75 && uiguard_wait_calls[TUG_FLOAT] == 1);
+        boot_phase = 2;
+        assert(!uiguard_wait_asks(inside) && uiguard_wait_asks(outside) == 2);
+        main_thread = GetCurrentThreadId();
+        assert(float_fn(1.5, 2.0, 3.25, 4.0) == 0.0 && uiguard_wait_calls[TUG_FLOAT] == 2 &&
+               uiguard_wait_refused[TUG_FLOAT] == 2);
+        boot_phase = 3;
+        assert(!uiguard_wait_asks(outside) && float_fn(1.5, 2.0, 3.25, 4.0) == 10.75 &&
+               uiguard_wait_calls[TUG_FLOAT] == 2);
+        main_thread = GetCurrentThreadId() + 1;
+        assert(!uiguard_wait_asks(inside) && uiguard_wait_asks(outside) == 2);
+        boot_mode = mode;
+        boot_phase = phase;
+        main_thread = main_was;
+        uiguard_wait_asks = test_uiguard_wait_asks;
+        test_uiguard_is_menus = 2; /* the frame behind the load is refused and counted apart */
+        assert(!stack_fn(0, 0, 0, 0, 5, 0) && uiguard_wait_late == 1);
+    }
+    /* The first pass ends it, the replay's entries X4's again before its install; outside a local phase all runs. */
+    assert(uiguard_end_wait() && uiguard_wait == UIGUARD_WAIT_OVER && !strcmp(uiguard_stage, "live"));
+    assert(region[0x1900] == test_uiguard_entries[TUG_COVERED].bytes[0] && !uiguard_on[TUG_COVERED] &&
+           !uiguard_wait_only[TUG_COVERED] && uiguard_installed_count() == TUG_COUNT - 2);
+    assert(uiguard_pass(50) && uiguard_installed && float_fn(1.5, 2.0, 3.25, 4.0) == 10.75);
+    uiguard_admit_wait();
+    assert(uiguard_wait == UIGUARD_WAIT_OVER && !uiguard_arm_wait(0));
+    assert(uiguard_wait_status(text, sizeof(text)) && !strncmp(text, "wait=3 in=9 groups=a refused=5 late=1 ", 38));
+    /* An entry of the replay's is refused as the others are; counted alone nothing is. The stop forgets the wait. */
+    uiguard_uninstall();
+    uiguard_wait = UIGUARD_WAIT_OFF;
+    uiguard_stage = "armed";
+    assert(uiguard_arm_wait(1u << UIGUARD_G_FLIGHT));
+    uiguard_admit_wait();
+    assert(!covered_fn(NULL) && uiguard_wait_refused[TUG_COVERED] == 1);
+    uiguard_wait_groups = 0;
+    assert(covered_fn(NULL) == 1 && uiguard_wait_calls[TUG_COVERED] == 2 &&
+           uiguard_wait_refused[TUG_COVERED] == 1);
+    uiguard_restore();
+    assert(region[0x1900] != 0xe9 && !uiguard_wait_only[TUG_COVERED]);
+    assert(uiguard_wait == UIGUARD_WAIT_OFF && !uiguard_installed && uiguard_restored);
+    uiguard_stage = "armed";
+    uiguard_wait_asks = saved;
+}
 static void test_ui_guard(void) {
     test_ui_guard_caller();
     unsigned char *saved_base = pnat_base, *saved_image = image;
@@ -263,7 +354,6 @@ static void test_ui_guard(void) {
     uirep_families = UIREP_FAMILY_DOCK;
     assert(uiguard_arm_using(UIGUARD_ALL_GROUPS & ~(1u << UIGUARD_G_EDITOR)) && uiguard_armed &&
            !uiguard_arm_using(UIGUARD_ALL_GROUPS) && !strcmp(uiguard_arm_why, "rerun"));
-    /* Install at the pass: every selected entry the replay does not take, nothing else. */
     stats.issued = 50;
     pilot_stop = 1000;
     uirep_stopped = 0;
@@ -271,6 +361,8 @@ static void test_ui_guard(void) {
     uirep_ui_depth = 0;
     uirep_dispatch_depth = 0;
     rid_probe_frame = 0;
+    test_ui_guard_wait(region);
+    /* Install at the pass: every selected entry the replay does not take, nothing else. */
     assert(uiguard_pass(50) && uiguard_installed && uiguard_live && !strcmp(uiguard_stage, "live"));
     for (unsigned i = 0; i < TUG_COUNT; i++) {
         assert((region[test_uiguard_entries[i].rva] == 0xe9) == (i != TUG_COVERED && i != TUG_UNSELECTED) &&
@@ -931,6 +1023,16 @@ static unsigned test_uiguard_export(const unsigned char *img, unsigned dir, cons
     }
     return 0;
 }
+/* Four bytes and a jump (movzx r8d, cl; jmp) are too short for an entry patch: the table names the function it leads to. */
+static unsigned test_uiguard_followed(const unsigned char *img, unsigned at) {
+    static const unsigned char move_and_jump[5] = {0x44, 0x0f, 0xb6, 0xc1, 0xe9};
+    int32_t away;
+    if (!at || memcmp(img + at, move_and_jump, sizeof(move_and_jump))) {
+        return 0;
+    }
+    memcpy(&away, img + at + sizeof(move_and_jump), sizeof(away));
+    return at + (unsigned)(sizeof(move_and_jump) + sizeof(away)) + (unsigned)away;
+}
 static void test_ui_guard_native_image(const char *path) {
     unsigned char *prior = image, *prior_base = pnat_base;
     unsigned saved_families = uirep_families;
@@ -939,13 +1041,17 @@ static void test_ui_guard_native_image(const char *path) {
     pnat_base = image;
     uiguard_pins_checked = 0;
     assert(uiguard_pins());
-    /* Every FFI entry is the export of its name; a Lua entry is no export. */
-    unsigned ffi = 0, dir = test_uiguard_export_dir(path);
+    /* Every FFI entry is the export of its name, or what the one short export jumps to; a Lua entry is no export. */
+    unsigned ffi = 0, followed = 0, dir = test_uiguard_export_dir(path);
     assert(dir);
     for (unsigned i = 0; i < UIGUARD_ENTRIES; i++) {
         const uiguard_entry *e = &uiguard_table[i];
         if (e->kind == UIGUARD_FFI) {
-            assert(test_uiguard_export(image, dir, e->name) == x4_rva(e->rva));
+            const unsigned at = test_uiguard_export(image, dir, e->name);
+            if (at != x4_rva(e->rva)) {
+                assert(!strcmp(e->name, "TriggerAutosave") && test_uiguard_followed(image, at) == x4_rva(e->rva));
+                ++followed;
+            }
             ++ffi;
         }
         if (e->tail) {
@@ -956,7 +1062,7 @@ static void test_ui_guard_native_image(const char *path) {
                    e->rva + e->jcc_at + 2u + (int8_t)X4P(e->rva + e->jcc_at + 1)[0] == e->jcc_target);
         }
     }
-    assert(ffi > 200);
+    assert(ffi > 200 && followed == 1);
     /* A whole install on the real bytes (no family armed: every entry), every patch at its stub, and back. */
     uirep_families = 0;
     uiguard_groups = UIGUARD_ALL_GROUPS;

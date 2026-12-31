@@ -15,6 +15,10 @@
  *                                  presentation/ui/menus/ui_build.h and ui_compslot.h, pilot_foot_guard.h
  *   uiguard_pass(tick)             ui_replay.h uirep_guard_pass, every pass: install, check, and uninstall
  *                                  behind the window. A failure stops the replay (UIREP_STOP_REASON, 164).
+ *   uiguard_arm_wait(groups)       gate.ui_guard_wait: after gate.ui_guard, before the load
+ *   uiguard_admit_wait()           gate.load_requested, before the load begins: the guard goes in there,
+ *                                  not at the first pass, with every entry the replay hooks later itself
+ *   uiguard_end_wait()             ui_replay.h uirep_pass, before its own install: those entries out again
  *   uiguard_restore()              ui_replay.h uirep_restore, at the stop
  *   uiguard_decide(index, frame)   our shared routine, on every guarded call
  *   uiguard_status, _refusals_text  the UI_GUARD_STATUS row; the UI_GUARD_REFUSED rows */
@@ -22,7 +26,10 @@
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_ui_guard   'all' (default) | a list of groups; needs native_gate_ui_replay.
  *                          Stop 164 (UIREP_STOP_REASON) names ui_guard_install, ui_guard_hook_lost or
- *                          ui_guard_restore. */
+ *                          ui_guard_restore.
+ *   native_gate_ui_guard_wait  true (default): in the wait before the first step the groups orders, fleet,
+ *                          trade, assets, build and conflict are refused | 'count': all run, the row counts
+ *                          them | a list of groups | false: no guard in the wait. */
 
 /* Parts, in include order (each needs only the ones above it):
  *   presentation/ui/replay/ui_guard/types.h    the module's types and constants (no variable, no function)

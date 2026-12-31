@@ -399,6 +399,12 @@ def pick_card(start, name=''):
     return {'card': PICK_FORM, 'name': clean_name(name or start), 'start': start, 'sha256': PICK_PREFIX + start}
 
 
+def my_pick(environ=None):
+    """The id of the game start this player picked ('CARD|start:<id>'), or '' (an own custom start, or none)."""
+    chosen = (os.environ if environ is None else environ).get(MY_CARD_ENV, '').strip()
+    return chosen[len(PICK_PREFIX):] if chosen.startswith(PICK_PREFIX) else ''
+
+
 def is_pick(card):
     return isinstance(card, dict) and card.get('card') == PICK_FORM
 

@@ -46,10 +46,12 @@ class Crowded(MasterCase):
         flow = types.SimpleNamespace(config=netplay.FlowConfig(kit=None, release=RELEASE, master_url=self.url), job=None,
                                      net={'masterclient': masterclient}, state=netplay.State(), log=self.rows.append,
                                      ended=lambda job: None,
-                                     failed=lambda job, lines, report=True: self.pages.append(('failed', *lines)))
+                                     failed=lambda job, lines, report=True: self.pages.append(('failed', *lines)),
+                                     refusals=netplay.Refusals(self.rows.append))
         flow.while_busy = types.MethodType(netplay.Flow.while_busy, flow)
-        real = flow.state.set
+        real, say = flow.state.set, flow.state.say
         flow.state.set = lambda phase, lines, **fields: (self.pages.append(tuple(lines)), real(phase, lines, **fields))
+        flow.state.say = lambda lines, only=None: (self.pages.append(tuple(lines)), say(lines, only=only))   # the wait's own words
         self.flow, self.quiet = flow, threading.Event()
         self.addCleanup(self.quiet.set)
 
@@ -134,6 +136,23 @@ class Crowded(MasterCase):
         go.set()
         self.assertTrue(refused.exception.slow_down)
         self.assertNotIn(netplay.BUSY_LINES, self.pages)
+
+    def test_the_log_has_a_row_at_the_first_refusal_and_the_number_at_the_start(self):
+        """The short waits alone write nothing else: a game that came through did not say whether it had met a refusal."""
+        def rows():
+            return [row for row in self.rows if 'refused' in row]
+        master, _ = netplay.Flow.master(self.flow)
+        self.assertEqual(rows(), [])
+        self.crowd(20)
+        for _ in range(2):
+            with self.assertRaises(masterclient.MasterError):   # no job asks
+                master.health()
+        self.assertEqual(len(rows()), 1, self.rows)
+        self.flow.refusals.at_start()
+        many = 2 * (len(masterclient.SLOW_DOWN_WAITS_S) + 1)     # each call gives up behind its last short wait
+        self.assertTrue(rows()[-1].endswith(f': {many}'), rows())
+        self.flow.refusals.at_start()                            # the next Start counts anew, and says 0 as well
+        self.assertTrue(rows()[-1].endswith(': 0'), rows())
 
 
 class AsksLess(unittest.TestCase):

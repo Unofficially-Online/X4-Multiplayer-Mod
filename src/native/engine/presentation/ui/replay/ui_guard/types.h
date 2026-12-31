@@ -54,6 +54,13 @@ typedef struct {
 /* ---- Sizes: the arrays, our code's region, the rows ---- */
 
 #define UIGUARD_MAX 320u
+/* The wait before the session's first step (uiguard_wait): armed by Lua, on from the load's request to the first pass. */
+enum {
+    UIGUARD_WAIT_OFF = 0,
+    UIGUARD_WAIT_ARMED = 1,
+    UIGUARD_WAIT_ON = 2,
+    UIGUARD_WAIT_OVER = 3
+};
 #define UIGUARD_STRIDE 0x40u
 #define UIGUARD_STUB 0x30u /* in a stride: mov r10d,index; jmp shared */
 #define UIGUARD_SHARED 0x100u /* the shared routine at the start of the region */

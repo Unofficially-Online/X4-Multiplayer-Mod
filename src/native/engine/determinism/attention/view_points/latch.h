@@ -114,27 +114,27 @@ static x4_component view_walk_container(unsigned k, uint64_t *runtime) {
     return container;
 }
 
-/* `container` is a ship, and not one that carries the player's `own`. */
-static int view_other_ship(x4_component container, x4_component own) {
+/* `container` carries the ship `own`: it is docked there, below one of its docking bays. */
+static int view_carries(x4_component container, x4_component own) {
     for (unsigned depth = 0; !x4_is_null(own) && depth < VIEW_CLASS_SEARCH_DEPTH; ++depth) {
         if (x4_same(own, container)) {
-            return 0;
+            return 1;
         }
         own = x4_component_parent(own);
     }
-    const x4_bool ship = x4_component_is_class(container, X4_CLASS_ID_SHIP);
-    return ship.ok && ship.value;
+    return 0;
 }
 
-/* After a teleport the destination needs a view point to bring up its attention and physics scene: when it lies
- * in another zone than the ship, or is another ship. A station in the ship's zone needs none. */
+/* On foot, the station or ship a player stands in is their view point unless it carries their own ship. A ship that
+ * flew off without them kept the point while it was still in the station's zone: a few km away the station fell
+ * asleep, X4 took its inner rooms away and put the player who stood in one into space. */
 static x4_component view_follow(unsigned slot, x4_component ship, uint64_t *id) {
     const x4_component container = view_class_of(view_slot_parent(slot), X4_CLASS_ID_CONTAINER);
     if (x4_is_null(container) || x4_same(container, ship)) {
         return x4_component_none();
     }
     const x4_component zone = view_zone_of(container);
-    if (x4_is_null(zone) || (x4_same(zone, view_zone_of(ship)) && !view_other_ship(container, ship))) {
+    if (x4_is_null(zone) || (x4_same(zone, view_zone_of(ship)) && view_carries(container, ship))) {
         return x4_component_none();
     }
     const x4_u64 there = x4_component_runtime_id(container);

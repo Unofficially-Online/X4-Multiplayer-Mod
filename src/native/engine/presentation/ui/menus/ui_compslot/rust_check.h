@@ -39,6 +39,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uics_seen_position), int)
 _Static_assert(_Generic(&(uics_seen_position), volatile int *: 1, default: 0) == 0, "c_api.rs state uics_seen_position: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_ran), int), "c_api.rs state uics_ran: not the C type");
 _Static_assert(_Generic(&(uics_ran), volatile int *: 1, default: 0) == 0, "c_api.rs state uics_ran: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_did), int), "c_api.rs state uics_did: not the C type");
+_Static_assert(_Generic(&(uics_did), volatile int *: 1, default: 0) == 0, "c_api.rs state uics_did: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_last), uint32_t), "c_api.rs state uics_last: not the C type");
 _Static_assert(_Generic(&(uics_last), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state uics_last: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_shadow), uint64_t[20]), "c_api.rs state uics_shadow: not the C type");
@@ -125,6 +127,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uics_bomb_applied), volat
 _Static_assert(_Generic(&(uics_bomb_applied), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uics_bomb_applied: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_bomb_stale), volatile int64_t), "c_api.rs state uics_bomb_stale: not the C type");
 _Static_assert(_Generic(&(uics_bomb_stale), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uics_bomb_stale: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_switch_applied), volatile int64_t), "c_api.rs state uics_switch_applied: not the C type");
+_Static_assert(_Generic(&(uics_switch_applied), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uics_switch_applied: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_switch_stale), volatile int64_t), "c_api.rs state uics_switch_stale: not the C type");
+_Static_assert(_Generic(&(uics_switch_stale), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uics_switch_stale: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_switch_refused), volatile int64_t), "c_api.rs state uics_switch_refused: not the C type");
+_Static_assert(_Generic(&(uics_switch_refused), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uics_switch_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_lua_original), int (*)(void *)), "c_api.rs state uics_lua_original: not the C type");
 _Static_assert(_Generic(&(uics_lua_original), int (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state uics_lua_original: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_zone_test), int (*)(uint8_t *)), "c_api.rs state uics_zone_test: not the C type");
@@ -154,6 +162,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uics_verdict), unsigned (
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_slot_performs), int (uint32_t klass)), "c_api.rs function uics_slot_performs: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_crate_run), const char *(unsigned slot, unsigned char *object)), "c_api.rs function uics_crate_run: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_is_bomb), int (uint32_t klass)), "c_api.rs function uics_is_bomb: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_is_switch), int (uint32_t klass)), "c_api.rs function uics_is_switch: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_under), int (const uint8_t *component, const uint8_t *ship)), "c_api.rs function uics_under: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_action), unsigned char *(unsigned char *container, unsigned index, int multi)), "c_api.rs function uics_action: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_action_class), uint32_t (unsigned char *action)), "c_api.rs function uics_action_class: not the C prototype");
@@ -211,4 +220,5 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uics_goto_may), int (unsi
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_goto_run), int (unsigned slot, uint64_t runtime, uint8_t force, const char **why)), "c_api.rs function uics_goto_run: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_event_ok), int (unsigned slot, unsigned op, const uint8_t *data, unsigned n, const char **why)), "c_api.rs function uics_event_ok: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_bomb_run), int (unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass, const char **why)), "c_api.rs function uics_bomb_run: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_switch_run), int (unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass, const char **why)), "c_api.rs function uics_switch_run: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_run), int (unsigned slot, const uint8_t *data, const char **why)), "c_api.rs function uics_run: not the C prototype");

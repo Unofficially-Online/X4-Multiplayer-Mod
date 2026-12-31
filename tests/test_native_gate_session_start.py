@@ -1253,6 +1253,39 @@ class RegisterTests(unittest.TestCase):
                       'blueprints={},research={}}}}', config)
         self.assertNotIn('native_gate_story =', config)
 
+    def test_our_scripts_ask_a_later_players_copies_by_the_names_they_have(self):
+        """A place that began anew has its copies under other names (plot_copies.suffix). Diplomacy's embassy, the research and who brought
+        the Terran station home are asked by our own static scripts, and those knew the first names alone (second reading, 31 Dec)."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_native_gate_plot_copies as plot_tests
+        copies, stock = session_start.plot_copies, 'X4Ep1_Mentor_Subscriptions'
+        path, session = self.write_session()
+        rebased = session_start.rebase(session_start.session_of(path), make_base(self.root / 'b', 'a' * 64), self.root / 'rebased')
+        config = rebased / 'ui/config.lua.append'   # a real session's base: the default stack's scripts are shipped, too
+        config.write_text(config.read_text() + "X4LAN_CONFIG.slot = 'p1'\nX4LAN_CONFIG.port = 47000\nX4LAN_CONFIG.token = 'x'\n")
+        data = plot_tests.game_data(self.root / 'plots')
+
+        def build(out, turn):
+            e = copies.entry('hq', 2, data, turn=turn)
+            session['slots']['2'].update(plots=[e], **({'turn': turn} if turn else {}))
+            path.write_text(json.dumps(session))
+            args = players.defaults(players.build_parser().parse_args(['overlay', '--session', str(path), '--base', str(rebased),
+                                                                      '--out', str(self.root / out), '--probe', str(DEV / 'native_gate_probe.lua'),
+                                                                      '--players', '2', '--mode', 'coop', '--source', 'none']))
+            made = players.build_overlay(args)[0]
+            return {f.relative_to(made).as_posix(): f.read_text(encoding='utf-8') for f in made.rglob('*.xml')}
+        first, later, again = build('one', None), build('two', 3), build('three', None)
+        self.assertEqual(first, again)   # the files the overlays share were not written into
+        made = {'md/x4lan_story.xml', 'md/x4lan_milestones.xml'}   # from the session's own copies: their names already
+        changed = {name for name in first if first[name] != later.get(name)} - made
+        self.assertEqual(changed, {'md/npc_agent.xml', 'md/diplomacy.xml', 'md/setup.xml', 'extensions/ego_dlc_terran/md/story_hq_discovery.xml',
+                                   'md/x4lan_research_p2.xml', 'md/x4lan_timelines_p2.xml'})
+        for name in changed:
+            self.assertIn(stock + '_T3_P2', later[name])
+            self.assertNotRegex(later[name], stock + r'_P2(?!\w)')
+            self.assertEqual(later[name].replace('_T3_P2', '_P2'), first[name])
+            ET.fromstring(later[name].encode('utf-8'))
+
     def test_a_session_without_a_fixture_is_played_calm(self):
         """A session registered without a fixture (x4ls new-session since 24 Nov) is valid, and its play overlay sends no
         Attack orders; an older session with the battle fixture keeps the battle."""

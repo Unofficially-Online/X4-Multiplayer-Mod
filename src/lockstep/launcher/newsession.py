@@ -76,6 +76,7 @@ class NewSessionOptions:
     hulls: dict = field(default_factory=dict)    # slot -> (ship macro, library loadout) in place of its start's own ship
     minutes: float = 40
     open: str = ''                               # build_play_overlay.py --open (hot-joinable slots)
+    save_every: float | None = None              # build_play_overlay.py --save-every (None: its default for these slots)
     sets: list = field(default_factory=list)
     game: Path | None = None
     lanes: Path | None = None
@@ -292,6 +293,7 @@ def new_session(o, log=print):
            '--out', str(out / 'overlay'), '--players', str(o.players), '--mode', o.mode, '--minutes', repr(o.minutes),
            '--session', str(out / 'session.json')] + (['--open', o.open] if o.open else []) + (['--seta', o.seta] if o.seta else [])
     cmd += ['--relations', o.relations] if o.relations else []
+    cmd += ['--save-every', repr(o.save_every)] if o.save_every is not None else []
     for item in o.sets:
         cmd += ['--set', item]
     with perflog.span('host', 'overlay_build', players=o.players, mode=o.mode):

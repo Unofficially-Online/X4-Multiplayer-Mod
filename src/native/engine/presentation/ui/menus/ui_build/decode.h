@@ -34,6 +34,7 @@ static int uibuild_decode(const uibuild_claim *c, uibuild_reader *r, unsigned re
                     return -1;
                 }
                 break;
+            case 'U':
             case 'u':
                 a[i] = uibuild_g64(r);
                 break;

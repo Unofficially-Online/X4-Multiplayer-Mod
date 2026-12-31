@@ -99,8 +99,20 @@ typedef struct {
 } hitn_candidate;
 /* The text of a tick's hits (hitn_resolve): 41 bytes, then at most 47 for each of HIT_STAGED_MAX. Without room the tick
  * would have no receipt and the session would stop. */
-#define HITN_RECEIPT_BYTES 8192u
+#define HITN_RECEIPT_BYTES 20480u
 /* Room for a burst: 12 claims leave a tick behind a firing player's own record (HIT_CLAIMS_MAX without one) and
  * a claim waits HIT_WINDOW ticks, so too many end in expired=, not in dropped=. Both must stay 0; queued_max= says
  * how near a game came (docs/native/history/hit_native.md, 24 Dec). */
 #define HITN_QUEUE 256u
+/* names.h: a hit named by its shot's touch. Lists for longer than a hit's whole wait and way (kept.h). */
+#define HITN_NAMES_STEPS 64u
+#define HITN_NAMES_STEP 128u /* touches of one ship in one step */
+#define HITN_NAMES_PLACE_BITS 7u
+#define HITN_NAMES_WORD_BITS 12u
+#define HITN_NAMES_NONE 0xffffu
+#define HITN_NAMES_VERSION 3u /* of a hits section, beside hit_claims' 1 and 2 */
+#define HITN_NAMES_HEAD 4u
+#define HITN_NAMES_DOMAIN 0x4e414d45u /* "NAME" */
+_Static_assert(HITN_NAMES_STEP == 1u << HITN_NAMES_PLACE_BITS &&
+                       HIT_WINDOW < 1u << (HITN_NAMES_WORD_BITS - HITN_NAMES_PLACE_BITS),
+               "a touch's age and its place fit their bits");

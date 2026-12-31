@@ -5,13 +5,14 @@ use x4::guard::{self, Filter};
 use x4::{Address, CText, Row};
 
 use super::c_api::{self, PLAYER_SLOTS};
+use super::fleets_find::unit_company;
 use super::records_decode::{Reader, decode};
 use super::rules_find::{Owner, rule_owner};
 use super::state::STATE;
 use super::tokens_resolve::{self, is_token};
 use super::types::{
-    ACCESS_VIOLATION, ARGS, HASH_SEED, PRED_TOKEN, REF_BYTES, RET_BOOL, RET_ID, RET_VOID, RX_IDLE, RX_READY,
-    STRING_MAX,
+    ACCESS_VIOLATION, ARGS, HASH_SEED, PRED_TOKEN, REF_BYTES, RET_BOOL, RET_ID, RET_LUA, RET_VOID, RX_IDLE,
+    RX_READY, STRING_MAX,
 };
 use super::view_set::{Relation, slot_relation};
 
@@ -96,6 +97,21 @@ fn rule_ok(
     }
 }
 
+/// Why a fleet unit among the arguments is not the slot's to change, NULL when each is of its company's fleets.
+fn units_refused(spec: &[u8], a: &[u64; ARGS], faction: Address) -> CText {
+    for (letter, &number) in spec.iter().zip(a) {
+        if !matches!(letter, b'U' | b'u') || number == 0 {
+            continue;
+        }
+        match unit_company(number) {
+            None => return CText::of(c"gone"),
+            Some(company) if company != faction => return CText::of(c"not_owner"),
+            Some(_) => {}
+        }
+    }
+    CText::NULL
+}
+
 /// A fresh row in `what` with one word (C's `status_begin` + `status_word`).
 fn answer_word(what: &mut [u8], word: &str) {
     Row::begin(what).word(word);
@@ -128,6 +144,7 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
     let mut a = [0u64; ARGS];
     let mut bits = 0u32;
     let mut subject_at = -1i32;
+    let mut other_at = 0i32;
     STATE.arena_used.set(0);
     if skip.is_null() {
         let empty = match self_text.bytes() {
@@ -140,16 +157,28 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
     }
     if skip.is_null() {
         let at = 1 + if c.pred == PRED_TOKEN { 4 } else { 0 };
-        let mut r =
-            Reader { rx: (slot - 1) as usize, n: x.length.get(), at, why: CText::NULL, run: true, self_text };
+        let mut r = Reader {
+            rx: (slot - 1) as usize,
+            n: x.length.get(),
+            at,
+            why: CText::NULL,
+            run: true,
+            self_text,
+            other_at,
+        };
         if decode(&c, &mut r, &mut a, &mut bits, &mut subject_at) < 0 {
             answer_word(what, "ui_faction_record");
             return -1;
         }
+        other_at = r.other_at;
     }
-    // the subject, which the Lua half checked: gone is the same everywhere, a check that differs stops
-    if skip.is_null() && subject_at >= 0 {
-        let at = subject_at as usize;
+    // the components, the subject, which the Lua half checked, and another one: gone is the same everywhere, a
+    // check that differs stops
+    for at in [subject_at, other_at] {
+        if !skip.is_null() || at <= 0 {
+            continue;
+        }
+        let at = at as usize;
         let mut reference = [0u8; REF_BYTES];
         x.buf.with_mut(|b| reference.copy_from_slice(&b[at..at + REF_BYTES]));
         let mut runtime = 0u64;
@@ -197,6 +226,14 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
             }
         }
         i += 1;
+    }
+    if skip.is_null() {
+        skip = units_refused(spec, &a, faction);
+    }
+    // an order's place: an order this player made may have come in elsewhere than their menu had it
+    if let Some(i) = spec.iter().position(|&letter| letter == b'q').filter(|_| skip.is_null()) {
+        let subject = usize::try_from(c.subject).ok().and_then(|at| a.get(at)).copied().unwrap_or(0);
+        a[i] = u64::from(c_api::order_place(slot, subject, a[i] as u32, (a[i] >> 32) as u32));
     }
     // rule IDs: a token becomes X4's ID, a named rule must be the slot faction's; a create's is X4's. Another
     // player's company's may be given to a ship of one's own and be brought up to date, in its owner's scope:
@@ -247,6 +284,15 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
         STATE.skipped.fetch_add(1, SeqCst);
         answer_skip(what, c.name, skip);
         return 0;
+    }
+    // the Lua half makes the call, in the slot's scope and with what X4's page does around it: checked, and named
+    if c.ret == RET_LUA {
+        let says = spec.iter().zip(&a).rfind(|(letter, _)| matches!(letter, b's' | b'X'));
+        fold(slot, x.claim.get(), 1, 0, CText::NULL);
+        STATE.ran.fetch_add(1, SeqCst);
+        let text = says.map_or(CText::NULL, |(_, &at)| c_api::text_at(Address::new(at as usize)));
+        Row::begin(what).word_ctext(c.name).ctext("says", text);
+        return 1;
     }
     let scope = c_api::trade_scope_enter(scope_of);
     if scope < 0 {
@@ -313,8 +359,8 @@ pub fn apply(slot: u32, self_text: CText, refused: CText, what: &mut [u8]) -> i3
     1
 }
 
-/// Calls X4's claimed function at `entry` in the claim's shape (float; handle, float; the relation boost's; six
-/// words). Inside the run's AV guard: a NULL entry raises the access violation C's call through NULL raises.
+/// Calls X4's claimed function at `entry` in the claim's shape (float; handle, float; handle, double; the relation
+/// boost's; six words). Inside the run's AV guard: a NULL entry raises the access violation C's call through NULL raises.
 fn call(entry: Address, spec: &[u8], a: &[u64; ARGS], f: f32) -> u64 {
     let mut result = 0u64;
     if spec.first() == Some(&b'f') {
@@ -325,6 +371,11 @@ fn call(entry: Address, spec: &[u8], a: &[u64; ARGS], f: f32) -> u64 {
     } else if spec.get(1) == Some(&b'f') {
         match entry.as_c_fn::<extern "C" fn(u64, f32)>() {
             Some(function) => function(a[0], f),
+            None => guard::raise(ACCESS_VIOLATION),
+        }
+    } else if spec.get(1) == Some(&b'h') {
+        match entry.as_c_fn::<extern "C" fn(u64, f64)>() {
+            Some(function) => function(a[0], f64::from_bits(a[1])),
             None => guard::raise(ACCESS_VIOLATION),
         }
     } else if spec == b"IFsffd" {

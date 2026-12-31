@@ -112,7 +112,9 @@ pub fn perform(which: u32, container: Address, index: u32) -> u8 {
     }
     STATE.call.ran.set(1);
     if class != CLASS_CONTROL {
-        return call_or_fault(original, container, index);
+        let did = call_or_fault(original, container, index);
+        STATE.call.did.set(i32::from(did));
+        return did;
     }
     let mut done = 0;
     let way = c_api::seat_way(); // the pilot in the seat: X4's click sends him away, the hidden one seats
@@ -141,6 +143,7 @@ pub fn call(mode: i32, component: u64, connection: CText, index: u32, expected: 
     STATE.call.seen_position.set(0);
     STATE.call.expected.set(expected);
     STATE.call.ran.set(0);
+    STATE.call.did.set(0);
     STATE.call.mode.swap(mode, Ordering::SeqCst);
     let fault = guard::catch(Filter::AccessViolation, || c_api::export(f, &slot, index)).is_err();
     STATE.call.mode.swap(MODE_PASS, Ordering::SeqCst);

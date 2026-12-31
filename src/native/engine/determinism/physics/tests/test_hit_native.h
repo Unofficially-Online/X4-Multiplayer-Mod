@@ -481,6 +481,232 @@ static void test_hitn_kept(void *zone, void *weapon, void *weapon_own, unsigned 
     test_hitn_bodies[0] = (test_hitn_body){own, {0, 0, 0}, 0};
     --test_hitn_body_count;
 }
+/* X4MP_HIT_NAMES: 60 shots touch the own ship in two steps, and a message has 187 bytes for hits, as in the game that lost
+ * 2,522 of 13,000 (uni-a4, 30 Dec). In the old form ten leave in a message; now 32 by their touches, and six more of the old
+ * form in the room that is left. */
+static uint64_t test_hitn_name(unsigned i) {
+    return 0xd001 + 6 * (uint64_t)(i * 37 % 60);
+}
+static void test_hitn_names_touch(unsigned from, unsigned to, unsigned slot, uint64_t first) {
+    for (unsigned n = 0, count = from < to ? to - from : from - to; n < count; n++) {
+        const unsigned i = from < to ? from + n : from - 1 - n;
+        const float at[16] = {(float)(i % 10), 0, 5};
+        hitn_names_touch(test_hitn_name(i), slot, (const unsigned char *)at, first + i / 30);
+    }
+}
+static unsigned test_hitn_staged(uint64_t tick) {
+    return hit_stage_tick[tick % HIT_RING] == tick ? hit_stage_count[tick % HIT_RING] : 0;
+}
+static void test_hitn_names(void) {
+    static hitn_touches mine[HIT_SLOTS][HITN_NAMES_STEPS];
+    const int16_t q[3] = {0, 0, 40};
+    unsigned char sent[2][187], again[187];
+    size_t length[2] = {0, 0}, more = 0;
+    const int saved_on = hitn_names_on;
+    const uint64_t issued = stats.issued, refused = hitn_admit_refused;
+    char receipt[HITN_RECEIPT_BYTES];
+    hitn_names_on = 1;
+    hitn_names_clear();
+    hitn_names_kept = hitn_names_told = hitn_names_read = hitn_names_lost = hitn_names_full = hitn_names_late = 0;
+    hitn_queue_count = 0;
+    stats.issued = 41;
+    for (unsigned i = 0; i < 60; i++) {
+        hitn_candidate_add(HIT_INCOMING, NULL, test_hitn_name(i), 0x5001, q, 40 + i / 30);
+    }
+    /* The old form: the red. */
+    hitn_names_on = 0;
+    assert(hitn_proposal(41, again, sizeof(again), &more) && again[0] == 10 && more == HIT_LOT_BYTES(1, 10) &&
+           hitn_queue_count == 50);
+    hitn_queue_count = 0;
+    hitn_names_on = 1;
+    hitn_names_clear();
+    test_hitn_names_touch(0, 60, 1, 40);
+    assert(hitn_names_kept == 60 && !hitn_names_late && hitn_touch_lists[0][40].count == 30 &&
+           hitn_touch_lists[0][41].count == 30 && hitn_touch_lists[0][40].target == 0x5001);
+    for (unsigned i = 1; i < 30; i++) {
+        assert(hitn_touch_lists[0][40].at[i - 1].key < hitn_touch_lists[0][40].at[i].key);
+    }
+    for (unsigned i = 0; i < 60; i++) {
+        hitn_candidate_add(HIT_INCOMING, NULL, test_hitn_name(i), 0x5001, q, 40 + i / 30);
+    }
+    assert(hitn_proposal(41, sent[0], sizeof(sent[0]), &length[0]) &&
+           length[0] == HITN_NAMES_HEAD + 2 * 32 + HIT_LOT_BYTES(1, 6) && sent[0][0] == 32 && sent[0][1] == 0x31 &&
+           hitn_queue_count == 22);
+    assert(hitn_proposal(42, sent[1], sizeof(sent[1]), &length[1]) && length[1] == HITN_NAMES_HEAD + 2 * 22 &&
+           sent[1][1] == 0x30 && !hitn_queue_count && hitn_names_told == 54);
+    /* Another client saw the same touches in another order: the same lists, so the same hits. */
+    memcpy(mine, hitn_touch_lists, sizeof(mine));
+    hitn_names_clear();
+    test_hitn_names_touch(60, 0, 1, 40);
+    assert(!memcmp(mine[0][40].at, hitn_touch_lists[0][40].at, 30 * sizeof(hitn_touched)) &&
+           !memcmp(mine[0][41].at, hitn_touch_lists[0][41].at, 30 * sizeof(hitn_touched)));
+    for (unsigned m = 0; m < 2; m++) {
+        const uint64_t r = 42 + m + wire_lookahead;
+        stats.issued = r;
+        assert(hitn_admit(1, sent[m], (unsigned)length[m], r) && test_hitn_staged(r) == (m ? 22 : 38));
+    }
+    assert(hitn_names_read == 54 && !hitn_names_lost && hitn_admit_refused == refused);
+    for (unsigned i = 0, found; i < 60; i++) { /* each of the 60 once, with its ship, its step and its place */
+        found = 0;
+        for (unsigned m = 0; m < 2; m++) {
+            for (unsigned k = 0; k < (m ? 22u : 38u); k++) {
+                const hit_staged *s = &hit_stage_ring[(42 + m + wire_lookahead) % HIT_RING][k];
+                if (s->claim.projectile == test_hitn_name(i)) {
+                    ++found;
+                    assert(s->claim.kind == HIT_INCOMING && s->claim.target == 0x5001 && s->slot == 1 &&
+                           s->observe == 40 + i / 30 &&
+                           s->claim.point[0] == (i >= 32 && i < 38 ? 0 : (int)(i % 10) * 8) && /* the owner's point */
+                           s->claim.point[2] == 40);
+                }
+            }
+        }
+        assert(found == 1);
+    }
+    assert(hitn_resolve(42 + wire_lookahead, receipt, sizeof(receipt)) &&
+           hitn_resolve(43 + wire_lookahead, receipt, sizeof(receipt)) && strstr(receipt, "/projectile"));
+    /* A client without these touches: as many hits, of shots nobody has. */
+    hitn_names_clear();
+    const uint64_t unknown = hit_counts[HIT_REFUSED_PROJECTILE];
+    assert(hitn_admit(1, sent[0], (unsigned)length[0], 42 + wire_lookahead) && hitn_names_lost == 32);
+    assert(hitn_resolve(42 + wire_lookahead, receipt, sizeof(receipt)) &&
+           hit_counts[HIT_REFUSED_PROJECTILE] == unknown + 38);
+    /* One with a touch and one without go together; a section of another shape is refused. */
+    stats.issued = 45;
+    hitn_names_clear();
+    test_hitn_names_touch(0, 1, 1, 45);
+    hitn_candidate_add(HIT_INCOMING, NULL, 0xeeee, 0x5001, q, 45);
+    hitn_candidate_add(HIT_INCOMING, NULL, test_hitn_name(0), 0x5001, q, 45);
+    assert(hitn_proposal(45, again, sizeof(again), &more) && !hitn_queue_count && again[0] == 1 &&
+           again[1] == 0x31 && more == HITN_NAMES_HEAD + 2 + HIT_LOT_BYTES(1, 1));
+    const uint64_t r = 46 + wire_lookahead;
+    stats.issued = r;
+    assert(hitn_admit(1, again, (unsigned)more, r) && test_hitn_staged(r) == 2 &&
+           hit_stage_ring[r % HIT_RING][0].claim.projectile == test_hitn_name(0) &&
+           hit_stage_ring[r % HIT_RING][1].claim.projectile == 0xeeee);
+    assert(hitn_resolve(r, receipt, sizeof(receipt)));
+    const uint64_t wrong = hitn_admit_refused;
+    assert(!hitn_admit(1, again, (unsigned)more - 1, r) && !hitn_admit(1, again, HITN_NAMES_HEAD + 2, r) &&
+           !hitn_admit(1, sent[0], (unsigned)length[0] - 1, r) && !hitn_admit(1, sent[0], 4, r));
+    unsigned char bad[187];
+    memcpy(bad, sent[0], sizeof(bad));
+    bad[0] = HIT_NAMED_MAX + 1;
+    assert(!hitn_admit(1, bad, HITN_NAMES_HEAD + 2 * (HIT_NAMED_MAX + 1), r));
+    memcpy(bad, sent[0], sizeof(bad));
+    memcpy(bad + 6, bad + 4, 2); /* the same one twice */
+    assert(!hitn_admit(1, bad, (unsigned)length[0], r));
+    memcpy(bad, sent[0], sizeof(bad));
+    bad[5] |= 0x80;
+    assert(!hitn_admit(1, bad, (unsigned)length[0], r) && hitn_admit_refused == wrong + 7);
+    /* More touches in a step than a list holds: whatever their order, the same ones are left out. */
+    for (unsigned pass = 0; pass < 2; pass++) {
+        const float at[16] = {0};
+        hitn_names_clear();
+        for (unsigned i = 0; i < HITN_NAMES_STEP + 5; i++) {
+            const unsigned n = pass ? HITN_NAMES_STEP + 4 - i : i;
+            hitn_names_touch(0xf001 + n, 1, (const unsigned char *)at, 50);
+        }
+        assert(hitn_touch_lists[0][50].count == HITN_NAMES_STEP && hitn_touch_lists[0][50].at[0].key == 0xf001 &&
+               hitn_touch_lists[0][50].at[HITN_NAMES_STEP - 1].key == 0xf000 + HITN_NAMES_STEP);
+    }
+    assert(hitn_names_full == 10);
+    /* A list whose step is over does not change any more. */
+    hitn_names_close(50);
+    test_hitn_names_touch(0, 1, 1, 50);
+    assert(hitn_names_late == 1 && hitn_touch_lists[0][50].at[0].key == 0xf001);
+    char status[2048];
+    assert(hitn_status(status, sizeof(status)) && strstr(status, " names=1 names_kept=") &&
+           strstr(status, " names_lost=32 "));
+    SetEnvironmentVariableA("X4MP_HIT_NAMES", "0");
+    hitn_names_begin();
+    assert(!hitn_names_on);
+    SetEnvironmentVariableA("X4MP_HIT_NAMES", NULL);
+    hitn_names_begin();
+    assert(hitn_names_on && !hitn_touch_lists[0][50].count && !hitn_names_closed);
+    hitn_names_kept = hitn_names_told = hitn_names_read = hitn_names_lost = hitn_names_full = hitn_names_late = 0;
+    hitn_names_on = saved_on;
+    stats.issued = issued;
+    hitn_admit_refused = refused;
+}
+/* The section byte by byte as it leaves. tests/test_native_gate_inputs.py reads these same strings and gives them to the
+ * check that stands before the wire (tools/dev/native_gate_inputs_core.lua): what it does not know ends its player's
+ * session (hitn-burst-0298q5, 30 Dec). A new form of the section: a string here first. */
+static const struct {
+    const char *what, *hex;
+} test_hitn_sections[] = {
+    {"one hit",
+     "01301500000c"},
+    {"70 hits, the first message",
+     "20311200000b010b020b030b040b050b060b070b080b090b0a0b0b0b0c0b0d0b0e0b0f0b100b110b120b130b"
+     "140b150b160b170b180b190b1a0b1b0b1c0b1d0b8b0b990b062129000150000000000000000081c100000000"
+     "00000000000028000000bbc0000000000000000000002800000099c10000000000000000000028000000d3c0"
+     "00000000000000000000280000000dc00000000000000000000028000000ebc0000000000000000000002800"},
+    {"70 hits, the second",
+     "20301300000b020b030b040b050b060b070b080b090b0a0b0c0b0e0b100b120b130b140b150b160b170b180b"
+     "1a0b1c0b800b810b820b830b840b850b860b870b880b890b"},
+    {"the largest a message can carry",
+     "20311200000b010b020b030b040b050b060b070b080b090b0a0b0b0b0c0b0d0b0e0b0f0b100b110b120b130b"
+     "140b150b160b170b180b190b1a0b1b0b1c0b1d0b8b0b990b092129000150000000000000000081c100000000"
+     "00000000000028000000bbc0000000000000000000002800000099c10000000000000000000028000000d3c0"
+     "00000000000000000000280000000dc00000000000000000000028000000ebc0000000000000000000002800"
+     "000025c0000000000000000000002800000003c100000000000000000000280000003dc00000000000000000"
+     "00002800"},
+    {"one with a touch, one without",
+     "01311500000c01212d0001500000000000000000eeee000000000000000000002800"},
+    {"one without",
+     "01212d0001500000000000000000eeee000000000000000000002800"},
+};
+static void test_hitn_section(unsigned which, uint64_t tick, size_t capacity) {
+    unsigned char out[240];
+    char hex[481];
+    size_t length = 0;
+    assert(capacity <= sizeof(out) && hitn_proposal(tick, out, capacity, &length) && length <= capacity);
+    for (size_t i = 0; i < length; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", out[i]);
+    }
+    hex[2 * length] = 0;
+    if (strcmp(hex, test_hitn_sections[which].hex)) {
+        printf("hits section '%s' is %s\n", test_hitn_sections[which].what, hex);
+    }
+    assert(!strcmp(hex, test_hitn_sections[which].hex));
+}
+/* count hits with a touch each, 30 a step from step first on; other: one more without. */
+static void test_hitn_section_queue(unsigned count, uint64_t first, int other) {
+    const float at[16] = {1, 0, 5};
+    const int16_t q[3] = {0, 0, 40};
+    hitn_names_clear();
+    hitn_queue_count = 0;
+    for (unsigned i = 0; i < count; i++) {
+        const uint64_t name = 0xc001 + 6 * (uint64_t)(i * 37 % 70);
+        hitn_names_touch(name, 1, (const unsigned char *)at, first + i / 30);
+        hitn_candidate_add(HIT_INCOMING, NULL, name, 0x5001, q, first + i / 30);
+    }
+    if (other) {
+        hitn_candidate_add(HIT_INCOMING, NULL, 0xeeee, 0x5001, q, first);
+    }
+}
+static void test_hitn_names_sections(void) {
+    const int saved_on = hitn_names_on;
+    const uint64_t issued = stats.issued;
+    hitn_names_on = 1;
+    stats.issued = 45;
+    test_hitn_section_queue(1, 45, 0);
+    test_hitn_section(0, 45, 187);
+    test_hitn_section_queue(70, 40, 0);
+    test_hitn_section(1, 42, 187);
+    test_hitn_section(2, 43, 187);
+    assert(!hitn_queue_count);
+    test_hitn_section_queue(70, 40, 0);
+    test_hitn_section(3, 42, 236); /* a whole message but for its head and the section's */
+    test_hitn_section_queue(1, 45, 1);
+    test_hitn_section(4, 45, 187);
+    test_hitn_section_queue(0, 45, 1);
+    test_hitn_section(5, 45, 187);
+    hitn_names_clear();
+    hitn_queue_count = 0;
+    hitn_names_kept = hitn_names_told = 0;
+    hitn_names_on = saved_on;
+    stats.issued = issued;
+}
 static void test_hit_native(void) {
     /* Fake engine entry points (absolute jumps on executable fake-image bytes). */
     const struct {
@@ -565,6 +791,8 @@ static void test_hit_native(void) {
     assert(!hitn_arm(0) && hitn_arm(HIT_POLICY_SHOOTER) && hitn_installed && hitn_live && hitn_owned() &&
            hitn_check());
     assert(hitn_arm(HIT_POLICY_SHOOTER) && !hitn_arm(HIT_POLICY_VICTIM)); /* identical rerun only */
+    assert(hitn_names_on);
+    hitn_names_on = 0; /* the old form first; names.h: test_hitn_names */
     unsigned char now[16];
     memcpy(now, X4P(HITN_BLOCK), 16);
     int32_t rel;
@@ -913,12 +1141,14 @@ static void test_hit_native(void) {
     static test_hitn_bullet b6;
     stats.issued = 30;
     hitn_now_override = 102.0;
+    hitn_names_clear();
+    hitn_names_on = 1; /* the whole way: its touch in this step names it */
     test_hitn_bullet_make(&b6, 0xb006, zone, weapon_npc, (const float[3]){0, 0, 20}, -1200.0f, 102.0);
     memset(result, 0, sizeof(result));
     *(float *)(result + 0x20) = -1.0f;
     call = test_hitn_caller(X4P(0x1000), b6.object, zone, stub_target);
     call((void *)0x5157, result, origin, ray);
-    assert(hitn_proposal(30, payload, sizeof(payload), &length) && length);
+    assert(hitn_proposal(30, payload, sizeof(payload), &length) && length == HITN_NAMES_HEAD + 2 && !hitn_queue_count);
     stats.issued = 31;
     assert(hitn_admit(1, payload, (unsigned)length, 31));
     test_hitn_throw = 1;
@@ -933,6 +1163,8 @@ static void test_hit_native(void) {
     assert(caught && test_hitn_word == 0x77 && hitn_failures == 1 && !hitn_check() && !hitn_apply_depth);
     hitn_failures = 0;
     assert(hitn_check());
+    test_hitn_names();
+    test_hitn_names_sections();
     test_hitn_through(zone, weapon_npc, own.object, npc.object, stub_target);
     test_hitn_kept(zone, weapon_npc, weapon_own, own.object, npc.object, stub_target);
     { /* a touched shot's new end is brought to it in the same step, once */
@@ -969,8 +1201,9 @@ static void test_hit_native(void) {
             hitn_admit_refused = hitn_resolved = hitn_applied = 0;
     hitn_frames = hitn_receipt = hitn_last_tick = hitn_queue_expired = 0;
     hitn_queue_count = 0;
-    hitn_kept_on = 0;
-    hitn_kept = hitn_kept_left_out = 0;
+    hitn_kept_on = hitn_names_on = 0;
+    hitn_kept = hitn_kept_left_out = hitn_names_kept = hitn_names_told = hitn_names_read = 0;
+    hitn_names_clear();
     hitn_find_override = NULL;
     hitn_now_override = 0;
     hitn_word_override = NULL;

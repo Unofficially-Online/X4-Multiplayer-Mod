@@ -53,6 +53,14 @@ pub const JUMP_OPCODE: u8 = 0xe9;
 pub const STUB: usize = 0x30;
 /// The longest table the per-entry arrays hold (UIGUARD_MAX).
 pub const MAX: usize = 320;
+/// No wait before the first step (UIGUARD_WAIT_OFF).
+pub const WAIT_OFF: i32 = 0;
+/// The wait armed by Lua, the load not asked for yet (UIGUARD_WAIT_ARMED).
+pub const WAIT_ARMED: i32 = 1;
+/// In the wait: from the load's request to the replay's first pass (UIGUARD_WAIT_ON).
+pub const WAIT_ON: i32 = 2;
+/// The first pass was made (UIGUARD_WAIT_OVER).
+pub const WAIT_OVER: i32 = 3;
 /// The refusals waiting for the probe's log (UIGUARD_RING).
 pub const RING: u32 = 64;
 

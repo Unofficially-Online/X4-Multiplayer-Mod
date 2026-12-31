@@ -341,10 +341,14 @@ class Installer(unittest.TestCase):
                              [('1', msi.INSTALL_DIR_KEY, 'X4MultiplayerPlaytest', '[INSTALLDIR]')])
             self.assertEqual(self.rows(db, 'SELECT `Signature_`, `Root`, `Key`, `Name`, `Type` FROM `RegLocator`'),
                              [('SavedInstallDir', '1', msi.INSTALL_DIR_KEY, 'X4MultiplayerPlaytest', '0')])
-            shortcuts = self.rows(db, 'SELECT `Directory_`, `Target`, `WkDir` FROM `Shortcut`')
-            self.assertEqual(sorted(shortcuts), [('DesktopFolder', '[INSTALLDIR]PLAY.cmd', 'INSTALLDIR'),
-                                                 ('ProgramMenuFolder', '[INSTALLDIR]PLAY.cmd', 'INSTALLDIR'),
-                                                 ('ProgramMenuFolder', '[SystemFolder]msiexec.exe', '')])   # Remove ...
+            shortcuts = self.rows(db, 'SELECT `Directory_`, `Target`, `WkDir`, `Component_` FROM `Shortcut`')
+            self.assertEqual(sorted(shortcuts), [('DesktopFolder', '[INSTALLDIR]PLAY.cmd', 'INSTALLDIR', 'INSTALLDIR'),
+                                                 ('ProgramMenuFolder', '[INSTALLDIR]PLAY.cmd', 'INSTALLDIR', 'INSTALLDIR'),
+                                                 ('ProgramMenuFolder', '[SystemFolder]msiexec.exe', '', 'INSTALLDIR')])   # Remove ...
+            # Non-release PlayDesktop stays in INSTALLDIR (non-permanent): no helper.pyw / UninstallHelper exists to remove it
+            components = {row[0]: int(row[1]) for row in self.rows(db, 'SELECT `Component`, `Attributes` FROM `Component`')}
+            self.assertNotIn(msi.DESKTOP_SHORTCUT_COMPONENT, components)
+            self.assertEqual(components['INSTALLDIR'] & msi.COMPONENT_PERMANENT, 0)
             self.assert_ui_tables_valid(db)
             self.assertEqual(self.rows(db, 'SELECT `UpgradeCode`, `ActionProperty` FROM `Upgrade`'), [(msi.UPGRADE_CODE, 'OLDPRODUCTS')])
             del db
@@ -420,7 +424,7 @@ class Installer(unittest.TestCase):
             self.assertFalse(any(d.startswith('repo') and d.endswith('local') for _, d, _ in removed))
             del db
 
-    def assert_no_script_host(self, db):
+    def assert_no_script_host(self, db, release_kit=False):
         """No custom action starts PowerShell, a script host or an encoded / hidden / policy-bypassing command (an
         antivirus heuristic flagged exactly that shape in StopRunning before 0.27.0)."""
         for action, target in self.rows(db, 'SELECT `Action`, `Target` FROM `CustomAction`'):
@@ -432,14 +436,18 @@ class Installer(unittest.TestCase):
                   sorted(self.rows(db, 'SELECT `Signature`, `FileName` FROM `Signature`')),
                   sorted(self.rows(db, 'SELECT `Signature_`, `Parent`, `Path`, `Depth` FROM `DrLocator`')))
         name = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['ProductName']
-        self.assertEqual(search, (
-            [('KITPYTHON_DEFAULT', 'KitPythonDefault'), ('KITPYTHON_SAVED', 'KitPythonSaved'), ('SAVED_INSTALLDIR', 'SavedInstallDir')],
-            [('KitPythonDefault', 'pythonw.exe'), ('KitPythonSaved', 'pythonw.exe')],
-            [('KitPythonDefault', '', '[LocalAppDataFolder]' + name + '\\python', '0'),
-             ('KitPythonSaved', 'SavedInstallDir', 'python', '0')],
-        ))
+        expected_appsearch = [('KITPYTHON_DEFAULT', 'KitPythonDefault'), ('KITPYTHON_SAVED', 'KitPythonSaved'), ('SAVED_INSTALLDIR', 'SavedInstallDir')]
+        expected_sigs = [('KitPythonDefault', 'pythonw.exe'), ('KitPythonSaved', 'pythonw.exe')]
+        expected_dr = [('KitPythonDefault', '', '[LocalAppDataFolder]' + name + '\\python', '0'),
+                       ('KitPythonSaved', 'SavedInstallDir', 'python', '0')]
+        if release_kit:
+            expected_appsearch = sorted(expected_appsearch + [(msi.DESKTOP_SHORTCUT_EXISTS, 'DesktopShortcutFile')])
+            expected_sigs = sorted(expected_sigs + [('DesktopShortcutFile', 'X4ONLINE.lnk|' + name + '.lnk')])
+            expected_dr = sorted(expected_dr + [('DesktopShortcutFile', '', '[DesktopFolder]', '0')])
+        self.assertEqual(search, (expected_appsearch, expected_sigs, expected_dr))
         secure = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['SecureCustomProperties'].split(';')
-        for prop in ('KITPYTHON', 'KITPYTHON_SAVED', 'KITPYTHON_DEFAULT', 'INSTALLDIR', 'SAVED_INSTALLDIR'):
+        for prop in ('KITPYTHON', 'KITPYTHON_SAVED', 'KITPYTHON_DEFAULT', 'INSTALLDIR', 'SAVED_INSTALLDIR',
+                     msi.DESKTOP_SHORTCUT_EXISTS):
             self.assertIn(prop, secure)
 
     def test_the_stop_before_validation(self):
@@ -536,6 +544,7 @@ class Installer(unittest.TestCase):
             run = '"[INSTALLDIR]python\\pythonw.exe" "[INSTALLDIR]helper.pyw"'
             self.assertEqual(sorted(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`')),
                              [('1', RUN_KEY, 'X4Online', run + ' --quiet'),
+                              ('1', msi.DESKTOP_SHORTCUT_KEY, 'X4Online', '[INSTALLDIR]'),
                               ('1', msi.INSTALL_DIR_KEY, 'X4Online', '[INSTALLDIR]'),
                               # the version on the launcher's window (progresswin.kit_version): this install folder's
                               ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
@@ -652,13 +661,87 @@ class Installer(unittest.TestCase):
             self.assertLess(int(numbers['StopRunning']), int(numbers['InstallValidate']))
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` = 'StopRunning'"),
                              [('98', 'LocalAppDataFolder', msi.stop_command('X4 Online'))])   # 98: waits, result ignored
-            self.assert_no_script_host(db)
+            self.assert_no_script_host(db, release_kit=True)
             self.assert_ui_tables_valid(db)
             names = sorted(name.split('|')[-1] for (name,) in self.rows(db, 'SELECT `FileName` FROM `File`'))
             self.assertIn('release.json', names)
             self.assertIn('master.json', names)
             self.assertIn('x4lan_gate_64.dll', names)
             del db
+
+    def test_release_desktop_shortcut_is_permanent_and_preserves_position_on_upgrade(self):
+        """PlayOnlineDesktop lives in its own Permanent component with a stable ComponentId and HKCU Registry KeyPath
+        in DesktopFolder, conditioned on NOT OLDPRODUCTS OR DESKTOP_SHORTCUT_EXISTS. Upgrades update Desktop\\X4 Online.lnk
+        in place (preserving Explorer's icon position and refreshing the target on custom INSTALLDIR changes) without
+        resurrecting a shortcut the player deleted, while non-upgrade uninstalls clean it up via UninstallHelper."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fake_release_kit(tmp / 'kit')
+            v1 = msi.build(tmp / 'kit', tmp / 'v1.msi', version='0.29.5.6')
+            v2 = msi.build(tmp / 'kit', tmp / 'v2.msi', version='0.29.5.7')
+            self.assertNotEqual(v1['product'], v2['product'])
+            seen_guids = []
+            for built in (v1, v2):
+                db = msilib.OpenDatabase(built['msi'], msilib.MSIDBOPEN_READONLY)
+                try:
+                    comp_rows = self.rows(
+                        db,
+                        "SELECT `Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath` "
+                        f"FROM `Component` WHERE `Component` = '{msi.DESKTOP_SHORTCUT_COMPONENT}'",
+                    )
+                    self.assertEqual(len(comp_rows), 1)
+                    comp, guid, directory, attrs_s, cond, keypath = comp_rows[0]
+                    attrs = int(attrs_s)
+                    seen_guids.append(guid)
+                    self.assertEqual(comp, msi.DESKTOP_SHORTCUT_COMPONENT)
+                    self.assertEqual(guid, msi.DESKTOP_SHORTCUT_COMPONENT_ID)
+                    self.assertEqual(guid, guid.upper())
+                    self.assertEqual(directory, 'DesktopFolder')
+                    self.assertTrue(attrs & msi.COMPONENT_PERMANENT)           # 0x0010: survives RemoveExistingProducts
+                    self.assertTrue(attrs & msi.COMPONENT_REGISTRY_KEYPATH)    # 0x0004: HKCU Registry KeyPath
+                    self.assertEqual(attrs & 0x0080, 0)                        # NOT NeverOverwrite: updates target on INSTALLDIR move
+                    self.assertEqual(bool(attrs & msi.COMPONENT_64BIT), bool(msilib.AMD64))
+                    self.assertEqual(cond, msi.DESKTOP_SHORTCUT_CONDITION)
+                    self.assertEqual(keypath, msi.DESKTOP_SHORTCUT_KEY_ID)
+
+                    # FeatureComponents links the component to Kit
+                    self.assertIn(
+                        ('Kit', msi.DESKTOP_SHORTCUT_COMPONENT),
+                        self.rows(db, 'SELECT `Feature_`, `Component_` FROM `FeatureComponents`'),
+                    )
+                    # KeyPath Registry row is owned by PlayOnlineDesktop
+                    self.assertEqual(
+                        self.rows(
+                            db,
+                            "SELECT `Root`, `Key`, `Name`, `Value`, `Component_` FROM `Registry` "
+                            f"WHERE `Registry` = '{msi.DESKTOP_SHORTCUT_KEY_ID}'",
+                        ),
+                        [('1', msi.DESKTOP_SHORTCUT_KEY, 'X4Online', '[INSTALLDIR]', msi.DESKTOP_SHORTCUT_COMPONENT)],
+                    )
+                    # PlayOnlineDesktop shortcut uses the Permanent component; Start menu shortcuts stay in INSTALLDIR
+                    shortcut_comps = dict(self.rows(db, 'SELECT `Shortcut`, `Component_` FROM `Shortcut`'))
+                    self.assertEqual(shortcut_comps['PlayOnlineDesktop'], msi.DESKTOP_SHORTCUT_COMPONENT)
+                    for other_key in ('PlayProfileMenu', 'HelperMenu', 'RemoveMenu', 'FixSteamMenu', 'InstalledWindow'):
+                        self.assertEqual(shortcut_comps[other_key], 'INSTALLDIR', other_key)
+                    # AppSearch runs before CostFinalize and RemoveExistingProducts so DESKTOP_SHORTCUT_EXISTS is known first
+                    seq = numbers_of(db)
+                    self.assertLess(seq['FindRelatedProducts'], seq['CostFinalize'])
+                    self.assertLess(seq['AppSearch'], seq['CostFinalize'])
+                    self.assertLess(seq['AppSearch'], seq['RemoveExistingProducts'])
+                    self.assertLess(seq['RemoveExistingProducts'], seq['CreateShortcuts'])
+                finally:
+                    db.Close()
+                    del db
+            self.assertEqual(seen_guids, [msi.DESKTOP_SHORTCUT_COMPONENT_ID, msi.DESKTOP_SHORTCUT_COMPONENT_ID])
+
+            # Component condition truth table:
+            for props, expected in (
+                ({}, True),                                                                       # fresh install
+                ({'OLDPRODUCTS': '{OLD}', msi.DESKTOP_SHORTCUT_EXISTS: r'C:\Desktop\X4 Online.lnk'}, True),  # upgrade with icon
+                ({'OLDPRODUCTS': '{OLD}'}, False),                                                # upgrade after user deleted icon
+                ({msi.DESKTOP_SHORTCUT_EXISTS: r'C:\Desktop\X4 Online.lnk'}, True),               # fresh install with leftover icon
+            ):
+                self.assertIs(msi_condition_holds(msi.DESKTOP_SHORTCUT_CONDITION, props), expected, props)
 
     def test_windows_installer_accepts_schema_and_admin_extract(self):
         """Real Windows Installer validation: _Validation rules across all populated tables + silent msiexec /a extract

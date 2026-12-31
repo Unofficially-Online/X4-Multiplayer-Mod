@@ -30,6 +30,11 @@
      1's in the stock scan, so in one shared company the ship under player 2 stood in both lists as one without a captain
      (28 Dec 2026).
      NOT cured: a mission nobody owns that stands in a save already; X4 makes none anew for an object that has one.
+     X4 knows a captain's or manager's mission again by a text that holds the post's NAME, in the language of the PC that made
+     it, and a save carries the text of the PC that wrote it. A PC in another language did not find its own word after a load,
+     took the mission for missing and made a second one, alone (31 Dec 2026). So before a check every PC puts its own word in,
+     once after a load that brought another one (X4LAN_UpkeepWords): in X4's list and in the mission's own cue, which looks
+     itself up by it when it ends.
      Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
 <diff>
  <replace sel="/mdscript/cues/cue[@name='Find_Start']/cues/cue[@name='Find_Start_Wait']/cues/cue[@name='Find_Select_Cluster']/cues/cue[@name='Find_Objects']/cues/cue[@name='Find_Objects_Wait']/cues/cue[@name='Find_Check_Object']/actions/do_all/include_actions[@ref='CheckObject']/@ref">X4LAN_CheckObject</replace>
@@ -40,8 +45,30 @@
     <do_if value="@$Object.trueowner != faction.player or (if global.$X4LAN_UpkeepP1? then not global.$X4LAN_UpkeepP1 else player.age ge 60s)">
      <include_actions ref="X4LAN_FlownShips"/>
      <do_if value="not $X4LAN_Flown.indexof.{$Object}">
+      <include_actions ref="X4LAN_UpkeepWords"/>
       <include_actions ref="CheckObject"/>
      </do_if>
+    </do_if>
+   </actions>
+  </library>
+  <library name="X4LAN_UpkeepWords">
+   <actions>
+    <set_value name="$X4LAN_Word" exact="'Acquire_Control_Entity ' + controlpost.aipilot"/>
+    <do_if value="@global.$X4LAN_UpkeepWord != $X4LAN_Word">
+     <set_value name="global.$X4LAN_UpkeepWord" exact="$X4LAN_Word"/>
+     <set_value name="$X4LAN_Put" exact="0"/>
+     <do_all exact="@md.$ObjectUpkeepMissions.count" counter="$X4LAN_J">
+      <set_value name="$X4LAN_M" exact="md.$ObjectUpkeepMissions.{$X4LAN_J}.{2}"/>
+      <do_if value="@$X4LAN_M.$ControlPost and typeof $X4LAN_M.$ControlPost == datatype.controlpost">
+       <set_value name="$X4LAN_Word" exact="'Acquire_Control_Entity ' + $X4LAN_M.$ControlPost"/>
+       <do_if value="md.$ObjectUpkeepMissions.{$X4LAN_J}.{1} != $X4LAN_Word">
+        <set_value name="md.$ObjectUpkeepMissions.{$X4LAN_J}.{1}" exact="$X4LAN_Word"/>
+        <set_value name="$X4LAN_M.$ID" exact="$X4LAN_Word"/>
+        <set_value name="$X4LAN_Put" operation="add"/>
+       </do_if>
+      </do_if>
+     </do_all>
+     <debug_text text="'[X4LAN] UPKEEP_WORDS put=%s missions=%s time=%s'.[$X4LAN_Put, @md.$ObjectUpkeepMissions.count, player.age]"/>
     </do_if>
    </actions>
   </library>
@@ -122,6 +149,7 @@
     <set_value name="$DebugChance" exact="0"/>
     <set_value name="$ResourceProbeTable" exact="table[]"/>
     <include_actions ref="X4LAN_FlownShips"/>
+    <include_actions ref="X4LAN_UpkeepWords"/>
     <do_all exact="$X4LAN_List.count" counter="$X4LAN_I">
      <set_value name="$Object" exact="$X4LAN_List.{$X4LAN_I}"/>
      <do_if value="not $X4LAN_Flown.indexof.{$Object}">

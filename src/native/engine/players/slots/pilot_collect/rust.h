@@ -15,7 +15,7 @@
 
 /* ---- State: the Rust fields under the C names ---- */
 
-volatile int64_t (*x4pkup_state_pkup_scoped(void))[5];
+volatile int64_t (*x4pkup_state_pkup_scoped(void))[6];
 #define pkup_scoped (*x4pkup_state_pkup_scoped())
 volatile int64_t *x4pkup_state_pkup_refused(void);
 #define pkup_refused (*x4pkup_state_pkup_refused())
@@ -55,6 +55,10 @@ static inline void pkup_touch_tower(void *object, void *other, double time, void
 void x4pkup_pkup_touch_wares(void *object, void *other, double time, void *toucher, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12);
 static inline void pkup_touch_wares(void *object, void *other, double time, void *toucher, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12) {
     x4pkup_pkup_touch_wares(object, other, time, toucher, a5, a6, a7, a8, a9, a10, a11, a12);
+}
+void x4pkup_pkup_touch_learn(void *object, void *other, double time, void *toucher, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12);
+static inline void pkup_touch_learn(void *object, void *other, double time, void *toucher, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12) {
+    x4pkup_pkup_touch_learn(object, other, time, toucher, a5, a6, a7, a8, a9, a10, a11, a12);
 }
 uint64_t x4pkup_pkup_sound(void *manager, void *id, void *emitter, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12, uint64_t a13, uint64_t a14, uint64_t a15);
 static inline uint64_t pkup_sound(void *manager, void *id, void *emitter, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12, uint64_t a13, uint64_t a14, uint64_t a15) {

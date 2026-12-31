@@ -86,7 +86,7 @@ pub fn decode(spec: &[u8], r: &mut RecordReader, record: u32, a: &mut [u64], mar
                     }
                 }
             }
-            b'u' => a[i] = u64(r),
+            b'U' | b'u' => a[i] = u64(r),
             b'b' => a[i] = u64::from(u8(r)),
             b's' => a[i] = string(r, false).value() as u64,
             b'z' => a[i] = string(r, true).value() as u64,

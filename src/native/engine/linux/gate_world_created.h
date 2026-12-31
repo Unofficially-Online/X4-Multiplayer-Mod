@@ -48,6 +48,17 @@ static unsigned char *lxc_find(void *map, uint64_t runtime, unsigned mode) {
     lxw_find_fn find = world_find ? world_find : (lxw_find_fn)(void *)LX(LX_FIND_VA);
     return find(map, runtime, mode, 0);
 }
+/* A list's whole range at once: Linux gives a page its memory when it is first written. */
+static void *created_reserve(size_t bytes) {
+    return calloc(1, bytes);
+}
+static int created_commit(void *at, size_t bytes) {
+    (void)bytes;
+    return at != NULL;
+}
+static void created_unreserve(void *range) {
+    free(range);
+}
 #define __try
 #define __finally
 #define GetLastError() 0u

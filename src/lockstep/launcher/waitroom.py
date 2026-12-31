@@ -105,12 +105,14 @@ class WaitRoom:
     on_code(code): the room stands under another code than the game had. Everything at the server is done in its own thread."""
 
     def __init__(self, *, master, errors, running, name, public, release, manifest, keys, players, host_slot=1, host_name='',
-                 never=(), allowed=None, on_code=None, log=print, clock=time.monotonic):
+                 never=(), allowed=None, on_code=None, server=False, log=print, clock=time.monotonic):
         self.master, self.errors, self.running = master, errors, running
         self.name, self.public, self.release = name, bool(public), release
         self.players, self.never = int(players), tuple(sorted(int(k) for k in never))
         # the code: a friend from the public list has none, and it leads to the next round
-        self.manifest = dict(manifest or {}, waiting_room=True, players_max=netplay.PLAYERS_MAX, open_slots=[])
+        # server: nobody sits at the host. It stands here alone: every launcher knows a room by MARK and by nothing else
+        self.manifest = dict(manifest or {}, waiting_room=True, players_max=netplay.PLAYERS_MAX, open_slots=[],
+                             **({'server': True} if server else {}))
         self.keys = {str(k): v for k, v in (keys or {}).items() if v}
         self.host_slot, self.host_name = int(host_slot), host_name
         self.allowed, self.on_code, self.log, self.clock = allowed, on_code, log, clock

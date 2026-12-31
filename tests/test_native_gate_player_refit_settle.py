@@ -7,7 +7,7 @@ that player's faction scope, so the build's faction is x4lan_player<k> and the r
 
 Static checks: the diff's settlement selectors hit one node each in the stock script, the stock values are the ones
 replaced, and the patched settlement takes a build of the player faction as the stock does and a build of a player's
-own company with that company's account. With lxml and the read-only stock script (X4LAN_GAMEDATA's or the x4-re
+own company with that company's account, at another player's yard too. With lxml and the read-only stock script (X4LAN_GAMEDATA's or the x4-re
 copy). Nothing here runs X4: the live proof is the action test's refit with removed equipment.
 """
 import os
@@ -27,6 +27,7 @@ STOCK = [p for p in ([Path(GAMEDATA) / 'base/aiscripts/build.shiptrader.xml'] if
 PATCH = DEV / 'native_gate_player_refit.xml'
 BLOCK = "//do_elseif[set_value/@name='$buildaborted']/do_if[set_value/@name='$buildprice']"
 POOL = '[' + ', '.join("'x4lan_player%d'" % i for i in range(1, 17)) + ']'
+PLAYERS = "['player', " + POOL[1:]       # player 1's faction is one of the players' companies, too
 
 
 def ops(kind='replace'):
@@ -67,8 +68,9 @@ class SettlementTests(unittest.TestCase):
         block = patched().xpath(BLOCK)
         self.assertEqual(len(block), 1)
         cond = block[0].get('value')
-        own = "($build.faction == faction.player or (@%s.indexof.{@$build.faction.id} and $build.faction.hasownaccount))" % POOL
-        self.assertEqual(cond, own + ' and not this.isplayerowned')
+        # by the ids, whoever's scope the yard's script runs in; not at the buyer's own yard, but at another player's
+        own = "@%s.indexof.{@$build.faction.id} and ($build.faction.id == 'player' or $build.faction.hasownaccount)" % PLAYERS
+        self.assertEqual(cond, own + ' and $build.faction != this.owner')
         who = 'if $build.faction == faction.player then faction.player else $build.faction'
         moves = block[0].xpath('.//transfer_money')
         self.assertEqual([(m.get('from'), m.get('to')) for m in moves], [(who, 'this.object'), ('this.object', who)])
@@ -78,6 +80,12 @@ class SettlementTests(unittest.TestCase):
         text = etree.tostring(block[0], encoding='unicode')
         self.assertNotIn('"faction.player"', text)
         self.assertNotIn('player.money lt', text.replace('then player.money else', ''))
+
+    def test_the_notice_names_what_a_players_company_paid(self):
+        stock = etree.parse(str(STOCK[0])).xpath("//set_value[@name='$finishedbuildprice']/@exact")
+        self.assertEqual(stock, ['event.param3.price'])
+        ours = patched().xpath("//set_value[@name='$finishedbuildprice']/@exact")
+        self.assertEqual(ours, ['if @%s.indexof.{@$object.owner.id} then event.param3.transferredamount else event.param3.price' % PLAYERS])
 
     def test_the_refit_start_clause_is_kept(self):
         start = patched().xpath("//do_elseif[set_value/@name='$buildaborted']/@value")

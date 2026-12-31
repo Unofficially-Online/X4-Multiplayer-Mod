@@ -33,7 +33,7 @@ static const unsigned char pcol_map_head[PCOL_MAP_HEAD] = {0x40, 0x53, 0x57, 0x4
 #define PCOL_MAP_TRAMPOLINE 0xa0u
 #define PCOL_PAGE_USED 0xc0u
 #define PCOL_MAX 64u /* objects in the set */
-#define PCOL_CODES 16u /* 1..8 a slot's own objects, 9..16 its fleet */
+#define PCOL_CODES 24u /* 1..12 a player's colour for its own objects, 13..24 its tint for the fleet */
 #define PCOL_STATUS_BASE 6 /* the target system's status for code c: 6 + c (config.relationColor[7 + c]) */
 #define PCOL_CHUNK_MAX 8192u
 #define PCOL_MARKER "X4LAN_PCOLOUR"

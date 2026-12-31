@@ -68,6 +68,8 @@ pub struct State {
     pub callers_full: Cell<u64>,
     /// Display-site queries skipped (ul_display_blocked).
     pub display_blocked: Cell<u64>,
+    /// Looks held before the first step (ul_early; the main thread's).
+    pub early: Cell<u64>,
     /// Display-site queries run (ul_display_passed).
     pub display_passed: Cell<u64>,
     /// Skipped presentation requests by update kind.
@@ -111,6 +113,7 @@ pub static STATE: State = State {
     callers: [NO_CALLER; CALLERS],
     callers_full: Cell::new(0),
     display_blocked: Cell::new(0),
+    early: Cell::new(0),
     display_passed: Cell::new(0),
     display_target: Cell::new([0; TARGETS]),
     sorted: Cell::new([NO_SITE; CALLERS]),

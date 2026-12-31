@@ -41,11 +41,11 @@ pub fn request_filter(
         STATE.forwarded.fetch_add(1, Ordering::SeqCst);
         return c_api::queue_call(queue, mgr, callback, payload, cat, prio);
     };
-    // The area job off the simulation thread, in a save's window on it (request_defer); else at once.
+    // The area job off the simulation thread (request_defer); else at once.
     let mut key = 0;
     if site == AREA_SITE {
         let (deferred, request_key) =
-            defer_resolve::request_defer(queue, tls, mgr, callback, payload, cat, prio);
+            defer_resolve::request_defer(queue, mgr, callback, payload, cat, prio);
         key = request_key;
         if deferred {
             return 0;

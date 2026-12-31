@@ -17,6 +17,8 @@ use crate::players::factions::players_property::wares;
 
 /// Players, at most.
 const PLAYERS: usize = 8;
+/// Factions gone through, at most; X4 has some 60 with those of the players.
+const FACTIONS: usize = 1024;
 /// Stations looked at, at most.
 const STATIONS: usize = 256;
 /// Stations named in the row, at most; the sums hold all.
@@ -283,6 +285,25 @@ pub(super) fn stations(galaxy: Address, number: usize, mut each: impl FnMut(u64)
 /// The living station at `at`.
 pub(super) fn station(at: u64) -> Option<Component> {
     known(at, STATION)
+}
+
+/// The stations of all factions, one after the other.
+pub(super) fn each_station(mut each: impl FnMut(Address)) {
+    let galaxy = galaxy();
+    if galaxy.is_null() {
+        return;
+    }
+    let mut number = 0;
+    while number < FACTIONS
+        && stations(galaxy, number, |at| {
+            if let Some(object) = station(at) {
+                each(Address::of(object));
+            }
+        })
+        .is_some()
+    {
+        number += 1;
+    }
 }
 
 /// The players' companies, each once.

@@ -5,13 +5,14 @@ use x4::{Address, CText, float, math};
 
 use super::c_api::{self, EVENT_MAX, FAMILY_CONVERSATION, FAMILY_MISSIONS, OP_CONVERSATION, OP_MISSION};
 use super::kinds_find::{find_conversation_kind, find_mission_kind};
+use super::persons_hand;
 use super::references_encode::encode_reference;
 use super::rows_write::write_row;
 use super::sends_push::send;
 use super::state::{STATE, bump};
 use super::types::{
-    ACTIVE, BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_OFFER, C_SELECT, CODEC_NUMBER, CODEC_ONE, QUESTION,
-    REF, TEXTURE_MAX,
+    ACTIVE, BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_OFFER, C_SELECT, CODEC_NUMBER, CODEC_ONE, PERSON,
+    QUESTION, REF, TEXTURE_MAX,
 };
 
 /// Dialog keys have no arguments. Skip-line has no corresponding conversation global to count.
@@ -205,6 +206,9 @@ fn encode_mission(name: CText, frame: Address, ret: Word<u64>) -> bool {
     let k = if c_api::families() & FAMILY_MISSIONS != 0 { find_mission_kind(name) } else { 0 };
     if k == 0 {
         return false;
+    }
+    if k == u32::from(PERSON) {
+        return persons_hand::capture(name, frame);
     }
     let id = c_api::guard_arg(frame, 0);
     let mut named = None;

@@ -3093,8 +3093,8 @@ def colours_verdict(report, logs, players, run_dir):
         for m in sets:
             codes |= {int(c.split('=')[0]) for c in m.group(4).split(',') if '=' in c}
         others = set(range(1, players + 1)) - {k}
-        report.check('client %d: every other player, never its own' % k, bool(sets) and others <= codes and k not in codes and (8 + k) not in codes,
-                     'codes seen %s (want %s, never %d or %d)' % (sorted(codes) or '-', sorted(others), k, 8 + k))
+        report.check('client %d: every other player, never its own' % k, bool(sets) and others <= codes and k not in codes and (12 + k) not in codes,
+                     'codes seen %s (want %s, never %d or %d)' % (sorted(codes) or '-', sorted(others), k, 12 + k))
         maps = [r for t, r in looks if '/map=' in r]
         if maps:
             report.note('client %d map lists: %s' % (k, ' '.join(p for p in maps[-1].split() if p.startswith('slot'))))

@@ -21,3 +21,4 @@ mod pins_verify;
 mod state;
 mod status_write;
 mod types;
+mod wait_resolve;

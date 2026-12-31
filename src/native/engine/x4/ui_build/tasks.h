@@ -27,9 +27,17 @@ static void uibuild_task_hash(uint32_t *h, const char *s) {
     *h = (*h ^ 0xffu) * 16777619u;
 }
 
-/* 0: no mark (no such task here, or no GetBuildTaskInfo). player_as: at the capture of a factions slot 2+,
- * whose menus see the slot's own faction as "player", that faction's ID (the step reads the task's own
- * one). */
+/* The company a menu names, by the ID the step reads. In the menus of a factions slot 2+ (own: its faction's ID) two
+ * companies have changed names: its own is "player", and player 1's bears the ID of its own. */
+static const char *uibuild_task_company(const char *shown, const char *own) {
+    if (!shown || !own) {
+        return shown;
+    }
+    return !strcmp(shown, "player") ? own : !strcmp(shown, own) ? "player" : shown;
+}
+
+/* 0: no mark (no such task here, or no GetBuildTaskInfo). player_as: at the capture of a factions slot 2+ its own
+ * faction's ID, else NULL (the step reads the names as they are). */
 static uint32_t uibuild_task_mark(uint64_t id, const char *player_as) {
     static uibuild_task_info_fn x4;
     uibuild_task_info_fn f = uibuild_task_info;
@@ -48,7 +56,7 @@ static uint32_t uibuild_task_mark(uint64_t id, const char *player_as) {
     }
     uint32_t h = 2166136261u;
     uibuild_task_hash(&h, t.macro);
-    uibuild_task_hash(&h, player_as && t.faction && !strcmp(t.faction, "player") ? player_as : t.faction);
+    uibuild_task_hash(&h, uibuild_task_company(t.faction, player_as));
     return h ? h : 1u;
 }
 

@@ -392,6 +392,8 @@ function M.player_numbers(view, slot)
 end
 
 local function palette(slot)
+  local taken = X4LAN_CHAT and X4LAN_CHAT.color_of and X4LAN_CHAT.color_of(slot)   -- what /color gave the player
+  if taken then return taken end
   local core = X4LAN_UI_REPLAY_CORE
   local colours = type(core) == 'table' and core.PLAYER_PALETTE or nil
   local c = type(colours) == 'table' and colours[slot] or nil
@@ -2145,12 +2147,14 @@ function M.webmap_poll(t, view, game, force)
     pname = pname or ('Player ' .. tostring(slot_num))
     local speed = location == 'occupied' and player_speed()
     local foot = location == 'ship_interior' or location == 'station' or location == 'on_foot'
+    local rgb = palette(slot_num)
     players_json[#players_json + 1] = string.format(
-      '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%s,"docked":%s,"on_foot":%s%s}',
+      '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%s,"docked":%s,"on_foot":%s%s%s}',
       slot_num, M._json_str(pname), M._json_str(faction_id or 'player'),
       M._json_str(sec_name), M._json_str(sec_macro), M._json_str(sname), M._json_str(scode), M._json_str(smacro),
       px, pz, pyaw, speed and string.format('%.1f', speed) or 'null', docked and 'true' or 'false',
-      foot and 'true' or 'false', location and ',"pilot_location":' .. M._json_str(location) or ''
+      foot and 'true' or 'false', location and ',"pilot_location":' .. M._json_str(location) or '',
+      rgb and string.format(',"color":"#%02x%02x%02x"', rgb.r, rgb.g, rgb.b) or ''
     )
   end
 

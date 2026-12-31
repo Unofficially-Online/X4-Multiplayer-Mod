@@ -10,7 +10,7 @@
  *   pkup_install()             with the death module's notices: its first pass (frame thread)
  *   pkup_restore()             at the stop
  *   pkup_status(out, size)     the pilot death row: collect= and collect_diag=
- *   pkup_touch_<kind>(...)     called by X4: slot 539 of the ten vtables (each touch, simulation thread)
+ *   pkup_touch_<kind>(...)     called by X4: slot 539 of the twelve vtables (each touch, simulation thread)
  *   pkup_sound(...)            called by X4: the handlers' collect sound calls, through the page's jumps */
 
 #include "players/slots/pilot_collect/types.h"
@@ -97,6 +97,9 @@ static unsigned pkup_check(const unsigned char *self, const unsigned char *touch
 
 /* ---- The touch wrappers ---- */
 
+static int mpp_faction_enter(unsigned k); /* players/missions/mission_owners: slot k's company as the player's */
+static void mpp_faction_leave(unsigned k);
+
 static void pkup_touch(unsigned kind, void *self, void *other, double time, void *toucher, uint64_t a5,
                        uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11,
                        uint64_t a12) {
@@ -124,7 +127,12 @@ static void pkup_touch(unsigned kind, void *self, void *other, double time, void
             InterlockedIncrement64(&pkup_diag[0][pkup_check(self, toucher, pslot_p1) & 7u]);
         }
     }
+    /* X4 gives a blueprint to a ship of the player's company only (0: one company for all) */
+    const int company = entered && kind == PKUP_LEARN && !pkup_enter_test && mpp_faction_enter(k);
     original(self, other, time, toucher, a5, a6, a7, a8, a9, a10, a11, a12);
+    if (company) {
+        mpp_faction_leave(k);
+    }
     if (entered) {
         if (pkup_leave_test) {
             pkup_leave_test(k);
@@ -143,6 +151,7 @@ PKUP_TOUCH(PKUP_PROBE, pkup_touch_probe)
 PKUP_TOUCH(PKUP_SAT, pkup_touch_sat)
 PKUP_TOUCH(PKUP_TOWER, pkup_touch_tower)
 PKUP_TOUCH(PKUP_WARES, pkup_touch_wares)
+PKUP_TOUCH(PKUP_LEARN, pkup_touch_learn)
 #include "players/slots/pilot_collect/c_kept_touches.h"
 
 /* ---- The sound ---- */
@@ -173,11 +182,11 @@ static int pkup_status(char *out, size_t capacity) {
     }
     const int n = snprintf(
             out, capacity,
-            " collect=%d/%d/%lld/%lld/%lld:%lld nav:probe:sat:tower:wares=%lld:%lld:%lld:%lld:%lld collect_why=%s",
+            " collect=%d/%d/%lld/%lld/%lld:%lld nav:probe:sat:tower:wares:learn=%lld:%lld:%lld:%lld:%lld:%lld collect_why=%s",
             pkup_installed, (int)PKUP_KINDS, scoped, (long long)pkup_refused, (long long)pkup_played,
             (long long)pkup_dropped, (long long)pkup_scoped[PKUP_NAV], (long long)pkup_scoped[PKUP_PROBE],
             (long long)pkup_scoped[PKUP_SAT], (long long)pkup_scoped[PKUP_TOWER],
-            (long long)pkup_scoped[PKUP_WARES], pkup_why);
+            (long long)pkup_scoped[PKUP_WARES], (long long)pkup_scoped[PKUP_LEARN], pkup_why);
     if (n <= 0 || (size_t)n >= capacity) {
         return 0;
     }

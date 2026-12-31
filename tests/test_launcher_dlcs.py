@@ -92,6 +92,11 @@ class Choice(Case):
         starts('base', 'start_discover')
         starts('ego_dlc_mini_01', 'start_hyperion', 'start_discover')
         self.assertEqual(dlcs.start_packs(self.root / 'tree'), {'start_hyperion': 'ego_dlc_mini_01'})
+        # X4 9.00's base game lists a pack's start too, with the pack's name in it (31 Dec: so no row on the page had its pack)
+        base = self.root / 'tree/base/libraries/gamestarts.xml'
+        base.write_text('<gamestarts><gamestart id="start_hyperion"><extension id="ego_dlc_mini_01"><source type="gog" /></extension></gamestart>'
+                        '<gamestart id="start_discover" /></gamestarts>')
+        self.assertEqual(dlcs.start_packs(self.root / 'tree'), {'start_hyperion': 'ego_dlc_mini_01'})
 
 
     def test_a_save_leaves_out_exactly_what_it_was_made_without(self):

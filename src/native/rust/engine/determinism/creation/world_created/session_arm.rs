@@ -7,9 +7,9 @@ use x4::{CText, Ordering, OwnCells, OwnTable, image, os, patch};
 
 use super::c_api::{self, Finder};
 use super::load_resolve::load_resolve_with;
-use super::state::STATE;
+use super::state::{Notes, STATE};
 use super::status_write::load_stacks_flush;
-use super::types::{CREATED_SLOT_OFFSET, DISPATCH_OFFSET, ENTRY_WORD, JUMP_LENGTH, JUMP_OPCODE};
+use super::types::{CREATED_SLOT_OFFSET, DISPATCH_OFFSET, ENTRY_WORD, JUMP_LENGTH, JUMP_OPCODE, PENDING};
 
 /// AssignNewID's thunk slot (C's CREATED_THUNK).
 pub const CREATED_SLOT: Slot = Slot::at(CREATED_SLOT_OFFSET);
@@ -30,14 +30,25 @@ fn swap(expected: u64, value: u64) -> bool {
     patch::swap_code::<u64>(entry(), expected, value)
 }
 
+/// A frame's list: its address range, with memory for the first PENDING notes (C's created_notes_alloc).
+fn notes_allocate(room: &x4::Cell<u32>) -> Option<Notes> {
+    let notes = Notes::reserve()?;
+    if !notes.grow(0, PENDING) {
+        notes.release();
+        return None;
+    }
+    room.set(PENDING as u32);
+    Some(notes)
+}
+
 /// Allocate the tables not allocated yet, the ring only with `rows`, in C's order; whether all exist (C's
 /// created_allocate).
 pub fn allocate(rows: bool) -> bool {
     if STATE.pending.get().is_none() {
-        STATE.pending.set(OwnCells::allocate());
+        STATE.pending.set(notes_allocate(&STATE.pending_room));
     }
     if STATE.batch.get().is_none() {
-        STATE.batch.set(OwnCells::allocate());
+        STATE.batch.set(notes_allocate(&STATE.batch_room));
     }
     if STATE.live.get().is_none() {
         STATE.live.set(OwnTable::allocate());

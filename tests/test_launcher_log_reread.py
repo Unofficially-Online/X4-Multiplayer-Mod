@@ -4,6 +4,7 @@ bounded waits for a row (netlobby.LogScan: host_end_seen). A 100 MB synthetic lo
 counted."""
 import builtins
 import io
+import pathlib
 import sys
 import tempfile
 import time
@@ -37,6 +38,9 @@ class Counted:
 
     def __enter__(self):
         self.patches = [mock.patch.object(builtins, 'open', self.open), mock.patch.object(io, 'open', self.open)]
+        accessor = getattr(pathlib, '_NormalAccessor', None)   # Python 3.10: Path.open keeps the io.open of its start there
+        if hasattr(accessor, 'open'):
+            self.patches.append(mock.patch.object(accessor, 'open', staticmethod(self.open)))
         for p in self.patches:
             p.start()
         return self

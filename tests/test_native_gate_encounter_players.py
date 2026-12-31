@@ -40,6 +40,8 @@ class FormTests(unittest.TestCase):
         self.assertIn('$X4LAN_E != @global.$X4LAN_EncServer', text)
         self.assertIn('@$X4LAN_E.container == $playership', text)
         self.assertIn('Manager.$X4LAN_Next.{$X4LAN_Player}? then Manager.$X4LAN_Next.{$X4LAN_Player} else (if $X4LAN_Player == player.entity then Manager.$NextCheckTime else 0s)', text)
+        # the first zone change finds no table yet: asked with @, X4 writes no failed lookup
+        self.assertNotIn('typeof Manager.', PATCH.read_text(encoding='utf-8'))
         check = next(e for e in self.diff if e.get('sel') == V2 + '/actions[2]/do_if/@value')
         self.assertEqual(check.text, '$playership and @$X4LAN_Player.exists and ($playership == $X4LAN_Player.container) and $playership.sector')
         hand = next(e for e in self.diff if e.get('sel') == V2 + '/actions[2]/do_if/do_if/do_if/signal_cue_instantly')

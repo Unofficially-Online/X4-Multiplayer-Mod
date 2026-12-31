@@ -38,7 +38,7 @@ _Static_assert(UIREP_EVENT_FIT <= UIREP_EVENT_MAX &&
 #define UIREP_ID 8u /* Component: its runtime ID */
 #define UIREP_DRIVE_ACTIVE 0x340u /* the travel drive of 0x6d6d80: charging or active (0xea7650) */
 #define UIREP_SHIP_CAN_TRAVEL 1008u /* Ship vtable: CanStartTravelMode's call (+0x1f80) */
-#define UIREP_PAGE 0x2000u /* two pages since 19 Dec: 64 hooks and the 2 sites take 66 strides */
+#define UIREP_PAGE 0x2000u /* two pages since 19 Dec: 75 hooks and the 3 sites take 78 strides */
 #define UIREP_STRIDE 0x40u
 #define UIREP_STUB 0x20u /* in a hook's stride: the jump the entry patch targets */
 enum {
@@ -152,6 +152,17 @@ enum {
     UIREP_H_CINE_DEACTIVATE,
     UIREP_H_FAILURE_REMOVE,
     UIREP_H_FAILURE_DEFAULT,
+    UIREP_H_CONSOLE_LIGHT,
+    UIREP_H_POINT_SET,
+    UIREP_H_POINT_REMOVE,
+    UIREP_H_POINT_RELEASE,
+    UIREP_H_POINT_RELEASE_ORDER,
+    UIREP_H_POINT_AUTO,
+    UIREP_H_POINT_AUTO_ORDER,
+    UIREP_H_POINT_COUNT, /* the menus' questions about coordination points: this client's own, nothing is captured */
+    UIREP_H_POINT_AUTO_READ,
+    UIREP_H_POINT_INFO,
+    UIREP_H_POINT_PICKED,
     UIREP_HOOKS
 };
 #define UIREP_ARGS 8u
@@ -164,7 +175,8 @@ enum {
 enum {
     UIREP_S_TARGET_CLEAR = 0,
     UIREP_S_TARGET_SET = 1,
-    UIREP_SITES = 2
+    UIREP_S_POINT_LABEL = 2, /* the map's name of a coordination point */
+    UIREP_SITES = 3
 };
 _Static_assert((UIREP_HOOKS + UIREP_SITES) * UIREP_STRIDE <= UIREP_PAGE,
                "the hooks' and sites' strides fit the page");

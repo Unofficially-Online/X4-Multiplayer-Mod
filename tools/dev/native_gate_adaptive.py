@@ -74,6 +74,7 @@ LOAD_ALIVE_DROP_S = 240.0
 # adapt_datagram), so a hung step and a crashed game are the same silence here. Its launcher knows the difference (its X4
 # process lives, its gate has not stopped, its crash note names no crash) and says so every ALIVE_EVERY_S (session.Alive):
 #   NGALIVE|5|<token>|<slot>|1   taken by the token (the launcher's own socket: another port, on some lines another address)
+#   NGASK|5|<token>|<slot>|<nonce>|....   the same launcher asks whether this slot's reports come: NGSAID (reports_come)
 # With busy_drop_ms (relay --stall-busy-ms) a slot whose launcher said so within ALIVE_QUIET_S is dropped only after that
 # bound; one whose launcher went quiet (its X4 exited or crashed) after the stall drop's bound as before. With grace_ms
 # (relay --stall-grace-ms) a stall that begins within that time after the plan (the first steps after a load touch a lot
@@ -558,6 +559,8 @@ class AdaptiveBarrier(Barrier):
                 return self.pong(f, address, now)
             if f[0] == 'NGALIVE':
                 return self.alive(f, address, now)
+            if f[0] == 'NGASK':
+                return self.reports_come(f, len(data), address)
             if f[0] == 'NGEXTS':
                 return self.note_extensions(f, address)
             if f[0] == 'NGEARLY':
@@ -762,6 +765,15 @@ class AdaptiveBarrier(Barrier):
             self.notices.append(f'NATIVE_GATE LEFT slot={slot} reason=0 why=process_gone released={self.released} '
                                 f'at={self.wall_at()}')
         return []
+
+    def reports_come(self, f, size, address):
+        """NGASK|5|token|slot|nonce|padding: a player's launcher asks whether the slot's reports come here (relayask.py: X4's own
+        packets do not leave every PC). NGSAID|5|token|slot|nonce|1 (0: not one yet), never longer than the question, to whom
+        asked; nothing of the game hangs on it. An address nobody named gets nothing (Strangers)."""
+        if len(f) != 6 or f[1] != '5' or not canonical(f[3]) or int(f[3]) not in self.slots or not canonical(f[4]) or len(f[4]) > 10:
+            return []
+        said = f'NGSAID|5|{self.token}|{f[3]}|{f[4]}|{int(int(f[3]) in self.peers)}'.encode('ascii')
+        return [(address, said)] if len(said) <= size else []
 
     def packet(self, kind, slot, tick):
         if kind != 'NGGO':

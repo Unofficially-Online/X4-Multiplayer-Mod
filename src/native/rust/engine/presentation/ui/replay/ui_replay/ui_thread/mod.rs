@@ -20,6 +20,7 @@ use x4::{Address, Global, gate, guard, os};
 use crate::core::gate::c_api::ui_thread;
 use crate::perf::pipe_events::{self, Lane};
 use crate::perf::{font_guard, pipe_copy, pipe_hud, pipe_sound, pose_guard, switches};
+use crate::presentation::render::parked::rest;
 use crate::presentation::ui::ui_frames::c_api::extra_read;
 
 use super::{c_api, calls_capture, passes_run};
@@ -50,6 +51,9 @@ fn lent(job: Pending, tick: u64) -> bool {
 /// Slot ten normally enters the mod's projection before the original render. In late modes
 /// the same code runs once on the helper after X4's UI Move, under the borrowed UI identity.
 pub(crate) fn project_boxes(run: impl FnOnce()) {
+    if rest::blind() {
+        return;
+    }
     if !enabled() {
         return run();
     }
@@ -330,6 +334,11 @@ pub(super) fn run(object: Address) {
 /// `X4MP_PIPE_HUD`: the probe's step first, here; then X4's UI move, on the helper or here.
 fn run_apart(object: Address, mode: u32) {
     let apart = pipe_hud::probe_first(calls_capture::step_first);
+    if apart && ordinary() && rest::menus() {
+        pipe_hud::cameras::ensure(); // the pictures rest with the menus
+        calls_capture::leave_out();
+        return;
+    }
     // The step may have ended the session or begun a load: then the UI stays here.
     if apart && mode != 0 && pipe_hud::lends() && ordinary() {
         if beside_next() {

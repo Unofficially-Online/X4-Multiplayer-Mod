@@ -1,12 +1,13 @@
 //! X4's side: the players' companies, the factions, and a company's money and standings read and changed.
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 
-use x4::data::{container, faction, faction_data, faction_table, faction_tree_node as node};
+use x4::data::{faction, faction_table, faction_tree_node as node};
 use x4::{Address, Cell, float, image, os};
 
 use super::book::PLAYERS;
 use super::items::{Item, Sort};
 use super::{gains, inventory, tree};
+use crate::players::factions::account_door::{account_of, shared_account};
 use crate::players::factions::faction_present::slot_faction;
 use crate::players::missions::mission_owners;
 use crate::players::slots::pilot_death::c_api::{first_player, slot_player};
@@ -69,15 +70,6 @@ pub(super) fn company_of(faction: Address) -> Option<u8> {
     (!faction.is_null()).then_some(at as u8 + 1)
 }
 
-/// The handle of the account of `faction`; None when it has none.
-fn account_of(faction: Address) -> Option<u64> {
-    if faction.is_null() {
-        return None;
-    }
-    let data = faction.offset(faction::proposed::DATA).read::<Address>().filter(|data| !data.is_null())?;
-    data.offset(faction_data::proposed::ACCOUNT_HANDLE).read::<u64>().filter(|&handle| handle != 0)
-}
-
 /// The player's company from whose account the ship or station `object` pays; None when it has one of its own, or pays
 /// from nobody's.
 pub(super) fn pays_from(object: Address) -> Option<Address> {
@@ -86,8 +78,7 @@ pub(super) fn pays_from(object: Address) -> Option<Address> {
 
 /// The one of `companies` from whose account `object` pays.
 fn among(object: Address, mut companies: impl Iterator<Item = Address>) -> Option<Address> {
-    let own = object.offset(container::OWNS_ACCOUNT).read::<u8>()?;
-    let account = object.offset(container::ACCOUNT).read::<u64>().filter(|_| own == 0)?;
+    let account = shared_account(object)?;
     companies.find(|&company| account_of(company) == Some(account))
 }
 
@@ -248,6 +239,8 @@ mod tests {
     extern crate std;
 
     use std::vec;
+
+    use x4::data::{container, faction_data};
 
     use super::*;
 

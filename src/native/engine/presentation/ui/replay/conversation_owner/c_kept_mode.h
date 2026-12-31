@@ -6,8 +6,12 @@ static unsigned cvo_mode_slot(void) {
     if (!cvo_armed) {
         return 0;
     }
-    if (cvo_owner) {
-        return cvo_owner;
+    const unsigned next = cvo_waits.on ? cvo_waits_next(cvo_manager ? cvo_manager() : NULL) : CVO_WAIT_UNKNOWN;
+    if (cvo_owner && !cvo_waits_over(next)) {
+        return cvo_waits_hands(next) ? next : cvo_owner;
+    }
+    if (cvo_waits.on) {
+        return next <= PILOT_SLOTS ? next : 0;
     }
     if (cvo_md_pending && stats.issued <= cvo_md_pending_tick + CVO_MD_PENDING) {
         return cvo_md_pending;

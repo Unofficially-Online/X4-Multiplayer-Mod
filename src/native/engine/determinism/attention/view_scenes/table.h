@@ -28,6 +28,36 @@ static unsigned vsc_extra_count(void) {
     }
     return n < VSC_EXTRA ? n : VSC_EXTRA;
 }
+/* Read when the scenes are made; on unless it is "0": X4LS_SCENE_A_KEEP (answer.h vsc_a_keeps_sector),
+ * X4LS_SCENE_SPARE (the scenes beyond one per player: vsc_extra_count, vsc_grow), X4MP_SCENE_SYNC (below). */
+static int vsc_switch_read(const char *name) {
+    char text[8];
+    const DWORD n = GetEnvironmentVariableA(name, text, sizeof(text));
+    return !(n == 1 && text[0] == '0');
+}
+/* X4's constructor writes every field of a scene but one, +0x4b: "in the next step every body goes to where
+ * its owner is". It stays what the memory held before, another byte on every PC. X4's own A and B have it
+ * from the session's first step (physics/shape_order, sync_first); these had not. A new scene's first step
+ * sets its clock alone, the second reads the byte: set, a dock area's sensor (X4 makes it in its zone's
+ * frame, not in the scene's) goes to its dock; clear, it stays off by the two zones' distance. So a ship on
+ * its approach touched the dock on one PC and not on the next, and flew at another speed. Set on every PC.
+ * X4MP_SCENE_SYNC=0: as before. */
+static void vsc_scene_sync(unsigned char *scene) {
+    vsc_sync_found += scene[X4_OFF_PHYSICS_SCENE_SYNC_BODIES] != 0;
+    if (vsc_switch_read("X4MP_SCENE_SYNC")) {
+        scene[X4_OFF_PHYSICS_SCENE_SYNC_BODIES] = 1;
+        ++vsc_synced;
+    }
+}
+/* Into the note file: this PC's own number, how many of the scenes made so far had the byte set by chance. */
+static void vsc_sync_note(void) {
+    char row[96];
+    const int n = snprintf(row, sizeof(row), "[X4LAN] NATIVE_GATE SCENE_SYNC set=%llu found=%llu\r\n",
+                           (unsigned long long)vsc_synced, (unsigned long long)vsc_sync_found);
+    if (n > 0 && n < (int)sizeof(row)) {
+        crash_note_write(row, n);
+    }
+}
 /* B from the image, C, D (E..) new. Frame thread, first frame. */
 static void *vsc_new_scene(void) {
     void *self = rid_allocate(0x50);
@@ -39,15 +69,12 @@ static void *vsc_new_scene(void) {
     memcpy(name.text, "Cutscene", 8);
     name.size = 8;
     name.capacity = 15;
-    return (vsc_ctor_native ? vsc_ctor_native : (vsc_ctor_fn)(void *)(X4P(VSC_CTOR)))(
+    void *const scene = (vsc_ctor_native ? vsc_ctor_native : (vsc_ctor_fn)(void *)(X4P(VSC_CTOR)))(
             self, &name, 0, VSC_BODIES, VSC_BODIES, VSC_BODIES);
-}
-/* Read when the scenes are made; on unless it is "0": X4LS_SCENE_A_KEEP (answer.h vsc_a_keeps_sector),
- * X4LS_SCENE_SPARE (the scenes beyond one per player: vsc_extra_count, vsc_grow). */
-static int vsc_switch_read(const char *name) {
-    char text[8];
-    const DWORD n = GetEnvironmentVariableA(name, text, sizeof(text));
-    return !(n == 1 && text[0] == '0');
+    if (scene) {
+        vsc_scene_sync(scene);
+    }
+    return scene;
 }
 static int vsc_create(void) {
     void *b = NULL;
@@ -72,6 +99,7 @@ static int vsc_create(void) {
         vsc_extra[i] = made[i];
     }
     vsc_a_keep_on = vsc_switch_read("X4LS_SCENE_A_KEEP");
+    vsc_sync_note();
     vsc_created = 1;
     return 1;
 }
@@ -109,6 +137,7 @@ static unsigned vsc_grow(void) {
     }
     vsc_entries[k].scene = vsc_extra[k - 1];
     ++vsc_grown;
+    vsc_sync_note();
     return k;
 }
 /* The scene for `sector`: the one that still rests from it, for what stands there is in it and does not ask

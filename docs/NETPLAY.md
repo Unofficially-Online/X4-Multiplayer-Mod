@@ -1200,8 +1200,51 @@ game runs from the start and players join it while it runs, on the master's rela
 - **Measured (5 Dec, two desktops, 150 ms):** the parked host's own step was 35.8 ms in a far-apart battle (players 43-44
   ms) and 22.2 ms in quiet space (players 25-26), 1.2-1.7 cores, about 9 GB private: it does not hold a session back.
   Software Vulkan on Windows (Mesa 26.0.8 lavapipe by `VK_ICD_FILENAMES`) ran it in sync; Mesa 26.3.1 crashed X4 at start.
+- **It keeps its game** (`src/lockstep/launcher/serverkeep.py`). The game is autosaved every 15 minutes
+  (`netkit.SERVER_SAVE_EVERY`; other games with open places have no autosave until a player switches it on). Nothing starts by
+  itself with Windows: the server is started by hand and lives as long as its launcher.
+  - X4 crashes, its gate stops, or its log stands still for 10 minutes: the launcher starts X4 again from the newest save (the
+    host's restart). The lobby server keeps the game's code, the players' launchers hear at once that the game goes on. At most
+    three times within 30 minutes. While the lobby server cannot be reached (a router that starts again behind the same power cut)
+    no start is counted: the server asks every 30 s and goes on when it answers; `--stop` ends that wait. A PC that slept
+    does not count as an X4 that stood still.
+  - The launcher is gone too (a power cut, a restart of Windows): the next `x4ls server` with the same `--lane` goes on from the
+    newest save. `.local/server/server-<lane>.json` holds what it needs, also the game's secret at the lobby server: it stays on
+    that PC. The code is the same if the server is back within about 150 s (90 s without a sign of life, 60 s kept); after that the
+    game has a new code. `--new` begins a new game. A continued game keeps its number of places, whatever `--slots` says.
+    Its players' old game never says that it ended, for the relay waits minutes for its host. A player whose X4 has made no step
+    for 20 s asks every 15 s whether the code names another game by now, and joins it (`rejoin.Watch.ask_standing`; any host).
+  - `x4ls server --stop --lane K`: every PC saves the game at one step, then the server and its X4 end. `--restart`: the same, and
+    the game goes on at once. The answer is one line of JSON (`stopped`, `restarts`, `not saved`: the game runs on, `no answer`).
+    While a player is on the way in, both wait until that player plays, 10 minutes at most.
+    X4 refuses a save during some conversations; ask again then.
+    A stop's end word carries a mark (`rejoin.STOPPED_MARK`): the players' ended page says that the server was stopped and the game
+    is saved there (cause `server_stop`), and their launchers look for the game for 20 minutes as behind a host who left.
+  - A join that fails (failedjoin.py): the game of a friend who came into the running game did not match the others', and nobody
+    sits here to press Resync. He presses Join once more and stands in the waiting room, everybody reads one chat line and loads
+    together (at most once in five minutes), and for ten minutes nobody else comes in the fast way. The second time within half an
+    hour he is told why and is not taken in for ten minutes; the others play on. The room carries the mark of every host's
+    (`waitroom.MARK`): a lookup has no other field for it that an older launcher passes over.
+  - Behind each of these the server waits for nobody: every place but its own is open, and a player who was in gets the own ship back.
+- **No port to the outside.** With `X4MP_RELAY_ONLY=1` the server's lobby and its own relay listen on 127.0.0.1
+  (`netplay.host_address`). X4's own socket to the lobby server's relay is the library's, as on every player's PC.
+- **The server package** (`tools/make_server_package.py`, `tools/server_package/`): a folder for somebody who has never seen
+  `x4ls`, made of a release kit. Its library, Release ID and lobby server are the kit's byte for byte, so players with the
+  ordinary release join it; the tool refuses when a file differs that every PC must have alike. START SERVER runs
+  `x4ls server-start` (`serverstart.py`): a few questions, a look at the PC, the server as a process of its own on lane 7, the
+  join code. `server.sh` is the same under Linux, `server-mac.command` in a CrossOver bottle (tried on no Mac yet).
+- **No graphics card** (`nocard.py`, `src/native/vk_null`): the package carries a stand-in for `vulkan-1.dll` that draws
+  nothing, and for `XINPUT1_3.dll` where Windows has none. The launcher lays them into the server's own view of X4, never into
+  X4's folder. `x4ls server --graphics-card` leaves them out.
+- **Its disk** (`src/lockstep/launcher/serverfiles.py`). X4's log and the relay's input journal grow by about 2.4 KB a step, some 13
+  GB a day at 60 steps a second. The newest three rounds keep theirs (a round ends at each common load), and beside them the
+  newest three that went wrong (X4 gone, somebody out of step). A round's log is that round's part, and of the saves a game
+  made by itself stay the newest 12, one an hour for a day, one a day for a week and the one it goes on from. A save a
+  player asked for stays. The log of a running X4 has no limit: only a `--stop` and a
+  new start begin a new one, so plan one a day. Not `--draw 0`: with it X4 writes an error for every particle mesh it cannot
+  renew, up to 30 GB a day on a busy save (30 Dec).
 - Open: direct mode (the relay and the join files on the server itself), slot reuse after a player leaves (the relay's
-  `--rejoin`), periodic saves and continue with open slots, start/stop as a service, admin commands.
+  `--rejoin`), a start with nobody signed in to Windows, a server's code that outlives a long power cut.
 
 ### The start of a hosted game (26 Nov)
 
@@ -1238,8 +1281,14 @@ game's own start.
   GAME's start is a Terran one, and it switches the usual one off then. Here each player goes the way of their OWN start.
   A company each: every slot 2..N has its own copy of the headquarters plot, and one with a Terran start also of the
   Terran story, with a station made for it (`md.$X4LAN_WayStation.{K}`, 25 km beside the next); `--omit K=hq` and
-  `--omit K=terran_way` leave them out. One company: it has one headquarters and X4's one script, begun for the first
-  player who brings a Terran start (`md.$X4LAN_TerranWay`). Row `TERRAN_WAY`. A game made before: a second cadet with a
+  `--omit K=terran_way` leave them out. One company (new games since 30 Dec): the same, each with a ship and a station of their
+  own, so nobody flies to a ship another player has taken; X4's own script is player 1's (`md.$X4LAN_WayCopies` names the
+  players it never goes to). The first one home gives the station to X4's own headquarters script, on which the company's
+  research and later stories hang; the next one keeps it in their copy (`share_way_end`, row `HQ_HANDOVER slot= form=own
+  to_stock=`). Without the headquarters plot, or with a game script in another shape: X4's one script, begun for the first
+  player who brings a Terran start (`md.$X4LAN_TerranWay`). A save names both forms, the copies as launchers before this
+  one make them in `plots` and the ones that played in `plots_now` (`saves.for_older`): an older launcher makes the
+  copies of a save again, compares them and would refuse the save. Row `TERRAN_WAY`. A game made before: a second cadet with a
   company of its own gets a headquarters plot that waits for the end of the story (`milestone.hq_plots`).
 - **A changed game script:** when a mod's change to one of X4's scripts keeps a copy from being made, the game begins
   without that story: the launcher's log has the reason and the chat one line (`left_out`, `native_gate_left_out`).
@@ -1526,7 +1575,8 @@ word and no save. Now a netplay game ends with its host, after the others saved 
 - **The relay goes silent** (the host's PC or its connection gone: no LEAVE, no stop): a client whose sync view (NGSYNC,
   once a second) is older than 60 s for 3 s of its own frames writes its save rows, stops its gate, saves its own world with
   X4's SaveGame (only it plays that world from then on; `x4online_lost` in the session profile, row `LOCAL_SAVE written`, which
-  `saves.py` hashes itself once X4 has finished writing the file: `RUN/saves/player/connection-lost-t<T>`) and ends its
+  `saves.py` hashes itself once X4 has finished writing the file, which gets its name only then (10 s for 30 MB; it is waited
+  for by the clock, `LOCAL_COMES_S`, also by a Restart behind the stop): `RUN/saves/player/connection-lost-t<T>`) and ends its
   session ("No word from the host for 60 s: the connection was lost."). With reconnect on (`gate.reconnect_status`
   says `reconnect=1`: resync games) the limit is 660 s, past reconnect's own 600 s, and a client catching up is left alone.
 - **The 60 s are real seconds** (25 Dec, two players' games). A client that waits for a permit draws no frame, so the
@@ -1645,10 +1695,22 @@ Everyone joins before the start, as for any continued game; no hot join.
 - **What a new player gets:** in coop the start's ship and loadout at its place, its money (into the shared wallet) and
   its inventory; the company keeps its standings, research, blueprints and map (`COOP_LATE_OMIT`). In factions its own
   company `x4lan_player<k>` with the start's whole kit (refused when the save has no such faction). Its own story copy
-  when the start has a story; no missions or HQ of its own (coop: the company's HQ). A start without a spot in space (it
+  when the start has a story, and the usual way to a headquarters every player has. A start without a spot in space (it
   begins docked, on foot with a ship of its own, or names a sector alone, as most of the mods' starts do): X4 finds a free
   place 3 to 8 km around it (`milestone.late_place`, the ship's `<safepos>`), the same one on every PC, since every PC
   asks at the same step (`docs/native/history/safe_pos.md`). Until 28 Dec these starts were refused.
+- **A start chosen when a running game is loaded again** (a friend at a server, or at a host's common reload;
+  `milestone.apply_continue_starts`): the same as above for a place the save knows already. Every place began its copies at
+  the first Start, whether somebody sat there or not, so this is another *turn* of the place (`turn` in its slot and its
+  copies, `milestone.chosen_copies`): the copies are named `<Script>_T<turn>_P<k>`, the save remembers them under marks of
+  their own (`BEGUN_TURN`), and the ones of the person before are gone with their steps. Every later load goes on with
+  them. A company of its own that owns a headquarters keeps it, with the copy that made it (told by its turn,
+  `plot_copies.kept_copies`), and gets no second way to one. Our own scripts that ask a player's copy by its first
+  name (diplomacy, research, who brought the Terran station home) get the later name in the session's overlay
+  (`plot_copies.name_later`). The Terran Cadet's own story asks for no relation of the company's;
+  the Terran story behind it waits, as X4 has it, until the Terrans let the company dock. A place
+  whose player joined this way without a story (0.29.7 and before) gets it at its next load (`give_missing_copies`).
+  A launcher of before opens such a save without that place's copies (`plots_before`); in one game all need this version.
 - **In the session** (every PC, the same ticks): the probe's late module (`native_gate_late_slots`) raises the generated
   MD `X4LAN_LateHulls` (the capture's hull form, fixed seed, no search) at tick 4; at tick 12 it gives each hull to the
   gate (`gate.pilot_slot_made`: the respawn's form of a ship without a saved ID) and to the identity plan by its
@@ -1819,6 +1881,8 @@ The host's prepare (the continue's reference scan and one-player copy) runs by s
 `X4MP_COPY_RUNS` are on by default (17 Dec, after the live OFF / ON pair; the same bytes as line by line); `=0` turns each off.
 A save holds the place of a ship its player flies twice, one step apart; in the copy both are the newer one, so every
 player starts where the ship stood last (`X4MP_COPY_PLACE`, on; `=0`: as saved, one step's way back for one of them).
+A ship on X4's autopilot starts with the autopilot off and goes on by its throttle, player 1's as everybody's
+(`X4MP_COPY_AUTOPILOT`, on; `=0`: as until 0.29.7, player 1's stands still on an autopilot without a target).
 A resync in place checks this PC's free memory (3 GB) once X4 is at its start menu, its game unloaded
 (`X4MP_INPLACE_FREE_AFTER_MENU`, on; `=0`: before the leave, as before 18 Dec): only a PC still short there restarts X4.
 Since 25 Dec it asks Windows' commit (RAM and page file not promised yet) for what this load really takes: X4's private
@@ -2201,7 +2265,9 @@ all). What the job itself asks (`Flow.while_busy`: its own thread, not the watch
 being asked every 6 to 12 s (`BUSY_WAITS_S`), each wait a quarter shorter or longer, for at most `BUSY_S` (4 minutes);
 the page says "The server is busy: waiting, then asking again..." and afterwards what it showed before. A job whose
 cleanups run does not wait. For `CROWDED_S` (a minute) after a refusal `LobbyWatch` leaves 2 to 4 s between two looks
-at a lobby in which a joiner is not ready yet, and `StepSender` tells a step moving on every 6 s instead of 1.5 s.
+at a lobby in which a joiner is not ready yet, and `StepSender` tells a step moving on every 6 s instead of 1.5 s. The
+launcher's log has a row at the first refusal and `requests refused before this Start (...): N` at every Start, also with 0
+(`netplay.Refusals`): the short waits write nothing else.
 
 **Joiner steps on the host's page.** A joiner's launcher says what it does (`netplay.StepSender`: a new kind of step at
 once, the same step moving on at most every 1.5 s, in its own thread for the master, inline for a LAN host):
@@ -2533,7 +2599,7 @@ name an identifier are dropped, and the zip's Scrubber runs over it once more.
 note at most 150 bytes), `COPYREPORT`, `AUTOREPORT|<0/1>`, `REPORTNOTICE`. The Problem report section (a note box,
 Chat names, Send report) is on the Multiplayer page's start view, on its error view (a failed host or join offers it at
 once), on the in-session page (Escape, Multiplayer session) and on its ended view (a stop, a probe error, Leave). State
-fields (sticky, so they survive the phase): `report = {state = 'sending'|'sent'|'saved'|'failed', code, what, linked,
+fields (sticky, so they survive the phase): `report = {state = 'sending'|'sent'|'kept'|'there'|'saved'|'failed', code, what, linked,
 name, why}`, `reports_others = {{slot, kind}}` (other players of this game who sent one), `trouble = {kind = 'desync',
 tick}` (the relay's first digest mismatch), `report_auto = {on, notice, text}`, `report_last = {code, kind, auto}`.
 A sent report shows its code (R-7KQ2, also put on the clipboard) and what was sent; without an answer of the master the
@@ -2544,6 +2610,15 @@ page in a game reads every 150 pictures, up to 5 s): `UI.report_press` / `UI.rep
 then looks every 30 pictures, never takes an earlier report's code for this one's, and frees the button after 90 s without
 any word from the launcher. The X4 log has one row for each change: `MP_MENU_REPORT page=sending`, then `sent`, `kept`,
 `saved`, `failed` or `silent`.
+
+While it is made and goes out `report` says how far it is (`step`: `making` with `doing`; `sending` with `sent` and `size` in
+MB; `answer`, everything is out), once a second at most; a second press is answered on the page (`again`), one report goes at
+a time. What the launcher sends of itself (pieces, desync parts, whole logs, replay files) stands back meanwhile. The zip lies
+in the queue before its first byte goes, so none is lost: a line that stands for 30 s, a server without an answer 60 s behind
+the last byte, a line so slow that after 3 minutes more than 5 would be left (15 minutes in all at the most), or a launcher
+that ends leaves it there (`kept`, with `slow` or, at the next start, `waiting`), it goes by itself while no game runs, and
+the page then shows its code. None comes twice: the server keeps nothing of half a file, and when all of it was out without an
+answer the queue first asks the server for the reports of that game (it is there: the page says `there`, without a code). A test's slow line: `X4MP_REPORT_RATE` (bytes a second).
 
 **One game's reports link together.** A host or join job names its game (`Flow.game_seen`: the master's game id, this
 PC's slot; kept in `.local/netplay-last-game.json` for 6 hours, so a report after X4 started again still links). Every
@@ -2613,6 +2688,16 @@ the page and the chat ask for Send report as before).
   chat writes one line once the code is known: "Out of sync at step 5891 - a report was sent (code R-7KQ2). Tell us this
   code." (`later`: "a report was made; it is sent after the game"; still sending after 90 s: without the code). The
   session page's notice says the same; COPYREPORT copies that code; the others' reports no longer ask "send yours too".
+- *The first unlike step's world files* (`firstworld.py`, 31 Dec). X4 keeps its last eight world files (census records), so in
+  a game that plays on for hours after a split the file that names the unlike thing is gone when somebody presses Report;
+  the parts above hold it only where "Send logs automatically" is on. So every PC of the game, whatever that switch says,
+  copies two of its own world files into the round's game folder when it first hears of the unlike step
+  (`Flow.trouble_desync`, and a split the split rule calls real behind one that healed): the last count before the step and
+  the first at or behind it, waited for if X4 has not written it yet (`client<k>/x4lan-census-first-t<step>.txt`). A report
+  by hand takes them whole, behind the logs and before every other world file. The wait ends with the round
+  (`Flow.session_over`): a Resync in place keeps the same X4, whose next world counts from step 1 again. A round keeps two
+  pairs at most, each round in its own game folder, of which a report takes the newest two; 24 MB a file at most; nothing
+  runs while the game is in step. `fetch_reports.py game` reads them as any world file.
 - *No duplicates.* The game-end report is sent as before, with `follows` (the parts' codes) and without the census
   records and the log window the parts took (`Sources.census_skip`, `window_sent`); a game that ends before part 1 is
   made sends only the game-end report, which then has the census around the step and the log window

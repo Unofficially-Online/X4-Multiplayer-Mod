@@ -447,7 +447,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"TriggerCompSlotAnimation"), rva: 0x1bcd20,
-        kind: 0, group: 0, covered: 0, ret: 0,
+        kind: 0, group: 0, covered: 512, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 6, tail: 0x0,
         bytes: [0x40, 0x53, 0x56, 0x57, 0x41, 0x56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -527,7 +527,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"ReleaseOrderSyncPoint"), rva: 0x1b6290,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 7, tail: 0x0,
         bytes: [0x48, 0x8b, 0x15, 0x19, 0xb5, 0xb3, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0x03, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -535,7 +535,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"ReleaseOrderSyncPointFromOrder"), rva: 0x1fe500,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
         bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -599,7 +599,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"RemoveOrderSyncPointID"), rva: 0x1fec60,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
         bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -655,7 +655,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"SetOrderSyncPointID"), rva: 0x2006e0,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: 3, prefix: 5, tail: 0x0,
         bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -663,7 +663,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"SetSyncPointAutoRelease"), rva: 0x1ba060,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 8, tail: 0x0,
         bytes: [0x48, 0x83, 0xec, 0x48, 0x45, 0x0f, 0xb6, 0xc8, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -671,7 +671,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"SetSyncPointAutoReleaseFromOrder"), rva: 0x200ef0,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
         bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -2076,6 +2076,14 @@ pub static ENTRIES: &[Entry] = &[
         bytes: [0x48, 0x83, 0xec, 0x48, 0x48, 0x85, 0xc9, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
         pin: 0x1b, sha: CText::of(c"0b4a9486c6d3702248a9a2c0930eb441f27a3b76a1215d1dacf2662eb8bbd398"),
+    },
+    Entry {
+        name: CText::of(c"TriggerAutosave"), rva: 0x9f31d0,
+        kind: 0, group: 11, covered: 0, ret: 0,
+        size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
+        bytes: [0x48, 0x89, 0x5c, 0x24, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
+        pin: 0x200, sha: CText::of(c"83acb676f0b54bb93fdabc2753506c778144d58da424702ae10e91eb09a6eb0b"),
     },
     Entry {
         name: CText::of(c"AddMoney"), rva: 0x292eb0,

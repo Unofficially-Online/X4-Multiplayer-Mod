@@ -16,6 +16,34 @@ static uintptr_t cvo_queue_end(const unsigned char *manager) {
     }
     return end;
 }
+/* A waiting talk in that vector, and the words in it that name the called person. */
+#define CVO_WAIT_STRIDE 0x50u
+#define CVO_WAIT_PERSON 0x28u
+enum { CVO_WAIT_LINE = 64 };
+typedef struct {
+    uint64_t word[3];
+} cvo_person;
+typedef struct {
+    unsigned count;
+    cvo_person person[CVO_WAIT_LINE];
+} cvo_line;
+/* Who waits now, the next one first. 0: no manager, or a line we do not believe. */
+static int cvo_line_read(const unsigned char *manager, cvo_line *line) {
+    uintptr_t span[2];
+    line->count = 0;
+    if (!manager) {
+        return 0;
+    }
+    memcpy(span, manager + CVO_START_QUEUE, sizeof(span));
+    if (span[1] < span[0] || (span[1] - span[0]) % CVO_WAIT_STRIDE ||
+        span[1] - span[0] > CVO_WAIT_LINE * CVO_WAIT_STRIDE) {
+        return 0;
+    }
+    for (uintptr_t at = span[0]; at < span[1]; at += CVO_WAIT_STRIDE) {
+        memcpy(&line->person[line->count++], (const void *)(at + CVO_WAIT_PERSON), sizeof(cvo_person));
+    }
+    return 1;
+}
 static void **cvo_start_slot(const unsigned char *at) {
     return (void **)(X4B(at, CVO_START_VTABLE) + sizeof(void *) * CVO_START_SLOT);
 }

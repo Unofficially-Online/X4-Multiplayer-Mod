@@ -5,8 +5,8 @@ use x4::{Address, CText};
 
 use super::c_api::{self, HackFn, REF, SlotArg, TransportFn, Why};
 use super::classes_read::{
-    CLASS_AIRLOCK, CLASS_CONTROL, CLASS_HACK, CLASS_TELEPORT, CLASS_TRANSPORT, is_zone, slot_performs,
-    verdict,
+    CLASS_AIRLOCK, CLASS_CONTROL, CLASS_HACK, CLASS_TELEPORT, CLASS_TRANSPORT, is_switch, is_zone,
+    slot_performs, verdict,
 };
 use super::clicks_resolve::goto_run;
 use super::performs_filter::call;
@@ -68,6 +68,33 @@ pub fn bomb_run(slot: u32, runtime: u64, name: CText, action: u32, class: u32, w
     let ran = STATE.call.ran.get() != 0;
     bump(if ran { &STATE.counts.applied } else { &STATE.counts.stale });
     bump(if ran { &STATE.counts.bomb_applied } else { &STATE.counts.bomb_stale });
+    true
+}
+
+/// A device switched on or off, or match speed: X4's own perform, slot 1 canonically, slot k in its scope and with its
+/// company as the player's, which X4 asks for (uics_switch_run).
+pub fn switch_run(slot: u32, runtime: u64, name: CText, action: u32, class: u32, why: Why) -> bool {
+    if slot >= 2 && c_api::scope_slot() != slot {
+        bump(&STATE.counts.stale);
+        bump(&STATE.counts.switch_stale);
+        return true;
+    }
+    let company = slot >= 2 && c_api::company_enter(slot) != 0;
+    let called = call(MODE_APPLY, runtime, name, action, class);
+    if company {
+        c_api::company_leave(slot);
+    }
+    if !called {
+        why.set(c"ui_compslot_fault");
+        return false;
+    }
+    let ran = STATE.call.ran.get() != 0;
+    bump(if ran { &STATE.counts.applied } else { &STATE.counts.stale });
+    bump(match (ran, STATE.call.did.get() != 0) {
+        (false, _) => &STATE.counts.switch_stale,
+        (true, true) => &STATE.counts.switch_applied,
+        (true, false) => &STATE.counts.switch_refused,
+    });
     true
 }
 
@@ -173,6 +200,9 @@ pub fn run(slot: u32, data: &[u8], why: Why) -> bool {
         }
         bump(&STATE.counts.applied);
         return true;
+    }
+    if is_switch(class) {
+        return switch_run(slot, runtime, c_api::buffer_text(&name), u32::from(data[REF]), class, why);
     }
     if slot >= 2 && slot_performs(class) {
         return bomb_run(slot, runtime, c_api::buffer_text(&name), u32::from(data[REF]), class, why);

@@ -199,3 +199,132 @@ scripts beside other work. Nothing is kept: X4's order holds what was paid, and 
 
 Not changed: where X4 gives player 1 nothing back, a company gets nothing either (`remove_build` at a refit whose missing
 payment cannot be paid). A game with one shared company never comes here: its orders are the player faction's.
+
+## What a yard of a player's company builds (30 Dec 2026, row 334)
+
+A game with a company each: at the wharf of player 1's company player 2 could not order a ship; the page asked for
+blueprints, and their log holds no order. What should happen: another player's company sells its ships as X4's own companies
+do. Its yard builds what IT has the blueprints for, the buyer needs none, the price goes to that company, and every PC says
+the same.
+
+READING (X4 9.00). Four functions ask whether the yard's owner is `g_PlayerFaction`, and only then look into blueprints: the
+ships of a yard (0x436d50), its parts (0x4354e0), "does it build this ship" (0x437b60, slot 769) and the yard's own list of
+parts (0x43bf30, slot 1128), which is kept until something changes. For any other owner they go to 0x902210: the wares that
+name the owner as their maker. No ware names a player's company, and for an owner without wares X4 takes those of ANOTHER
+faction, drawn by `Random::U64` at every question, and then asks for licences. Hence:
+
+- Player 2 at player 1's yard is shown ships of one faction and parts of the next. A ship without an engine cannot be ordered.
+- Player 1 the same at player 2's yard. X4's own factions, too: they ask in a step, where `g_PlayerFaction` is player 1's.
+- A yard keeps its parts from the PC, and the moment, that asked first.
+
+`yards.rs` stands at the four. For a yard of a player's company X4's player faction is that company while X4 answers, X4's
+player shows that company's library (the exchange of `research_owner`), and the flag "by blueprints" is set, which the caller
+had left out because the owner was not the player's. Then both go back. The pathing pass and the radar that may run beside a
+script are waited for first, as when a player's scope opens. On a thread of X4's helpers nothing is exchanged; `yards=` counts
+it.
+
+The buyer can be named, too. X4 goes by blueprints only when the buyer, or with none named the owner, is `g_PlayerFaction`.
+The menu's lists of ships and parts name nobody or the owner. A preset ("medium") names the company of the player who looks
+(`GenerateShipLoadoutCounts3` 0x1c7b60, through 0x4bd9d0). MEASURED on 30 December (kit 0298q5, two companies): at the other's
+wharf the page showed the right ship and its parts, X4 wrote "has 2 engine slot(s) but there are no compatible items
+available", and the page took no order, for either player. A buyer from a company of players now counts as the yard's own
+company in these questions, as at player 1's own yard. X4's own companies are handed on as they are.
+
+Whether a buyer is from a company of players was asked by the faction's name alone, and that is wrong in the menus of players 2
+to 8: there their company and player 1's bear each other's names, so player 2's own company is called `player`. MEASURED in
+sl-yard-0298q7 (31 December): player 1 bought a preset ship at player 2's wharf, it was built and paid; player 2 at player 1's
+was refused as before, with X4's same line about the engines. X4's player faction of the moment counts as well now.
+
+The second bar was the licence. X4 gives licences by the standing with a faction of its own; a player's company gives none,
+and `HasLicence` is false between two of them for ever. In the menus' Lua a licence between players' companies counts as held
+now (`native_gate_ui_inventory_core.lua`). X4 does not ask for one when it takes the order. At war the yard is closed to the
+other player by the standing, as X4 has it.
+
+A company can be without a library: its player is away, or the session's first steps have not made that player yet (player 2 is
+there from about step 45). Such a company knows nothing, and no lot is drawn. THE LIMIT: while a player with a company of their
+own is away, nobody can order anything new at that player's yards; orders that stand there already go on. A yard's own
+list is not made at all then, nor on a helper's thread: X4 makes it anew only behind an order or an import, so one made by lot in
+a continued game's first steps would stay.
+
+`yards=in steps/in a player's menus/on another thread/lists left for later in steps` in COMPANY_ACCOUNTS; the first and the
+fourth are the same on every PC, the second is each PC's own. THE THIRD ABOVE 0
+IS RED: today's askers (the menus' Lua, script actions, a container's update and its offers, a loadout at its making) all work on
+the frame thread. Whoever moves offers or loadouts to helpers brings the lot back on one PC, and has to give the company along.
+
+What else becomes different: a yard of players 2 to 8 no longer builds for X4's factions what its company has no blueprints
+for, and the script that orders a lost ship again asks there by the company's blueprints. Both are what player 1 has always had.
+
+Not changed: one shared company (every yard there is `g_PlayerFaction`'s), and the prices.
+
+sl-yard-0298q2 (30 Dec, 11,482 steps, MEASURED): each player ordered a ship at the own yard and got it. At the other's yard the
+page stopped at our own licence question (`R.is_company`, a name that is not there; it is `R.companies.is_company`), and one
+question in step 32 was still left to X4 (READING: player 2 had no library yet). Both are mended; no game of that has run yet.
+
+### What a yard wants to buy, and a page that was open before the first step (31 Dec)
+
+In a Continue whose player 2 had a yard's page open while the world was loading, player 2's wharf wanted 46,850 hull parts on
+the one PC and 24,139 on the other, and the game parted at step 2,354 (sl-waitok-0298q8t, MEASURED; the same two numbers in an
+older game without the wait's guard, and one number on both PCs when the page was opened behind step 1).
+
+READING, X4 9.00: a yard keeps the average of the wares its ships need (container +0xa88, worked out by 0x43e6b0 while +0xa7a says
+it is out of date) and offers to buy by it. When the list of its ships is empty it keeps none, and takes the mark away all the
+same. In the first steps of a Continue player 2's company has no library yet, and our door answers with no ships: so the yard was
+left without an average until something changed there. Where a page had asked beside the load the average was made already, and
+the first steps did not ask again. That fits all the numbers there are: 24,0xx hull parts before a Continue, 46,8xx behind it on every
+PC without such a page, 24,139 on the one with it. No game has shown the average itself yet.
+
+X4 also asks whether the yard's owner is its player faction, and puts wares of a list of its own on top if so. In a step that is
+player 1's company, in player 2's menus player 2's.
+
+Now a step alone makes the average, in the name of the yard's company and not before its library is there (`yards.rs`, the fifth
+door), as for player 1's yards. A menu gets what is there. X4 marks a yard's three lists out of date when it reads the yard
+from a save (parts +0xa78, ships +0xa79, the average +0xa7a); before the first step we do that once more for the yards of the
+players' companies, so whatever a page asked for beside the load is worked out anew, in the same step on every PC.
+
+X4 keeps the list of a yard's ships as well (+0xa98) and would keep the empty one it gets while the company has no library. So a
+list that was to be made is marked out of date again behind the question, and one that is kept stays: with a list there and no mark
+X4 makes nothing. The rule is the same for a step and for a menu, or a look at the wharf of a friend who has left would mark
+the list on one PC alone (found by share-audit's reading).
+
+`yards=` has a fifth number, the yards of players 2 to 8 that had an average already when the first step began. It has to be 0 on
+every PC: marking it out of date would not take it away before the library is there.
+
+The way of building is X4's to choose: a company that has chosen none gets the one of player 1's race there, on every PC alike.
+
+## A ship is paid once, and X4's companies pay at every player's yard (31 Dec 2026, row 361)
+
+sl-yard-0298q8 (two companies, 12,920 steps, MEASURED in X4's own books, both PCs alike): player 2 ordered a ship at player 1's
+wharf for 303,297 credits and paid them. When it was handed over 120 seconds later, 90,989 more went the same way, booked as
+`sellship`. Player 1's ship from player 2's wharf was paid once.
+
+READING (X4 9.00): the container's slot 268 (0x3f5ff0) hears that an order is done. At a yard of X4's one player faction it takes
+the price from every buyer who is somebody else, for X4's own companies give nothing when they order: a new ship 0.3 of its price
+(303,297 x 0.3 = 90,989), a refit and supplies all of it. X4 does not know the company of player 2 as a player's. So:
+
+- players 2 to 8 paid a second time at player 1's yard, and only there;
+- at a yard of players 2 to 8 nobody was asked for money at the delivery, X4's own companies neither;
+- and their orders there had no price to begin with. Three of X4's scripts write one, or pay, only at "the player's" yard, and they run
+  in nobody's name, where that is player 1's: `md/job_helper.xml` (new ships), `aiscripts/interrupt.restock.xml` (ammunition, units),
+  `aiscripts/order.repair.xml` (repairs).
+
+A company's own ships and yards run their scripts in their company's name (`native_gate_company_ai_frames`), so a ship of player 2
+does not pay again in its own repair order.
+
+`delivery.rs` stands in 0x3f5ff0. A company of players owes nothing at the delivery, whoever's yard it is: what is paid is paid at the
+order, as for player 1. X4's own companies pay at every player's yard, with X4's own price, part and kind of payment. The three
+scripts ask for any player's company (`native_gate_company_yard_jobs.xml`, `native_gate_company_yard_supplies.xml`,
+`native_gate_company_yard_repairs.xml`). X4's notice about a repair stays player 1's own yards', since it lands in player 1's logbook.
+
+A cancelled order gives back what was paid at the order (`refund.rs`); X4's own companies have paid nothing by then. One hole there
+is closed too (READING): when a yard of players 2 to 8 gives an order up, its script runs in that company's name, and player 1's money
+did not come back, because X4 pays its player faction of the moment and our rule left player 1 to X4.
+
+A refit of one player at another player's yard is settled when the work starts, as at X4's yards (`native_gate_player_refit.xml`): crew
+sold with it that has left the ship is paid for, crew the yard could not give is paid back. X4 leaves a player's own yard out, and that
+had come to mean every player's yard. The logbook of the yard's owner names what the buyer paid, not X4's 0.3 of it.
+
+`deliveries=orders not charged again/orders X4's companies paid for/cents they paid` in COMPANY_ACCOUNTS, the same on every PC.
+
+Not changed: one shared company, and money that was taken twice before this.
+
+Not compiled and not played yet.

@@ -317,6 +317,11 @@ pub(super) fn move_body(object: Address, outer: bool) {
     );
 }
 
+/// A UI move that is left out: the entry's depth and the previews close as behind one that ran.
+pub(super) fn leave_out() {
+    preview_boundary(c_api::ui_depth_leave(), false, preview_counters);
+}
+
 /// A component argument no other client can name (C's literal).
 const UNMAPPED: CText = CText::of(c"unmapped");
 

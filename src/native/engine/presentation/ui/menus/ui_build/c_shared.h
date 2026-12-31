@@ -7,13 +7,13 @@
 
 /* Argument specs, one letter per C argument (the hidden struct pointer counts): h hidden struct pointer, I
  * component, i component or 0, B component or 0 = the plot of this batch's ReserveBuildPlot, t a build task
- * token of this batch, u 64 bits, b a byte, s string, z string or NULL, f float in a register, F float on the
- * stack, P UIPosRot*, C Coord3D*, L UILoadout2*, T CrewTransferInfo2*, X AddBuildTask6Container* or NULL, G
- * GenericActor*, N NPCSeed* with its count next (n), R CrewTransferContainer* with its count next (n), k the
- * check-only flag (0 at the apply), Q a holomap: its construction plan, carried whole
- * (presentation/ui/menus/ui_construct.h; the apply runs the commit there, not X4's entry), W a uint32_t array
- * and w an int32_t array whose count is the next n of the spec (the boarding's marines per tier: two arrays,
- * one count after both). */
+ * token of this batch, u 64 bits, U a fleet unit (a lost ship that waits to be built again), b a byte, s
+ * string, z string or NULL, f float in a register, F float on the stack, P UIPosRot*, C Coord3D*, L
+ * UILoadout2*, T CrewTransferInfo2*, X AddBuildTask6Container* or NULL, G GenericActor*, N NPCSeed* with
+ * its count next (n), R CrewTransferContainer* with its count next (n), k the check-only flag (0 at the
+ * apply), Q a holomap: its construction plan, carried whole (presentation/ui/menus/ui_construct.h; the
+ * apply runs the commit there, not X4's entry), W a uint32_t array and w an int32_t array whose count is
+ * the next n of the spec (the boarding's marines per tier: two arrays, one count after both). */
 static const uibuild_claim uibuild_claims[] = {
         /* ship building, upgrade, repair at shipyards, wharfs and equipment docks
          * (menu_ship_configuration.lua buttonConfirm); arg 8 (AddBuildTask6Container*) carries an optional
@@ -111,6 +111,10 @@ static const uibuild_claim uibuild_claims[] = {
         /* ship paint lock checkbox (menu_ship_configuration.lua): toggles object +0x3a8 default-paint flag */
         {"SetPaintModLocked", UIREP_FAMILY_ASSETS, "Ib", UIBUILD_RET_VOID, UIBUILD_PRED_VOID,
          UIBUILD_SLOTS_ANY, 0, NULL},
+        /* what a lost ship that waits to be built again is to carry (menu_ship_configuration.lua, mode
+         * upgradefleetunit) */
+        {"SetFleetUnitLoadout", UIREP_FAMILY_BUILD, "UsL", UIBUILD_RET_VOID, UIBUILD_PRED_VOID,
+         UIBUILD_SLOTS_ANY, 0, NULL},
 };
 /* Factions mode, slots 2+: station construction, ship purchase/upgrade/repair/sale, ship claiming and
  * internal storage, ship equipment/paint mods (also entering the slot's own inventory scope), crew claims,
@@ -154,7 +158,8 @@ static const char *const uibuild_scoped_names[] = {UIBUILD_PLAN_CLAIM,
                                                    "UpdateAttackerOfBoardingOperation",
                                                    "RemoveAttackerFromBoardingOperation",
                                                    "StartBoardingOperation",
-                                                   "AbortBoardingOperation"};
+                                                   "AbortBoardingOperation",
+                                                   "SetFleetUnitLoadout"};
 /* The claim runs in the slot's faction scope in factions mode. */
 static int uibuild_claim_scoped(const uibuild_claim *c) {
     for (unsigned i = 0; i < sizeof(uibuild_scoped_names) / sizeof(*uibuild_scoped_names); i++) {
@@ -207,6 +212,8 @@ static int uitrade_scope_leave(void);
 static void *uitrade_slot_faction(unsigned slot);
 static void *uitrade_owner(void *object);
 static void *volatile *uitrade_player_faction(void);
+/* players/factions/ui_faction.h: the company whose fleet holds a lost ship, NULL none. */
+static void *uifac_unit_company(uint64_t number);
 /* players/missions/mission_owners.h: slot k's own call scope. */
 static int mpp_call_enter(unsigned k);
 static uint64_t mpp_expect_push(unsigned k, const char *call);

@@ -151,7 +151,14 @@ without its person says no, and the click goes nowhere on any PC.
 Wares and people handed over for a mission (`ware_mission_delivery`, `npc_mission_delivery`) signal an object, not an
 offer's person. Their question (kind 11) carries the mission and every object the signal names; a PC that lacks one of
 them says no. Each PC finds the object by its identity (`uirep_resolve`), so another runtime ID there is no reason.
-`C.SignalObjectWithNPCSeedAndMissionID` (a person who is no object yet) is not asked this way.
+`C.SignalObjectWithNPCSeedAndMissionID` hands over a person who is no object yet: somebody of a ship's crew, from the hire
+map or the crew transfer to a ship of somebody else. Until 30 Dec the guard threw it away for every player, so a mission
+"bring us a pilot" could not be finished with one's own crew. It travels as kind 12 of op 0x48 (`persons_hand.rs`): the
+mission's cue, the object the person goes to, the ship they are on, their number aboard. Another player's mission is refused
+at the click and at the apply. With sector loading on its question is the one above, for both objects, with the person's
+number behind them: a PC on which they are not in the ship's own list says no. X4 does nothing for somebody who is not
+aboard, so there the mission would stay open while it ends elsewhere. The same is asked just before the call (`:gone`),
+for a person who left between the click and its step. The status row counts them: `persons=<sent here>/<run here>`.
 
 The world's one conversation had it as well (24 Dec, found by a reader, not seen in a game): a trader on a station near
 player 2 exists on player 2's PC only, so that talk runs there alone, that PC's conversation is busy and player 1's is

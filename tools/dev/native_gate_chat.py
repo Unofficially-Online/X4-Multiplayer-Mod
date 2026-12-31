@@ -12,13 +12,13 @@ import re
 import sys
 
 VERSION = 1
-WIRE = {'say': 1, 'me': 2, 'name': 3, 'respawn': 4, 'home': 5}
+WIRE = {'say': 1, 'me': 2, 'name': 3, 'respawn': 4, 'home': 5, 'color': 6}
 BODYLESS = ('name', 'respawn', 'home')
 WIRE_NAMES = {v: k for k, v in WIRE.items()}
 TEXT_CHARS, TEXT_BYTES = 200, 400
 NAME_CHARS, NAME_BYTES = 24, 64
 PART_HEAD, PART_DATA, PARTS_MAX = 4, 48, 12
-HISTORY_KIND = {'say': 1, 'me': 2, 'name': 3, 'joined': 4, 'died': 5, 'respawn': 6}
+HISTORY_KIND = {'say': 1, 'me': 2, 'name': 3, 'joined': 4, 'died': 5, 'respawn': 6, 'color': 7}
 HISTORY_NAMES = {v: k for k, v in HISTORY_KIND.items()}
 HEX = re.compile(r'(?:[0-9a-f]{2})*')
 SPACE = {9, 10, 11, 12, 13, 0x85, 0xa0, 0x2028, 0x2029}
@@ -290,8 +290,8 @@ def death_read(text):
     return d
 
 
-def history_text(history, names, slots):
-    """The join package's 'chat' provider text (the Lua's K.history_text)."""
+def history_text(history, names, slots, claims=None):
+    """The join package's 'chat' provider text (the Lua's K.history_text); claims: {slot: (colour, strength)}."""
     def le(v, n):
         return v.to_bytes(n, 'little').hex()
     out = [f'{len(history):02x}']
@@ -303,6 +303,9 @@ def history_text(history, names, slots):
     for k in range(1, slots + 1):
         name = (names.get(k) or '').encode('utf-8')
         out.append(f'{len(name):02x}' + name.hex())
+    out.append(f'{slots:02x}')
+    for k in range(1, slots + 1):
+        out.append('%02x%02x' % ((claims or {}).get(k) or (0, 0)))
     return ''.join(out)
 
 

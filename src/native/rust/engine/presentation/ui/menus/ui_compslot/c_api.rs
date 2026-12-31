@@ -15,7 +15,7 @@ use super::types::{
 };
 use super::{
     classes_read, clicks_encode, clicks_resolve, compslot_arm, events_apply, groups_settle, lift_decide,
-    parts_apply, performs_filter, seats_resolve, status_write,
+    parts_apply, performs_filter, seats_resolve, status_write, x4_needs,
 };
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS).
@@ -286,6 +286,7 @@ x4::c_api! {
         uics_expected: u32 = STATE.call.expected;
         uics_seen_position: c_int = STATE.call.seen_position;
         uics_ran: c_int = STATE.call.ran;
+        uics_did: c_int = STATE.call.did;
         uics_last: u32 = STATE.call.last;
         uics_shadow: [u64; 20] = STATE.shadow.words;
         uics_shadow_action: Address = STATE.shadow.action;
@@ -329,6 +330,9 @@ x4::c_api! {
         uics_talks_taken: Volatile<i64> = STATE.counts.talks_taken;
         uics_bomb_applied: Volatile<i64> = STATE.counts.bomb_applied;
         uics_bomb_stale: Volatile<i64> = STATE.counts.bomb_stale;
+        uics_switch_applied: Volatile<i64> = STATE.counts.switch_applied;
+        uics_switch_stale: Volatile<i64> = STATE.counts.switch_stale;
+        uics_switch_refused: Volatile<i64> = STATE.counts.switch_refused;
         uics_lua_original: Option<extern "C" fn(*mut c_void) -> c_int> = STATE.seams.lua_original;
         uics_zone_test: Option<extern "C" fn(*mut u8) -> c_int> = STATE.seams.zone;
         uics_transport_test: Option<extern "C" fn(*const c_void)> = STATE.seams.transport;
@@ -349,6 +353,7 @@ x4::c_api! {
         fn uics_slot_performs(klass: u32) -> c_int = flag(classes_read::slot_performs(klass));
         fn uics_crate_run(slot: c_uint, object: Address) -> CText = crate_open::run(slot, object);
         fn uics_is_bomb(klass: u32) -> c_int = flag(classes_read::is_bomb(klass));
+        fn uics_is_switch(klass: u32) -> c_int = flag(classes_read::is_switch(klass));
         fn uics_under(component: *const u8, ship: *const u8) -> c_int = flag(classes_read::under(Address::new(component as usize), Address::new(ship as usize)));
         fn uics_action(container: Address, index: c_uint, multi: c_int) -> Address =
             classes_read::action(container, index, multi != 0);
@@ -424,6 +429,7 @@ x4::c_api! {
         fn uics_goto_run(slot: c_uint, runtime: u64, force: u8, why: *mut *const c_char) -> c_int = flag(clicks_resolve::goto_run(slot, runtime, force, Why::from_c(why)));
         fn uics_event_ok(slot: c_uint, op: c_uint, data: *const u8, n: c_uint, why: *mut *const c_char) -> c_int = flag(events_apply::event_ok(slot, op, refer_slice(data, n as usize), Why::from_c(why)));
         fn uics_bomb_run(slot: c_uint, runtime: u64, name: *const c_char, action: c_uint, klass: u32, why: *mut *const c_char) -> c_int = flag(events_apply::bomb_run(slot, runtime, CText::from_c(name), action, klass, Why::from_c(why)));
+        fn uics_switch_run(slot: c_uint, runtime: u64, name: *const c_char, action: c_uint, klass: u32, why: *mut *const c_char) -> c_int = flag(events_apply::switch_run(slot, runtime, CText::from_c(name), action, klass, Why::from_c(why)));
         fn uics_run(slot: c_uint, data: *const u8, why: *mut *const c_char) -> c_int = flag(events_apply::run(slot, event_bytes(data), Why::from_c(why)));
     }
     imports {
@@ -539,6 +545,8 @@ x4::c_api! {
         fn capturing() -> c_int = "pstk_capturing";
         fn capture_slot() -> c_uint = "pstk_capture_slot";
         fn scope_slot() -> c_uint = "pstk_scope_slot";
+        fn company_enter(k: c_uint) -> c_int = "mpp_faction_enter(k)";
+        fn company_leave(k: c_uint) = "mpp_faction_leave(k)";
         fn chair_part(element: Address, position: *mut c_int) -> Address = "uics_pick_interactable(element, position)";
         fn chair_owner(object: Address) -> Address = "uics_owner_of(object)";
         fn chair_occupant(component: Address, ship: Address, out: *mut *mut u8) -> c_int = "uics_pilot_occupant(component, ship, out)";
@@ -612,6 +620,12 @@ x4::c_api! {
         UICS_RECORD_HASH = parts_apply::HASH;
         UICS_CLASS_CRATE = crate_open::CRATE;
         UICS_CLASS_LOCKBOX = crate_open::LOCKBOX;
+        UICS_CLASS_LASER_TOWER = x4_needs::LASER_TOWER;
+        UICS_CLASS_NAV_BEACON = x4_needs::NAV_BEACON;
+        UICS_CLASS_RESOURCE_PROBE = x4_needs::RESOURCE_PROBE;
+        UICS_CLASS_SATELLITE = x4_needs::SATELLITE;
+        UICS_CLASS_SWITCHABLE = x4_needs::SWITCHABLE;
+        UICS_CLASS_MATCH_SPEED = x4_needs::MATCH_SPEED;
         UICS_CRATE_OPEN = crate_open::OPEN;
         UICS_CRATE_OPEN_SLOT = crate_open::SLOT;
         UICS_CRATE_WARES = crate_open::WARES;

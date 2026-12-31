@@ -352,6 +352,26 @@ static void tmo_mod_signal(void) {
     test_mpp_live = live_was;
     test_mpp_live_id = live_id_was;
 }
+/* An event of a player's own with somebody else's ship as its parameter (whom they shot at): theirs, not the
+ * ship's owner's. An attack told by the attacked object still names the attacker as before. */
+static void tmo_mod_other(unsigned k) {
+    unsigned char *const event = tmo_mod.cue[0] + X4_OFF_MD_CUE_EVENT;
+    const LONG64 other = mpp_notice_other, scoped = mpp_mod_scoped, param = mpp_mod_param;
+    const unsigned rows = mpp_mod_rows;
+    const uint32_t shot = X4_MD_EVENT_PLAYER_ATTACKED_OBJECT, attacked = X4_MD_EVENT_OBJECT_ATTACKED, none = 0;
+    memcpy(event, &shot, 4);
+    assert(!tmo_mod_whose(0, -1, TMO_MOD_SHIP, 0) && mpp_notice_other == other + 1);
+    assert(tmo_mod_whose(0, -1, TMO_MOD_FIRST, k) == k && mpp_notice_other == other + 2);
+    assert(tmo_mod_whose(0, -1, TMO_MOD_SHIP, k) == k && mpp_notice_other == other + 2);
+    assert(mpp_mod_scoped == scoped + 2 && mpp_mod_param == param);
+    memcpy(event, &attacked, 4);
+    assert(tmo_mod_whose(0, TMO_MOD_NPC, TMO_MOD_SHIP, k) == k && mpp_mod_param == param + 1);
+    memcpy(event, &none, 4);
+    mpp_notice_other = other;
+    mpp_mod_scoped = scoped;
+    mpp_mod_param = param;
+    mpp_mod_rows = rows;
+}
 static void tmo_mod_play(unsigned k) {
     const unsigned other = k == 2 ? 3 : 2;
     tmo_mod_scene(k);
@@ -372,6 +392,7 @@ static void tmo_mod_play(unsigned k) {
     /* player 1's company's ship is never slot k's, wherever it is heard; nor is a script of X4's */
     assert(!tmo_mod_whose(0, TMO_MOD_FIRST, TMO_MOD_SHIP, k) && !tmo_mod_whose(0, TMO_MOD_FIRST, -1, 0));
     assert(!tmo_mod_whose(1, TMO_MOD_SHIP, -1, k) && tmo_mod_row(" mods=1/2/1/2"));
+    tmo_mod_other(k);
     /* asked for outside every scope and without a store: refused, counted; in another slot's scope: as it is */
     const LONG64 refused = mpp_refused, conflicts = mpp_conflicts;
     assert(!tmo_mod_whose(0, TMO_MOD_SHIP, -1, 0) && mpp_refused == refused + 1);

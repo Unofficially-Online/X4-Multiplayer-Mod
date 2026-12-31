@@ -136,14 +136,17 @@ pub fn write_status(row: &mut Row<'_>) {
     crate::determinism::scripts::offer_order::fields(row);
     crate::determinism::creation::sign_order::fields(row);
     crate::determinism::scripts::person_size::fields(row);
+    crate::determinism::physics::ray_ties::fields(row);
     crate::determinism::navigation::observe_speed::fields(row);
     crate::determinism::navigation::copy_counts::fields(row);
+    crate::determinism::navigation::course_stays::fields(row);
     crate::determinism::navigation::left_leader::fields(row);
     crate::determinism::attention::network_groups::fields(row);
     crate::determinism::flight::place_boxes::fields(row);
     crate::determinism::attention::network_mend::fields(row);
     crate::determinism::attention::none_saved::fields(row);
     crate::determinism::attention::plot_traffic::fields(row);
+    crate::determinism::attention::traffic_tells::fields(row);
     crate::session::save_question::fields(row);
     row.i64("failures", c.failures.load(Ordering::Relaxed).wrapping_add(c_api::lean_hint_bad()));
 }

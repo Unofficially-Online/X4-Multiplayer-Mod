@@ -111,6 +111,8 @@ class TableTests(unittest.TestCase):
                                   'StartScan': 0x735000,
                                   # the docked menu's cover and stance (players/slots/cover_slots.h)
                                   'SetObjectCoverFaction': 0x1b88f0, 'SetPlayerLastCoverFaction': 0x1b8a60, 'SetShipStance': 0x1f0ea0,
+                                  # a trader's console on foot lights up with its page
+                                  'TriggerCompSlotAnimation': 0x1bcd20,
                                   # the cinematic camera's helpers (#121): no export of their own, called by X4's client
                                   'CinematicActivate': 0x9fb6e0, 'CinematicLiveStream': 0x9fb870, 'CinematicTarget': 0x9fba60,
                                   'CinematicLocation': 0x9fbbd0, 'CinematicDeactivate': 0x9fbd40})
@@ -121,7 +123,7 @@ class TableTests(unittest.TestCase):
                                    'SetAllTurretsArmed', 'SetAllMissileTurretModes', 'SetAllMissileTurretsArmed',
                                    'SetAllNonMissileTurretModes', 'SetAllNonMissileTurretsArmed', 'SetDroneMode', 'SetDroneTypeArmed',
                                    'SetAllDronesArmed', 'ActivateObject', 'SelfDestructComponent', 'DropCargo',
-                                   'SetObjectCoverFaction', 'SetPlayerLastCoverFaction', 'SetShipStance'})
+                                   'SetObjectCoverFaction', 'SetPlayerLastCoverFaction', 'SetShipStance', 'TriggerCompSlotAnimation'})
 
     def test_the_ui_only_events_agree_in_every_mirror(self):
         native = re.search(r'uiguard_ui_only\[\]=\{(.*?)\};', code(GUARD_H, True), re.S).group(1)
@@ -257,6 +259,32 @@ class EventsTests(unittest.TestCase):
             self.assertIsNone(mask, text)
             self.assertIn('native_gate_ui_guard must be all or a list of flight', why)
 
+    def test_the_groups_of_the_wait_before_the_first_step(self):
+        lua, _ = uirep.client()
+        orders, fleet, trade, assets, build, conflict = 2, 4, 8, 32, 64, 128
+        self.assertEqual(lua.eval('X4LAN_UI_REPLAY_CORE.wait_groups(true)'), orders+fleet+trade+assets+build+conflict)
+        self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.wait_groups('count')"), 0)
+        self.assertEqual(lua.eval("X4LAN_UI_REPLAY_CORE.wait_groups({'trade'})"), trade)
+        for text in ('{}', "{'seta'}", "'all'", 'false', '7'):
+            mask, why = lua.eval(f'X4LAN_UI_REPLAY_CORE.wait_groups({text})')
+            self.assertIsNone(mask, text)
+            self.assertIn("native_gate_ui_guard_wait must be true, 'count' or a list of flight", why)
+
+    def test_the_wait_sounds_at_a_refusal_and_shows_nothing(self):
+        lua, g = uirep.client()
+        lua.execute('''
+          sounds,asked=0,{}
+          local at=0
+          local states={{1,0,'wait=1'},{2,0,'wait=2 a'},{2,0,'wait=2 b'},{2,2,'wait=2 c'},{2,2,'wait=2 d'},{2,3,'wait=2 e'},{3,3,'wait=3 f'}}
+          local frame=X4LAN_UI_REPLAY_CORE.wait_frames({ui_guard_wait_status=function() at=at+1;return unpack(states[at]) end},log,
+            function() sounds=sounds+1;error('no sound here') end)
+          for i=1,7 do asked[i]=frame() end
+        ''')
+        self.assertEqual(uirep.values(g.asked), [True]*6+[False])
+        self.assertEqual(g.sounds, 2)          # one a frame that saw a new refusal, however many
+        self.assertEqual([l for l in uirep.values(g.logs) if l.startswith('UI_GUARD_WAIT')],
+                         ['UI_GUARD_WAIT_BEGUN wait=2 a', 'UI_GUARD_WAIT_REFUSED wait=2 c', 'UI_GUARD_WAIT_REFUSED wait=2 e', 'UI_GUARD_WAIT_OVER wait=3 f'])
+
 
 GUARD = r'''
   notices={}
@@ -294,6 +322,21 @@ class GuardLogTests(unittest.TestCase):
         self.assertEqual(uirep.values(g.notices), ['Multiplayer: SetComponentName is not shared between the players yet - nothing happened.',
                                                    'Multiplayer: AbortMission is not shared between the players yet - nothing happened.',
                                                    'Multiplayer: SignalObject is not shared between the players yet - nothing happened.'])
+
+    def test_a_tutorial_never_saves_nor_starts_behind_a_later_save(self):
+        # X4's question before a tutorial (menu_userquestion.lua) saves first and starts the tutorial when a save is done:
+        # refused, it says why, and no later save of the session starts it.
+        lua, g = uirep.client()
+        lua.execute(GUARD + '''
+          told={};question={name='UserQuestionMenu',mode='starttutorial',saveTriggered=true}
+          other={name='MapMenu',saveTriggered=true};env.Menus={other,question}
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=1,slot_ships=function() return {} end,guard=65535,
+            own_slot=2,notify=function(text) notices[#notices+1]=text end,say=function(kind,text) told[#told+1]=text end})
+          GUARD_ROWS='60:TriggerAutosave:session:refused:-';S.frame(60)
+        ''')
+        words = 'A tutorial is a game of its own: leave the multiplayer game first.'
+        self.assertEqual((uirep.values(g.notices), uirep.values(g.told)), ([words], [words]))
+        self.assertEqual((g.question.saveTriggered, g.other.saveTriggered), (None, True))
 
     def test_a_fast_travel_out_of_a_seat_says_stand_up(self):
         lua, g = uirep.client()
@@ -413,6 +456,31 @@ class ProbeTests(unittest.TestCase):
             self.assertTrue(any(f'UI_GUARD_ARMED slot={c.slot} groups=65535 entries=280' in line for line in logs))
             self.assertIn('mark:1', calls)                    # the probe's own frame is marked: its calls pass the guard
 
+    def test_the_wait_before_the_first_step_is_armed_behind_the_guard(self):
+        prelude = PROBE_GUARD + '''
+          waits=0
+          gate.ui_guard_wait=function(groups) ui_calls[#ui_calls+1]='wait:'..groups;return WARM or 1,WARM and 'after_first_pass' or nil end
+          gate.ui_guard_wait_status=function() waits=waits+1;return waits<3 and 1 or 3,0,'wait=3 groups=ee refused=0 by=-' end
+        '''
+        for value, groups in ((True, 238), ('count', 0)):
+            clients = self.clients(prelude=prelude, native_gate_ui_guard_wait=value)
+            self.stock.run(clients, 13)
+            for c in clients:
+                self.assertEqual(c.errors(), [], c.values('logs')[-3:])
+                calls = c.values('ui_calls')
+                # armed twice, like the guard itself: in the start menu, and by the interface that comes up while the world loads
+                self.assertEqual([call for call in calls if call.startswith(('guard:', 'wait:'))], ['guard:65535', f'wait:{groups}'] * 2)
+                rows = [line[line.index('UI_GUARD_WAIT'):] for line in c.values('logs') if 'UI_GUARD_WAIT' in line]
+                over = 'UI_GUARD_WAIT_OVER wait=3 groups=ee refused=0 by=-'
+                self.assertEqual(rows, [f'UI_GUARD_WAIT_ARMED slot={c.slot} groups={groups}', over] * 2)
+        # off, the red twin: nothing is asked; a gate without it: one row; refused: nobody starts
+        c = self.clients(prelude=prelude, native_gate_ui_guard_wait=False)[0]
+        self.assertFalse([call for call in c.values('ui_calls') if call.startswith('wait')])
+        c = self.clients(native_gate_ui_guard_wait=True)[0]
+        self.assertTrue(any('UI_GUARD_WAIT_ABSENT' in line for line in c.values('logs')))
+        c = self.clients(prelude=prelude + ' WARM=0', native_gate_ui_guard_wait=True)[0]
+        self.assertTrue(any('ui guard wait refused: after_first_pass' in line for line in c.errors()), c.values('logs')[-3:])
+
     def test_a_refusal_reaches_the_log_and_never_the_screen(self):
         prelude = PROBE_GUARD + '''
           infolines={}
@@ -465,7 +533,12 @@ class OptionTests(unittest.TestCase):
         config = uirep.stock_config
         self.assertEqual(failures(config(native_gate_ui_replay="{'travel','events'}", native_gate_ui_guard="'all'")), [])
         self.assertEqual(failures(config(native_gate_ui_replay='true', native_gate_ui_guard="{'trade','conversation'}")), [])
+        for wait in ('true', "'count'", "{'trade','orders'}"):
+            self.assertEqual(failures(config(native_gate_ui_replay='true', native_gate_ui_guard="'all'", native_gate_ui_guard_wait=wait)), [])
         for rule, override in (('native_gate_ui_guard needs native_gate_ui_replay', dict(native_gate_ui_guard="'all'")),
+                               ('native_gate_ui_guard_wait needs native_gate_ui_guard', dict(native_gate_ui_replay='true', native_gate_ui_guard_wait='true')),
+                               ("native_gate_ui_guard_wait must be true, 'count' or a list of flight",
+                                dict(native_gate_ui_replay='true', native_gate_ui_guard="'all'", native_gate_ui_guard_wait="{'seta'}")),
                                ('native_gate_ui_guard must be all or a list of flight', dict(native_gate_ui_replay='true', native_gate_ui_guard="'some'")),
                                ('native_gate_ui_guard must be all or a list of flight', dict(native_gate_ui_replay='true', native_gate_ui_guard="{'trade','trade'}")),
                                ('native_gate_ui_guard must be all or a list of flight', dict(native_gate_ui_replay='true', native_gate_ui_guard="{'seta'}"))):

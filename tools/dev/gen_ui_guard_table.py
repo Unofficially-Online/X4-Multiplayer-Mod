@@ -130,6 +130,18 @@ def decode(img, rva, md):
     return dict(prefix=size, tail=0, rip=rip, jcc=jcc), None
 
 
+def body(img, rva, md):
+    """An export too short for an entry patch (a move or two, then a jump): the function it jumps to, else itself."""
+    at = rva
+    for ins in md.disasm(bytes(img.data[rva:rva+0x10]), rva):
+        if ins.mnemonic == 'jmp' and ins.op_str.startswith('0x'):
+            return int(ins.op_str, 16) if 0 < at-rva < 5 else rva
+        if ins.mnemonic not in ('mov', 'movzx') or 'ptr' in ins.op_str:
+            break
+        at = ins.address+ins.size
+    return rva
+
+
 def span(img, rva, md):
     """The bytes the function's own code covers from its entry: the unwind range, else up to the first ret/jmp past
     the prefix followed by padding (a leaf), at most PIN_MAX."""
@@ -174,6 +186,7 @@ def build(args):
             if name not in protos and group != 'mods':
                 problems.append(f'{name}: no prototype')
                 continue
+            rva = body(img, rva, md)
             ret, size, strings = ret_kind(protos[name][0]) if name in protos else ('UIGUARD_RET_ZERO', 0, 0)
             params = protos[name][1] if name in protos else []
             # The physical argument the check-only flag is in (a hidden struct pointer is the first); -1: none.

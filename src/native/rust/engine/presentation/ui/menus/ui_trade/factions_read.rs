@@ -12,6 +12,20 @@ const NO_COMPANY: AtomicU64 = AtomicU64::new(0);
 static SLOT_COMPANY: [AtomicU64; PLAYER_SLOTS as usize] = [NO_COMPANY; PLAYER_SLOTS as usize];
 /// The slots (bit k - 1) whose company is settled: no ship they fly, gave away or were given changes it any more.
 static SETTLED: AtomicU32 = AtomicU32::new(0);
+/// No number for a slot.
+#[allow(clippy::declare_interior_mutable_const)]
+const NO_NUMBER: AtomicU32 = AtomicU32::new(0);
+/// The number in a settled company's own ID (uitrade_slot_number).
+static SLOT_NUMBER: [AtomicU32; PLAYER_SLOTS as usize] = [NO_NUMBER; PLAYER_SLOTS as usize];
+
+/// The number in a company's ID: 12 for `x4lan_player12`, 0 for X4's player's company (uitrade_id_number).
+fn id_number(id: &[u8]) -> u32 {
+    let digits = id.strip_prefix(b"x4lan_player").unwrap_or_default();
+    digits
+        .iter()
+        .take_while(|digit| digit.is_ascii_digit())
+        .fold(0u32, |number, digit| number.wrapping_mul(10).wrapping_add(u32::from(digit - b'0')))
+}
 
 /// Slot `slot`'s faction: its settled company; else its ship's owner while that is a player's company, else the company
 /// the slot last had while X4 still holds it, else the owner (None without one) (uitrade_slot_faction).
@@ -61,6 +75,7 @@ pub fn company_keep(slot: u32, id: &[u8]) -> bool {
     let company = c_api::company_by_id(id);
     if !company.is_null() {
         SLOT_COMPANY[slot as usize - 1].store(company.value() as u64, Ordering::SeqCst);
+        SLOT_NUMBER[slot as usize - 1].store(id_number(id), Ordering::SeqCst);
         SETTLED.fetch_or(bit, Ordering::SeqCst);
     }
     !company.is_null()
@@ -88,6 +103,25 @@ pub fn friends_ship(slot: u32, ship: Address) -> bool {
     }
     let owner = c_api::owner(ship);
     !owner.is_null() && owner != settled && c_api::company_named(owner) != 0
+}
+
+/// Two players have different companies (uitrade_companies_differ). World state, the same on every client at a tick.
+pub fn companies_differ() -> bool {
+    let settled = SETTLED.load(Ordering::SeqCst);
+    let mut companies = (0..PLAYER_SLOTS)
+        .filter(|&k| settled >> k & 1 != 0)
+        .map(|k| SLOT_COMPANY[k as usize].load(Ordering::SeqCst))
+        .filter(|&company| company != 0);
+    companies.next().is_some_and(|first| companies.any(|company| company != first))
+}
+
+/// The number of slot `slot`'s settled company, the same in every save and whoever sits in the slot; of a slot without one 0
+/// while all players share a company, else None (uitrade_company_number: -1). World state, the same on every client at a tick.
+pub fn company_number(slot: u32) -> Option<u32> {
+    if (1..=PLAYER_SLOTS).contains(&slot) && SETTLED.load(Ordering::SeqCst) >> (slot - 1) & 1 != 0 {
+        return Some(SLOT_NUMBER[slot as usize - 1].load(Ordering::SeqCst));
+    }
+    (!companies_differ()).then_some(0)
 }
 
 /// `faction`'s balance in cents (uitrade_balance). X4's dummy account counts as none: its balance getter draws

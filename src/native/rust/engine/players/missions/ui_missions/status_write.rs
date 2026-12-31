@@ -111,6 +111,11 @@ pub fn write_status(row: &mut Row<'_>) -> i32 {
     } else {
         row.text("offer_talks", "off");
     }
+    // people handed over for a mission: this PC's player's calls sent, everybody's run here
+    row.key("persons")
+        .append_i64(count(&counts.persons_sent))
+        .append_text("/")
+        .append_i64(count(&counts.persons_applied));
     // dynamic sector loading: this PC's questions, its actions sent after the answers, its actions refused
     if names_find::on() {
         let [asked, sent, refused] = sends_push::counts();

@@ -719,6 +719,7 @@ x4::c_api! {
         fn ship_held_other(runtime: u64, slot: u32) -> c_int = "uirep_ship_held_other(runtime, slot)";
         fn slot_faction(slot: u32) -> Address = "(unsigned char *)uitrade_slot_faction(slot)";
         fn player_faction() -> Address = "(unsigned char *)*uitrade_player_faction()";
+        fn unit_company(number: u64) -> Address = "(unsigned char *)uifac_unit_company(number)";
         fn owner_of(object: Address) -> Address = "(unsigned char *)uitrade_owner(object)";
         fn claim_index_c(claim: *const Claim) -> u32 = "(uint32_t)(claim - uibuild_claims)";
         fn claim_scoped_c(claim: *const Claim) -> c_int = "uibuild_claim_scoped(claim)";

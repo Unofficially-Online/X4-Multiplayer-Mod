@@ -11,8 +11,10 @@ pub const TICK_SHIFT: u32 = 40;
 pub const TICK_LIMIT: u64 = 0x7f_ffff;
 /// The hash bits of an ID (C's CREATED_HASH_MASK).
 pub const HASH_MASK: u64 = 0xff_ffff_ffff;
-/// Notes one frame holds (C's CREATED_PENDING).
+/// Notes a frame's list holds at first and grows by, and the new Components one frame may keep (C's CREATED_PENDING).
 pub const PENDING: usize = 262_144;
+/// Notes a frame's list grows to at most: the address range reserved for it (C's CREATED_NOTES).
+pub const NOTES: usize = 1 << 24;
 /// Live identities at most (C's CREATED_LIVE).
 pub const LIVE: usize = 524_288;
 /// Slots of each live index, twice the live table (C's CREATED_INDEX).

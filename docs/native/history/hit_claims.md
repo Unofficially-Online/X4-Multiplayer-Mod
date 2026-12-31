@@ -85,3 +85,8 @@ order in which the hits name them, none twice or unnamed, the oldest hit at 0.
 
 Clients with version 1 cannot read it, so they must not join. The first form is still read: recorded games have it.
 112 hits may be staged for one tick (64 before: 8 slots with a full lot each), and a tick's receipt has 8,192 bytes.
+
+## 30 Dec: version 3, hits named by their touch
+
+A section may begin with up to 32 hits of 2 bytes each, which hit_native reads (hit_native.md, 30 Dec); a lot of version 2 may
+follow. 368 hits may be staged for one tick (112 before), and a tick's receipt has 20,480 bytes.

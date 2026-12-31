@@ -15,13 +15,12 @@ static int lua_save_arm(lua_State *L) {
     int ok = 0;
     if (isfinite(tick) && floor(tick) == tick && tick > 0 && tick <= 4294967295.0 &&
         (!isfinite(drop) || (floor(drop) == drop && drop >= 0 && drop < tick))) {
+        /* No area job in flight over the save (determinism/threads/area_jobs.h): every PC that asks for it answers
+         * them behind the same step, also one whose own arming is refused. */
+        areaj_save_at((uint64_t)tick, stats.issued);
         ok = psave_arm((uint64_t)tick, folder, isfinite(drop) ? (uint64_t)drop : 0,
                        isfinite(raw) && (raw == 1 || raw == 2) ? (int)raw : 0,
                        isfinite(level) && floor(level) == level && level >= 1 && level <= 9 ? (int)level : 0);
-    }
-    if (ok) {
-        /* No area job in flight over the save (determinism/threads/area_jobs.h). */
-        areaj_window_at((uint64_t)tick, stats.issued);
     }
     p_lua_pushnumber(L, ok);
     return 1;

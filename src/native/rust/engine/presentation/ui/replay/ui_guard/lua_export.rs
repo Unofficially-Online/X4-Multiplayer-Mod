@@ -11,6 +11,7 @@ use super::pins_verify::verify_pins;
 use super::state::STATE;
 use super::status_write::{write_refusals, write_status};
 use super::types::{ALL_GROUPS, PIN_WHY_BYTES};
+use super::wait_resolve::{arm_wait, count_refused, write_wait};
 
 /// gate.ui_guard_status's buffer (C's `static char out[4096]`).
 const STATUS_BYTES: usize = 4096;
@@ -67,6 +68,35 @@ pub fn ui_guard(lua: &mut Lua) -> i32 {
     }
     lua.push_text(STATE.arm_why.get().bytes().expect("uiguard_arm_why"));
     2
+}
+
+/// gate.ui_guard_wait(groups): arms the wait before the first step; `groups` as gate.ui_guard's are refused in it, 0
+/// counts alone. 1, or 0 and the reason.
+pub fn ui_guard_wait(lua: &mut Lua) -> i32 {
+    let groups = lua.number(1);
+    refuse(CText::of(c"arguments"));
+    let ok = math::isfinite(groups)
+        && math::floor(groups) == groups
+        && groups >= 0.0
+        && groups <= f64::from(ALL_GROUPS)
+        && c_api::accept_ui() != 0
+        && arm_wait(float::to_u32_c(groups));
+    lua.push_flag(ok);
+    if ok {
+        return 1;
+    }
+    lua.push_text(STATE.arm_why.get().bytes().expect("uiguard_arm_why"));
+    2
+}
+
+/// gate.ui_guard_wait_status(): the wait's state (WAIT_*), how many calls it refused, and its row. Reads alone, from any
+/// thread: in the wait the gate does not know the UI's thread yet (accept_ui).
+pub fn ui_guard_wait_status(lua: &mut Lua) -> i32 {
+    let mut out = [0u8; STATUS_BYTES];
+    let n = write_wait(&mut Row::begin(&mut out));
+    lua.push_number(f64::from(STATE.wait.get()));
+    lua.push_number(count_refused() as f64);
+    push_text_or_nil(lua, &out, n) + 2
 }
 
 /// gate.ui_guard_status(): the guard's status row, nil when it is not armed. C's buffer is a function static

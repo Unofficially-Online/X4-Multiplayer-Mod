@@ -4,7 +4,7 @@ use x4::data::{player_controller, walking_bank};
 
 use super::keys_apply;
 use super::posts_resolve::{in_chair, seated_off_controls};
-use super::spaces_resolve::{canon_lock, k1, own_seated, walk_controls};
+use super::spaces_resolve::{canon_lock, k1, own_flies, own_seated, walk_controls};
 use super::state::{STATE, count};
 use super::types::{FootState, SPACE_RECORD_ID, kind};
 use super::{at, base, c_api};
@@ -28,7 +28,7 @@ pub fn reconcile() {
     if held > 0 && !own {
         let _ = c_api::record_event(kind::SPACE, SPACE_RECORD_ID, 0);
         STATE.k1_held.set(0);
-    } else if held < 0 && own {
+    } else if held < 0 && own_flies() {
         let _ = c_api::record_event(kind::SPACE, SPACE_RECORD_ID, 1);
         STATE.k1_held.set(0);
     }
@@ -57,7 +57,7 @@ pub fn reconcile() {
     if STATE.k1_held.get() > 0 && own && contexts_requested().load_plain::<u8>() != 0 {
         contexts_requested().store_plain::<u8>(0);
         count(&STATE.k1_turned);
-    } else if STATE.k1_held.get() < 0 && !own && contexts_requested().load_plain::<u8>() == 0 {
+    } else if STATE.k1_held.get() < 0 && !own_flies() && contexts_requested().load_plain::<u8>() == 0 {
         contexts_requested().store_plain::<u8>(1);
         count(&STATE.k1_turned);
     }

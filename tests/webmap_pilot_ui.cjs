@@ -25,7 +25,7 @@ function loadPage() {
   };
   // Expose the page's actual renderers and stop before polling begins.
   vm.runInNewContext(script.replace('fetchMap(true).then(fetchLive);',
-    'globalThis.ui = {state, renderPlayersTab, updateTooltip, playerMarker, fetchLive}; return;'), context);
+    'globalThis.ui = {state, renderPlayersTab, updateTooltip, playerMarker, fetchLive, factionColor}; return;'), context);
   return { elements, context, ui: context.ui };
 }
 
@@ -66,6 +66,19 @@ test('legacy walking and speed reports remain readable', () => {
   const { card, galaxy } = render({ speed: 28, docked: false });
   assert.match(card, /Flying .*Speed: 28 m\/s/);
   assert.equal(galaxy, 'Alpha');
+});
+
+test('a company of its own has its player\'s colour, the one company of a co-op game its own', async () => {
+  const { context, ui } = loadPage();
+  ui.state.palette = { player: { color: '#22c55e' }, x4lan_player2: { color: '#06b6d4' } };
+  const live = mode => ({ server: { mode }, player_ships: [], players: [
+    { slot: 1, faction: 'player', color: '#bef500' }, { slot: 2, faction: 'x4lan_player2', color: '#be6e28' }] });
+  context.fetch = async () => ({ ok: true, json: async () => live('factions') });
+  await ui.fetchLive();
+  assert.deepEqual([ui.factionColor('player'), ui.factionColor('x4lan_player2')], ['#bef500', '#be6e28']);
+  context.fetch = async () => ({ ok: true, json: async () => live('coop') });
+  await ui.fetchLive();
+  assert.deepEqual([ui.factionColor('player'), ui.factionColor('x4lan_player2')], ['#22c55e', '#06b6d4']);
 });
 
 test('a removed pilot leaves search, fleet and follow even if an older poll arrives late', async () => {

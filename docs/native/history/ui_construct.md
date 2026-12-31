@@ -51,3 +51,15 @@ same record without a construction map, for runs without people.
 The pins (every function called or mirrored, the layouts read), a holomap that is no construction map, a name that
 does not resolve back to the same object at the capture, a plan over the limits: refused at the capture (nothing ran
 anywhere). A fault at the apply: stop 164 (ui_fault).
+
+## Player 2 takes back player 1's order at player 2's own yard (31 Dec)
+
+Three players with a company each (sl-backs2-0298q10b, 8,071 steps, MEASURED): player 2 pressed eight times on player 1's order in
+the own yard, and every PC answered `CancelConstruction skipped=gone`. The order stayed in the queue, paid once. Player 1 taking
+players 2's and 3's orders back at player 1's yard went through.
+
+The record names an order by its place and by a mark of its ship and its company (18 Dec). In player 2's menus two companies have
+changed names: player 2's is "player", and player 1's bears player 2's ID. The mark put the first right and not the second, so no
+PC knew the order. Now both are (`uibuild_task_company`), for players 2 to 8.
+
+Not compiled and not played yet.

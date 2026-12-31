@@ -12,6 +12,8 @@
  *   lua_ui_reload_hold      native_gate_probe.lua, after gate.pilot_stock (players/ui_reload_hold.h)
  *   lua_ui_compslot_talk    tools/dev/native_gate_ui_replay_core.lua, every UI poll
  *   lua_ui_guard_refusals   native_gate_ui_replay_core.lua, every UI poll: the refusals for the info line
+ *   lua_ui_guard_wait       native_gate_probe.lua, after gate.ui_guard (native_gate_ui_guard_wait)
+ *   lua_ui_guard_wait_status  native_gate_ui_replay_core.lua, every frame from there to the first step
  *   lua_ui_guard_status     the UI_GUARD_STATUS row: every 120 ticks and at the stop */
 
 /* ---- The guard ---- */
@@ -61,6 +63,34 @@ static int lua_ui_guard(lua_State *L) {
 
 /* ---- The guard's status and refusals ---- */
 
+/* gate.ui_guard_wait(groups): arms the wait before the first step; `groups` as gate.ui_guard's are refused in it,
+ * 0 counts alone. 1, or 0 and the reason. */
+static int lua_ui_guard_wait(lua_State *L) {
+    double groups = p_lua_tonumber(L, 1);
+    uiguard_refuse("arguments");
+    int ok = isfinite(groups) && floor(groups) == groups && groups >= 0 && groups <= UIGUARD_ALL_GROUPS &&
+             accept_ui() && uiguard_arm_wait((unsigned)groups);
+    p_lua_pushnumber(L, ok);
+    if (ok) {
+        return 1;
+    }
+    p_lua_pushlstring(L, uiguard_arm_why, strlen(uiguard_arm_why));
+    return 2;
+}
+/* gate.ui_guard_wait_status(): the wait's state (UIGUARD_WAIT_*), how many calls it refused, and its row. Reads alone,
+ * from any thread: in the wait the gate does not know the UI's thread yet (accept_ui). */
+static int lua_ui_guard_wait_status(lua_State *L) {
+    char out[4096];
+    int n = uiguard_wait_status(out, sizeof(out));
+    p_lua_pushnumber(L, uiguard_wait);
+    p_lua_pushnumber(L, (double)uiguard_wait_refusals());
+    if (n) {
+        p_lua_pushlstring(L, out, (size_t)n);
+    } else {
+        p_lua_pushnil(L);
+    }
+    return 3;
+}
 /* gate.ui_guard_status(): the guard's status row, nil when it is not armed. */
 static int lua_ui_guard_status(lua_State *L) {
     static char out[4096];

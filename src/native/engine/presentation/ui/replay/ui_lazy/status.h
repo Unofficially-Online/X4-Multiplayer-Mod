@@ -68,6 +68,7 @@ static void ul_display_status(status_row *row) {
                                    ul_display_target[UL_CARGO_AFTER]);
     status_u64(row, "reservedlooks", ul_reserves.looks);
     status_u64(row, "reservedleft", ul_reserves.left);
+    status_u64(row, "early", ul_early);
 }
 /* The ui_lazy_status row; the length, 0 when it does not fit. */
 static int ul_status(char *out, size_t cap) {

@@ -91,6 +91,7 @@ fn clear_counters() {
     c_api::clear_money();
     c_api::clear_reserved();
     STATE.display_blocked.set(0);
+    STATE.early.set(0);
     STATE.display_passed.set(0);
     STATE.display_target.fill(0);
 }

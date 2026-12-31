@@ -132,7 +132,12 @@
            precursor the first gave), toward every NPC faction: a continued session has no kits, and a game saved
            before the start licences (rk24: the Terran cadet's slot without outercore_access, no Terran story offer)
            gets them here; a new session's start standings come after this step and give theirs in 'reputation'. A slot
-           with standings of its own (own=1) has none set yet: each of its 'reputation' steps gives that faction's. -->
+           with standings of its own (own=1) has none set yet: each of its 'reputation' steps gives that faction's.
+           The two ranks of a ceremony are free licences too, and X4 gives them at the ceremony, to player 1 at no load.
+           A company this game knows (the mark is the look's for lost promotions, native_gate_quiet_playerreputation.xml)
+           gets none here: its promotion waits or is asked for again. A new company's, one whose standings were set just
+           now, and a save from before that look: here as before. -->
+      <set_value name="$ranks" exact="$changed gt 0 or @md.$X4LAN_Missed.{'$known_' + $f.id} != true"/>
       <set_value name="$licences" exact="0"/>
       <do_all exact="if $a.$own == 1 then 0 else 2">
        <do_all exact="lookup.faction.count" counter="$i">
@@ -140,7 +145,7 @@
         <do_if value="$o != faction.player and $o != $f and not @State.$isPool.{'$' + $o.id}">
          <do_all exact="$o.licences.count" counter="$li">
           <set_value name="$lic" exact="$o.licences.{$li}"/>
-          <do_if value="not $f.haslicence.{$lic} and $f.canholdlicence.{$lic} and $lic.price == 0">
+          <do_if value="not $f.haslicence.{$lic} and $f.canholdlicence.{$lic} and $lic.price == 0 and ($ranks or ($lic.type != 'ceremonyfriend' and $lic.type != 'ceremonyally'))">
            <add_licence faction="$f" licence="$lic"/>
            <set_value name="$licences" operation="add"/>
           </do_if>
@@ -148,7 +153,7 @@
         </do_if>
        </do_all>
       </do_all>
-      <set_value name="$detail" exact="'known=%s active=%s mirrored=%s licences=%s xenon=%s argon=%s'.[$f.knowntoplayer, $f.isactive, $changed, $licences, $f.relationto.{faction.xenon}, $f.relationto.{faction.argon}]"/>
+      <set_value name="$detail" exact="'known=%s active=%s mirrored=%s licences=%s ranks=%s xenon=%s argon=%s'.[$f.knowntoplayer, $f.isactive, $changed, $licences, $ranks, $f.relationto.{faction.xenon}, $f.relationto.{faction.argon}]"/>
       <set_value name="$result" exact="if $f.knowntoplayer and $f.isactive then 'applied' else 'refused_faction_state'"/>
      </do_else>
     </do_elseif>

@@ -146,7 +146,12 @@ static uint64_t tuf_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2
         uint64_t v = a[i];
         switch (c->spec[i]) {
             case 'I':
+            case 'C':
                 tuf_cat(out, cap, "%llx;", (unsigned long long)v);
+                break;
+            case 'U':
+            case 'u':
+                tuf_cat(out, cap, "u%llx;", (unsigned long long)v);
                 break;
             case 'r':
                 tuf_cat(out, cap, "r%d;", (int)(int32_t)v);
@@ -160,6 +165,12 @@ static uint64_t tuf_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2
                 break;
             case 'b':
                 tuf_cat(out, cap, "b%u;", (unsigned)(v & 0xff));
+                break;
+            case 'P':
+                for (unsigned e = 0; e < UIFAC_PLACE; e++) {
+                    tuf_cat(out, cap, "%s%g", e ? "/" : "P", (double)((const float *)(uintptr_t)v)[e]);
+                }
+                tuf_cat(out, cap, ";");
                 break;
             case 'B': {
                 const uifac_blacklist *b = (const uifac_blacklist *)(uintptr_t)v;
@@ -197,6 +208,18 @@ static uint64_t tuf_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2
             case 'L': {
                 const uifac_logo *l = (const uifac_logo *)(uintptr_t)v;
                 tuf_cat(out, cap, "L%s/%s/%u;", tuf_s(l->file), tuf_s(l->icon), l->ispersonal);
+                break;
+            }
+            case 'q':
+                tuf_cat(out, cap, "q%u;", (unsigned)v);
+                break;
+            case 'W': {
+                const uifac_weapon *w = (const uifac_weapon *)(uintptr_t)v;
+                tuf_cat(out, cap, "W%u:", (unsigned)a[i + 1]);
+                for (uint32_t e = 0; e < (uint32_t)a[i + 1]; e++) {
+                    tuf_cat(out, cap, "%s%s%c", w[e].id, w[e].name ? w[e].name : "", w[e].active ? '+' : '-');
+                }
+                tuf_cat(out, cap, ";");
                 break;
             }
             case 'O': {
@@ -278,12 +301,28 @@ TUF(39)
 TUF(40)
 TUF(41)
 TUF(42)
+TUF(43)
+TUF(44)
+TUF(45)
+TUF(46)
+TUF(47)
+TUF(48)
+TUF(49)
+TUF(50)
+TUF(51)
+TUF(52)
+TUF(53)
+TUF(54)
+TUF(55)
+TUF(56)
 static const uifac_call_fn tuf_fns[] = {
         tuf_fn_0,  tuf_fn_1,  tuf_fn_2,  tuf_fn_3,  tuf_fn_4,  tuf_fn_5,  tuf_fn_6,  tuf_fn_7,  tuf_fn_8,
         tuf_fn_9,  tuf_fn_10, tuf_fn_11, tuf_fn_12, tuf_fn_13, tuf_fn_14, tuf_fn_15, tuf_fn_16, tuf_fn_17,
         tuf_fn_18, tuf_fn_19, tuf_fn_20, tuf_fn_21, tuf_fn_22, tuf_fn_23, tuf_fn_24, tuf_fn_25, tuf_fn_26,
         tuf_fn_27, tuf_fn_28, tuf_fn_29, tuf_fn_30, tuf_fn_31, tuf_fn_32, tuf_fn_33, tuf_fn_34, tuf_fn_35,
-        tuf_fn_36, tuf_fn_37, tuf_fn_38, tuf_fn_39, tuf_fn_40, tuf_fn_41, tuf_fn_42,
+        tuf_fn_36, tuf_fn_37, tuf_fn_38, tuf_fn_39, tuf_fn_40, tuf_fn_41, tuf_fn_42, tuf_fn_43, tuf_fn_44,
+        tuf_fn_45, tuf_fn_46, tuf_fn_47, tuf_fn_48, tuf_fn_49, tuf_fn_50, tuf_fn_51, tuf_fn_52, tuf_fn_53,
+        tuf_fn_54, tuf_fn_55, tuf_fn_56,
 };
 _Static_assert(sizeof(tuf_fns) / sizeof(*tuf_fns) == UIFAC_CLAIMS, "a stand-in per claim");
 static float tuf_level, tuf_resupply;
@@ -311,6 +350,12 @@ static void tuf_boost_fn(uint64_t id, const char *faction, const char *reason, f
     tuf_cat(tuf_seen[c], sizeof(tuf_seen[c]), "%llx;'%s';'%s';f%.3f;f%.3f;d%.1f;", (unsigned long long)id,
             tuf_s(faction), tuf_s(reason), (double)value, (double)decay, delay);
 }
+/* SetDockingBayReservation: the double arrives in xmm1. */
+static void tuf_hold_fn(uint64_t pad, double seconds) {
+    const unsigned c = tuf_claim("SetDockingBayReservation");
+    ++tuf_calls[c];
+    snprintf(tuf_seen[c], sizeof(tuf_seen[c]), "%llx;h%.1f;", (unsigned long long)pad, seconds);
+}
 /* X4's readers of a rule: what they were asked for. */
 static uint64_t tuf_read_into;
 static int32_t tuf_read_id;
@@ -336,6 +381,7 @@ static void tuf_table_build(void) {
                        : i == UIFAC_CLAIMS + 2                   ? (void *)tuf_counts_fn
                        : i == UIFAC_CLAIMS                       ? (void *)tuf_fn_0
                        : !strcmp(uifac_claims[i].spec, "IFsffd") ? (void *)tuf_boost_fn
+                       : !strcmp(uifac_claims[i].spec, "Ih")     ? (void *)tuf_hold_fn
                        : uifac_claims[i].spec[0] == 'f'          ? (void *)tuf_level_fn
                        : uifac_claims[i].spec[1] == 'f'          ? (void *)tuf_resupply_fn
                                                                  : (void *)tuf_fns[i];
@@ -354,6 +400,11 @@ static void tuf_table_build(void) {
         e->kind = UIGUARD_FFI;
         e->group = i > UIFAC_CLAIMS ? UIGUARD_G_READS : UIGUARD_G_FACTION;
         e->checkonly = -1;
+        if (i < UIFAC_CLAIMS && uifac_claims[i].spec[0] == 'H') {
+            e->ret = UIGUARD_RET_STRUCT;
+            e->size = 40;
+            e->strings = 3;
+        }
         e->prefix = 5;
         memcpy(e->bytes, pro, 5);
         e->pin = 5;
@@ -378,6 +429,10 @@ typedef void (*tuf_supply_fn)(uint64_t, const uifac_supply *, uint32_t);
 typedef void (*tuf_group_role_fn)(uint64_t, int, const char *);
 typedef void (*tuf_group_flag_fn)(uint64_t, int, unsigned char);
 typedef void (*tuf_named_fn)(uint64_t, const char *);
+typedef void (*tuf_weapons_t)(uint64_t, size_t, unsigned char, const uifac_weapon *, uint32_t);
+typedef void (*tuf_hold_t)(uint64_t, double);
+typedef void *(*tuf_formation_t)(void *, uint64_t, const char *);
+typedef void (*tuf_war_t)(const char *, const char *, float);
 typedef void (*tuf_boost_t)(uint64_t, const char *, const char *, float, float, double);
 /* The wire this client queued, in order; then the queue is empty. */
 typedef struct {
@@ -864,6 +919,313 @@ static void test_ui_faction(void) {
         uirep_ui_depth = 0;
         tuf_take_queue();
     }
+    /* Lost ships: the switch of a fleet's leader, and the calls about a ship that waits to be built again. X4's map of
+     * the fleets holds the player's with one such ship, then slot 2's with two. */
+    {
+        enum { THEIRS = 0x40007, OURS = 0x80009, ITS = 0x4000b, NOBODYS = 0x40099 };
+        const uint64_t ship = 0x7002, unknown = 0x7999;
+        uint64_t units[2][2] = {{THEIRS, 0}, {OURS, ITS}};
+        unsigned char head[UIFAC_FLEET_UNITS_END + 8] = {0}, nodes[2][sizeof(head)] = {{0}};
+        for (unsigned i = 0; i < 2; i++) {
+            const void *link[] = {i ? nodes[0] : head, NULL, i ? NULL : nodes[1]};
+            const void *fleet[] = {tuf_fac[i], units[i], units[i] + 1 + i};
+            memcpy(nodes[i], link, sizeof(link));
+            memcpy(nodes[i] + UIFAC_FLEET_COMPANY, fleet, sizeof(fleet));
+        }
+        unsigned char *first = nodes[0], *map = head;
+        memcpy(head + UIFAC_N_LEFT, &first, 8);
+        memcpy(head + UIFAC_N_KEY, &first, 8);
+        const uifac_call_fn lead = (uifac_call_fn)tuf_entry("SetFleetUnitCommander"),
+                            add = (uifac_call_fn)tuf_entry("AddFleetUnitSubordinate"),
+                            end = (uifac_call_fn)tuf_entry("RemoveFleetUnit");
+        tuf_reset_counts();
+        tuf_client_reset();
+        uirep_ui_depth = 1;
+        end(THEIRS, 0, 0, 0, 0, 0); /* no fleet at all */
+        assert(!uirep_queue_count);
+        memcpy(region + UIFAC_FLEETS, &map, 8);
+        ((uifac_call_fn)tuf_entry("SetFleetManagement"))(ship, 1, 0, 0, 0, 0);
+        lead(OURS, ship, 0, 3, 0, 0);
+        lead(OURS, 0, ITS, 4, 0, 0);
+        add(ITS, 0, OURS, 5, 0, 0);
+        ((tuf_group_role_fn)tuf_entry("SetFleetUnitSubordinateGroupAssignment"))(ITS, 5, "attack");
+        ((uifac_call_fn)tuf_entry("ReassignControllableToFleetUnit"))(ship, ITS, 2, 0, 0, 0);
+        end(THEIRS, 0, 0, 0, 0, 0);
+        assert(uirep_queue_count == 7);
+        char rows[512];
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        end(0, 0, 0, 0, 0, 0);
+        end(NOBODYS, 0, 0, 0, 0, 0);
+        lead(NOBODYS, ship, 0, 1, 0, 0);
+        lead(OURS, ship, NOBODYS, 1, 0, 0);
+        lead(OURS, unknown, 0, 1, 0, 0);
+        assert(uirep_queue_count == 7 && uifac_refusals_text(rows, sizeof(rows)) &&
+               strstr(rows, "RemoveFleetUnit:unmapped") && strstr(rows, "SetFleetUnitCommander:unmapped"));
+        for (unsigned i = 0; i < UIFAC_CLAIMS; i++) {
+            assert(!tuf_calls[i]);
+        }
+        uirep_ui_depth = 0;
+        tuf_take_queue();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1);
+        assert(!strcmp(tuf_rows, "SetFleetManagement scope|SetFleetUnitCommander scope|SetFleetUnitCommander scope|"
+                                 "AddFleetUnitSubordinate scope|SetFleetUnitSubordinateGroupAssignment scope|"
+                                 "ReassignControllableToFleetUnit scope|RemoveFleetUnit skipped=not_owner|"));
+        assert(!strcmp(tuf_seen[tuf_claim("SetFleetManagement")], "7002;b1;") &&
+               tuf_seen_faction[tuf_claim("SetFleetManagement")] == tuf_fac[1]);
+        assert(tuf_calls[tuf_claim("SetFleetUnitCommander")] == 2 &&
+               !strcmp(tuf_seen[tuf_claim("SetFleetUnitCommander")], "u80009;0;u4000b;i4;"));
+        assert(!strcmp(tuf_seen[tuf_claim("AddFleetUnitSubordinate")], "u4000b;0;u80009;i5;"));
+        assert(!strcmp(tuf_seen[tuf_claim("SetFleetUnitSubordinateGroupAssignment")],
+                       "u4000b;i5;'attack';"));
+        assert(!strcmp(tuf_seen[tuf_claim("ReassignControllableToFleetUnit")], "7002;u4000b;i2;"));
+        /* The Lua half is asked about the commander when there is one. */
+        for (unsigned i = 1; i <= 2; i++) {
+            const char *why = NULL, *name = NULL;
+            uint64_t subject = 0;
+            tuf_client_reset();
+            assert(uifac_part(2, tuf_wire[i].data, tuf_wire[i].length, &why) == 1);
+            assert(uifac_ready_subject(2, &name, &subject) == (i == 1) && subject == (i == 1 ? ship : 0));
+        }
+        /* Slot 1 may not touch slot 2's. One of them was built before the call ran: gone, the same everywhere. */
+        tuf_client_reset();
+        assert(tuf_apply(1, "player", NULL) == 1 &&
+               strstr(tuf_rows, "|SetFleetUnitCommander skipped=not_owner|") && strstr(tuf_rows, "|RemoveFleetUnit|"));
+        const uint64_t *shorter = units[1] + 1;
+        memcpy(nodes[1] + UIFAC_FLEET_UNITS_END, &shorter, 8);
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1);
+        assert(strstr(tuf_rows, "|SetFleetUnitCommander scope|SetFleetUnitCommander skipped=gone|"
+                                "AddFleetUnitSubordinate skipped=gone|") &&
+               strstr(tuf_rows, "|ReassignControllableToFleetUnit skipped=gone|"));
+        /* No number where one must stand, and a byte that is neither none nor one: malformed. */
+        const tuf_event keep = tuf_wire[0];
+        tuf_wire[0] = tuf_wire[6];
+        memset(tuf_wire[0].data + UIFAC_PART_HEAD + 1, 0, 8);
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == -2 && !strcmp(tuf_rows, "part:ui_faction_record|"));
+        tuf_wire[0] = tuf_wire[1];
+        tuf_wire[0].data[UIFAC_PART_HEAD + 1 + 8] = 2;
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == -2 && !strcmp(tuf_rows, "part:ui_faction_record|"));
+        tuf_wire[0] = keep;
+        memset(region + UIFAC_FLEETS, 0, 8);
+    }
+    /* Position defence: the place a wing's group holds, in a sector that is nobody's or in none, and its ships'
+     * way back. */
+    {
+        const uint64_t ship = 0x7002, sector = 0x7004, unknown = 0x7999;
+        const float place[UIFAC_PLACE] = {1500, -2, 3, 0, 0.25f, -1};
+        const uifac_call_fn hold = (uifac_call_fn)tuf_entry("SetSubordinateGroupProtectedLocation"),
+                            back = (uifac_call_fn)tuf_entry("ReleaseDetachedSubordinateGroup");
+        const char *const seen = tuf_seen[tuf_claim("SetSubordinateGroupProtectedLocation")];
+        char rows[512];
+        tuf_reset_counts();
+        tuf_client_reset();
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        uirep_ui_depth = 1;
+        hold(ship, 3, sector, (uint64_t)(uintptr_t)place, 0, 0);
+        hold(ship, 4, 0, (uint64_t)(uintptr_t)place, 0, 0);
+        back(ship, 4, 0, 0, 0, 0);
+        assert(uirep_queue_count == 3);
+        hold(ship, 3, unknown, (uint64_t)(uintptr_t)place, 0, 0);
+        hold(ship, 3, sector, 0, 0, 0);
+        uirep_ui_depth = 0;
+        assert(uirep_queue_count == 3 && uifac_refusals_text(rows, sizeof(rows)) &&
+               strstr(rows, "SetSubordinateGroupProtectedLocation:unmapped") &&
+               strstr(rows, "SetSubordinateGroupProtectedLocation:memory"));
+        tuf_take_queue();
+        tuf_wire_count = 1;
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 &&
+               !strcmp(tuf_rows, "SetSubordinateGroupProtectedLocation scope|") &&
+               !strcmp(seen, "7002;i3;7004;P1500/-2/3/0/0.25/-1;"));
+        tuf_wire_count = 3;
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 && !strcmp(seen, "7002;i4;0;P1500/-2/3/0/0.25/-1;") &&
+               !strcmp(tuf_seen[tuf_claim("ReleaseDetachedSubordinateGroup")], "7002;i4;"));
+        /* The sector is not there: skipped, the same everywhere. Its reference is behind the ship's, the group and
+         * the byte that says there is one. */
+        tuf_wire_count = 1;
+        tuf_wire[0].data[UIFAC_PART_HEAD + 1 + UIREP_REF + 4 + 1 + 3] ^= 0x80;
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 &&
+               !strcmp(tuf_rows, "SetSubordinateGroupProtectedLocation skipped=gone|"));
+    }
+    /* A fleet's logo: by its leader; none is an empty file, no file at all is refused. */
+    {
+        const uint64_t ship = 0x7002;
+        const uifac_call_fn paint = (uifac_call_fn)tuf_entry("SetFleetLogo");
+        const char *const seen = tuf_seen[tuf_claim("SetFleetLogo")];
+        const uifac_logo wolf = {.file = "wolf.dds", .icon = "logo_wolf", .ispersonal = 0},
+                         own = {.file = "my own.dds", .icon = "logo_own", .ispersonal = 1},
+                         none = {.file = "", .icon = "", .ispersonal = 0},
+                         bad = {.file = NULL, .icon = "", .ispersonal = 0};
+        char rows[512];
+        tuf_reset_counts();
+        tuf_client_reset();
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        uirep_ui_depth = 1;
+        paint(ship, (uint64_t)(uintptr_t)&wolf, 0, 0, 0, 0);
+        paint(ship, (uint64_t)(uintptr_t)&own, 0, 0, 0, 0);
+        paint(ship, (uint64_t)(uintptr_t)&none, 0, 0, 0, 0);
+        const unsigned parts = uirep_queue_count;
+        paint(ship, (uint64_t)(uintptr_t)&bad, 0, 0, 0, 0);
+        uirep_ui_depth = 0;
+        assert(parts && uirep_queue_count == parts && uifac_refusals_text(rows, sizeof(rows)) &&
+               strstr(rows, "SetFleetLogo:"));
+        tuf_take_queue();
+        assert(tuf_apply(1, "player", NULL) == 1 && !strcmp(tuf_rows, "SetFleetLogo|SetFleetLogo|SetFleetLogo|") &&
+               !strcmp(seen, "7002;L//0;"));
+        for (unsigned i = 0; i < tuf_wire_count; i++) { /* the last record gone: the player's own file */
+            if (tuf_wire[i].data[0] == tuf_wire[tuf_wire_count - 1].data[0]) {
+                tuf_wire_count = i;
+            }
+        }
+        tuf_client_reset();
+        assert(tuf_apply(1, "player", NULL) == 1 && !strcmp(tuf_rows, "SetFleetLogo|SetFleetLogo|") &&
+               !strcmp(seen, "7002;Lmy own.dds/logo_own/1;"));
+    }
+    /* "Declare war": X4's own step against a faction of X4, else refused at the click. The Lua half makes the call. */
+    {
+        const unsigned claim = tuf_claim("SetFactionRelationToPlayerFaction");
+        const tuf_war_t war = (tuf_war_t)tuf_entry("SetFactionRelationToPlayerFaction");
+        char rows[1024];
+        tuf_reset_counts();
+        tuf_client_reset();
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        uirep_ui_depth = 1;
+        war("argon", "wardeclaration", -0.32f);
+        assert(uirep_queue_count == 1);
+        war("argon", "wardeclaration", -0.33f);
+        war("argon", "wardeclaration", 1.0f);
+        war("argon", "wardeclarations", -0.32f);
+        war("argon", NULL, -0.32f);
+        assert(uifac_refusals_text(rows, sizeof(rows)));
+        const char *at = rows;
+        for (unsigned i = 0; i < 4; i++) {
+            at = strstr(at, "SetFactionRelationToPlayerFaction:no_war");
+            assert(at++);
+        }
+        war("player", "wardeclaration", -0.32f);
+        war("x4lan_player2", "wardeclaration", -0.32f);
+        war("x4lan_player8", "wardeclaration", -0.32f);
+        assert(uifac_refusals_text(rows, sizeof(rows)));
+        at = rows;
+        for (unsigned i = 0; i < 3; i++) {
+            at = strstr(at, "SetFactionRelationToPlayerFaction:company");
+            assert(at++);
+        }
+        war(NULL, "wardeclaration", -0.32f);
+        uirep_ui_depth = 0;
+        assert(uirep_queue_count == 1 && uifac_refusals_text(rows, sizeof(rows)) &&
+               strstr(rows, "SetFactionRelationToPlayerFaction:string"));
+        tuf_take_queue();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 && !tuf_calls[claim] && !uitrade_scope_open &&
+               !strcmp(tuf_rows, "SetFactionRelationToPlayerFaction says=argon|"));
+    }
+    /* The weapons for an order or by default: the list whole, the order at the place it has when the call runs. */
+    {
+        const uint64_t ship = 0x7002;
+        const char *const seen = tuf_seen[tuf_claim("SetAllowedWeaponSystems")];
+        const tuf_weapons_t allow = (tuf_weapons_t)tuf_entry("SetAllowedWeaponSystems");
+        const uifac_weapon list[] = {{.id = "missile", .active = 1},
+                                     {.id = "torpedo", .active = 0},
+                                     {.id = "beam", .active = 1}},
+                           bad[] = {{.id = "missile", .active = 1}, {.id = NULL, .active = 1}};
+        char rows[512];
+        tuf_reset_counts();
+        tuf_client_reset();
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        uirep_ui_depth = 1;
+        allow(ship, 2, 0, list, 3);
+        assert(uirep_queue_count == 1);
+        allow(ship, 2, 0, bad, 2);
+        allow(ship, (size_t)1 << 32, 0, list, 3);
+        uirep_ui_depth = 0;
+        assert(uirep_queue_count == 1 && uifac_refusals_text(rows, sizeof(rows)) &&
+               strstr(rows, "SetAllowedWeaponSystems:string") && strstr(rows, "SetAllowedWeaponSystems:index"));
+        tuf_take_queue();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 && !strcmp(tuf_rows, "SetAllowedWeaponSystems scope|") &&
+               !strcmp(seen, "7002;q2;b0;W3:missile+torpedo-beam+;"));
+        uirep_ui_depth = 1;
+        allow(ship, 0, 1, list, 1);
+        allow(ship, 0, 1, NULL, 0);
+        uirep_ui_depth = 0;
+        tuf_take_queue();
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 && !strcmp(seen, "7002;q0;b1;W0:;"));
+        tuf_wire_count = 1;
+        tuf_client_reset();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 && !strcmp(seen, "7002;q0;b1;W1:missile+;"));
+    }
+    /* A pad asked for every 4 s while a page is open: one word, and another when that one is running out; the pad
+     * may be anybody's. */
+    {
+        const uint64_t pad = 0x7004, other = 0x7005, was = stats.issued;
+        const char *const seen = tuf_seen[tuf_claim("SetDockingBayReservation")];
+        const tuf_hold_t hold = (tuf_hold_t)tuf_entry("SetDockingBayReservation");
+        const uifac_call_fn back = (uifac_call_fn)tuf_entry("RemoveDockingBayReservation");
+        char rows[512];
+        tuf_reset_counts();
+        tuf_client_reset();
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        uirep_ui_depth = 1;
+        for (unsigned step = 0; step < 500; step += 120) {
+            stats.issued = was + step;
+            hold(pad, 5.0);
+        }
+        assert(uirep_queue_count == 1 && !uifac_refusals_text(rows, sizeof(rows)));
+        stats.issued = was + 600;
+        hold(pad, 5.0);
+        assert(uirep_queue_count == 2);
+        hold(other, 5.0);
+        assert(uirep_queue_count == 3);
+        hold(other, 5.0);
+        back(other, 0, 0, 0, 0, 0);
+        assert(uirep_queue_count == 4);
+        hold(other, 5.0); /* given back: a new word */
+        assert(uirep_queue_count == 5);
+        hold(pad, 0.0);
+        hold(pad, 1e9);
+        uirep_ui_depth = 0;
+        assert(uirep_queue_count == 5 && uifac_refusals_text(rows, sizeof(rows)) &&
+               strstr(rows, "SetDockingBayReservation:duration"));
+        tuf_take_queue();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 &&
+               !strcmp(tuf_rows, "SetDockingBayReservation scope|SetDockingBayReservation scope|"
+                                 "SetDockingBayReservation scope|RemoveDockingBayReservation scope|"
+                                 "SetDockingBayReservation scope|") &&
+               !strcmp(seen, "7005;h40.0;") &&
+               !strcmp(tuf_seen[tuf_claim("RemoveDockingBayReservation")], "7005;"));
+        stats.issued = was;
+    }
+    /* A wing's formation: the page gets an empty struct, captured or refused; the Lua half makes the call. */
+    {
+        const tuf_formation_t shape = (tuf_formation_t)tuf_entry("SetFormationShape");
+        struct {
+            const char *shape, *name;
+            uint32_t skill;
+            float radius;
+            unsigned char roll[8];
+            size_t line;
+        } info;
+        char rows[512];
+        _Static_assert(sizeof(info) == 40, "UIFormationInfo");
+        tuf_reset_counts();
+        tuf_client_reset();
+        (void)uifac_refusals_text(rows, sizeof(rows));
+        uirep_ui_depth = 1;
+        for (unsigned turn = 0; turn < 2; turn++) {
+            memset(&info, 0xcc, sizeof(info));
+            assert(shape(&info, 0x7002, turn ? NULL : "delta") == &info);
+            assert(info.shape && !info.shape[0] && info.name && !info.name[0] && !info.skill && !info.line);
+            assert(uirep_queue_count == 1);
+        }
+        uirep_ui_depth = 0;
+        assert(uifac_refusals_text(rows, sizeof(rows)) && strstr(rows, "SetFormationShape:string"));
+        tuf_take_queue();
+        assert(tuf_apply(2, "x4lan_player2", NULL) == 1 && !tuf_calls[tuf_claim("SetFormationShape")] &&
+               !strcmp(tuf_rows, "SetFormationShape says=delta|"));
+    }
     /* A create X4 answers with 0: what names its token is skipped (depends), the same everywhere. */
     tuf_reset_counts();
     tuf_client_reset();
@@ -1063,7 +1425,7 @@ static void test_ui_faction(void) {
     {
         char text[512];
         assert(uifac_status(text, sizeof(text)) && strstr(text, "ui_faction=armed") &&
-               strstr(text, "claims=43"));
+               strstr(text, "claims=57"));
     }
     /* The probe's own frame and an apply pass to X4's function; a query-free claim never declines in a local phase. */
     tuf_reset_counts();
@@ -1129,13 +1491,18 @@ static void test_ui_faction_native_image(const char *path) {
             }
         }
         assert(e && test_uiguard_export(image, dir, e->name) == x4_rva(e->rva) && !e->covered &&
-               e->checkonly < 0 && e->ret == UIGUARD_RET_ZERO);
+               e->checkonly < 0 &&
+               e->ret == (uifac_claims[c].spec[0] == 'H' ? UIGUARD_RET_STRUCT : UIGUARD_RET_ZERO));
         assert(e->group == UIGUARD_G_FACTION || e->group == UIGUARD_G_FLEET || e->group == UIGUARD_G_TRADE ||
                (e->group == UIGUARD_G_CONFLICT &&
-                !strcmp(e->name, "SetRelationBoostToFaction"))); /* "Mark as hostile" */
+                !strcmp(e->name, "SetRelationBoostToFaction")) || /* "Mark as hostile" */
+               (e->group == UIGUARD_G_FLIGHT && (!strcmp(e->name, "SetAllowedWeaponSystems") ||
+                                                 strstr(e->name, "DockingBayReservation"))) ||
+               (e->group == UIGUARD_G_CHEAT &&
+                !strcmp(e->name, "SetFactionRelationToPlayerFaction"))); /* "Declare war" */
         for (unsigned i = 0; uifac_claims[c].spec[i]; i++) {
             if (uifac_claims[c].spec[i] == 'I') {
-                assert(uifac_claims[c].subject == (signed char)i); /* the only component is the subject */
+                assert(uifac_claims[c].subject == (signed char)i); /* one that must be there is the subject */
             }
         }
     }

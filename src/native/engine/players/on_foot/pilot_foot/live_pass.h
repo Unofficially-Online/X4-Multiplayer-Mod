@@ -103,7 +103,7 @@ static void pfoot_k1_reconcile(void) {
     if (pfoot_k1_held > 0 && !own) {
         (void)pstk_record_event(PSTK_SPACE, 8, 0u);
         pfoot_k1_held = 0;
-    } else if (pfoot_k1_held < 0 && own) {
+    } else if (pfoot_k1_held < 0 && pfoot_own_flies()) {
         (void)pstk_record_event(PSTK_SPACE, 8, 1u);
         pfoot_k1_held = 0;
     }
@@ -127,7 +127,7 @@ static void pfoot_k1_reconcile(void) {
         if (pfoot_k1_held > 0 && own && *requested) {
             *requested = 0;
             InterlockedIncrement64(&pfoot_k1_turned);
-        } else if (pfoot_k1_held < 0 && !own && !*requested) {
+        } else if (pfoot_k1_held < 0 && !pfoot_own_flies() && !*requested) {
             *requested = 1;
             InterlockedIncrement64(&pfoot_k1_turned);
         }

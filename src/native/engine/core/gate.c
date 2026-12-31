@@ -860,6 +860,8 @@ static int lua_fast_reads(lua_State *L) {
 #include "diagnostics/lua/status_row_lua.h"
 #include "presentation/render/lua/picture_wait_lua.h"
 #include "presentation/render/lua/framegen_left_lua.h"
+#include "presentation/ui/lua/held_sound_lua.h"
+#include "presentation/ui/lua/call_open_lua.h"
 #include "determinism/threads/lua/worker_layout_lua.h"
 #include "core/lua/scope_flags_lua.h"
 #include "determinism/navigation/lua/path_budget_lua.h"

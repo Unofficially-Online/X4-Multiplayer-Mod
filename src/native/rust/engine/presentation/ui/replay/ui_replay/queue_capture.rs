@@ -39,6 +39,14 @@ fn check_only_at(spec: &[u8]) -> Option<usize> {
     spec.iter().position(|&letter| letter == b'k')
 }
 
+/// The menu's own question to X4 (check only), with the points as X4 has them (uirep_queue_ask).
+fn ask(hook_index: u32, spec: &[u8], args: &mut [u64; ARGS]) -> u64 {
+    if let Some(i) = spec.iter().position(|&letter| letter == b'p') {
+        args[i] = u64::from(c_api::point_number(c_api::capture_slot(), args[i] as u32));
+    }
+    c_api::forward(hook_index, args)
+}
+
 /// One hooked queue editor call (uirep_queue_call): captured as an event of this client's slot with the
 /// answer the call gives at once, or passed to X4 as it is (no capture now, a query, no spec).
 pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
@@ -51,7 +59,7 @@ pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
     if let Some(k) = check_only
         && args[k] & 0xff != 0
     {
-        return c_api::forward(hook_index, args); // a query changes nothing
+        return ask(hook_index, spec, args); // a query changes nothing
     }
     let mut data = [0u8; EVENT_MAX];
     let mut n = 0;
@@ -62,6 +70,9 @@ pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
     data[n + 1] = seen as u8;
     data[n + 2] = (seen >> 8) as u8;
     n += 3;
+    if c_api::points_closed(hook_index, c_api::capture_slot()) {
+        why = Some(&OWN_POINTS);
+    }
     for (i, &letter) in spec.iter().enumerate() {
         if why.is_some() {
             break;
@@ -81,16 +92,23 @@ pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
                     n += REF;
                 }
             }
-            b'q' => {
+            b'q' | b'o' => {
                 if args[i] > 0xffff_ffff {
                     why = Some(&INDEX);
                 } else {
                     data[n..n + 4].copy_from_slice(&(args[i] as u32).to_le_bytes());
                     n += 4;
+                    if letter == b'o' {
+                        // 0: an order made in this same breath, known by its predicted place
+                        let number = c_api::order_number(args[0], args[i] as u32);
+                        data[n..n + 8].copy_from_slice(&number.to_le_bytes());
+                        n += 8;
+                    }
                 }
             }
-            b'u' => {
-                // a uint32_t argument: the register's upper half is not part of it
+            b'u' | b'p' => {
+                // a uint32_t argument: the register's upper half is not part of it; a point as the menu counts it: whose
+                // band it is in, the apply knows from the slot
                 data[n..n + 4].copy_from_slice(&(args[i] as u32).to_le_bytes());
                 n += 4;
             }
@@ -145,7 +163,7 @@ pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
         && let Some(k) = check_only
     {
         args[k] = 1;
-        return c_api::forward(hook_index, args);
+        return ask(hook_index, spec, args);
     }
     u64::from(returns == answer::ONE)
 }
@@ -154,6 +172,8 @@ pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
 static UNMAPPED: CText = CText::of(c"unmapped");
 /// A player's ship or one a player holds a post on.
 static SLOT_SHIP: CText = CText::of(c"slot_ship");
+/// A coordination point while the players have companies of their own.
+static OWN_POINTS: CText = CText::of(c"own_points");
 /// An index wider than 32 bits.
 static INDEX: CText = CText::of(c"index");
 /// A text argument missing or too long.

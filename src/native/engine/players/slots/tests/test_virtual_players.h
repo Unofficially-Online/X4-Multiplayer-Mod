@@ -443,6 +443,12 @@ static void **test_vps_factory(void *universe, void **out, void *parent, void *c
     if (test_vps_variant == 5) {
         X4P(0x2f4b6f4)[0] ^= 1; /* a guard byte outside the block */
     }
+    if (test_vps_variant == 6) {
+        ++*(int *)(p1 + 0x40); /* another thread of X4 took player 1 for a moment */
+    }
+    if (test_vps_variant == 7) {
+        --*(int *)(p1 + 0x40); /* another thread gave back what it held at the first look */
+    }
     *out = test_vps_p2;
     return out;
 }
@@ -548,6 +554,20 @@ static void test_vps_construct(void) {
     assert(!vpl_pass_using(5, base) && !strcmp(vps_why, "construct_fault") && test_vps_rng == 0x1234);
     memcpy(&now, test_vps_universe + VPS_SINGLETON, 8);
     assert(now == p1);
+    /* Another thread holds player 1 for a moment, at the second look or at the first: built all the same, counted. */
+    vps_refs_unlike = 0;
+    test_vps_setup(p1, 0, 3);
+    assert(vpl_pass_using(5, base) && vps_refs_before == 3 && vps_refs_after == 3 && !vps_refs_unlike);
+    test_vps_setup(p1, 6, 2);
+    assert(vpl_pass_using(5, base) && !strcmp(vps_stage, "constructed") && !strcmp(vps_why, "-"));
+    assert(vps_refs_before == 2 && vps_refs_after == 3 && vps_refs_unlike == 1);
+    memcpy(&now, test_vps_universe + VPS_SINGLETON, 8);
+    assert(now == p1 && test_vps_rng == 0x1234 && vpl_pass_using(6, base));
+    test_vps_setup(p1, 7, 3);
+    assert(vpl_pass_using(5, base) && vps_refs_before == 3 && vps_refs_after == 2 && vps_refs_unlike == 2);
+    /* Fewer left than it takes to begin: still a fault. */
+    test_vps_setup(p1, 7, 2);
+    assert(!vpl_pass_using(5, base) && !strcmp(vps_why, "p1_refs") && vps_refs_after == 1 && vps_refs_unlike == 2);
     /* Off: a pass never builds anything. */
     test_vps_setup(p1, 0, 2);
     vps_mode = 0;
@@ -555,7 +575,7 @@ static void test_vps_construct(void) {
     assert(vpl_pass_using(5, base) && vpl_pass_using(6, base) && !test_vps_calls);
     assert(vpl_status(text, sizeof(text)) > 0 && !strncmp(text, "mode=observe ", 13) &&
            !strstr(text, "spike="));
-    printf("virtual players construct spike tests PASS (restores, checks, %d refusals)\n", 13);
+    printf("virtual players construct spike tests PASS (restores, checks, %d refusals)\n", 14);
     test_vpl_reset();
 }
 /* The image regions on every build the gate accepts (x4/build_table.h): the slots' exchange, hash and first block

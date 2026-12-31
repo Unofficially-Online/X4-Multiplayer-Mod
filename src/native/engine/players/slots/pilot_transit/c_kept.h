@@ -57,6 +57,7 @@ static int ptran_install(void) {
     }
     memset(ptran_page, 0xcc, 64);
     ptran_write_trampoline(ptran_page);
+    ptran_field_write(ptran_page);
     if (!VirtualProtect(ptran_page, PTRAN_PAGE, PAGE_EXECUTE_READ, &ignored)) {
         ptran_why = "page";
         return 0;
@@ -72,12 +73,14 @@ static int ptran_install(void) {
         ptran_why = "site";
         return 0;
     }
+    ptran_field_install();
     return 1;
 }
 static void ptran_uninstall(void) {
     if (!ptran_installed) {
         return;
     }
+    ptran_field_uninstall();
     unsigned char original[5];
     ptran_original(original);
     if (pview_cas(PTRAN_GATE_SITE, ptran_patched, original, 5)) {
@@ -95,11 +98,12 @@ static int ptran_intact(void) {
 /* The tick check (core/gate.c, stop 236). */
 static const char *ptran_check_why = "-";
 static int ptran_check(void) {
-    if (ptran_intact()) {
+    const int gate = ptran_intact();
+    if (gate && ptran_field_intact()) {
         return 1;
     }
     if (!strcmp(ptran_check_why, "-")) {
-        ptran_check_why = "gate_site_lost";
+        ptran_check_why = gate ? "field_site_lost" : "gate_site_lost";
     }
     return 0;
 }

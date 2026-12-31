@@ -25,13 +25,16 @@ static void hitn_kept_read(void) {
     const DWORD got = GetEnvironmentVariableA("X4MP_HIT_KEPT", value, sizeof(value));
     hitn_kept_on = !(got == 1 && value[0] == '0');
 }
-/* A hit on slot's ship was blanked (UI thread, inside UpdateFlight). */
-static void hitn_kept_touch(hitn_projectile *e, unsigned char *bullet, unsigned slot, uint64_t tick) {
+_Static_assert(HITN_NAMES_STEPS > HITN_KEPT_TICKS, "a touch is in its list as long as its hit can count");
+/* A hit on slot's ship was blanked (UI thread, inside UpdateFlight); result still says where. */
+static void hitn_kept_touch(hitn_projectile *e, unsigned char *bullet, const unsigned char *result, unsigned slot,
+                            uint64_t tick) {
     if (!hitn_kept_on || !tick || hitn_through_mode == 2 || (e->flags & HITN_TOUCHED) || slot == e->shooter_slot) {
         return;
     }
     e->flags |= HITN_TOUCHED;
     ++hitn_kept;
+    hitn_names_touch(e->key, slot, result, tick);
     ((hitn_cancel_fn)(X4P(HITN_CANCEL)))(bullet, 0xeb);
     ((hitn_kill_fn)(X4P(HITN_KILL)))(bullet, HITN_KEPT_REASON, NULL, hitn_now() + HITN_KEPT_TICKS * gate_step_dt());
 }

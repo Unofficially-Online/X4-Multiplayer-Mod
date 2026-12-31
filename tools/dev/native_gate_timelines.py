@@ -115,6 +115,7 @@ WORLD = (('presidents_end', 'Timelines_States', 'PresidentsEnd_Unlock', ('presid
 # unlock list's heading and its ship / sector / cache line heads.
 TEXT_CLAIM_TITLE, TEXT_CLAIM, TEXT_CACHE_TITLE, TEXT_CACHE = '{30005,14200}', '{30005,14210}', '{30005,14400}', '{30005,14410}'
 TEXT_UNLOCKS, TEXT_SHIP, TEXT_SECTOR, TEXT_ITEM = '{30600,1301}', '{30600,1113}', '{30600,1114}', '{30600,1115}'
+NOTICE_LINES = 8   # X4 shows no more lines in one notification and writes an error (a player with every reward has ten and a title)
 
 
 def digit(key):
@@ -488,8 +489,12 @@ def slot_md(k):
        <set_value name="$Lines" exact="[{TEXT_UNLOCKS}]"/>
        <do_for_each name="$Line" in="$New">
         <append_to_list name="$Lines" exact="$Line"/>
+        <do_if value="$Lines.count == {NOTICE_LINES}">
+         <show_notification text="$Lines" sound="notification_generic"/>
+         <set_value name="$Lines" exact="[{TEXT_UNLOCKS}]"/>
+        </do_if>
        </do_for_each>
-       <show_notification text="$Lines" sound="notification_generic"/>
+       <do_if value="$Lines.count gt 1"><show_notification text="$Lines" sound="notification_generic"/></do_if>
       </do_if>
      </actions>
      <cues>

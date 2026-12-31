@@ -35,8 +35,8 @@ fn shown_add(cue_at: Address, id: u64, slot: u32) {
     STATE.shown.set_at(i, record);
 }
 
-/// The slot a frame of this cue's script shows for, 0 none; a record whose claim went goes with it (mpp_shown_of).
-pub fn shown_of(cue_at: Address) -> u32 {
+/// The slot this cue's own script is shown to, 0 none; a record whose claim went goes with it (mpp_shown_of).
+pub fn shown_script(cue_at: Address) -> u32 {
     let script = if STATE.shown_count.get() != 0 { cue_script(cue_at) } else { 0 };
     if script == 0 {
         return 0;

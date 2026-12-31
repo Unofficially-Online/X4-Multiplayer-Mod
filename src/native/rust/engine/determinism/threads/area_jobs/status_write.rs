@@ -1,5 +1,5 @@
 //! The AREA_JOBS status row (C's areaj_status): sites in, inlined per site, forwarded and failed jobs, deferral,
-//! releases, waits, the save window, a full table, kept posts, broken-off deferred jobs.
+//! releases, waits, jobs answered at a save, a full table, kept posts, broken-off deferred jobs.
 use x4::Ordering;
 use x4::Row;
 use x4::c::c_int;
@@ -38,12 +38,7 @@ pub fn status_write(row: &mut Row<'_>) -> c_int {
     row.append_u64(STATE.wait_us.get());
     row.append_text(":");
     row.append_u64(STATE.wait_max_us.get());
-    row.key("window");
-    row.append_u64(STATE.window_from.get());
-    row.append_text(":");
-    row.append_u64(STATE.window_to.get());
-    row.append_text(":");
-    row.append_u64(STATE.window_inline.get());
+    row.u64("at_save", STATE.at_save.get());
     row.u64("full", STATE.full.get());
     row.i64("kept", STATE.posts_kept.load(Ordering::Relaxed));
     row.i64("bg_failed", STATE.bg_failed.load(Ordering::Relaxed));

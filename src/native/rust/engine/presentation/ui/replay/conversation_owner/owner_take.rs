@@ -6,6 +6,7 @@ use core::ffi::c_int;
 use super::c_api;
 use super::state::{STATE, bump};
 use super::types::IDLE;
+use super::waiting_talks;
 
 /// The manager is idle and holds no conversation (cvo_idle; no reader: not idle).
 pub fn manager_idle() -> bool {
@@ -17,8 +18,18 @@ pub fn manager_idle() -> bool {
     }
 }
 
+/// X4 begins a talk only from its idle state, whatever it holds.
+pub fn manager_begins() -> bool {
+    let mut state: c_int = -1;
+    let mut current: c_int = 0;
+    STATE.state_reader.get().is_some_and(|reader| reader(&mut state, &mut current) != 0 && state == IDLE)
+}
+
 /// Once per tick, the probe's frame: the owner of now, 0 nobody (cvo_frame).
 pub fn frame(tick: u64) -> u32 {
+    if STATE.armed.get() != 0 {
+        waiting_talks::settle();
+    }
     if STATE.armed.get() == 0 || STATE.owner.get() == 0 {
         return 0;
     }
@@ -106,6 +117,7 @@ pub fn take_for(slot: u32, tick: u64, grace: u32) -> bool {
         return false;
     }
     STATE.alone.set(i32::from(alone));
+    STATE.waits_runs.set(false);
     if again {
         STATE.owner_tick.set(tick);
         STATE.owner_grace.set(grace);
@@ -227,14 +239,18 @@ fn queued_owner(slot: u32, issued: u64, at: u64, window: u64) -> u32 {
     if issued <= at.wrapping_add(window) { slot } else { 0 }
 }
 
-/// The active conversation takes precedence over an earlier queued start.
+/// The active conversation takes precedence over an earlier queued start, a mere hold not over another player's.
 pub fn mode_slot() -> u32 {
     if STATE.armed.get() == 0 {
         return 0;
     }
     let owner = STATE.owner.get();
-    if owner != 0 {
-        return owner;
+    let next = waiting_talks::next_owner(waiting_talks::manager());
+    if owner != 0 && !(waiting_talks::followed(next) && manager_begins()) {
+        return waiting_talks::handed(next).unwrap_or(owner);
+    }
+    if waiting_talks::on() {
+        return next.unwrap_or(0);
     }
     let slot = STATE.pending.get();
     if slot == 0 {

@@ -3,113 +3,176 @@ bug-shipyard-4, 19 Dec: the owner, as the joiner in own companies: a ship bought
 
 X4 hires a new ship's pilot when its build finishes (aiscripts/build.shiptrader.xml, event_build_finished): for a ship
 of its player faction from the yard owner's people with the rookie tag, for any other from the ship owner's own people.
-In own companies a player 2..N's ship belongs to x4lan_player<k>, a faction without people of its own: no pilot.
+In own companies a player 2..N's ship belongs to x4lan_player<k>, a faction without people of its own: no pilot. The
+same holds for a yard such a company owns (row 332): it takes the player faction's people, as player 1's own yard does.
 
-Static checks with lxml and the read-only stock script (X4LAN_GAMEDATA's or the x4-re copy): the add lands once, just
-before the pilot is made, inside the new-ship branch; it takes effect only for a ship of a player's own company that is
-not the player faction's; and what it sets is exactly the stock player branch's choice (the same owner expression, the
-same races expression, the stock tags plus the same rookie tag), so the two cannot drift apart unseen. Nothing
-here runs X4: the live proof is the action test shipbuy_crew (the joiner's bought ship has a pilot).
+The yard's script runs in its owner's scope, and there `isplayerowned` and `faction.player` mean that owner. The first
+cure of row 332 used both and did nothing in the game. So these tests PLAY the few lines, X4's own (read only,
+X4LAN_GAMEDATA's or the x4-re copy) and then ours, with Python's own XML reader, for every owner of ship and yard, in no
+scope and in the yard owner's: whose people, which races, which tags reach X4's create_control_entity. An expression the
+small player does not know fails the test. Nothing here runs X4: the live proof is a ship from the own yard with a pilot.
 """
 import os
 from pathlib import Path
+import sys
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT / 'tools/dev'
-try:
-    from lxml import etree
-except ImportError:
-    etree = None
+sys.path.insert(0, str(DEV))
+import native_gate_defaults as defaults
 RE = Path(os.environ.get('X4_RE', ROOT.parent / 'x4-re'))
 GAMEDATA = os.environ.get('X4LAN_GAMEDATA')
-STOCK = [p for p in ([Path(GAMEDATA) / 'base/aiscripts/build.shiptrader.xml'] if GAMEDATA else [])
-         + [RE / 'gamescripts/resolved/base/aiscripts/build.shiptrader.xml'] if p.is_file()]
-PATCH = DEV / 'native_gate_player_refit.xml'
-PILOT = "//create_control_entity[@name='$newpilot']"
+SCRIPT = 'aiscripts/build.shiptrader.xml'
+STOCK = next((folder / SCRIPT for folder in ([Path(GAMEDATA) / 'base'] if GAMEDATA else []) + [RE / 'gamescripts/resolved/base']
+              if (folder / SCRIPT).is_file()), None)
 POOL = '[' + ', '.join("'x4lan_player%d'" % i for i in range(1, 17)) + ']'
+FACTIONS = ('argon', 'player', 'x4lan_player2', 'x4lan_player3')
+WITH_PEOPLE = ('argon', 'player')
+RACES = ['paranid']
 
 
-def the_add():
-    adds = [op for op in etree.parse(str(PATCH)).getroot() if isinstance(op.tag, str) and op.tag == 'add']
-    assert len(adds) == 1, len(adds)
-    return adds[0]
+def only(items):
+    item, = items
+    return item
 
 
-def patched():
-    """The stock script with every operation of the diff applied as X4's diff loader does (replace of an attribute,
-    add before a node)."""
-    doc = etree.parse(str(STOCK[0]))
-    for op in etree.parse(str(PATCH)).getroot():
-        if not isinstance(op.tag, str):
-            continue
-        nodes = doc.xpath(op.get('sel'))
-        assert len(nodes) == 1, (op.get('sel'), len(nodes))
-        node = nodes[0]
-        if op.tag == 'replace':
-            node.getparent().set(node.attrname, op.text)
-        else:
-            assert op.tag == 'add' and op.get('pos') == 'before', op.tag
-            for child in [c for c in op if isinstance(c.tag, str)]:
-                node.addprevious(child)
-    return doc
+class Play:
+    """X4's lines for one new ship, as far as the choice of its pilot goes. `scope` is the company in whose name the
+    yard's script runs (None: nobody's), which is what `isplayerowned` and the literal `faction.player` answer by."""
+
+    def __init__(self, ship, yard, scope):
+        me = scope or 'player'
+        self.v = {'$object': ship, 'this': yard, 'scope': me, '$playerownedobject': ship == me, '$playerownedbuilder': yard == me}
+
+    def value(self, text):
+        v = self.v
+        said = text.replace(POOL, 'POOL')
+        known = {
+            '$playerownedobject': lambda: v['$playerownedobject'],
+            '$playerownedobject or $playerownedbuilder': lambda: v['$playerownedobject'] or v['$playerownedbuilder'],
+            '$playerownedbuilder and this.assignedcontrolled.isclass.station': lambda: v['$playerownedbuilder'],
+            '$object.primarypurpose == purpose.fight': lambda: False,
+            'this.assignedcontrolled.workforce.races': lambda: RACES,
+            'this.owner': lambda: v['this'],
+            '$object.owner': lambda: v['$object'],
+            'faction.player': lambda: v['scope'],
+            '[]': lambda: [],
+            '[controlpost.aipilot.tag]': lambda: ['pilot'],
+            '[controlpost.aipilot.tag, tag.rookie]': lambda: ['pilot', 'rookie'],
+            'tag.rookie': lambda: 'rookie',
+            'tag.regular': lambda: 'regular',
+            "@POOL.indexof.{@$object.owner.id} or (@$object.owner.id == 'player' and @POOL.indexof.{@this.owner.id})": lambda: (
+                v['$object'].startswith('x4lan_player') or v['$object'] == 'player' and v['this'].startswith('x4lan_player')),
+            '@POOL.indexof.{@this.owner.id}': lambda: v['this'].startswith('x4lan_player'),
+            'not $select_races.count and ($playerownedbuilder or @POOL.indexof.{@this.owner.id}) and '
+            'this.assignedcontrolled.isclass.station': lambda: not v['$select_races'] and (
+                v['$playerownedbuilder'] or v['this'].startswith('x4lan_player')),
+            'lookup.faction.count': lambda: len(FACTIONS),
+            "lookup.faction.{$X4LAN_I}.id == 'player'": lambda: FACTIONS[v['$X4LAN_I'] - 1] == 'player',
+            'lookup.faction.{$X4LAN_I}': lambda: FACTIONS[v['$X4LAN_I'] - 1],
+        }
+        return known[said]()
+
+    def lines(self, elements):
+        taken = False
+        for e in elements:
+            if e.tag in ('do_if', 'do_elseif', 'do_else'):
+                taken = False if e.tag == 'do_if' else taken
+                if not taken and (e.tag == 'do_else' or self.value(e.get('value'))):
+                    taken = True
+                    self.lines(e)
+            elif e.tag == 'set_value':
+                self.v[e.get('name')] = self.value(e.get('exact'))
+            elif e.tag == 'append_to_list':
+                self.v[e.get('name')] = self.v[e.get('name')] + [self.value(e.get('exact'))]
+            elif e.tag == 'append_list_elements':
+                self.v[e.get('name')] = self.v[e.get('name')] + self.value(e.get('other'))
+            elif e.tag == 'do_all':
+                for i in range(1, self.value(e.get('exact')) + 1):
+                    self.v[e.get('counter')] = i
+                    self.lines(e)
+            else:
+                raise AssertionError(e.tag)
+        return self
+
+    def pilot(self):
+        """Whose people, which races, which tags; X4 finds nobody among a company's own people."""
+        return self.v['$select_owner'], self.v['$select_races'], self.v['$pilottags']
 
 
-@unittest.skipIf(etree is None or not STOCK, 'needs lxml and the stock aiscripts/build.shiptrader.xml (read only)')
-class NewShipPilotTests(unittest.TestCase):
-    def stock_branch(self):
-        doc = etree.parse(str(STOCK[0]))
-        made = doc.xpath(PILOT)
-        self.assertEqual(len(made), 1)
-        block = made[0].getparent()
-        own = block.xpath("do_if[@value='$playerownedobject']")
-        self.assertEqual(len(own), 1)
-        return block, own[0]
+class Ours(unittest.TestCase):
+    def setUp(self):
+        self.add = only(op for op in ET.parse(DEV / 'native_gate_player_refit.xml').getroot() if op.tag == 'add')
 
-    def test_the_stock_hires_a_non_player_ships_pilot_from_its_owner(self):
-        """The cause: only the player faction's ship takes the yard owner's people; any other its owner's."""
-        block, own = self.stock_branch()
-        self.assertEqual(own.xpath("set_value[@name='$select_owner']/@exact"), ['this.owner'])
-        self.assertEqual(own.xpath("following-sibling::do_else[1]/set_value[@name='$select_owner']/@exact"), ['$object.owner'])
-        made = block.xpath('create_control_entity[@name=\'$newpilot\']')[0]
-        self.assertEqual(made.xpath('select/@faction'), ['$select_owner'])
-        self.assertEqual(made.xpath('owner/@exact'), ['$object.owner'])
 
-    def test_the_add_lands_once_just_before_the_pilot(self):
-        doc = patched()
-        made = doc.xpath(PILOT)
-        self.assertEqual(len(made), 1)
-        before = made[0].getprevious()
-        while before is not None and not isinstance(before.tag, str):
-            before = before.getprevious()
-        self.assertEqual(before.tag, 'do_if')
-        self.assertEqual(before.get('value'), 'not $playerownedobject and @%s.indexof.{@$object.owner.id}' % POOL)
-        # inside the new-ship branch, after the stock choice (the tags list is set before it)
-        names = [e.get('name') for e in before.itersiblings(preceding=True) if e.tag == 'set_value']
-        self.assertIn('$pilottags', names)
-        self.assertIn('$select_races', names)
+class NewShipPilotTests(Ours):
+    def test_the_add_is_for_a_companys_ship_or_yard_and_comes_before_the_pilot(self):
+        self.assertEqual((self.add.get('sel'), self.add.get('pos')), ("//create_control_entity[@name='$newpilot']", 'before'))
+        ours = only(self.add)
+        self.assertEqual((ours.tag, ours.get('value')), ('do_if', (
+            "@POOL.indexof.{@$object.owner.id} or (@$object.owner.id == 'player' and @POOL.indexof.{@this.owner.id})"
+        ).replace('POOL', POOL)))
 
-    def test_a_company_ship_takes_player_ones_choice(self):
-        """What the add sets is the stock player branch's choice, expression for expression."""
-        block, own = self.stock_branch()
-        add = the_add()
-        branch = [c for c in add if isinstance(c.tag, str)][0]
-        self.assertEqual(branch.xpath("set_value[@name='$select_owner']/@exact"), own.xpath("set_value[@name='$select_owner']/@exact"))
-        races = own.xpath('do_if')[0]
-        mine = branch.xpath('do_if')[0]
-        self.assertEqual(mine.get('value'), races.get('value'))
-        self.assertEqual([(e.tag, dict(e.attrib)) for e in mine if isinstance(e.tag, str)],
-                         [(e.tag, dict(e.attrib)) for e in races if isinstance(e.tag, str)])
-        tags = block.xpath("set_value[@name='$pilottags']/@exact")[0]
-        rookie = block.xpath("do_if[@value='$playerownedobject or $playerownedbuilder']/append_to_list/@exact")
-        self.assertEqual(rookie, ['tag.rookie'])
-        self.assertEqual(branch.xpath("set_value[@name='$pilottags']/@exact"), [tags[:-1] + ', ' + rookie[0] + ']'])
+    def test_nothing_in_it_asks_for_the_player_faction_by_a_word_that_changes_with_the_scope(self):
+        for e in only(self.add).iter():
+            for text in e.attrib.values():
+                self.assertNotIn('faction.player', text)
+                self.assertNotIn('$playerownedobject', text)
 
     def test_the_patch_ships_for_the_ship_trader(self):
-        import sys
-        sys.path.insert(0, str(DEV))
-        import native_gate_defaults as defaults
-        self.assertEqual(defaults.MD_PATCHES['aiscripts/build.shiptrader.xml'], 'native_gate_player_refit.xml')
+        self.assertEqual(defaults.MD_PATCHES[SCRIPT], 'native_gate_player_refit.xml')
+
+
+@unittest.skipIf(STOCK is None, 'needs the stock aiscripts/build.shiptrader.xml (read only)')
+class PlayedTests(Ours):
+    def setUp(self):
+        super().setUp()
+        root = ET.parse(STOCK).getroot()
+        made = only(e for e in root.iter('create_control_entity') if e.get('name') == '$newpilot')
+        block = only(e for e in root.iter() if made in list(e))
+        self.stock = list(block)[:list(block).index(made)]
+        self.assertEqual(made.find('select').attrib, {'faction': '$select_owner', 'race': '$select_races', 'tags': '$pilottags'})
+        self.assertEqual(made.find('owner').get('exact'), '$object.owner')
+
+    def asked(self, ship, yard, scope=None, cured=True):
+        play = Play(ship, yard, scope).lines(self.stock)
+        return (play.lines(self.add) if cured else play).pilot()
+
+    def test_a_ship_from_the_companys_own_yard_has_player_ones_pilot_in_its_scope_and_out_of_it(self):
+        player1 = self.asked('player', 'player', cured=False)
+        self.assertEqual(player1, ('player', RACES, ['pilot', 'rookie']))
+        for scope in (None, 'x4lan_player2'):
+            self.assertEqual(self.asked('x4lan_player2', 'x4lan_player2', scope), player1)
+            self.assertNotIn(self.asked('x4lan_player2', 'x4lan_player2', scope, cured=False)[0], WITH_PEOPLE)
+
+    @staticmethod
+    def scopes(yard):
+        """Nobody's, and the yard owner's where that owner is a player's company."""
+        return (None, yard) if yard.startswith('x4lan_player') else (None,)
+
+    def test_every_buyer_at_every_yard_is_given_people_who_exist(self):
+        """Buyer by yard: the own one, player 1's, another company's, an NPC's. A players' yard gives player 1's people of
+        its own workforce's races, whoever of the players buys; an NPC's yard gives its owner's people; both beginners."""
+        for ship in ('player', 'x4lan_player2', 'x4lan_player3'):
+            for yard in FACTIONS:
+                for scope in self.scopes(yard):
+                    with self.subTest(ship=ship, yard=yard, scope=scope):
+                        self.assertEqual(self.asked(ship, yard, scope),
+                                         ('argon', [], ['pilot', 'rookie']) if yard == 'argon' else ('player', RACES, ['pilot', 'rookie']))
+
+    def test_what_x4s_own_lines_give_player_1_at_another_companys_yard(self):
+        """Why that buyer needs the cure: a pilot of any race in the yard's scope, nobody at all outside it."""
+        self.assertEqual(self.asked('player', 'x4lan_player2', 'x4lan_player2', cured=False)[:2], ('player', []))
+        self.assertNotIn(self.asked('player', 'x4lan_player2', None, cured=False)[0], WITH_PEOPLE)
+
+    def test_every_other_ship_reads_x4s_own_lines(self):
+        """An NPC's ship from any yard, and player 1's from its own or an NPC's."""
+        for ship, yards in (('argon', FACTIONS), ('player', ('player', 'argon'))):
+            for yard in yards:
+                for scope in self.scopes(yard):
+                    self.assertEqual(self.asked(ship, yard, scope), self.asked(ship, yard, scope, cured=False))
 
 
 if __name__ == '__main__':

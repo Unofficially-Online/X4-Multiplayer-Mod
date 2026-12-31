@@ -199,3 +199,17 @@ other, while player 2 stays in the first, and sits in a grown scene when the fri
 
 Not measured yet: what a scene costs in memory and time (an empty one is stepped like any other), and a put into a sector
 nobody holds while a scene is free (does what is there ask before the latch?).
+
+## The byte X4 leaves in a new scene (row 381, 31 December 2026)
+
+X4's scene constructor (0xba090) writes every field of the 0x50 bytes but +0x4b, the order to put every body where its
+owner is in the next step (read by the step at 0xbb031, cleared behind it, set by the anchor's move at 0xbda10). X4's own
+A and B have it from the session's first step (physics/shape_order). The scenes made here had what the memory held
+before, another byte on every PC. Their first step sets the clock alone; the second, one step behind the bodies' making,
+read the byte. X4 makes a dock area's sensor (0x51c8d0) in the frame of its own zone, not in the scene's: with the byte
+set it went to its dock, without it it stayed off by the distance of the two zones. MEASURED: two hosted games in which
+a dock area was touched on one PC and not on another; one of them, on 0.29.7's library, stayed in step otherwise, in
+the other a ship's speed parted on its approach. In both a player's sector had one of the scenes made here. The way from the byte to the touch is read
+from X4's code. `X4MP_SCENE_SYNC` (the host's value, on unless `0`) sets the byte in every scene made here, at the first
+frame and later (`vsc_grow`, a late join). `made:` in REGION_CAMERA's view_scenes has the number as its fourth figure;
+the note `SCENE_SYNC set= found=` says how many had the byte by chance, each PC's own.

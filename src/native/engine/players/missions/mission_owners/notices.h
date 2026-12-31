@@ -74,11 +74,12 @@ static unsigned mpp_slot_by_id(uint64_t id) {
     return pvehk_computer_slot_by_id(id);
 }
 static struct {
-    volatile LONG64 scoped, param, deeds1, camera;
+    volatile LONG64 scoped, param, other, deeds1, camera;
     unsigned camera_by; /* who started the live stream last, 0 nobody yet */
 } mpp_notice_counts;
 #define mpp_notice_scoped mpp_notice_counts.scoped
 #define mpp_notice_param mpp_notice_counts.param
+#define mpp_notice_other mpp_notice_counts.other /* the parameter was another player's ship, on the other side */
 #define mpp_notice_deeds1 mpp_notice_counts.deeds1
 #define mpp_camera_frames mpp_notice_counts.camera
 #define mpp_camera_by mpp_notice_counts.camera_by
@@ -122,8 +123,20 @@ static unsigned mpp_camera_slot(uint64_t id) {
     }
     return k;
 }
-/* The slot whose notice this frame is, 0 none: by the event's object, else its parameter, else an open
- * scope of slots 2..N (the scope says whose deed an event about nobody is). */
+/* The number of the event a cue holds, 0 none. */
+static uint32_t mpp_event_of(const unsigned char *cue) {
+    uint32_t event = 0;
+    return sample_read(cue + X4_OFF_MD_CUE_EVENT, &event, 4) ? event : 0;
+}
+/* A player's own event whose parameter is the other side: who attacked, whom the player attacked or killed, what
+ * the player's target or the autopilot's is. Another player's ship named there does not make the event theirs. */
+static int mpp_other_side(uint32_t event) {
+    return event == X4_MD_EVENT_PLAYER_KILLED_OBJECT || event == X4_MD_EVENT_PLAYER_OWNED_ATTACKED ||
+           event == X4_MD_EVENT_PLAYER_ATTACKED_OBJECT || event == X4_MD_EVENT_PLAYER_CHANGED_TARGET ||
+           event == X4_MD_EVENT_AUTOPILOT_TARGET_SET;
+}
+/* The slot whose notice this frame is, 0 none: by the event's object, else its parameter (not the other side's),
+ * else an open scope of slots 2..N (the scope says whose deed an event about nobody is). */
 static unsigned mpp_notice_slot(const unsigned char *cue) {
     const script_rng_frame *const f = script_rng_current;
     uint32_t kind = 0;
@@ -156,9 +169,16 @@ static unsigned mpp_notice_slot(const unsigned char *cue) {
         k = pvehk_forward_slot;
         InterlockedIncrement64(&mpp_notice_forwarded);
     }
-    /* An attack event names the attacker as its parameter, not its object. */
+    /* An attack by a player's ship (event_player_owned_attacked_object) names it as its parameter. */
     if (!k && by_param && (k = mpp_slot_by_id(param)) != 0) {
-        InterlockedIncrement64(&mpp_notice_param);
+        const uint32_t event = mpp_event_of(cue);
+        if (k != (scope >= 2 && scope <= PILOT_SLOTS ? scope : 1u) &&
+            (event == X4_MD_EVENT_OBJECT_ATTACKED || mpp_other_side(event))) {
+            k = 0;
+            InterlockedIncrement64(&mpp_notice_other);
+        } else {
+            InterlockedIncrement64(&mpp_notice_param);
+        }
     }
     if (!k && scope >= 2 && scope <= PILOT_SLOTS) {
         k = scope;

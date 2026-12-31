@@ -6,7 +6,8 @@
 //! of their own. Here a frame of a mod's script is slot k's when its event is about a ship or station of slot k's own
 //! company (the event's object, else its parameter: a wingman that left is named there), else when it is heard inside
 //! slot k's scope: their click, or what their ship's own script signals. What it makes is slot k's too, so a step
-//! that waits stays theirs. An event about player 1's company is left as it was. Heard in nobody's scope and about
+//! that waits stays theirs. An event about player 1's company is left as it was, and the parameter says nothing where
+//! it is the other side of a player's own event (whom they shot at, their target). Heard in nobody's scope and about
 //! nobody, it may still say whose it is: a mod tells itself 'this ship needs that' by a signal on the galaxy with the
 //! ship in a list or a table beside it (mod_held_resolve.rs). Player 1's scope is X4's own state,
 //! none is open behind their click: the replay marks such a word, and while X4 hands it out (word_begin) the frame is
@@ -20,7 +21,7 @@ use super::active_apply::cue_of_module;
 use super::ai_frames_resolve::company_whose;
 use super::c_api::{self, FRAME_SOURCE_CUE, NAME_BYTES, sample_u32, sample_u64};
 use super::mod_held_resolve::held_slot;
-use super::notices_resolve::component_value;
+use super::notices_resolve::{component_value, event_of, names_other_side};
 use super::owners_find::{self, script_of};
 use super::state::{STATE, count};
 use super::types::{MOD_SEEN, MODS, SLOTS_U32};
@@ -140,8 +141,17 @@ pub fn mod_slot(cue_at: Address) -> u32 {
         (component_value(cue_at, cue::EVENT_OBJECT_KIND, cue::EVENT_OBJECT), &STATE.counts.mod_object),
         (component_value(cue_at, cue::EVENT_PARAM_KIND, cue::proposed::EVENT_PARAM), &STATE.counts.mod_param),
     ];
-    for (id, counter) in about {
+    let scoped = (2..=SLOTS_U32).contains(&scope);
+    let own = if scoped { scope } else { 1 };
+    let other = names_other_side(event_of(cue_at));
+    for (i, (id, counter)) in about.into_iter().enumerate() {
         let k = id.map_or(0, |id| company_whose(c_api::command_component(id).value() as u64));
+        if i == 1 && other {
+            if k != 0 && k != own {
+                count(&STATE.counts.notice_other);
+            }
+            break;
+        }
         if k == 1 {
             return 0; // player 1's company's: as it was
         }
@@ -150,11 +160,11 @@ pub fn mod_slot(cue_at: Address) -> u32 {
             return k;
         }
     }
-    if (2..=SLOTS_U32).contains(&scope) {
+    if scoped {
         count(&STATE.counts.mod_scoped);
         return scope;
     }
-    let held = if scope == 0 { held_slot(cue_at) } else { 0 };
+    let held = if scope == 0 && !other { held_slot(cue_at) } else { 0 };
     if held != 0 {
         count(&STATE.counts.mod_held);
     }

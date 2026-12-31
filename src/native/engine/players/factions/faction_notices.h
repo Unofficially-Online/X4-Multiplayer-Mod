@@ -179,6 +179,14 @@ static void fnot_x4_post(unsigned char *target, unsigned char *event, double tim
     ((void (*)(void *, void *, double, unsigned char))(void *)(X4P(FNOT_POST_EVENT)))(target, event, time,
                                                                                       immediate);
 }
+/* X4 keeps this event for later (its flag says only that it may go at once: a finished trade has it and a time one
+ * second ahead), and its queue tells the scripts nobody owns then, in slot j's scope: while its player is seated and
+ * the deliveries are ours (pvehk_deliver_enter). The tests: a time above 0 is ahead. */
+static int fnot_told_later(unsigned j, double time) {
+    double now = 0.0;
+    const int ahead = fnot_post_test ? time > 0.0 : !(pnat_time_tls(&now) && time < now + 0.0001);
+    return ahead && pslots[j].seated && pvehk_events_more;
+}
 /* Post p: the latest yes of its questions says whose notice it is; then X4's post on that player.
  * Off the frame thread X4's post is unchanged. */
 static void fnot_post(unsigned p, unsigned char *source, unsigned char *event, double time,
@@ -230,11 +238,11 @@ static void fnot_post(unsigned p, unsigned char *source, unsigned char *event, d
             j = i;
         }
     }
-    if (!j || !immediate) {
+    if (!j || !immediate || fnot_told_later(j, time)) {
         fnot_x4_post(target, event, time, immediate);
         return;
     }
-    /* Immediate on player j: the scripts nobody owns first, in slot j's scope with its faction. */
+    /* At once on player j, or later with nobody seated there: the scripts nobody owns first, in slot j's scope with its faction. */
     if (fnot_told_test) {
         fnot_told_test(j, event, time);
         InterlockedIncrement64(&fnot_forwarded);

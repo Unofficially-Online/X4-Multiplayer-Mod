@@ -527,8 +527,11 @@ pictures are for no one. `X4LS_PARKED=K` (or `K:N`) in the launcher's environmen
   display transforms) are left out on client K. They are display only, and they leave its configuration after the
   stack's digest was taken, so the session's stack is the same with or without a parked host (`DEFAULTS_PARKED`
   lists the keys);
-- the simulation is untouched: the MoveWorker's render preparation still runs (the other clients run it too), and
-  the census and the per-tick digests compare a parked host like any client.
+- in the steps without a picture X4's menus rest as well (`X4MP_SERVER_REST=N`, 16 when unset, 0 off): X4's own UI
+  move is left out, no camera walks its scene and neither menus nor HUD are drawn, but for one step of N
+  (`presentation/render/parked/rest.rs`). `PERF_ENGINE` counts them: `rest_every= rest_menus= rest_walks=`;
+- the simulation is untouched: what rests is each PC's own on every client, and the census and the per-tick digests
+  compare a parked host like any client.
 
 The log says `PARKED_ARMED every=N` at the start, `PARKED tick= stage=active stride= patched= skipped= drawn=` on
 the status ticks and `PARKED_STOP` at the stop. At the gate's stop X4's byte is back and the client draws every
@@ -1011,7 +1014,8 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     slot's frame makes), where no MD runs, and only a save needs the table. The same owners also lie on player 1's entity
     (`$X4LAN_OwnersBack`, `$X4LAN_OwnersBackSlots`): X4's call for an entity's variable gives Lua each cue with its ID, so
     every one is claimed again in the first step (`SAVE_OWNERS back=N`, 27 Dec; the first players' static cues as
-    that, `once=`), and until its player sits a part's due checks wait (`MPP_SCHED ... hold=48`, ` hold=` in the MPP row).
+    that, `once=`; ` over=N`: parts whose script this game does not have, as of a start its player gave up at a join),
+    and until its player sits a part's due checks wait (`MPP_SCHED ... hold=48`, ` hold=` in the MPP row).
     A save without that list goes the way below. X4's event to Lua hands a cue over as nil and
     formats one as its bare name (live continue of a periodic save, 24 Nov: `first=2:string:Avatar:nil:0,...`), so the
     probe cannot name a saved cue to the gate (`SAVE_OWNERS restored ... unreadable=N`). Lua can name a cue to the MD,

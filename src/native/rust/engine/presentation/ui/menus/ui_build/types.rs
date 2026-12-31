@@ -40,7 +40,7 @@ pub const RECORDS_CAP: usize = 255;
 /// Space for literal string positions.
 pub const STRINGS_CAP: usize = 16384;
 /// The claims of ui_build/c_shared.h (UIBUILD_CLAIMS).
-pub const CLAIMS: usize = 39;
+pub const CLAIMS: usize = 40;
 /// The player slots (pilot_inputs' PILOT_SLOTS).
 pub const SLOTS: usize = 8;
 /// The UI guard's table size (ui_guard's UIGUARD_MAX).

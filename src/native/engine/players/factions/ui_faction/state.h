@@ -64,6 +64,8 @@ static unsigned short uifac_guard_of[UIFAC_CLAIMS];
 /* Capture (UI thread, local phase): the record and token sequences. */
 static unsigned char uifac_seq;
 static uint32_t uifac_token_seq;
+/* The pad this PC's player holds (its runtime ID, 0 none), and the step from which X4's page is heard about it again. */
+static uint64_t uifac_pad, uifac_pad_again;
 /* Counters of the status row (interlocked); the hash of every record run or skipped (the probe's frame). */
 static volatile LONG64 uifac_captured, uifac_refused, uifac_records_out, uifac_parts_out, uifac_dropped,
         uifac_records_in, uifac_parts_in, uifac_torn, uifac_ran, uifac_skipped, uifac_scopes,

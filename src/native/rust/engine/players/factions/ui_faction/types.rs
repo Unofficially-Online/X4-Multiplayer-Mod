@@ -19,6 +19,21 @@ pub const STR_NULL: u32 = 0xff;
 pub const ARRAY_MAX: u64 = 255;
 /// A claim's C arguments at most (UIFAC_ARGS).
 pub const ARGS: usize = 6;
+/// Floats of X4's UIPosRot, a place in a sector (UIFAC_PLACE).
+pub const PLACE: usize = 6;
+/// Seconds of the game a pad is held for (UIFAC_PAD_HOLD).
+pub const PAD_HOLD: f64 = 40.0;
+/// Steps after the last word until X4's page is heard about the same pad again (UIFAC_PAD_AGAIN): 17 s at 30 steps a
+/// second, 25 s at 20, always before the hold is over.
+pub const PAD_AGAIN: u64 = 500;
+/// The reason X4's faction page declares war with (UIFAC_WAR_REASON).
+pub const WAR_REASON: &[u8] = b"wardeclaration";
+/// The step it declares war with (UIFAC_WAR_STEP).
+pub const WAR_STEP: f32 = -0.32;
+/// The company of the session's host, by its ID (UIFAC_HOSTS).
+pub const HOSTS: &[u8] = b"player";
+/// What the IDs of the other players' companies begin with (UIFAC_POOL).
+pub const POOL: &[u8] = b"x4lan_player";
 /// Our token prefix standing in for a rule ID not created yet (UIFAC_TOKEN).
 pub const TOKEN: u32 = 0x7f00_0000;
 /// The bits of the token prefix (UIFAC_TOKEN_MASK).
@@ -61,6 +76,8 @@ pub const RET_VOID: u8 = 0;
 pub const RET_BOOL: u8 = 1;
 /// X4's function returns a rule ID (UIFAC_RET_ID).
 pub const RET_ID: u8 = 2;
+/// The run checks the record, the Lua half makes the call (UIFAC_RET_LUA).
+pub const RET_LUA: u8 = 3;
 /// The menu is answered nothing (UIFAC_PRED_VOID).
 pub const PRED_VOID: u8 = 0;
 /// The menu is answered true (UIFAC_PRED_TRUE).
@@ -341,3 +358,18 @@ pub struct Supply {
     pub pad: [u8; 4],
 }
 x4::plain_struct!(Supply { macro_name, amount, pad });
+
+/// X4's WeaponSystemInfo (C's uifac_weapon, 24 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Weapon {
+    /// The weapon system's ID.
+    pub id: Address,
+    /// Its name: the menu leaves it out, X4 does not read it.
+    pub name: Address,
+    /// Whether it may be used.
+    pub is_active: u8,
+    /// C's padding.
+    pub pad: [u8; 7],
+}
+x4::plain_struct!(Weapon { id, name, is_active, pad });

@@ -66,6 +66,54 @@ faction. That is another company while a building of that one is worked on: its 
 Not covered: payments before this, and a payment to player 1's company while X4's player faction is another company (X4
 leaves it out; it did before).
 
+### 30 Dec: who is told of a payment (`payments/told.rs`)
+
+Three players with a company each sold two cargoes each (sl-trade-0297e16, 8,949 steps, MEASURED): X4's "Payment received"
+came for player 1's sale alone. READING: at the end of every change of a company's account (0x9dc7a0) X4 posts its
+`MoneyUpdatedEvent` only when the company is its player faction of the moment, on its player of the moment; the notice, its
+sound and its place among the past notices all come from the one script that hears it (`md/notifications.xml`,
+PlayerMoneyTransfer). So player 2 was told of what their own hands were paid for and of nothing their ships and stations
+sold. While a building of another company is worked on (its faction there, player 1's place) the word even went to player 1.
+
+- The company says who hears it: the player whose deed is worked on when it is theirs, else its first player who is there.
+  One event for one payment, as X4 has it, so a mod's script that counts payments counts right.
+- It is X4's own event (0x30 bytes: the account before and after), queued as X4 queues it. The queue delivers it in that
+  player's scope and hands it on to the scripts nobody owns; the notice shows on that player's PC only.
+- For the companies of players 2 to 8 nothing is left for X4's function then, and it is not called: the row is ours since
+  27 December. Where the event cannot be made (our deliveries off, another table in the image) it runs as before.
+- Player 1's company while X4's player faction is another one (player 2 buys at player 1's station): X4 said nothing; told
+  now, too. The row of such a payment is still missing.
+- The same script writes the player's money into the game's one statistic: kept to player 1's company
+  (`native_gate_quiet_notifications.xml`).
+
+Not covered: a company none of whose players is there is not told, and of two players of one company one is told, as in one
+shared company. `money_told` in the status row counts.
+
+### 30 Dec, later: what a ship is paid for by itself passes another door (`thing_paid`)
+
+The game for it (sl-trade2-0298q6, three players with a company each, 8,681 steps, MEASURED) had `money_told=0` and
+`own_money=1/0/0/0/0` on all PCs: of six sales by the ships of three companies not one came to the door of the companies'
+accounts. X4 told of player 1's two as always, and players 2 and 3 of nothing.
+
+READING: a freighter has no account of its own; the handle at `+0x700` is its company's account. A payment between two ships
+or stations (0x3f8210) changes that account at once and ends in 0x3f8b30, once for each side, never in the company's
+0x9dc7a0. There X4 tells the ship itself and, when its owner is X4's player faction, the player, with a row in the player's
+log. So the money was right and only the word and the row were missing. `players_property` has known this door since
+24 December; the log of 27 December was seen working with payments a script made, which take the company's.
+
+- 0x3f8b30 is the second shared door in `account_door.rs`, taken in a game of several companies as well as with sector
+  loading. `players_property` gives up its own there.
+- A ship or station that pays from its company's account: the row goes into the company's log and its player is told, as for
+  the company's own door. X4's function runs before that, when the company is not its player faction: it tells the ship and
+  nobody else.
+- When it is (a sale by player 2's own hand, or a building of company 2 is worked on), X4 would tell its player of the
+  moment and write the row into player 1's log. Then the ship and the company's player are told here, with X4's own event, and
+  X4's function is not called.
+- One with an account of its own is left to X4: its log is its own, its surplus goes to the company by
+  `CompanyStationSurplus`.
+
+Not played yet.
+
 ## 30 Dec: who is hostile to a company's ship (issue 79, `hostility.rs`)
 
 X4 keeps a quarrel of two ships as a mark (a relation boost) on one of them, against the other's whole faction, and keeps it

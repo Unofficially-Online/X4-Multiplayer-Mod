@@ -133,10 +133,12 @@ static int lua_traffic_quiet_at(lua_State *L) {
     if (asked) {
         rrc_join_signal(1, (unsigned)slot, (uint64_t)t);
     }
+    if (asked) {
+        /* The hot join's save holds no area job in flight (determinism/threads/area_jobs.h). */
+        areaj_save_at((uint64_t)t, stats.issued);
+    }
     const int ok = asked && mt_quiet_at((uint64_t)t, stats.issued);
     if (ok) {
-        /* The hot join's save holds no area job in flight (determinism/threads/area_jobs.h). */
-        areaj_window_at((uint64_t)t, stats.issued);
         (void)mnode_hold((uint64_t)t); /* nor a mining node (x4/physics/mining_nodes.h) */
     }
     p_lua_pushnumber(L, ok);

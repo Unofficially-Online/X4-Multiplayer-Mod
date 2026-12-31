@@ -7,6 +7,7 @@ use super::calls_encode::mission_allowed_for_slot;
 use super::events_verify::{verify_event, verify_mission_length};
 use super::names_compute::Name;
 use super::names_find;
+use super::persons_hand::{self, Handover};
 use super::references_resolve::{Resolved, resolve_reference};
 use super::sends_push;
 use super::state::{STATE, bump};
@@ -40,7 +41,7 @@ fn apply_question(slot: u32, data: &[u8], what: &mut [u8]) {
                 sends_push::give(slot, data[1], NO);
                 (0, NO)
             }
-            ASK_HANDOVER if data[2 + REF..].chunks(REF).any(|object| c_api::component_here(object) == 0) => {
+            ASK_HANDOVER if !persons_hand::all_here(&data[2 + REF..]) => {
                 sends_push::give(slot, data[1], NO);
                 (0, NO)
             }
@@ -174,6 +175,9 @@ pub fn apply_mission(slot: u32, data: &[u8], what: &mut [u8]) -> i32 {
     if refused_dead(k, slot, slot != 1 && c_api::slot_dead(slot) != 0) {
         Row::begin(what).append_ctext(name).append_text(":dead");
         return 0;
+    }
+    if let Some(call) = Handover::decode(data) {
+        return persons_hand::apply(slot, &call, id, what);
     }
     let Some(function) = STATE.functions.at(usize::from(k)) else {
         write_what(what, "no_function");

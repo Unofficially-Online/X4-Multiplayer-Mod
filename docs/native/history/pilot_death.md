@@ -557,3 +557,34 @@ end the game for that: the slot is counted dead as before it (`refused:k,die:k`;
 row). These answers come from the world, so every PC takes that road in the same step. Three cases still stop the game,
 because one PC may have them alone and the worlds would part: a presentation of its own left open, a fault inside X4's
 stand-up, and a scope that did not close as it was. None of these was seen in a game; a C test holds them.
+
+## 31 Dec: a new ship without engines
+
+A game of 0.29.6.2 that began in the Envoy: its player died, and the new Envoy had no engine and no shield. It stood on one
+spot for the 43,000 steps until they died again, and so did the next one. X4 wrote `has 4 engine slot(s) but there are no
+compatible items available`. MEASURED on 0.29.7 (tbrd1-one-0297e16, player 2, one shared company): engines 4 of 4 before the
+death, 0 of 4 behind it, shields 0 of 3, top speed 0; weapons and thruster were there, and player 1's fighter flew.
+
+READING. create_ship without a loadout of its own equips the ship from the wares its owner may use (`0x500a60`, `0x902210`).
+The filter (`0x8eea00`) takes a ware when its owner is one of the makers or holds one maker's licence for it; for a ware
+tagged onlyownerbuild being a maker is the one way. All that fits the Envoy's engine and shield places is tagged so. The
+Xenon's and the Kha'ak's own parts have no such tag, but nobody gives a licence for them.
+
+MEASURED, tbrgen1-0297e16 (three players, a company each, all three logs alike): no company holds the Envoy's licence, and
+X4 still gives it engines now and then. It draws by the ship's seed: of four seeds one gave engines and shields, three gave
+neither, the same ones for each company. generate_loadout draws anew at every call (1 of 12 had engines). So a player had
+luck or not, and 15 kinds of 261 were bare in one drawing, not for ever (tbrships1-0297e16). Equip asks the ship, not the kind.
+
+native_gate_pilot_respawn.xml, Equip: a new ship that has places for engines, shields or a thruster and not one of that kind
+gets this kind of part, and nothing else: that of the noted ship (Note keeps `$parts`, X4's own loadout value), else the
+simplest X4 makes for the first faction of its list that has it. The same for the ship of a start chosen at a join
+(FreshStart). What X4 did equip stays, and nothing is made for a ship that lacks nothing. PILOT_RESPAWN_EQUIP says for each
+new ship what came from where (`by=x4`: nothing was lacking) and what it still lacks.
+
+A saved game whose player sits in such a ship: Note equips it at the start of the session (`why=saved`), with the simplest
+parts. The sign that our script made it, against one somebody stripped or is building: the save's own note is of a version
+before this one (it has no `$parts`; so it is asked once in a game's life), it names this kind of ship and this company, and
+there is no engine at all, no wreck of one and none under construction. X4's own menu orders no ship with an empty engine
+place (`allowempty` in helper.lua). Shields are not asked: for three big Boron ships one maker has shields and no engine
+(tbrships2-0298eq). A first form also asked generate_loadout whether X4 has an engine for this owner: MEASURED on
+tbrd2-again2-0298eq, it left player 2's ship bare at the Continue while player 1's flew.

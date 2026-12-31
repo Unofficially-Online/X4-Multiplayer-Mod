@@ -53,6 +53,10 @@ pub struct State {
     pub grown: Cell<u64>,
     /// Scenes that went back to the sector they still rested from.
     pub returns: Cell<u64>,
+    /// New scenes that put their bodies right in their first real step (X4MP_SCENE_SYNC).
+    pub synced: Cell<u64>,
+    /// New scenes whose memory had that byte set by chance: this PC's own number.
+    pub sync_found: Cell<u64>,
     /// X4LS_SCENE_SPARE: a scene that is free for every player who moves away.
     pub spare_on: Flag,
     /// Scene A while pinned to a sector view point 1 left (sector NULL: X4's own).
@@ -148,6 +152,8 @@ pub static STATE: State = State {
     pre: Cell::new(0),
     grown: Cell::new(0),
     returns: Cell::new(0),
+    synced: Cell::new(0),
+    sync_found: Cell::new(0),
     spare_on: Flag::new(true),
     a: Entry::empty(),
     pins: Cell::new(0),

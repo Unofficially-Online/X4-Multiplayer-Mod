@@ -2,9 +2,17 @@
 static uint64_t cvo_start_execute(void *action, void *state, void *frame) {
     unsigned char *manager = cvo_manager ? cvo_manager() : NULL;
     const uintptr_t end = cvo_queue_end(manager);
+    cvo_line line;
+    const int read = cvo_waits.on && cvo_line_read(manager, &line);
     const uint64_t result = cvo_start_original(action, state, frame);
-    if (cvo_armed && manager && GetCurrentThreadId() == ui_thread && cvo_queue_end(manager) != end) {
-        const unsigned k = mpp_show_slot();
+    if (!cvo_armed || !manager || GetCurrentThreadId() != ui_thread) {
+        return result;
+    }
+    const unsigned k = mpp_show_slot();
+    if (read) {
+        cvo_waits_queue(&line, manager, k);
+    }
+    if (cvo_queue_end(manager) != end) {
         cvo_md_pending = k >= 2 && k <= PILOT_SLOTS ? k : 0;
         cvo_md_pending_tick = stats.issued;
         if (cvo_md_pending) {
@@ -30,6 +38,7 @@ static void cvo_start_restore_at(unsigned char *at) {
         cvo_start_installed = 0;
     }
     cvo_md_pending = 0;
+    cvo_waits_reset(0);
 }
 
 static int cvo_start_intact_at(const unsigned char *at) {
@@ -44,4 +53,5 @@ static void cvo_md_status(status_row *row) {
     } else {
         status_append_text(row, "-");
     }
+    cvo_waits_status(row);
 }

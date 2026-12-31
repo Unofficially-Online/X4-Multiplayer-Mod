@@ -1,7 +1,7 @@
 /* Area jobs: three background jobs of the simulation take effect at the tick of their request on every PC.
  * A resource area query, a construction sequence and a probe's scan ran on X4's job threads and posted their
  * result whenever they finished. Now the last two run at once on the asking thread; the area job runs on a
- * job thread and its one post is made 30 ticks after the request on every client.
+ * job thread and its one post is made 600 ticks after the request on every client, or behind a save's tick.
  * On in every session: native_gate_area_jobs and native_gate_area_jobs_defer (the defer is off in mixed
  * Windows/Linux sessions).
  * Limits: a job still running 30 s after its release stops the session (stop 259).
@@ -12,10 +12,10 @@
  * The three QueueJob calls go through stubs on the slots' near page to areaj_queue. A site's own job runs at
  * once on the asking thread with a job thread's context: game time 0, the published view, a stream keyed by
  * the tick. A deferred area job is queued on X4's job threads instead; its post is kept and made at the gate
- * tick T + AREAJ_DEFER_TICKS, in request order, after waiting for the job if needed. A save at T opens a
- * window from T - AREAJ_WINDOW_BEFORE in which a request runs at once and is answered behind its own step, so
- * no job is in flight and no answer on its way: X4 saves such an answer without the query it speaks of, and
- * ends when it loads it. Any other job, or a site whose pins differ, is queued as X4 queues it. */
+ * tick T + AREAJ_DEFER_TICKS, in request order, after waiting for the job if needed. Behind the step of a
+ * save every job in flight is waited for and answered there and then, whenever each client heard of the save:
+ * no job is in flight and no answer on its way in it. X4 saves such an answer without the query it speaks of,
+ * and ends when it loads it. Any other job, or a site whose pins differ, is queued as X4 queues it. */
 
 /* Entry points (callers in core/gate.c unless named; the gate.* ones in lua/area_jobs_lua.h).
  *   areaj_arm()                        gate.area_jobs(1), once the pilot modules know the image
@@ -24,8 +24,9 @@
  *   areaj_bg(payload, scratch)         called by X4's job thread: one deferred area job
  *   areaj_post(sector, event, time)    called by X4 at the area body's post site, on that job thread
  *   areaj_release(tick, timeout_ms)    every gate tick (main thread): the due posts made; 0: stop 259
- *   areaj_settle(tick)                 behind every step, before a save: the answers of a save's window
- *   areaj_window_at(T, now)            at a save, and session/join/join_lua.h at a hot join
+ *   areaj_settle(tick)                 behind every step, before a save: at a save's tick areaj_answer
+ *   areaj_answer(tick, timeout_ms)     every job in flight answered behind step tick; also at X4's quit
+ *   areaj_save_at(T, now)              at a save, and session/join/join_lua.h at a hot join
  *   areaj_restore()                    players/input/pilot_native.h at the stop
  *   areaj_status(out, size)            the AREA_JOBS status row
  *   areaj_row_next(out, size)          the next AREA_JOB_ROW */
@@ -124,8 +125,8 @@ static int areaj_run(areaj_job_fn job, void *payload, unsigned char *tls) {
     }
     return areaj_run_keyed(job, payload, tls, areaj_next_key(NULL));
 }
-static int areaj_defer(areaj_queue_fn queue, unsigned char *tls, void *mgr, void *cb, void *payload,
-                       unsigned cat, unsigned prio, uint64_t *key);
+static int areaj_defer(areaj_queue_fn queue, void *mgr, void *cb, void *payload, unsigned cat, unsigned prio,
+                       uint64_t *key);
 static int areaj_installed_count(void);
 static int areaj_queue_impl(areaj_queue_fn queue, unsigned char *tls, void *mgr, void *cb, void *payload,
                             unsigned cat, unsigned prio) {
@@ -134,9 +135,9 @@ static int areaj_queue_impl(areaj_queue_fn queue, unsigned char *tls, void *mgr,
         InterlockedIncrement64(&areaj_forwarded);
         return queue(mgr, cb, payload, cat, prio);
     }
-    /* The area job off the simulation thread, in a save's window on it (areaj_defer); else at once. */
+    /* The area job off the simulation thread (areaj_defer); else at once. */
     uint64_t key = 0;
-    if (s == &areaj_sites[0] && areaj_defer(queue, tls, mgr, cb, payload, cat, prio, &key)) {
+    if (s == &areaj_sites[0] && areaj_defer(queue, mgr, cb, payload, cat, prio, &key)) {
         return 0;
     }
     /* A job that broke off has run in part: it is not queued a second time, only counted. */
@@ -167,10 +168,10 @@ static areaj_row areaj_rows[AREAJ_ROWS];
 static volatile LONG64 areaj_row_head, areaj_row_tail;
 static int areaj_defer_on, areaj_post_installed;
 static __thread areaj_job *areaj_current; /* the deferred job this thread runs now */
-static uint64_t areaj_win_from, areaj_win_to; /* the latest save's window (0: none) */
+static uint64_t areaj_saves[AREAJ_SAVES]; /* the ticks of saves asked for (0: none; UI and main thread) */
 /* Counters of the status row (main and simulation thread; the last two Interlocked). */
-static uint64_t areaj_deferred, areaj_released, areaj_waits, areaj_wait_us, areaj_wait_max_us,
-        areaj_window_inline, areaj_full;
+static uint64_t areaj_deferred, areaj_released, areaj_waits, areaj_wait_us, areaj_wait_max_us, areaj_at_save,
+        areaj_full;
 static volatile LONG64 areaj_bg_failed, areaj_posts_kept;
 static const char *areaj_defer_why = "-";
 static unsigned char *areaj_page;
@@ -302,10 +303,9 @@ static int areaj_live_request(void) {
     return areaj_defer_on && areaj_post_installed && stats.active && boot_phase == 3 &&
            GetCurrentThreadId() == ui_thread;
 }
-/* The request (MoveWorker): 1: queued, or done in a save's window; 0: run at once with *key (the place in the
- * tick is taken either way). */
-static int areaj_defer(areaj_queue_fn queue, unsigned char *tls, void *mgr, void *cb, void *payload,
-                       unsigned cat, unsigned prio, uint64_t *key) {
+/* The request (MoveWorker): 1: queued; 0: run at once with *key (the place in the tick is taken either way). */
+static int areaj_defer(areaj_queue_fn queue, void *mgr, void *cb, void *payload, unsigned cat, unsigned prio,
+                       uint64_t *key) {
     *key = 0;
     if (!areaj_live_request()) {
         return 0;
@@ -313,8 +313,6 @@ static int areaj_defer(areaj_queue_fn queue, unsigned char *tls, void *mgr, void
     uint32_t ordinal = 0;
     *key = areaj_next_key(&ordinal);
     const uint64_t t = stats.issued;
-    const int in_window = areaj_win_to && t >= areaj_win_from && t <= areaj_win_to;
-    areaj_window_inline += (uint64_t)in_window;
     areaj_job *job = NULL;
     for (unsigned i = 0; i < AREAJ_DEFER_MAX && !job; i++) {
         if (InterlockedCompareExchange(&areaj_jobs[i].state, AREAJ_FREE, AREAJ_FREE) == AREAJ_FREE) {
@@ -331,22 +329,13 @@ static int areaj_defer(areaj_queue_fn queue, unsigned char *tls, void *mgr, void
     job->hash = 0;
     job->us = 0;
     job->cb = cb;
-    job->release = in_window ? t : t + AREAJ_DEFER_TICKS;
-    if (areaj_win_to && t < areaj_win_from && job->release > areaj_win_from) {
-        job->release = areaj_win_from;
-    }
+    job->release = t + AREAJ_DEFER_TICKS;
     memcpy(job->payload, payload, AREAJ_PAYLOAD);
     memset(job->jtm, 0, AREAJ_PAYLOAD);
     memcpy(job->jtm, &job, 8);
     job->sector = job->event = NULL;
     job->time = 0;
     job->posted = 0;
-    if (in_window) {
-        const int ok = areaj_exec(job, tls);
-        InterlockedExchange(&job->state, ok ? AREAJ_DONE : AREAJ_FAILED);
-        areaj_sites[0].inlined += ok;
-        return 1;
-    }
     InterlockedExchange(&job->state, AREAJ_QUEUED);
     if (queue(mgr, (void *)areaj_bg, job->jtm, cat, prio) < 0) {
         InterlockedExchange(&job->state, AREAJ_FREE);
@@ -355,17 +344,12 @@ static int areaj_defer(areaj_queue_fn queue, unsigned char *tls, void *mgr, void
     ++areaj_deferred;
     return 1;
 }
-/* It was asked in a save's window: its post is made behind the step it was asked in. */
-static int areaj_asked_in_window(const areaj_job *job) {
-    return job->release == job->tick;
-}
-/* The due job of the earliest request (tick, place), NULL when none is due at tick. */
-static areaj_job *areaj_due(uint64_t tick, int window) {
+/* The due job of the earliest request (tick, place), NULL when none is due at tick (UINT64_MAX: any). */
+static areaj_job *areaj_due(uint64_t tick) {
     areaj_job *best = NULL;
     for (unsigned i = 0; i < AREAJ_DEFER_MAX; i++) {
         areaj_job *j = &areaj_jobs[i];
-        if (InterlockedCompareExchange(&j->state, 0, 0) == AREAJ_FREE || j->release > tick ||
-            (window && !areaj_asked_in_window(j))) {
+        if (InterlockedCompareExchange(&j->state, 0, 0) == AREAJ_FREE || j->release > tick) {
             continue;
         }
         if (!best || j->tick < best->tick || (j->tick == best->tick && j->ordinal < best->ordinal)) {
@@ -374,18 +358,19 @@ static areaj_job *areaj_due(uint64_t tick, int window) {
     }
     return best;
 }
-/* The end of a job that ran: its post, the sector's reference, its row. */
-static void areaj_end(areaj_job *job, uint64_t tick, uint64_t us) {
+/* The end of a job that ran: its post (behind: behind the step, at its time, heard at once; else into the
+ * step that begins), the sector's reference, its row. */
+static void areaj_end(areaj_job *job, uint64_t tick, uint64_t us, int behind) {
     const int failed = InterlockedCompareExchange(&job->state, 0, 0) == AREAJ_FAILED;
     if (failed) {
         InterlockedIncrement64(&areaj_failed);
     }
     if (job->posted) {
-        if (!failed && areaj_asked_in_window(job) && !areaj_post_test) {
+        if (!failed && behind && !areaj_post_test) {
             x4_post_now(job->sector, job->event, stats.game, job->key);
         } else if (!failed) {
             (areaj_post_test ? areaj_post_test : (areaj_post_fn)(void *)(X4P(AREAJ_POST)))(
-                    job->sector, job->event, areaj_asked_in_window(job) ? stats.game : job->time);
+                    job->sector, job->event, behind ? stats.game : job->time);
         }
         areaj_sector_release(job->sector);
     }
@@ -413,32 +398,88 @@ static void areaj_end(areaj_job *job, uint64_t tick, uint64_t us) {
     job->sector = job->event = NULL;
     InterlockedExchange(&job->state, AREAJ_FREE);
 }
-/* Main thread, behind step tick, before a save: what was asked in a save's window is answered. */
+/* Wait for a job, at most timeout_ms: 1 when it waited (*us so long), 0 when the job was done, -1 when it did
+ * not end in time. */
+static int areaj_wait(areaj_job *job, unsigned timeout_ms, uint64_t *us) {
+    LARGE_INTEGER a, b, f;
+    QueryPerformanceCounter(&a);
+    QueryPerformanceFrequency(&f);
+    const ULONGLONG started = GetTickCount64();
+    int waited = 0;
+    *us = 0;
+    while (InterlockedCompareExchange(&job->state, 0, 0) == AREAJ_QUEUED) {
+        if (GetTickCount64() - started > timeout_ms) {
+            areaj_defer_why = "join_timeout";
+            return -1;
+        }
+        waited = 1;
+        Sleep(GetTickCount64() - started > 2 ? 1 : 0);
+    }
+    if (waited) {
+        QueryPerformanceCounter(&b);
+        *us = f.QuadPart ? (uint64_t)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart) : 0;
+    }
+    return waited;
+}
+/* A save at T, asked for at now (every client asks for the same T, each when it hears of it). */
+static void areaj_save_at(uint64_t T, uint64_t now) {
+    if (!areaj_defer_on || !T || T < now) {
+        return;
+    }
+    unsigned at = AREAJ_SAVES;
+    for (unsigned i = 0; i < AREAJ_SAVES; i++) {
+        if (areaj_saves[i] == T) {
+            return;
+        }
+        if (at == AREAJ_SAVES && (!areaj_saves[i] || areaj_saves[i] < now)) {
+            at = i; /* free, or passed */
+        }
+    }
+    if (at < AREAJ_SAVES) {
+        areaj_saves[at] = T;
+    }
+}
+static int areaj_save_due(uint64_t tick) {
+    for (unsigned i = 0; i < AREAJ_SAVES; i++) {
+        if (tick && areaj_saves[i] == tick) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Main thread, behind step tick, nothing moving: every job in flight, in request order: waited for, then its
+ * post made at the step's time. 0: a job did not end in time: the gate's next tick finds it due, and stops. */
+static int areaj_answer(uint64_t tick, unsigned timeout_ms) {
+    for (areaj_job *job; (job = areaj_due(UINT64_MAX)) != NULL;) {
+        uint64_t us;
+        const int waited = areaj_wait(job, timeout_ms, &us);
+        job->release = tick;
+        if (waited < 0) {
+            return 0;
+        }
+        ++areaj_at_save;
+        areaj_end(job, tick, us, 1);
+    }
+    return 1;
+}
 static void areaj_settle(uint64_t tick) {
-    for (areaj_job *job; (job = areaj_due(tick, 1)) != NULL;) {
-        areaj_end(job, tick, 0);
+    if (areaj_save_due(tick)) {
+        (void)areaj_answer(tick, AREAJ_JOIN_MS);
     }
 }
 /* Main thread, every gate tick of an admitted session (the MoveWorker joined): the jobs due at tick, in
- * request order: waited for, then their post made. 0: a job did not end in time (the gate stops). */
+ * request order: waited for, then their post made. 0: a job did not end in time (the gate stops). At a
+ * save's own tick areaj_settle answers them, so that no answer is on its way in the save. */
 static int areaj_release(uint64_t tick, unsigned timeout_ms) {
-    for (areaj_job *job; (job = areaj_due(tick, 0)) != NULL;) {
-        LARGE_INTEGER a, b, f;
-        QueryPerformanceCounter(&a);
-        QueryPerformanceFrequency(&f);
-        const ULONGLONG started = GetTickCount64();
-        int waited = 0;
-        while (InterlockedCompareExchange(&job->state, 0, 0) == AREAJ_QUEUED) {
-            if (GetTickCount64() - started > timeout_ms) {
-                areaj_defer_why = "join_timeout";
-                return 0;
-            }
-            waited = 1;
-            Sleep(waited && GetTickCount64() - started > 2 ? 1 : 0);
+    if (areaj_save_due(tick)) {
+        return 1;
+    }
+    for (areaj_job *job; (job = areaj_due(tick)) != NULL;) {
+        uint64_t us;
+        const int waited = areaj_wait(job, timeout_ms, &us);
+        if (waited < 0) {
+            return 0;
         }
-        QueryPerformanceCounter(&b);
-        const uint64_t us =
-                waited && f.QuadPart ? (uint64_t)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart) : 0;
         if (waited) {
             ++areaj_waits;
             areaj_wait_us += us;
@@ -446,7 +487,7 @@ static int areaj_release(uint64_t tick, unsigned timeout_ms) {
                 areaj_wait_max_us = us;
             }
         }
-        areaj_end(job, tick, us);
+        areaj_end(job, tick, us, 0);
     }
     return 1;
 }
@@ -456,33 +497,6 @@ static unsigned areaj_in_flight(void) {
         n += InterlockedCompareExchange(&areaj_jobs[i].state, 0, 0) != AREAJ_FREE;
     }
     return n;
-}
-/* A save at T, armed at now (every client alike): requests from T - AREAJ_WINDOW_BEFORE (or now + 1) to T run
- * at once, and every job in flight is released at the window's start. */
-static void areaj_window_at(uint64_t T, uint64_t now) {
-    if (!areaj_defer_on || !T || T < now) {
-        return;
-    }
-    uint64_t from = T > AREAJ_WINDOW_BEFORE ? T - AREAJ_WINDOW_BEFORE : 1u;
-    if (from <= now) {
-        from = now + 1;
-    }
-    if (areaj_win_to && areaj_win_to >= now) {
-        if (areaj_win_from < from) {
-            from = areaj_win_from;
-        }
-        if (areaj_win_to > T) {
-            T = areaj_win_to;
-        }
-    }
-    areaj_win_from = from;
-    areaj_win_to = T;
-    for (unsigned i = 0; i < AREAJ_DEFER_MAX; i++) {
-        if (InterlockedCompareExchange(&areaj_jobs[i].state, 0, 0) != AREAJ_FREE &&
-            areaj_jobs[i].release > from) {
-            areaj_jobs[i].release = from;
-        }
-    }
 }
 
 /* ---- Rows of the deferred jobs ---- */
@@ -517,6 +531,7 @@ static int areaj_row_next(char *out, size_t capacity) {
 #include "determinism/threads/area_jobs/c_kept_post.h"
 /* gate.area_jobs_defer(on), after gate.area_jobs(1): 1 when the post site is ours (on) or deferral is off. */
 static int areaj_defer_set(int on) {
+    memset(areaj_saves, 0, sizeof(areaj_saves)); /* a session before this one asked for them */
     if (!on) {
         areaj_defer_on = 0;
         return 1;
@@ -614,12 +629,7 @@ static int areaj_status(char *out, size_t capacity) {
     status_append_u64(&row, areaj_wait_us);
     status_append_text(&row, ":");
     status_append_u64(&row, areaj_wait_max_us);
-    status_key(&row, "window");
-    status_append_u64(&row, areaj_win_from);
-    status_append_text(&row, ":");
-    status_append_u64(&row, areaj_win_to);
-    status_append_text(&row, ":");
-    status_append_u64(&row, areaj_window_inline);
+    status_u64(&row, "at_save", areaj_at_save);
     status_u64(&row, "full", areaj_full);
     status_i64(&row, "kept", areaj_posts_kept);
     status_i64(&row, "bg_failed", areaj_bg_failed);

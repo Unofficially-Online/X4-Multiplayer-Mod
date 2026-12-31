@@ -232,8 +232,16 @@ static unsigned mpp_mod_slot(const unsigned char *cue) {
     }
     const uint64_t about[2] = {mpp_event_component(cue, MPP_EVENT_OBJECT_KIND, MPP_EVENT_OBJECT),
                                mpp_event_component(cue, MPP_EVENT_PARAM_KIND, MPP_EVENT_PARAM)};
+    const int scoped = scope >= 2 && scope <= PILOT_SLOTS;
+    const int other = mpp_other_side(mpp_event_of(cue)); /* its parameter is whom the player shot at, a target, ... */
     for (unsigned i = 0; i < 2; i++) {
         const unsigned k = about[i] ? mpp_company_whose((uintptr_t)mpp_cmd_component(about[i])) : 0;
+        if (i && other) {
+            if (k && k != (scoped ? scope : 1u)) {
+                InterlockedIncrement64(&mpp_notice_other);
+            }
+            break;
+        }
         if (k == 1) {
             return 0; /* player 1's company's: as it was */
         }
@@ -242,11 +250,11 @@ static unsigned mpp_mod_slot(const unsigned char *cue) {
             return k;
         }
     }
-    if (scope >= 2 && scope <= PILOT_SLOTS) {
+    if (scoped) {
         InterlockedIncrement64(&mpp_mod_scoped);
         return scope;
     }
-    const unsigned held = scope ? 0 : mpp_handed_slot(cue);
+    const unsigned held = scope || other ? 0 : mpp_handed_slot(cue);
     if (held) {
         InterlockedIncrement64(&mpp_mod_held);
     }

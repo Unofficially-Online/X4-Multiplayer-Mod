@@ -30,8 +30,11 @@ pub const ASK_PERSON: u8 = 9;
 /// No export.
 pub const ASK_OFFER: u8 = 10;
 /// As ASK for wares or a person handed over for a mission, with the references of the objects the signal names behind
-/// the mission's: each of them must be here too. No export.
+/// the mission's: each of them must be here too. Behind the two of a person's handover stands the person's number: they
+/// must be aboard the second. No export.
 pub const ASK_HANDOVER: u8 = 11;
+/// A person of a ship's crew handed over for a mission (persons_hand). Its export is no entry of the C table.
+pub const PERSON: u8 = 12;
 /// Whether a reference carries its object's identity (its last four bytes). Without one only the sender's number is
 /// left, and with dynamic sector loading that number is another object's on another PC.
 pub fn has_identity(reference: &[u8]) -> bool {

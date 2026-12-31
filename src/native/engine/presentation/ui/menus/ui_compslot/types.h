@@ -73,6 +73,13 @@ typedef struct {
 #define UICS_CLASS_CONTAINER_TRADE 0x2ab9d58u /* U::ContainerTradeAction: MapMenu (trade) */
 #define UICS_CLASS_CRATE 0x2b5b9d8u /* U::OpenCrateAction (header, crate) */
 #define UICS_CLASS_LOCKBOX 0x2ab9b30u /* U::OpenLockboxAction (header, lockbox) */
+/* What the ring menu switches (header, switches): a device's on and off, one execute for all five, and match speed. */
+#define UICS_CLASS_LASER_TOWER 0x2ab9908u /* U::ToggleLaserTowerAction */
+#define UICS_CLASS_NAV_BEACON 0x2ab9ca0u /* U::ToggleNavBeaconAction */
+#define UICS_CLASS_RESOURCE_PROBE 0x2ab9a48u /* U::ToggleResourceProbeAction */
+#define UICS_CLASS_SATELLITE 0x2ab9c00u /* U::ToggleSatelliteAction */
+#define UICS_CLASS_SWITCHABLE 0x2ab99a8u /* U::ToggleSwitchableAction */
+#define UICS_CLASS_MATCH_SPEED 0x2b848f8u /* U::ToggleMatchSpeedAction */
 #define UICS_CRATE_OPEN 0x84b190u /* U::Crate::vfunc905: the crate opened for a player */
 #define UICS_CRATE_OPEN_SLOT 905u
 #define UICS_CRATE_WARES 0x288u /* the crate's contents, as its possible reads them */

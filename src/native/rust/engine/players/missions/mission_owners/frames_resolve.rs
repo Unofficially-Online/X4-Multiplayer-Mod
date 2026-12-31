@@ -14,12 +14,13 @@ use super::owners_find::{is_cue_at, slot_of};
 use super::place_latch::once_check;
 use super::place_resolve::{place_denied, story_pass};
 use super::scripts_find::script_first;
+use super::shown_latch::slot_shown;
 use super::slot1_active_apply::{a1_enter, a1_enter_cue, a1_leave};
 use super::state::{STATE, count};
 use super::story_latch::story_frame;
 use super::switch_apply::{switch_back, switch_out};
 use super::switch_rows_write;
-use super::trees_latch::{enter_watch, leave_watch, shown_of};
+use super::trees_latch::{enter_watch, leave_watch};
 use super::types::{
     FRAME_A1, FRAME_AI_SHOW, FRAME_AI_SHOW_SHIFT, FRAME_ENTERED, FRAME_FACTION, FRAME_GEN1, FRAME_NOTICE,
     FRAME_ORDER, FRAME_OUTER_SHIFT, FRAME_OWNED, FRAME_OWNED1, FRAME_PRES, FRAME_SHOWN, FRAME_SLOT_BITS,
@@ -193,8 +194,8 @@ fn enter_owner(cue_at: Address) -> u32 {
     if k == 0 {
         if scope == 0 {
             let mut shown = c_api::signal_take(cue_at);
-            if shown == 0 && STATE.shown_count.get() != 0 {
-                shown = shown_of(cue_at);
+            if shown == 0 {
+                shown = slot_shown(cue_at);
             }
             if shown == 0 {
                 shown = camera_shown(cue_at);

@@ -583,6 +583,32 @@ static void test_world_golden(const char *golden) {
         memcpy(LX(LX_UNIVERSE_VA), kept_universe, 8);
         printf("world census: the camera anchor and its children read absent PASS\n");
     }
+    /* The HUD's anchor is each client's own as well: zone 83 (object 6) as one, with and without a wreck's mark. */
+    {
+        const lxw_class *kind = lxw_class_of((uintptr_t)LX(0x3c681b0)),
+                        *control = lxw_class_of((uintptr_t)LX(0x3b37030));
+        assert(kind && kind->windows_rva == 0x2b30a08u && control &&
+               control->windows_rva == 0x2ad0c20u);
+        unsigned all = 0, some = 0;
+        char state[400];
+        wscen_build(linux_layout);
+        world_hash_failures = world_hash_scans = 0;
+        world_hash_tick = 0;
+        WSCEN_PUT(wscen_object[6], void *, LX(0x3c681b0));
+        assert(world_hash_capture(1, 2) &&
+               sscanf(strstr(world_hash_summary, "present="), "present=%u", &all) == 1 && all >= 2);
+        WSCEN_PUT(wscen_controller[6], void *, LX(0x3b37030));
+        WSCEN_PUT(wscen_object[6] + LXW_OBJ_CONTROLLER, void *, wscen_controller[6]);
+        const uint64_t left = lxw_view_left;
+        assert(world_hash_capture(2, 2) &&
+               sscanf(strstr(world_hash_summary, "present="), "present=%u", &some) == 1 && some == all - 1 &&
+               lxw_view_left == left + 1);
+        snprintf(state, sizeof(state), "%s", strchr(world_hash_state + strlen("WORLD_IMPORTED_2:"), ':'));
+        WSCEN_PUT(wscen_object[6] + LXW_OBJ_MODE, unsigned, 1);
+        assert(world_hash_capture(3, 2) && strstr(world_hash_summary, " changed=0 ") &&
+               !strcmp(state, strchr(world_hash_state + strlen("WORLD_IMPORTED_2:"), ':')));
+        printf("world census: the HUD's anchor reads absent PASS\n");
+    }
     if (!golden) {
         printf("world golden SKIPPED (GATE_WORLD_GOLDEN unset)\n");
         return;

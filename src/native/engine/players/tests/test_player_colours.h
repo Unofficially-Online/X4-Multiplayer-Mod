@@ -202,9 +202,13 @@ static uint64_t tpc_colour(uint32_t argb, float glow) {
     return (uint64_t)argb | ((uint64_t)g << 32);
 }
 
+/* 24 colours in code order: twelve and their tints */
+#define TPC_COLOURS                                                       \
+    "4dff4d,0095ff,ff99ff,ffff00,00f9ff,ffb966,99d5ff,ffe599,be6e28,8787b4,b9b982,eb6ed7," \
+    "a6ffa6,80caff,ffccff,ffff80,80fcff,ffdcb3,cceaff,fff2cc,d49a69,abaacb,ced0a8,f199e3"
+
 static void test_player_colours(void) {
-    static const char colours[] = "4dff4d,0095ff,ff99ff,ffff00,00f9ff,ffb966,99d5ff,ffe599,"
-                                  "a6ffa6,80caff,ffccff,ffff80,80fcff,ffdcb3,ccEAff,fff2cc";
+    static const char colours[] = TPC_COLOURS;
     const char *chunk = "local rc=config.relationColor X4LAN_PCOLOUR=1";
     const DWORD prior_ui = ui_thread;
     ui_thread = GetCurrentThreadId();
@@ -215,20 +219,20 @@ static void test_player_colours(void) {
     pcol_hud_refused = 0;
     pcol_sets = pcol_checks = pcol_injected = pcol_inject_failed = pcol_rel_hits = pcol_rel_held =
             pcol_map_hits = pcol_map_kept = 0;
-    /* the configuration: a chunk and exactly 16 colours (hex, in code order); refused otherwise, and once armed */
+    /* the configuration: a chunk and exactly 24 colours (hex, in code order); refused otherwise, and once armed */
     assert(!pcol_configure(chunk, strlen(chunk), "4dff4d"));
-    assert(!pcol_configure(
-            chunk, strlen(chunk),
-            "4dff4d,0095ff,ff99ff,ffff00,00f9ff,ffb966,99d5ff,ffe599,a6ffa6,80caff,ffccff,ffff80,80fcff,ffdcb3,cceaff,fff2cc,000000"));
+    assert(!pcol_configure(chunk, strlen(chunk), TPC_COLOURS ",000000"));
+    assert(!pcol_configure(chunk, strlen(chunk), "4dff4d,0095ff,ff99ff,ffff00,00f9ff,ffb966,99d5ff,ffe599"
+                                                  ",a6ffa6,80caff,ffccff,ffff80,80fcff,ffdcb3,cceaff,fff2cc")); /* the 16 of before */
     assert(!pcol_configure("", 0, colours) && !pcol_chunk_size);
     assert(pcol_configure(chunk, strlen(chunk), colours) && pcol_chunk_size == strlen(chunk) &&
-           pcol_rgb[1] == 0x4dff4du && pcol_rgb[2] == 0x0095ffu && pcol_rgb[15] == 0xcceaffu &&
-           pcol_rgb[16] == 0xfff2ccu);
-    /* the set: "id:code,..." whole; a malformed text, a code out of 1..16, a trailing comma refuse and keep the old set */
-    assert(pcol_set_text("1001:2,1002:2,1003:10") && pcol_count == 3 && pcol_sets == 1);
-    assert(pcol_code_of(1001) == 2 && pcol_code_of(1003) == 10 && pcol_code_of(1004) == 0 &&
+           pcol_rgb[1] == 0x4dff4du && pcol_rgb[2] == 0x0095ffu && pcol_rgb[12] == 0xeb6ed7u &&
+           pcol_rgb[13] == 0xa6ffa6u && pcol_rgb[24] == 0xf199e3u);
+    /* the set: "id:code,..." whole; a malformed text, a code out of 1..24, a trailing comma refuse and keep the old set */
+    assert(pcol_set_text("1001:2,1002:2,1003:24") && pcol_count == 3 && pcol_sets == 1);
+    assert(pcol_code_of(1001) == 2 && pcol_code_of(1003) == 24 && pcol_code_of(1004) == 0 &&
            pcol_code_of(0) == 0);
-    assert(!pcol_set_text("1001:17") && !pcol_set_text("1001:0") && !pcol_set_text("1001") &&
+    assert(!pcol_set_text("1001:25") && !pcol_set_text("1001:0") && !pcol_set_text("1001") &&
            !pcol_set_text("1001:2,") && !pcol_set_text("x:2") && !pcol_set_text(NULL));
     assert(pcol_count == 3 && pcol_sets == 1 && pcol_code_of(1002) == 2);
     {
@@ -252,7 +256,7 @@ static void test_player_colours(void) {
     pcol_hud_ok = 1;
     assert(pcol_rel4_hook(&r, 1001, "") == &r && r.status == 8 && r.faction == pcol_no_faction &&
            !r.faction[0] && r.value == 7 && r.led == 2 && pcol_rel_hits == 1);
-    assert(pcol_rel4_hook(&r, 1003, "") == &r && r.status == 16);
+    assert(pcol_rel4_hook(&r, 1003, "") == &r && r.status == 30);
     tpc_rel4_status = 3;
     assert(pcol_rel4_hook(&r, 1002, "") == &r &&
            r.status == 8); /* factions mode: a friend, the same colour */
@@ -392,7 +396,7 @@ static void test_player_colours(void) {
         memcpy(ship + 8, &id, 8);
     }
     assert(pcol_map_hook(NULL, &out, ship, palette) == 0x1234 &&
-           out == tpc_colour(0x6480caffu, 0.05f)); /* a fleet: the tint */
+           out == tpc_colour(0x64f199e3u, 0.05f)); /* a fleet: the tint */
     assert(pcol_set_text("") && pcol_count == 0);
     {
         uint64_t id = 1002;
@@ -461,9 +465,7 @@ static void test_player_colours_native_image(const char *path) {
     /* armed on the image (the Lua API's stand-ins in place: the test process has no lua51_64.dll) */
     tpc_install();
     const char *chunk = "X4LAN_PCOLOUR=1";
-    assert(pcol_configure(
-            chunk, strlen(chunk),
-            "4dff4d,0095ff,ff99ff,ffff00,00f9ff,ffb966,99d5ff,ffe599,a6ffa6,80caff,ffccff,ffff80,80fcff,ffdcb3,cceaff,fff2cc"));
+    assert(pcol_configure(chunk, strlen(chunk), TPC_COLOURS));
     assert(pcol_arm() && pcol_armed && pcol_rel4_installed && pcol_elapsed_installed && pcol_map_installed);
     const unsigned rvas[3] = {PCOL_REL4, PCOL_ELAPSED, PCOL_MAP},
                    stubs[3] = {PCOL_REL4_STUB, PCOL_ELAPSED_STUB, PCOL_MAP_STUB},

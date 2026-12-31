@@ -97,8 +97,8 @@ static void test_eo_identities(unsigned layout) {
     }
 }
 static void test_eo_fill(unsigned layout) {
-    /* The same multiset of runs in two address orders; source 0 has a run of
-     * three (two equal-time events keep their FIFO order), source 2 is earliest. */
+    /* The same multiset of runs in two address orders; source 0 has three events (two of one time, which keep
+     * their FIFO order, and a later one, which is a run of its own), source 2 is earliest. */
     static const unsigned order[2][TEST_EO_SOURCES] = {{0, 1, 2, 3, 4}, {3, 2, 4, 1, 0}};
     test_eo_layout = layout;
     uint64_t slot = 0;
@@ -135,7 +135,55 @@ static void test_eo_reset_counters(void) {
     event_order_failures = 0;
     event_order_next = 0;
     event_order_stage = "idle";
-    event_order_view_runs = event_order_view_entries = 0;
+    event_order_view_runs = event_order_view_entries = event_order_split = 0;
+}
+/* The order of the seven shared events; `own`: this PC alone has three more on source 1, earlier than its shared
+ * one (its player's radar has mapped more of a sector). */
+static void test_eo_shared_order(int own, unsigned shared[7]) {
+    uint64_t slot = 0;
+    test_eo_reset_counters();
+    test_eo_layout = 0;
+    test_eo_seen_count = 0;
+    test_eo_put(slot++, 0, 0, 1.0);
+    test_eo_put(slot++, 0, 1, 1.0);
+    test_eo_put(slot++, 0, 2, 2.0);
+    for (unsigned label = 7; own && label < 10; label++) {
+        test_eo_put(slot++, 1, label, 0.25);
+    }
+    test_eo_put(slot++, 1, 3, 1.5);
+    test_eo_put(slot++, 2, 4, 0.5);
+    test_eo_put(slot++, 3, 5, 1.0);
+    test_eo_put(slot++, 4, 6, 1.0);
+    test_eo_count = slot;
+    test_eo_loop(0);
+    unsigned n = 0;
+    for (unsigned i = 0; i < test_eo_seen_count; i++) {
+        if (test_eo_seen[i] < 7) {
+            assert(n < 7);
+            shared[n++] = test_eo_seen[i];
+        }
+    }
+    assert(n == 7 && test_eo_seen_count == (own ? 10 : 7) && !event_order_failures);
+}
+/* What one PC alone has for a source moves no shared event; with X4MP_EVENT_TIMES=0 it carries the source's
+ * others along with it, as it did in the session whose loot had other numbers on one PC. */
+static void test_eo_own_events(void) {
+    static const unsigned by_time[7] = {4, 5, 0, 1, 6, 3, 2};
+    unsigned without[7], with[7];
+    test_eo_shared_order(0, without);
+    assert(!memcmp(without, by_time, sizeof(by_time)) && event_order_split == 1);
+    test_eo_shared_order(1, with);
+    assert(!memcmp(with, by_time, sizeof(by_time)) && event_order_split == 2);
+    event_order_by_source = 1;
+    test_eo_shared_order(0, without);
+    test_eo_shared_order(1, with);
+    assert(memcmp(without, with, sizeof(with)) && with[0] == 3 && !event_order_split);
+    event_order_by_source = 0;
+    assert(SetEnvironmentVariableA("X4MP_EVENT_TIMES", "0"));
+    event_order_read_switch();
+    assert(event_order_by_source == 1 && SetEnvironmentVariableA("X4MP_EVENT_TIMES", NULL));
+    event_order_read_switch();
+    assert(!event_order_by_source);
 }
 static void test_event_order(void) {
     if (!world_identities) {
@@ -165,7 +213,7 @@ static void test_event_order(void) {
     assert(test_eo_seen_count == 7 && !memcmp(test_eo_seen, native_a, sizeof(native_a)) &&
            !event_order_calls);
     /* Armed: both layouts deliver (time, saved ID, then local runtime ID). */
-    const unsigned expected[] = {4, 5, 3, 0, 1, 2, 6};
+    const unsigned expected[] = {4, 5, 3, 0, 1, 6, 2};
     uint64_t hashes[2];
     event_order_armed = 1;
     for (unsigned layout = 0; layout < 2; layout++) {
@@ -174,9 +222,9 @@ static void test_event_order(void) {
         test_eo_loop(0);
         assert(test_eo_seen_count == 7 && !memcmp(test_eo_seen, expected, sizeof(expected)));
         assert(event_order_calls == 7 && event_order_passes == 1 && event_order_total == 7 &&
-               event_order_run_total == 5 && event_order_local == 1 && event_order_ties == 3 &&
+               event_order_run_total == 6 && event_order_local == 1 && event_order_ties == 3 &&
                event_order_local_ties == 1 && !event_order_collisions && !event_order_failures &&
-               event_order_last_count == 7 && event_order_last_runs == 5 &&
+               event_order_last_count == 7 && event_order_last_runs == 6 && event_order_split == 1 &&
                !strcmp(event_order_stage, "done"));
         hashes[layout] = event_order_hash;
         for (unsigned i = 0; i < 7;
@@ -186,6 +234,7 @@ static void test_event_order(void) {
         }
     }
     assert(hashes[0] == hashes[1] && event_order_moved);
+    test_eo_own_events();
     /* View-local sources (U::UIElement): delivered in place, left out of the hash and the local and tie
      * counts; a client with one more of their events (here: none at all) keeps the same hash. */
     {
@@ -199,7 +248,7 @@ static void test_event_order(void) {
             test_eo_fill(layout);
             test_eo_loop(0);
             assert(test_eo_seen_count == 7 && !memcmp(test_eo_seen, expected, sizeof(expected)));
-            assert(event_order_run_total == 5 && !event_order_local && event_order_ties == 2 &&
+            assert(event_order_run_total == 6 && !event_order_local && event_order_ties == 2 &&
                    !event_order_local_ties && event_order_view_runs == 1 && event_order_view_entries == 1 &&
                    !event_order_failures);
             view_hashes[layout] = event_order_hash;
@@ -231,7 +280,7 @@ static void test_event_order(void) {
     event_order_word.end = NULL;
     test_eo_word_on = 0;
     assert(test_eo_word_seen == 1 && !test_eo_word_open);
-    const unsigned cleared[] = {4, 5, 3, 0, 2, 6};
+    const unsigned cleared[] = {4, 5, 3, 0, 6, 2};
     assert(test_eo_seen_count == 6 && !memcmp(test_eo_seen, cleared, sizeof(cleared)) &&
            event_order_passes == 1 && !event_order_failures);
     test_eo_clear_after = test_eo_clear_label = -1;
@@ -240,7 +289,7 @@ static void test_event_order(void) {
     test_eo_fill(0);
     test_eo_nest_after = 3;
     test_eo_loop(0);
-    const unsigned nested[] = {4, 5, 3, 41, 40, 0, 1, 2, 6};
+    const unsigned nested[] = {4, 5, 3, 41, 40, 0, 1, 6, 2};
     assert(test_eo_seen_count == 9 && !memcmp(test_eo_seen, nested, sizeof(nested)) &&
            event_order_passes == 2 && !event_order_failures);
     /* Unknown call arguments: native delivery of exactly those, failure, then
@@ -282,13 +331,13 @@ static void test_event_order(void) {
     assert(event_order_row(1, row, sizeof(row)) &&
            strstr(row,
                   " slot=1 source=saved:0000000000000020 stype=ffffffff etype=ffffffff due=3ff0000000000000 "));
-    assert(event_order_row(6, row, sizeof(row)) && strstr(row, " slot=6 source=runtime:000000e0e0000104 "));
+    assert(event_order_row(5, row, sizeof(row)) && strstr(row, " slot=5 source=runtime:000000e0e0000104 "));
     boot_phase = 3;
     stats.issued = 1;
     test_eo_fill(1);
     test_eo_loop(0);
-    assert(event_order_row_cursor == 14 && event_order_row(13, row, sizeof(row)) &&
-           strstr(row, "pass=2 phase=3 tick=1 slot=6 source=runtime:000000e0e00008fc "));
+    assert(event_order_row_cursor == 14 && event_order_row(12, row, sizeof(row)) &&
+           strstr(row, "pass=2 phase=3 tick=1 slot=5 source=runtime:000000e0e00008fc "));
     stats.issued = 2;
     test_eo_fill(0);
     test_eo_loop(0);

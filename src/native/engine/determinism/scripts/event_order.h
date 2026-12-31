@@ -1,6 +1,7 @@
 /* Event order: due events are delivered in an order that is the same on every PC.
  * X4 delivers the events that fall due at the same time in the heap-address order of their sources. Here each
- * pass's batch is reordered by source run: time, then saved ID (created ID, runtime ID), then native order.
+ * pass's batch is reordered by run (one source's events of one time): time, then saved ID (created ID, runtime
+ * ID), then native order.
  * On in every session: native_gate_event_order = true.
  * Limits: sources without a saved identity are ordered by runtime ID (local=); a failure stops (stop 80).
  * History: docs/native/history/event_order.md */
@@ -8,8 +9,10 @@
 #ifndef X4MP_RUST_EVENT_ORDER /* the C module; Rust: src/native/rust/engine */
 /* How it works.
  * Only the DeliverEvent call in ProcessDueEvents is redirected, through a thunk; X4's schedule is unchanged.
- * The first call of a pass reorders the undelivered rest of the batch by source run. Events inside a run keep
- * their order. Each entry is still delivered once, from the slot X4's loop is about to release.
+ * The first call of a pass reorders the undelivered rest of the batch by run. A run is one source's events of
+ * one time: what only this PC has for a source (its player's radar has mapped more of a sector) must not carry
+ * the source's other events along with it. Events inside a run keep their order. Each entry is still delivered
+ * once, from the slot X4's loop is about to release.
  * View-local sources (UI elements) are delivered in place and left out of the order hash and the counts.
  * The Linux gate includes this file with EVENT_ORDER_OWN_PLATFORM: its own addresses, patch and reads. */
 
@@ -29,6 +32,7 @@
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_event_order       default on
+ *   X4MP_EVENT_TIMES=0            the host's, for tests: one run for all events of a source, as before 0.29.8
  *   native_gate_event_rows        diagnostic: rows for this many ticks, at most EVENT_ORDER_ROW_TICKS_MAX
  *   native_gate_event_rows_from   diagnostic: the rows' window starts at this tick (a hot joiner's join tick)
  * Stop reason: 80 (core/gate.c), after any failure. */
@@ -211,15 +215,19 @@ static int event_order_sort(unsigned char *batch, uint64_t begin, uint64_t end, 
     event_order_stage = "collect";
     for (unsigned i = 0; i < n; i++) {
         event_order_entries[i] = event_order_read(batch, begin + i);
+        const uint64_t time = event_order_time_key(event_order_entries[i].time);
         if (runs && event_order_runs[runs - 1].source == event_order_entries[i].source) {
-            ++event_order_runs[runs - 1].length;
-            continue;
+            if (event_order_by_source || event_order_runs[runs - 1].time == time) {
+                ++event_order_runs[runs - 1].length;
+                continue;
+            }
+            ++event_order_split;
         }
         event_order_run *r = &event_order_runs[runs++];
         r->source = event_order_entries[i].source;
         r->first = i;
         r->length = 1;
-        r->time = event_order_time_key(event_order_entries[i].time);
+        r->time = time;
     }
     event_order_stage = "identity";
     if (!event_order_identify(runs)) {
@@ -458,6 +466,7 @@ static int event_order_arm(void) {
         return 0;
     }
     event_order_installed = 1;
+    event_order_read_switch();
     InterlockedExchange(&event_order_armed, 1);
     return 1;
 }
@@ -551,6 +560,7 @@ static int event_order_status(char *out, size_t capacity) {
     status_u64(&row, "created", event_order_created);
     status_u64(&row, "view_runs", event_order_view_runs);
     status_u64(&row, "view_entries", event_order_view_entries);
+    status_u64(&row, "split", event_order_split);
     return status_end(&row);
 }
 #else

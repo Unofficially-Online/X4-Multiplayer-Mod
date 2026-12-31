@@ -1,6 +1,8 @@
 //! Pilot death exposes its entry points, status and shared state to the C tests and neighbouring modules.
 //! The generated header also checks constants and layouts against the Rust definitions.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
+
+use crate::win_ffi::c_long;
 
 use x4::c::{Opaque, Volatile, c_uchar, flag, uintptr_t};
 use x4::data::player::proposed::site::MOVE_HAZARD_CLICK_SOUND_CALL;

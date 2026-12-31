@@ -172,3 +172,34 @@ own event and stays. C test test_hitn_kept. NOT PLAYED.
 which a full burst on a slow line would have outlived (a second reader's finding). One number for all lines, as the way of now may
 be another in a later step. The steps are as long as the session's speed makes them (gate_step_dt). With X4MP_HIT_THROUGH=2 the
 rule does nothing: there the shot still meets what is behind the ship, and a later end would let it meet more than X4's.
+
+## 30 Dec: hits named by their touch (names.h)
+
+MEASURED in an hour's game in which both players stood still (rows of 0.29.7's test kit, 23,420 steps, in step): in a rain of
+fire of 90 seconds 2,439 of about 13,000 hits on player 1's ship found no place in the queue (`dropped=`) and 83 ran out of
+time (`expired=`). They did nothing; alike on every client. The recorded messages of that time say why: a full one held ten
+hits. The player's own flight record takes 49 of the 240 bytes in every step, also when the ship stands, and a hit 16. So 200
+hits leave in a second, and up to 4,820 came in 600 steps, more in the peaks. All were of one ship, and of many guns with a
+shot or two each: naming the gun once for several hits would save nothing.
+
+Every client sees the same shot touch the same player's ship in the same step (25 Dec, above). Now each one keeps a list of
+them for each player's ship and step, by the shots' names, with the place on the ship, and the owner says only which place of
+which list: 2 bytes. Up to 32 such hits go in a message, and in the room that is left some of the old form, which stays for a hit whose shot did
+not touch the ship in the simulation (seen by its owner alone). What a hit is, when it counts and how it is checked did not
+change; a joiner's lists begin empty as the shots' names do. The place on the ship is the simulation's now, not the
+owner's: for a ship that flies they differ by the way between the two.
+
+X4MP_HIT_NAMES (1), the host's value for all. Rows in HIT_CLAIMS_STATUS: `names_kept=` touches in the lists, `names_told=` hits
+this client named, `names_read=` / `names_lost=` hits read by their name / without such a touch here (0 while all clients
+simulate the ship), `names_full=` touches beyond 128 of one ship in a step, `names_late=` 0. In C only, as names.h's neighbours.
+A client without this cannot read the message, so it must not join. C test test_hitn_names. NOT PLAYED.
+
+### The check before the wire did not know it (30 Dec, hitn-burst-0298q5)
+
+PLAYED for the first time in the test kit 0298q5: player 1's session ended at step 1,215 with 'invalid hits proposal: length'. The
+multiplexer (tools/dev/native_gate_inputs_core.lua K.section_ok) reads every section its own client is about to send, and K.hits_decode knew
+the two older forms only: the first hit named by its touch ended its owner's session. Those who receive a section give it to the engine
+unread, so the C tests, which write and admit, were green. Now K.hits_decode and its reference (native_gate_inputs.py) read the third
+form, a lot behind it too, and refuse what the engine refuses. The sections stand as strings in the C test (test_hitn_sections:
+one hit, 70 hits in two messages, the largest, 224 bytes); C proves that names.h writes them, and test_native_gate_inputs.py sends the
+same strings through the multiplexer's proposal.

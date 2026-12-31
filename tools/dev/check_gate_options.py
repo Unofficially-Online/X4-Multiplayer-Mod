@@ -774,6 +774,13 @@ def ui_replay_rules(config_text, enabled):
             failures.append(dict(rule='native_gate_ui_guard must be all or a list of ' + ', '.join(UI_GUARD_GROUPS), bits=[guard]))
         if value in (None, 'false', 'nil'):
             failures.append(dict(rule='native_gate_ui_guard needs native_gate_ui_replay', bits=['native_gate_ui_replay']))
+    wait = lua_value(config_text, 'native_gate_ui_guard_wait')
+    if wait not in (None, 'nil', 'false'):
+        groups = lua_modes(wait) if wait.startswith('{') else None
+        if wait != 'true' and wait.strip("'\"") != 'count' and (not groups or any(g not in UI_GUARD_GROUPS for g in groups) or len(set(groups)) != len(groups)):
+            failures.append(dict(rule="native_gate_ui_guard_wait must be true, 'count' or a list of " + ', '.join(UI_GUARD_GROUPS), bits=[wait]))
+        if guard in (None, 'false', 'nil'):
+            failures.append(dict(rule='native_gate_ui_guard_wait needs native_gate_ui_guard', bits=['native_gate_ui_guard']))
     for option in ('native_gate_ui_replay_script', 'native_gate_ui_replay_console', 'native_gate_ui_replay_fleet', 'native_gate_ui_replay_min_hull', 'native_gate_ui_trade_fund'):
         if lua_value(config_text, option) not in (None, 'nil', 'false') and value in (None, 'false', 'nil'):
             failures.append(dict(rule=f'{option} needs native_gate_ui_replay', bits=['native_gate_ui_replay']))
@@ -896,6 +903,22 @@ def framegen_left_rules(config_text, enabled):
     if value in (None, 'true', 'false', 'nil'):
         return []
     return [dict(rule='native_gate_framegen_left must be true or false', bits=[value])]
+
+
+def held_sound_rules(config_text, enabled):
+    """native_gate_held_sound (presentation/ui/held_sound.h): true or false."""
+    value = lua_value(config_text, 'native_gate_held_sound')
+    if value in (None, 'true', 'false', 'nil'):
+        return []
+    return [dict(rule='native_gate_held_sound must be true or false', bits=[value])]
+
+
+def call_open_rules(config_text, enabled):
+    """native_gate_call_open (presentation/ui/call_open.h): true or false."""
+    value = lua_value(config_text, 'native_gate_call_open')
+    if value in (None, 'true', 'false', 'nil'):
+        return []
+    return [dict(rule='native_gate_call_open must be true or false', bits=[value])]
 
 
 def render_fps_rules(config_text, enabled):
@@ -1186,7 +1209,7 @@ def probe_rules(config_text, enabled):
     for rule in (predict_rules, hit_claim_rules, pilot_fire_rules, capture_source_rules, pilot_stock_rules, pilot_present_rules,
                  pilot_death_rules, pilot_foot_rules, pilot_foot_bodies_rules, pilot_foot_slots_rules, pilot_slots_room_attention_rules,
                  ui_replay_rules,
-                 player_settings_rules, crash_note_rules, step_watch_rules, picture_wait_rules, framegen_left_rules, render_fps_rules, render_display_rules, own_predict_rules, own_solver_rules, own_throttle_rules, hybrid_rules):
+                 player_settings_rules, crash_note_rules, step_watch_rules, picture_wait_rules, framegen_left_rules, held_sound_rules, call_open_rules, render_fps_rules, render_display_rules, own_predict_rules, own_solver_rules, own_throttle_rules, hybrid_rules):
         failures += rule(config_text, enabled)
     if lua_value(config_text, 'native_gate_pilot_stock_script') is not None and 'native_gate_pilot_stock' not in enabled:
         failures.append(dict(rule='native_gate_pilot_stock_script needs native_gate_pilot_stock', bits=['native_gate_pilot_stock']))

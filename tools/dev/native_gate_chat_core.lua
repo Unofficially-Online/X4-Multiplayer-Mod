@@ -11,8 +11,9 @@
 -- multiplexer): nothing of it enters the declared state, the simulation, MD, the runtime IDs or the simulation's RNG.
 --
 -- Part (one per tick and slot): version 1 | message id 1..255 | part index 1..count | part count 1..12 | data (1..48 bytes).
--- Message (the parts' data joined): kind (1 say, 2 me, 3 name) | name length | name (UTF-8) | text (UTF-8).
+-- Message (the parts' data joined): kind (1 say, 2 me, 3 name, 6 color) | name length | name (UTF-8) | text (UTF-8).
 --   say   "Name: text"        me   "* Name text"        name   the sender's new name (no text): "Old is now New."
+--   color the colour asked for by its name, or 'reset' (K.colors_of below)
 -- Text rules (sender and every receiver): valid UTF-8 only; control characters (C0, DEL, C1, ESC: X4's inline colour and
 -- icon escapes), zero-width, bidi and private-use characters removed; tabs and line breaks become spaces; runs of spaces
 -- one; X4 text references {page,id} lose their braces; at most 200 characters and 400 bytes. Names: the same, without
@@ -22,8 +23,8 @@ local K=X4LAN_CHAT_CORE
 K.VERSION=1
 -- 'respawn' and 'home' are asks (the slot's own ship again): no text. 'home' is no line either: the player who asked is
 -- told what came of it.
-K.WIRE={say=1,me=2,name=3,respawn=4,home=5}
-K.WIRE_NAMES={'say','me','name','respawn','home'}
+K.WIRE={say=1,me=2,name=3,respawn=4,home=5,color=6}
+K.WIRE_NAMES={'say','me','name','respawn','home','color'}
 K.BODYLESS={name=true,respawn=true,home=true}
 K.TEXT_CHARS,K.TEXT_BYTES=200,400
 K.NAME_CHARS,K.NAME_BYTES=24,64
@@ -276,29 +277,64 @@ function K.death_read(text)
  return d
 end
 
+-- The players' colours (/color; native_gate_chat = {colors = false} turns them off). Presentation only, decided in the
+-- section's apply: the same asks at the same tick in the same order of the slots, so the same answer on every client.
+-- A colour is its number in the palette (native_gate_ui_replay_core.lua PLAYER_PALETTE: twelve, the first eight the
+-- slots' own). claims[k] = {c = the colour, s = how strong} for a slot that asked and got it; a slot without one has its
+-- own colour, or while another player has that, the first nobody has (the four that are no slot's own first).
+-- An ask's text: a colour's name or 'reset', and before the name, for what a client says by itself at its start:
+--   '+'  its player had this colour in the round this one goes on with (strength 2, as a typed one)
+--   '?'  its player chose this colour in another game (strength 1)
+-- At the start both go before a colour a slot only has as its own, and '+' before '?': after a Resync everybody has what
+-- they had, whoever speaks first. A typed one, and every ask once somebody joined the running game, gets only a colour
+-- nobody has.
+function K.colors_of(claims,slots,count)
+ local out,used={},{}
+ for k=1,slots do local c=claims[k];if c then out[k]=c.c;used[c.c]=k end end
+ for k=1,slots do if not out[k] and k<=count and not used[k] then out[k]=k;used[k]=k end end
+ for k=1,slots do
+  if not out[k] then
+   for i=0,count-1 do
+    local c=(8+i)%count+1
+    if not used[c] then out[k]=c;used[c]=k;break end
+   end
+   out[k]=out[k] or k
+  end
+ end
+ return out,used
+end
+-- The colour (its number) of a word in a palette ({name, ...} each), or nil.
+function K.color_named(palette,word)
+ for i,c in ipairs(palette or {}) do if c.name==word then return i end end
+ return nil
+end
+
 -- The join package's text of the history: printable hex (session/join/join.h join_lua_put takes ASCII 32..126 only).
 -- Count u8, each entry tick u32 | slot u8 | kind u8 (1 say, 2 me, 3 name, 4 joined, 5 died) | name length u8 | name | text
--- length u16 | text (died: K.death_text), then the slots' current names: count u8, each length u8 | name. Little endian.
-local HISTORY_KIND={say=1,me=2,name=3,joined=4,died=5,respawn=6}
-local HISTORY_NAMES={'say','me','name','joined','died','respawn'}
+-- length u16 | text (died: K.death_text), then the slots' current names: count u8, each length u8 | name, then their
+-- colours (K.colors_of's claims): count u8, each colour u8 (0: none) | strength u8. Little endian.
+local HISTORY_KIND={say=1,me=2,name=3,joined=4,died=5,respawn=6,color=7}
+local HISTORY_NAMES={'say','me','name','joined','died','respawn','color'}
 local function le(v,n) local out={};for _=1,n do out[#out+1]=string.format('%02x',v%256);v=math.floor(v/256) end;return table.concat(out) end
-function K.history_text(history,names,slots)
+function K.history_text(history,names,slots,claims)
  local parts={string.format('%02x',#history)}
  for _,e in ipairs(history) do
   parts[#parts+1]=le(e.tick,4)..string.format('%02x%02x%02x',e.slot,HISTORY_KIND[e.kind],#e.name)..tohex(e.name)..le(#e.text,2)..tohex(e.text)
  end
  parts[#parts+1]=string.format('%02x',slots)
  for k=1,slots do local name=names[k] or '';parts[#parts+1]=string.format('%02x',#name)..tohex(name) end
+ parts[#parts+1]=string.format('%02x',slots)
+ for k=1,slots do local c=claims and claims[k];parts[#parts+1]=string.format('%02x%02x',c and c.c or 0,c and c.s or 0) end
  return table.concat(parts)
 end
--- The history and names back from that text, or nil and why (never an error: a joiner plays on without its history).
+-- The history, names and colours back from that text, or nil and why (never an error: a joiner plays on without its history).
 function K.history_read(text)
  if not hex_ok(text) then return nil,'encoding' end
  local at=1
  local function take(n) local s=text:sub(at,at+2*n-1);if #s<2*n then error('short',0) end;at=at+2*n;return s end
  local function u(n) local s,v=take(n),0;for i=n,1,-1 do v=v*256+tonumber(s:sub(2*i-1,2*i),16) end;return v end
- local ok,history,names=pcall(function()
-  local history,names={},{}
+ local ok,history,names,claims=pcall(function()
+  local history,names,claims={},{},{}
   for _=1,u(1) do
    local e={tick=u(4),slot=u(1),kind=HISTORY_NAMES[u(1)]}
    e.name=K.clean_name(fromhex(take(u(1))))
@@ -312,26 +348,28 @@ function K.history_read(text)
    history[#history+1]=e
   end
   for k=1,u(1) do local name=K.clean_name(fromhex(take(u(1))));names[k]=name~='' and name or nil end
+  for k=1,u(1) do local c,s=u(1),u(1);if c>0 then claims[k]={c=c,s=s} end end
   if at<=#text then error('trailing',0) end
-  return history,names
+  return history,names,claims
  end)
  if not ok then return nil,tostring(history) end
- return history,names
+ return history,names,claims
 end
 
 -- The input section of one client (the multiplexer's adapter: apply, proposal, refused) and its sender.
 -- o: slot (this client's), clients, tick_hz (the session's steps per second), log(text) (one NATIVE_GATE row),
 -- on_entry(entry) (optional: every line and tick event as it is applied, for the HUD), now() (optional: real seconds,
--- the sender's rate window).
--- An entry: {tick, slot, kind = 'say'|'me'|'name'|'joined'|'died', name (the slot's name then), text (kind 'name': the
--- name before; 'died': K.death_text of its cause), death (kind 'died': the cause)}. Applied entries are the same on every
+-- the sender's rate window), palette (optional: the players' colours, {name, ...} each; without it no colours),
+-- on_color(k,answer) (optional: every ask for a colour as it is decided).
+-- An entry: {tick, slot, kind = 'say'|'me'|'name'|'joined'|'died'|'color', name (the slot's name then), text (kind 'name':
+-- the name before; 'died': K.death_text of its cause; 'color': the colour's name), death (kind 'died': the cause)}. Applied entries are the same on every
 -- client (a death's X4 names in each client's language); the last K.HISTORY of them go into a join package.
 function K.section(o)
  assert(integer(o.slot,1,8) and integer(o.clients,1,8) and type(o.log)=='function','chat section needs slot, clients and log')
  local hz=tonumber(o.tick_hz) or 30
  local now=o.now or function() return 0 end
  local S={slot=o.slot,clients=o.clients,pending={},current=nil,next_id=0,rx={},names={},history={},recv={},sent_at={},
-  applied=0,parts_sent=0,lines=0,refusals=0,last_tick=0}
+  applied=0,parts_sent=0,lines=0,refusals=0,last_tick=0,claims={},palette=type(o.palette)=='table' and #o.palette>=8 and o.palette or nil}
  local function log(text) pcall(o.log,text) end
  -- names-1: the same name twice in one game (two Steam accounts of one name) shows as "Name (2)", "Name (3)" by slot
  -- order: every client has the same names, so every client shows the same (only the shown name; the kept one is as told).
@@ -422,6 +460,33 @@ function K.section(o)
   S.refusals=S.refusals+1
   log('CHAT_REFUSED tick='..tick..' slot='..k..' reason='..why)
  end
+ -- The slots' colours now ({slot = number}) and who has each ({number = slot}); nil without a palette.
+ function S.colors()
+  if not S.palette then return nil end
+  return K.colors_of(S.claims,S.clients,#S.palette)
+ end
+ -- Slot k's ask for a colour. Returns {ok, c (the colour asked for), name, by (who has it), mark, was, now}.
+ local function color_ask(k,text)
+  local mark,word=text:match('^([+?]?)(%l+)$')
+  local before,used=S.colors()
+  local a={ok=false,mark=mark or '',name=word,was=before[k],now=before[k]}
+  if word=='reset' then a.c=k elseif word then a.c=K.color_named(S.palette,word) end
+  if not a.c then a.why='unknown';return a end
+  local h=used[a.c]
+  if h==k then h=nil end
+  local strength=mark=='?' and 1 or 2
+  if h then
+   local held=S.claims[h]
+   if word=='reset' then
+    if held then a.by=h end                                  -- a slot that only stands in for its own gives it back
+   elseif mark=='' or S.running or held and held.s>=strength then a.by=h end
+   if a.by then a.why='taken';return a end
+   S.claims[h]=nil
+  end
+  S.claims[k]=word~='reset' and {c=a.c,s=strength} or nil
+  a.ok=true;a.now=S.colors()[k]
+  return a
+ end
  local function complete(tick,k,message)
   local m,why=K.decode_message(message)
   if not m then return refuse(tick,k,why) end
@@ -437,8 +502,22 @@ function K.section(o)
    if e.old==m.name then return end   -- no change: nothing to show
    e.text=e.old                       -- a name change's text is the name before (so the history keeps it)
   end
-  S.names[k]=m.name
+  if m.kind~='color' then S.names[k]=m.name end   -- a colour is asked for by itself at the start: no word on the name
   if m.kind=='home' then return tell(e) end   -- no line, nothing for a joiner: its row is CHAT_HOME
+  if m.kind=='color' then
+   if not S.palette then return refuse(tick,k,'colors_off') end
+   local a=color_ask(k,m.text)
+   local now=S.colors()
+   for i=1,#now do now[i]=S.palette[now[i]].name end
+   log(string.format('CHAT_COLOR tick=%d slot=%d ask=%s ok=%s why=%s by=%d now=%s',tick,k,K.pct(m.text),tostring(a.ok),a.why or '-',
+    a.by or 0,table.concat(now,',')))
+   if o.on_color then
+    local ok,why=pcall(o.on_color,k,a)
+    if not ok then log('CHAT_ERROR on_color '..tostring(why)) end
+   end
+   if a.ok and a.mark=='' and a.now~=a.was then e.name,e.text=S.name_of(k),S.palette[a.now].name;push(e) end   -- a typed one: a line for everybody
+   return
+  end
   log(string.format('CHAT tick=%d slot=%d kind=%s name=%s text=%s%s',tick,k,m.kind,K.pct(m.name),K.pct(e.text),
    e.old and ' old='..K.pct(e.old) or ''))
   push(e)
@@ -485,6 +564,7 @@ function K.section(o)
  function S.event(tick,kind,k,cause)
   if not integer(k,1,8) then return end
   if kind=='joined' then
+   S.running=true   -- from here on nobody loses a colour to a newcomer's wish (color_ask)
    log(string.format('CHAT_EVENT tick=%d kind=%s slot=%d name=%s',tick,kind,k,K.pct(S.name_of(k))))
    push({tick=tick,slot=k,kind=kind,name=S.name_of(k),text=''})
   elseif kind=='died' then
@@ -496,12 +576,14 @@ function K.section(o)
    push({tick=tick,slot=k,kind=kind,name=S.name_of(k),text=K.death_text(d),death=d})
   end
  end
- -- The join package's 'chat' provider: the last lines and the names, the same text on every saver.
- function S.state_text() return K.history_text(S.history,S.names,S.clients) end
+ -- The join package's 'chat' provider: the last lines, the names and the colours, the same text on every saver.
+ function S.state_text() return K.history_text(S.history,S.names,S.clients,S.claims) end
  function S.restore_text(text)
-  local history,names=K.history_read(text)
+  local history,names,claims=K.history_read(text)
   if not history then log('CHAT_HISTORY_REFUSED why='..tostring(names));return end
   S.history,S.names=history,names
+  S.claims,S.running={},true
+  for k,c in pairs(claims) do if S.palette and S.palette[c.c] then S.claims[k]=c end end
   S.restored=history
   log('CHAT_HISTORY_RESTORED lines='..#history)
  end

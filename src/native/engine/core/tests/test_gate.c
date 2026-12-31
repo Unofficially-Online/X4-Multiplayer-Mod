@@ -10,6 +10,7 @@
 #endif
 #include <assert.h>
 #include "core/tests/test_go_on.h" /* a failed check is printed and the program goes on: one run names them all */
+#include "core/net/tests/test_udp_ready.h"
 #include "x4/tests/test_unwind.h"
 #include "diagnostics/tests/test_status_row.h"
 #include "diagnostics/tests/test_status_builder.h"
@@ -1398,6 +1399,8 @@ static void test_actor_registry_roles(void) {
 #include "session/tests/test_seta.h"
 #include "presentation/render/tests/test_picture_wait.h"
 #include "presentation/render/tests/test_framegen_left.h"
+#include "presentation/ui/tests/test_held_sound.h"
+#include "presentation/ui/tests/test_call_open.h"
 #include "presentation/render/tests/test_parked.h"
 #include "players/slots/tests/test_pilot_deliver.h"
 #include "players/slots/tests/test_pilot_place.h" /* a slot's place events for the scripts nobody owns */
@@ -2084,6 +2087,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_scan_mode();
     test_picture_wait();
     test_framegen_left();
+    test_held_sound();
     test_scan_mode_hud();
     test_seta();
     test_park();
@@ -2201,6 +2205,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_pilot_hud_zone_events();
     test_pilot_hud_rooms();
     test_pilot_transit();
+    test_pilot_transit_field();
     test_highway_players();
     test_dock_store();
     test_pilot_travel();

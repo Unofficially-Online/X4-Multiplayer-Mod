@@ -166,6 +166,10 @@ static char tp_near_view(void *zone, char copy) {
 }
 /* The traffic task's own pass: one step's, the ships' thread parked. */
 static char tp_near_task(void *zone, char copy) {
-    return tp_near_at(zone, copy, tp_mode != TP_OFF, TP_NEAR_CALL + 1);
+    const char is_near = tp_near_at(zone, copy, tp_mode != TP_OFF, TP_NEAR_CALL + 1);
+    if (tp_mode != TP_OFF) {
+        x4tells_look(zone, !is_near);
+    }
+    return is_near;
 }
 #include "determinism/attention/traffic_rows/c_kept_hook.h"

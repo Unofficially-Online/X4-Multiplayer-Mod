@@ -4,6 +4,7 @@
 // Modules (one line each, sorted).
 pub mod agent;
 pub(crate) mod copy_counts;
+pub(crate) mod course_stays;
 pub mod gate_sweep;
 pub mod highway_players;
 pub(crate) mod left_leader;

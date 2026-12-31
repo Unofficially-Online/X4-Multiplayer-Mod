@@ -124,6 +124,7 @@ static void test_leave(void) {
     secret[32] = 0;
     connection = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     assert(connection != INVALID_SOCKET && !connect(connection, (struct sockaddr *)&at, sizeof(at)));
+    assert(test_udp_ready(connection, relay, NULL));
     const SOCKET out = connection;
     wire_version = 2;
     leave_tell(6);

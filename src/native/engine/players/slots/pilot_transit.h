@@ -2,6 +2,7 @@
  * X4 flashes the cockpit at a jump gate or accelerator only for its own player's ship, so on client k slot
  * k's ship passed every gate without it. The passing ship is noted at X4's player test, and in the next UI
  * frame X4's own effect steps run for it inside slot k's presentation scope.
+ * The same for a field that damages the ship (radiation, the Tide's wave): pilot_transit/c_kept_field.h.
  * Turn on: native_gate_pilot_present_transit = true (session default; needs native_gate_pilot_present).
  * Limits: one pending pass per UI frame; a fault ends it on this client only.
  * History: docs/native/history/pilot_transit.md */
@@ -18,7 +19,9 @@
  * thread)
  *   ptran_scope_pass()            pilot_present pres_ui_move: every UI frame, in this client's presentation
  * scope
- *   ptran_status(out, size)       pilot_present: transit= in the PILOT_INPUTS present row */
+ *   ptran_field_hurt(...)         called by X4 through a stub behind the damage a field does to a ship
+ *   ptran_field_pass()            pilot_present pres_ui_move, behind ptran_scope_pass: the noted field's effect
+ *   ptran_row(out, size)          pilot_present: transit= and field= in the PILOT_INPUTS present row */
 
 /* Switches.
  *   native_gate_pilot_present_transit   default on; needs native_gate_pilot_present; not on client 1 */
@@ -32,6 +35,7 @@ static volatile LONG64 ptran_pending; /* the noted ship's runtime ID, 0 none */
 static volatile LONG64 ptran_notes, ptran_passes, ptran_effects, ptran_external, ptran_other, ptran_faults;
 #include "players/slots/pilot_transit/c_shared_fn.h"
 
+#include "players/slots/pilot_transit/c_kept_field.h"
 #include "players/slots/pilot_transit/c_kept_pins.h"
 
 /* ---- Noting a pass (any thread) ---- */

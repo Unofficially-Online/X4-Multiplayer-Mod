@@ -933,6 +933,7 @@ x4::c_api! {
         fn held_id() -> u64 = "noct_held_id";
         fn held_flag() -> u32 = "noct_held_flag";
         fn view_override() -> Address = "noct_view_override";
+        fn game_time() -> f64 = "noct_view_override ? stats.game : *(volatile double *)(X4P(X4_RVA_TIMER_GAME_TIME))";
         fn scratch_builder() -> Address = "noct_scratch_builder";
         fn scratch_parts() -> Address = "noct_snap_scratch";
         fn set_main_view(view: c_int) = "noct_main_view = view";

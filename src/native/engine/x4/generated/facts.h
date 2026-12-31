@@ -90,6 +90,7 @@ typedef struct { uintptr_t raw; } x4_single_action_container; /*  */
 typedef struct { uintptr_t raw; } x4_multi_action_container; /*  */
 typedef struct { uintptr_t raw; } x4_first_person_action; /*  */
 typedef struct { uintptr_t raw; } x4_build_task; /*  */
+typedef struct { uintptr_t raw; } x4_game_parameters; /*  */
 typedef struct { uintptr_t raw; } x4_ware_tree_node; /*  */
 typedef struct { uintptr_t raw; } x4_ware_amounts; /*  */
 typedef struct { uintptr_t raw; } x4_input; /*  */
@@ -387,7 +388,6 @@ typedef struct { uintptr_t raw; } x4_game_class; /*  */
 typedef struct { uintptr_t raw; } x4_game_config; /*  */
 typedef struct { uintptr_t raw; } x4_game_module; /*  */
 typedef struct { uintptr_t raw; } x4_game_modules; /*  */
-typedef struct { uintptr_t raw; } x4_game_parameters; /*  */
 typedef struct { uintptr_t raw; } x4_game_settings; /*  */
 typedef struct { uintptr_t raw; } x4_gameface; /*  */
 typedef struct { uintptr_t raw; } x4_hash; /*  */
@@ -5262,9 +5262,36 @@ static const x4_function x4_pin_sector_free_place_out_of_zone_block = {0x78720fu
 
 /* audited: name audit (blind slots S-48): return address of the call at 0x446a8b of the NavOctreeCache lookup 0x1092300 (kind 1) in 0x446a70 */
 #define X4_RVA_CONTAINER_NAV_OCTREE_LOOKUP_WITH_TRIGGER_PARTS_CALL_CACHE_GET_RETURN 0x446a90u
+/* unverified: slot 268: (container, who is told, -, where it was built, the order's number): at the player faction's yard any other buyer pays now */
+#define X4_RVA_CONTAINER_ORDER_DONE 0x3f5ff0u
+static const x4_function x4_fn_container_order_done = {0x3f5ff0u, 0x1au, "70890dfaa87c8f03d27edae5c6689fd688e33c52f15f9da7666c717d850da186", "container.order_done"};
 /* unverified: (container, cents, faction, kind, other, detail): that much of the faction's account into the container's; transfer_money the other way round */
 #define X4_RVA_CONTAINER_TAKE_MONEY 0x3f8430u
 static const x4_function x4_fn_container_take_money = {0x3f8430u, 0x21u, "6b0c31f344d96ab0d724c6fca03f21d7eee979171076629e0d44727204da8ec6", "container.take_money"};
+/* unverified: (container, list of wares, faction, 1: by the player's blueprints, five choices, 1: empty the list first): ships */
+#define X4_RVA_CONTAINER_SHIPS_IT_BUILDS 0x436d50u
+static const x4_function x4_fn_container_ships_it_builds = {0x436d50u, 0x765u, "ce827da4e21165129380499eda1d6f9b96f37fe694a109ece4384d3a9d5f05ff", "container.ships_it_builds"};
+/* unverified: (container, list of wares, faction, 1: by the player's blueprints, a kind left out, 1: empty the list first): equipment */
+#define X4_RVA_CONTAINER_PARTS_IT_BUILDS 0x4354e0u
+static const x4_function x4_fn_container_parts_it_builds = {0x4354e0u, 0x186au, "b320e8973864b1ae4234783ad83f64c33a55d346c4a8c705b91844708aa6793b", "container.parts_it_builds"};
+/* unverified: (container, the ship's macro, faction, 1: by the player's blueprints) -> a byte; slot 769 */
+#define X4_RVA_CONTAINER_BUILDS_SHIP 0x437b60u
+static const x4_function x4_fn_container_builds_ship = {0x437b60u, 0x502u, "fff94df1e0648befcda9c6accc794bf5af722ad7876d39464719da12cc2a8c64", "container.builds_ship"};
+/* unverified: (container): the container's own average of the wares its ships need anew, when it is out of date */
+#define X4_RVA_CONTAINER_RENEW_SHIP_WARES 0x43e6b0u
+static const x4_function x4_fn_container_renew_ship_wares = {0x43e6b0u, 0x371u, "c1cab42080c071653c0fd9327a8fe01f0508759dd12a2d54fc3fd790590ebef5", "container.renew_ship_wares"};
+/* unverified: 1: the container's own list of parts is out of date; an import, a new owner and a new way of building set all three */
+#define X4_OFF_CONTAINER_PARTS_STALE 0xa78u
+#define X4_OFF_CONTAINER_SHIPS_STALE 0xa79u /* unverified: 1: its own list of ships is out of date (+0xa98) */
+/* unverified: the average of the wares its ships need, null: it keeps none */
+#define X4_OFF_CONTAINER_SHIP_WARES 0xa88u
+/* unverified: the list of the ships it builds, null: none was made */
+#define X4_OFF_CONTAINER_SHIPS_LIST 0xa98u
+/* unverified: 1: that average is out of date (its list of wares: +0xa88) */
+#define X4_OFF_CONTAINER_SHIP_WARES_STALE 0xa7au
+/* unverified: (container, 1: also when nothing has changed, -): the container's own list of parts anew; slot 1128 */
+#define X4_RVA_CONTAINER_RENEW_PARTS 0x43bf30u
+static const x4_function x4_fn_container_renew_parts = {0x43bf30u, 0x1d2au, "eca249f2e4bf3f35c418cc7072699bb19865be0150d66129c9c62bdfdc7e66f5", "container.renew_parts"};
 /* unverified: (container, list of wares with amounts, 1: empty it first): adds what all its holds hold */
 #define X4_RVA_CONTAINER_CARGO_AMOUNTS 0x3fa290u
 static const x4_function x4_fn_container_cargo_amounts = {0x3fa290u, 0x97u, "0a75fa3ccf8bfd1b95e8237c1197b77360f78399d7d9c05bd40eab682789d92e", "container.cargo_amounts"};
@@ -6371,6 +6398,12 @@ static const x4_function x4_fn_multi_action_container_perform = {0x350d60u, 0x0u
 
 /* ---- build_task ---- */
 
+#define X4_OFF_BUILD_TASK_KIND 0x10u /* unverified: 1: a new ship, 3 and 6: a refit, 5: supplies */
+#define X4_OFF_BUILD_TASK_AT_CONTAINER 0x18u /* unverified: the yard's number in X4's registry */
+#define X4_OFF_BUILD_TASK_OBJECT 0x20u /* unverified: the number of the ship it is about */
+/* unverified: (order) -> cents: its wares, less what came off the ship; at a yard of the player faction another's new ship costs game_parameters.price_part_at_players_yard of it */
+#define X4_RVA_BUILD_TASK_PRICE 0x3ad520u
+static const x4_function x4_fn_build_task_price = {0x3ad520u, 0x25u, "3b1fabbc7bef7be78b7d2bcd354290dd71d46cd9c27257971d14170e8d15f3b2", "build_task.price"};
 #define X4_OFF_BUILD_TASK_FACTION 0x38u /* unverified: whose order it is */
 #define X4_OFF_BUILD_TASK_PAINT 0x370u /* unverified: the paint that was taken for it (a ware), 0: none */
 /* unverified: the money given for it (8 bytes), paid back when it is cancelled */
@@ -6398,6 +6431,22 @@ static const x4_function x4_fn_build_task_construct_3aa1d0 = {0x3aa1d0u, 0x0u, "
 #define X4_OFF_BUILD_TASK_VALID_FLAG 0x28u /* checked: BuildTask byte read for the validity test */
 /* unverified: bytes allocated for a U::BuildTask (UICONS_BUILD_TASK_SIZE) */
 #define X4_BUILD_TASK_SIZE 0x390u
+
+/* ---- game_parameters ---- */
+
+/* unverified: the part of a new ship's price that X4's own companies pay at a player's yard */
+#define X4_OFF_GAME_PARAMETERS_PRICE_PART_AT_PLAYERS_YARD 0x51b4u
+/* unverified: float: the charge duration's lower bound */
+#define X4_OFF_GAME_PARAMETERS_LRS_DURATION_MIN 0x4d34u
+/* unverified: float: the charge duration's upper bound */
+#define X4_OFF_GAME_PARAMETERS_LRS_DURATION_MAX 0x4d38u
+#define X4_OFF_GAME_PARAMETERS_SOLVER_CONFIGURATION 0x5054u /* unverified: 8 bytes of solver configuration */
+/* unverified: the need maps' horizon in seconds (double) */
+#define X4_OFF_GAME_PARAMETERS_NEEDS_HORIZON 0x5160u
+/* unverified: game configuration +0x5300: the script parameter table */
+#define X4_OFF_GAME_PARAMETERS_SCRIPT_PARAMETERS 0x5300u
+/* checked: pointer to X4's game configuration object (game_parameters): the FFI GetAutosaveIntervalOption 0x23b3e0 reads its script parameter table at +0x5300 */
+#define X4_RVA_GAME_PARAMETERS_INSTANCE 0x6cf1538u
 
 /* ---- ware_tree_node ---- */
 
@@ -11441,20 +11490,6 @@ static const x4_function x4_fn_game_class_is_saving_possible = {0x9f2510u, 0xffu
 
 /* ---- game_modules ---- */
 
-
-/* ---- game_parameters ---- */
-
-/* unverified: float: the charge duration's lower bound */
-#define X4_OFF_GAME_PARAMETERS_LRS_DURATION_MIN 0x4d34u
-/* unverified: float: the charge duration's upper bound */
-#define X4_OFF_GAME_PARAMETERS_LRS_DURATION_MAX 0x4d38u
-#define X4_OFF_GAME_PARAMETERS_SOLVER_CONFIGURATION 0x5054u /* unverified: 8 bytes of solver configuration */
-/* unverified: the need maps' horizon in seconds (double) */
-#define X4_OFF_GAME_PARAMETERS_NEEDS_HORIZON 0x5160u
-/* unverified: game configuration +0x5300: the script parameter table */
-#define X4_OFF_GAME_PARAMETERS_SCRIPT_PARAMETERS 0x5300u
-/* checked: pointer to X4's game configuration object (game_parameters): the FFI GetAutosaveIntervalOption 0x23b3e0 reads its script parameter table at +0x5300 */
-#define X4_RVA_GAME_PARAMETERS_INSTANCE 0x6cf1538u
 
 /* ---- game_settings ---- */
 
@@ -16763,6 +16798,18 @@ static const x4_function x4_fn_md_cue_evaluate_delay = {0x111f8c0u, 0xccu, "4ef0
 #define X4_MD_EVENT_BRIEFING_SUBMISSION_SELECTED 0x641u /* unverified: comment only: submission selected */
 /* unverified: comment only: StopBriefing's other event (name a guess) */
 #define X4_MD_EVENT_BRIEFING_SUBMISSION_STOPPED 0x642u
+/* unverified: the number ScriptEventHandler::OnAttacked writes when a listener of the object is told; event.param = the attacker */
+#define X4_MD_EVENT_OBJECT_ATTACKED 0x497u
+/* unverified: the number ScriptEventHandler::OnKilledComponent writes when the killer is the player; event.param = whom */
+#define X4_MD_EVENT_PLAYER_KILLED_OBJECT 0x4bau
+/* unverified: the number ScriptEventHandler::OnAttacked writes when the player is told; event.param = the attacker */
+#define X4_MD_EVENT_PLAYER_OWNED_ATTACKED 0x4bbu
+/* unverified: the number ScriptEventHandler::OnAttackedComponent writes when the attacker is the player; event.param = whom */
+#define X4_MD_EVENT_PLAYER_ATTACKED_OBJECT 0x4c5u
+/* unverified: the number ScriptEventHandler::OnPlayerChangedTarget writes; event.param = the new target */
+#define X4_MD_EVENT_PLAYER_CHANGED_TARGET 0x4fbu
+/* unverified: the number ScriptEventHandler::OnAutoPilotTargetSet writes; event.param = the target */
+#define X4_MD_EVENT_AUTOPILOT_TARGET_SET 0x59cu
 
 /* ---- md_keyword ---- */
 
@@ -18017,6 +18064,9 @@ static const x4_function x4_fn_ui_export_ffi_new_game = {0x1b4b60u, 0x0u, "", "u
 /* unverified: UI guard entry (FFI export NewMultiplayerGame, group session); hooked prefix 7 bytes; pinned, 27 bytes */
 #define X4_RVA_UI_EXPORT_FFI_NEW_MULTIPLAYER_GAME 0x1b4ee0u
 static const x4_function x4_fn_ui_export_ffi_new_multiplayer_game = {0x1b4ee0u, 0x0u, "", "ui_export.ffi_new_multiplayer_game"};
+/* unverified: UI guard entry (FFI export TriggerAutosave, group session: the export 0x1bcd10 is a move and a jump here); hooked prefix 5 bytes; pinned, 512 bytes */
+#define X4_RVA_UI_EXPORT_FFI_TRIGGER_AUTOSAVE 0x9f31d0u
+static const x4_function x4_fn_ui_export_ffi_trigger_autosave = {0x9f31d0u, 0x0u, "", "ui_export.ffi_trigger_autosave"};
 /* unverified: UI guard entry (FFI export PauseProductionModule, group trade); hooked prefix 5 bytes; pinned, 327 bytes */
 #define X4_RVA_UI_EXPORT_FFI_PAUSE_PRODUCTION_MODULE 0x1b5140u
 static const x4_function x4_fn_ui_export_ffi_pause_production_module = {0x1b5140u, 0x0u, "", "ui_export.ffi_pause_production_module"};
@@ -22389,6 +22439,16 @@ static inline void *x4_container_pointer(x4_container container) {
 static inline int x4_container_is_handle(x4_container handle) {
     return handle.raw != 0;
 }
+#define x4_container_read_parts_stale(handle, out) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_PARTS_STALE), (out), sizeof *(out)))
+#define x4_container_read_parts_stale_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_PARTS_STALE, (out), (size))
+#define x4_container_read_ships_stale(handle, out) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_SHIPS_STALE), (out), sizeof *(out)))
+#define x4_container_read_ships_stale_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_SHIPS_STALE, (out), (size))
+#define x4_container_read_ship_wares(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_SHIP_WARES), (out), (size)))
+#define x4_container_read_ship_wares_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_SHIP_WARES, (out), (size))
+#define x4_container_read_ships_list(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_SHIPS_LIST), (out), (size)))
+#define x4_container_read_ships_list_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_SHIPS_LIST, (out), (size))
+#define x4_container_read_ship_wares_stale(handle, out) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_SHIP_WARES_STALE), (out), sizeof *(out)))
+#define x4_container_read_ship_wares_stale_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_SHIP_WARES_STALE, (out), (size))
 #define x4_container_read_room(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_ROOM), (out), (size)))
 #define x4_container_read_room_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_ROOM, (out), (size))
 #define x4_container_read_shield_groups(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_SHIELD_GROUPS), (out), (size)))
@@ -22423,6 +22483,18 @@ static inline int x4_container_is_handle(x4_container handle) {
 #define x4_container_read_last_economy_run_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_LAST_ECONOMY_RUN, (out), (size))
 #define x4_container_read_builds_updated_time(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_BUILDS_UPDATED_TIME), (out), (size)))
 #define x4_container_read_builds_updated_time_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_BUILDS_UPDATED_TIME, (out), (size))
+/* unverified: 1: the container's own list of parts is out of date; an import, a new owner and a new way of building set all three */
+static inline x4_u8 x4_container_parts_stale(x4_container container) {
+    return x4_read_u8(container.raw + X4_OFF_CONTAINER_PARTS_STALE);
+}
+/* unverified: 1: its own list of ships is out of date (+0xa98) */
+static inline x4_u8 x4_container_ships_stale(x4_container container) {
+    return x4_read_u8(container.raw + X4_OFF_CONTAINER_SHIPS_STALE);
+}
+/* unverified: 1: that average is out of date (its list of wares: +0xa88) */
+static inline x4_u8 x4_container_ship_wares_stale(x4_container container) {
+    return x4_read_u8(container.raw + X4_OFF_CONTAINER_SHIP_WARES_STALE);
+}
 
 /* ---- weapon: sites, tables and accessors ---- */
 
@@ -23256,6 +23328,12 @@ static inline void *x4_build_task_pointer(x4_build_task build_task) {
 static inline int x4_build_task_is_handle(x4_build_task handle) {
     return handle.raw != 0;
 }
+#define x4_build_task_read_kind(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_KIND), (out), (size)))
+#define x4_build_task_read_kind_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_KIND, (out), (size))
+#define x4_build_task_read_at_container(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_AT_CONTAINER), (out), (size)))
+#define x4_build_task_read_at_container_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_AT_CONTAINER, (out), (size))
+#define x4_build_task_read_object(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_OBJECT), (out), (size)))
+#define x4_build_task_read_object_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_OBJECT, (out), (size))
 #define x4_build_task_read_faction(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_FACTION), (out), (size)))
 #define x4_build_task_read_faction_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_FACTION, (out), (size))
 #define x4_build_task_read_paint(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_PAINT), (out), (size)))
@@ -23276,6 +23354,41 @@ static inline int x4_build_task_is_handle(x4_build_task handle) {
 #define x4_build_task_read_valid_second_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_VALID_SECOND, (out), (size))
 #define x4_build_task_read_valid_flag(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_VALID_FLAG), (out), (size)))
 #define x4_build_task_read_valid_flag_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_VALID_FLAG, (out), (size))
+
+/* ---- game_parameters: sites, tables and accessors ---- */
+
+static inline x4_game_parameters x4_game_parameters_none(void) {
+    x4_game_parameters none = {0};
+    return none;
+}
+/* x4/ only: the handle of an address read from X4. */
+static inline x4_game_parameters x4_game_parameters_from_raw(uintptr_t raw) {
+    x4_game_parameters handle = {raw};
+    return handle;
+}
+/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
+static inline x4_game_parameters x4_game_parameters_from_pointer(const void *pointer) {
+    x4_game_parameters handle = {(uintptr_t)pointer};
+    return handle;
+}
+static inline void *x4_game_parameters_pointer(x4_game_parameters game_parameters) {
+    return (void *)game_parameters.raw;
+}
+static inline int x4_game_parameters_is_handle(x4_game_parameters handle) {
+    return handle.raw != 0;
+}
+#define x4_game_parameters_read_price_part_at_players_yard(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_PRICE_PART_AT_PLAYERS_YARD), (out), (size)))
+#define x4_game_parameters_read_price_part_at_players_yard_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_PRICE_PART_AT_PLAYERS_YARD, (out), (size))
+#define x4_game_parameters_read_lrs_duration_min(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MIN), (out), (size)))
+#define x4_game_parameters_read_lrs_duration_min_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MIN, (out), (size))
+#define x4_game_parameters_read_lrs_duration_max(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MAX), (out), (size)))
+#define x4_game_parameters_read_lrs_duration_max_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MAX, (out), (size))
+#define x4_game_parameters_read_solver_configuration(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_SOLVER_CONFIGURATION), (out), (size)))
+#define x4_game_parameters_read_solver_configuration_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_SOLVER_CONFIGURATION, (out), (size))
+#define x4_game_parameters_read_needs_horizon(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_NEEDS_HORIZON), (out), (size)))
+#define x4_game_parameters_read_needs_horizon_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_NEEDS_HORIZON, (out), (size))
+#define x4_game_parameters_read_script_parameters(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_SCRIPT_PARAMETERS), (out), (size)))
+#define x4_game_parameters_read_script_parameters_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_SCRIPT_PARAMETERS, (out), (size))
 
 /* ---- ware_tree_node: sites, tables and accessors ---- */
 
@@ -32604,39 +32717,6 @@ static inline void *x4_game_modules_pointer(x4_game_modules game_modules) {
 static inline int x4_game_modules_is_handle(x4_game_modules handle) {
     return handle.raw != 0;
 }
-
-/* ---- game_parameters: sites, tables and accessors ---- */
-
-static inline x4_game_parameters x4_game_parameters_none(void) {
-    x4_game_parameters none = {0};
-    return none;
-}
-/* x4/ only: the handle of an address read from X4. */
-static inline x4_game_parameters x4_game_parameters_from_raw(uintptr_t raw) {
-    x4_game_parameters handle = {raw};
-    return handle;
-}
-/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
-static inline x4_game_parameters x4_game_parameters_from_pointer(const void *pointer) {
-    x4_game_parameters handle = {(uintptr_t)pointer};
-    return handle;
-}
-static inline void *x4_game_parameters_pointer(x4_game_parameters game_parameters) {
-    return (void *)game_parameters.raw;
-}
-static inline int x4_game_parameters_is_handle(x4_game_parameters handle) {
-    return handle.raw != 0;
-}
-#define x4_game_parameters_read_lrs_duration_min(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MIN), (out), (size)))
-#define x4_game_parameters_read_lrs_duration_min_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MIN, (out), (size))
-#define x4_game_parameters_read_lrs_duration_max(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MAX), (out), (size)))
-#define x4_game_parameters_read_lrs_duration_max_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_LRS_DURATION_MAX, (out), (size))
-#define x4_game_parameters_read_solver_configuration(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_SOLVER_CONFIGURATION), (out), (size)))
-#define x4_game_parameters_read_solver_configuration_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_SOLVER_CONFIGURATION, (out), (size))
-#define x4_game_parameters_read_needs_horizon(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_NEEDS_HORIZON), (out), (size)))
-#define x4_game_parameters_read_needs_horizon_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_NEEDS_HORIZON, (out), (size))
-#define x4_game_parameters_read_script_parameters(handle, out, size) ((void)sizeof(x4_game_parameters_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_GAME_PARAMETERS_SCRIPT_PARAMETERS), (out), (size)))
-#define x4_game_parameters_read_script_parameters_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_GAME_PARAMETERS_SCRIPT_PARAMETERS, (out), (size))
 
 /* ---- game_settings: sites, tables and accessors ---- */
 

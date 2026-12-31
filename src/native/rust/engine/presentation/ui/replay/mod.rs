@@ -5,6 +5,7 @@
 pub mod conversation_cancel;
 pub mod conversation_owner;
 pub mod pilot_foot_guard;
+pub(crate) mod talk_menus;
 pub mod ui_exports;
 pub mod ui_guard;
 pub mod ui_guard_table;

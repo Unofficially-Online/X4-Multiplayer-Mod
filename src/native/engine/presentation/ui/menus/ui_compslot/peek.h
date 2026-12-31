@@ -105,7 +105,9 @@ static unsigned char uics_perform(unsigned which, unsigned char *container, unsi
     }
     uics_ran = 1;
     if (klass != UICS_CLASS_CONTROL) {
-        return original(container, index);
+        const unsigned char did = original(container, index);
+        uics_did = did;
+        return did;
     }
     unsigned char done = 0;
     const int way = uics_seat_way(); /* the pilot in the seat: X4's click sends him away, the hidden one seats */
@@ -140,6 +142,7 @@ static int uics_call(LONG mode, uint64_t component, const char *connection, uint
     uics_seen_position = 0;
     uics_expected = expected;
     uics_ran = 0;
+    uics_did = 0;
     InterlockedExchange(&uics_mode, mode);
     __try {
         (void)f(&slot, index);

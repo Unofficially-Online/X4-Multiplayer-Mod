@@ -52,3 +52,22 @@ Now the menu slot of conversation_owner tells this module when a talk asks for i
 the talk's own. The page then stands until the player shuts it, and that ends the talk as before. The other PCs show no
 page and send nothing. All other places, and place 0 at any other time, are as before. The CONVERSATION_OWNER row counts
 them: `page=`.
+
+## A menu opened during another player's talk was a menu of that talk (30 Dec, X4MP_TALK_MENUS)
+
+MEASURED in the released 0.29.6.2 (talk308-0296s7-frommap, both logs in step to the last): player 2 opened the map while
+player 1 talked; the talk ended, by goodbye or by a cancel; player 2 pressed Comm on that map: the map closed and nobody
+answered. The same for player 1 behind a talk of player 2. A map opened anew called as it should.
+
+READING: helper.lua asks the export `IsConversationActive` (`0x1b2480`: the manager's state is not 1) whenever a menu opens and
+keeps the answer as the menu's `conversationMenu`. Such a menu's Comm goes on with the running talk
+(StartSubConversationFromMenu) and begins none, its Back returns into the talk, its close cancels the talk (our entry above
+refuses that), and it cannot be made small. X4 has one conversation for the world, so every open menu of every player counted.
+
+Now a client whose player does not own the talk is told that none runs (`talk_menus.rs`; one nobody owns is player 1's, as
+above). No other code of X4 asks the export. Each client's own answer: nothing of the world hangs on it. The owner's menus and
+the talk's own pages are as before.
+
+Row CONVERSATION_OWNER: `tm_armed` (1 ours stands, 2 X4's bytes are others: X4's answer stays), `tm_on`, `tm_asks` = menus opened
+while a talk ran / of them during another player's. `X4MP_TALK_MENUS=0` is X4's answer, only counted. Tests: talk_menus.rs.
+Game: talk308-KIT-frommap (rigs/v3-slots/talk308/mk308d.py), red on 0296s7. Not played with the cure yet.

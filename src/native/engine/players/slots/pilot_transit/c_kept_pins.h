@@ -15,5 +15,6 @@ static int ptran_pins(void) {
     ptran_fn.external = (ptran_external_fn)(void *)(X4P(PTRAN_EXTERNAL));
     ptran_fn.fx = (ptran_fx_fn)(void *)(X4P(PTRAN_GATE_FX));
     ptran_fn.universe_at = X4P(PTRAN_UNIVERSE);
+    ptran_field_pins_read(); /* not as read: the field's part stays out, the gate's goes on */
     return 1;
 }

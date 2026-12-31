@@ -15,6 +15,7 @@ static unsigned ul_done;
 static unsigned char *ul_page; /* per target: trampoline at +0, entry stub at +0x20 */
 #include "presentation/ui/replay/ui_lazy/c_shared_ring.h"
 static volatile LONG64 ul_failures, ul_other[UL_TARGETS];
+static uint64_t ul_early; /* looks held before the first step */
 static uint64_t ul_lua[UL_TARGETS], ul_sim[UL_TARGETS], ul_blocked, ul_unmapped, ul_keyed[UL_TARGETS],
         ul_unkeyed;
 static uint64_t ul_replayed;   /* forced updates of replayed calls: run, not blocked */

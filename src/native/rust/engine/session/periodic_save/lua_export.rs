@@ -21,6 +21,9 @@ pub fn save_arm(lua: &mut Lua) -> i32 {
         && tick <= TICK_MOST_LUA
         && (!drop.is_finite() || (floor(drop) == drop && drop >= 0.0 && drop < tick))
     {
+        // No area job in flight over the save (determinism/threads/area_jobs.h): every PC that asks for it answers them
+        // behind the same step, also one whose own arming is refused.
+        c_api::area_save_at(to_u64_c(tick), c_api::issued());
         ok = save_arm::arm(
             to_u64_c(tick),
             folder,
@@ -32,10 +35,6 @@ pub fn save_arm(lua: &mut Lua) -> i32 {
                 0
             },
         );
-    }
-    if ok != 0 {
-        // No area job in flight over the save (determinism/threads/area_jobs.h).
-        c_api::area_window_at(to_u64_c(tick), c_api::issued());
     }
     lua.push_number(f64::from(ok));
     1

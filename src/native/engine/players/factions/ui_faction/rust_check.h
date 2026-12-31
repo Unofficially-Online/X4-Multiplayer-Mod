@@ -7,10 +7,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_armed), int), "c_ap
 _Static_assert(_Generic(&(uifac_armed), volatile int *: 1, default: 0) == 0, "c_api.rs state uifac_armed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_captured), volatile int64_t), "c_api.rs state uifac_captured: not the C type");
 _Static_assert(_Generic(&(uifac_captured), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uifac_captured: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uifac_claims), uifac_claim[43]), "c_api.rs state uifac_claims: not the C type");
-_Static_assert(_Generic(&(uifac_claims), volatile uifac_claim (*)[43]: 1, default: 0) == 0, "c_api.rs state uifac_claims: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uifac_guard_of), uint16_t[43]), "c_api.rs state uifac_guard_of: not the C type");
-_Static_assert(_Generic(&(uifac_guard_of), volatile uint16_t (*)[43]: 1, default: 0) == 0, "c_api.rs state uifac_guard_of: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uifac_claims), uifac_claim[57]), "c_api.rs state uifac_claims: not the C type");
+_Static_assert(_Generic(&(uifac_claims), volatile uifac_claim (*)[57]: 1, default: 0) == 0, "c_api.rs state uifac_claims: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uifac_guard_of), uint16_t[57]), "c_api.rs state uifac_guard_of: not the C type");
+_Static_assert(_Generic(&(uifac_guard_of), volatile uint16_t (*)[57]: 1, default: 0) == 0, "c_api.rs state uifac_guard_of: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_hash), uint64_t), "c_api.rs state uifac_hash: not the C type");
 _Static_assert(_Generic(&(uifac_hash), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state uifac_hash: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_manager_rva), unsigned[4]), "c_api.rs state uifac_manager_rva: not the C type");
@@ -51,6 +51,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_is_token), int (int
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_part), int (unsigned slot, const uint8_t *data, unsigned n, const char **why)), "c_api.rs function uifac_part: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_pass), int (uint64_t tick)), "c_api.rs function uifac_pass: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_pins), int (void)), "c_api.rs function uifac_pins: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uifac_unit_company), void *(uint64_t number)), "c_api.rs function uifac_unit_company: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_player_faction), void *(void)), "c_api.rs function uifac_player_faction: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_ready), int (void)), "c_api.rs function uifac_ready: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_ready_subject), int (unsigned slot, const char **name, uint64_t *runtime)), "c_api.rs function uifac_ready_subject: not the C prototype");

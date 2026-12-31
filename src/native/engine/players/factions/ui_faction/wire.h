@@ -32,6 +32,15 @@ static uint32_t uifac_g32(uifac_reader *r) {
     }
     return v;
 }
+/* A byte that is 0 or 1; 0 and "bool" for another. */
+static unsigned uifac_flag(uifac_reader *r) {
+    unsigned v = uifac_g8(r);
+    if (v > 1) {
+        r->why = "bool";
+        return 0;
+    }
+    return v;
+}
 static void *uifac_alloc(uifac_reader *r, size_t n) {
     size_t need = (n + 15) & ~(size_t)15;
     if (r->why || !r->run) {
@@ -94,9 +103,16 @@ static int uifac_decode(const uifac_claim *c, uifac_reader *r, uint64_t a[UIFAC_
     *subject_at = -1;
     for (unsigned i = 0; c->spec[i] && i < UIFAC_ARGS && !r->why; i++) {
         switch (c->spec[i]) {
+            case 'C':
+                if (!uifac_flag(r)) {
+                    break;
+                } /* else as a component */
+                __attribute__((fallthrough));
             case 'I':
                 if (c->subject == (signed char)i) {
                     *subject_at = (int)r->at;
+                } else {
+                    r->other_at = r->at;
                 }
                 if (UIREP_REF > r->n - r->at) {
                     r->why = "truncated";
@@ -113,30 +129,50 @@ static int uifac_decode(const uifac_claim *c, uifac_reader *r, uint64_t a[UIFAC_
                 a[i] = (uint64_t)(int64_t)(int32_t)uifac_g32(r);
                 break;
             case 's':
+            case 'X':
                 a[i] = (uint64_t)(uintptr_t)uifac_gstring(r, 0, 0);
                 break;
             case 'F':
                 a[i] = (uint64_t)(uintptr_t)uifac_gstring(r, 0, 0);
                 break; /* checked and rewritten by the run */
-            case 'b': {
-                unsigned v = uifac_g8(r);
-                if (v > 1 && !r->why) {
-                    r->why = "bool";
-                }
-                a[i] = v;
+            case 'b':
+                a[i] = uifac_flag(r);
                 break;
-            }
             case 'f':
                 *float_bits = uifac_g32(r);
                 a[i] = *float_bits;
                 break;
-            case 'd': {
+            case 'd':
+            case 'U':
+            case 'u': {
                 const uint64_t low = uifac_g32(r);
                 a[i] = low | ((uint64_t)uifac_g32(r) << 32);
+                if (c->spec[i] == 'U' && !a[i] && !r->why) {
+                    r->why = "unit";
+                }
                 break;
             }
             case 'n':
+            case 'H':
+            case 'w':
+            case 'v':
                 break;
+            case 'h': {
+                const double hold = UIFAC_PAD_HOLD;
+                memcpy(&a[i], &hold, sizeof(hold));
+                break;
+            }
+            case 'P': {
+                uint32_t *const place = uifac_alloc(r, UIFAC_PLACE * sizeof(*place));
+                for (unsigned e = 0; e < UIFAC_PLACE; e++) {
+                    const uint32_t v = uifac_g32(r);
+                    if (place) {
+                        place[e] = v;
+                    }
+                }
+                a[i] = (uint64_t)(uintptr_t)place;
+                break;
+            }
             case 'B': {
                 uifac_blacklist *b = uifac_alloc(r, sizeof(*b)), t;
                 memset(&t, 0, sizeof(t));
@@ -199,7 +235,7 @@ static int uifac_decode(const uifac_claim *c, uifac_reader *r, uint64_t a[UIFAC_
             case 'L': {
                 uifac_logo *l = uifac_alloc(r, sizeof(*l)), v;
                 memset(&v, 0, sizeof(v));
-                v.file = uifac_gstring(r, 1, 0);
+                v.file = uifac_gstring(r, 0, 0);
                 v.icon = uifac_gstring(r, 1, 0);
                 v.ispersonal = (unsigned char)uifac_g8(r);
                 if (!r->why && v.ispersonal > 1) {
@@ -209,6 +245,30 @@ static int uifac_decode(const uifac_claim *c, uifac_reader *r, uint64_t a[UIFAC_
                     *l = v;
                 }
                 a[i] = (uint64_t)(uintptr_t)l;
+                break;
+            }
+            case 'q': {
+                const uint32_t place = uifac_g32(r), seen = uifac_g32(r);
+                a[i] = place | ((uint64_t)seen << 32); /* the run finds the order's place now */
+                break;
+            }
+            case 'W': {
+                const unsigned n = uifac_g8(r);
+                uifac_weapon *const list = n ? uifac_alloc(r, sizeof(*list) * n) : NULL;
+                for (unsigned e = 0; e < n && !r->why; e++) {
+                    uifac_weapon v = {0};
+                    v.id = uifac_gstring(r, 0, 0);
+                    v.active = (unsigned char)uifac_flag(r);
+                    if (list) {
+                        list[e] = v;
+                    }
+                }
+                a[i] = (uint64_t)(uintptr_t)list;
+                if (c->spec[i + 1] == 'n' && i + 1 < UIFAC_ARGS) {
+                    a[i + 1] = n;
+                } else if (!r->why) {
+                    r->why = "spec";
+                }
                 break;
             }
             case 'O': {
@@ -244,7 +304,7 @@ static int uifac_record_ok(uifac_rx *x, unsigned slot) {
         return 0;
     }
     const uifac_claim *c = &uifac_claims[x->buf[0]];
-    uifac_reader r = {x->buf, x->length, 1, NULL, 0, NULL};
+    uifac_reader r = {x->buf, x->length, 1, NULL, 0, NULL, 0};
     x->claim = x->buf[0];
     x->token = 0;
     if (c->pred == UIFAC_PRED_TOKEN) {

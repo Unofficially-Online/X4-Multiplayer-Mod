@@ -2,7 +2,7 @@
 //! names a player's ship or that player, is that player's frame (Modes frames are player 1's); with shared groups
 //! the rule holds in every script but the denied ones, for slots 2..N, by the event's object only.
 use x4::Address;
-use x4::data::{cue, script_value};
+use x4::data::{cue, md_cue, md_event, script_value};
 
 use super::c_api::{self, FRAME_SOURCE_CUE, NAME_BYTES, sample_u32, sample_u64};
 use super::owners_find::{self, script_of};
@@ -177,8 +177,31 @@ pub fn camera_shown(cue_at: Address) -> u32 {
     by
 }
 
-/// The slot whose notice this frame is, 0 none: by the event's object, else its parameter, else an open scope of
-/// slots 2..N (the scope says whose deed an event about nobody is) (mpp_notice_slot).
+/// The number of the event a cue holds, 0 none (mpp_event_of).
+pub(crate) fn event_of(cue_at: Address) -> u32 {
+    sample_u32(cue_at.offset(md_cue::proposed::EVENT)).unwrap_or(0)
+}
+
+/// A player's own event whose parameter is the other side: who attacked, whom the player attacked or killed, what the
+/// player's target or the autopilot's is. Another player's ship named there does not make the event theirs
+/// (mpp_other_side).
+pub(crate) fn names_other_side(event: u32) -> bool {
+    use md_event::proposed::{
+        AUTOPILOT_TARGET_SET, PLAYER_ATTACKED_OBJECT, PLAYER_CHANGED_TARGET, PLAYER_KILLED_OBJECT,
+        PLAYER_OWNED_ATTACKED,
+    };
+    matches!(
+        event,
+        PLAYER_KILLED_OBJECT
+            | PLAYER_OWNED_ATTACKED
+            | PLAYER_ATTACKED_OBJECT
+            | PLAYER_CHANGED_TARGET
+            | AUTOPILOT_TARGET_SET
+    )
+}
+
+/// The slot whose notice this frame is, 0 none: by the event's object, else its parameter (not the other side's),
+/// else an open scope of slots 2..N (the scope says whose deed an event about nobody is) (mpp_notice_slot).
 pub fn notice_slot(cue_at: Address) -> u32 {
     if c_api::frame_present() == 0
         || c_api::frame_source() != FRAME_SOURCE_CUE
@@ -210,12 +233,17 @@ pub fn notice_slot(cue_at: Address) -> u32 {
         k = forward;
         count(&STATE.counts.notice_forwarded);
     }
-    // An attack event names the attacker as its parameter, not its object.
+    // An attack by a player's ship (event_player_owned_attacked_object) names it as its parameter.
     if k == 0
         && let Some(id) = param
     {
         k = slot_by_id(id);
-        if k != 0 {
+        let own = if scoped { scope } else { 1 };
+        let event = event_of(cue_at);
+        if k != 0 && k != own && (event == md_event::proposed::OBJECT_ATTACKED || names_other_side(event)) {
+            k = 0;
+            count(&STATE.counts.notice_other);
+        } else if k != 0 {
             count(&STATE.counts.notice_param);
         }
     }
@@ -281,7 +309,20 @@ pub(crate) fn current_event_money() -> Option<(i64, i64)> {
 
 #[cfg(test)]
 mod collection_tests {
-    use super::{Address, first_player_source};
+    use super::{Address, first_player_source, names_other_side};
+
+    /// The other side's ship never makes an event its own; an attacker of a company's own does.
+    #[test]
+    fn the_other_side_of_an_event_is_not_its_player() {
+        for event in [0x4ba, 0x4bb, 0x4c5, 0x4fb, 0x59c] {
+            assert!(names_other_side(event), "{event:#x}");
+        }
+        // event_player_owned_attacked_object, event_player_owned_destroyed, event_player_ship_hit,
+        // event_object_attacked (its object says whose, in X4's own two scripts alone), no event
+        for event in [0x4bc, 0x4be, 0x4c3, 0x497, 0] {
+            assert!(!names_other_side(event), "{event:#x}");
+        }
+    }
 
     /// Exclude guest and relayed events from first-player pickup detection.
     #[test]

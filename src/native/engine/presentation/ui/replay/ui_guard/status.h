@@ -21,6 +21,50 @@ static int uiguard_refusals_text(char *out, size_t capacity) {
     }
     return n;
 }
+/* The calls the wait refused. */
+static LONG64 uiguard_wait_refusals(void) {
+    LONG64 n = 0;
+    for (unsigned i = 0; i < uiguard_count; i++) {
+        n += uiguard_wait_refused[i];
+    }
+    return n;
+}
+/* The wait's row: every entry called in it, as name:calls:refused in the table's order (as many as fit). */
+static int uiguard_wait_status(char *out, size_t capacity) {
+    status_row row = status_begin(out, capacity);
+    status_int(&row, "wait", uiguard_wait);
+    status_uint(&row, "in", uiguard_installed_count());
+    status_hex(&row, "groups", uiguard_wait_groups);
+    status_i64(&row, "refused", uiguard_wait_refusals());
+    status_i64(&row, "late", uiguard_wait_late);
+    status_key(&row, "by");
+    if (!status_fits(&row)) {
+        return 0;
+    }
+    int any = 0;
+    for (unsigned i = 0; i < uiguard_count; i++) {
+        if (!uiguard_wait_calls[i]) {
+            continue;
+        }
+        const status_mark entry = status_mark_here(&row); /* an entry whole or the list ends */
+        if (any) {
+            status_append_text(&row, ",");
+        }
+        status_append_text(&row, uiguard_tab[i].name);
+        status_append_text(&row, ":");
+        status_append_i64(&row, uiguard_wait_calls[i]);
+        status_append_text(&row, ":");
+        status_append_i64(&row, uiguard_wait_refused[i]);
+        if (!status_keep_whole(&row, entry, 0)) {
+            break;
+        }
+        any = 1;
+    }
+    if (!any && status_has_room(&row, 1)) {
+        status_append_text(&row, "-");
+    }
+    return status_length(&row);
+}
 /* The status: counts, and the refused entries by name, most refused first (as many as fit). */
 static int uiguard_status(char *out, size_t capacity) {
     status_row row = status_begin(out, capacity);

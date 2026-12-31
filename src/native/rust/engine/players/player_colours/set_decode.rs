@@ -1,4 +1,4 @@
-//! This client's set ("id:code,...") and the configuration (the chunk and the 16 map colours), read from their text.
+//! This client's set ("id:code,...") and the configuration (the chunk and the 24 map colours), read from their text.
 use x4::Ordering;
 
 use super::c_api;
@@ -13,7 +13,7 @@ fn byte_at(text: &[u8], at: usize) -> u8 {
     text.get(at).copied().unwrap_or(0)
 }
 
-/// Takes the set whole from "id:code,..." (decimal runtime IDs, codes 1..16; "" clears); false when malformed, a
+/// Takes the set whole from "id:code,..." (decimal runtime IDs, codes 1..24; "" clears); false when malformed, a
 /// code is out of range or there are too many, and the old set stays (pcol_set_text).
 pub fn set_text(text: &[u8]) -> bool {
     let mut ids = [0u64; MAX_OBJECTS];
@@ -53,7 +53,7 @@ pub fn set_text(text: &[u8]) -> bool {
     true
 }
 
-/// Takes the chunk (`chunk`, already checked non-empty and shorter than the room) and the 16 colours "rrggbb,..." in
+/// Takes the chunk (`chunk`, already checked non-empty and shorter than the room) and the 24 colours "rrggbb,..." in
 /// code order before the arming; false, nothing taken, when armed, absent or malformed (pcol_configure).
 pub fn configure(chunk: Option<&[u8]>, colours: Option<&[u8]>) -> bool {
     let mut rgb = [0u32; CODES + 1];
@@ -69,7 +69,8 @@ pub fn configure(chunk: Option<&[u8]>, colours: Option<&[u8]>) -> bool {
         if end != at + 6 || value > RGB_LARGEST {
             return false;
         }
-        *slot = value;
+        // strtoul returns 64 bits on LP64. The six-digit check above bounds the colour to 24.
+        *slot = value as u32;
         at = end;
         if code < CODES {
             if byte_at(colours, at) != b',' {

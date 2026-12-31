@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X4's ships pay for a repair at any player's yard, as at player 1's (row 361).
+
+     aiscripts/order.repair.xml has a ship of X4's companies pay the yard for its repair when the yard is the player's.
+     In own companies X4's player faction is player 1's company alone, and this script runs in nobody's name, so the yard of a
+     player 2..N was one of X4's own to it: its repairs were free there.
+     Here a yard of any player's company counts (global.$X4LAN_Companies, the same on every client; native_gate_player_identity.xml).
+     A ship of a player's own company runs this script in its company's name and pays in the menu, as player 1's does. The
+     logbook entry behind the payment stays player 1's own yards'.
+     Nothing listed (one company, a game without the gate): the stock lines. Our own expressions only; X4's diff loading
+     patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_elseif[@value='$destination.isplayerowned']/do_if[@value='$destination.isclass.station']/@value">$destination.isplayerowned and $destination.isclass.station</replace>
+ <replace sel="/aiscript/attention/actions/do_elseif[@value='$destination.isplayerowned']/@value">($destination.isplayerowned or @global.$X4LAN_Companies.{'$' + $destination.owner.id} == true)</replace>
+</diff>

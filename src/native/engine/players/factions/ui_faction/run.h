@@ -77,6 +77,19 @@ static int uifac_rule_ok(unsigned kind, int32_t *id, void *faction, unsigned *ho
     }
     return 1;
 }
+/* Why a fleet unit among the arguments is not the slot's to change; NULL: each is of its company's fleets. */
+static const char *uifac_units_refused(const char *spec, const uint64_t a[UIFAC_ARGS], const void *faction) {
+    for (unsigned i = 0; spec[i] && i < UIFAC_ARGS; i++) {
+        if ((spec[i] != 'U' && spec[i] != 'u') || !a[i]) {
+            continue;
+        }
+        const void *company = uifac_unit_company(a[i]);
+        if (company != faction) {
+            return company ? "not_owner" : "gone";
+        }
+    }
+    return NULL;
+}
 /* Slot k's ready record, in the probe's frame during the apply, after the Lua half's subject check. `self` is
  * the slot faction's ID as the Lua half reads it; `refused` the Lua half's verdict or NULL.
  * 1 = X4's function ran, 0 = skipped (the same everywhere), -1 = stop; `what` says which. */
@@ -99,23 +112,30 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
     uint64_t a[UIFAC_ARGS] = {0};
     uint32_t bits = 0;
     int subject_at = -1;
+    unsigned other_at = 0;
     uifac_arena_used = 0;
     if (!skip && (!self || !self[0] || strlen(self) > UIFAC_STRING_MAX)) {
         skip = "no_faction";
     }
     if (!skip) {
-        uifac_reader r = {x->buf, x->length, 1 + (c->pred == UIFAC_PRED_TOKEN ? 4u : 0u), NULL, 1, self};
+        uifac_reader r = {x->buf, x->length, 1 + (c->pred == UIFAC_PRED_TOKEN ? 4u : 0u), NULL, 1, self, 0};
         if (uifac_decode(c, &r, a, &bits, &subject_at) < 0) {
             status_row row = status_begin(what, capacity);
             status_word(&row, "ui_faction_record");
             return -1;
         }
+        other_at = r.other_at;
     }
-    /* The subject, which the Lua half checked: gone is the same everywhere, a check that differs stops. */
-    if (!skip && subject_at >= 0) {
+    /* The components, the subject, which the Lua half checked, and another one: gone is the same everywhere, a
+     * check that differs stops. */
+    for (unsigned i = 0; !skip && i < 2; i++) {
+        const int at = i ? (int)other_at : subject_at;
+        if (at <= 0) {
+            continue;
+        }
         unsigned char *component = NULL;
         uint64_t runtime = 0;
-        int resolved = uirep_resolve(x->buf + subject_at, &runtime, &component);
+        int resolved = uirep_resolve(x->buf + at, &runtime, &component);
         if (resolved < 0) {
             status_row row = status_begin(what, capacity);
             status_word(&row, "ui_ref_mismatch");
@@ -154,6 +174,15 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
             a[i] = (uint64_t)(uintptr_t)self;
         } else if (!s || strcmp(s, self)) {
             skip = "not_owner";
+        }
+    }
+    if (!skip) {
+        skip = uifac_units_refused(c->spec, a, faction);
+    }
+    /* An order's place: an order this player made may have come in elsewhere than their menu had it. */
+    for (unsigned i = 0; !skip && c->spec[i] && i < UIFAC_ARGS; i++) {
+        if (c->spec[i] == 'q') {
+            a[i] = uirep_q_map(slot, a[c->subject], (uint32_t)a[i], (uint32_t)(a[i] >> 32));
         }
     }
     /* Rule IDs: a token becomes X4's ID, a named rule must be the slot faction's; a create's is X4's. Another
@@ -218,6 +247,22 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
         status_text(&row, "skipped", skip);
         return 0;
     }
+    /* The Lua half makes the call, in the slot's scope and with what X4's page does around it: checked, and named. */
+    if (c->ret == UIFAC_RET_LUA) {
+        const char *says = NULL;
+        for (unsigned i = 0; c->spec[i] && i < UIFAC_ARGS; i++) {
+            if (c->spec[i] == 's' || c->spec[i] == 'X') {
+                says = (const char *)(uintptr_t)a[i];
+            }
+        }
+        uifac_fold(slot, x->claim, 1, 0, NULL);
+        InterlockedIncrement64(&uifac_ran);
+        status_row row = status_begin(what, capacity);
+        status_separate(&row);
+        status_append_text(&row, c->name);
+        status_text(&row, "says", says);
+        return 1;
+    }
     int scope = uitrade_scope_enter(scope_of);
     if (scope < 0) {
         if (c->pred == UIFAC_PRED_TOKEN && x->token) {
@@ -254,6 +299,10 @@ static int uifac_run(unsigned slot, const char *self, const char *refused, char 
             ((void (*)(float))entry)(f);
         } else if (c->spec[1] == 'f') {
             ((void (*)(uint64_t, float))entry)(a[0], f);
+        } else if (c->spec[1] == 'h') {
+            double hold;
+            memcpy(&hold, &a[1], sizeof(hold));
+            ((void (*)(uint64_t, double))entry)(a[0], hold);
         } else if (!strcmp(c->spec, "IFsffd")) {
             /* SetRelationBoostToFaction: a float in xmm3, a float and a double on the stack. */
             float value, decay;

@@ -310,6 +310,7 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         skip = "depends";
     } else if (uibuild_other_ship(c, a, slot)) {
         skip = "other_slot_ship";
+    } else if ((skip = uibuild_unit_refused(c, a[0], slot)) != NULL) {
     } else if (!strcmp(c->name, "SellPlayerShip") &&
                (record >= uibuild_sales()->end[slot - 1] || x->ran[record - 1] != 1)) {
         skip = "unpaid";

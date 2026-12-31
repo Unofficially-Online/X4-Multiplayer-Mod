@@ -251,6 +251,9 @@ crate::handle!(
     BuildTask
 );
 crate::handle!(
+    GameParameters
+);
+crate::handle!(
     WareTreeNode
 );
 crate::handle!(
@@ -1134,9 +1137,6 @@ crate::handle!(
 );
 crate::handle!(
     GameModules
-);
-crate::handle!(
-    GameParameters
 );
 crate::handle!(
     GameSettings
@@ -12226,6 +12226,16 @@ pub mod container {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: 1: the container's own list of parts is out of date; an import, a new owner and a new way of building set all three
+        pub const PARTS_STALE: Field<u8> = Field::at(0xa78);
+        /// unverified: 1: its own list of ships is out of date (+0xa98)
+        pub const SHIPS_STALE: Field<u8> = Field::at(0xa79);
+        /// unverified: the average of the wares its ships need, null: it keeps none
+        pub const SHIP_WARES: Field<*mut u8> = Field::at(0xa88);
+        /// unverified: the list of the ships it builds, null: none was made
+        pub const SHIPS_LIST: Field<*mut u8> = Field::at(0xa98);
+        /// unverified: 1: that average is out of date (its list of wares: +0xa88)
+        pub const SHIP_WARES_STALE: Field<u8> = Field::at(0xa7a);
         /// unverified: pinned bytes of container_state_changed_dock_doors_site
         pub const STATE_CHANGED_DOCK_DOORS_SITE_SIZE: u32 = 0x18;
         /// unverified: pinned bytes of container_setup_dock_doors
@@ -12272,9 +12282,27 @@ pub mod container {
         pub const STATION_FOR_DISPLAY_UPDATE_CALL: u32 = 0x424424;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 268: (container, who is told, -, where it was built, the order's number): at the player faction's yard any other buyer pays now
+            pub const ORDER_DONE: Function =
+                Function::new(0x3f5ff0, 0x1a, c"70890dfaa87c8f03d27edae5c6689fd688e33c52f15f9da7666c717d850da186", c"container.order_done");
             /// unverified: (container, cents, faction, kind, other, detail): that much of the faction's account into the container's; transfer_money the other way round
             pub const TAKE_MONEY: Function =
                 Function::new(0x3f8430, 0x21, c"6b0c31f344d96ab0d724c6fca03f21d7eee979171076629e0d44727204da8ec6", c"container.take_money");
+            /// unverified: (container, list of wares, faction, 1: by the player's blueprints, five choices, 1: empty the list first): ships
+            pub const SHIPS_IT_BUILDS: Function =
+                Function::new(0x436d50, 0x765, c"ce827da4e21165129380499eda1d6f9b96f37fe694a109ece4384d3a9d5f05ff", c"container.ships_it_builds");
+            /// unverified: (container, list of wares, faction, 1: by the player's blueprints, a kind left out, 1: empty the list first): equipment
+            pub const PARTS_IT_BUILDS: Function =
+                Function::new(0x4354e0, 0x186a, c"b320e8973864b1ae4234783ad83f64c33a55d346c4a8c705b91844708aa6793b", c"container.parts_it_builds");
+            /// unverified: (container, the ship's macro, faction, 1: by the player's blueprints) -> a byte; slot 769
+            pub const BUILDS_SHIP: Function =
+                Function::new(0x437b60, 0x502, c"fff94df1e0648befcda9c6accc794bf5af722ad7876d39464719da12cc2a8c64", c"container.builds_ship");
+            /// unverified: (container): the container's own average of the wares its ships need anew, when it is out of date
+            pub const RENEW_SHIP_WARES: Function =
+                Function::new(0x43e6b0, 0x371, c"c1cab42080c071653c0fd9327a8fe01f0508759dd12a2d54fc3fd790590ebef5", c"container.renew_ship_wares");
+            /// unverified: (container, 1: also when nothing has changed, -): the container's own list of parts anew; slot 1128
+            pub const RENEW_PARTS: Function =
+                Function::new(0x43bf30, 0x1d2a, c"eca249f2e4bf3f35c418cc7072699bb19865be0150d66129c9c62bdfdc7e66f5", c"container.renew_parts");
             /// unverified: (container, list of wares with amounts, 1: empty it first): adds what all its holds hold
             pub const CARGO_AMOUNTS: Function =
                 Function::new(0x3fa290, 0x97, c"0a75fa3ccf8bfd1b95e8237c1197b77360f78399d7d9c05bd40eab682789d92e", c"container.cargo_amounts");
@@ -14572,6 +14600,12 @@ pub mod build_task {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: 1: a new ship, 3 and 6: a refit, 5: supplies
+        pub const KIND: usize = 0x10;
+        /// unverified: the yard's number in X4's registry
+        pub const AT_CONTAINER: usize = 0x18;
+        /// unverified: the number of the ship it is about
+        pub const OBJECT: usize = 0x20;
         /// unverified: whose order it is
         pub const FACTION: usize = 0x38;
         /// unverified: the paint that was taken for it (a ware), 0: none
@@ -14586,6 +14620,9 @@ pub mod build_task {
         pub const SIZE: u32 = 0x390;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (order) -> cents: its wares, less what came off the ship; at a yard of the player faction another's new ship costs game_parameters.price_part_at_players_yard of it
+            pub const PRICE: Function =
+                Function::new(0x3ad520, 0x25, c"3b1fabbc7bef7be78b7d2bcd354290dd71d46cd9c27257971d14170e8d15f3b2", c"build_task.price");
             /// unverified: makes the build task of one ship (add_build_to_construct_ship; atlas unnamed)
             pub const CONSTRUCT: Function =
                 Function::new(0x3a92c0, 0x0, c"", c"build_task.construct");
@@ -14593,6 +14630,33 @@ pub mod build_task {
             pub const CONSTRUCT_3AA1D0: Function =
                 Function::new(0x3aa1d0, 0x0, c"", c"build_task.construct_3aa1d0");
         }
+    }
+}
+
+pub mod game_parameters {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: pointer to X4's game configuration object (game_parameters): the FFI GetAutosaveIntervalOption 0x23b3e0 reads its script parameter table at +0x5300
+        pub const INSTANCE: Global = Global { rva: 0x6cf1538 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the part of a new ship's price that X4's own companies pay at a player's yard
+        pub const PRICE_PART_AT_PLAYERS_YARD: usize = 0x51b4;
+        /// unverified: float: the charge duration's lower bound
+        pub const LRS_DURATION_MIN: usize = 0x4d34;
+        /// unverified: float: the charge duration's upper bound
+        pub const LRS_DURATION_MAX: usize = 0x4d38;
+        /// unverified: 8 bytes of solver configuration
+        pub const SOLVER_CONFIGURATION: usize = 0x5054;
+        /// unverified: the need maps' horizon in seconds (double)
+        pub const NEEDS_HORIZON: usize = 0x5160;
+        /// unverified: game configuration +0x5300: the script parameter table
+        pub const SCRIPT_PARAMETERS: usize = 0x5300;
     }
 }
 
@@ -27672,31 +27736,6 @@ pub mod game_modules {
                 0x00,
             );
         }
-    }
-}
-
-pub mod game_parameters {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: pointer to X4's game configuration object (game_parameters): the FFI GetAutosaveIntervalOption 0x23b3e0 reads its script parameter table at +0x5300
-        pub const INSTANCE: Global = Global { rva: 0x6cf1538 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: float: the charge duration's lower bound
-        pub const LRS_DURATION_MIN: usize = 0x4d34;
-        /// unverified: float: the charge duration's upper bound
-        pub const LRS_DURATION_MAX: usize = 0x4d38;
-        /// unverified: 8 bytes of solver configuration
-        pub const SOLVER_CONFIGURATION: usize = 0x5054;
-        /// unverified: the need maps' horizon in seconds (double)
-        pub const NEEDS_HORIZON: usize = 0x5160;
-        /// unverified: game configuration +0x5300: the script parameter table
-        pub const SCRIPT_PARAMETERS: usize = 0x5300;
     }
 }
 
@@ -49854,6 +49893,18 @@ pub mod md_event {
         pub const BRIEFING_SUBMISSION_SELECTED: u32 = 0x641;
         /// unverified: comment only: StopBriefing's other event (name a guess)
         pub const BRIEFING_SUBMISSION_STOPPED: u32 = 0x642;
+        /// unverified: the number ScriptEventHandler::OnAttacked writes when a listener of the object is told; event.param = the attacker
+        pub const OBJECT_ATTACKED: u32 = 0x497;
+        /// unverified: the number ScriptEventHandler::OnKilledComponent writes when the killer is the player; event.param = whom
+        pub const PLAYER_KILLED_OBJECT: u32 = 0x4ba;
+        /// unverified: the number ScriptEventHandler::OnAttacked writes when the player is told; event.param = the attacker
+        pub const PLAYER_OWNED_ATTACKED: u32 = 0x4bb;
+        /// unverified: the number ScriptEventHandler::OnAttackedComponent writes when the attacker is the player; event.param = whom
+        pub const PLAYER_ATTACKED_OBJECT: u32 = 0x4c5;
+        /// unverified: the number ScriptEventHandler::OnPlayerChangedTarget writes; event.param = the new target
+        pub const PLAYER_CHANGED_TARGET: u32 = 0x4fb;
+        /// unverified: the number ScriptEventHandler::OnAutoPilotTargetSet writes; event.param = the target
+        pub const AUTOPILOT_TARGET_SET: u32 = 0x59c;
     }
 }
 
@@ -53248,6 +53299,9 @@ pub mod ui_export {
             /// unverified: UI guard entry (FFI export NewMultiplayerGame, group session); hooked prefix 7 bytes; pinned, 27 bytes
             pub const FFI_NEW_MULTIPLAYER_GAME: Function =
                 Function::new(0x1b4ee0, 0x0, c"", c"ui_export.ffi_new_multiplayer_game");
+            /// unverified: UI guard entry (FFI export TriggerAutosave, group session: the export 0x1bcd10 is a move and a jump here); hooked prefix 5 bytes; pinned, 512 bytes
+            pub const FFI_TRIGGER_AUTOSAVE: Function =
+                Function::new(0x9f31d0, 0x0, c"", c"ui_export.ffi_trigger_autosave");
             /// unverified: UI guard entry (FFI export PauseProductionModule, group trade); hooked prefix 5 bytes; pinned, 327 bytes
             pub const FFI_PAUSE_PRODUCTION_MODULE: Function =
                 Function::new(0x1b5140, 0x0, c"", c"ui_export.ffi_pause_production_module");

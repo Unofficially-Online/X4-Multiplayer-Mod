@@ -80,6 +80,7 @@ class LobbyOptions:
     auto_start: bool = False   # x4ls host (a rig): a full game starts without the host's Start (also with --auto)
     start_after: int = 0       # x4ls host --continue --start-after S: the continued game starts S s after hosting with whoever is ready
     rejoin: dict | None = None  # the round after a restart after a desync (netlobby.run, rejoin.py): the old session's game
+    server: object | None = None   # x4ls server: keeps its game over a crash and stops it on request (serverkeep.ServerKeep)
     page_first: bool = False   # test: X4 opens on the page before a first host or join (taken in place: no restart)
     single_player_mark: Path | None = None   # helper.pyw --steam-play: the page's Single-player writes this file and the
                                              # lobby ends (X4 then starts with Steam's own command line)
@@ -920,7 +921,10 @@ def process_identity(pid):
             return None
         try:
             stat = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
-            created = int(stat[stat.rindex(')') + 2:].split()[19])
+            state = stat[stat.rindex(')') + 2:].split()
+            if state[0] in 'ZX':   # ended; its pid stays until the program that started it asks (START SERVER's open window)
+                return None
+            created = int(state[19])
             image = Path(f'/proc/{pid}/comm').read_text(encoding='utf-8').strip().lower()
         except (OSError, ValueError, IndexError):
             created, image = 0, ''

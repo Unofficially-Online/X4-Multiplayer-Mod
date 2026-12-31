@@ -82,3 +82,10 @@ Afterwards every pass checks that the singleton is still the canonical player an
 unparented; the new player is kept (one reference) for the rest of the process. Seating it needed the scope of step 4
 (`0x716670` and `0x70e630/0x70dc50` assume "the" player). The factory call (`vps_make`) is what the pilot slots use
 today to make players 2..N.
+
+30 Dec: the count of player 1's references is no reason to stop any more. `vps_make` looked at it once before and once
+after the call and stopped the gate (161, `p1_refs`) when the two were unlike. A thread of X4 may hold player 1 for a
+moment at either look; a film game of four players lost player 2 that way in the first step of the take, and the row did
+not say by how much. What the factory itself does to the count is in its pinned bytes. Now unlike counts are counted and
+printed (`p1_held=before/after/calls that saw them unlike` in the slots' part of the row); fewer than two references
+after the call is still a fault.

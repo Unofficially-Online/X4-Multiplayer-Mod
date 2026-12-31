@@ -367,6 +367,8 @@ static void test_lookahead_wait(void) {
     assert(!connect(connection, (struct sockaddr *)&relay, sizeof(relay)));
     size = sizeof(la_client);
     assert(!getsockname(connection, (struct sockaddr *)&la_client, &size));
+    assert(test_udp_ready(la_relay, connection, &la_client));
+    assert(test_udp_ready(connection, la_relay, NULL));
     strcpy(secret, LA_TOKEN);
     stats.slot = 2;
     wire_version = 3;

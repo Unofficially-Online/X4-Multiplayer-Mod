@@ -31,9 +31,10 @@ def test_client_ip(handler):
 
 
 def free_relay_ports(count=4):
-    """A block of `count` ports free for UDP and TCP on 127.0.0.1."""
+    """A block of `count` ports free for UDP and TCP on 127.0.0.1. Below 32768: from there on Linux gives ports to every
+    socket that asks for none, and such a socket took the relay's between this look and the relay's own bind."""
     for _ in range(200):
-        first = random.randint(30000, 60000)
+        first = random.randint(20000, 32000)
         if all(relays.port_free('127.0.0.1', port) for port in range(first, first + count)):
             return first, first + count - 1
     raise RuntimeError('no free block of ports')

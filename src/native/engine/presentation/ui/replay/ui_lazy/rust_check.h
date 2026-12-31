@@ -55,6 +55,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ul_callers_full), uint64_
 _Static_assert(_Generic(&(ul_callers_full), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state ul_callers_full: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ul_display_blocked), uint64_t), "c_api.rs state ul_display_blocked: not the C type");
 _Static_assert(_Generic(&(ul_display_blocked), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state ul_display_blocked: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ul_early), uint64_t), "c_api.rs state ul_early: not the C type");
+_Static_assert(_Generic(&(ul_early), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state ul_early: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ul_display_passed), uint64_t), "c_api.rs state ul_display_passed: not the C type");
 _Static_assert(_Generic(&(ul_display_passed), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state ul_display_passed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ul_display_target), uint64_t[UL_TARGETS]), "c_api.rs state ul_display_target: not the C type");

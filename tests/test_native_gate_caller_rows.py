@@ -23,6 +23,9 @@ SETUP = _between('-- RUNTIME_IDS_CALLER rows (native_gate_runtime_ids_caller_row
 TABLE = _between('  local every=cfg.native_gate_runtime_ids_caller_stride', '  if cfg.native_gate_runtime_ids_rows then')
 
 
+MANY = _between('-- A step that made very many things', 'assert(ticklog.window==nil')
+
+
 def stack(count, frames):
     return f'phase=play thread=moveworker route=shared count={count} frames={frames}'
 
@@ -55,6 +58,29 @@ def run(mode, tables):
 
 TABLES = [(300, [stack(5, 'a1'), stack(2, 'c3')]), (600, [stack(2, 'c3'), stack(7, 'a1')]), (900, [stack(7, 'a1'), stack(2, 'c3')]),
           (1200, [stack(8, 'a1'), stack(1, 'e5'), stack(3, 'c3')])]
+
+
+class ManyThingsTests(unittest.TestCase):
+    def test_a_step_with_very_many_things_is_named_once_and_asks_for_the_caller_table(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('ticklog={slow=0,callers_every=1800};lines={}')
+        lua.execute('function ticklog.diag_quiet() return true end;function ticklog.write(text) lines[#lines+1]=text end')
+        lua.execute('local ticklog=ticklog;' + MANY)
+        ticklog, lines = lua.globals().ticklog, lua.globals().lines
+
+        def status(tick, most, at):
+            told = ticklog.many_things(tick, f'armed=1 overflow=0 most={most} most_tick={at} grown=0 digest=1')
+            return bool(told), bool(ticklog.callers_due(tick))
+
+        self.assertEqual(status(60, 1200, 13), (False, False))
+        self.assertEqual(status(120, 49999, 100), (False, False))
+        self.assertEqual(status(180, 455939, 170), (True, True))      # the table once, in a quiet game too
+        self.assertEqual(status(240, 455939, 170), (False, False))    # the same step is not told again
+        self.assertEqual(status(300, 700000, 290), (False, False))    # nor one that is not twice as large
+        self.assertEqual(status(360, 911878, 350), (True, True))
+        self.assertFalse(ticklog.many_things(420, None))              # a gate without the row
+        self.assertFalse(ticklog.many_things(480, 'armed=1 overflow=0 digest=1'))
+        self.assertEqual(list(lines.values()), ['MANY_THINGS tick=180 at=170 made=455939', 'MANY_THINGS tick=360 at=350 made=911878'])
 
 
 class CallerRowTests(unittest.TestCase):

@@ -150,7 +150,7 @@ pub fn scope(open: bool) {
 }
 
 /// The block of a 1-based slot.
-fn block_of(slot: u32) -> u32 {
+pub fn block_of(slot: u32) -> u32 {
     (slot - 1) >> BLOCK_SHIFT
 }
 

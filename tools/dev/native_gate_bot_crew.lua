@@ -42,9 +42,8 @@
 --   travels as a cue reference), the map's close its CancelConversation; the Wallet cheat (AddUITriggeredEvent, the
 --   events family); UndockPlayerShip, StartAutoPilot and the docking flight (the bot's own). The map's context data
 --   and discounts set here are this client's menu state, as a person's clicks on the map and the role list set them.
--- Not used (not captured): SignalObjectWithNPCSeedAndMissionID, the crew transfer menu's confirm and the hire of a
---   crew member of a ship into a mission (presentation/ui/replay/ui_guard_table.h: group missions, no family; players/missions/ui_missions.h
---   captures five other mission exports), and the comm with a ship's crew member (actor {context, person seed}: the
+-- Not used: SignalObjectWithNPCSeedAndMissionID, the crew transfer menu's confirm and the hire of a crew member of a
+--   ship into a mission (captured since 30 Dec: players/missions/ui_missions persons_hand.rs), and the comm with a ship's crew member (actor {context, person seed}: the
 --   seed is no component, K.encode_call refuses it as unmapped, and MD ConversationStart takes entities only). So crew
 --   already aboard a ship is not handed over, and no skill cheat (skills are not among the allowed cheats) is used.
 -- MP: GetRequestedMissionNPCs lists every player's mission at a station; the bot fills its own mission only.

@@ -644,7 +644,7 @@ class ApplyTests(unittest.TestCase):
             at_apply="OFFERS['300'][3]={id='9003',ware='energycells',isselloffer=true}")
         self.assertEqual(calls, [])
         self.assertEqual(results, ['50:0'])
-        self.assertIn('AddTradeToShipQueue offer_changed', logs[0])
+        self.assertIn('AddTradeToShipQueue offer_changed was=1 now=2 kind=sell mission=0 list=station of=3', logs[0])
         # The second of two matching offers resolves to the second again.
         lua, g = client()
         lua.execute("OFFERS['300'][3]={id='9003',ware='energycells',isselloffer=true}")
@@ -673,9 +673,9 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(values(h.stock_calls), ['AddTradeToShipQueue(id:9001;id:500;10;false)@x4lan_player2'])
         self.assertEqual(values(h.results), ['50:1'])
         apply_calls = values(h.TRADE_LIST_CALLS)
-        self.assertEqual(len(apply_calls), 1)
-        self.assertEqual((apply_calls[0].station, apply_calls[0].ware, apply_calls[0].onlyknown, apply_calls[0].n),
-                         ('300', None, False, 3))
+        self.assertEqual(len(apply_calls), 2)      # once as every PC's own view, once inside the company's (what own_offers counts)
+        for call in apply_calls:
+            self.assertEqual((call.station, call.ware, call.onlyknown, call.n), ('300', None, False, 3))
 
     def test_the_authority_rule(self):
         cases = (
@@ -754,6 +754,43 @@ class ApplyTests(unittest.TestCase):
                         self.assertIn('result=refused what=AddTradeToShipQueue ' + why, logs[0])
                     else:
                         self.assertEqual((calls, results), ([f'AddTradeToShipQueue(id:9002;id:500;3;false)@x4lan_player{k}'], ['50:1']))
+
+    def test_an_offer_reserved_for_a_players_own_company_is_found_at_the_apply(self):
+        # 0.29.6.2, a company each: X4's list of a station leaves out what is reserved for another faction than the player's.
+        # A mission's buy offer for player 2's company was there at the click (their own view) and gone at the apply, which
+        # asked as player 1's company: offer_changed on every client, for every player with a company of their own.
+        code = "SCOPE='x4lan_player%d';env.AddTradeToShipQueue(make_id('9005'),env.ConvertStringTo64Bit('500'),3,false);SCOPE='player'"
+        for k in (2, 3, 8):
+            for after, runs in (('', True),
+                                ("OFFERS['300'][3].only='player'", False),               # really another's by now
+                                ("OFFERS['300'][3]=nil", False),                          # really gone
+                                (f"OFFERS['300'][4]={{id='9006',ware='medicalsupplies',isbuyoffer=true,ismissionoffer=true,only='x4lan_player{k}'}}", False)):
+                with self.subTest(slot=k, after=after):
+                    world = (f"SLOT_SHIPS={{['100']=1,['200']={k}}};for _,o in ipairs({{'200','300','500'}}) do OWNERS[o]='x4lan_player{k}' end;"
+                             "gate.ui_trade_scope=function(slot) SCOPE='x4lan_player'..slot;scopes[#scopes+1]=slot;return 1 end;"
+                             f"OFFERS['300'][3]={{id='9005',ware='medicalsupplies',isbuyoffer=true,ismissionoffer=true,only='x4lan_player{k}'}};"
+                             "local all=env.GetTradeList;env.GetTradeList=function(station,ship,known) local out={};"
+                             "for _,td in ipairs(all(station,ship,known)) do local only;for _,o in ipairs(OFFERS['300']) do if ids[td.id]==o.id then only=o.only end end;"
+                             "if not only or only==SCOPE then out[#out+1]=td end end;return out end")
+                    lua, g = client()
+                    lua.execute(world)
+                    pushed = captured(lua, g, k, code % k)
+                    self.assertEqual(len(pushed), 1)
+                    out = []
+                    for here in (1, k):
+                        other, h = client()
+                        other.execute(world)
+                        other.execute(f"S=trade_session({here});{after};DUE={{[50]='{k}:{pushed[0][1]}:{pushed[0][2]}'}};S.apply(50)")
+                        self.assertEqual(other.eval('SCOPE'), 'player')                  # the company's view is closed again, refused or not
+                        out.append((values(h.stock_calls), values(h.results), [x for x in values(h.logs) if 'UI_REPLAY_APPLIED' in x][0]))
+                    self.assertEqual(out[0], out[1])
+                    calls, results, row = out[0]
+                    if runs:
+                        self.assertEqual((calls, results), ([f'AddTradeToShipQueue(id:9005;id:500;3;false)@x4lan_player{k}'], ['50:1']))
+                        self.assertIn('what=AddTradeToShipQueue scope own_offer', row)
+                    else:
+                        self.assertEqual((calls, results), ([], ['50:0']))
+                        self.assertIn('AddTradeToShipQueue offer_changed', row)
 
     def test_a_slot_without_a_ship_or_a_faction_runs_nothing(self):
         calls, results, logs, _ = self.capture_and_apply("env.SetMinBudget(env.ConvertStringTo64Bit('300'),5)", at_apply="SLOT_SHIPS={['100']=1}")
@@ -1122,6 +1159,34 @@ class DueTests(unittest.TestCase):
         self.assertTrue(lua.eval('X4LAN_UI_REPLAY_CORE.SCOPED.trade_due'))
         lua.execute("DUE_TRADE=900;out=X4LAN_UI_TRADE.script_call({1,'trade_due'},tools)()")
         self.assertEqual(g.out, 'due=shown real=900 trade=900 build=0 display=900 drawn=ok')
+
+    def test_the_look_names_every_offer_as_a_click_and_asks_for_it_as_the_apply(self):
+        lua, g = client()
+        lua.execute('''
+          env.GetClusters=function() return {'c'} end
+          env.GetSectors=function() return {'s'} end
+          env.GetContainedStations=function() return {env.ConvertStringToLuaID('300')} end
+          env.GetWareExchangeTradeList=function() return EXCHANGE or {} end
+          look=function(op,ship) return X4LAN_UI_TRADE.script_call({1,op,ship},{env=env,own_slot=2,slot_lua=function(k) return env.ConvertStringToLuaID(k==2 and '200' or '100') end})() end''')
+        self.assertTrue(lua.eval('X4LAN_UI_REPLAY_CORE.SCOPED.offers_name and not X4LAN_UI_REPLAY_CORE.SCOPED.offers_ask'))
+        self.assertEqual(lua.eval("look('offers_ask')"), 'not_named')
+        self.assertEqual(lua.eval("look('offers_name')"), 'stations=1 offers=2 mission=0 exchange=0 hidden=0 []')
+        self.assertIn('click_parted/moved=0/0 [] world_parted/moved=- [-]', lua.eval("look('offers_ask')"))
+        lua.execute("OFFERS['300'][2]=nil")
+        self.assertIn('click_parted/moved=1/0 [1/ore/buy/0/0:1>0] world_parted/moved=1/0 [1/ore/buy/0/0:1>0]', lua.eval("look('offers_ask')"))
+        self.assertIn('click_parted/moved=1/0 [1/ore/buy/0/0:1>0] world_parted/moved=0/0 []', lua.eval("look('offers_ask')"))
+        lua.execute("OFFERS['300'][1].id='9009'")
+        self.assertIn('click_parted/moved=1/1 ', lua.eval("look('offers_ask')"))
+        # with a ship, also the exchange list between it and the station
+        lua.execute("EXCHANGE={{id=env.ConvertStringToLuaID('300'),ware='ore',isbuyoffer=true,ismissionoffer=true}}")
+        self.assertEqual(lua.eval("look('offers_name',2)"), 'stations=1 offers=1 mission=1 exchange=1 hidden=0 []')
+        lua.execute('EXCHANGE=nil')
+        self.assertIn('[1/ore/buy/1/1:1>0]', lua.eval("look('offers_ask',2)"))
+        # what X4's page shows for that ship alone
+        lua.execute('''local plain=env.GetTradeList
+          env.GetTradeList=function(station,ship,known) local out=plain(station,ship,known)
+            if ship then out[#out+1]={id=env.ConvertStringToLuaID('400'),ware='medicalsupplies',isbuyoffer=true,ismissionoffer=true} end;return out end''')
+        self.assertIn('hidden=1 [1/medicalsupplies/buy/1]', lua.eval("look('offers_name',2)"))
 
 
 PROBE_TRADE = uirep.PROBE_MOCK + r'''

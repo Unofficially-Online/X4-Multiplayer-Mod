@@ -6,7 +6,7 @@ use x4::{Address, Cell};
 use crate::players::factions::faction_present::slot_faction;
 
 /// The players of a session, at most.
-const PLAYERS: usize = 8;
+pub(super) const PLAYERS: usize = 8;
 /// Player 1's company's name in X4, and in a game of one company everybody's.
 const FIRST: &[u8] = b"player";
 /// The others': this and the number of the player it was made for.

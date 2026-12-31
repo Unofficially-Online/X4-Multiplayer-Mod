@@ -150,6 +150,8 @@ pub struct Counts {
     pub picks: AtomicI64,
     /// Click picks in a scope.
     pub clicks: AtomicI64,
+    /// Clicks of a walking player in an open menu, kept from the chair behind it.
+    pub menu_clicks: AtomicI64,
     /// SIM writes made in a scope and discarded.
     pub refused: AtomicI64,
     /// Player SIM field writes made in a scope and discarded.
@@ -280,6 +282,7 @@ pub static STATE: State = State {
         refills: zero(),
         picks: zero(),
         clicks: zero(),
+        menu_clicks: zero(),
         refused: zero(),
         refused_player: zero(),
         faults: zero(),

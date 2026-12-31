@@ -381,9 +381,10 @@ You can also set **Chat key** on the Multiplayer page or pass `--chat-key` to `x
 If your controls already use a chat key, the launcher skips it and chat tells you which key to use instead.
 
 Every player sees each line a moment later with the sender's
-name in the colour of its slot (the players' colours, below); lines fade after 12 seconds and all come back while the
+name in its player's colour (the players' colours, below); lines fade after 12 seconds and all come back while the
 box is open. While the box is open the ship flies on as it was and X4's keys do nothing (typing goes into the box).
 `/me waves` writes an action, `/name Vex` changes your name (the profile keeps it; until then you are "Player K"),
+`/color blue` changes your colour (below),
 `/help` lists the commands. A line has at most 200 characters, and at most 5 lines go out in 10 seconds. The same box says when a
 drop-in player joined, a player left or was dropped, and when the session ended for you. The chat works in flight, on
 foot, over the map and over Escape's Multiplayer session page (X4 shows at most five frames at once: a menu that needs
@@ -397,8 +398,8 @@ taking the focus back).
 ### Every player in its own colour (built 27 Nov)
 
 On your screen every other player's ship is drawn in that player's colour, the same as its name in the chat: player 1
-lime, player 2 violet, player 3 rose, player 4 mint, player 5 lavender, player 6 teal, player 7 indigo, player 8
-raspberry (colours X4 does not use on its HUD, radar or map, see the table). That is its HUD target bracket, its icons, its distance and speed
+lime, player 2 violet, player 3 rose, player 4 mint, player 5 lavender, player 6 teal, player 7 blue, player 8
+raspberry, or the one its player took with `/color` (colours X4 does not use on its HUD, radar or map, see the table). That is its HUD target bracket, its icons, its distance and speed
 text and, when obstructed, the darker variant; its icon on the HUD radar and on the map; and its row in the map's
 lists and the map's info header. A player on foot has its stand-in figure coloured the same way. The ships a player's
 ship commands (its fleet: wingmen, subordinates) take a lighter tint of that player's colour (30 % of the way to white).
@@ -422,24 +423,38 @@ just-noticeable steps) from every one of their colours; the eight are 0.117 or m
 | 4 | mint | 90,235,170 | between green and cyan | green_very_bright 153,255,153 (0.083, 15.8) | 140,241,196 |
 | 5 | lavender | 195,170,255 | between azure and magenta, light | magenta_very_bright 255,153,255 (0.097, 29.2) | 213,196,255 |
 | 6 | teal | 0,160,120 | between green and cyan, darker | cyan_dark 0,175,179 (0.087, 22.4 to green) | 77,189,161 |
-| 7 | indigo | 95,100,255 | between azure and violet | azure 0,149,255 (0.120, 25.5) | 143,147,255 |
+| 7 | blue | 95,100,255 | between azure and violet | azure 0,149,255 (0.120, 25.5) | 143,147,255 |
 | 8 | raspberry | 200,40,110 | between magenta and red, darker | red_dark 179,0,0 (0.125, 18.0) | 217,105,154 |
+| - | bronze | 190,110,40 | in X4's orange, duller | orange_dark 179,97,0 (0.040: Split's colour with the map by factions, ore) | 210,154,105 |
+| - | steel | 135,135,180 | between azure and magenta, pale | grey_128 (0.078) | 171,171,203 |
+| - | sand | 185,185,130 | in X4's yellow, pale | grey_192 (0.082) | 206,206,168 |
+| - | orchid | 235,110,215 | in X4's magenta, paler | magenta_bright 255,77,255 (0.088) | 241,154,227 |
+
+**`/color`** (30 Dec): every player, host or guest, takes any of the twelve that nobody has: `/color` alone lists the free
+ones, `/color bronze` takes one, `/color reset` gives your place's own back (`/colour` is the same). It changes on every PC at
+once: the name in the chat (the lines that stand too), the name tag, the HUD brackets, the radar, the map and its lists, the
+figure on foot, the fleet's tint, the sync page and the web map. A colour another player has, by choice or by its place, is
+refused with who has it. The choice stays in your profile: a Resync, a restart and a friend who comes leave everybody's
+colour as it was, and your next game begins with it if it is free. `native_gate_chat = {colors = false}` turns it off. Rows:
+CHAT_COLOR (every ask and what everybody has now, the same on every PC), CHAT_COLOR_TOLD (what a client says at its start).
+The last four in the table are nobody's from the start: 0.117 or more from every other player's colour and 0.08 from every
+one X4 has for an enemy, a neutral ship, a friend or your own, but not in empty hues.
 
 On dark space every one has a contrast of 4:1 or more against black (lime 16:1, raspberry 4:1; X4's red 5.3:1). On a
 bright planet (Mars, about 200,110,60) the light ones stand out by lightness (lime 2.8:1, mint 2.4:1) and the darker
-ones by hue only (violet, rose, indigo, raspberry 1.1 to 1.4:1), as X4's own red and azure do there (1.1:1, 1.2:1). Colour-blind vision (protan and deutan simulated): the first five slots stay apart (the closest
+ones by hue only (violet, rose, blue, raspberry 1.1 to 1.4:1; bronze has almost its colour), as X4's own red and azure do there (1.1:1, 1.2:1). Colour-blind vision (protan and deutan simulated): the first five slots stay apart (the closest
 pair, lime and mint, 0.124); with six players rose and teal come close for deutan vision, with seven or eight violet and
-indigo for both. The slots are ordered so that the usual sessions of two to five players get the colours that stay
-apart. Under protan or deutan vision lime looks like X4's own green and yellow, and violet, indigo and lavender like its
+blue for both. The slots are ordered so that the usual sessions of two to five players get the colours that stay
+apart. Under protan or deutan vision lime looks like X4's own green and yellow, and violet, blue and lavender like its
 azure, as X4's own relation colours look alike to them.
 
 How (`native_gate_player_colours`, a session default, Windows gate, `players/player_colours.h`; presentation only,
 nothing reaches the simulation):
 - X4 9.00 picks the HUD bracket colour in `ui/core/lua/targetsystem.lua`, in the HUD's own Anark Lua state, from
   `config.relationColor[status + 1]` with the status from `GetRelationStatus4` (its only caller; 5 = the player's own
-  property, green, which every player's ship is in coop). The gate puts 16 more entries into that state's
-  `config.relationColor` (statuses 7..22: the 8 players' colours and their 8 tints, each a copy of X4's own-property entry in
-  the slot's colour) by running the probe's chunk there itself at the target system's first `getElapsedTime` call
+  property, green, which every player's ship is in coop). The gate puts 24 more entries into that state's
+  `config.relationColor` (statuses 7..30: the 12 colours and their 12 tints, each a copy of X4's own-property entry in
+  the code's colour) by running the probe's chunk there itself at the target system's first `getElapsedTime` call
   (the Anark scripts' C function, hooked at its entry; marker `X4LAN_PCOLOUR`), and answers `GetRelationStatus4` with
   6 + code for the objects of this client's set, only while the calling target system has the entries.
 - The map's and the radar's icons take their colour in 0xdb6770 (`U::UniverseMapBehavior`, the radar is built on it):
@@ -447,8 +462,8 @@ nothing reaches the simulation):
   alpha and glow (the faction-colour answers stay X4's).
 - The map's lists and info header: the probe wraps `menu_map`'s `getContainerNameAndColors` and `getObjectColor`.
 - The set: every half second each client's probe names every other slot's ship (`gate.pilot_ship`), the ship its player
-  is in, its player entity and its stand-in figure (code = slot), and the ships those ships command (`GetSubordinates`,
-  code 8 + slot); this client's own player's objects never. Rows: `PLAYER_COLOURS_ARMED colours=...`,
+  is in, its player entity and its stand-in figure (code = its player's colour), and the ships those ships command (`GetSubordinates`,
+  code 12 + the colour); this client's own player's objects never. Rows: `PLAYER_COLOURS_ARMED colours=...`,
   `PLAYER_COLOURS_SET slot= objects= codes= ids=`, the status `PLAYER_COLOURS armed= set= sets= checks= injected=
   failed= hud= rel= held= map= kept= why=` (`injected` the target systems that took the entries, `rel` the HUD's new
   answers, `held` answers left X4's while the caller had no entries, `map` the map's and radar's answers). On another
@@ -1422,10 +1437,9 @@ python tools/x4ls.py new-session --base-start x4ep1_gamestart_discover --players
 - What the game does outside the menus with "the player's" blueprints (read from the code, not run): the
   question "what can this shipyard, wharf or equipment dock build for faction F" uses the player's blueprints
   only when F is X4's own player faction. For player K's faction it answers as for an NPC faction: the wares of
-  the customer's faction, by licence. The menus are right, because they ask inside player K's faction view. So a
-  shipyard of player K would build for NPC customers without regard to player K's blueprints, and automatic
-  orders of player K's own ships there may find nothing to build. Not changed; it needs a player-owned yard to
-  show itself.
+  the customer's faction, by licence. The menus are right at player K's own yard, because they ask inside player
+  K's faction view, and wrong at another player's (row 334). Changed on 30 December: a yard of a player's company
+  builds what that company has the blueprints for, whoever asks (`docs/native/history/company_accounts.md`).
 - Also seen: "Acquire a manager", the upkeep mission for a station without one, stood in both players' lists
   when each had a headquarters. Whether that is one mission shown to both or one per station was not looked at.
 - Open: the plot played by a person as player K from the signal leak on (the leak, the anomaly, the dock built in

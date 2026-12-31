@@ -56,6 +56,10 @@ uint64_t *x4vsc_state_vsc_grown(void);
 #define vsc_grown (*x4vsc_state_vsc_grown())
 uint64_t *x4vsc_state_vsc_returns(void);
 #define vsc_returns (*x4vsc_state_vsc_returns())
+uint64_t *x4vsc_state_vsc_synced(void);
+#define vsc_synced (*x4vsc_state_vsc_synced())
+uint64_t *x4vsc_state_vsc_sync_found(void);
+#define vsc_sync_found (*x4vsc_state_vsc_sync_found())
 int *x4vsc_state_vsc_spare_on(void);
 #define vsc_spare_on (*x4vsc_state_vsc_spare_on())
 vsc_entry_t *x4vsc_state_vsc_a(void);

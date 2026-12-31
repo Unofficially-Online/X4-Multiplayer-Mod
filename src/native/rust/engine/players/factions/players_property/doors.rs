@@ -1,7 +1,7 @@
 //! The three functions of X4 in which a faction's money and its standings change, ours first: every change of a player's
 //! company is noted in the book, then X4's own work goes on as before. Taken in the first step of a game with dynamic
-//! sector loading, all or none; given back at the gate's stop. The end of every change of a faction's account is one of
-//! them; its door is shared (`account_door.rs`).
+//! sector loading, all or none; given back at the gate's stop. Two of them are the ends of every change of an account;
+//! their doors are shared (`account_door.rs`).
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 
 use x4::data::faction;
@@ -14,9 +14,6 @@ use super::items::Item;
 use super::{decider, steps_run, world};
 use crate::players::factions::account_door::{self, Change};
 
-/// (ship or station, cents before, cents more, reason, the paying or paid object, for X4's log) -> cents more: the end of
-/// every change of a ship's or station's account. One without an account of its own pays from its company's.
-type PaidThrough = extern "C" fn(usize, i64, i64, u32, usize, usize) -> i64;
 /// (faction, other, standing, reason, 1: for both sides).
 type SetStanding = extern "C" fn(usize, usize, f32, i32, u8);
 /// Our jump, and what it takes the place of.
@@ -28,17 +25,13 @@ const STRIDE: u32 = 64;
 /// The trampoline's place in it.
 const BACK: u32 = 32;
 /// The doors here.
-const DOORS: usize = 2;
+const DOORS: usize = 1;
 /// The door of the standings.
 const STANDINGS: usize = 0;
-/// The door of the money that goes from ship to ship.
-const SHIPS: usize = 1;
-/// Where, and X4's first whole instructions there, five bytes or more, none with a reference in it. The first is nine
-/// bytes into its function: before it X4 only leaves when there is no other faction, and stack and arguments are as at
-/// the entry.
+/// Where, and X4's first whole instructions there, five bytes or more, none with a reference in it. It is nine bytes into
+/// its function: before it X4 only leaves when there is no other faction, and stack and arguments are as at the entry.
 const SITES: [(u32, &[u8]); DOORS] = [
     (0x9d_a589, &[0x4c, 0x8b, 0xdc, 0x53, 0x57]), // mov r11, rsp; push rbx; push rdi
-    (0x3f_8b30, &[0x40, 0x53, 0x56, 0x41, 0x54]), // push rbx; push rsi; push r12
 ];
 
 /// Tries to stop the other threads with none of them inside a head, a millisecond apart.
@@ -79,7 +72,7 @@ impl Half {
 
 /// Ours.
 fn ours() -> [Code; DOORS] {
-    [Code::of::<SetStanding>(set_standing), Code::of::<PaidThrough>(paid_through)]
+    [Code::of::<SetStanding>(set_standing)]
 }
 
 /// X4's five bytes at door `i`.
@@ -201,35 +194,28 @@ fn x4<F: x4::facts::CFn>(i: usize) -> Option<F> {
 /// A faction's account has changed, on any thread of the simulation.
 pub(in super::super) fn account_changed(change: &Change) {
     if are_ours() {
-        note_money(Address::new(change.company), change.more, Address::new(change.other), None);
+        note_money(Address::new(change.whose), change.more, Address::new(change.other), None);
     }
 }
 
 /// The account a ship or station pays from has changed, on any thread of the simulation. When it is its company's, X4
 /// changes that one without a word to the company. A payment between the two of them comes through both doors, once as
 /// more and once as less.
-extern "C" fn paid_through(
-    object: usize,
-    before: i64,
-    more: i64,
-    reason: u32,
-    other: usize,
-    rest: usize,
-) -> i64 {
-    let place = Address::new(object);
-    if more != 0
-        && let Some(company) = world::pays_from(place)
-    {
-        let mut half = Half { paid: object, other, more, decides: 0 };
-        let is_half = gate::on_frame_thread() && world::pays_from(Address::new(other)) == Some(company);
-        let first = if is_half { LAST.get().decides_too(&half) } else { None };
-        let decides = note_money(company, more, place, first);
-        if is_half {
-            half.decides = decides.filter(|_| first.is_none()).unwrap_or(0);
-            LAST.set(half);
-        }
+pub(in super::super) fn thing_paid(change: &Change) {
+    let &Change { whose, more, other, .. } = change;
+    let place = Address::new(whose);
+    if !are_ours() || more == 0 {
+        return;
     }
-    x4::<PaidThrough>(SHIPS).map_or(more, |x4| x4(object, before, more, reason, other, rest))
+    let Some(company) = world::pays_from(place) else { return };
+    let mut half = Half { paid: whose, other, more, decides: 0 };
+    let is_half = gate::on_frame_thread() && world::pays_from(Address::new(other)) == Some(company);
+    let first = if is_half { LAST.get().decides_too(&half) } else { None };
+    let decides = note_money(company, more, place, first);
+    if is_half {
+        half.decides = decides.filter(|_| first.is_none()).unwrap_or(0);
+        LAST.set(half);
+    }
 }
 
 /// The account of `company` has `more` cents by something at `place`: noted when it is a player's. `decided`: whose PC

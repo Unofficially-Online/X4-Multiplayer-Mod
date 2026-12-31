@@ -8,6 +8,7 @@ use super::kinds_compute::compute_kinds;
 use super::pins_verify::verify_pins;
 use super::state::STATE;
 use super::types::{ALL_GROUPS, MAX};
+use super::wait_resolve::reset_wait;
 
 /// The arming refused for `why` (uiguard_refuse): always false.
 pub fn refuse(why: CText) -> bool {
@@ -38,6 +39,7 @@ pub fn arm_using(groups: u32) -> bool {
         STATE.counts.refused_by[i].store(0, Ordering::Relaxed);
     }
     compute_kinds();
+    reset_wait();
     // C's chained assignment, right to left
     STATE.counts.allowed.store(0, Ordering::Relaxed);
     STATE.counts.ring_lost.store(0, Ordering::Relaxed);

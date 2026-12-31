@@ -3,8 +3,8 @@
 
 /* ---- Proposal and admission ---- */
 
-/* This tick's proposal: the oldest queued claims that fit in budget bytes
- * (at most HIT_CLAIMS_MAX); claims whose observe tick would leave the window
+/* This tick's proposal: the queued claims whose shots have a name (names.h), then the oldest others that fit in budget
+ * bytes (at most HIT_CLAIMS_MAX); claims whose observe tick would leave the window
  * before admission are dropped (counted). The rest stay queued. */
 static int hitn_proposal(uint64_t tick, unsigned char *out, size_t capacity, size_t *length) {
     *length = 0;
@@ -20,32 +20,50 @@ static int hitn_proposal(uint64_t tick, unsigned char *out, size_t capacity, siz
         hitn_queue[kept++] = hitn_queue[i];
     }
     hitn_queue_count = kept;
+    hitn_names_close(tick);
+    const size_t named = hitn_names_tell(tick, out, capacity);
+    *length = named;
+    hitn_proposals += named != 0;
     const unsigned most = hitn_queue_count < HIT_CLAIMS_MAX ? hitn_queue_count : HIT_CLAIMS_MAX;
     hit_claim claims[HIT_CLAIMS_MAX];
     for (unsigned i = 0; i < most; i++) {
         claims[i] = hitn_queue[i].claim;
     }
-    const unsigned n = hit_payload_fit(claims, most, capacity);
+    const unsigned n = hit_payload_fit(claims, most, capacity - named);
     if (!n) {
         return 1;
     }
-    *length = hit_payload_encode(claims, n, out, capacity);
-    if (!*length) {
-        return 0;
+    const size_t bytes = hit_payload_encode(claims, n, out + named, capacity - named);
+    if (!bytes) {
+        return named != 0;
+    }
+    *length = named + bytes;
+    if (named) {
+        out[1] |= 1; /* a lot of the others follows */
     }
     memmove(hitn_queue, hitn_queue + n, (hitn_queue_count - n) * sizeof(*hitn_queue));
     hitn_queue_count -= n;
-    ++hitn_proposals;
+    hitn_proposals += named == 0;
     return 1;
 }
 static int hitn_admit(unsigned slot, const unsigned char *payload, unsigned length, uint64_t tick) {
-    hit_claim claims[HIT_CLAIMS_MAX];
-    unsigned count = 0;
-    if (!hitn_armed || slot < 1 || slot > pilot_slot_count ||
-        !hit_payload_decode(payload, length, claims, &count)) {
+    hit_claim claims[HIT_NAMED_MAX + HIT_CLAIMS_MAX];
+    unsigned count = 0, more = 0, lost = 0;
+    int ok = hitn_armed && slot >= 1 && slot <= pilot_slot_count && slot <= HIT_SLOTS;
+    if (ok && length >= 2 && payload[1] >> 4 == HITN_NAMES_VERSION) {
+        const unsigned used = hitn_names_claims(slot, payload, length, tick, claims, &count, &lost);
+        ok = used && (used == length || (length - used >= 2 && payload[used + 1] >> 4 == HIT_LOT_VERSION &&
+                                         hit_payload_decode(payload + used, length - used, claims + count, &more)));
+    } else {
+        ok = ok && hit_payload_decode(payload, length, claims, &more);
+    }
+    if (!ok) {
         ++hitn_admit_refused;
         return 0;
     }
+    hitn_names_lost += lost;
+    hitn_names_read += count - lost;
+    count += more;
     hitn_admitted += hit_stage(slot, claims, count, tick, pilot_delay, wire_lookahead);
     return 1;
 }
@@ -209,6 +227,7 @@ static int hitn_resolve(uint64_t tick, char *out, size_t capacity) {
     if (!hitn_armed) {
         return 0;
     }
+    hitn_names_close(tick);
     hitn_world_context context = {.tick = tick, .now = hitn_now()};
     hit_world world = {&context, hitn_world_projectile, hitn_world_target, hitn_world_slot_ship,
                        hitn_world_apply};

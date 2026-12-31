@@ -74,6 +74,9 @@ LOCAL_SETTLE_S = 5   # the local save's file unchanged this long: X4 has written
 # ... and written at most this long before its row was read: an older file of that name (an earlier game's in an X4 kept
 # from round to round, never collected) is not this step's save: it waits for X4's own (16 Dec, an outside reading)
 LOCAL_FRESH_S = 30
+# ... and there at all: X4's word comes when it begins, the file has its name only when it is whole (31 Dec 2026: born in the
+# second of the stop, there under its name 10 s later, 30 MB; a longer game or a slower PC takes a multiple of that)
+LOCAL_COMES_S = 90
 LOCAL_WAIT_S = 60    # a run's end waits at most this long for the saves announced before it (Collector.finish)
 SAVE_SLOT = re.compile(r'NATIVE_GATE SAVE_SLOT name=(\S+) tick=(\d+) slot=([1-8]) player=(\S+) ship=(\S+) walking=([01]) '
                        r'inventory=(\S+) research=(\S+)(?: active=(\S+))?(?: chat=(\S+))?(?: post=([a-z][a-z0-9_]{0,39}|-))?(?: aboard=([a-z][a-z0-9_]{0,39}:\d+|-))?(?: left=(\d+))?')
@@ -90,6 +93,52 @@ MILESTONE_NAME = re.compile(r'([a-z][a-z0-9_]{0,31})-M(\d{1,3})-slot([1-8])')
 MILESTONES = 'milestones'
 PLAYER = 'player'
 SIDECAR_FORMAT = 'X4LAN_MILESTONE_SAVE_1'
+
+
+def _swapped(session, away, here):
+    """`session` with every slot's 'plots', player 1's 'own_plots' and the 'terran_way' put aside under the name `away` and those
+    of the name `here` in their place; the session itself where it has none of those."""
+    slots = (session or {}).get('slots')
+    if not isinstance(slots, dict) or not (session.get('own_plots' + here) or
+                                           any(isinstance(v, dict) and 'plots' + here in v for v in slots.values())):
+        return session
+    out = dict(session, slots=dict(slots))
+    if out.get('own_plots' + here):
+        out['own_plots' + away], out['own_plots'] = out.get('own_plots') or [], out.pop('own_plots' + here)
+    for k, v in slots.items():
+        if isinstance(v, dict) and 'plots' + here in v:   # [] too: a place whose copies an older launcher cannot make
+            v = dict(v)
+            v['plots' + away], v['plots'] = v.get('plots') or [], v.pop('plots' + here)
+            out['slots'][k] = v
+    if 'terran_way' + here in out:
+        way, before = out.pop('terran_way', None), out.pop('terran_way' + here)
+        out['terran_way' + away] = way
+        if before is not None:
+            out['terran_way'] = before
+    return out
+
+
+def for_older(session):
+    """The session as a save's sidecar names it. A player's own copies are made again from the game's files at a Continue and
+    compared; a launcher that makes one differently refuses the save. In one shared company the Terran way is a player's own
+    since the version after 0.29.7: so 'plots' keeps the copies as the launchers before it make them ('plots_before',
+    native_gate_session_start.before_the_way), and the ones that played stand in 'plots_now', which those do not read."""
+    return _swapped(session, '_now', '_before')
+
+
+def from_older(session, forms):
+    """The session of a sidecar as this launcher runs it: for_older turned back. forms: the sidecar's own field, which only a
+    launcher that wrote both writes. Without it 'plots_now' is what an older launcher took along from the save before: it
+    played the copies in 'plots', so those are the game's, and the others are gone."""
+    if forms:
+        return _swapped(session, '_before', '_now')
+    slots = (session or {}).get('slots')
+    if not isinstance(slots, dict) or not ('own_plots_now' in session or
+                                           any(isinstance(v, dict) and 'plots_now' in v for v in slots.values())):
+        return session
+    out = {k: v for k, v in session.items() if k not in ('terran_way_now', 'own_plots_now')}
+    out['slots'] = {k: {n: x for n, x in v.items() if n != 'plots_now'} if isinstance(v, dict) else v for k, v in slots.items()}
+    return out
 
 
 def hex_id(text):
@@ -985,7 +1034,8 @@ class Collector:
                 return True
             self.milestone_pending.append({'client': client, 'name': name, 'tick': int(tick), 'source': Path(save_folder) / file,
                                            'bytes': 0, 'sha256': None, 'ms': 0, 'tries': 0, 'kind': 'player',
-                                           'asked_by': int(slot), 'save_file': save_file, 'local': True, 'announced': time.time()})
+                                           'asked_by': int(slot), 'save_file': save_file, 'local': True, 'announced': time.time(),
+                                           'since': time.monotonic()})
             return True
         match = MILESTONE_SAVED.search(line) or PLAYER_SAVED.search(line)
         if match:
@@ -1015,8 +1065,12 @@ class Collector:
             if not source.exists() and source.name.endswith('.xml.gz') and source.with_suffix('').exists():
                 source = source.with_suffix('')
             if not source.exists():
-                item['tries'] += 1
-                if item['tries'] < 30:
+                if item.get('local'):   # X4 writes it still (LOCAL_COMES_S): by the clock, 30 looks are over in 3 s
+                    comes = time.monotonic() - item['since'] < LOCAL_COMES_S
+                else:   # the gate hashed this one: it was there
+                    item['tries'] += 1
+                    comes = item['tries'] < 30
+                if comes:
                     waiting.append(item)
                 else:
                     self.log(f"client {item['client']}: milestone save {item['name']} not found ({source})")
@@ -1111,8 +1165,10 @@ class Collector:
                'tick': tick, 'file': file, 'client': client, 'sha256': sha, 'bytes': size, 'verified': verified,
                'clients': clients or {str(client): {'sha256': sha, 'bytes': size, 'verified': verified, 'tick': tick}},
                'slots': {str(k): v for k, v in sorted(slots.items())}, 'prepared': bool(slots),
-               'session': self.context.get('session'), 'spec': self.context.get('spec'), 'recipe': self.context.get('recipe'),
+               'session': for_older(self.context.get('session')), 'spec': self.context.get('spec'), 'recipe': self.context.get('recipe'),
                'release': self.release, 'overlay': self.context.get('overlay'), 'run': str(self.folder.parent), 'collected': time.strftime('%Y-%m-%d %H:%M:%S')}
+        if out['session'] is not self.context.get('session'):   # it names a player's copies in both forms (for_older)
+            out['forms'] = 1
         if description:
             out['description'] = description
         return out

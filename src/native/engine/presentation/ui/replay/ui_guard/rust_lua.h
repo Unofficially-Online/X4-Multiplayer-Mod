@@ -9,6 +9,14 @@ int x4uig_lua_ui_guard(lua_State *L);
 static int lua_ui_guard(lua_State *L) {
     return x4uig_lua_ui_guard(L);
 }
+int x4uig_lua_ui_guard_wait(lua_State *L);
+static int lua_ui_guard_wait(lua_State *L) {
+    return x4uig_lua_ui_guard_wait(L);
+}
+int x4uig_lua_ui_guard_wait_status(lua_State *L);
+static int lua_ui_guard_wait_status(lua_State *L) {
+    return x4uig_lua_ui_guard_wait_status(L);
+}
 int x4uig_lua_ui_guard_status(lua_State *L);
 static int lua_ui_guard_status(lua_State *L) {
     return x4uig_lua_ui_guard_status(L);

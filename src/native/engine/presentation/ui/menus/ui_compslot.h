@@ -12,7 +12,8 @@
  * TransportPlayerToTarget, TeleportPlayerTo and StartControlPanelHack. At a click the export runs once as a
  * peek: two hooks on the action containers' perform note the action's class and run nothing. The class's
  * verdict row says which slots may use it; an allowed click becomes a UICS_OP event, and at the apply every
- * client runs X4's own perform for that class, slot 1 canonically, slot k in its scope. */
+ * client runs X4's own perform for that class, slot 1 canonically, slot k in its scope. The switches (a device's on and
+ * off, match speed) run with slot k's company as the player's: X4 switches only what the player's faction owns. */
 
 /* Entry points (callers by path; the Lua surface is presentation/ui/replay/ui_guard/ui_guard_lua.h).
  *   uics_arm()                          gate.ui_compslot(), at arming after the replay and guard

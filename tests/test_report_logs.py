@@ -148,6 +148,22 @@ class Pack(unittest.TestCase):
                           'runs/20261203-130000-lobby2/client2/engine-output.log'])
         self.assertEqual(report.report_logs(ended, {'client1': 10 ** 9, 'client2': 10 ** 9}), [])   # nothing new
 
+    def test_the_log_of_an_x4_started_before_the_games_own_has_a_name_the_server_takes(self):
+        """31 Dec 2026: client1-start1, the X4 that a lobby starts and ends before the game's own, was refused by its name
+        in every report ('name is a client X4 log'): the server knows clientK and nothing longer."""
+        run = self.root / 'runs' / '20261203-130000-lobby2'
+        for folder in ('client1', 'client1-start1', 'client12-start10'):
+            x4_log(run / folder / 'engine-output.log', rows=10)
+        ended = report.Sources(local=self.root, runs=self.root / 'runs')
+        logs = {path.parent.name: name for name, path, _start in report.report_logs(ended)}
+        self.assertEqual(logs, {'client1': 'runs/20261203-130000-lobby2/client1/engine-output.log',
+                                'client1-start1': 'runs/20261203-130000-lobby2-start1/client1/engine-output.log',
+                                'client12-start10': 'runs/20261203-130000-lobby2-start10/client12/engine-output.log'})
+        for folder, name in logs.items():
+            self.assertTrue(reports.LOG_NAME.fullmatch(name + '.xz'), name)          # the server's own word for it
+            self.assertEqual(fetch_reports.log_client(name + '.xz'), folder)          # and whose it is when it is read
+        self.assertEqual(fetch_reports.log_client('live/client2/engine-output.log.xz'), 'client2')
+
 
 class Part:
     def __init__(self, code, name, index, count, data, total, sha, info, rate):

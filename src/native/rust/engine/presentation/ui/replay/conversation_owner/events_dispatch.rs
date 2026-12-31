@@ -13,18 +13,31 @@ pub fn event_slot() -> u32 {
     if STATE.armed.get() != 0 { STATE.event_slot.get() } else { 0 }
 }
 
-/// A secondary slot can claim an unowned start, never a later event or an existing conversation.
+/// A player can claim an unowned start, never a later event or an existing conversation. Player 1 is only named
+/// when the waiting talks are kept.
 fn assignable(event: usize, owner: u32, slot: u32, slots: u32) -> bool {
-    event == 0 && owner == 0 && (2..=slots).contains(&slot)
+    event == 0 && owner == 0 && (1..=slots).contains(&slot)
 }
 
 /// The owner is known before the started event enters the scope that delivers it.
 fn take_md(i: usize) {
-    if STATE.armed.get() == 0 || i != 0 || STATE.owner.get() != 0 || os::thread_id() != c_api::ui_thread() {
+    if STATE.armed.get() == 0 || i != 0 || os::thread_id() != c_api::ui_thread() {
         return;
     }
-    let k = super::starts_queue::owner(c_api::show_slot());
-    if assignable(i, STATE.owner.get(), k, c_api::player_slots()) {
+    // Asked although somebody holds the talk: with the waiting talks kept this one has left the line.
+    let (k, named) = super::starts_queue::owner(c_api::show_slot());
+    let handed = super::waiting_talks::handed(named).is_some();
+    if handed {
+        bump(&STATE.waits_handed);
+    }
+    if super::waiting_talks::followed(named) {
+        // Nobody's stays nobody's; the finished event of the one before came before this one.
+        bump(&STATE.waits_followed);
+        STATE.owner.set(0);
+        STATE.owner_left_idle.set(0);
+        STATE.alone.set(0);
+    }
+    if assignable(i, if handed { 0 } else { STATE.owner.get() }, k, c_api::player_slots()) {
         STATE.owner.set(k);
         STATE.owner_tick.set(c_api::issued());
         STATE.owner_left_idle.set(0);
@@ -33,6 +46,7 @@ fn take_md(i: usize) {
         STATE.pending.set(0);
         bump(&STATE.md_taken);
     }
+    STATE.waits_runs.set(true);
 }
 
 /// Event `i` dispatched in its owner's scope; X4's dispatch answers (cvo_dispatch).
@@ -91,12 +105,13 @@ pub fn dispatch(i: usize, event: Opaque, listener: Opaque, source: Opaque, time:
 mod tests {
     use super::assignable;
 
-    /// The started event is index zero and slot one can already answer an unowned conversation.
+    /// The started event is index zero; nobody is no player.
     #[test]
     fn only_unowned_starts() {
         assert!(assignable(0, 0, 2, 8));
         assert!(assignable(0, 0, 8, 8));
-        assert!(!assignable(0, 0, 1, 8));
+        assert!(assignable(0, 0, 1, 8));
+        assert!(!assignable(0, 0, 0, 8));
         assert!(!assignable(0, 0, 9, 8));
         assert!(!assignable(1, 0, 2, 8));
         assert!(!assignable(0, 3, 2, 8));

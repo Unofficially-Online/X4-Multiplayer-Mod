@@ -2039,6 +2039,55 @@ static void test_mission_owners(void) {
                 assert(!(s1 & MPP_FRAME_SHOWN));
                 mpp_frame_leave(s1);
                 pstk_scope_slot = 0;
+#ifdef X4MP_RUST_MISSION_OWNERS
+                /* The scene's talk is X4's: a library's cue below the step (another script), and the root instance of a
+                 * third script that cue makes, whose lines come in later frames. All of it shows for slot 2. */
+                {
+                    static unsigned char library[0x200], talk[0x200], line[0x200], stranger[0x200];
+                    unsigned char *const all[4] = {library, talk, line, stranger};
+                    tmo_cue(library, cue_vt, 0x66600003, sibling);
+                    tmo_cue(talk, cue_vt, 0x66600004, NULL);
+                    tmo_cue(line, cue_vt, 0x66600005, talk);
+                    tmo_cue(stranger, cue_vt, 0x66600006, NULL);
+                    for (int i = 0; i < 4; ++i) {
+                        const uintptr_t own = (uintptr_t)all[i], third = (uintptr_t)script;
+                        memcpy(all[i] + CUE_PATH_DEF, &own, 8);
+                        memcpy(all[i] + CUE_PATH_SCRIPT, &third, 8);
+                    }
+                    /* the test's named script is slot 2's by name: not asked here, only the walk up is */
+                    const unsigned firsts = mpp_first_count;
+                    mpp_first_count = 0;
+                    s1 = mpp_frame_enter(line);
+                    assert(!(s1 & MPP_FRAME_SHOWN)); /* the talk is not made yet */
+                    mpp_frame_leave(s1);
+                    const DWORD elsewhere = ui_thread;
+                    ui_thread = GetCurrentThreadId();
+                    mpp_created_root(stranger); /* made outside every shown frame */
+                    ui_thread = elsewhere;
+                    s1 = mpp_frame_enter(library);
+                    assert((s1 & MPP_FRAME_SHOWN) && mpp_show_slot() == 2);
+                    ui_thread = GetCurrentThreadId();
+                    mpp_created_root(talk);
+                    ui_thread = elsewhere;
+                    mpp_frame_leave(s1);
+                    assert(!mpp_show_slot() && !mpp_slot_of(talk) && !mpp_owner_of(0x66600004)); /* no claim */
+                    s1 = mpp_frame_enter(line);
+                    assert((s1 & MPP_FRAME_SHOWN) && mpp_show_slot() == 2 && !pstk_scope_slot);
+                    mpp_frame_leave(s1);
+                    s1 = mpp_frame_enter(stranger);
+                    assert(!(s1 & MPP_FRAME_SHOWN) && !mpp_show_slot());
+                    mpp_frame_leave(s1);
+                    pstk_scope_slot = 3;
+                    s1 = mpp_frame_enter(line);
+                    assert(!(s1 & MPP_FRAME_SHOWN)); /* never inside another player's scope */
+                    mpp_frame_leave(s1);
+                    pstk_scope_slot = 0;
+                    char text[2048];
+                    assert(mpp_status(text, sizeof(text)) > 0 && strstr(text, " shown_talk=1/2"));
+                    mpp_shown_frames = 1; /* as before this part */
+                    mpp_first_count = firsts;
+                }
+#endif
                 memset(sibling, 0, sizeof(sibling));
             }
             /* waits again: nobody's (mpp_once_check at its next frame), its script is shown to nobody */
@@ -2558,6 +2607,62 @@ static void test_mission_owners(void) {
             const unsigned c = mpp_frame_enter(cue);
             assert(c == (MPP_FRAME_OWNED | MPP_FRAME_NOTICE) && mpp_notice_param == 2);
             mpp_frame_leave(c);
+        }
+        /* an event whose parameter is the other side (who attacked, whom the player attacked or killed, a target): that
+         * ship's player is not told; player 1's stays nobody's, as with a stranger there; slot 2's in its scope is slot
+         * 2's, whoever stands in it; the own ship there, and the attacker of a company's own attack, count as before */
+        {
+            static const uint32_t others[6] = {
+                    X4_MD_EVENT_OBJECT_ATTACKED, X4_MD_EVENT_PLAYER_KILLED_OBJECT, X4_MD_EVENT_PLAYER_OWNED_ATTACKED,
+                    X4_MD_EVENT_PLAYER_ATTACKED_OBJECT, X4_MD_EVENT_PLAYER_CHANGED_TARGET,
+                    X4_MD_EVENT_AUTOPILOT_TARGET_SET};
+            const uint32_t own_attack = 0x4bcu; /* event_player_owned_attacked_object */
+            const uint32_t pk = MPP_VALUE_COMPONENT;
+            const uint64_t p1_ship = 0x7001, p2_ship = 0x7002;
+            const LONG64 scoped_was = mpp_notice_scoped, conflicts_was = mpp_conflicts;
+            uint32_t event_was = 0;
+            mpp_notice_other = 0;
+            memcpy(&event_was, cue + X4_OFF_MD_CUE_EVENT, 4);
+            kind = 0;
+            memcpy(cue + MPP_EVENT_OBJECT_KIND, &kind, 4);
+            memcpy(cue + MPP_EVENT_PARAM_KIND, &pk, 4);
+            for (unsigned i = 0; i < 6; i++) {
+                memcpy(cue + X4_OFF_MD_CUE_EVENT, &others[i], 4);
+                memcpy(cue + MPP_EVENT_PARAM, &p2_ship, 8);
+                pstk_scope_slot = 0;
+                assert(!mpp_frame_enter(cue) && !mpp_depth && !mpp_notice_open);
+                memcpy(cue + MPP_EVENT_PARAM, &p1_ship, 8);
+                pstk_scope_slot = 2;
+                {
+                    const unsigned c = mpp_frame_enter(cue);
+                    assert(c == (MPP_FRAME_OWNED | MPP_FRAME_NOTICE) && mpp_show_slot() == 2);
+                    mpp_frame_leave(c);
+                }
+            }
+            assert(mpp_notice_other == 12 && mpp_notice_param == 2 && mpp_notice_scoped == scoped_was + 6 &&
+                   mpp_conflicts == conflicts_was);
+            pstk_scope_slot = 0;
+            {
+                const unsigned c = mpp_frame_enter(cue); /* player 1's own ship: player 1's, as before */
+                assert(c == (MPP_FRAME_OWNED1 | MPP_FRAME_NOTICE) && mpp_notice_param == 3);
+                mpp_frame_leave(c);
+            }
+            pstk_scope_slot = 2;
+            memcpy(cue + X4_OFF_MD_CUE_EVENT, &own_attack, 4);
+            memcpy(cue + MPP_EVENT_PARAM, &p2_ship, 8);
+            {
+                const unsigned c = mpp_frame_enter(cue);
+                assert(c == (MPP_FRAME_OWNED | MPP_FRAME_NOTICE) && mpp_notice_param == 4);
+                mpp_frame_leave(c);
+            }
+            {
+                char text[4096];
+                assert(mpp_status(text, sizeof(text)) > 0 && strstr(text, " otherside=12"));
+            }
+            memcpy(cue + X4_OFF_MD_CUE_EVENT, &event_was, 4);
+            mpp_notice_scoped = scoped_was;
+            mpp_notice_param = 2;
+            mpp_notice_other = 0;
         }
         memset(cue + MPP_EVENT_PARAM_KIND, 0, 0x10);
         {

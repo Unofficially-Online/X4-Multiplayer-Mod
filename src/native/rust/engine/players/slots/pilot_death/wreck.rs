@@ -84,10 +84,7 @@ pub fn is_lost(k: u32, slot: *const PilotSlot) -> bool {
         && c_api::seated(k) != 0
         && !c_api::seat_ship(k).is_null()
         && (c_api::walking(k) != 0 || at_other_post(k));
-    let lost = away
-        && c_api::pilot_seen(slot) != 0
-        && state(c_api::pilot_found(slot)) == Some(WRECK)
-        && on();
+    let lost = away && c_api::pilot_seen(slot) != 0 && state(c_api::pilot_found(slot)) == Some(WRECK) && on();
     if lost {
         WRECKS.fetch_add(1, Relaxed);
     }

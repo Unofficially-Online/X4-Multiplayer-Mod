@@ -28,7 +28,7 @@ pub struct State {
     pub icon_patched: Cell<[u8; PATCH_BYTES]>,
     /// The set's runtime IDs, the first `count` valid (UI thread writes, hooks read).
     pub ids: [AtomicU64; MAX_OBJECTS],
-    /// Each ID's colour code 1..16 (UI thread writes, hooks read).
+    /// Each ID's colour code 1..24 (UI thread writes, hooks read).
     pub codes: [AtomicU8; MAX_OBJECTS],
     /// How many IDs are valid: 0 while the set is rewritten, the new length last (interlocked).
     pub count: AtomicI32,

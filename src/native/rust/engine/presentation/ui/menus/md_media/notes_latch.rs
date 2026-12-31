@@ -5,6 +5,7 @@ use core::sync::atomic::Ordering::SeqCst;
 use x4::Address;
 
 use super::c_api;
+use super::calls_write::{self, Why};
 use super::pictures_apply::begin;
 use super::pictures_find::live;
 use super::state::STATE;
@@ -22,11 +23,12 @@ pub fn action(node: Address, exec: Address, frame: Address) {
     let marked = c_api::fullscreen_before();
     c_api::action(node, exec, frame);
     let owner = c_api::show_slot();
-    let show = present(owner);
+    let (show, why) = present(owner);
     c_api::fullscreen_after(marked, show);
     let made = STATE.made.get();
     STATE.made.set(outer);
     if !made.is_null() {
+        calls_write::note(made, show, why);
         begin(made, owner, show);
     }
 }
@@ -41,7 +43,9 @@ pub fn conv_add(note: Address, person: Address, third: Address, fourth: usize, f
     let owner = c_api::conversation_owner();
     STATE.conv_adds.fetch_add(1, SeqCst);
     let made_by = if owner != 0 { owner } else { c_api::show_slot() };
-    begin(note, made_by, present(made_by));
+    let (show, why) = present(made_by);
+    calls_write::note(note, show, if owner != 0 { Why::Talk } else { why });
+    begin(note, made_by, show);
 }
 
 /// The action's call of the Notification's constructor: X4's, and the notification it made is latched (C:
@@ -59,31 +63,32 @@ fn unowned(scope: u32, slots: u32, world: bool, ai: bool) -> u32 {
     if (1..=slots).contains(&scope) { scope } else { u32::from(scope == 0 && (world || ai)) }
 }
 
-/// Choose the visible client without changing the owner used by the simulation.
-fn present(owner: u32) -> u32 {
+/// Choose the visible client without changing the owner used by the simulation, and say why it is that one.
+fn present(owner: u32) -> (u32, Why) {
     if owner != 0 {
-        return owner;
+        return (owner, Why::Own);
     }
     let command = c_api::present_slot();
     let scope = c_api::scope_slot();
     if command != 0 {
         STATE.present_cmd.fetch_add(1, SeqCst);
-        return command;
+        return (command, Why::Command);
     }
     let world = scope == 0 && c_api::world_frame() != 0;
     let ai = scope == 0 && !world && c_api::ai_frame() != 0;
     let slot = unowned(scope, c_api::player_slots(), world, ai);
-    if slot != 0 {
-        let counter = if ai {
-            &STATE.present_ai
-        } else if world {
-            &STATE.present_world
-        } else {
-            &STATE.present_scope
-        };
-        counter.fetch_add(1, SeqCst);
+    if slot == 0 {
+        return (0, Why::All);
     }
-    slot
+    let (counter, why) = if ai {
+        (&STATE.present_ai, Why::Pilot)
+    } else if world {
+        (&STATE.present_world, Why::World)
+    } else {
+        (&STATE.present_scope, Why::Scope)
+    };
+    counter.fetch_add(1, SeqCst);
+    (slot, why)
 }
 
 /// Client selection outside an owned mission frame.

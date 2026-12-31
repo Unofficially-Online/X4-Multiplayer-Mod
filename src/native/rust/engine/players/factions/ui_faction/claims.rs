@@ -2,11 +2,11 @@
 //! uifac_claims). The claim's index goes over the wire: new claims go at the end.
 use super::types::{
     Claim, KIND_BLACKLIST as B, KIND_FIGHT as G, KIND_NONE as N, KIND_TRADE as T, PRED_TOKEN, PRED_TRUE,
-    PRED_VOID, RET_BOOL, RET_ID, RET_VOID,
+    PRED_VOID, RET_BOOL, RET_ID, RET_LUA, RET_VOID,
 };
 
 /// Claims in the table (UIFAC_CLAIMS).
-pub const COUNT: usize = 43;
+pub const COUNT: usize = 57;
 
 /// The table, in C's order.
 pub const CLAIMS: [Claim; COUNT] = [
@@ -63,4 +63,29 @@ pub const CLAIMS: [Claim; COUNT] = [
     // "Mark as hostile": a relation boost of another faction's object towards the slot's faction (F.FOREIGN)
     Claim::new(c"SetRelationBoostToFaction", c"IFsffd", RET_VOID, PRED_VOID, N, 0, 0),
     Claim::new(c"SetNotificationTypeEnabled", c"sb", RET_VOID, PRED_VOID, N, 0, -1),
+    // "Enable / Disable Lost Ship Replacement" of a fleet's leader, and the calls about a ship that waits to be built
+    // again: taken off the list, given another commander, group or role (menu_interactmenu.lua)
+    Claim::new(c"SetFleetManagement", c"Ib", RET_VOID, PRED_VOID, N, 0, 0),
+    Claim::new(c"RemoveFleetUnit", c"U", RET_VOID, PRED_VOID, N, 0, -1),
+    Claim::new(c"SetFleetUnitCommander", c"UCui", RET_VOID, PRED_VOID, N, 0, 1),
+    Claim::new(c"AddFleetUnitSubordinate", c"UCui", RET_VOID, PRED_VOID, N, 0, 1),
+    Claim::new(c"SetFleetUnitSubordinateGroupAssignment", c"Uis", RET_VOID, PRED_VOID, N, 0, -1),
+    Claim::new(c"ReassignControllableToFleetUnit", c"IUi", RET_VOID, PRED_VOID, N, 0, 0),
+    // "Position Defence" of a wing's group: the place it holds, in any sector (0: none), also dragged on the map;
+    // and its ships back to the commander
+    Claim::new(c"SetSubordinateGroupProtectedLocation", c"IiCP", RET_VOID, PRED_VOID, N, 0, 0),
+    Claim::new(c"ReleaseDetachedSubordinateGroup", c"Ii", RET_VOID, PRED_VOID, N, 0, 0),
+    // a fleet's logo: every logo clicked in the menu, and the one before it when the menu is left without a choice
+    Claim::new(c"SetFleetLogo", c"IL", RET_VOID, PRED_VOID, N, 0, 0),
+    // the faction page's "Declare war", that one step alone: whether it is due yet and the call itself are the Lua half's
+    Claim::new(c"SetFactionRelationToPlayerFaction", c"Xwv", RET_LUA, PRED_VOID, N, 0, -1),
+    // the weapons a ship or a station may use, for one of its orders or by default: the whole list as the menu has it
+    Claim::new(c"SetAllowedWeaponSystems", c"IqbWn", RET_VOID, PRED_VOID, N, 0, 0),
+    // the pad a ship is asked out of a dock's store onto: X4's page asks for it every 4 s, one word holds it longer; and the
+    // pad given back, before the ship is asked for
+    Claim::new(c"SetDockingBayReservation", c"Ih", RET_VOID, PRED_VOID, N, 0, 0),
+    Claim::new(c"RemoveDockingBayReservation", c"I", RET_VOID, PRED_VOID, N, 0, 0),
+    // the formation of a wing: X4 answers with the shape's numbers, which the page then gives every ship of the wing: the
+    // Lua half does both. The page itself is answered with no shape
+    Claim::new(c"SetFormationShape", c"HIs", RET_LUA, PRED_VOID, N, 0, 1),
 ];

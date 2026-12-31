@@ -114,6 +114,15 @@ same cd5910 cce880 X4's revision number given to a script
 same ec3bd0 ebcaa0 two offsets of thread-local variables, which lie elsewhere there
 same fef2f0 fe80e0 two offsets of thread-local variables
 same fefd20 fe8b10 two offsets of thread-local variables (a test only)
+same 678af0 670a60 a material's name searched for the first time: the offsets of two thread-local variables (a text and its guard)
+same 7ae700 7a66e0 the same, another kind of thing
+same 85cd10 854cb0 the same: one offset of a thread-local variable
+same e68b70 e61a40 the same as 678af0
+same e69fe0 e62eb0 the same as 678af0
+same fef950 fe8740 the same as 678af0
+same ff2210 feb000 the same as 678af0
+same 105d290 1056210 the same as 678af0
+same 12aba70 12a35a0 the same as 678af0
 same 100c980 1005900 the picture's array, reached from the image's start: 6ae2810 lies at 6ad6250 there
 
 # Places whose own instruction, or the one behind it, is another in GOG's.

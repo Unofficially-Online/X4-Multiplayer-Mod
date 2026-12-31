@@ -29,9 +29,9 @@
 -- Rows (NATIVE_GATE): CHAT_ARMED, CHAT/CHAT_EVENT (the section's), CHAT_LOCAL (a system line of this client only),
 -- CHAT_INPUT (open/send/close), CHAT_SHOWN (the frame displayed), CHAT_FRAME_ERROR, CHAT_DEATH (a death's facts: the
 -- tick the gate saw it, X4's kill method and killer, the cause's tick, the ship, where).
-X4LAN_CHAT_SAVED=X4LAN_CHAT_SAVED or {}   -- ui.xml's savedvariable (storage userdata): the name chosen with /name, keys with /chatkey
+X4LAN_CHAT_SAVED=X4LAN_CHAT_SAVED or {}   -- ui.xml's savedvariable (storage userdata): the name chosen with /name, keys with /chatkey, the colour with /color
 X4LAN_CHAT={SCRIPT_OPS={chat=true,chat_me=true,chat_name=true,chat_open=true,chat_type=true,chat_send=true,chat_close=true,
- chat_look=true,chat_key=true,chat_char=true,chat_vk=true,chat_notice=true,chat_way=true}}
+ chat_look=true,chat_key=true,chat_char=true,chat_vk=true,chat_notice=true,chat_way=true,chat_color=true}}
 local M=X4LAN_CHAT
 M.LAYER=3                    -- X4's chat window layer (ego_chatwindow): over the menus (4..6), under context menus (2)
 M.VIEW_TYPE='Chat'           -- a menu that opens clears the views of type 'Helper' only
@@ -56,11 +56,13 @@ M.MIN_WIDTH,M.MAX_WIDTH=300,500
 M.PAD_X,M.PAD_Y=8,4
 M.HUD_BG_ALPHA=0.78
 M.DROP_FRAMES,M.LOBBY_FRAMES,M.PIPE_FRAMES=60,300,600
--- The players' colours by slot ({r,g,b}): the palette of native_gate_ui_replay_core.lua (loaded before this file in a
--- session overlay), the same eight here for a chat alone (a test asserts they are equal).
+-- The players' colours ({name,r,g,b}): the palette of native_gate_ui_replay_core.lua (loaded before this file in a
+-- session overlay), the same twelve here for a chat alone (a test asserts they are equal). The first eight are the
+-- slots' own; which one a player has now (/color) is the section's S.colors, asked through M.color_code and M.color_of.
 M.SLOT_COLORS=(type(X4LAN_UI_REPLAY_CORE)=='table' and X4LAN_UI_REPLAY_CORE.PLAYER_PALETTE) or {
  {name='lime',r=190,g=245,b=0},{name='violet',r=165,g=85,b=235},{name='rose',r=255,g=60,b=135},{name='mint',r=90,g=235,b=170},
- {name='lavender',r=195,g=170,b=255},{name='teal',r=0,g=160,b=120},{name='indigo',r=95,g=100,b=255},{name='raspberry',r=200,g=40,b=110}}
+ {name='lavender',r=195,g=170,b=255},{name='teal',r=0,g=160,b=120},{name='blue',r=95,g=100,b=255},{name='raspberry',r=200,g=40,b=110},
+ {name='bronze',r=190,g=110,b=40},{name='steel',r=135,g=135,b=180},{name='sand',r=185,g=185,b=130},{name='orchid',r=235,g=110,b=215}}
 M.KEY_SCAN=0x35              -- the scan code of '/' (X4's INPUT_KEYCODE_SLASH, unbound): the same physical key on any layout
 M.VK_OEM_2,M.VK_CONTROL,M.VK_MENU=0xbf,0x11,0x12
 
@@ -123,7 +125,27 @@ end
 -- Lines
 
 -- A line: {segments = {{text, color id or {r,g,b}}, ...}, color (the text's colour id), at (real seconds), kind}.
-local function slot_color(k) return M.SLOT_COLORS[((tonumber(k) or 1)-1)%#M.SLOT_COLORS+1] end
+-- Player k's colour as its number in M.SLOT_COLORS, and as {name,r,g,b}; nil where the game has no colours to change
+-- (native_gate_chat = {colors = false}, or no chat): then the readers draw a slot's own.
+function M.color_code(k) return M.codes and M.codes[tonumber(k)] or nil end
+function M.color_of(k) return M.SLOT_COLORS[M.color_code(k) or 0] end
+-- A line keeps its player's own table here, not the colour of the moment: after /color the lines that stand change too.
+M.slot_rgb={}
+local function paint(k,c)
+ local now=M.color_of(k) or M.SLOT_COLORS[k]
+ c.name,c.r,c.g,c.b=now.name,now.r,now.g,now.b
+ return c
+end
+local function slot_color(k)
+ k=((tonumber(k) or 1)-1)%8+1
+ if not M.slot_rgb[k] then M.slot_rgb[k]=paint(k,{}) end
+ return M.slot_rgb[k]
+end
+function M.repaint()
+ M.codes=M.section and M.section.colors()
+ for k,c in pairs(M.slot_rgb) do paint(k,c) end
+ M.changed=true
+end
 -- A name as it is drawn: with the player's number where X4 has no letters for it (native_gate_chat_core.lua S.shown).
 function M.drawn(k,name)
  local S=M.section
@@ -139,6 +161,10 @@ local function line_of(e)
  end
  if e.kind=='name' then
   return {segments={{M.drawn(e.slot,e.text),slot_color(e.slot)},{' is now called ','text_lowlight'},name,{'.','text_lowlight'}},color='text_lowlight'}
+ end
+ if e.kind=='color' then
+  local c=M.SLOT_COLORS[K.color_named(M.SLOT_COLORS,e.text) or 0]
+  return {segments={name,{"'s colour is now ",'text_lowlight'},{tostring(e.text),c or 'text_lowlight'},{'.','text_lowlight'}},color='text_lowlight'}
  end
  if e.kind=='joined' then return {segments={name,{' joined the game.','text_lowlight'}},color='text_lowlight'} end
  if e.kind=='respawn' then return {segments={name,{' respawned.','text_lowlight'}},color='text_lowlight'} end
@@ -222,6 +248,12 @@ function M.notice(text,color,kind,show_s,logged)
  log('CHAT_LOCAL kind='..(kind or 'notice')..' text='..K.pct(logged or text))
  add({segments={{text,color or 'text_lowlight'}},color=color or 'text_lowlight',kind=kind or 'notice',show_s=tonumber(show_s)})
 end
+-- The same with its own coloured pieces (segments); logged: the row's words.
+function M.notice_of(segments,logged,kind)
+ if not M.started then return end
+ log('CHAT_LOCAL kind='..(kind or 'notice')..' text='..K.pct(logged))
+ add({segments=segments,color='text_lowlight',kind=kind or 'notice'})
+end
 -- NO BANNERS (owner 19 Dec 2026 12:10): the mod shows nothing of its own on the screen; ONLY what a player must know at
 -- once to keep playing (the session ending or not starting, a save the player asked for that failed) is ONE plain chat
 -- line, at most one per kind per URGENT_GAP_S. The row (CHAT_URGENT) is written every time, shown or not. Out of sync
@@ -272,6 +304,73 @@ function M.set_name(name)
  M.name=name
  X4LAN_CHAT_SAVED.name=name
  return true
+end
+-- /color (and /colour): the colour the others see this player in, on the HUD, the radar, the map, the name tag, in the chat
+-- (native_gate_chat_core.lua K.colors_of has who gets which). '/color' lists the free ones, '/color blue' takes one,
+-- '/color reset' gives this place's own back. The choice stays in this profile and is asked for again at the next start.
+M.COLOR_WORDS={purple='violet',indigo='blue',pink='orchid',lilac='lavender',turquoise='teal',crimson='raspberry',berry='raspberry',
+ orange='bronze',brown='bronze',copper='bronze',grey='steel',gray='steel',silver='steel',beige='sand',tan='sand',khaki='sand'}
+M.COLOR_X4={red='enemies',green='your own ships',yellow='its markers',gold='its markers',white='its texts',cyan='neutral ships',
+ azure='neutral ships',magenta='a faction',black='space'}
+-- The colours nobody has, each word in its colour, behind the words `first`; the row has the same words without a name.
+function M.color_list(first,logged)
+ local _,used=M.section.colors()
+ local segments,words={{first..'Free colours:','text_lowlight'}},{}
+ for i,c in ipairs(M.SLOT_COLORS) do
+  if not used[i] then segments[#segments+1]={' '..c.name,c};words[#words+1]=c.name end
+ end
+ local mine=M.color_of(M.slot)
+ segments[#segments+1]={'. Yours: ','text_lowlight'}
+ segments[#segments+1]={mine.name,slot_color(M.slot)}
+ segments[#segments+1]={'. /color <name> takes one, /color reset gives your own back.','text_lowlight'}
+ M.notice_of(segments,(logged or first)..'Free colours: '..table.concat(words,' ')..'. Yours: '..mine.name)
+end
+local function color_taken(c,by)
+ local name=M.SLOT_COLORS[c].name
+ M.color_list(M.drawn(by)..' has '..name..'. ','player '..by..' has '..name..'. ')
+end
+function M.color(word)
+ if not M.color_code(M.slot) then M.notice('This game does not change colours.');return false,'color' end
+ word=tostring(word or ''):lower()
+ word=M.COLOR_WORDS[word] or word
+ if word=='' then M.color_list('');return true,'color' end
+ local c=word=='reset' and M.slot or K.color_named(M.SLOT_COLORS,word)
+ if not c then
+  local use=M.COLOR_X4[word]
+  M.color_list(use and 'X4 itself uses '..word..' for '..use..'. ' or "There is no colour '"..word.."'. ")
+  return false,'color'
+ end
+ return M.say('color',word)
+end
+-- The section's answer to an ask for a colour, on every client at the same tick (o.on_color); a: K.section's color_ask.
+function M.on_color(k,a)
+ M.repaint()
+ X4LAN_CHAT_SAVED.color_now=M.color_of(M.slot).name   -- told again when this game goes on (M.start)
+ if k~=M.slot then return end
+ if a.ok then
+  if a.mark=='' then
+   X4LAN_CHAT_SAVED.color=a.name~='reset' and a.name or nil
+   if a.now==a.was then M.notice('You have '..M.color_of(k).name..' already.') end
+  end
+ elseif a.why=='taken' and a.mark=='' then color_taken(a.c,a.by)
+ elseif a.why=='taken' then
+  local name,mine=M.SLOT_COLORS[a.c].name,M.color_of(k).name
+  M.notice('Your colour '..name..' is '..M.drawn(a.by).."'s in this game. You have "..mine..'.',nil,'color',nil,
+   'your colour '..name..' is player '..a.by.."'s, you have "..mine)
+ end
+end
+-- What this client says of its player's colour at the start: in a round that goes on with a game this PC was in, the colour
+-- its player had there; in another game the one its player chose, if any (K.colors_of: how the two are weighed).
+function M.tell_color()
+ M.repaint()
+ if not M.codes then return end
+ local saved=X4LAN_CHAT_SAVED
+ local had=M.cfg.native_gate_chat_again==true and K.color_named(M.SLOT_COLORS,saved.color_now) and '+'..saved.color_now
+ local ask=had or K.color_named(M.SLOT_COLORS,saved.color) and '?'..saved.color or nil
+ if not had then saved.color_now=M.color_of(M.slot).name end
+ local told,why
+ if ask then told,why=M.section.say('color',ask,M.name) end
+ log('CHAT_COLOR_TOLD slot='..M.slot..' ask='..K.pct(ask or '-')..' ok='..tostring(told)..(why and ' why='..tostring(why) or ''))
 end
 -- /flight: this player's own ship drawn by X4's own flight or by the older prediction, in the running game (determinism/flight/own_solver.h).
 -- '/flight new', '/flight old', or '/flight' for the other one. Nobody else's game changes.
@@ -566,19 +665,22 @@ function M.report(rest)
  if type(ui)~='table' or type(ui.send)~='function' then M.notice('A report cannot be sent from the chat here.');return false,'unavailable' end
  log('MENU_STATE at=report '..M.menu_state())
  if M.report_state=='sending' then
-  M.notice('Another report is still being sent: type /report again when it has gone out.');return false,'busy'
+  M.notice('Another report is still being sent'..(M.report_far or '')..': type /report again when it has gone out.');return false,'busy'
  end
  local ok,done=pcall(ui.send,rest or '')
  if not ok or not done then M.notice('The report could not be asked for.');return false,'report' end
- M.report_asked={code=M.report_code}
+ M.report_asked={code=M.report_code,soon=M.frames+M.REPORT_SOON_FRAMES}
  M.notice('A problem report is being made and sent...')
  return true,'report'
 end
--- The launcher's word on a report asked for here: once, when it is sent, kept, saved or failed.
+-- The launcher's word on a report asked for here: once, when it is sent, kept, saved or failed. Its state is read every DROP_FRAMES
+-- until then, for REPORT_SOON_FRAMES at most (a launcher that ended says nothing more).
+M.REPORT_SOON_FRAMES=30000
 function M.report_answer(state)
  local r=type(state.report)=='table' and state.report or nil
  local asked=M.report_asked
  M.report_state=r and r.state
+ M.report_far=r and r.state=='sending' and r.size and ' ('..tostring(r.sent)..' of '..tostring(r.size)..' MB are out)' or nil
  if r and r.state~='sending' then M.report_code=r.code end
  if not asked or not r then return end
  if r.state=='sending' then asked.seen=true;return end
@@ -631,7 +733,8 @@ function M.respawn(rest)
  return true,'respawn'
 end
 -- /nametags: toggle floating player nametags (3D world + MapMenu) on this client only (presentation only).
--- '/nametags', '/nametags on', '/nametags off', or '/nametags map'. Nobody else's game changes.
+-- '/nametags', '/nametags on', '/nametags off', or '/nametags map' (the names in the map's lists and above the ship or
+-- station under the mouse). Nobody else's game changes.
 function M.nametags(which)
  local nt=X4LAN_NAMETAGS
  if type(nt)~='table' or type(nt.toggle)~='function' or not nt.started then
@@ -640,11 +743,11 @@ function M.nametags(which)
  end
  local state,kind=nt.toggle(which,'chat')
  if kind=='invalid' then
-  M.notice('Usage: /nametags [on|off|map].')
+  M.notice('Usage: /nametags [on|off|map]. map: the names in the map\'s lists and under the mouse.')
   return false,'nametags_arg'
  end
  if kind=='map' then
-  M.notice(state and 'Map player nametags: on. /nametags map to hide on the map.' or 'Map player nametags: off. /nametags map to show on the map.')
+  M.notice('Player names in the map\'s lists and under the mouse: '..(state and 'on. /nametags map to hide them.' or 'off. /nametags map to show them.'))
  else
   M.notice(state and 'Player nametags: on. /nametags off to hide.' or 'Player nametags: off. /nametags on to show.')
  end
@@ -653,7 +756,7 @@ end
 -- The '/' that opens the chat stands in its line (open_input), so /respawn typed straight into the game is the command. The
 -- same key opens the chat for talk, too: behind that '/' a line that is no command, or has words a command does not take
 -- ('/hello all', '/help me please'), goes out as talk without it. Each command: the words it takes (false: none).
-M.COMMANDS={me='.',name='.',nick='.',report='.',chatkey='.',chatkeys='.',flight='^[no][el][wd]$',ahead='^o[nf]f?$',
+M.COMMANDS={me='.',name='.',nick='.',color='^%a+$',colour='^%a+$',report='.',chatkey='.',chatkeys='.',flight='^[no][el][wd]$',ahead='^o[nf]f?$',
  nametags='^[om][nfa][fp]?$',nametag='^[om][nfa][fp]?$',resync='^earlier$',restart='^%-%d+$',unstuck=false,respawn=false,
  suicide=false,talk=false,transporter=false,help=false,['?']=false}
 function M.is_command(command,rest)
@@ -663,7 +766,8 @@ function M.is_command(command,rest)
 end
 -- Another key opens an empty line. One that is only a command's name still goes out as talk (a word is never run as a
 -- command), and its player reads how the command is typed.
-M.COMMAND_WORDS={respawn=true,resync=true,unstuck=true,restart=true,report=true,transporter=true,nametags=true,chatkey=true,help=true}
+M.COMMAND_WORDS={respawn=true,resync=true,unstuck=true,restart=true,report=true,transporter=true,nametags=true,chatkey=true,color=true,
+ colour=true,help=true}
 function M.say_line(text)
  local ok,why=M.say('say',text)
  local word=text:lower()
@@ -687,6 +791,7 @@ function M.submit(text,slashed)
  end
  if command=='me' then return M.say('me',rest) end
  if command=='name' or command=='nick' then return M.set_name(rest) end
+ if command=='color' or command=='colour' then return M.color(rest) end
  if command=='chatkey' or command=='chatkeys' then return M.chat_key_command(rest) end
  if command=='flight' then return M.flight(rest) end
  if command=='ahead' then return M.ahead(rest) end
@@ -705,7 +810,7 @@ function M.submit(text,slashed)
  -- a test session's test missions (tools/dev/native_gate_test_missions.lua; absent in a player's session)
  if (command=='testmission' or command=='tm') and X4LAN_TEST_MISSIONS and X4LAN_TEST_MISSIONS.chat then return X4LAN_TEST_MISSIONS.chat(rest,M) end
  if command=='help' or command=='?' or command=='' then
-  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /chatkey <key>, /nametags [on|off|map], /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys or menus stop (twice: your ship), /report <what happened>, /resync (host: save & restart), /restart (-1, -2: earlier save).')
+  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /color [name], /chatkey <key>, /nametags, /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys or menus stop (twice: your ship), /report <what happened>, /resync (host: save & restart), /restart (-1: earlier save).')
   return true,'help'
  end
  M.notice('Unknown command /'..command..'. Try /help.')
@@ -1661,7 +1766,9 @@ function M.poll_lobby()
  local ok,chunk=pcall(loadfile,source)
  if not ok or type(chunk)~='function' then return end
  local ran,state=pcall(chunk)
- if not ran or type(state)~='table' or type(state.players)~='table' then return end
+ if not ran or type(state)~='table' then return end
+ M.report_answer(state)
+ if type(state.players)~='table' then return end
  local now={}
  for _,p in ipairs(state.players) do
   local k=type(p)=='table' and tonumber(p.slot)
@@ -1678,7 +1785,6 @@ function M.poll_lobby()
  for k in pairs(now) do M.left[k]=nil end
  M.lobby_slots=now
  M.report_news(state)
- M.report_answer(state)
  M.resync_news(state)
  M.room_news(state)
  -- a save this PC's disk did not take (saves.py: state.save_notice): one line; told again only after it was over
@@ -1689,10 +1795,11 @@ end
 -- The safe way to join (letin.py; only the host's launcher sets state.room): its friends wait in the waiting room. say: a
 -- number new for every line, which every player reads as the host's /me; press: a number new for every ask, the host's own
 -- Resync (the friends load with everybody in its next round); it stands there until the resync began. Player 1 out in the suit
--- (a Resync gives him a new ship after a minute): for a friend's sake the press waits for him, ROOM_SUIT_S at most. Nothing of
--- it reaches the simulation but the resync's save ask.
+-- (a Resync gives him a new ship after a minute): for a friend's sake the press waits for him until the launcher says that it was
+-- long enough (suit_over: letin.SUIT_S by the PC's clock, over every press for these friends). X4's own clock counted it before
+-- 31 Dec: it falls behind in long frames, the launcher pressed anew before the 180 s were over, and the wait began again for
+-- ever. Nothing of it reaches the simulation but the resync's save ask.
 M.room_seen={}
-M.ROOM_SUIT_S=180
 M.ROOM_FRAMES=120   -- the host of such a game reads its launcher's state this often, with friends in the room twice as often
 function M.room_news(state)
  local w=type(state.room)=='table' and state.room or nil
@@ -1707,12 +1814,13 @@ function M.room_news(state)
  end
  if press and press~=M.room_seen.press then
   local rs=X4LAN_RESYNC_UI
-  if not M.room_seen.suit or M.room_seen.suit.press~=press then M.room_seen.suit={press=press} end
   local suit=M.room_seen.suit
+  if suit and suit.press~=press then suit=nil end
   local inside,out=pcall(function() return rs.suit() end)
-  if inside and out==true and M.now()-(suit.since or M.now())<M.ROOM_SUIT_S then
-   if not suit.since then
-    suit.since=M.now()
+  out=inside and out==true
+  if out and w.suit_over~=true then
+   if not suit then
+    M.room_seen.suit={press=press,since=M.now()}
     log('ROOM_PRESS waits why=player1_in_suit')
     if M.section then M.section.say('me','waits until player 1 is back in a ship from the spacesuit, 3 minutes at most: then the game is saved.',M.name) end
    end
@@ -1721,7 +1829,9 @@ function M.room_news(state)
   local ok,done,why=pcall(function() return rs.start() end)
   if ok and why=='running' then return end   -- (asked again at the next look, while the press stands)
   M.room_seen.press=press
-  log('ROOM_PRESS ok='..tostring(ok and done==true)..(ok and done==true and '' or ' why='..tostring(ok and why or done)))
+  -- suit=over: player 1 was still out; x4_s: how long this press waited by X4's clock
+  log('ROOM_PRESS ok='..tostring(ok and done==true)..(ok and done==true and '' or ' why='..tostring(ok and why or done))..
+   (out and ' suit=over' or '')..(suit and string.format(' x4_s=%.0f',M.now()-suit.since) or ''))
  end
 end
 -- The restart after a desync (docs/NETPLAY.md "Restart after a desync"): the launcher's resync news in the chat once per
@@ -2131,9 +2241,33 @@ function M.note_framegen()
  M.framegen_mark=mark;M.framegen_rows=(M.framegen_rows or 0)+1
  if M.framegen_rows<=M.PICTURE_ROWS then log('FRAMEGEN_LEFT step='..tostring(M.section and M.section.applied)..' '..row) end
 end
+-- The row of the quiet while the world stands (presentation/ui/held_sound.h, gate.held_sound_status): once when the game runs and
+-- whenever it went quiet or came back; at most PICTURE_ROWS a game.
+function M.note_quiet()
+ local g=M.gate
+ if not g or type(g.held_sound_status)~='function' then return end
+ local ok,row=pcall(g.held_sound_status)
+ if not ok or type(row)~='string' then return end
+ local mark=(row:match('state=%S+') or '')..(row:match(' held=%d+') or '')..(row:match(' back=%d+') or '')
+ if mark==M.quiet_mark then return end
+ M.quiet_mark=mark;M.quiet_rows=(M.quiet_rows or 0)+1
+ if M.quiet_rows<=M.PICTURE_ROWS then log('HELD_SOUND step='..tostring(M.section and M.section.applied)..' '..row) end
+end
+-- The row of a video call's opening (presentation/ui/call_open.h, gate.call_open_status): once when the game runs and whenever a
+-- call's event was kept, handed on or lost; at most PICTURE_ROWS a game.
+function M.note_call_open()
+ local g=M.gate
+ if not g or type(g.call_open_status)~='function' then return end
+ local ok,row=pcall(g.call_open_status)
+ if not ok or type(row)~='string' then return end
+ local mark=(row:match('state=%S+') or '')..(row:match(' opened=%d+') or '')..(row:match(' held=%d+') or '')..(row:match(' given=%d+') or '')..(row:match(' lost=%d+') or '')
+ if mark==M.call_open_mark then return end
+ M.call_open_mark=mark;M.call_open_rows=(M.call_open_rows or 0)+1
+ if M.call_open_rows<=M.PICTURE_ROWS then log('CALL_OPEN step='..tostring(M.section and M.section.applied)..' '..row) end
+end
 function M.poll_foreground()
- if M.frames%5==0 then M.note_framegen() end
- if M.frames%30==0 then M.note_pictures() end
+ if M.frames%5==0 then M.note_framegen();M.note_quiet() end
+ if M.frames%30==0 then M.note_pictures();M.note_call_open() end
  if M.frames%5~=0 or not M.gate or type(M.gate.ui_foreground)~='function' then return end
  local ok,v,kind,text=pcall(M.gate.ui_foreground)
  if not ok then return end
@@ -2220,7 +2354,8 @@ function M.update()
   if M.delay_line and M.section.applied>0 then M.poll_delay() end
  end
  local _,pipe=lobby_source()
- if M.frames%(M.room_frames or (pipe and M.PIPE_FRAMES or M.LOBBY_FRAMES))==0 then M.poll_lobby() end
+ local soon=M.report_asked and M.frames<(M.report_asked.soon or 0)
+ if M.frames%(soon and M.DROP_FRAMES or M.room_frames or (pipe and M.PIPE_FRAMES or M.LOBBY_FRAMES))==0 then M.poll_lobby() end
  local t=M.now()
  local want=M.input and 'input' or (hud_visible() and any_visible(t) and 'hud' or nil)
  local owner=layer_owner()
@@ -2299,11 +2434,13 @@ function M.start(o)
  M.name=name
  local plan=cfg.native_gate_player_identity_plan
  M.companies=type(plan)=='table' and plan.mode=='factions' and cfg.native_gate_company_names~=false   -- own companies
- M.section=K.section{slot=o.slot,clients=o.clients,tick_hz=cfg.native_gate_tick_hz,log=log,on_entry=M.on_entry,now=M.now}
+ M.section=K.section{slot=o.slot,clients=o.clients,tick_hz=cfg.native_gate_tick_hz,log=log,on_entry=M.on_entry,now=M.now,
+  palette=spec.colors~=false and M.SLOT_COLORS or nil,on_color=M.on_color}
  -- A drop-in player gets the last lines with its join package (every saver writes the same text).
  if cfg.native_gate_join and type(X4LAN_JOIN_CORE)=='table' and type(X4LAN_JOIN_CORE.provide)=='function' then
   X4LAN_JOIN_CORE.provide('chat',M.section.state_text,function(text)
    M.section.restore_text(text)
+   M.repaint()
    for _,e in ipairs(M.section.restored or {}) do M.on_entry(e,true) end
   end)
   X4LAN_JOIN_CORE.provide('company_names',M.company_state,M.company_restore)
@@ -2314,6 +2451,7 @@ function M.start(o)
   local told,why=M.section.say('name',nil,M.name)
   log('CHAT_NAME_TOLD slot='..o.slot..' name='..K.pct(M.name)..' ok='..tostring(told)..(told and '' or ' why='..tostring(why)))
  end
+ M.tell_color()
  M.key_api=key_api()
  -- the launcher's per-player keys (native_gate_chat_keys / _switched, as native_gate_chat_name) under the table's own
  if spec.keys==nil and spec.key==nil and type(cfg.native_gate_chat_keys)=='table' then
@@ -2348,6 +2486,7 @@ end
 -- Test ops (native_gate_ui_replay_script, tools/dev/native_gate_ui_replay_core.lua K.script): a person's chat, scripted.
 --   {T,'chat',TEXT[,NAME]}   this client's player says TEXT (as NAME: the name of its lines from now on)
 --   {T,'chat_me',TEXT}       /me TEXT                   {T,'chat_name',NAME}   /name NAME
+--   {T,'chat_color',WORD}    /color WORD
 --   {T,'chat_key'}           the chat key's press (the key's own path, without the keyboard)
 --   {T,'chat_char',CP}       the typed character's path on this X4's real layout (gate.ui_char_key): its key and
 --                            modifiers pressed by a stand-in key state through M.poll_key; 'opened key=0x....'
@@ -2364,6 +2503,7 @@ function M.script_call(e,tools)
  if op=='chat' then return function() return tostring(M.say('say',text(3),e[4] and text(4))) end end
  if op=='chat_me' then return function() return tostring(M.say('me',text(3))) end end
  if op=='chat_name' then return function() return tostring(M.set_name(text(3))) end end
+ if op=='chat_color' then return function() return tostring(M.color(text(3))) end end
  if op=='chat_key' then return function() return tostring(M.open_input('key')) end end
  if op=='chat_char' then return function() return M.press_char(tonumber(e[3]) or 0x2f) end end
  if op=='chat_vk' then return function() return M.press_key(tonumber(e[3]) or 0x7a) end end

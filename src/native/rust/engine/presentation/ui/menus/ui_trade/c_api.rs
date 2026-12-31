@@ -329,6 +329,8 @@ x4::c_api! {
         fn uitrade_company_keep(slot: c_uint, id: *const c_char) -> c_int = flag(factions_read::company_keep(slot, cstr(id).expect("uitrade_company_keep id")));
         fn uitrade_ship_given(slot: c_uint, ship: *const u8) -> c_int = flag(factions_read::ship_given(slot, Address::new(ship as usize)));
         fn uitrade_friends_ship(slot: c_uint, ship: *const u8) -> c_int = flag(factions_read::friends_ship(slot, Address::new(ship as usize)));
+        fn uitrade_companies_differ() -> c_int = flag(factions_read::companies_differ());
+        fn uitrade_company_number(slot: c_uint) -> c_int = factions_read::company_number(slot).map_or(-1, |n| n as c_int);
         fn uitrade_account_ensure(slot: c_uint) -> c_int = account_write::account_ensure(slot);
         fn uitrade_frame_text(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::frame_text);
         fn uitrade_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);

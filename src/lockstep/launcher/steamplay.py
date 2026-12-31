@@ -957,12 +957,65 @@ def restart_steam(log=print):
         log(f'steam: not started again: {error}')
 
 
-def uninstall(kit, setup=None, lanes=None, shutdown=None, log=None, tell=None, restart=None):
+DESKTOP_SHORTCUT_KEY = r'Software\X4 Online\DesktopShortcut'
+
+
+def remove_desktop_shortcut(identity=RELEASE, desktop=None, log=None):
+    """Remove the product's desktop shortcut (<Desktop>\\<title>.lnk) during a real non-upgrade uninstall.
+    The MSI keeps PlayOnlineDesktop in a Permanent component so upgrades update it in place without resetting
+    Windows Explorer's desktop icon position; real uninstalls (helper.pyw --remove --uninstall) clean it up here."""
+    folder = desktop if desktop is not None else user_folder(0x10)
+    if folder is None:
+        return False
+    shortcut = Path(folder) / (identity.title + '.lnk')
+    try:
+        if not shortcut.is_file() or shortcut.is_dir():
+            return False
+        shortcut.unlink()
+    except OSError as error:
+        if log:
+            log(f'uninstall: desktop shortcut {shortcut} stays: {error}')
+        return False
+    if log:
+        log(f'uninstall: removed desktop shortcut {shortcut}')
+    return True
+
+
+def _remove_desktop_shortcut_registry(value_name='X4Online', log=None):
+    """Best-effort cleanup of the HKCU KeyPath marker written by the Permanent PlayOnlineDesktop MSI component."""
+    if os.name != 'nt':
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, DESKTOP_SHORTCUT_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, value_name)
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, DESKTOP_SHORTCUT_KEY)
+        except OSError:
+            pass
+        if log:
+            log(f'uninstall: removed registry marker HKCU\\{DESKTOP_SHORTCUT_KEY}\\{value_name}')
+        return True
+    except OSError:
+        return False
+
+
+def uninstall(kit, setup=None, lanes=None, shutdown=None, log=None, tell=None, restart=None, desktop=None,
+              clear_registry=None):
     """What X4 Online made outside its folder, taken out (helper.pyw --remove --uninstall: the installer's removal):
-    the Steam library entry and X4's launch options (steamlib.SteamSetup.undo; Steam closes first when X4's Play is X4
-    Online's, so that Steam does not write the old options back), and the game views (the lanes folder: hard links and
-    junctions, removed by game.remove_view, which unlinks links and never enters them; a view an X4 runs from stays)."""
+    the desktop shortcut (kept Permanent in the MSI so upgrades preserve its desktop icon position: nobody else takes it
+    away, so it goes first, before anything that waits for Steam or can be stopped halfway), the Steam library entry and
+    X4's launch options (steamlib.SteamSetup.undo; Steam closes first when X4's Play is X4 Online's, so that Steam does
+    not write the old options back), and the game views (the lanes folder: hard links and junctions, removed by
+    game.remove_view, which unlinks links and never enters them; a view an X4 runs from stays)."""
     log = log or (lambda text: None)
+    identity = identity_of(kit)
+    remove_desktop_shortcut(identity, desktop=desktop, log=log)
+    if identity is RELEASE:
+        if clear_registry is not None:
+            clear_registry(log)
+        elif desktop is None:
+            _remove_desktop_shortcut_registry('X4Online', log=log)
     fix_steam(kit, setup=setup, shutdown=shutdown, log=log, tell=tell, restart=restart)
     try:
         folders = [Path(lanes)] if lanes else all_lanes(Path(kit) / 'repo' / '.local')
@@ -1160,9 +1213,10 @@ def installed(kit, argv, start=None, folders=None, locate=None):
         pass
     if not progress.enabled():
         return 0
-    data = progress.installed_snapshot(version, previous if older or previous else None, identity.title,
-                                       installed_shortcut(identity, folders), upgrade=bool(older),
-                                       log_path=local / 'helper.log')
+    link = installed_shortcut(identity, folders)
+    data = progress.installed_snapshot(version, previous if older or previous else None, identity.title, link,
+                                       upgrade=bool(older), log_path=local / 'helper.log',
+                                       icon=link is None or Path(link).name == identity.title + '.lnk')
     try:
         (locate or (lambda: game.locate(local=local)))()
     except (SystemExit, OSError):   # no X4 found (game.NotFound): said here once, calmly; the icon's window helps on
@@ -1522,8 +1576,9 @@ class HelperBackend(netplay.Backend):
         from . import profile
         return profile.PLAYER_PROFILE
 
-    def workshop_sync(self, install, items, say):
-        """GETMODS' second step (netplay.Flow.get_mods): X4's own Workshop sync fetches the subscribed items."""
+    def workshop_sync(self, install, items, say, cancelled=None):
+        """GETMODS' second step (netplay.Flow.get_mods): X4's own Workshop sync fetches the subscribed items. Its notice
+        looks at the page's Cancel itself."""
         self.helper.workshop_sync(install, items, say)
 
     def host_starts(self, mode):
@@ -1923,8 +1978,9 @@ class NetHelper:
         """X4 fetches the game's Workshop items itself (workshop.py's text): the page's X4 (if one runs) closes after a
         notice, the player's own X4 starts from its folder as Steam's Play starts it (its Workshop sync on, in the
         player's own profile), and this returns once every item ([{workshop, name, version}]) is in X4's extensions
-        folder in the host's version. workshop.WorkshopError when the player cancelled, X4 did not close, X4 ended first
-        or the sync took too long. start, wait: a test's stand-ins for workshop.start_own_x4 and wait_installed."""
+        folder in the host's version and X4 stands in its start menu (its sync is over). workshop.WorkshopError when the
+        player cancelled, X4 did not close, X4 ended first, an item did not come or the sync took too long. start, wait: a
+        test's stand-ins for workshop.start_own_x4 and wait_installed."""
         from . import workshop
         listed = ', '.join(workshop.names(items))
         if self.running():
@@ -1938,9 +1994,11 @@ class NetHelper:
                     raise workshop.WorkshopError('cancelled: X4 stays open')
                 sleep(0.5)
             if self.running():
-                raise workshop.WorkshopError('X4 did not close by itself: close it, then press Get this game\'s mods again')
+                raise workshop.WorkshopError('X4 did not close by itself: close it first')
         self.log(f'netplay: Workshop: the player\'s own X4 starts from {install} for its Workshop sync ({listed})')
-        process = (start or workshop.start_own_x4)(install)
+        workshop.forget_sync_logs()
+        began = time.time()
+        process = (start or workshop.start_own_x4)(install, log=True)
         say('X4 starts in your own profile; its Workshop sync window shows the download...')
         shown = []
 
@@ -1949,7 +2007,8 @@ class NetHelper:
             if shown != [text]:
                 shown[:] = [text]
                 say(text)
-        (wait or workshop.wait_installed)(install, items, process=process, on_wait=waiting)
+        (wait or workshop.wait_installed)(install, items, process=process, on_wait=waiting,
+                                           over=lambda: workshop.in_start_menu(began))
         self.log(f'netplay: Workshop: X4\'s sync installed {listed}')
 
     def game_kw(self):

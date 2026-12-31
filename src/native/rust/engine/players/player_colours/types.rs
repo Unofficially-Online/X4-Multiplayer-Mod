@@ -5,8 +5,8 @@ use x4::{CText, Cell};
 
 /// At most this many objects in this client's set (PCOL_MAX).
 pub const MAX_OBJECTS: usize = 64;
-/// The colour codes: 1..8 a slot's own objects, 9..16 its fleet (PCOL_CODES).
-pub const CODES: usize = 16;
+/// The colour codes: 1..12 a player's colour for its own objects, 13..24 its tint for the fleet (PCOL_CODES).
+pub const CODES: usize = 24;
 /// The target system's status for code c is this plus c (config.relationColor[7 + c]) (PCOL_STATUS_BASE).
 pub const STATUS_BASE: c_int = 6;
 /// The chunk's room, its NUL included (PCOL_CHUNK_MAX).

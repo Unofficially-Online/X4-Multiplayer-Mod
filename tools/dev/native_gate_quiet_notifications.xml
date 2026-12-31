@@ -51,6 +51,11 @@
      went to player 1 (MEASURED on 0.29.4 by the accounts' sums). Here the rest goes to the station's own owner. For a
      station of X4's player company (player 1's, and everybody's in one company) that is the same company as before.
 
+     The payments of the other companies (30 Dec 2026, own companies). Every player is told now when their company is paid
+     (players/factions/company_books/payments/told.rs), and PlayerMoneyTransfer runs for each of them. It also writes the
+     player's money into the game's one statistic, which so would have held the company that was paid last. It stays player
+     1's company's. In one shared company every payment writes it, as before.
+
      "Hull damaged.", "Hull critical." and "Warning: engine failure." for the player whose ship it is (27 Dec 2026).
      PlayerShipDamage hears the hull of every ship a player is aboard ($PlayerContainerGroup holds every player's) and
      speaks 200 ms later, so that the worst of several hits is told once, then nothing for 2 seconds. That waiting frame
@@ -134,6 +139,7 @@
    </actions>
   </library>
  </add>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerMoneyTransfer']/actions/set_value[@name='stat.money_player']/@exact">if not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or player.entity == @global.$X4LAN_Players.{1} then event.param2 / 1Cr else stat.money_player</replace>
  <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerOwnedMoneyUpdated']/actions/do_if/transfer_money/@to">$accountholder.owner</replace>
  <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='$policelicence.exists and faction.player.haslicence.{$policelicence}']" pos="before">
   <include_actions ref="X4LAN_RewardCompany"/>

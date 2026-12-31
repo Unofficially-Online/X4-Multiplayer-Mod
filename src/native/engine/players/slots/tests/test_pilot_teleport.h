@@ -333,6 +333,51 @@ static unsigned char *test_seatp_occupant_of(unsigned char *component, unsigned 
     (void)ship;
     return test_seatp_occupant;
 }
+static void test_seatp_click(void *player) {
+    assert(player == test_seatp_player);
+}
+/* One click of the walking player with the chair in the crosshair and so many menus open (-1: the UI has told none). */
+static unsigned test_seatp_clicked(int menus) {
+    *(uint32_t *)(X4B(pnat_base, PRES_CLICK_ASKED)) = 1;
+    pfoot_lua_menus = menus;
+    pstk_build.count = 0;
+    pres_menu_note();
+    pres_click_take(test_seatp_player);
+    assert(!*(uint32_t *)(X4B(pnat_base, PRES_CLICK_ASKED)));
+    return pstk_build.count;
+}
+/* A click in the open map, any other menu or the chat box is not one on the chair behind it (a report of 30 December:
+ * it seated a player who stood behind the chair). Nor is the click that closes the menu; the next one seats. */
+static void test_seatp_menu_clicks(void) {
+    void (*const click)(void *) = pres_fn.click;
+    const int menus = pfoot_lua_menus, on = uics_seat_pick_on;
+    const uint64_t issued = stats.issued, step = pres_menu_step;
+    const LONG64 held = pres_menu_clicks, asked = pres_clicks, clicks = uics_seat_clicks, picks = uics_seat_picks,
+                 whys = uics_seat_whys;
+    pres_fn.click = test_seatp_click;
+    uics_seat_pick_on = 1;
+    pres_menu_step = 0;
+    assert(test_seatp_clicked(-1) == 1 && test_seatp_clicked(0) == 1 && pres_menu_clicks == held);
+    assert(!test_seatp_clicked(1) && !test_seatp_clicked(2) && pres_menu_clicks == held + 2);
+    stats.issued += PRES_MENU_AFTER - 1;
+    assert(!test_seatp_clicked(0) && pres_menu_clicks == held + 3 && uics_seat_picks == picks + 2);
+    stats.issued++;
+    assert(test_seatp_clicked(0) == 1 && pres_menu_clicks == held + 3 && uics_seat_picks == picks + 3);
+    /* a session that starts anew counts from 1 again: an old one's menu holds nothing back */
+    pres_menu_step = stats.issued + 100;
+    assert(test_seatp_clicked(0) == 1);
+    pres_fn.click = click;
+    uics_seat_pick_on = on;
+    pfoot_lua_menus = menus;
+    stats.issued = issued;
+    pres_menu_step = step;
+    pstk_build.count = 0;
+    InterlockedExchange64(&pres_menu_clicks, held);
+    InterlockedExchange64(&pres_clicks, asked);
+    InterlockedExchange64(&uics_seat_clicks, clicks);
+    InterlockedExchange64(&uics_seat_picks, picks);
+    InterlockedExchange64(&uics_seat_whys, whys);
+}
 /* The terms of slot k's click with the crosshair on the claimed ship's chair; the first failing term each, then the click. */
 static void test_seatp_terms(unsigned k, int pilot_fixture) {
     int pilot = 0;
@@ -500,6 +545,7 @@ static void test_seatp_terms(unsigned k, int pilot_fixture) {
         uics_seat_pick_on = 0;
         uics_seat_pick(test_seatp_player);
         assert(pstk_build.count == 1 && uics_seat_whys == whys + 3); /* the row only */
+        test_seatp_menu_clicks();
         /* 151831: on foot in our assigned ship after the suit return. The
          * crosshair sees its chair but the view has no soft target. */
         {

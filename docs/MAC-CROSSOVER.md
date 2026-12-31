@@ -123,6 +123,11 @@ Run `uninstall-crossover.command` the same way. It stops X4 Online, runs the ins
 and deletes the Desktop launcher and `C:\x4online-setup`. `--purge` also deletes the logs. CrossOver, the
 bottle, Steam and X4 stay.
 
+## A server on a Mac: not tried yet
+
+The server package has `server-mac.command`: it copies the server into the bottle that holds X4 and starts it there with a
+stand-in for the graphics driver, for programs it starts and no others. MoltenVK is then not needed. Nobody has run it on a Mac.
+
 ## For developers
 
 - **Package:** `python tools/make_mac_package.py --msi X4-Online-<version>.msi --out dist`. It writes the zip

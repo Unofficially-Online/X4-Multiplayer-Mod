@@ -36,6 +36,9 @@ static uint64_t vps_tick, vps_at, vps_checks, vps_guard_bytes;
 static const char *vps_stage = "off", *vps_why = "-";
 static unsigned char *vps_p1, *vps_p2;
 static int vps_p1_refs, vps_p2_refs, vps_rng_moved, vps_render_moved, vps_context_moved, vps_singleton_moved;
+/* Player 1's references before and after the last factory call, and how many calls of this process saw them unlike. */
+static int vps_refs_before, vps_refs_after;
+static uint64_t vps_refs_unlike;
 static unsigned vps_guard_rva[VPS_GUARD_LIST], vps_guard_listed; /* the first guard bytes the call moved */
 static uint64_t *vps_tls_rng(void) {
     void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
@@ -176,8 +179,18 @@ static int vps_make(unsigned char *base, unsigned char **p1_out, unsigned char *
     if (!sample_read(p2 + 0x70, &parent, 8) || parent) {
         return vps_fail("p2_parent");
     }
-    if (!sample_read(p1 + 0x40, &refs, 4) || refs != vps_p1_refs) {
+    /* A thread of X4 (picture, sound, a job) may hold player 1 for a moment at either look, so unlike counts are
+     * counted and printed, no fault: one stopped a player's game in its first step. The factory's own part in the
+     * count is in its pinned bytes (vps_pin_table). Fewer than it takes to begin: player 1 is about to go, a fault. */
+    refs = 0;
+    const int refs_read = sample_read(p1 + 0x40, &refs, 4);
+    vps_refs_before = vps_p1_refs;
+    vps_refs_after = refs;
+    if (!refs_read || refs < 2) {
         return vps_fail("p1_refs");
+    }
+    if (refs != vps_p1_refs) {
+        ++vps_refs_unlike;
     }
     if (vpl_gather(base, p1, 0xffu, after, sizeof(after)) != n || memcmp(before, after, (size_t)n)) {
         return vps_fail("block_changed");

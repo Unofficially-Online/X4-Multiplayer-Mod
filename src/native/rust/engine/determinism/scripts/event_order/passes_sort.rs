@@ -6,25 +6,29 @@ use super::runs_order::{compare, fnv_word, is_local, time_key};
 use super::types::{CAPACITY, CREATED, Entry, Mark, Run};
 use super::{batch_read, c_api as state, rows_record, runs_identify};
 
-/// Split only on a source change. All entries of a run use its first time for ordering.
+/// Split on a change of source or time: an event only this PC has must not carry the source's others along with it.
 fn collect(batch: Address, begin: u64, count: u32) -> usize {
     let runs = state::runs();
     let mut n = 0;
     for i in 0..count {
         let entry = batch_read::read(batch, begin + u64::from(i));
         state::entries().set_at(i as usize, entry);
+        let time = time_key(entry.time);
         if n != 0 && runs.at(n - 1).source == entry.source {
-            runs.with_mut(|runs| runs[n - 1].length += 1);
-        } else {
-            runs.with_mut(|runs| {
-                let run = &mut runs[n];
-                run.source = entry.source;
-                run.first = i;
-                run.length = 1;
-                run.time = time_key(entry.time);
-            });
-            n += 1;
+            if state::by_source.get() != 0 || runs.at(n - 1).time == time {
+                runs.with_mut(|runs| runs[n - 1].length += 1);
+                continue;
+            }
+            state::add(&state::split, 1);
         }
+        runs.with_mut(|runs| {
+            let run = &mut runs[n];
+            run.source = entry.source;
+            run.first = i;
+            run.length = 1;
+            run.time = time;
+        });
+        n += 1;
     }
     n
 }

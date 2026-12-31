@@ -154,6 +154,20 @@ A call that asks its player something is another case: X4's script takes the end
 (aiscripts/player.interaction.xml: result 'abort'), and the choice is gone. Such a call stays until its own timeout (10 to
 20 s nearly everywhere) and is ended only with `gate.md_media_frame(3)`, from the sixtieth refused try on.
 
+## Every call in the log (30 Dec)
+
+A player reported video calls of another player's ship on his screen. The counters say how many calls came by which way,
+not which ship called. Now MD_MEDIA's `calls=` holds every call since the row before (`calls_write`; `-` none, `+n` lost
+after twelve): `step:player/reason/ship/company/order/script`.
+
+- player: who sees it, 0 everybody.
+- reason: `own` their mission or script, `talk` their conversation, `order` the ship's last order was theirs, `company`
+  its company is theirs alone, `scope`, `world` a story (player 1), `pilot` a pilot with no order (player 1), `all`.
+- ship: the number every PC knows the ship or station by (hex; `r` before it: this PC's own number; `-` no ship known).
+- company: the players whose company owns it, a digit each; 0 nobody's of them.
+- order: whose the last order was; `^` behind it: given to what the ship is docked at.
+- script: the script's or cue's name as FNV-1a, 32 bits. No name of a person or a ship is written.
+
 ## Not covered
 
 The owner's monitor that takes the notification up after its ready event (it shows the caption over noise), a joiner

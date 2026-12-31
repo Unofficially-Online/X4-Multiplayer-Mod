@@ -1115,6 +1115,18 @@ static int lxw_view_local(unsigned char *object) {
     }
     return 0;
 }
+/* The anchor X4 hangs the HUD on: each client's own, left out by its controller as on Windows
+ * (session/world_hash/capture.h, world_ui_anchor). The vtables are gate_world_classes.h's U::Positional and
+ * U::UIAnchorController (its interface). */
+#define LXW_POSITIONAL_VTABLE 0x3c681b0u
+#define LXW_UI_ANCHOR_VTABLE 0x3b37030u
+static int lxw_ui_anchor(unsigned char *object) {
+    void *vtable = NULL, *kind = NULL;
+    unsigned char *controller = NULL;
+    return WREAD(object, &vtable, 8) && vtable == (void *)LX(LXW_POSITIONAL_VTABLE) &&
+           WREAD(object + LXW_OBJ_CONTROLLER, &controller, 8) && controller && WREAD(controller, &kind, 8) &&
+           kind == (void *)LX(LXW_UI_ANCHOR_VTABLE);
+}
 /* Shared bounded scan. A failed item or bank check never publishes roots. */
 static int world_hash_range(unsigned begin, unsigned end, unsigned total, int rolling,
                             char hexroots[WORLD_HASH_DOMAINS][65]) {
@@ -1160,7 +1172,7 @@ static int world_hash_range(unsigned begin, unsigned end, unsigned total, int ro
         data[2].length = 0;
         data[3].length = 0;
         unsigned char *object = find(map, item->runtime, 4, 0);
-        if (object && lxw_view_anchor && lxw_view_local(object)) {
+        if (object && ((lxw_view_anchor && lxw_view_local(object)) || lxw_ui_anchor(object))) {
             object = NULL;
             ++lxw_view_left;
         }

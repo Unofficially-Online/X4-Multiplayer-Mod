@@ -17,10 +17,13 @@ himself again: the first friend who is ready goes straight into the running game
 reload before he plays or is gone."""
 import time
 
+from . import failedjoin
+
 SAY_S = 30            # the chat line stands this long before the save
 PAUSE_S = 300         # this long after a reload there is no other one by itself
 NOW_S = 3             # the button: the line first, then the save
-PRESS_WAIT_S = 220    # a press this X4 did not take (it waits 3 minutes for player 1 in the suit): said in the log,
+SUIT_S = 180          # player 1 out in the suit: X4 holds a press back until this long after the first one for these friends
+PRESS_WAIT_S = 220    # a press this X4 did not take: said in the log,
 PRESS_AGAIN_S = 60    # and pressed again after this
 TOLD_S = 60           # a line stands this long in the state: this X4 reads it every few seconds (M.ROOM_FRAMES)
 OUT_S = 60            # whom the host removed from the running game does not come back by himself at once
@@ -50,6 +53,7 @@ class Door:
         self.said = False          # the players were told
         self.text = ''
         self.pressed = None        # the clock of a press nobody answered yet
+        self.asked = None          # the clock of the first press for those who wait now: a press made anew goes on with its time
         self.not_before = 0.0
         self.under_way = False
         self.taken = ()            # the slots of the room that come in with the resync under way
@@ -75,6 +79,11 @@ class Door:
         """The host removed a player from the running game: his launcher looks for the waiting room (JoinJob.sent_to_the_room)."""
         if key:
             self.out[key] = self.clock() + OUT_S
+
+    def keep_out(self, left):
+        """{name key: seconds} of the players whose join failed too often (failedjoin.Failures.out)."""
+        for key, seconds in left.items():
+            self.out[key] = max(self.out.get(key, 0.0), self.clock() + seconds)
 
     def refused(self, now=None):
         """The host's X4 cannot begin a Resync in this game at all (its row ROOM_PRESS: no saves in it, or no way to go on from
@@ -125,6 +134,7 @@ class Door:
 
     def start_over(self, not_before):
         self.now, self.first, self.due, self.said, self.pressed, self.not_before = False, None, None, False, None, not_before
+        self.asked = None
 
     def wait(self, now, coming, playing):
         if self.first is None:
@@ -145,10 +155,13 @@ class Door:
         if self.pressed is not None:
             if now - self.pressed > PRESS_WAIT_S:
                 self.log(f'waiting room: this X4 did not begin the resync: asked again in {PRESS_AGAIN_S} s')
+                asked = self.asked
                 self.start_over(now + PRESS_AGAIN_S)
+                self.asked = asked
             return
         if now >= self.due:
             self.pressed = now
+            self.asked = now if self.asked is None else self.asked
             self.press = (int(time.time()), now)
             self.log(f'waiting room: the game is saved and reloaded for everybody, with {len(coming)} player(s) more')
 
@@ -156,7 +169,7 @@ class Door:
         self.text, self.line = text, (int(time.time()), now)
 
     def stays_out(self, one, now):
-        if self.out.get(one['key'], 0.0) <= now:
+        if self.out.get(one['key'] or failedjoin.NO_NAME, 0.0) <= now:
             return False
         self.room.send_away(one['slot'])
         return True
@@ -200,6 +213,9 @@ class Door:
             out['say'], out['text'] = self.line[0], self.text
         if self.pressed is not None:   # until the resync began, or nobody waits any more
             out['press'] = self.press[0]
+            # (this PC's clock, not X4's: that one stands still in long frames, and a slow X4 waited for ever)
+            if now - self.asked >= SUIT_S:
+                out['suit_over'] = True
         if self.no:
             out['no'] = True
         return {k: v for k, v in out.items() if v is not None}

@@ -42,3 +42,26 @@ k's presentation scope (before X4's UI move), `ptran_scope_pass` runs X4's own s
 ship. The scope routes the effect's runtime IDs to the UI's local list, and the thread's simulation RNG word is held
 around the call, so the effect is this client's own, as stock makes it for X4's player alone. Client 1 never installs
 the site: X4's own test is its own.
+
+## 2026-12-30: the cockpit in a field that damages the ship (F4)
+
+Found by reading (docs/P1_ONLY_CONTENT.md F4) and never built: players 2..N took the damage of radiation, of the Tide's
+wave and of electrostatic fields and saw and heard nothing of it in the cockpit; the spoken warning and the click came to
+them on 28 Nov.
+
+X4's FixedDamageSource `0xee1a50` hurts every ship in the field (the damage call `0xee1f51`), then asks whether the
+ship is the one X4's player is in, and starts the field's effect for a hull hit (`+0x1100`) or a shield hit (`+0x1108`)
+in that cockpit, at most every `+0x1110` to `+0x1118` seconds (1.5 to 2.5 s in the radiation of The Void), by the
+strength at that place. The next time `+0x1120` is one per field and simulation state: it stays X4's player's.
+
+Here (`pilot_transit/c_kept_field.h`, one C part for both builds): X4's compare behind the damage call becomes a call of
+an entry that first tells us the ship, the field, the two answers, the strength and the time, then makes the compare. On
+client k (k >= 2) a hit on the ship slot k's player is in, seated or on foot, is noted with the effect; the field's next
+time for this client is kept here. The next UI frame in the scope starts the effect. X4's own maker of the gate's effect,
+`0x3ca1b0`, fills the same block word for word as the field's branch does (`0xee2026`..`0xee20c7`), so it runs with the
+noted effect in place of the gate's: the two moves behind its look-up (`0x3ca422`) become a call that puts ours in while
+one is wanted. As X4: when the cockpit's part at `+0x58` is not in the picture (the view from outside), on the ship.
+
+Nothing of the step is written, no simulation draw is taken, the effect's numbers are this client's own. X4's code not
+as read, or one of the two places not X4's: the field's part stays out (`field=0/...`), the gate's goes on. A fault ends
+the field's part on this client. Row: `field=in/hits/shown/outside/held/none/gone/faults` behind `transit=`.

@@ -90,7 +90,7 @@ class ClaimTests(unittest.TestCase):
         boarding = {'CreateBoardingOperation', 'UpdateBoardingOperation', 'AddAttackerToBoardingOperation', 'UpdateAttackerOfBoardingOperation',
                     'RemoveAttackerFromBoardingOperation', 'StartBoardingOperation', 'AbortBoardingOperation'}   # the slot's own faction boards
         crew = {'PerformCrewExchange2', 'AssignHiredActor', 'ReassignPeople', 'RemovePerson', 'ReleasePersonFromCrewTransfer'}   # its own people
-        self.assertEqual(scoped, construction | ships | mods | boarding | crew)
+        self.assertEqual(scoped, construction | ships | mods | boarding | crew | {'SetFleetUnitLoadout'})   # a lost ship of its fleets
         claims = {c['name']: c for c in uib.claims()}
         self.assertTrue(scoped <= set(claims))
         self.assertTrue(all(claims[n]['family'] == 'build' and claims[n]['slots'] == 'ANY' for n in construction))

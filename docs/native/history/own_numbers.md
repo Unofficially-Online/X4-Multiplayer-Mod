@@ -112,3 +112,15 @@ numbers are 0: the first build of this took the lock of what stood at the list's
 the test program ended there. X4MP_LOOK_NUMBERS=0 changes nothing here: the list is X4's own, with or without our doors.
 
 It does not mend players who came apart by a join on an older build in the same round.
+
+## 2026-12-31: the same things with other numbers (`named`, `named_sum`)
+
+Two PCs made the same three pieces of loot and the same cues in one step, in another order (event_order.md, the same day).
+The world's sums hold names, not X4's numbers, so nothing was unlike for 12,700 steps; then the loot vanished by its age and
+`dead_ids` told of it. In most games nothing that got a swapped number dies while the test runs.
+
+`creation/named_numbers.rs` adds up, for each thing `world_created` names at the end of a step, its name mixed with its
+number (row NUMBER_STORE). `named` counts them. What has a number of this PC's own is left out. `named` alike and
+`named_sum` unlike: the same things, other numbers, from the step before that row on. Only the Rust half has it, the one in
+the library. What is made while a save loads is not in it. With dynamic sectors a PC names what it alone decides for: each
+PC's own then.

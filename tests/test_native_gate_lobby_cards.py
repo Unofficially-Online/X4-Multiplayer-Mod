@@ -52,6 +52,16 @@ class RowsForm(page.Page):
         row.callback('x4lan_lobby_mycard', 'none')
         self.assertEqual(self.requests(g)[-1], 'CARD|')
 
+    def test_a_joiner_of_a_shared_company_reads_what_the_start_does_not_bring(self):
+        lua, g = self.start()
+        for mode, host, said in (('coop', False, True), ('factions', False, False), (None, False, False), ('coop', True, False)):
+            with self.subTest(mode=mode, host=host):
+                self.show_rows(lua, g, state(phase='hosting' if host else 'waiting', host=host, slot=2, game={'players_max': 8, 'mode': mode}))
+                self.assertIn('x4lan_lobby_joinstart', self.ids(g))
+                self.assertEqual('x4lan_lobby_joinstart_company' in self.ids(g), said)
+                if said:
+                    self.assertIn('research and blueprints stay', self.row(g, 'x4lan_lobby_joinstart_company').name)
+
     def test_the_host_forms_rules(self):
         lua, g = self.start()
         self.show_rows(lua, g, state())
@@ -175,6 +185,15 @@ class NativeForm(views.Views):
         self.assertIn('Own start relations', texts)
         mine = next(c for c in drawn.of_type('dropdown') if [o.id for o in fake.lua_list(c.options)][:2] == ['none', 'card1'])
         self.assertEqual(g.props_of(mine.properties).startOption, 'card3')
+
+    def test_a_joiner_of_a_shared_company_reads_what_the_start_does_not_bring(self):
+        lua, g = self.start()
+        line = 'One shared company: its relations, research and blueprints stay as they are'
+        for mode, said in (('coop', True), ('factions', False)):
+            drawn = self.show(lua, g, state(phase='waiting', host=False, slot=2, game={'players_max': 8, 'mode': mode}))
+            self.clean(g)
+            self.assertIn('Your start', drawn.texts())
+            self.assertEqual(line in drawn.texts(), said)
 
     def test_a_tests_page_picks_go_through_the_dropdowns_own_handlers_once(self):
         # X4LS_TEST_PAGE_PICKS (lobby.py test_page_picks): the custom start by its name and the host's rule, once each
@@ -322,6 +341,14 @@ class NativeForm(views.Views):
         self.assertIn('start:eod_lostfish', cards_sent)
         self.assertNotIn('start:custom_creative', cards_sent)
         self.assertNotIn('start:custom_budgeted', cards_sent)
+        # a start the host's game cannot give is grey behind the others, with the reason, and is not sent
+        why = 'Needs Cradle of Humanity, which this server does not run'
+        gone = dict(join_row, game=dict(join_row['game'], start='x4ep1_gamestart_discover', no_starts=[{'id': 'eod_lostfish', 'why': why}]))
+        drawn_gone = self.show(lua, g, views.state_of(gone, stamp=17))
+        self.clean(g)
+        last = fake.lua_list(next(c for c in drawn_gone.of_type('dropdown')
+                                  if any(o.text == "None: the host's start" for o in fake.lua_list(c.options))).options)[-1]
+        self.assertEqual((last.text, last.active, last.mouseovertext, last.card), ('Lost Fish', False, why, None))
         # Empty saved custom starts in joiner waiting room shows the Save (Export) hint
         empty_join = dict(join_row, my_cards={'items': [], 'chosen': False, 'cards': True,
                                               'rules': {'rule': 'creative', 'budget': 0}})

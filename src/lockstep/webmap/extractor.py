@@ -747,6 +747,10 @@ def _read_json_safe(path: Path | None) -> dict | None:
         return None
 
 
+def _colour(value) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r'#[0-9a-f]{6}', value) else None
+
+
 def _finite_number(value) -> float | None:
     if isinstance(value, bool):
         return None
@@ -1151,7 +1155,7 @@ class MapStore:
                 base.update({
                     'name': lp.get('name') or base.get('name') or f'Player {sl}',
                     'faction': faction,
-                    'color': lp.get('color') or PLAYER_SLOT_COLORS[(sl - 1) % len(PLAYER_SLOT_COLORS)],
+                    'color': _colour(lp.get('color')) or PLAYER_SLOT_COLORS[(sl - 1) % len(PLAYER_SLOT_COLORS)],
                     'online': bool(lp.get('online', True)),
                     'sector_id': sid or base.get('sector_id', ''),
                     'sector_name': lp.get('sector') or (sec['name'] if sec else base.get('sector_name', '')),

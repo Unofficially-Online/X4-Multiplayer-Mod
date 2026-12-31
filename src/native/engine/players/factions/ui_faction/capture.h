@@ -82,6 +82,20 @@ static void uifac_string(uifac_writer *w, const char *s, int nullable) {
     uifac_put8(w, length);
     uifac_put(w, text, length);
 }
+/* Another faction's ID; a player's company is not one: a war between players is not a click of the faction page. */
+static void uifac_other_faction(uifac_writer *w, const char *s) {
+    const unsigned from = w->n + 1;
+    uifac_string(w, s, 0);
+    if (w->why) {
+        return;
+    }
+    const char *const id = (const char *)w->b + from;
+    const unsigned n = w->n - from;
+    if ((n == sizeof(UIFAC_HOSTS) - 1 && !memcmp(id, UIFAC_HOSTS, n)) ||
+        (n >= sizeof(UIFAC_POOL) - 1 && !memcmp(id, UIFAC_POOL, sizeof(UIFAC_POOL) - 1))) {
+        w->why = "company";
+    }
+}
 static unsigned uifac_count(uint64_t v, uifac_writer *w) {
     if (v > UIFAC_ARRAY_MAX) {
         if (!w->why) {
@@ -115,6 +129,12 @@ static int uifac_encode(const uifac_claim *c, const uint64_t *frame, uifac_write
     for (unsigned i = 0; c->spec[i] && !w->why; i++) {
         uint64_t a = uiguard_arg(frame, i);
         switch (c->spec[i]) {
+            case 'C':
+                uifac_put8(w, a != 0);
+                if (!a) {
+                    break;
+                } /* else as a component */
+                __attribute__((fallthrough));
             case 'I':
                 if (!a || !uirep_component(a) || !uirep_check_of(a)) {
                     w->why = "unmapped";
@@ -124,6 +144,15 @@ static int uifac_encode(const uifac_claim *c, const uint64_t *frame, uifac_write
                     uifac_put(w, ref, UIREP_REF);
                 }
                 break;
+            case 'U':
+            case 'u':
+                if (!uifac_unit_company(a) && (a || c->spec[i] == 'U')) {
+                    w->why = "unmapped";
+                    break;
+                }
+                uifac_put32(w, (uint32_t)a);
+                uifac_put32(w, (uint32_t)(a >> 32));
+                break;
             case 'r':
             case 'i':
                 uifac_put32(w, (uint32_t)a);
@@ -132,6 +161,26 @@ static int uifac_encode(const uifac_claim *c, const uint64_t *frame, uifac_write
             case 'F':
                 uifac_string(w, (const char *)(uintptr_t)a, 0);
                 break;
+            case 'X':
+                uifac_other_faction(w, (const char *)(uintptr_t)a);
+                break;
+            case 'w': {
+                char reason[UIFAC_STRING_MAX + 1];
+                unsigned length = 0;
+                if (!uifac_cstr((const char *)(uintptr_t)a, reason, &length) ||
+                    strcmp(reason, UIFAC_WAR_REASON)) {
+                    w->why = "no_war";
+                }
+                break;
+            }
+            case 'v': {
+                const float step = UIFAC_WAR_STEP;
+                const uint32_t given = uifac_xmm(frame, i);
+                if (memcmp(&given, &step, sizeof(given))) {
+                    w->why = "no_war";
+                }
+                break;
+            }
             case 'b':
                 uifac_put8(w, (a & 0xffu) != 0);
                 break;
@@ -147,7 +196,25 @@ static int uifac_encode(const uifac_claim *c, const uint64_t *frame, uifac_write
                 }
                 break;
             case 'n':
+            case 'H':
                 break;
+            case 'h': {
+                double asked = 0;
+                memcpy(&asked, (const unsigned char *)frame - 0x40 + 16 * i, sizeof(asked));
+                if (!(asked > 0 && asked <= UIFAC_PAD_HOLD)) {
+                    w->why = "duration";
+                }
+                break;
+            }
+            case 'P': {
+                uint32_t place[UIFAC_PLACE];
+                if (uifac_read((const void *)(uintptr_t)a, place, sizeof(place), w)) {
+                    for (unsigned e = 0; e < UIFAC_PLACE; e++) {
+                        uifac_put32(w, place[e]);
+                    }
+                }
+                break;
+            }
             case 'B': {
                 uifac_blacklist b;
                 if (!uifac_read((const void *)(uintptr_t)a, &b, sizeof(b), w)) {
@@ -203,9 +270,30 @@ static int uifac_encode(const uifac_claim *c, const uint64_t *frame, uifac_write
                 if (!uifac_read((const void *)(uintptr_t)a, &l, sizeof(l), w)) {
                     break;
                 }
-                uifac_string(w, l.file, 1);
+                uifac_string(w, l.file, 0); /* X4 reads it without a look */
                 uifac_string(w, l.icon, 1);
                 uifac_put8(w, l.ispersonal != 0);
+                break;
+            }
+            case 'q': /* with the orders of this player's this PC has seen made, as an event of the queue family */
+                if (a > UINT32_MAX) {
+                    w->why = "index";
+                    break;
+                }
+                uifac_put32(w, (uint32_t)a);
+                uifac_put32(w, uirep_q_own_applied());
+                break;
+            case 'W': {
+                const unsigned n = uifac_count((uint32_t)uiguard_arg(frame, i + 1), w);
+                uifac_put8(w, n);
+                for (unsigned e = 0; e < n && !w->why; e++) {
+                    uifac_weapon v;
+                    if (!uifac_read((const uifac_weapon *)(uintptr_t)a + e, &v, sizeof(v), w)) {
+                        break;
+                    }
+                    uifac_string(w, v.id, 0);
+                    uifac_put8(w, v.active != 0);
+                }
                 break;
             }
             case 'O': {
@@ -310,9 +398,15 @@ static int uifac_claim_decide(unsigned index, const uint64_t *frame, uint64_t *r
     }
     unsigned slot = pstk_capture_slot;
     void *faction = NULL;
-    *ret = 0;
+    const int record_of = c->spec[0] == 'H'; /* captured or refused: the page reads the struct */
+    *ret = record_of ? uiguard_empty_record(index, frame) : 0;
     if (slot < 1 || slot > PILOT_SLOTS) {
         uifac_note(c->name, "slot");
+        return 1;
+    }
+    /* X4's page asks for its pad every 4 s: the last word of this PC still holds it. */
+    const int pad = !strcmp(c->spec, "Ih");
+    if (pad && uiguard_arg(frame, 0) == uifac_pad && stats.issued < uifac_pad_again) {
         return 1;
     }
     if (c->entity) {
@@ -352,7 +446,15 @@ static int uifac_claim_decide(unsigned index, const uint64_t *frame, uint64_t *r
     if (token && !answerer) {
         ++uifac_token_seq;
     }
+    if (pad) {
+        uifac_pad = uiguard_arg(frame, 0);
+        uifac_pad_again = stats.issued + UIFAC_PAD_AGAIN;
+    } else if (!strcmp(c->name, "RemoveDockingBayReservation")) {
+        uifac_pad = 0;
+    }
     InterlockedIncrement64(&uifac_captured);
-    *ret = c->pred == UIFAC_PRED_TOKEN ? token : c->pred == UIFAC_PRED_TRUE ? 1 : 0;
+    if (!record_of) {
+        *ret = c->pred == UIFAC_PRED_TOKEN ? token : c->pred == UIFAC_PRED_TRUE ? 1 : 0;
+    }
     return 1;
 }

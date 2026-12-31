@@ -26,7 +26,7 @@ static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *
             *(volatile float *)(result + 0x20) = -1.0f;
             *(unsigned char *volatile *)(result + 0x28) = NULL;
             ++hitn_suppressed_in;
-            hitn_kept_touch(e, bullet, target_slot, tick);
+            hitn_kept_touch(e, bullet, result, target_slot, tick);
             hitn_through_blanked(original, system, result, origin, ray, tail);
             if (hitn_log_on()) {
                 hitn_log_behind(e, result, tick);

@@ -331,3 +331,18 @@ play that maker was the UI's by the table; before the seal the table's bodies ar
 
 Now an allocation under that constructor takes the ui list in the load too. The constructor a save uses (`0xe186c0`) runs on
 every PC alike and stays shared. `RUNTIME_IDS_UI_ELEMENTS ... load_maps=N` counts them: 0 on a PC with the radar off.
+
+## 2026-12-31: a dock door's listener takes its number in the order of the walk (X4MP_NUMBER_TURN)
+
+Found by reading, behind four steps of a long game in which one taker had another key on the two PCs while the numbers,
+the deaths and the world stayed alike. The taker is X4's DockDoorStateListener (constructor `0x116e9d0`), made in
+Container::Move (`0x41a430`) when a dock's door begins to open or to shut. Since stations are moved on helper threads it is
+the one thing seen there that asks for a shared number without ComponentFactory::Create, whose entry waits until every
+item before its own has finished. In one of those steps the taker's place among the eight of the step was worked out from
+the row's `seq`: the last one on both PCs. So the other key was only the other thread. But two such doors on two stations
+in one step would take their numbers in the order in which the threads got there. No game has shown that: about a dozen
+listeners in 12,300 steps, never two in one step.
+
+Now the listener waits its turn as Create does. `fm_n` counts the numbers taken inside batches, `fm_n_doors` the listeners,
+`fm_n_waits` those that came before their turn, and `fm_n_early` everybody else who did, with the last one's place in X4
+(`fm_n_who`): it has to be 0. X4MP_NUMBER_TURN=0 (the host's, for all) is the old way.

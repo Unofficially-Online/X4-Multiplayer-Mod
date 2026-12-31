@@ -22,6 +22,7 @@ PILOT_BYTES, PILOT_VERSION = 28, 1
 HITS_MAX, HIT_WINDOW = 14, 24
 LOT_VERSION, LOT_HEAD, LOT_TARGET, LOT_CLAIM, LOT_SPREAD = 2, 4, 8, 16, 31
 HIT_BYTES, HIT_VERSION, HITS_OLD_MAX = 26, 1, 8               # the first form of a claim: read only (recorded games)
+NAMES_VERSION, NAMES_HEAD, NAMED_MAX, NAMES_PLACES, NAMES_WORDS = 3, 4, 32, 128, 4096   # hits named by their shot's touch (hit_native/names.h)
 INCOMING, OUTGOING = 1, 2
 KIND = {'pilot': 0x01, 'chat': 0x43, 'hits': 0x48, 'join': 0x4a, 'navmesh': 0x4e, 'octree': 0x4f, 'orders': 0x50, 'stock': 0x53,
         'ui': 0x55, 'save': 0x56, 'ffi': 0x58, 'hybrid': 0x59, 'mapview': 0x5a, 'ids': 0x49}
@@ -303,12 +304,33 @@ def _decode_lot(b):
     return claims
 
 
+def _decode_names(b):
+    """Hits named by their shot's touch: the step and the place in that step's list; a lot of the others may follow."""
+    count, more, used = b[0], b[1] & 15, NAMES_HEAD + 2 * b[0]
+    if count > NAMED_MAX or more > 1 or (len(b) < used + 2 if more else len(b) != used):
+        raise Refused('length')
+    first, claims, last = int.from_bytes(b[2:4], 'little'), [], -1
+    for i in range(count):
+        word = int.from_bytes(b[NAMES_HEAD + 2 * i:][:2], 'little')
+        if word >= NAMES_WORDS or word <= last:
+            raise Refused('claim')
+        last = word
+        claims.append({'kind': INCOMING, 'observe16': (first + word // NAMES_PLACES) & 0xffff, 'place': word % NAMES_PLACES})
+    if more:
+        if b[used + 1] >> 4 != LOT_VERSION:
+            raise Refused('length')
+        claims += _decode_lot(b[used:])
+    return claims
+
+
 def decode_hits(text):
     b = _bytes(text)
     if len(b) < 2 or not b[0]:
         raise Refused('length')
     if b[1] >> 4 == LOT_VERSION:
         return _decode_lot(b)
+    if b[1] >> 4 == NAMES_VERSION:
+        return _decode_names(b)
     if b[0] > HITS_OLD_MAX or len(b) != 1 + b[0] * HIT_BYTES:
         raise Refused('length')
     claims, seen = [], set()

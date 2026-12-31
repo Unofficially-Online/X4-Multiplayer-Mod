@@ -12,11 +12,12 @@ use super::super::ui_guard_table::{self, Entry};
 use super::state::STATE;
 use super::types::{
     ALL_GROUPS, ARG_TEXT, ARGS_NONE, ARGS_SIGNAL, ARGS_TEXT, ARGS_UI_EVENT, ENTRIES, GROUPS, JUMP_BYTES,
-    KIND_FFI, KIND_LUA, MAX, PIN_WHY_BYTES, RET_STRING, RET_STRUCT, RET_ZERO, RING, STUB,
+    KIND_FFI, KIND_LUA, MAX, PIN_WHY_BYTES, RET_STRING, RET_STRUCT, RET_ZERO, RING, STUB, WAIT_ARMED,
+    WAIT_OFF, WAIT_ON, WAIT_OVER,
 };
 use super::{
     args_read, calls_resolve, claims_set, guard_arm, hooks_count, hooks_install, hooks_restore, hooks_verify,
-    lua_export, passes_resolve, pins_verify, status_write,
+    lua_export, passes_resolve, pins_verify, status_write, wait_resolve,
 };
 
 /// A claiming family's handler (uiguard_claim_handler): 1 = handled, `*ret` its answer.
@@ -171,6 +172,12 @@ x4::c_api! {
         uiguard_ring_lost: Volatile<i64> = STATE.counts.ring_lost;
         uiguard_allowed: Volatile<i64> = STATE.counts.allowed;
         uiguard_refused_by: [Volatile<i64>; 320] = STATE.counts.refused_by;
+        uiguard_wait: c_int = STATE.wait;
+        uiguard_wait_groups: c_uint = STATE.wait_groups;
+        uiguard_wait_only: [u8; 320] = STATE.wait_only;
+        uiguard_wait_calls: [Volatile<i64>; 320] = STATE.wait_calls;
+        uiguard_wait_refused: [Volatile<i64>; 320] = STATE.wait_refused;
+        uiguard_wait_late: Volatile<i64> = STATE.wait_late;
         uiguard_count: c_uint = STATE.count;
         uiguard_region: Address = STATE.region;
         uiguard_region_size: usize = STATE.region_size;
@@ -185,6 +192,8 @@ x4::c_api! {
             claims_set::clear_claims(handler);
         fn uiguard_pins() -> c_int = flag(pins_verify::verify_pins());
         fn uiguard_arg(frame: *const u64, i: c_uint) -> u64 = args_read::read_arg(frame_of(frame), i);
+        fn uiguard_empty_record(index: c_uint, frame: *const u64) -> u64 =
+            calls_resolve::write_empty_record(index, frame_of(frame));
         #[hook] fn uiguard_decide(index: u64, frame: *const u64) -> c_int =
             calls_resolve::resolve_call(index, frame_of(frame));
         fn uiguard_install() -> c_int = flag(hooks_install::install_entries());
@@ -195,6 +204,11 @@ x4::c_api! {
         fn uiguard_restore() = hooks_restore::restore();
         fn uiguard_arm_using(groups: c_uint) -> c_int = flag(guard_arm::arm_using(groups));
         fn uiguard_arm(groups: c_uint) -> c_int = flag(guard_arm::arm(groups));
+        fn uiguard_arm_wait(groups: c_uint) -> c_int = flag(wait_resolve::arm_wait(groups));
+        fn uiguard_admit_wait() = wait_resolve::admit_wait();
+        fn uiguard_end_wait() -> c_int = flag(wait_resolve::end_wait());
+        fn uiguard_wait_status(out: *mut c_char, capacity: usize) -> c_int =
+            wait_resolve::write_wait(&mut Row::begin_c(out, capacity));
         fn uiguard_refusals_text(out: *mut c_char, capacity: usize) -> c_int = refusals_text(out, capacity);
         fn uiguard_status(out: *mut c_char, capacity: usize) -> c_int =
             status_write::write_status(&mut Row::begin_c(out, capacity));
@@ -202,6 +216,8 @@ x4::c_api! {
     lua {
         lua_ui_guard_pins = lua_export::ui_guard_pins;
         lua_ui_guard = lua_export::ui_guard;
+        lua_ui_guard_wait = lua_export::ui_guard_wait;
+        lua_ui_guard_wait_status = lua_export::ui_guard_wait_status;
         lua_ui_guard_status = lua_export::ui_guard_status;
         lua_ui_guard_refusals = lua_export::ui_guard_refusals;
     }
@@ -215,6 +231,7 @@ x4::c_api! {
         fn replaying() -> c_long = "InterlockedCompareExchange(&uirep_replaying, 0, 0)";
         fn probe_frame() -> c_long = "InterlockedCompareExchange(&rid_probe_frame, 0, 0)";
         fn local_phase() -> c_int = "uirep_local_phase()";
+        fn wait_asks(caller: u64) -> c_int = "uiguard_wait_asks(caller)";
         fn issued() -> u64 = "(uint64_t)stats.issued";
         fn pilot_stop() -> u64 = "pilot_stop";
         fn ui_thread() -> c_uint = "(unsigned)ui_thread";
@@ -248,6 +265,10 @@ x4::c_api! {
         UIGUARD_ARGS_TEXT = ARGS_TEXT;
         UIGUARD_ENTRIES = ENTRIES;
         UIGUARD_STUB = STUB;
+        UIGUARD_WAIT_OFF = WAIT_OFF;
+        UIGUARD_WAIT_ARMED = WAIT_ARMED;
+        UIGUARD_WAIT_ON = WAIT_ON;
+        UIGUARD_WAIT_OVER = WAIT_OVER;
     }
     layouts {
         type uiguard_entry = Entry {

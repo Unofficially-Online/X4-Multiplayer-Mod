@@ -132,7 +132,8 @@ pub fn encode(claim: &Claim, frame: Address, w: &mut Writer) -> bool {
                     w.why = CText::of(c"task");
                 }
             }
-            b'u' => u64(w, a),
+            b'U' if c_api::unit_company(a).is_null() => w.why = CText::of(c"unmapped"),
+            b'U' | b'u' => u64(w, a),
             b'b' => u8(w, (a & 0xff) as u32),
             b's' => string(w, at, false),
             b'z' => {

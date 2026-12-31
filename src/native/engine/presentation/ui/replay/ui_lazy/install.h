@@ -85,7 +85,7 @@ static int ul_arm(int mode) {
     for (unsigned i = 0; i < UL_TARGETS; i++) {
         ul_other[i] = 0;
     }
-    ul_blocked = ul_unmapped = ul_unkeyed = 0;
+    ul_blocked = ul_unmapped = ul_unkeyed = ul_early = 0;
     memset(ul_keyed, 0, sizeof(ul_keyed));
     ul_rows = 0;
     ul_failures = 0;

@@ -88,7 +88,7 @@ static void *test_vsc_ctor(void *self, void *name, uint64_t unused, uint32_t a, 
     if (vsc_mock.ctor_fail) {
         return NULL;
     }
-    memset(self, 0, 0x50);
+    memset(self, 0, X4_OFF_PHYSICS_SCENE_SYNC_BODIES); /* and what stood behind it stays, as in X4 */
     return self;
 }
 static void *test_vsc_allocate(size_t size) {
@@ -388,6 +388,9 @@ static void test_view_scenes_spare(void *b) {
     test_vsc_views(0, 1, 2, 3);
     vsc_latch(1);
     assert(!vsc_blocked_now && vsc_grown == 3 && vsc_entries[2].sector && vsc_entries[3].scene);
+    for (unsigned k = 0; k < 3; k++) { /* a scene made later in a game has X4's sync byte set as well */
+        assert(((unsigned char *)vsc_extra[k])[X4_OFF_PHYSICS_SCENE_SYNC_BODIES] == 1);
+    }
     assert(!vsc_entries[3].sector && !vsc_entries[4].scene); /* three held, and the free one */
     assert(SetEnvironmentVariableA("X4LS_SCENE_START", NULL) && vsc_extra_count() == 13);
     pilot_slot_count = saved_slots;
@@ -435,6 +438,23 @@ static void test_view_scenes(void) {
         vsc_mock.ctor_fail = 1;
         assert(!vsc_create() && vsc_mock.ctors == 1);
         vsc_mock.ctor_fail = 0;
+        vsc_mock.ctors = 0;
+        /* X4 leaves +0x4b as the memory was: 0 here, anything there. Every new scene has it set; B is X4's. */
+        unsigned char *const sync[2] = {test_vsc_scene_store[1] + X4_OFF_PHYSICS_SCENE_SYNC_BODIES,
+                                        test_vsc_scene_store[2] + X4_OFF_PHYSICS_SCENE_SYNC_BODIES};
+        for (int on = 0; on < 2; on++) {
+            assert(SetEnvironmentVariableA("X4MP_SCENE_SYNC", on ? NULL : "0"));
+            vsc_created = 0;
+            vsc_synced = vsc_sync_found = 0;
+            vsc_mock.ctors = 0;
+            *sync[0] = 0;
+            *sync[1] = 0xa5;
+            assert(vsc_create() && vsc_sync_found == 1 && vsc_synced == (on ? 2u : 0u));
+            assert(*sync[0] == on && *sync[1] == (on ? 1 : 0xa5));
+            assert(!test_vsc_scene_store[0][X4_OFF_PHYSICS_SCENE_SYNC_BODIES]);
+        }
+        *sync[0] = *sync[1] = 0;
+        vsc_created = 0;
         vsc_mock.ctors = 0;
         assert(vsc_create() && vsc_mock.ctors == 2 && vsc_created);
         assert(!memcmp(vsc_mock.name, "Cutscene\0", 9) && vsc_mock.name_size == 8 &&

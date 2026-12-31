@@ -89,3 +89,12 @@ UI_BUILD_STATUS: `plot=` sizes asked for / counted from an own size on its way /
 halves of the plot resized last. Not covered: two players of one company at the same plot in the same moment, one making
 it smaller while the other's building plan is on its way (the smallest size is asked in the menu alone, as in X4). The
 native Linux half sends X4's own call as before.
+
+## The loadout of a lost ship (30 December 2026)
+
+"Edit" of a ship that waits to be built again opens the ship configuration in the mode upgradefleetunit; its Confirm calls
+SetFleetUnitLoadout (0x2000a0: the unit's number, the macro's name, a UILoadout2). No family had it: thrown out by the UI guard
+for every player. It is the last claim of this family (`UsL`), in the slot's faction scope as a build is. `U` is the unit's
+number, alike on every PC; the company is the one whose fleet lists it in X4's map of the fleets (the faction family's
+`uifac_unit_company`): no such unit at the click is refused (unmapped), at the apply skipped (gone, or owner for another
+company's).

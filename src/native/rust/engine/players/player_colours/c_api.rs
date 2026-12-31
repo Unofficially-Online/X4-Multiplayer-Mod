@@ -184,7 +184,7 @@ x4::c_api! {
         pcol_map_installed: c_int = STATE.icon_installed;
         pcol_hud_refused: c_int = STATE.hud_refused;
         pcol_count: Volatile<c_long> = STATE.count;
-        pcol_rgb: [u32; 17] = STATE.rgb;
+        pcol_rgb: [u32; 25] = STATE.rgb;
         pcol_chunk_size: usize = STATE.chunk_size;
         pcol_hud_ok: Volatile<c_long> = STATE.hud_ok;
         pcol_sets: Volatile<i64> = STATE.sets;

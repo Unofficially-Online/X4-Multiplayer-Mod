@@ -44,3 +44,13 @@ without a parked host), and the gate stops (245, why=extra_frames) when it finds
 
 The site lies inside the midstep module's pin of this code, so its bytes are the same on 9.00 and the hotfix at the
 same distance from the pin's start.
+
+## The menus and the walk rest, too (29 December)
+
+A server on a rented machine (a new game, six processors, no graphics card) took 12.6 ms for a step; 2.9 of them were the
+MoveWorker's slot 10, 4.6 of 28.6 on a busy save. In it X4 moved its menus and HUD (2.1 and 2.5 ms, on the helper), walked
+the scene for the player's camera (1.1 and 2.2 ms, beside it) and drew the menus. The native Linux port's parked server had
+long left the menus out and stayed in step. `parked/rest.rs` does it here: the probe's step runs ahead of X4's UI move by
+itself since `X4MP_PIPE_HUD`, so the move can stay away without a player's command missing. The first 300 steps rest
+nothing, and one step in 16 does it all as ever: X4 takes an ended shake off the player's camera nowhere but in the walk, so
+without any walk the chain would grow with every hit on the server's own ship.

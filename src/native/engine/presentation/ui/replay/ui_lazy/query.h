@@ -103,10 +103,25 @@ static int ul_display_rva(uint32_t rva) {
 
 /* ---- The decision ---- */
 
-/* 1: a UI query in an admitted frame that 'block' skips; 0: run natively. */
+/* 1: X4's menus or their Lua ask before the first step, on the main thread, while the MoveWorker loads the world
+ * (ui_guard/c_kept.h). An update they made then would be made on this PC alone. The load's own calls come on the
+ * MoveWorker. No row: the identities are being read. */
+static int ul_before_steps(void) {
+    if (ul_mode < UL_BLOCK || !boot_mode || boot_phase >= 3 || GetCurrentThreadId() != main_thread) {
+        return 0;
+    }
+    uint32_t chain[UL_CHAIN];
+    int display = 0;
+    if (!(ul_from_lua_fn ? ul_from_lua_fn : ul_stack_from_lua)(chain, &display) && !display) {
+        return 0;
+    }
+    ++ul_early;
+    return 1;
+}
+/* 1: a UI query in an admitted frame, or before the first one, that 'block' skips; 0: run natively. */
 static int ul_ui_query(unsigned target, const void *container, uint64_t a1, uint64_t a2) {
     if (!ul_mode || !(stats.active && boot_phase == 3)) {
-        return 0;
+        return ul_before_steps();
     }
     int window = ul_window_to && stats.issued >= ul_window_from && stats.issued <= ul_window_to;
     if (GetCurrentThreadId() != ui_thread) {

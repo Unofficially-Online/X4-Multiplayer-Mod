@@ -163,6 +163,27 @@ static void test_faction_notices(void) {
         fnot_p3(p1, ev, 2.0, 1);
         assert(tfn_n == 1);
         tfn_expect_post(0, p1, 1);
+        /* slot 8 seated: X4's queue tells those scripts a second later, so not now as well; one due now is told now, and
+         * so is a later one while the deliveries are not ours: the queue would tell nobody */
+        const int more_was = pvehk_events_more;
+        pslots[8].seated = 1;
+        pvehk_events_more = 0;
+        tfn_n = 0;
+        assert(fnot_q4(tfn_npc) == tfn_npc_faction && fnot_q5(tfn_stations[1]) == tfn_player_faction);
+        fnot_p3(p1, ev, 2.0, 1);
+        assert(tfn_n == 2 && tfn_calls[0].what == 1 && tfn_calls[0].slot == 8);
+        pvehk_events_more = 1;
+        tfn_n = 0;
+        assert(fnot_q4(tfn_npc) == tfn_npc_faction && fnot_q5(tfn_stations[1]) == tfn_player_faction);
+        fnot_p3(p1, ev, 2.0, 1);
+        assert(tfn_n == 1);
+        tfn_expect_post(0, tfn_players[8], 1);
+        tfn_n = 0;
+        assert(fnot_q4(tfn_npc) == tfn_npc_faction && fnot_q5(tfn_stations[1]) == tfn_player_faction);
+        fnot_p3(p1, ev, 0.0, 1);
+        assert(tfn_n == 2 && tfn_calls[0].what == 1 && tfn_calls[0].slot == 8);
+        pvehk_events_more = more_was;
+        pslots[8].seated = 0;
         pilot_slots[7].object = pilot8_was;
     }
     /* the paid plot's question never answers (a help hint of this client follows that post): X4's owner, no record */
@@ -266,7 +287,7 @@ static void test_faction_notices(void) {
         uitrade_owner_fn = saved_uitrade_owner;
         fnot_owner_test = tfn_owner;
     }
-    assert(fnot_moved == 7 && fnot_forwarded == 6 && !fnot_unscoped);
+    assert(fnot_moved == 10 && fnot_forwarded == 8 && !fnot_unscoped);
     fnot_owner_test = NULL;
     fnot_cell_test = NULL;
     fnot_post_test = NULL;

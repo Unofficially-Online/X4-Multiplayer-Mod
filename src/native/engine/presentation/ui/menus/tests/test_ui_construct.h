@@ -1178,6 +1178,11 @@ static void test_ui_construct(void) {
         /* a factions slot 2+'s menus see its own faction as "player": its capture's mark names the faction's ID */
         assert(uibuild_task_mark(0x31, "x4lan_player2") == uibuild_task_mark(0x531, NULL) &&
                uibuild_task_mark(0x31, NULL) != uibuild_task_mark(0x531, NULL));
+        /* ... and player 1's under its own ID: player 2 takes player 1's order at player 2's yard back (row 361) */
+        assert(uibuild_task_mark(0x531, "x4lan_player2") == uibuild_task_mark(0x31, NULL));
+        assert(!strcmp(uibuild_task_company("argon", "x4lan_player2"), "argon") &&
+               !strcmp(uibuild_task_company("x4lan_player3", "x4lan_player2"), "x4lan_player3") &&
+               !uibuild_task_company(NULL, "x4lan_player2"));
         memcpy(tasks + UIBUILD_TASK_STRIDE + 8, &v[2], 8); /* no running tasks */
         static const uint64_t clicked[3] = {0x511, 0x512, 0x30}, here[3] = {0x521, 0x522, 0x40};
         tco_queue_set(clicked, 3);

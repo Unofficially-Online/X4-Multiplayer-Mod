@@ -68,6 +68,31 @@ static const uifac_claim uifac_claims[] = {
         {"SetRelationBoostToFaction", "IFsffd", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
         /* The scripts consult these shared flags when a ship requests orders. */
         {"SetNotificationTypeEnabled", "sb", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, -1},
+        /* "Enable / Disable Lost Ship Replacement" of a fleet's leader, and the calls about a ship that waits to be
+         * built again (a fleet unit): taken off the list, given another commander, group or role. */
+        {"SetFleetManagement", "Ib", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        {"RemoveFleetUnit", "U", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, -1},
+        {"SetFleetUnitCommander", "UCui", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 1},
+        {"AddFleetUnitSubordinate", "UCui", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 1},
+        {"SetFleetUnitSubordinateGroupAssignment", "Uis", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, -1},
+        {"ReassignControllableToFleetUnit", "IUi", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        /* "Position Defence" of a wing's group: the place it holds, in any sector (0: none), also dragged on the
+         * map; and its ships back to the commander. */
+        {"SetSubordinateGroupProtectedLocation", "IiCP", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        {"ReleaseDetachedSubordinateGroup", "Ii", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        /* A fleet's logo: every logo clicked in the menu, and the one before it when the menu is left without a choice. */
+        {"SetFleetLogo", "IL", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        /* The faction page's "Declare war", that one step alone: whether it is due yet and the call itself are the Lua half's. */
+        {"SetFactionRelationToPlayerFaction", "Xwv", UIFAC_RET_LUA, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, -1},
+        /* The weapons a ship or a station may use, for one of its orders or by default: the whole list as the menu has it. */
+        {"SetAllowedWeaponSystems", "IqbWn", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        /* The pad a ship is asked out of a dock's store onto: X4's page asks for it every 4 s, one word holds it longer; and the
+         * pad given back, before the ship is asked for. */
+        {"SetDockingBayReservation", "Ih", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        {"RemoveDockingBayReservation", "I", UIFAC_RET_VOID, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 0},
+        /* The formation of a wing: X4 answers with the shape's numbers, which the page then gives every ship of the wing: the
+         * Lua half does both. The page itself is answered with no shape. */
+        {"SetFormationShape", "HIs", UIFAC_RET_LUA, UIFAC_PRED_VOID, UIFAC_K_NONE, 0, 1},
 };
 
 /* ---- X4's readers of a rule ---- */
@@ -104,3 +129,4 @@ _Static_assert(sizeof(uifac_fsetting) == 24 && sizeof(uifac_fightrule) == 32 &&
 _Static_assert(sizeof(uifac_traderule) == 40 && __builtin_offsetof(uifac_traderule, iswhitelist) == 32,
                "TradeRuleInfo");
 _Static_assert(sizeof(uifac_logo) == 24 && sizeof(uifac_supply) == 16, "UILogo, SupplyOverride");
+_Static_assert(sizeof(uifac_weapon) == 24 && __builtin_offsetof(uifac_weapon, active) == 16, "WeaponSystemInfo");

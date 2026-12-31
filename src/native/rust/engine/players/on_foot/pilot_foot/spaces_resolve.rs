@@ -52,6 +52,18 @@ pub fn canon_lock() -> bool {
         .is_some_and(|lock| lock != 0)
 }
 
+/// The menus, the map and the locks of this client's own that hold the controls: X4's count, without the canonical
+/// player's eject on a client of slot 2..N.
+fn own_holds() -> u32 {
+    let share = at(player_controller::global::CONTROLS_DEACTIVATION_COUNT.rva).load_plain::<u32>();
+    if c_api::capture_slot() >= 2 && share != 0 && canon_lock() { share - 1 } else { share }
+}
+
+/// This client's own slot flies its ship by hand: it holds its controls, and nothing of this client's holds them back.
+pub fn own_flies() -> bool {
+    own_seated() && own_holds() == 0
+}
+
 /// A SPACE edge on this client that is not to be recorded as its slot's (true), or one that is (false)
 /// (pfoot_space_foreign).
 pub fn space_foreign(active: bool) -> bool {
@@ -71,10 +83,7 @@ pub fn space_foreign(active: bool) -> bool {
         true // another slot's stand-up or sit-down, replayed in its scope
     } else {
         // The edge of another slot's change arrives outside every scope: who holds controls now tells.
-        let mut share = at(player_controller::global::CONTROLS_DEACTIVATION_COUNT.rva).load_plain::<u32>();
-        if own >= 2 && share != 0 && canon_lock() {
-            share -= 1; // the canonical player's eject holds that one
-        }
+        let share = own_holds();
         let holds = if own >= 2 { own_seated() } else { c_api::canonical_has_controller() != 0 };
         if !active {
             // Whatever clears the enabled byte outside a scope is X4 acting for its own player: client 1 only.
@@ -83,7 +92,9 @@ pub fn space_foreign(active: bool) -> bool {
                 && (own >= 2
                     || at(player_controller::global::INPUT_CONTROLS_STARTED.rva).load_plain::<u8>() != 0)
         } else {
-            scope == 0 && !holds
+            // X4 asks for the contexts (0xd9cc30) only while nothing holds the controls back: under this client's own
+            // open map or menu the edge comes of another slot's seat, taken in that slot's scope.
+            scope == 0 && (!holds || share != 0)
         }
     };
     if foreign {

@@ -51,6 +51,26 @@ pub(crate) fn holder(player: u32) -> Address {
     c_api::player(held_by(player, STATE.open.get()))
 }
 
+/// The blueprints and the research of two player objects change places, nothing else of theirs; whoever does it does it again
+/// when the question is answered (`company_accounts::yards`).
+pub(crate) fn exchange_libraries(a: Address, b: Address) {
+    swap::<LIBRARY_BYTES>(a, b, player::BLUEPRINTS);
+}
+
+/// Two lists, blueprints and research.
+pub(crate) type Library = [u8; LIBRARY_BYTES];
+
+/// That of a player who knows nothing: both lists without a place in memory.
+pub(crate) const NO_LIBRARY: Library = [0; LIBRARY_BYTES];
+
+/// The same with a library that no player object has.
+pub(crate) fn exchange_library_with(a: Address, other: &mut Library) {
+    let part = a.offset(player::BLUEPRINTS);
+    let held = part.load_plain::<Library>();
+    part.store_plain(*other);
+    *other = held;
+}
+
 /// Player 1 and slot k's player exchange libraries until `close(k)`; true when this call did it (rsch_open_for).
 pub fn open_for(k: u32) -> bool {
     let p1 = c_api::player(1);

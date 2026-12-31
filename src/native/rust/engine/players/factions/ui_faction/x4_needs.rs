@@ -8,6 +8,14 @@ pub const NOTIFICATION_MANAGER: u32 = 0x6cf1790;
 /// Offset of the enabled and explicitly set flag pair pointer within a node.
 pub const FLAGS: usize = 0xf0;
 
+/// The global that points at the head of X4's map of the fleets. Every claim that names a fleet unit is a function that
+/// works on it, pinned whole by its guard entry.
+pub const FLEETS: u32 = 0x6cf1870;
+/// Of a node of that map: its fleet's company.
+pub const FLEET_COMPANY: usize = 0x30;
+/// Of a node of that map: its fleet units' numbers, from and to.
+pub const FLEET_UNITS: [usize; 2] = [0x38, 0x40];
+
 /// A notification function pinned to its complete base-build byte range.
 pub const SET_NOTIFICATION: Pin = Pin {
     rva: 0x1b8830,

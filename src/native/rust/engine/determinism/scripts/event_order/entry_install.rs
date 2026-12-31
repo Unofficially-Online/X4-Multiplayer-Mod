@@ -55,6 +55,7 @@ pub fn arm() -> bool {
         return false;
     }
     state::installed.set(1);
+    state::read_switch();
     state::publish_armed();
     true
 }

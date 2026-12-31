@@ -124,6 +124,25 @@ it (U::DefuseBombAction, 0x359ac0), detach it (U::DetachBombAction, 0x358fc0). I
 verdict row). Each acts as X4's player: slot 1's canonically, slot k's in its scope (its player is X4's player there),
 on every client at the same tick; the suit's launcher throws the bombs (pilot_bomb).
 
+## Switches in the ring menu (31 Dec)
+
+Six refused presses in three players' games of 0.29.7 (the line "That is not shared between the players yet"): the
+status row's `last=` names the kind behind each: three times match speed (2b848f8), three times a laser tower's on and
+off (2ab9908); in one game it is the last press of a game that had a single refusal. Neither had a verdict row. All 43
+kinds of X4's actions were then compared with the rows: a navigation beacon, a resource probe, a satellite and any
+other switchable thing were refused the same way. The five devices share one execute (0x363d50): off when the thing is
+on, else on, at the running step's time. X4 allows it only for a thing the player's faction owns
+(the switchable thing: any that works), so slot k's apply runs with slot k's company in the player faction's place;
+with one shared company nothing changes. Match speed (0x366cf0) ends in what its key does (state 0x5b, 0xd9cd00), on
+the flag and the set speed each slot has of its own.
+
+The status row counts them by what X4 answered: `switches=applied:stale:refused`. Stale is a press nobody asked X4 about
+(another action there by then, a player outside its scope), refused one X4 was asked about and said no to: the container's
+perform (0x3508e0) hands the action's own answer back.
+
+A refused press of this menu names its kind in the guard's row now, as the crosshair's does (`args=action/class...`).
+Still refused, no scene yet: TowObjectAction, EjectRecyclableAction, ProcessRecyclableAction.
+
 ## Go to Ship (5 Dec)
 
 Several players on one ship. The docked menu's "Go to Ship" (menu_docked.lua, offered to a player on foot) and the

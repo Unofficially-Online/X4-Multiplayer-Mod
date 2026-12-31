@@ -81,7 +81,15 @@ static void test_minimize_native_image(void) {
     assert(!minimize_installed && minimize_owned() && minimize_pins());
     test_minimize_sites(site, pause);
     test_leave_sites(leave);
-    assert(minimize_pins() && minimize_arm() && minimize_installed && minimize_owned() && minimize_arm());
+    /* The window is left already: X4's flags go, the one its way back asks for stays; a second call leaves all as it is. */
+    unsigned char *suspended = X4P(MINIMIZE_SUSPEND), *paused = X4P(MINIMIZE_PAUSED), *hidden = X4P(MINIMIZE_HIDDEN);
+    const unsigned char flags_before[3] = {*suspended, *paused, *hidden};
+    const unsigned found_before = minimize_found;
+    *suspended = *paused = *hidden = 1;
+    assert(minimize_pins() && minimize_arm() && minimize_installed && minimize_owned());
+    assert(!*suspended && !*paused && *hidden == 1 && minimize_found == found_before + 1);
+    *suspended = 1; /* dragged by its frame, say: that is not ours */
+    assert(minimize_arm() && *suspended == 1 && minimize_found == found_before + 1);
     test_minimize_destination(site, pause);
     assert(!memcmp(site - 20, size_before, 20) && !memcmp(site + 5, size_before + 25, 5));
     assert(!memcmp(pause, pause_before,
@@ -97,7 +105,28 @@ static void test_minimize_native_image(void) {
     assert(!minimize_owned() && !minimize_restore() && minimize_installed);
     assert(leave[0] == 2 && !memcmp(site, minimize_joined, sizeof(minimize_joined)));
     leave[0] = 0;
+    *suspended = 0;
     assert(minimize_restore() && !minimize_installed && minimize_restore() && minimize_pins());
+    /* Nobody left it: nothing is counted. */
+    assert(minimize_arm() && !*suspended && minimize_found == found_before + 1 && minimize_restore());
+    /* As soon as the library is there: the two places alone, and the flags of a window left before; the arming finds them. */
+    *suspended = *paused = 1;
+    assert(minimize_early() && minimize_installed && !minimize_armed && minimize_owned() && !*suspended && !*paused);
+    assert(minimize_early() && minimize_found == found_before + 2);
+    assert(minimize_arm() && minimize_armed && minimize_owned() && minimize_found == found_before + 2);
+    assert(minimize_restore() && !minimize_installed && !minimize_armed);
+    assert(!memcmp(site - 20, size_before, sizeof(size_before)));
+    /* A session called off before it was armed: the next copy of the library knows nothing of these places and takes them over. */
+    assert(minimize_early());
+    minimize_installed = 0;
+    assert(minimize_early() && minimize_installed && minimize_arm() && minimize_restore());
+    assert(!memcmp(site - 20, size_before, sizeof(size_before)) && !memcmp(leave - 33, leave_before, sizeof(leave_before)));
+    /* One of the two only is nobody's work of ours: refused, and left as it is. */
+    leave[0] = 0;
+    assert(!minimize_early() && !minimize_installed && !minimize_arm() && !minimize_armed);
+    assert(leave[0] == 0 && !memcmp(site - 20, size_before, sizeof(size_before)));
+    leave[0] = 1;
+    *suspended = flags_before[0], *paused = flags_before[1], *hidden = flags_before[2];
     assert(!memcmp(site - 20, size_before, sizeof(size_before)));
     assert(!memcmp(leave - 33, leave_before, sizeof(leave_before)));
     printf("minimized or left in full screen: WM_SIZE branch, WM_ACTIVATEAPP store, other suspend stores preserved, "
@@ -114,6 +143,8 @@ static void test_park_native_image(const char *path) {
     test_minimize_native_image();
     test_picture_native_image();
     test_framegen_native_image();
+    test_held_sound_native_image();
+    test_call_open_native_image();
     assert(hash_ok(X4P(PARK_PIN), PARK_PIN_SIZE, PARK_PIN_SHA));
     const unsigned char *at = park_site();
     assert(at == X4P(0xfa344du));

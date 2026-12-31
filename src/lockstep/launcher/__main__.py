@@ -412,6 +412,7 @@ def main(argv=None):
     ns.add_argument('--out', type=Path, required=True, help='new session folder (spec, save, session.json, overlay)')
     ns.add_argument('--minutes', type=float, default=40)
     ns.add_argument('--open', default='', metavar='K[,K...]', help='hot-joinable slots (x4ls play --open)')
+    ns.add_argument('--save-every', type=float, metavar='MINUTES', help='autosaves (build_play_overlay.py --save-every)')
     ns.add_argument('--set', action='append', default=[], metavar='native_gate_KEY=LUA_VALUE')
     ns.add_argument('--game', type=Path)
     ns.add_argument('--lanes', type=Path)
@@ -566,6 +567,7 @@ def dispatch(args, wm):
         result = newsession.new_session(newsession.NewSessionOptions(
             base_start=args.base_start, players=args.players, mode=args.mode, out=args.out, gate_dll=args.gate_dll,
             starts=slots(args.start, '--start'), omit=slots(args.omit, '--omit'), minutes=args.minutes, open=args.open,
+            save_every=args.save_every,
             story=tuple(int(k) for k in args.story.split(',') if k.strip()),
             story_if=tuple(int(k) for k in args.story_if.split(',') if k.strip()),
             plots={k: [p for p in v.split(',') if p] for k, v in slots(args.plot, '--plot').items()},
@@ -639,15 +641,19 @@ def dispatch(args, wm):
         return netcli.run_games(args)
     if args.command == 'saved-games':
         return netcli.run_saved_games(args)
+    if args.command == 'server-start':
+        from . import serverstart
+        return serverstart.main(args)
     width, height = (int(v) for v in args.size.lower().split('x'))
     if args.command == 'host':
         return netcli.run_lobby(netcli.lobby_options(args, width, height, netcli.host_request(args)))
     if args.command == 'server':
         request = netcli.server_request(args, os.environ)
         drawn = f'draws 1 step of every {args.draw}' if args.draw else 'draws nothing'
-        print(f'x4ls server: slot 1 here (parked, {drawn}), {args.slots - 1} drop-in slot(s), coop'
-              + (f', input window for players up to {args.ping_target} ms' if args.ping_target else ''), flush=True)
-        return netcli.run_lobby(netcli.lobby_options(args, width, height, request))
+        if not (args.stop or args.restart):
+            print(f'x4ls server: slot 1 here (parked, {drawn}), {args.slots - 1} drop-in slot(s), coop'
+                  + (f', input window for players up to {args.ping_target} ms' if args.ping_target else ''), flush=True)
+        return netcli.run_server(args, width, height, request)
     if args.command == 'join' and netcli.is_netplay_join(args):
         return netcli.run_lobby(netcli.lobby_options(args, width, height, netcli.join_request(args)))
     if args.command == 'join' and not args.overlay:

@@ -279,6 +279,12 @@ const briefing_cancelled  0x63f  status=proposed  -- comment only: StopBriefing'
 const briefing_interact_button  0x640  status=proposed  -- comment only: interact button event
 const briefing_submission_selected  0x641  status=proposed  -- comment only: submission selected
 const briefing_submission_stopped  0x642  status=proposed  -- comment only: StopBriefing's other event (name a guess)
+const object_attacked  0x497  status=proposed  -- the number ScriptEventHandler::OnAttacked writes when a listener of the object is told; event.param = the attacker
+const player_killed_object  0x4ba  status=proposed  -- the number ScriptEventHandler::OnKilledComponent writes when the killer is the player; event.param = whom
+const player_owned_attacked  0x4bb  status=proposed  -- the number ScriptEventHandler::OnAttacked writes when the player is told; event.param = the attacker
+const player_attacked_object  0x4c5  status=proposed  -- the number ScriptEventHandler::OnAttackedComponent writes when the attacker is the player; event.param = whom
+const player_changed_target  0x4fb  status=proposed  -- the number ScriptEventHandler::OnPlayerChangedTarget writes; event.param = the new target
+const autopilot_target_set  0x59c  status=proposed  -- the number ScriptEventHandler::OnAutoPilotTargetSet writes; event.param = the target
 
 class md_keyword
 const event_game_loaded  0x59e  status=proposed  -- MD keyword of event_game_loaded (1438), read in the script event handler's OnGameLoaded

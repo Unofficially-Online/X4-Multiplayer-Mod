@@ -8,8 +8,9 @@ use super::claims::COUNT as CLAIM_COUNT;
 use super::state::STATE;
 use super::tokens_resolve::is_token;
 use super::types::{
-    ARENA_BYTES, ARGS, Blacklist, Claim, FactionSetting, FightRule, Logo, PART_HEAD, PARTS_MAX, PRED_TOKEN,
-    RECORD_MAX, REF_BYTES, RX_IDLE, RX_PARTS, RX_READY, Rx, STR_NULL, Supply, TradeRule,
+    ARENA_BYTES, ARGS, Blacklist, Claim, FactionSetting, FightRule, Logo, PAD_HOLD, PART_HEAD, PARTS_MAX,
+    PLACE, PRED_TOKEN, RECORD_MAX, REF_BYTES, RX_IDLE, RX_PARTS, RX_READY, Rx, STR_NULL, Supply, TradeRule,
+    Weapon,
 };
 
 /// The replay's check of a part event: this family's op, a sane part index and count (uifac_event_ok).
@@ -42,6 +43,8 @@ pub struct Reader {
     pub run: bool,
     /// The slot faction's ID, put for "player" in faction lists (NULL in the walk).
     pub self_text: CText,
+    /// The reference of a component that is not the claim's subject, 0 none.
+    pub other_at: i32,
 }
 
 impl Reader {
@@ -69,6 +72,16 @@ impl Reader {
         let mut v = 0u32;
         for i in 0..4 {
             v |= self.g8() << (8 * i);
+        }
+        v
+    }
+
+    /// A byte that is 0 or 1; 0 and "bool" for another.
+    fn flag(&mut self) -> u32 {
+        let v = self.g8();
+        if v > 1 {
+            self.why = CText::of(c"bool");
+            return 0;
         }
         v
     }
@@ -158,9 +171,12 @@ pub fn decode(
     let mut i = 0usize;
     while i < spec.len() && i < ARGS && r.why.is_null() {
         match spec[i] {
-            b'I' => {
+            b'C' if r.flag() == 0 => {} // none
+            b'I' | b'C' => {
                 if i32::from(c.subject) == i as i32 {
                     *subject_at = r.at as i32;
+                } else {
+                    r.other_at = r.at as i32;
                 }
                 if REF_BYTES as u32 > r.n - r.at {
                     r.why = CText::of(c"truncated");
@@ -174,34 +190,48 @@ pub fn decode(
                 }
             }
             b'r' | b'i' => a[i] = i64::from(r.g32() as i32) as u64,
-            b's' => a[i] = r.gstring(false, false),
+            b's' | b'X' => a[i] = r.gstring(false, false),
             b'F' => a[i] = r.gstring(false, false), // checked and rewritten by the run
-            b'b' => {
-                let v = r.g8();
-                if v > 1 && r.why.is_null() {
-                    r.why = CText::of(c"bool");
-                }
-                a[i] = u64::from(v);
-            }
+            b'b' => a[i] = u64::from(r.flag()),
             b'f' => {
                 *float_bits = r.g32();
                 a[i] = u64::from(*float_bits);
             }
-            b'd' => {
+            letter @ (b'd' | b'U' | b'u') => {
                 let low = u64::from(r.g32());
                 a[i] = low | (u64::from(r.g32()) << 32);
+                if letter == b'U' && a[i] == 0 && r.why.is_null() {
+                    r.why = CText::of(c"unit");
+                }
             }
-            b'n' => {}
+            b'n' | b'H' | b'w' | b'v' => {}
+            b'h' => a[i] = PAD_HOLD.to_bits(),
+            b'P' => a[i] = decode_place(r),
             b'B' => a[i] = decode_blacklist(r),
             b'G' => a[i] = decode_fight_rule(r),
             b'T' => a[i] = decode_trade_rule(r),
             b'L' => a[i] = decode_logo(r),
             b'O' => decode_supplies(r, spec, i, a),
+            b'q' => {
+                let place = u64::from(r.g32());
+                a[i] = place | u64::from(r.g32()) << 32; // the run finds the order's place now
+            }
+            b'W' => decode_weapons(r, spec, i, a),
             _ => r.why = CText::of(c"spec"),
         }
         i += 1;
     }
     if r.why.is_null() { 1 } else { -1 }
+}
+
+/// A UIPosRot into the arena ('P').
+fn decode_place(r: &mut Reader) -> u64 {
+    let place = r.alloc(size_of::<[u32; PLACE]>());
+    let parts: [u32; PLACE] = core::array::from_fn(|_| r.g32());
+    if let Some(place) = place {
+        place.store_plain(parts);
+    }
+    place.map_or(0, |place| place.value() as u64)
 }
 
 /// A BlacklistInfo2 into the arena ('B').
@@ -279,7 +309,7 @@ fn decode_trade_rule(r: &mut Reader) -> u64 {
 fn decode_logo(r: &mut Reader) -> u64 {
     let l = r.alloc(size_of::<Logo>());
     let v = Logo {
-        file: Address::new(r.gstring(true, false) as usize),
+        file: Address::new(r.gstring(false, false) as usize),
         icon: Address::new(r.gstring(true, false) as usize),
         is_personal: r.g8() as u8,
         ..Default::default()
@@ -315,6 +345,28 @@ fn decode_supplies(r: &mut Reader, spec: &[u8], i: usize, a: &mut [u64; ARGS]) {
     }
 }
 
+/// WeaponSystemInfos into the arena, their count into the next argument ('W' then 'n').
+fn decode_weapons(r: &mut Reader, spec: &[u8], i: usize, a: &mut [u64; ARGS]) {
+    let n = r.g8();
+    let list = if n != 0 { r.alloc(size_of::<Weapon>() * n as usize) } else { None };
+    for e in 0..n as usize {
+        if !r.why.is_null() {
+            break;
+        }
+        let id = Address::new(r.gstring(false, false) as usize);
+        let is_active = r.flag() as u8;
+        if let Some(list) = list {
+            list.offset(size_of::<Weapon>() * e).store_plain(Weapon { id, is_active, ..Default::default() });
+        }
+    }
+    a[i] = list.map_or(0, |list| list.value() as u64);
+    if spec.get(i + 1) == Some(&b'n') && i + 1 < ARGS {
+        a[i + 1] = u64::from(n);
+    } else if r.why.is_null() {
+        r.why = CText::of(c"spec");
+    }
+}
+
 /// A slot's record (0-based index into the reassembly).
 fn rx(slot: u32) -> &'static Rx {
     &STATE.rx[(slot - 1) as usize]
@@ -335,6 +387,7 @@ fn record_ok(slot: u32) -> bool {
         why: CText::NULL,
         run: false,
         self_text: CText::NULL,
+        other_at: 0,
     };
     x.claim.set(u32::from(first));
     x.token.set(0);

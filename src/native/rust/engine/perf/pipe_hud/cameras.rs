@@ -23,6 +23,7 @@ use x4::{Address, Global, Row, gate, guard, image, os, patch};
 
 use super::{choice, view_blocks};
 use crate::perf::pipe_sound;
+use crate::presentation::render::parked::rest;
 use crate::presentation::ui::hud_boxes;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 use crate::presentation::ui::ui_frames::c_api::extra_read;
@@ -115,18 +116,24 @@ pub(super) fn restore() -> bool {
         || entries().into_iter().fold(true, |ok, (at, x4, ours)| patch::swap_entry(at, ours, x4) && ok)
 }
 
+/// Both entries are asked for once a session.
+pub(crate) fn ensure() {
+    if STATE.load(Relaxed) == 0 {
+        STATE.store(if take() { 1 } else { 2 }, Relaxed);
+    }
+}
+
 /// Slot 6 on the MoveWorker: this step's UI move waits for the player's camera. The step before drew it.
 pub(crate) fn keep(object: Address) -> bool {
     if super::mode() < super::CAMERA {
         return false;
     }
-    if STATE.load(Relaxed) == 0 {
-        STATE.store(if take() { 1 } else { 2 }, Relaxed);
-    }
+    ensure();
     UNDRAWN.fetch_add(u64::from(DUE.get().is_some()), Relaxed);
     OWED.set(None);
     let tick = gate::tick();
-    let drawn = STATE.load(Relaxed) == 1
+    let drawn = !rest::blind()
+        && STATE.load(Relaxed) == 1
         && SEEN.load(Relaxed) + 1 == tick
         && (super::mode() == super::CAMERA || choice::camera(tick));
     DUE.set(drawn.then_some(Due { object, tick }));
@@ -151,8 +158,11 @@ pub(crate) fn walk_stands() {
     WALKING.store(false, Release);
 }
 
-/// X4's UI render: after the move, which waits for the camera.
+/// X4's UI render: after the move, which waits for the camera. Not on a server's step without a picture.
 extern "C" fn ui_render(handler: Opaque) -> usize {
+    if rest::blind() {
+        return 0;
+    }
     if ui_thread::on_move_thread() && extra_read() == 0 && waits() {
         OWED.set(Some(handler));
         return 0;
@@ -165,8 +175,12 @@ fn x4_render(which: usize, object: Opaque) -> usize {
     entries()[which].1.as_c_fn::<Render>().map_or(0, |render| render(object))
 }
 
-/// X4's render of a camera; the player's camera takes this step's UI move along.
+/// X4's render of a camera; the player's camera takes this step's UI move along. Not on a server's step without a picture.
 extern "C" fn camera_render(object: Opaque) -> usize {
+    if rest::blind() {
+        rest::walked_not();
+        return 0;
+    }
     let at = Address::new(object.value());
     if extra_read() != 0 || !is_players(at) {
         return x4_render(0, object);

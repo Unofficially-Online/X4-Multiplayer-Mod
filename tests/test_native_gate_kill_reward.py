@@ -355,6 +355,15 @@ class NotificationsPatchTests(unittest.TestCase):
                          {k: v for k, v in stock[0].attrib.items() if k != 'to'})   # the same money, from the same account
         self.assertEqual(doc.xpath(where + "/set_value[@name='$accountholder']/@exact"), ['event.object'])
 
+    def test_the_money_statistic_stays_player_1s_companys(self):
+        # stock: whoever is told of a payment; with a company each that is every player now
+        where = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerMoneyTransfer']/actions"
+        stock, mine = etree.parse(str(STOCK[0])).xpath(where)[0], patched().xpath(where)[0]
+        self.assertEqual((stock[0].get('name'), stock[0].get('exact')), ('stat.money_player', 'event.param2 / 1Cr'))
+        self.assertEqual(mine[0].get('exact'), 'if not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) '
+                         'or player.entity == @global.$X4LAN_Players.{1} then event.param2 / 1Cr else stat.money_player')
+        self.assertEqual([etree.tostring(e) for e in mine[1:]], [etree.tostring(e) for e in stock[1:]])   # words and sound as they are
+
 
 if __name__ == '__main__':
     unittest.main()

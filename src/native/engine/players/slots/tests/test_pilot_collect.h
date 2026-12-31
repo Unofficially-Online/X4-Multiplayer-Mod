@@ -183,8 +183,13 @@ static void test_pilot_collect(void) {
     assert(test_pkup_calls == 7 && test_pkup_inside == 8 && test_pkup_leaves == 5);
     pkup_touch_wares(other, other, 2.0, p1ship, 0, 0, 0, 0, 0, 0, 0, 0);
     assert(test_pkup_calls == 8 && test_pkup_inside == 0 && test_pkup_leaves == 5);
+    /* blueprints and data (the same handler): slot 8's ship in its scope, player 1's as it came */
+    pkup_touch_learn(other, other, 2.0, ship8, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(test_pkup_calls == 9 && test_pkup_inside == 8 && test_pkup_leaves == 6);
+    pkup_touch_learn(other, other, 2.0, p1ship, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(test_pkup_calls == 10 && test_pkup_inside == 0 && test_pkup_leaves == 6);
     assert(pkup_scoped[PKUP_SAT] == 1 && pkup_scoped[PKUP_NAV] == 1 && pkup_scoped[PKUP_PROBE] == 0 &&
-           pkup_scoped[PKUP_TOWER] == 1 && pkup_scoped[PKUP_WARES] == 2);
+           pkup_scoped[PKUP_TOWER] == 1 && pkup_scoped[PKUP_WARES] == 2 && pkup_scoped[PKUP_LEARN] == 1);
     /* the sound: with the sound words split, on the client of the open scope's slot (slot 1 outside) only */
     laud_on = 1;
     stats.active = 1;
@@ -206,8 +211,8 @@ static void test_pilot_collect(void) {
     assert(pkup_played == 3 && pkup_dropped == 3);
     {
         char row[256];
-        assert(pkup_status(row, sizeof(row)) > 0 && strstr(row, " collect=0/5/5/1/3:3 ") &&
-               strstr(row, "nav:probe:sat:tower:wares=1:0:1:1:2"));
+        assert(pkup_status(row, sizeof(row)) > 0 && strstr(row, " collect=0/6/6/1/3:3 ") &&
+               strstr(row, "nav:probe:sat:tower:wares:learn=1:0:1:1:2:1"));
     }
     pkup_touch_test = NULL;
     pkup_enter_test = NULL;
@@ -243,6 +248,14 @@ static void test_pilot_collect_native_image(const char *path) {
             void *take = NULL;
             memcpy(&take, X4P(0x2a97690u), 8);
             assert(take == (void *)(X4P(0x3ce170u)));
+            continue;
+        }
+        if (i == PKUP_LEARN) {
+            /* slot 1069 of the two classes: the takes of blueprints and of data */
+            void *blueprints = NULL, *data = NULL;
+            memcpy(&blueprints, X4P(0x2a99a70u), 8);
+            memcpy(&data, X4P(0x2a95420u), 8);
+            assert(blueprints == (void *)(X4P(0x3cf6c0u)) && data == (void *)(X4P(0x3d0800u)));
             continue;
         }
         const unsigned at =

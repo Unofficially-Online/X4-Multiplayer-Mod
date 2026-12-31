@@ -11,12 +11,14 @@ pub const AREA_SITE: usize = 0;
 pub const PROBE_SITE: usize = 2;
 /// The lockstep seed domain of the jobs' keys, "X4LAREAJ" (C's AREAJ_DOMAIN).
 pub const DOMAIN: u64 = 0x5834_4c41_5245_414a;
-/// A request's post is made this many ticks later (C's AREAJ_DEFER_TICKS).
-pub const DEFER_TICKS: u64 = 30;
+/// A request's post is made this many ticks later (C's AREAJ_DEFER_TICKS): 20 s at 30 steps a second, 13 s at 46.
+/// Half of the jobs take 12 ms, the longest seen on a slow PC 10.3 s; at 30 ticks everybody stood still for the rest.
+pub const DEFER_TICKS: u64 = 600;
 /// Jobs in flight at most (C's AREAJ_DEFER_MAX).
 pub const DEFER_MAX: usize = 64;
-/// Ticks before a save in which requests run at once (C's AREAJ_WINDOW_BEFORE).
-pub const WINDOW_BEFORE_TICKS: u64 = 6;
+/// Saves asked for and not reached yet, at most: a late join's, the autosave, a player's, a milestone's (C's
+/// AREAJ_SAVES).
+pub const SAVES: usize = 8;
 /// The longest wait for a job at its release, in milliseconds (C's AREAJ_JOIN_MS).
 pub const JOIN_MS: u32 = 30000;
 /// The gate's stop reason when a job does not end in time (C's AREAJ_STOP_REASON).

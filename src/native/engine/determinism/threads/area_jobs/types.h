@@ -22,9 +22,9 @@ typedef struct {
 
 #define AREAJ_POST 0x99a720u /* U::EventSource::PostEventDeferred(source, event, time) */
 #define AREAJ_POST_SITE 0x77e693u /* the area body's only post: the sector's event */
-#define AREAJ_DEFER_TICKS 30u /* a request's post is made this many ticks later */
+#define AREAJ_DEFER_TICKS 600u /* a request's post is made this many ticks later (13 to 20 s; most jobs: 12 ms) */
 #define AREAJ_DEFER_MAX 64u /* jobs in flight at most */
-#define AREAJ_WINDOW_BEFORE 6u /* ticks before a save in which requests run and are answered at once */
+#define AREAJ_SAVES 8u /* saves asked for and not reached yet, at most */
 #define AREAJ_JOIN_MS 30000u /* the longest wait for a job at its release */
 #define AREAJ_STOP_REASON 259u
 #define AREAJ_PAYLOAD 0x98u /* QueueJob copies this much of a payload */

@@ -732,14 +732,15 @@ class MdScriptTests(unittest.TestCase):
         self.assertIn('not $f.haslicence.{$lic} and $f.canholdlicence.{$lic} and $lic.price == 0', text)
         # The two patches: one condition each on a stock cue, nothing else, and every overlay gets them under the stock names.
         import native_gate_defaults as defaults
-        self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
+        self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/interrupt.restock.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
                                                        'aiscripts/lib.target.selection.xml', 'aiscripts/masstraffic.generic.xml',
                                                        'aiscripts/masstraffic.police.xml', 'aiscripts/masstraffic.watchdog.xml',
-                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml', 'aiscripts/player.interaction.xml',
+                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/order.repair.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml', 'aiscripts/player.interaction.xml',
                                                        'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'extensions/ego_dlc_mini_02/md/story_unbihexium.xml',
                                                        'extensions/ego_dlc_split/md/story_split.xml',
-                                                       'extensions/ego_dlc_terran/md/story_hq_discovery.xml', 'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml',
-                                                       'md/conversations.xml', 'md/cover.xml', 'md/diplomacy.xml', 'md/encounters.xml', 'md/genericmissions.xml', 'md/guidance.xml',
+                                                       'extensions/ego_dlc_terran/md/story_hq_discovery.xml', 'extensions/ego_dlc_terran/md/story_terraforming.xml',
+                                                       'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml',
+                                                       'md/conversations.xml', 'md/cover.xml', 'md/diplomacy.xml', 'md/encounters.xml', 'md/fleet_reconstitution.xml', 'md/genericmissions.xml', 'md/guidance.xml', 'md/job_helper.xml',
                                                        'md/lib_generic.xml', 'md/mc_management.xml', 'md/notifications.xml', 'md/npc_agent.xml', 'md/npc_factionrepresentative.xml', 'md/npc_instantiation.xml', 'md/npc_state_machines.xml', 'md/playerreputation.xml', 'md/rml_barterwares.xml', 'md/setup.xml', 'md/signal_leaks.xml', 'md/story_paranid.xml', 'md/tutorial_global.xml', 'md/upkeep_management.xml',
                                                        'md/x4ep1_mentor_subscription.xml', 'md/x4ep1_pirates_subscriptions.xml', 'md/x4ep1_trade_subscriptions.xml', 'md/x4ep1_war_subscriptions.xml'])
         cues = {'md/playerreputation.xml': "/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='Base']/conditions",
@@ -817,7 +818,8 @@ class MdScriptTests(unittest.TestCase):
         # and the wait for the yard's wares: test_native_gate_player_yard_queue.)
         self.assertEqual([(e.tag, e.get('sel')) for e in refit][:1], [('replace', "//do_elseif[set_value/@name='$buildaborted']/@value")])
         waits = "/aiscript/attention/actions/do_if[@value='$builds.count and this.object.freebuildprocessor']/"
-        self.assertTrue(all("/do_if[set_value/@name='$buildprice']" in e.get('sel') or e.get('sel').startswith(waits)
+        notice = "//set_value[@name='$finishedbuildprice']/@exact"   # the logbook's "They have paid the station" (row 361)
+        self.assertTrue(all("/do_if[set_value/@name='$buildprice']" in e.get('sel') or e.get('sel').startswith(waits) or e.get('sel') == notice
                             for e in refit[1:] if e.tag == 'replace'))
         clause = ' or @player.entity.$X4LAN_Controlled.indexof.{$build.buildobject}'
         self.assertEqual(refit[0].text.count(clause), 1)
@@ -908,12 +910,13 @@ class MdScriptTests(unittest.TestCase):
                         'aiscripts/order.fight.protect.ship.xml', 'md/cover.xml', 'md/genericmissions.xml', 'md/npc_instantiation.xml', 'md/signal_leaks.xml',
                         'md/encounters.xml', 'md/lib_generic.xml', 'md/conversations.xml', 'md/rml_barterwares.xml',
                         'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'aiscripts/order.wait.xml', 'aiscripts/lib.request.orders.xml',
-                        'md/upkeep_management.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
+                        'md/upkeep_management.xml', 'md/fleet_reconstitution.xml', 'md/job_helper.xml', 'aiscripts/interrupt.restock.xml', 'aiscripts/order.repair.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
                         'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'md/npc_state_machines.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/player.interaction.xml',
                         'extensions/ego_dlc_terran/md/story_hq_discovery.xml',
                         'extensions/ego_dlc_split/md/story_split.xml', 'md/story_paranid.xml',
                         'md/x4ep1_mentor_subscription.xml', 'md/npc_agent.xml', 'md/diplomacy.xml', 'md/npc_factionrepresentative.xml',
                         'extensions/ego_dlc_mini_02/md/story_unbihexium.xml',   # test_native_gate_article.py
+                        'extensions/ego_dlc_terran/md/story_terraforming.xml',   # test_native_gate_crew_talk.py
                         'md/mc_management.xml', 'md/x4ep1_pirates_subscriptions.xml', 'md/x4ep1_trade_subscriptions.xml',
                         'md/x4ep1_war_subscriptions.xml',   # test_native_gate_guilds.py
                         'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml') or name in COMBAT_AI_PATCHES:
@@ -924,6 +927,8 @@ class MdScriptTests(unittest.TestCase):
                 # order.build.equip: test_native_gate_player_yard_queue.py;
                 # orders.base, move.undock, npc_state_machines: test_native_gate_player_waiting.py; order.move.recon, player.interaction: _player_police_order;
                 # upkeep_management, lib.boost.relations, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_boost.py, test_native_gate_company_orders.py;
+                # fleet_reconstitution: test_native_gate_company_lost_ships.py;
+                # job_helper, interrupt.restock, order.repair: test_native_gate_company_yard_prices.py;
                 # story_hq_discovery: test_native_gate_hq_story_players.py; x4ep1_mentor_subscription: _hq_usual_way;
                 # npc_agent, diplomacy: test_native_gate_company_diplomacy_md.py; story_timelines_epilogue: test_native_gate_raceship_payer.py)
                 continue
@@ -974,6 +979,8 @@ class MdScriptTests(unittest.TestCase):
         self.assertEqual([(e.tag, e.get('sel'), e.get('pos'), e.get('type')) for e in notes[9:]],
                          [('add', (illegal % 'AccumulateRewards') + "/actions/do_if[@value='$faction and $object']", 'prepend', None),
                           ('add', use, 'before', None), ('add', use, None, '@chance'), ('add', '/mdscript/cues', None, None),
+                          # ...and keeps the one statistic of the player's money for player 1's company (30 Dec, row 344)
+                          ('replace', "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerMoneyTransfer']/actions/set_value[@name='stat.money_player']/@exact", None, None),
                           # ...and gives a station's surplus to the station's own company (26 Dec)
                           ('replace', "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerOwnedMoneyUpdated']/actions/do_if/transfer_money/@to", None, None),
                           # ...and a bounty to the company whose player earned it (26 Dec): the licence, the booking, the payment
@@ -1531,12 +1538,68 @@ class PlayersBuilderTests(unittest.TestCase):
         note = [c for c in root.find('cues') if c.get('name') == 'Note'][0]
         self.assertEqual({o.get('exact') for o in root.iter('owner')}, {'$n.$owner'})
         kept = [s.get('exact') for s in note.iter('set_value') if s.get('name') == "State.$slots.{'$s' + $a.$slotname}"]
-        self.assertEqual(kept, ['table[$macro=$ship.macro, $sector=$ship.sector, $owner=$own]'])
+        self.assertEqual(kept, ['table[$macro=$ship.macro, $sector=$ship.sector, $owner=$own, $parts=$ship.loadout]'])
         self.assertIn('lookup.faction.{$i}.id == $a.$company', [d.get('value') for d in note.iter('do_if')])
         probe = (DEV / 'native_gate_probe.lua').read_text(encoding='utf-8')
         for name in ("'X4LAN_PilotRespawn','Note'", "'X4LAN_PilotRespawn','Respawn'", "'X4LAN_PilotRespawn','Suit'", "'X4LAN_PilotRespawn.Ship'", "'X4LAN_PilotRespawn.Suit'",
                      "'X4LAN_PilotRespawn.SuitDie'", 'gate.pilot_suit_wares(slot)'):
             self.assertIn(name, probe)
+
+    def test_a_new_ship_x4_leaves_bare_gets_the_kind_of_part_it_lacks(self):
+        # 0.29.6.2, a game that began in the Envoy: no engine that fits it is among what a player's company may use, X4 gives
+        # it one only by luck, and the ship behind a death stood on one spot. (The script as text; X4 runs it in test games.)
+        root = ET.fromstring((DEV / 'native_gate_pilot_respawn.xml').read_text(encoding='utf-8'))
+        cues = {c.get('name'): c for c in root.find('cues')}
+        equip = cues['Equip']
+        self.assertEqual((equip.tag, equip.get('purpose')), ('library', 'run_actions'))
+        self.assertEqual([p.get('name') for p in equip.find('params')], ['ship', 'slotname', 'why', 'kept'])
+        # a kind counts as lacking when the ship has places for it and not one of them is filled
+        tests = {s.get('name'): s.get('exact') for s in equip.find('actions').findall('set_value')}
+        self.assertEqual((tests['$engine'], tests['$shield']), ('$ship.engines.numslots gt 0 and $ship.engines.all.count == 0',
+                                                                '$ship.shields.numslots gt 0 and $ship.shields.all.count == 0'))
+        # a ship that lacks nothing: no loadout is made for it (making one may draw random numbers), none is put on
+        lacking = [d for d in equip.find('actions').findall('do_if') if d.get('value') == '$engine or $shield or $thruster']
+        self.assertEqual(len(lacking), 1)
+        for tag in ('generate_loadout', 'apply_loadout'):
+            self.assertEqual(set(equip.iter(tag)), set(lacking[0].iter(tag)), tag)
+        # the simplest parts, every place filled; and each kind is put on alone, so what X4 did equip stays
+        made = equip.findall('.//generate_loadout')
+        self.assertEqual([(g.get('faction'), g.get('wares'), g.find('quantity').get('level'), g.find('quality').get('level')) for g in made],
+                         [('lookup.faction.{$i - 1}', None, '1.0', '0')])
+        put = {d.get('value'): [a.get('flags') for a in d.findall('apply_loadout')] for d in equip.iter('do_if') if d.find('apply_loadout') is not None}
+        self.assertEqual(put, {'$engine and $e': ['engines'], '$shield and $s': ['shields shieldgroups'], '$thruster and $t': ['thrusters']})
+        # every new ship of a player, and only behind its making; slot 1 is put into it afterwards
+        for name, why in (('Respawn', "'new'"), ('FreshStart', "'start'")):
+            order = [e.tag for e in cues[name].iter() if e.tag in ('create_ship', 'run_actions', 'teleport_player', 'raise_lua_event')]
+            self.assertEqual(order.count('run_actions'), 1, name)
+            at = order.index('run_actions')
+            self.assertEqual(set(order[:at]), {'create_ship'}, name)
+            self.assertNotIn('create_ship', order[at:], name)
+            call = cues[name].find('.//run_actions')
+            self.assertEqual((call.get('ref'), {p.get('name'): p.get('value') for p in call}),
+                             ('Equip', {'ship': '$ship', 'slotname': '$a.$slotname', 'why': why, 'kept': '@$n.$parts'}))
+        # another kind of ship chosen at a join: the parts of the ship before are not its own
+        fresh = [d for d in cues['FreshStart'].iter('do_if') if d.get('value') == '$n.$macro != $macro']
+        self.assertEqual([s.attrib for s in fresh[0]], [{'name': '$n.$parts', 'exact': 'null'}])
+
+    def test_a_bare_ship_of_a_saved_game_is_told_from_a_stripped_one(self):
+        root = ET.fromstring((DEV / 'native_gate_pilot_respawn.xml').read_text(encoding='utf-8'))
+        note = [c for c in root.find('cues') if c.get('name') == 'Note'][0]
+        calls = [r for r in note.iter('run_actions')]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual({p.get('name'): p.get('value') for p in calls[0]}, {'ship': '$ship', 'slotname': '$a.$slotname', 'why': "'saved'"})
+        asked = [d for d in note.iter('do_if') if calls[0] in list(d.iter()) and 'typeof $old' in d.get('value')]
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0].get('value').split(' and '),
+                         ['typeof $old == datatype.table', 'not $old.$parts?', '@$old.$macro == $ship.macro', '@$old.$owner == $ship.owner',
+                          '$ship.engines.numslots gt 0', '$ship.engines.all.count == 0'])
+        # nothing else is asked (a first form also asked generate_loadout, which draws anew each time, and left slot 2's ship
+        # bare; and X4 may give shields without an engine); the note is asked before it is written anew
+        self.assertEqual((list(asked[0]), list(note.iter('generate_loadout'))), ([calls[0]], []))
+        steps = list(note.iter())
+        written = [s for s in note.iter('set_value') if s.get('name') == "State.$slots.{'$s' + $a.$slotname}"]
+        self.assertEqual(len(written), 1)
+        self.assertLess(steps.index(calls[0]), steps.index(written[0]))
 
     def test_hit_claims_choice_replaces_the_base(self):
         self.assertIn('native_gate_hit_claims = false', '\n'.join(self.block('--source', 'stock', '--hit-claims', 'off')[0]))

@@ -39,6 +39,13 @@ def flown(own, read, write, space='[0x4]', refs=('', '', '')):
             '<targetpoints/>\n<transition/>\n</movement>\n')
 
 
+def on_autopilot(movement, ship='[0x69534]'):
+    """The same movement with X4's autopilot flying the ship, in X4's own form."""
+    return movement.replace('<position>\n<read', f'<autopilot id="{ship}"/>\n<position>\n<read', 1).replace(
+        '<targetpoints/>\n', '<targetpoints>\n<targetpoint refobject="[0x5]" behavior="playerautopilot2" travel="1">\n<offset>\n'
+        '</offset>\n</targetpoint>\n</targetpoints>\n<flightcontrolmodel type="spline"/>\n', 1)
+
+
 OLD, NEW = '16292.891', '16303.356'
 IDENTITY = ('<script id="12" name="X4LAN_PlayerIdentity">\n<cue id="1" name="A" state="waiting">\n<vars>\n'
             '<value name="$x" type="integer" value="1"/>\n</vars>\n</cue>\n</script>\n')
@@ -145,8 +152,32 @@ class CopyFastTests(unittest.TestCase):
         self.assertEqual((self.places(copied, '[0x69534]')[0], self.places(copied, '[0x3ce11]')[0]), ([NEW, OLD, NEW], [NEW, OLD]))
         self.assertEqual((report['places'], report['still']), (0, 3))
 
+    def test_a_ship_on_x4s_autopilot_starts_with_it_off(self):
+        # X4's own player's ship: written as one flown by hand, whichever half has the newer place
+        by_hand = flown(NEW, OLD, NEW)
+        copied, _, _, report, _ = self.same(self.flying(on_autopilot(by_hand), flown(NEW, NEW, OLD)))
+        plain, _, _, other, _ = self.same(self.flying(by_hand, flown(NEW, NEW, OLD)))
+        self.assertEqual(copied, plain)
+        self.assertEqual((report['helms'], other['helms'], report['places']), (1, 0, 2))
+        self.assertIn('throttle="1"', self.places(copied.decode(), '[0x69534]')[1])
+
+    def test_the_autopilot_stays_as_saved_with_a_flight_kept_or_the_switch(self):
+        text = self.flying(on_autopilot(flown(NEW, OLD, NEW)), flown(NEW, NEW, OLD))
+        kept = self.places(self.same(text, rest=None)[0].decode(), '[0x69534]')[1]
+        with mock.patch.dict(os.environ, {milestone.AUTOPILOT_SWITCH: '0'}):
+            copied, _, _, report, _ = self.same(text)
+        left = self.places(copied.decode(), '[0x69534]')[1]
+        for part in (kept, left):
+            self.assertEqual((part.count('<autopilot id="[0x69534]"/>'), part.count('type="spline"')), (1, 1))
+        self.assertEqual((report['helms'], 'playerautopilot2' in kept, 'playerautopilot2' in left), (0, True, False))
+
+    def test_a_flight_model_without_the_autopilot_stays(self):
+        movement = flown(NEW, OLD, NEW).replace('<transition/>', '<flightcontrolmodel type="spline"/>\n<transition/>')
+        copied, _, _, report, _ = self.same(self.flying(movement, flown(NEW, NEW, OLD)))
+        self.assertEqual((report['helms'], self.places(copied.decode(), '[0x69534]')[1].count('type="spline"')), (0, 1))
+
     def test_edits_behind_the_changed_place_meet_their_lines(self):
-        text = self.flying(flown(NEW, OLD, NEW), flown(NEW, NEW, OLD))
+        text = self.flying(on_autopilot(flown(NEW, OLD, NEW)), flown(NEW, NEW, OLD))
         want = [line for line in text.splitlines(True) if 'class="cockpit"' in line][0]
         number = text.splitlines(True).index(want) + 1
         copied = self.same(text, edits={number: ('after', b'<new/>\n')})[0].decode()

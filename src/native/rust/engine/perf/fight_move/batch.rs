@@ -290,6 +290,14 @@ pub(crate) fn participating() -> bool {
     is_open() && slot().is_some()
 }
 
+/// Every item before this thread's own has finished, or it has none.
+pub(super) fn is_turn() -> bool {
+    slot().is_none_or(|slot| {
+        let item = ITEM[slot].load(Relaxed);
+        item == u32::MAX || ORDER.ready(item as usize)
+    })
+}
+
 /// This thread's X4 block, None before X4 has set it up.
 fn block() -> Option<Address> {
     let at = tls::x4_block();

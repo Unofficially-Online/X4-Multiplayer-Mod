@@ -216,8 +216,15 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_COURSE_STAYS", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_COURSE_STAYS", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_PLOT_TRAFFIC", value, sizeof(value)) && !strcmp(value, "3"));
         SetEnvironmentVariableA("X4MP_PLOT_TRAFFIC", NULL);
+        assert(GetEnvironmentVariableA("X4MP_TRAFFIC_TELLS", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_TRAFFIC_TELLS", NULL);
         assert(GetEnvironmentVariableA("X4MP_DOCK_PAUSE", value, sizeof(value)) && !strcmp(value, "1"));
         SetEnvironmentVariableA("X4MP_DOCK_PAUSE", NULL);
     }
@@ -242,6 +249,20 @@ static void test_gate_dll_main(void) {
         char value[8];
         assert(GetEnvironmentVariableA("X4MP_PERSON_SIZE", value, sizeof(value)) && !strcmp(value, "1"));
         SetEnvironmentVariableA("X4MP_PERSON_SIZE", NULL);
+        assert(GetEnvironmentVariableA("X4MP_TALK_WAITS", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_TALK_WAITS", NULL);
+        assert(GetEnvironmentVariableA("X4MP_TALK_MENUS", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_TALK_MENUS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_DEAD_OBJECTS", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_DEAD_OBJECTS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_RAY_TIES", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_RAY_TIES", NULL);
     }
     assert(DllMain(instance, DLL_THREAD_ATTACH, NULL) == TRUE);
     assert(DllMain(instance, DLL_THREAD_DETACH, NULL) == TRUE);

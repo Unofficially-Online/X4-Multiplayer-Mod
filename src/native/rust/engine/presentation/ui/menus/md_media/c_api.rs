@@ -421,6 +421,9 @@ x4::c_api! {
         fn portable_of(runtime: u64) -> u64 = "uirep_fn.portable ? uirep_fn.portable(runtime) : 0";
         fn world_frame() -> c_int = "script_rng_current && script_rng_current->id.kind == SCRIPT_RNG_MD";
         fn ai_frame() -> c_int = "script_rng_current && script_rng_current->id.kind == SCRIPT_RNG_AI";
+        fn ai_context() -> Address = "script_rng_current && script_rng_current->id.kind == SCRIPT_RNG_AI ? (unsigned char *)(uintptr_t)script_rng_current->id.local : NULL";
+        fn script_name() -> CText = "script_rng_frame_name(script_rng_current)";
+        fn step() -> u64 = "stats.issued";
         fn conversation_owner_c() -> c_uint = "cvo_owner_now()";
         fn time_entry() -> Address = "(unsigned char *)(void *)pnat_time_tls";
         fn start_fill_c() = "(void)(mdv_fn.start = (mdv_start_fn)(X4P(MDV_START)))";

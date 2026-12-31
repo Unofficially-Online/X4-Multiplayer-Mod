@@ -1,14 +1,185 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A start's standings are in place from the start, as a stock start's are: quietly.
+<!-- X4's script of the player's standing (md/playerreputation.xml) for every player and every company of a session.
+
+     1. A start's standings are in place from the start, as a stock start's are: quietly.
      tools/dev/native_gate_player_identity.xml applies a player's start standings at the session's first ticks (and at a
      hot join). Stock X4 gives a start its relations in the game start itself; set at run time, the stock scripts took
      them for reputation earned in play and answered with their notices, a promotion ceremony and a discount notice
      (a playtest report of 11 Nov: too many faction relation notices at the start).
      While md.$X4LAN_QuietRelations is set (only inside that script's relation steps) the reputation script does not
      react: no promotion notices, no ceremony mission (the step gives the free licences the standing holds itself).
+
+     2. A company each has a promotion each (30 Dec 2026; a host stood at 20 with a faction and was never promoted). X4 invites to
+     a promotion at the moment a standing passes 10 or 20, never later, and keeps one mark for each faction, "a promotion waits":
+     - While one company's promotion waited, another company's was not begun, and the other one's talk could end the mark. A
+       company listed in global.$X4LAN_Companies has a mark of its own now (X4LAN_Mark); player 1's and a shared company's is X4's.
+     - A waiting promotion hears every change of the standing with its faction and ends when the number falls back under its
+       level. It heard the other companies' numbers too: any of them under that level ended it, without a word. It asks for its
+       own company's number now.
+     - A ceremony's signals reached every waiting promotion with that faction: they name the mark they are for.
+     - Whoever lost a promotion that way passes that level no second time. X4LAN_Missed looks once a minute: a rank the company
+       may hold and does not hold, and no promotion waiting, is asked for again as X4 does it. What a new game's start brings
+       along is no loss and is left alone. It asks only for a player it saw in the same body a minute before: after a load the
+       promotion a save brings along has moved to its company's mark by then.
+     The other two scripts that ask for the mark: native_gate_company_representative.xml, native_gate_company_diplomacy.xml.
+
      Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
 <diff>
  <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='Base']/conditions">
   <check_value value="not @md.$X4LAN_QuietRelations"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='Base']/actions/do_if[@value='$Faction']/do_if[@value='$RelationNew != $RelationOld']/do_if[@value='$RelationOld lt $RelationNew']/do_if[@value='@md.$FactionData.{$Faction}.$PromotionActive']" pos="before">
+  <include_actions ref="X4LAN_Mark"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='Base']/actions/do_if[@value='$Faction']/do_if[@value='$RelationNew != $RelationOld']/do_if[@value='$RelationOld lt $RelationNew']/do_if[@value='@md.$FactionData.{$Faction}.$PromotionActive']/@value">@md.$FactionData.{$Faction}.{$X4LAN_Mark}</replace>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionInstant']/actions/remove_value[@name='md.$FactionData.{$Faction}.$PromotionActive']" pos="before">
+  <include_actions ref="X4LAN_Mark"/>
+  <debug_text text="'[X4LAN] PROMOTION word=instant mark=%s with=%s level=%s from=%s player=%s time=%s'.[$X4LAN_Mark, $Faction.id, $RelationNewParam, $RelationOldParam, player.entity, player.age]"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionInstant']/actions/remove_value[@name='md.$FactionData.{$Faction}.$PromotionActive']/@name">md.$FactionData.{$Faction}.{$X4LAN_Mark}</replace>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/actions/signal_cue[@cue='PromotionMissionDelayedHint']" pos="before">
+  <include_actions ref="X4LAN_Mark"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/actions/do_if[@value='$Headquarters and $Representative']/set_value[@name='md.$FactionData.{$Faction}.$PromotionActive']" pos="after">
+  <debug_text text="'[X4LAN] PROMOTION word=asked mark=%s with=%s level=%s from=%s player=%s time=%s'.[$X4LAN_Mark, $Faction.id, $RelationNewParam, $RelationOldParam, player.entity, player.age]"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/actions/do_if[@value='$Headquarters and $Representative']/set_value[@name='md.$FactionData.{$Faction}.$PromotionActive']/@name">md.$FactionData.{$Faction}.{$X4LAN_Mark}</replace>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='ReputationChanged']/actions/set_value[@name='$NewValue']/@exact">if @$X4LAN_Company then $Faction.relationto.{$X4LAN_Company} else event.param2.{1}</replace>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='ReputationChanged']/actions/do_if[@value='$RelationNew le $RelationOldParam']/set_value[@name='md.$FactionData.{$Faction}.$PromotionActive']/@name">md.$FactionData.{$Faction}.{(if $X4LAN_Mark? then $X4LAN_Mark else '$PromotionActive')}</replace>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='ReputationChanged']/actions/do_if[@value='$RelationNew le $RelationOldParam']" pos="before">
+  <do_if value="$RelationNew le $RelationOldParam">
+   <debug_text text="'[X4LAN] PROMOTION word=fallen mark=%s with=%s standing=%s others=%s time=%s'.[@$X4LAN_Mark, $Faction.id, $NewValue, @$X4LAN_Others, player.age]"/>
+  </do_if>
+  <do_elseif value="@$X4LAN_Company and event.param2.{1} lt md.PlayerReputation.TrackPlayerReputation.$FactionRelation.{$RelationOldParam + 1}.{1}">
+   <!-- another company's number: X4 alone would end this promotion here. One row for each promotion, the rest counted. -->
+   <do_if value="not $X4LAN_Others?">
+    <set_value name="$X4LAN_Others" exact="0"/>
+    <debug_text text="'[X4LAN] PROMOTION word=kept mark=%s with=%s standing=%s other=%s time=%s'.[$X4LAN_Mark, $Faction.id, $NewValue, event.param2.{1}, player.age]"/>
+   </do_if>
+   <set_value name="$X4LAN_Others" operation="add"/>
+  </do_elseif>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='FactionDeactivatedPromotion']/actions/remove_value[@name='md.$FactionData.{$Faction}.$PromotionActive']/@name">md.$FactionData.{$Faction}.{(if $X4LAN_Mark? then $X4LAN_Mark else '$PromotionActive')}</replace>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='MissionRunning']/conditions/check_value[@value='md.$FactionData.{$Faction}.$PromotionActive?']/@value">md.$FactionData.{$Faction}.{(if $X4LAN_Mark? then $X4LAN_Mark else '$PromotionActive')}?</replace>
+ <replace sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='MissionRunning']/cues/cue[@name='MissionComplete']/conditions/check_value[@value='not md.$FactionData.{$Faction}.$PromotionActive?']/@value">not md.$FactionData.{$Faction}.{(if $X4LAN_Mark? then $X4LAN_Mark else '$PromotionActive')}?</replace>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='FactionRepresentativePromotionCallback']/conditions">
+  <check_value value="(if @event.param.{4} then event.param.{4} else '$PromotionActive') == (if $X4LAN_Mark? then $X4LAN_Mark else '$PromotionActive')" comment="this company's ceremony"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues/cue[@name='FactionRepresentativePromotionCallback']/actions/debug_text" pos="after">
+  <do_if value="event.param.{2} != 'ceremonyline'">
+   <debug_text text="'[X4LAN] PROMOTION word=%s mark=%s with=%s others=%s player=%s time=%s'.[event.param.{2}, @$X4LAN_Mark, $Faction.id, @$X4LAN_Others, player.entity, player.age]"/>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='PromotionMission']/cues">
+  <!-- A promotion a save brings along from before this patch: it moves from X4's one mark to its company's. Players 2 to 8 get
+       a new body at a load, and global.$X4LAN_Players names it some seconds later (4 in a game of 30 Dec: the move before that
+       took player 2's promotion for player 1's), so the move waits until this player stands in it. -->
+  <cue name="X4LAN_OwnMark" checkinterval="1s">
+   <conditions>
+    <check_value value="$X4LAN_Mark? or @global.$X4LAN_Players.indexof.{player.entity}"/>
+   </conditions>
+   <actions>
+    <do_if value="not $X4LAN_Mark?">
+     <include_actions ref="X4LAN_Mark"/>
+     <do_if value="$X4LAN_Mark != '$PromotionActive' and @md.$FactionData.{$Faction}.$PromotionActive">
+      <set_value name="md.$FactionData.{$Faction}.{$X4LAN_Mark}" exact="true"/>
+      <remove_value name="md.$FactionData.{$Faction}.$PromotionActive"/>
+     </do_if>
+     <debug_text text="'[X4LAN] PROMOTION word=brought mark=%s with=%s player=%s time=%s'.[$X4LAN_Mark, $Faction.id, player.entity, player.age]"/>
+    </do_if>
+   </actions>
+  </cue>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='TrackPlayerReputation']/cues">
+  <!-- $X4LAN_Mark: the name of the mark of the company whose player is player.entity here; $X4LAN_Company: that company, or null
+       when all players share one. A player's place in global.$X4LAN_Players is that player's number. -->
+  <library name="X4LAN_Mark" purpose="include_actions">
+   <actions>
+    <set_value name="$X4LAN_Mark" exact="'$PromotionActive'"/>
+    <set_value name="$X4LAN_Company" exact="null"/>
+    <do_if value="@global.$X4LAN_Companies.keys.count and global.$X4LAN_Players?">
+     <set_value name="$X4LAN_Id" exact="'x4lan_player' + global.$X4LAN_Players.indexof.{player.entity}"/>
+     <do_if value="@global.$X4LAN_Companies.{'$' + $X4LAN_Id} == true">
+      <set_value name="$X4LAN_Mark" exact="'$PromotionActive_' + $X4LAN_Id"/>
+     </do_if>
+     <do_else>
+      <set_value name="$X4LAN_Id" exact="'player'"/>
+     </do_else>
+     <do_all exact="lookup.faction.count" counter="$X4LAN_I">
+      <do_if value="lookup.faction.{$X4LAN_I}.id == $X4LAN_Id">
+       <set_value name="$X4LAN_Company" exact="lookup.faction.{$X4LAN_I}"/>
+      </do_if>
+     </do_all>
+    </do_if>
+   </actions>
+  </library>
+  <cue name="X4LAN_Missed" instantiate="true" namespace="this" checkinterval="60s">
+   <conditions>
+    <check_value value="@global.$X4LAN_Players.count and player.age gt 60s and not @md.$X4LAN_QuietRelations"/>
+   </conditions>
+   <actions>
+    <!-- md.$X4LAN_Missed: when a pair of faction and company was asked for again; -1s: a new game's start left it so. A new
+         game's first look falls into its second minute; a save from before this patch is older. -->
+    <set_value name="$Fresh" exact="not md.$X4LAN_Missed? and player.age lt 150s"/>
+    <set_value name="$Open" exact="0" comment="ranks that may be held and are not"/>
+    <do_if value="not md.$X4LAN_Missed?">
+     <set_value name="md.$X4LAN_Missed" exact="table[]"/>
+    </do_if>
+    <do_all exact="global.$X4LAN_Players.count" counter="$K">
+     <set_value name="$Id" exact="if $K == 1 then 'player' else 'x4lan_player' + $K"/>
+     <do_if value="@global.$X4LAN_Players.{$K}.exists and ($K == 1 or @global.$X4LAN_Companies.{'$' + $Id} == true)">
+      <set_value name="$Mark" exact="if $K == 1 then '$PromotionActive' else '$PromotionActive_' + $Id"/>
+      <set_value name="$Company" exact="null"/>
+      <do_all exact="lookup.faction.count" counter="$I">
+       <do_if value="lookup.faction.{$I}.id == $Id">
+        <set_value name="$Company" exact="lookup.faction.{$I}"/>
+       </do_if>
+      </do_all>
+      <set_value name="$Seat" exact="'$seat_' + $Id"/>
+      <set_value name="$Known" exact="@md.$X4LAN_Missed.{$Seat} == global.$X4LAN_Players.{$K}"/>
+      <set_value name="md.$X4LAN_Missed.{$Seat}" exact="global.$X4LAN_Players.{$K}"/>
+      <set_value name="md.$X4LAN_Missed.{'$known_' + $Id}" exact="true" comment="from here on its ranks come by ceremony, at a load too (native_gate_player_identity.xml)"/>
+      <do_all exact="lookup.faction.count" counter="$I">
+       <set_value name="$With" exact="lookup.faction.{$I}"/>
+       <do_if value="$Company and $With.isactive and @$With.licence.ceremonyfriend.exists">
+        <set_value name="$From" exact="-1.0f" comment="the standing X4 shall take it from: under the first rank, or between the two; -1: no rank is open (not null: to X4 0.0 equals null)"/>
+        <do_if value="$Company.canholdlicence.ceremonyfriend.{$With} and not $Company.haslicence.ceremonyfriend.{$With}">
+         <set_value name="$From" exact="0.0f"/>
+        </do_if>
+        <do_elseif value="@$With.licence.ceremonyally.exists and $Company.canholdlicence.ceremonyally.{$With} and not $Company.haslicence.ceremonyally.{$With}">
+         <set_value name="$From" exact="0.05f"/>
+        </do_elseif>
+        <set_value name="$Pair" exact="'$' + $With.id + '_' + $Id"/>
+        <do_if value="$From ge 0.0f">
+         <set_value name="$Open" operation="add"/>
+        </do_if>
+        <do_if value="$From lt 0.0f">
+         <remove_value name="md.$X4LAN_Missed.{$Pair}"/>
+        </do_if>
+        <do_elseif value="$Fresh and not @md.$FactionData.{$With}.{$Mark}">
+         <set_value name="md.$X4LAN_Missed.{$Pair}" exact="-1s"/>
+        </do_elseif>
+        <do_elseif value="$Known and not @md.$FactionData.{$With}.{$Mark} and (not md.$X4LAN_Missed.{$Pair}? or (md.$X4LAN_Missed.{$Pair} ge 0s and player.age gt md.$X4LAN_Missed.{$Pair} + 600s))">
+         <set_value name="md.$X4LAN_Missed.{$Pair}" exact="player.age"/>
+         <set_value name="$Now" exact="$With.relationto.{$Company}"/>
+         <debug_text text="'[X4LAN] PROMOTION word=missed mark=%s with=%s standing=%s from=%s time=%s'.[$Mark, $With.id, $Now, $From, player.age]"/>
+         <do_if value="$K == 1">
+          <signal_cue_instantly cue="Base" param="[$With, $Now, $From]"/>
+         </do_if>
+         <do_else>
+          <set_value name="$X4LAN_Use" exact="[global.$X4LAN_Players.{$K}, Base, [$With, $Now, $From], table[$done = false]]"/>
+          <include_actions ref="md.Notifications.X4LAN_SlotRelay"/>
+         </do_else>
+        </do_elseif>
+       </do_if>
+      </do_all>
+     </do_if>
+    </do_all>
+    <do_if value="not md.$X4LAN_Missed.$open? or md.$X4LAN_Missed.$open != $Open">
+     <set_value name="md.$X4LAN_Missed.$open" exact="$Open"/>
+     <debug_text text="'[X4LAN] PROMOTION word=look open=%s fresh=%s time=%s'.[$Open, $Fresh, player.age]"/>
+    </do_if>
+   </actions>
+  </cue>
  </add>
 </diff>

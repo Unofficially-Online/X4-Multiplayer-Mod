@@ -223,6 +223,7 @@ pub fn load_requested(lua: &mut Lua) -> i32 {
         // X4MP_LOAD_TRAFFIC_ONCE: the region camera's single traffic attempt starts at the load request.
         c_api::load_traffic_begin_c();
         c_api::load_nodes_c(); // no mining nodes in the loading frames (x4/physics/mining_nodes.h)
+        c_api::uiguard_admit_wait_c(); // X4's Lua runs in the loading frames, and nothing captures its calls yet
         // Guarantee load_fast IAT hooks are armed before LoadGame even when path_parallel is off.
         let _ = x4::perf_hooks::init_from_host();
     }

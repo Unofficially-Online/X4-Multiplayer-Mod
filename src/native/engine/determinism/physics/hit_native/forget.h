@@ -19,6 +19,9 @@ static unsigned hitn_forget(void) {
 #endif
     hitn_ordinal_tick = UINT64_MAX;
     hitn_queue_count = 0;
+#ifndef X4MP_RUST_HIT_NATIVE
+    hitn_names_clear();
+#endif
     bullet_start_again();
     return entries;
 }

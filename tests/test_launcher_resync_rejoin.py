@@ -71,6 +71,16 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
         hostreports.KNOCKS.clear()
         super().tearDown()
 
+    def test_a_server_behind_the_relay_answers_its_own_pc_alone(self):
+        files, server, relay = self.session_files(3), {'X4LS_SERVER_SLOT': '1'}, {netplay.RELAY_ONLY_ENV: '1'}
+        for number, (environ, address) in enumerate((({}, '0.0.0.0'), (server, '0.0.0.0'), (relay, '0.0.0.0'),
+                                                     ({**server, **relay}, '127.0.0.1'))):
+            flow = self.flow(f'host{number}', fakes.network(fakes.FakeMaster()), host_files=files)
+            with mock.patch.dict(os.environ, environ):
+                lobby_ = nethost.HostJob(flow, netplay.parse_request('HOST|0|3|G')).open_lobby(files, False)
+            self.assertEqual(lobby_.server.getsockname()[0], address, environ)
+            lobby_.close()
+
     def test_l3b1_round_two_is_a_new_flow_and_its_lobby_gets_the_port_and_the_knocks(self):
         """live-27 L3b1 (11 Dec, the published 0.26.5.5): the round after the restart is a NEW Flow with a NEW Inbox
         (netlobby.run_once), as here. Its open_lobby stopped only its own Inbox's linger (none); the round before's lobby

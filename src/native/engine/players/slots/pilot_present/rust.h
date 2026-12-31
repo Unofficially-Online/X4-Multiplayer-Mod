@@ -144,6 +144,8 @@ volatile int64_t *x4pres_state_pres_picks(void);
 #define pres_picks (*x4pres_state_pres_picks())
 volatile int64_t *x4pres_state_pres_clicks(void);
 #define pres_clicks (*x4pres_state_pres_clicks())
+volatile int64_t *x4pres_state_pres_menu_clicks(void);
+#define pres_menu_clicks (*x4pres_state_pres_menu_clicks())
 volatile int64_t *x4pres_state_pres_refused(void);
 #define pres_refused (*x4pres_state_pres_refused())
 volatile int64_t *x4pres_state_pres_refused_player(void);

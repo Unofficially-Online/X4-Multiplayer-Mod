@@ -61,6 +61,10 @@ static volatile LONG vsc_active;
 static int vsc_armed, vsc_created, vsc_installed;
 static uint64_t vsc_steps, vsc_moves, vsc_rebases, vsc_assigns, vsc_releases, vsc_early, vsc_blocked_ticks,
         vsc_follows, vsc_pre, vsc_grown, vsc_returns;
+/* X4MP_SCENE_SYNC (on by default, =0 off; table.h vsc_scene_sync): new scenes that put their bodies right
+ * in their first real step, and those that would have done so by chance (this PC's own number, note
+ * SCENE_SYNC). */
+static uint64_t vsc_synced, vsc_sync_found;
 /* X4LS_SCENE_SPARE (on by default, =0 off; table.h): a scene that is free for every player who moves away.
  * X4LS_SCENE_START=N (tests only; table.h vsc_extra_count): so many new scenes at the first frame. */
 static int vsc_spare_on = 1;

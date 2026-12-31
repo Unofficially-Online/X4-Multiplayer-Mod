@@ -5,13 +5,15 @@ use x4::c::Word;
 use x4::{Address, CText};
 
 use super::c_api::{self, FAMILY_FACTION, GUARD_ENTRIES_MAX, PLAYER_SLOTS};
+use super::fleets_find::unit_company;
 use super::parts_write;
 use super::reads_resolve;
 use super::state::STATE;
 use super::tokens_resolve;
 use super::types::{
-    ARRAY_MAX, Blacklist, Claim, FactionSetting, FightRule, Logo, PRED_TOKEN, PRED_TRUE, RECORD_MAX,
-    REF_BYTES, RING, Refusal, STR_NULL, STRING_MAX, Supply, TradeRule, XMM_SAVE_BELOW_FRAME,
+    ARRAY_MAX, Blacklist, Claim, FactionSetting, FightRule, HOSTS, Logo, PAD_AGAIN, PAD_HOLD, PLACE, POOL,
+    PRED_TOKEN, PRED_TRUE, RECORD_MAX, REF_BYTES, RING, Refusal, STR_NULL, STRING_MAX, Supply, TradeRule,
+    WAR_REASON, WAR_STEP, Weapon, XMM_SAVE_BELOW_FRAME,
 };
 use super::view_set::{Relation, slot_relation};
 
@@ -150,6 +152,11 @@ fn xmm(frame: Address, i: u32) -> u32 {
     frame.offset((16 * i as usize).wrapping_sub(XMM_SAVE_BELOW_FRAME)).load_plain::<u32>()
 }
 
+/// A double argument in xmm0..3, as `xmm`.
+fn xmm_double(frame: Address, i: u32) -> f64 {
+    frame.offset((16 * i as usize).wrapping_sub(XMM_SAVE_BELOW_FRAME)).load_plain::<f64>()
+}
+
 /// The call's arguments into the record by the claim's spec: true, or false and `w.why` (uifac_encode).
 fn encode(c: &Claim, frame: Address, w: &mut Writer) -> bool {
     let spec = c.spec();
@@ -157,17 +164,20 @@ fn encode(c: &Claim, frame: Address, w: &mut Writer) -> bool {
     while (i as usize) < spec.len() && w.why.is_null() {
         let a = c_api::guard_arg(frame, i);
         match spec[i as usize] {
-            b'I' => {
-                if a == 0 || c_api::component_of(a).is_null() || c_api::check_of(a) == 0 {
-                    w.why = CText::of(c"unmapped");
-                } else {
-                    let mut reference = [0u8; REF_BYTES];
-                    c_api::put_ref(&mut reference, a);
-                    w.put(&reference);
+            b'I' => encode_component(w, a),
+            b'C' => {
+                w.put8(u32::from(a != 0));
+                if a != 0 {
+                    encode_component(w, a);
                 }
             }
+            letter @ (b'U' | b'u') => encode_unit(w, a, letter == b'u'),
             b'r' | b'i' => w.put32(a as u32),
             b's' | b'F' => w.string(Address::new(a as usize), false),
+            b'X' => encode_other_faction(w, Address::new(a as usize)),
+            b'w' if text_is(Address::new(a as usize), WAR_REASON) => {} // the same everywhere: not sent
+            b'v' if xmm(frame, i) == WAR_STEP.to_bits() => {}
+            b'w' | b'v' => w.why = CText::of(c"no_war"),
             b'b' => w.put8(u32::from((a & 0xff) != 0)),
             b'f' => w.put32(if i >= 4 { a as u32 } else { xmm(frame, i) }),
             b'd' => {
@@ -178,7 +188,23 @@ fn encode(c: &Claim, frame: Address, w: &mut Writer) -> bool {
                     w.put32((a >> 32) as u32);
                 }
             }
-            b'n' => {}
+            b'n' | b'H' => {}
+            b'h' if !(f64::MIN_POSITIVE..=PAD_HOLD).contains(&xmm_double(frame, i)) => {
+                w.why = CText::of(c"duration");
+            }
+            b'h' => {} // the run holds it as long as we do
+            // with the orders of this player's this PC has seen made, as an event of the queue family
+            b'q' if a <= u64::from(u32::MAX) => {
+                w.put32(a as u32);
+                w.put32(c_api::orders_seen());
+            }
+            b'q' => w.why = CText::of(c"index"),
+            b'W' => encode_weapons(w, Address::new(a as usize), c_api::guard_arg(frame, i + 1) as u32),
+            b'P' => {
+                if let Some(place) = w.read::<[u32; PLACE]>(Address::new(a as usize)) {
+                    place.iter().for_each(|&part| w.put32(part));
+                }
+            }
             b'B' => encode_blacklist(w, Address::new(a as usize)),
             b'G' => encode_fight_rule(w, Address::new(a as usize)),
             b'T' => encode_trade_rule(w, Address::new(a as usize)),
@@ -189,6 +215,48 @@ fn encode(c: &Claim, frame: Address, w: &mut Writer) -> bool {
         i += 1;
     }
     w.why.is_null()
+}
+
+/// A component as its reference ('I', and 'C' when there is one).
+fn encode_component(w: &mut Writer, runtime: u64) {
+    if runtime == 0 || c_api::component_of(runtime).is_null() || c_api::check_of(runtime) == 0 {
+        w.why = CText::of(c"unmapped");
+        return;
+    }
+    let mut reference = [0u8; REF_BYTES];
+    c_api::put_ref(&mut reference, runtime);
+    w.put(&reference);
+}
+
+/// A fleet unit's number, alike on every PC ('U'; 'u': or 0, none).
+fn encode_unit(w: &mut Writer, number: u64, or_none: bool) {
+    if unit_company(number).is_none() && !(or_none && number == 0) {
+        w.why = CText::of(c"unmapped");
+        return;
+    }
+    w.put32(number as u32);
+    w.put32((number >> 32) as u32);
+}
+
+/// Another faction's ID ('X'); a player's company is not one: a war between players is not a click of the faction
+/// page.
+fn encode_other_faction(w: &mut Writer, id: Address) {
+    let mut text = [0u8; STRING_MAX as usize + 1];
+    let mut length = 0u32;
+    if cstr(id, &mut text, &mut length) {
+        let id = &text[..length as usize];
+        if id == HOSTS || id.starts_with(POOL) {
+            w.why = CText::of(c"company");
+        }
+    }
+    w.string(id, false);
+}
+
+/// Whether the menu's string at `at` is `text`.
+fn text_is(at: Address, text: &[u8]) -> bool {
+    let mut read = [0u8; STRING_MAX as usize + 1];
+    let mut length = 0u32;
+    cstr(at, &mut read, &mut length) && read[..length as usize] == *text
 }
 
 /// A BlacklistInfo2 ('B').
@@ -238,9 +306,20 @@ fn encode_trade_rule(w: &mut Writer, at: Address) {
 /// A UILogo ('L').
 fn encode_logo(w: &mut Writer, at: Address) {
     let Some(l) = w.read::<Logo>(at) else { return };
-    w.string(l.file, true);
+    w.string(l.file, false); // X4 reads it without a look
     w.string(l.icon, true);
     w.put8(u32::from(l.is_personal != 0));
+}
+
+/// WeaponSystemInfos with their count from the next argument ('W').
+fn encode_weapons(w: &mut Writer, list: Address, count: u32) {
+    let n = w.count(u64::from(count));
+    w.put8(n);
+    for e in 0..n as usize {
+        let Some(weapon) = w.read::<Weapon>(list.offset(size_of::<Weapon>() * e)) else { break };
+        w.string(weapon.id, false);
+        w.put8(u32::from(weapon.is_active != 0));
+    }
 }
 
 /// SupplyOverrides with their count from the next argument ('O').
@@ -295,9 +374,16 @@ pub fn claim_decide(index: u32, frame: Address, ret: Option<Word<u64>>) -> i32 {
     let c = STATE.claims.at(usize::from(claim));
     let slot = c_api::capture_slot();
     let ret = ret.expect("uifac_claim_decide ret");
-    ret.set(0);
+    // captured or refused: the page reads the struct
+    let is_record = c.spec().first() == Some(&b'H');
+    ret.set(if is_record { c_api::empty_record(index, frame) } else { 0 });
     if !(1..=PLAYER_SLOTS).contains(&slot) {
         note(c.name, CText::of(c"slot"));
+        return 1;
+    }
+    // X4's page asks for its pad every 4 s: the last word of this PC still holds it
+    let pad = (c.spec() == b"Ih").then(|| c_api::guard_arg(frame, 0));
+    if pad == Some(STATE.pad.get()) && c_api::issued() < STATE.pad_again.get() {
         return 1;
     }
     if c.entity != 0 {
@@ -346,13 +432,21 @@ pub fn claim_decide(index: u32, frame: Address, ret: Option<Word<u64>>) -> i32 {
     if token != 0 && answerer == 0 {
         STATE.token_seq.bump();
     }
+    if let Some(pad) = pad {
+        STATE.pad.set(pad);
+        STATE.pad_again.set(c_api::issued() + PAD_AGAIN);
+    } else if c.name.is(c"RemoveDockingBayReservation") {
+        STATE.pad.set(0);
+    }
     STATE.captured.fetch_add(1, SeqCst);
-    ret.set(if c.pred == PRED_TOKEN {
-        u64::from(token)
-    } else if c.pred == PRED_TRUE {
-        1
-    } else {
-        0
-    });
+    if !is_record {
+        ret.set(if c.pred == PRED_TOKEN {
+            u64::from(token)
+        } else if c.pred == PRED_TRUE {
+            1
+        } else {
+            0
+        });
+    }
     1
 }

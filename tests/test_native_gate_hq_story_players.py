@@ -38,7 +38,7 @@ def done(*steps):
 
 
 def given(k):
-    return (f'global.$X4LAN_Players.count ge {k} and '
+    return (f'global.$X4LAN_Players.count ge {k} and not @md.$X4LAN_WayCopies.{{{k}}} and '
             f'({done(f"@md.Story_Yaki_P{k}.{GIVEN}.state", f"@md.GS_Terran2_P{k}.{PIONEER}.state")})')
 
 

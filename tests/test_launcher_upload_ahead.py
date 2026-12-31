@@ -155,7 +155,7 @@ class HostSide(MasterCase):
                 raise masterclient.MasterError('unreachable', 'timed out', 0)
         flow = types.SimpleNamespace(config=netplay.FlowConfig(kit=None, release=RELEASE, master_url='http://127.0.0.1', rejoin=rejoin),
                                      log=self.logs_here.append, net={'masterclient': masterclient}, state=mock.Mock(), job=None,
-                                     while_busy=lambda seconds: False)
+                                     while_busy=lambda seconds: False, refusals=netplay.Refusals(print))
         job = nethost.HostJob(flow, types.SimpleNamespace(kind='CONTINUE', players=2))
         with mock.patch.object(masterclient.MasterClient, 'health', health), mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 0):
             return netplay.Flow.master(flow, job.ask_master)[0], len(asked)

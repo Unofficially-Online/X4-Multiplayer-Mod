@@ -793,12 +793,14 @@ def story_config(session):
     # ...and the plot copies a slot that played before gets in it (new_plots: the headquarters plot of a game made before
     # 19 Dec), alone: that slot's other stories run on from the save (false at their places, so each keeps its code).
     begin = set(stories) | set(plots)
-    whole, new = begin, {}
+    # ...and not a copy its place had before and keeps (kept_copies: a company's own story of the headquarters it has).
+    whole, new, old = begin, {}, set()
     if block:
         whole = set(block.get('late') or ()) | set(block.get('fresh') or ())
         for k, copy in block.get('new_plots') or ():
             new.setdefault(int(k), set()).add(copy)
         begin &= whole | set(new)
+        old = session_start.plot_copies.kept_copies(session.get('slots'))
     if begin:
         def story_value(k):
             if k not in whole:
@@ -807,7 +809,7 @@ def story_config(session):
             story = f"'{stories[k]['script']}.{stories[k]['cue']}'" if k in stories else 'false'
             if k not in plots:
                 return story
-            return '{' + ','.join([story] + [f"'{e['copy']}.{e['cue']}'" for e in plots[k]]) + '}'
+            return '{' + ','.join([story] + ['false' if e['copy'] in old else f"'{e['copy']}.{e['cue']}'" for e in plots[k]]) + '}'
         lines.append('X4LAN_CONFIG.native_gate_story = {' + ','.join(f'[{k}]={story_value(k)}' for k in sorted(begin)) + '}')
     # The stock script of a plot that slots run as copies is player 1's own (players/missions/mission_owners.h mpp_first):
     # the scripts nobody owns hear every player, and without this player 2's steps would also advance player 1's plot.
@@ -819,7 +821,12 @@ def story_config(session):
     base = set(session_start.session_base_story(session)) if session else set()
     # Not X4's script of a plot whose copies hand it their result (plot_copies.share_way, one shared company): it is nobody's
     # until one of them does. Player 1's own copy is his by name, as theirs are by their begin.
-    first = sorted(({e['script'] for entries in plots.values() for e in entries if not e.get('shares')} | base |
+    # X4's script of the Terran way is his once the others have that way as their copies: nobody's, its mission stood in every
+    # player's list from the order to the end (MEASURED 30 Dec, md-0297e16-oberth-onea), beside their own then. A player who
+    # took it in a game saved before keeps it: a claim beats a name.
+    way = {session_start.plot_copies.PLOTS[session_start.plot_copies.TERRAN_WAY]['script']} if (
+        ((session or {}).get('terran_way') or {}).get('one') and not session['terran_way'].get('shared')) else set()
+    first = sorted(({e['script'] for entries in plots.values() for e in entries if not e.get('shares')} | base | way |
                     {e['copy'] for e in plots.get(1, ())}) - {s['script'] for s in stories.values()})
     # players/missions/mission_owners.h MPP_FIRST (128: 41 relays and cover scripts, 7 x 5 copies of a continued game, these):
     # the probe would stop the session at its start.
@@ -986,6 +993,9 @@ def build_overlay(args):
         # A test session (native_gate_test_missions = true): the test missions' MD and script ops (tools/dev/test_missions.py)
         if test_missions.wanted(args.set):
             order = test_missions.ship(out, order)
+    # A place that began anew (a start chosen at a join): our own scripts ask its copies by the names they have.
+    asking = [f.relative_to(out).as_posix() for name in ('research', 'timelines') for f in (out/'md').glob(f'x4lan_{name}_p?.xml')]
+    session_start.plot_copies.name_later(out, [*session_defaults.MD_PATCHES, *asking], plots)
     (out/'ui.xml.files').write_text('\n'.join(order) + '\n', encoding='utf-8')
     (out/'ui/config.lua.append').write_text(text, encoding='utf-8')
     (out/'player-identity-plan.json').write_text(json.dumps(plan, indent=1, sort_keys=True) + '\n', encoding='utf-8')

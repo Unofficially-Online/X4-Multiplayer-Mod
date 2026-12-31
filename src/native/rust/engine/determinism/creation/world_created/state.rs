@@ -2,16 +2,16 @@
 //! thread; the hook runs on any thread (counters are atomics; the pending notes are taken under `pending_lock`, the
 //! live table under `lock`, shared for lookups; the load's notes are appended lock-free).
 use x4::sync::SrwLock;
-use x4::{AtomicI32, AtomicI64, CText, Cell, OwnCells, OwnTable};
+use x4::{AtomicI32, AtomicI64, CText, Cell, GrowCells, OwnCells, OwnTable};
 
 use super::c_api::Sink;
 use super::types::{
     BATCH_MAP, CLASS_CACHE, Candidate, ClassEntry, FNV_BASIS, INDEX, LIVE, LOAD_NOTES, LOAD_STACKS, LOG,
-    Live, LoadStack, MapSlot, Note, PENDING, RowRecord,
+    Live, LoadStack, MapSlot, NOTES, Note, PENDING, RowRecord,
 };
 
-/// The pending notes (two tables swapped at each boundary).
-pub type Notes = OwnCells<Note, PENDING>;
+/// The pending notes (two lists swapped at each boundary, each committed as far as a frame has needed).
+pub type Notes = GrowCells<Note, NOTES>;
 /// A live index (position + 1; 0 empty).
 pub type Index = OwnTable<u32, INDEX>;
 /// A per-frame map.
@@ -26,6 +26,16 @@ pub struct State {
     pub batch: Cell<Option<Notes>>,
     /// Notes in `pending`.
     pub pending_count: Cell<u32>,
+    /// Notes `pending` has memory for.
+    pub pending_room: Cell<u32>,
+    /// Notes `batch` has memory for.
+    pub batch_room: Cell<u32>,
+    /// Times a list got more memory.
+    pub grown: Cell<u32>,
+    /// The most notes of one frame.
+    pub most: Cell<u32>,
+    /// That frame.
+    pub most_tick: Cell<u64>,
     /// C's created_pending_lock.
     pub pending_lock: SrwLock,
     /// The live identities, dense.
@@ -155,6 +165,11 @@ pub static STATE: State = State {
     pending: Cell::new(None),
     batch: Cell::new(None),
     pending_count: Cell::new(0),
+    pending_room: Cell::new(0),
+    batch_room: Cell::new(0),
+    grown: Cell::new(0),
+    most: Cell::new(0),
+    most_tick: Cell::new(0),
     pending_lock: SrwLock::new(),
     live: Cell::new(None),
     live_count: Cell::new(0),

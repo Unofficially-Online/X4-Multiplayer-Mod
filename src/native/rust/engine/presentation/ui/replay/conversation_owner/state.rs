@@ -6,6 +6,7 @@ use core::ffi::{c_int, c_uint};
 use x4::{Address, AtomicI64, CText, Cell, Ordering};
 
 use super::types::{DialogFn, DispatchFn, EVENTS, ExecuteFn, GRACE, MenuFn, StateFn};
+use super::waiting_talks::{KEPT, Talk};
 
 /// The module's state.
 #[repr(C, align(16))]
@@ -40,6 +41,32 @@ pub struct State {
     pub pending: Cell<u32>,
     /// Tick at which the request was queued.
     pub pending_tick: Cell<u64>,
+    /// X4MP_TALK_WAITS: a waiting talk stays its own player's (cvo_waits_on).
+    pub waits_on: Cell<c_int>,
+    /// So many talks of scripts wait or run up now (cvo_waits_count).
+    pub waits_count: Cell<c_uint>,
+    /// Those talks, the oldest first.
+    pub waits_talk: Cell<[Talk; KEPT]>,
+    /// Talks scripts queued.
+    pub waits_queued: AtomicI64,
+    /// Of them begun.
+    pub waits_begun: AtomicI64,
+    /// Begun after more than `MD_PENDING` ticks.
+    pub waits_late: AtomicI64,
+    /// Those the rule before this one gave to another player or to nobody (cvo_waits_mended).
+    pub waits_mended: AtomicI64,
+    /// Player 1's own.
+    pub waits_first: AtomicI64,
+    /// Gone without a beginning, or no room.
+    pub waits_lost: AtomicI64,
+    /// Begun while somebody held the talk.
+    pub waits_held: AtomicI64,
+    /// Of them given to their own player, the holder's not having begun.
+    pub waits_handed: AtomicI64,
+    /// Of them begun straight behind the holder's own, which was over.
+    pub waits_followed: AtomicI64,
+    /// A talk has begun since the owner took it: known before the next look at the manager's state.
+    pub waits_runs: Cell<bool>,
     /// The original script action in the start vtable.
     pub start_original: Cell<Option<ExecuteFn>>,
     /// Our Execute wrapper holds the slot.
@@ -121,6 +148,19 @@ pub static STATE: State = State {
     md_queued: AtomicI64::new(0),
     pending: Cell::new(0),
     pending_tick: Cell::new(0),
+    waits_on: Cell::new(0),
+    waits_count: Cell::new(0),
+    waits_talk: Cell::new([Talk::NONE; KEPT]),
+    waits_queued: AtomicI64::new(0),
+    waits_begun: AtomicI64::new(0),
+    waits_late: AtomicI64::new(0),
+    waits_mended: AtomicI64::new(0),
+    waits_first: AtomicI64::new(0),
+    waits_lost: AtomicI64::new(0),
+    waits_held: AtomicI64::new(0),
+    waits_handed: AtomicI64::new(0),
+    waits_followed: AtomicI64::new(0),
+    waits_runs: Cell::new(false),
     start_original: Cell::new(None),
     start_installed: Cell::new(0),
     manager: Cell::new(None),

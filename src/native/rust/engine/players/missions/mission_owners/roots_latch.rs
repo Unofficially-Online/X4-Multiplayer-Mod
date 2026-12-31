@@ -8,6 +8,7 @@ use super::c_api;
 use super::claims_set;
 use super::leak_latch;
 use super::owners_find::{owner_of, slot_of};
+use super::shown_latch;
 use super::state::{STATE, count};
 use super::types::SLOTS_U32;
 
@@ -39,6 +40,7 @@ pub fn created_root(made: Address) {
     } else if (STATE.notices_on.get() != 0 || STATE.gen1_depth.get() != 0) && STATE.depth1.get() != 0 {
         1
     } else {
+        shown_latch::made(made);
         0
     };
     if !(1..=SLOTS_U32).contains(&k) || (k >= 2 && !(STATE.generating.get() == k || STATE.depth.get() != 0)) {

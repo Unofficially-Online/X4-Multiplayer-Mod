@@ -579,6 +579,32 @@ class MilestoneProbeTests(unittest.TestCase):
         self.to(11200)
         self.assertEqual(self.ends(), [11136])
 
+    def test_a_talk_that_holds_another_players_ends_after_three_minutes(self):
+        """The Oberth story by two players, 30 Dec: player 1's story talk stood 4,900 steps behind a talk player 2 had left open."""
+        self.player_session()
+        self.talk()
+        behind = lambda tick, waits: self.lua.eval(f'X4LAN_TALK.behind({tick},2,{waits})')
+        self.assertEqual(behind(100, 0), 2)
+        self.assertIsNone(self.lua.eval('X4LAN_TALK.plan[1]'))
+        self.assertEqual(behind(200, 1), 2)
+        self.assertEqual(self.lua.eval('X4LAN_TALK.state()'), 'v2|0|0|0|0|0|200:11000:10800:0:waits:talk-of-1-behind-2:0')
+        behind(201, 1)                                                          # one plan, not one a step
+        self.assertIsNone(self.lua.eval('X4LAN_TALK.plan[2]'))
+        self.lua.execute('X4LAN_TALK.said(5000)')                               # an answer: the player is there
+        self.assertEqual(self.lua.eval('X4LAN_TALK.plan[1].till'), 15800)
+        self.lua.execute('for tick=5001,15800 do X4LAN_TALK.frame(tick) end')
+        self.assertEqual(len(self.ends()), 1)
+        self.assertIsNone(self.lua.eval('X4LAN_TALK.plan[1]'))
+        behind(15801, 1)                                                        # X4 did not let its player leave: asked again
+        self.assertEqual(self.lua.eval('X4LAN_TALK.plan[1].till'), 26601)
+        self.assertEqual(self.lua.eval('X4LAN_TALK.behind(15850,3,1)'), 3)      # player 2's is over, player 3's came straight behind it
+        self.assertEqual(self.lua.eval('X4LAN_TALK.state()'), 'v2|0|0|0|0|0|15850:26650:10800:0:waits:talk-of-1-behind-3:0')
+        behind(15900, 0)                                                        # nobody waits any more
+        self.assertIsNone(self.lua.eval('X4LAN_TALK.plan[1]'))
+        self.lua.execute('X4LAN_CONFIG.native_gate_conversation_waits_end=false')
+        behind(16000, 1)
+        self.assertIsNone(self.lua.eval('X4LAN_TALK.plan[1]'))
+
     def autosaves(self):
         """A session that saves every 1,200 steps, player 2 in a talk: X4 refuses while it stands and for 40 steps behind its end."""
         self.lua.execute('X4LAN_CONFIG.native_gate_save_every=1200')
@@ -1898,6 +1924,17 @@ class MilestoneProbeTests(unittest.TestCase):
     def test_a_part_the_gate_does_not_take_is_said(self):
         self.assertEqual(self.given_back('{20,21}', '{2,9}', "stand_in.mpp_claim=function() return 0 end"), [])
         self.assertTrue(self.rows('ERROR SAVE_OWNERS_FAILED back=0 name=c1-t53234 list=1 of=2 held=0 once=0 gone=0 refused=2'))
+
+    def test_a_part_whose_script_this_game_does_not_have_is_over(self):
+        # a start its player gave up at a join (their copies have other names now), a mod taken out: nothing to give back
+        no_cue = ("living='%s';lost=0;stand_in.mpp_claim=function(k,id) if tostring(id)==living then claims[#claims+1]=k..':'..id;return 1 end;"
+                  "lost=lost+1;return 0 end;"
+                  "stand_in.mpp_status=function() return 'armed=1 owners=3 hash=00000000000000aa claims=3 gone='..lost end")
+        self.given_back('{20,21,22}', '{2,2,2}', no_cue % 20)
+        self.assertTrue(self.rows('SAVE_OWNERS back=1 name=c1-t53234 list=1 of=3 held=0 once=0 gone=0 refused=0 courses_left=0 over=2 at=1'))
+        self.assertFalse(self.rows('SAVE_OWNERS_FAILED back='))
+        self.given_back('{20,21,22}', '{2,2,2}', no_cue % 9)   # not one of them lives: the IDs are wrong, and that is said
+        self.assertTrue(self.rows('ERROR SAVE_OWNERS_FAILED back=0 name=c1-t53234 list=1 of=3 held=0 once=0 gone=0 refused=3'))
 
     def test_a_continued_world_holds_the_players_parts_until_they_sit(self):
         # gate.mpp_sched gets the last step of the hold: the pilots' first step + 8; a new game and a joiner have none

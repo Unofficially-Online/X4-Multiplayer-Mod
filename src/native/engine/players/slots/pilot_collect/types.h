@@ -28,6 +28,7 @@ enum {
     PKUP_SAT,
     PKUP_TOWER,
     PKUP_WARES,
+    PKUP_LEARN, /* blueprints and data: what is in them goes to a player, not into a hold */
     PKUP_KINDS
 };
 typedef struct {
@@ -82,4 +83,13 @@ static const pkup_kind pkup_kinds[PKUP_KINDS] = {
                         0u,
                         {0x2a96600u},
                         0}, /* U::CollectableWares */
+        /* the same handler; the takes 0x3cf6c0 and 0x3d0800 ask for X4's player: its company, its list of blueprints */
+        [PKUP_LEARN] = {"learn",
+                        0x3cbba0u,
+                        0x3cbba0u,
+                        0x223u,
+                        "106f2f32e03c5860af84967793e4b26dbe65cd830023d69e0ab56a0ead00e2d2",
+                        0u,
+                        {0x2a989e0u, 0x2a94390u},
+                        0}, /* U::CollectableBlueprints, U::CollectableData */
 };

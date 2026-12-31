@@ -7,12 +7,14 @@ use super::c_api::{self, EventCopy, PLAYER_SLOTS};
 use super::state::STATE;
 use super::types::{DEFAULT_EPSILON_SECONDS, EVENT_COPY_BYTES, KIND_POST};
 
-/// X4 delivers an event of this time at once: before the thread's game time plus X4's epsilon (the tests:
-/// time <= 0); false without the thread's block or its time (ptrv_due_now).
+/// X4 delivers an event of this time at once, the tests' own post one of time <= 0 (ptrv_due_now).
 fn due_now(time: f64) -> bool {
-    if STATE.tests.post.get().is_some() {
-        return time <= 0.0;
-    }
+    if STATE.tests.post.get().is_some() { time <= 0.0 } else { is_due(time) }
+}
+
+/// X4 delivers an event of this time at once, when its post allows that: before the thread's game time plus X4's
+/// epsilon; false without the thread's block or its time. A later one waits in X4's queue.
+pub(crate) fn is_due(time: f64) -> bool {
     let slots = tls::slot_array();
     if slots.is_null() {
         return false;

@@ -361,6 +361,8 @@ fn call_run(
             skip = CText::of(c"depends");
         } else if claims_refuse::other_ship(claim, a, slot) {
             skip = CText::of(c"other_slot_ship");
+        } else if let Some(why) = claims_refuse::unit_refused(claim, a[0], slot) {
+            skip = CText::of(why);
         } else if claim.name.is(c"SellPlayerShip")
             && (record >= STATE.sale_end.at(slot as usize - 1) || c_api::rx_mut(rx).ran[record - 1] != 1)
         {

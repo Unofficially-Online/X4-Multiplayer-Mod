@@ -43,3 +43,20 @@ local_audio's. The ammo, power-up and shield drops stay as they were (pilot_deat
 
 X4's own tests of each touch (the flag, the owner, the occupied ship) are counted per outcome, for player 1's ship and
 for a slot's ship in its scope, to see which test refuses a pick-up.
+
+## 30 Dec: crates of blueprints and data (row 330)
+
+Collectable::vfunc539 again, but what is in these two goes to a player and not into a hold. The take of blueprints
+(`0x3cf6c0`) and its question (`0x3cf640`) ask for a ship of X4's player's company, and add to the universe's player's
+list; that of data (`0x3d0800`) asks for the ship X4's player flies. Outside every scope that is player 1:
+- a company each: the ship of a player 2..N cannot take a crate of blueprints at all;
+- one company for all: the blueprint is in the list all share, but X4 tells player 1 of it, whoever took it.
+
+X4 9.00 has five crates of blueprints, in the vaults of the Erlking story (pirate pack), each once in the world. No drop
+list and no script of the game or its packs makes one of data (`P1_ONLY_CONTENT.md`, L5).
+
+The entries of slot 539 of CollectableBlueprints (`0x2a989e0`) and CollectableData (`0x2a94390`) go through the same
+scope now, and for this kind slot k's company is the player's while the handler runs (`mpp_faction_enter`, as for a
+mission's script): there X4 has slot k's own list, or the one all share. Not `fpres_sim_enter`: inside slot k's scope it
+would exchange the lists a second time. Crates of ammunition and shields stay as they were (pilot_death tells of those).
+In the row: `learn`, the last number of `nav:probe:sat:tower:wares:learn=`.

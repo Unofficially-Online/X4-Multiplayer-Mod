@@ -710,7 +710,7 @@ static void test_tz_record(unsigned char *sector) {
      * not. */
     {
         created_note_t *const saved_pending = created_pending;
-        const unsigned saved_count = created_pending_count;
+        const unsigned saved_count = created_pending_count, saved_room = created_pending_room;
         const LONG saved_recording = created_recording;
         static created_note_t notes[CREATED_PENDING];
         uint64_t by_order[2][3];
@@ -718,6 +718,7 @@ static void test_tz_record(unsigned char *sector) {
             static const float x[2][3] = {{90000, 0, 40000}, {0, 40000, 90000}};
             test_tzr_client_reset(1);
             created_pending = notes;
+            created_pending_room = CREATED_PENDING;
             created_pending_count = 0;
             created_recording = 1;
             for (unsigned i = 0; i < 3; i++) {
@@ -744,6 +745,7 @@ static void test_tz_record(unsigned char *sector) {
                !memcmp(by_order[0], by_order[1], sizeof(by_order[0])));
         created_pending = saved_pending;
         created_pending_count = saved_count;
+        created_pending_room = saved_room;
         created_recording = saved_recording;
         tz_record_clear();
     }

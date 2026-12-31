@@ -1,0 +1,13 @@
+# What the yard of a player's company can build (players/factions/company_accounts/yards.rs).
+
+class container
+function ships_it_builds  0x436d50  status=proposed  -- (container, list of wares, faction, 1: by the player's blueprints, five choices, 1: empty the list first): ships
+function parts_it_builds  0x4354e0  status=proposed  -- (container, list of wares, faction, 1: by the player's blueprints, a kind left out, 1: empty the list first): equipment
+function builds_ship  0x437b60  status=proposed  -- (container, the ship's macro, faction, 1: by the player's blueprints) -> a byte; slot 769
+function renew_ship_wares  0x43e6b0  status=proposed  -- (container): the container's own average of the wares its ships need anew, when it is out of date
+field parts_stale  0xa78  type=u8  status=proposed  -- 1: the container's own list of parts is out of date; an import, a new owner and a new way of building set all three
+field ships_stale  0xa79  type=u8  status=proposed  -- 1: its own list of ships is out of date (+0xa98)
+field ship_wares  0xa88  type=address  status=proposed  -- the average of the wares its ships need, null: it keeps none
+field ships_list  0xa98  type=address  status=proposed  -- the list of the ships it builds, null: none was made
+field ship_wares_stale  0xa7a  type=u8  status=proposed  -- 1: that average is out of date (its list of wares: +0xa88)
+function renew_parts  0x43bf30  status=proposed  -- (container, 1: also when nothing has changed, -): the container's own list of parts anew; slot 1128

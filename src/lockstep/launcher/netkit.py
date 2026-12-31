@@ -655,7 +655,7 @@ def host_session_key(kit, players, mode, base_start, open_slots=()):
     dll = kit.gate_dll
     dll_part = sha256_file(dll)[:8] if dll else 'nogate'
     opened = f'-open{"_".join(map(str, sorted(open_slots)))}' if open_slots else ''
-    served = f'-srv{server_slot()}' if server_slot() else ''
+    served = f'-srv{server_slot()}-sv{SERVER_SAVE_EVERY}' if server_slot() else ''
     starts = server_starts_args(players) if server_slot() else []
     if starts:   # its own starts (X4LS_SERVER_STARTS): another session, kept apart
         served += '-st' + hashlib.sha256(' '.join(starts).encode()).hexdigest()[:8]
@@ -699,6 +699,10 @@ def players_start_of(base_start, environ=None):
     if start != base_start or not re.fullmatch(r'[a-z0-9_]{1,64}', others or ''):
         return ''
     return others
+
+
+# A server's game is autosaved (minutes), open places or not: after a crash it goes on from there (serverkeep.py).
+SERVER_SAVE_EVERY = 15
 
 
 def server_slot(environ=None):
@@ -934,6 +938,7 @@ def new_session_command(kit, players, mode, base_start, out, steam_fix=False, op
     named = set()
     if server_slot():
         command += ['--set', f'native_gate_server_slot={server_slot()}']   # x4ls server: the same line on every client
+        command += ['--save-every', str(SERVER_SAVE_EVERY)]
         starts = server_starts_args(players)
         named = {int(starts[i + 1].split('=')[0]) for i in range(0, len(starts), 4)}
         command += starts

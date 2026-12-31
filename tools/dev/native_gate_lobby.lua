@@ -422,6 +422,9 @@ end
 -- press on, then the launcher's word on this report (never the one on an earlier report); without a word for
 -- REPORT_ANSWER_S the button is free again. report_due: true once when that time is over (the page is drawn again).
 UI.REPORT_ANSWER_S = 90
+-- A launcher that ended in the middle writes no state any more: its last word ('4.2 of 10.6 MB') would stand for good. The same
+-- word for so long (every step of a report ends sooner: masterclient.HAND_ANSWER_S and its like), and the page says so.
+UI.REPORT_STILL_S = 180
 function UI.report_key(state)
   local report = type(state) == 'table' and type(state.report) == 'table' and state.report or {}
   return tostring(report.state) .. '|' .. tostring(report.code) .. '|' .. tostring(report.name) .. '|' .. tostring(report.why)
@@ -433,7 +436,7 @@ end
 
 function UI.report_due()
   local asked = UI.report_asked
-  if not asked or asked.seen or asked.silent or UI.now() - asked.at < UI.REPORT_ANSWER_S then
+  if not asked or asked.silent or UI.now() - (asked.moved or asked.at) < (asked.moved and UI.REPORT_STILL_S or UI.REPORT_ANSWER_S) then
     return false
   end
   asked.silent = true
@@ -443,11 +446,20 @@ end
 function UI.report_now(state)
   local report = type(state) == 'table' and type(state.report) == 'table' and state.report or nil
   local asked = UI.report_asked
-  if not asked then
-    return report
-  end
   if report and report.state == 'sending' then
+    if not asked then   -- asked before this page was there
+      asked = {at = UI.now(), was = ''}
+      UI.report_asked = asked
+    end
     asked.seen = true
+    local word = tostring(report.step) .. '|' .. tostring(report.doing) .. '|' .. tostring(report.sent) .. '|' .. tostring(report.again)
+    if word ~= asked.word then
+      asked.word, asked.moved, asked.silent = word, UI.now(), nil
+    end
+    UI.report_due()
+    return asked.silent and {state = 'silent', made = report.step == 'sending' or report.step == 'answer'} or report
+  end
+  if not asked then
     return report
   end
   if asked.seen or UI.report_key(state) ~= asked.was then
@@ -455,7 +467,7 @@ function UI.report_now(state)
     return report
   end
   UI.report_due()
-  return {state = asked.silent and 'silent' or 'sending'}
+  return {state = asked.silent and 'silent' or 'sending', step = 'making'}
 end
 
 -- The report's state in words: (title, text, colour name, code or nil).
@@ -464,12 +476,33 @@ function UI.report_words(report)
     return nil
   end
   if report.state == 'sending' then
+    local again = report.again and 'One report at a time: press again once this one is out. ' or ''
+    if report.step == 'sending' and report.size then
+      return 'Sending the report: ' .. tostring(report.sent) .. ' of ' .. tostring(report.size) .. ' MB.',
+        again .. 'You can play on meanwhile.', 'text_lowlight'
+    elseif report.step == 'answer' then
+      return 'Sending the report: all ' .. tostring(report.size or '') .. ' MB are out.',
+        again .. 'Waiting for its code from the server. You can play on meanwhile.', 'text_lowlight'
+    elseif report.step == 'making' then
+      return 'Making the report...', again .. tostring(report.doing or 'Collecting the logs, taking out personal data')
+        .. '. This takes up to a minute; you can play on meanwhile.', 'text_lowlight'
+    end
     return 'Sending the report...', 'Collecting the logs, taking out personal data, sending.', 'text_lowlight'
   end
   if report.state == 'sent' and type(report.code) == 'string' then
     local linked = report.linked and ' It is linked with the reports of the other players of this game.' or ''
-    return 'Report ' .. report.code .. ' sent.', 'Paste the code to the developers (it is on your clipboard). Sent: '
+    return 'Report ' .. report.code .. ' sent.', 'Paste the code to the developers'
+      .. (report.later and ' (Copy puts it on your clipboard)' or ' (it is on your clipboard)') .. '. Sent: '
       .. tostring(report.what or 'the logs') .. '.' .. linked, 'text_positive', report.code
+  end
+  if report.state == 'there' then
+    return 'Your report has arrived; its code was lost on the way.',
+      'Nothing else to do: the developers find it by the game it belongs to.', 'text_positive'
+  end
+  if report.state == 'kept' and (report.slow or report.waiting) then
+    return report.slow and 'Your line is too slow just now (' .. tostring(report.why) .. '): your report is kept on this PC.'
+      or 'A report of yours is still kept on this PC.', 'X4 Online sends it by itself while no game runs. Nothing else to do.',
+      'text_warning'
   end
   if report.state == 'kept' then
     return 'The lobby server cannot be reached right now: your report is kept on this PC.', 'X4 Online sends it by itself '
@@ -478,6 +511,10 @@ function UI.report_words(report)
   if report.state == 'saved' then
     return 'The X4 Online server did not take the report.', 'It is on your Desktop as ' .. tostring(report.name or 'a zip')
       .. ' (Explorer shows it): send that file to the developers.', 'text_warning'
+  end
+  if report.state == 'silent' and report.made then
+    return 'X4 Online has said nothing more of your report for ' .. math.floor(UI.REPORT_STILL_S / 60) .. ' minutes.',
+      'It is kept on this PC and goes by itself, at the latest the next time X4 Online starts.', 'text_warning'
   end
   if report.state == 'silent' then
     return 'X4 Online has not answered.', 'Press the button once more to send the report.', 'text_warning'
@@ -1462,6 +1499,11 @@ lobby.MY_CARD_TIP = 'A start you saved with Save (Export) inside X4\'s Custom Ga
   .. 'bring its ship, money and place when the host allows own starts'
 lobby.NO_CARDS_HINT = 'No custom starts found: open New Game -> Custom Game Editor, click Save (Export) inside the editor (not an in-game save), then pick that saved name here.'
 lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, click Save (Export) inside the editor, enable Own starts below, and pick that saved name.'
+lobby.SHARED_START = 'One shared company: its relations, research and blueprints stay as they are'
+function lobby.shared_start_line()   -- beside a joiner's own start: what it does not bring (nil: a company each, or not known)
+  local game = lobby.state and lobby.state.game
+  return not lobby.state.host and type(game) == 'table' and game.mode == 'coop' and lobby.SHARED_START or nil
+end
 function lobby.my_cards()
   local view = lobby.state and lobby.state.my_cards
   return type(view) == 'table' and view or nil
@@ -1549,6 +1591,14 @@ function lobby.my_card_choices(cards_only)
       end
     end
   end
+  -- the starts the joined host's game cannot give (netjoin.start_fields): no DLC pack for them there, or not on its list
+  local gone = {}
+  local missing = type(lobby.state) == 'table' and type(lobby.state.game) == 'table' and lobby.state.game.no_starts or nil
+  for _, entry in ipairs(type(missing) == 'table' and missing or {}) do
+    if type(entry) == 'table' and type(entry.id) == 'string' and type(entry.why) == 'string' then
+      gone[entry.id] = entry.why
+    end
+  end
   local greyed = {}   -- behind them the starts this player cannot have here, each with its reason
   for i = 1, math.min(#starts, 64) do
     local entry = starts[i]
@@ -1561,14 +1611,14 @@ function lobby.my_card_choices(cards_only)
     end
     if #id <= 64 and id:match('^[a-z0-9_]+$') and not lobby.is_custom_editor_start(id) then
       local label = (type(entry.label) == 'string' and entry.label ~= '' and entry.label or id):gsub('[%c|]', '')
-      if fits then
+      if fits and not gone[id] then
         choices[#choices + 1] = {id = 'start' .. i, text = label .. (entry.galaxy == true and ' (a copy for you)' or ' (game start)'),
           icon = '', displayremoveoption = false, card = 'start:' .. id}
         if view.start == id then
           current = 'start' .. i
         end
       else
-        local why = type(entry.players_why) == 'string' and entry.players_why ~= '' and entry.players_why
+        local why = gone[id] or type(entry.players_why) == 'string' and entry.players_why ~= '' and entry.players_why
           or entry.universe ~= host_universe and 'Another galaxy than the host\'s' or 'Only the host of a new game can have this start'
         greyed[#greyed + 1] = {id = 'start' .. i, text = label, icon = '', displayremoveoption = false, active = false,
           mouseovertext = why:gsub('[%c|]', ' '):sub(1, 200)}
@@ -1797,7 +1847,8 @@ end
 lobby.log_place = log_place
 
 -- A request that did not get through (task #130): a row of X4's log, and the page says so in its error view (the
--- helper's next new state replaces it), with what to try and where the helper's log is. Nothing is left waiting.
+-- helper's next new state replaces it), with what to try. It never asks for a log: that holds names, and Send report
+-- leaves them out. Nothing is left waiting.
 local function unsent(text, why)
   local kind = text:match('^[A-Z]+') or 'request'
   note('REQUEST_UNSENT ' .. kind .. ': ' .. tostring(why))
@@ -1806,8 +1857,7 @@ local function unsent(text, why)
     steam_play = state.steam_play, x4_copy = state.x4_copy, shop = state.shop, lines = {
       "X4 Online's helper did not get the request (" .. kind .. '):',
       tostring(why):sub(1, 150),
-      'Try again. If it happens again, close X4, start "X4 Online" from its shortcut, and send us the log:',
-      log_place()}}
+      'Try again. If it happens again, close X4, start "X4 Online" from its shortcut and press Send report here.'}}
   lobby.redraw_next = true
 end
 lobby.unsent = unsent
@@ -4219,6 +4269,9 @@ local function game_rows(rows)
             if text then request(text) end
           end, selectable = function() return true end,
           mouseOverText = 'Pick your own start for this game before the host presses Start'}
+        if lobby.shared_start_line() then
+          rows[#rows + 1] = info('x4lan_lobby_joinstart_company', lobby.shared_start_line())
+        end
       end
     end
   end
@@ -6597,6 +6650,10 @@ function native.game_view(options, frame, head)
         end, true, is_saved_slot
           and 'Keep your saved ship (None) or pick a custom start to replace your ship when the host presses Start'
           or 'Pick your own start for this game; the host builds the session with everyone\'s chosen starts when pressing Start', 'joinstart')
+        if lobby.shared_start_line() then
+          local company_row = head:addRow({id = 'x4lan_lobby_joinstart_company'}, {interactive = false})
+          UI.text(company_row, 2, 4, lobby.shared_start_line(), 'hint')
+        end
         if state.host then
           local warn = lobby.card_mismatch_warning(game and game.start or '')
           if warn then
@@ -6749,6 +6806,11 @@ function native.error_view(options, frame, head)
     end
     if type(get.items) == 'table' and #get.items > 0 then
       row = head_row(head, {id = 'x4lan_lobby_getmods'}, {})
+      if get.page then   -- Steam refused it, or X4's sync did not bring it: the one step left is the player's own
+        UI.button(row, 2, 2, 'Open its Workshop page', function()
+          request('MODPAGE')
+        end, true, 'Steam shows ' .. tostring(get.page) .. ': press Subscribe there', action_error('x4lan_lobby_modpage'))
+      end
       UI.button(row, 4, 2, 'Get this game\'s mods', function()
         request('GETMODS')
       end, true, 'Steam subscribes you to these Workshop items; then X4 starts once in your own profile and its Workshop sync fetches them',
@@ -6759,7 +6821,7 @@ function native.error_view(options, frame, head)
     row = head_row(head, {id = 'x4lan_lobby_openlog'}, {})
     UI.button(row, 4, 2, 'Open log folder', function()
       request('OPENLOG')
-    end, true, 'Show the X4 Online helper\'s log in Explorer (send it to us when something goes wrong): ' .. log_place(),
+    end, true, 'Show the X4 Online helper\'s log in Explorer: ' .. log_place(),
       action_error('x4lan_lobby_openlog'))
   end
   if lobby_config.netplay then   -- a failed host or join: Send report is offered at once

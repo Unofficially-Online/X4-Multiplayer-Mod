@@ -234,11 +234,13 @@ static void test_created_hook(void) {
     memset(object, 0, sizeof(object));
     created_note_with(object, CREATED_MOVEWORKER);
     assert(created_unreadable == 1 && created_pending_count == 1);
-    /* Pending overflow is a named failure at the next boundary. */
+    /* The range's end is a named failure at the next boundary. */
     *(uint64_t *)(object + 8) = 99;
-    created_pending_count = CREATED_PENDING;
+    const unsigned room = created_pending_room;
+    created_pending_room = created_pending_count = CREATED_NOTES;
     created_note_with(object, CREATED_MOVEWORKER);
-    assert(created_pending_overflow == 1);
+    assert(created_pending_overflow == 1 && created_pending_room == CREATED_NOTES);
+    created_pending_room = room;
     created_pending_count = 0;
     assert(!created_frame_with(3, test_created_find, test_created_map) &&
            !strcmp(created_stage, "pending_overflow") && created_failures == 1);
@@ -252,6 +254,57 @@ static void test_created_hook(void) {
     created_recording = 1;
     test_created_reset();
     puts("created identity hook: original once with argument/result/LastError, recording gate, thread class, overflow and tick-range refusals verified");
+}
+/* One step makes TEST_CREATED_MANY things, as X4's fight scripts do (31 Dec, a players' game: 456,000): all but three
+ * are gone at its end. `extra` more at the start (another PC's own things) change no ID. */
+#define TEST_CREATED_MANY 500000u
+static void test_created_many_client(unsigned extra, uint64_t out[3], uint64_t *digest) {
+    static test_created_object sector, ships[3];
+    static const unsigned at[3] = {0, 300000u, TEST_CREATED_MANY - 1u}; /* two of them past the first memory */
+    const uint64_t base = 0x600000000ULL + ((uint64_t)extra << 32);
+    unsigned char thing[16] = {0};
+    test_created_reset();
+    created_most = 0;
+    test_created_object_init(&sector, TEST_CREATED_VT_ZONE, 0xc000 + extra, "cluster_02_sector001_macro", NULL);
+    assert(world_identity_record(0xc000 + extra, 0x3fc));
+    for (unsigned i = 0, kept = 0; i < TEST_CREATED_MANY + extra; i++) {
+        if (i >= extra && kept < 3 && i - extra == at[kept]) {
+            test_created_object_init(&ships[kept], TEST_CREATED_VT_SHIP, base + i, "ship_arg_s_fighter_01_a_macro",
+                                     &sector);
+            created_note_with(ships[kept++].object, CREATED_MOVEWORKER);
+            continue;
+        }
+        *(uint64_t *)(thing + 8) = base + i;
+        created_note_with(thing, i & 1u ? CREATED_MOVEWORKER : CREATED_OTHER);
+    }
+    const unsigned made = TEST_CREATED_MANY + extra;
+    assert(created_pending_count == made && created_noted == made && !created_pending_overflow);
+    assert(created_pending_room >= made && !(created_pending_room % CREATED_PENDING));
+    assert(created_frame_with(31, test_created_find, test_created_map) && !strcmp(created_stage, "frame"));
+    assert(!created_failures && created_assigned == 3 && created_transient == made - 3 && created_live_count == 3);
+    assert(created_most == made && created_most_tick == 31);
+    for (unsigned i = 0; i < 3; i++) {
+        out[i] = created_find_runtime(base + at[i] + extra);
+        assert(out[i] >> 63);
+    }
+    *digest = created_digest;
+}
+static void test_created_many(void) {
+    uint64_t ids[2][3], digest[2];
+    created_grown = 0;
+    test_created_many_client(0, ids[0], &digest[0]);
+    assert(created_grown >= 1);
+    test_created_many_client(7, ids[1], &digest[1]);
+    assert(!memcmp(ids[0], ids[1], sizeof(ids[0])) && digest[0] == digest[1]);
+    /* The memory stays: the same step again, now in the other list, then in the first one without growing. */
+    test_created_many_client(0, ids[1], &digest[1]);
+    const unsigned grown = created_grown;
+    test_created_many_client(0, ids[1], &digest[1]);
+    test_created_many_client(0, ids[1], &digest[1]);
+    assert(created_grown == grown && !memcmp(ids[0], ids[1], sizeof(ids[0])) && digest[0] == digest[1]);
+    test_created_reset();
+    created_recording = 0;
+    puts("created identity many: 500000 things in one step, three kept with the same IDs on both clients, the list grows and keeps its memory");
 }
 /* A connection record as X4 lays it out: its ID, then its name as an MSVC string held inline. */
 typedef struct {
@@ -460,6 +513,7 @@ static void test_created_frames(void) {
     assert(created_status(status, sizeof(status)) && strstr(status, "assigned=1 ") &&
            strstr(status, "orphans=1 "));
     test_created_connected();
+    test_created_many();
     created_recording = 0;
     created_rows_armed = 0;
     test_created_reset();

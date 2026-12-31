@@ -142,6 +142,10 @@ static void noct_object_release(unsigned char *object) {
         ((void (*)(void *))(*(void ***)holder)[0])(holder);
     }
 }
+/* The step's game time. The main thread's own clock is as old as the last picture it drew. */
+static double noct_game_time(void) {
+    return noct_view_override ? stats.game : *(volatile double *)(X4P(X4_RVA_TIMER_GAME_TIME));
+}
 /* What an octree is worked out from, as it stands now: in the scratch room until the next collection. */
 typedef struct {
     unsigned char *parts;
@@ -165,7 +169,11 @@ static int noct_collect(void *object, unsigned flag, noct_parts *now) {
     memcpy(b + 0x190, &begin, 8);
     memcpy(b + 0x198, &cap, 8);
     LONG view = InterlockedCompareExchange(&noct_builder_view, 0, 0), saved = 0;
+    double clock = 0;
     if (tls) {
+        const double now_there = noct_game_time();
+        memcpy(&clock, tls + X4_OFF_THREAD_STATE_GAME_TIME, 8);
+        memcpy(tls + X4_OFF_THREAD_STATE_GAME_TIME, &now_there, 8);
         memcpy(&saved, tls + X4_OFF_THREAD_STATE_VIEW_SELECTOR, 4);
         noct_main_view = saved;
         LONG want = view >= 0 ? view : 0;
@@ -180,6 +188,7 @@ static int noct_collect(void *object, unsigned flag, noct_parts *now) {
     QueryPerformanceFrequency(&frequency);
     if (tls) {
         memcpy(tls + X4_OFF_THREAD_STATE_VIEW_SELECTOR, &saved, 4);
+        memcpy(tls + X4_OFF_THREAD_STATE_GAME_TIME, &clock, 8);
     }
     unsigned char *got = NULL, *end = NULL;
     memcpy(&got, b + 0x188, 8);

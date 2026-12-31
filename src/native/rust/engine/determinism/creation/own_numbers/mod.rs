@@ -74,6 +74,7 @@ pub(crate) fn prepared() -> bool {
 pub(crate) fn step_begin() {
     if ARMED.load(Relaxed) == 0 {
         watch::forget();
+        super::named_numbers::forget();
         let taken = doors::prepared() && doors::put_in(true);
         ARMED.store(if taken { 1 } else { 2 }, Relaxed);
     }
@@ -109,4 +110,6 @@ fn fields(row: &mut Row<'_>) {
     row.uint("on", is_on().into()).uint("armed", ARMED.load(Relaxed));
     doors::fields(row);
     watch::fields(row);
+    super::named_numbers::fields(row);
+    super::dead_objects::fields(row);
 }

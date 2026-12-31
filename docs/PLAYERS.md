@@ -234,7 +234,7 @@ apply tick every client checks the click against the world of that tick and then
 | Research: start, cancel | `StartResearch` / `ClearProductionItems` on a module of the player's | as above |
 | Terraforming: start, abort | X4's own `Can...` check, then the call | as above |
 | Cancel on a station's ware reservation | the reservation both clients see (ship, ware, amount, direction) is found again and cancelled | as above |
-| The embassy: an agent's ship, a diplomatic action's start and abort, an event's agent and answer | X4's own call after the page's own checks; the wares come from the headquarters' store, then from the player who clicked | player faction (one company: every player; own companies: player 1 alone so far) |
+| The embassy: an agent's ship, a diplomatic action's start and abort, an event's agent and answer | X4's own call after the page's own checks; the wares come from the headquarters' store, then from the player who clicked | player faction (one company: every player; own companies: each player for its own) |
 
 A start's own inventory (kit part `inventory`) is added to the player who took the start: eight ticks into the
 session, or twelve ticks after the hand-over for a player who joins. On a client of slots 2..N the menus read
@@ -247,10 +247,12 @@ A player who joins a running session gets the others' inventories with the join 
 gives it to its own new entities before any inventory event runs.
 
 Refused with an info line, nothing happens anywhere: the PAUSE, QUICKSAVE and QUICKLOAD keys and the save and
-load menu keys while a session is live; a trader click in factions mode without the trade family; the
-terraforming buttons for slots 2..N in factions mode (X4 keeps those for the player faction alone; blueprints,
-licences and research are each company's own with the library per faction); a trade of more than 60 different wares in one click (a trade of up to 60 goes out in
-parts that change nothing by themselves and runs whole with its last event).
+load menu keys while a session is live; a trader click in factions mode without the trade family; a trade of more than
+60 different wares in one click (a trade of up to 60 goes out in parts that change nothing by themselves and runs whole
+with its last event). Terraforming, diplomacy, blueprints, licences and research are each company's own for every player.
+
+What nobody shares yet, with its reason: `REFUSED` in tools/dev/ui_guard_inventory.py. A menu call that no family of
+ours sends has to stand there (tests/test_ui_refused_list.py).
 
 Crew of slots 2..N in factions mode (18 Dec, a player's report "i cant reasign people to other ships as captains"):
 the crew claims (`AssignHiredActor`, `PerformCrewExchange2`, `ReassignPeople`, `RemovePerson`,

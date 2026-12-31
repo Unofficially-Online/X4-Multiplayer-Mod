@@ -23,6 +23,76 @@
     <set_value name="$suit1_dying" exact="null"/>
    </actions>
   </cue>
+  <!-- A ship X4 left without a kind of part. create_ship without a loadout of its own equips a ship from what its owner may
+       use: a ware one of whose makers gives the owner a licence, but one tagged onlyownerbuild only for the makers themselves
+       (0x8eea00). Every engine and shield that fits the Envoy is such a ware, and for the Xenon's and Kha'ak's parts nobody
+       gives a licence. By the ship's seed X4 may still draw a maker's own set: one Envoy of four came with engines and
+       shields, whosever it was (tbrgen1-0297e16). A player who died in one got a ship that stood on one spot (0.29.6.2).
+       So a ship of ours that has places for engines, shields or a thruster and not one of that kind gets this kind, and only
+       this kind: the noted ship's own ($kept), else the simplest that X4 makes for the first faction of its list that has it.
+       What X4 did equip stays as it is, and nothing is made or drawn for a ship that lacks nothing. Raised by the same event
+       in the same step on every client. -->
+  <library name="Equip" purpose="run_actions">
+   <params>
+    <param name="ship"/>
+    <param name="slotname"/>
+    <param name="why"/>
+    <param name="kept" default="null"/>
+   </params>
+   <actions>
+    <set_value name="$engine" exact="$ship.engines.numslots gt 0 and $ship.engines.all.count == 0"/>
+    <set_value name="$shield" exact="$ship.shields.numslots gt 0 and $ship.shields.all.count == 0"/>
+    <set_value name="$thruster" exact="$ship.engines.numslots gt 0"/>
+    <do_if value="$thruster">
+     <do_for_each name="$ware" in="$ship.loadout.wares.list">
+      <do_if value="$ware.hastag.thruster"><set_value name="$thruster" exact="false"/></do_if>
+     </do_for_each>
+    </do_if>
+    <set_value name="$by" exact="''"/>
+    <do_if value="$engine or $shield or $thruster">
+     <!-- $i 1: the noted ship's; from 2 on: X4's factions, in the order of its own list -->
+     <do_all exact="lookup.faction.count + 1" counter="$i">
+      <do_if value="$engine or $shield or $thruster">
+       <set_value name="$loadout" exact="$kept"/>
+       <do_if value="$i gt 1">
+        <generate_loadout result="$made" macro="$ship.macro" faction="lookup.faction.{$i - 1}" level="1.0" variation="0">
+         <quantity level="1.0" variation="0"/>
+         <quality level="0" variation="0"/>
+        </generate_loadout>
+        <set_value name="$loadout" exact="@$made.{1}"/>
+       </do_if>
+       <set_value name="$e" exact="false"/>
+       <set_value name="$s" exact="false"/>
+       <set_value name="$t" exact="false"/>
+       <do_if value="$loadout">
+        <do_for_each name="$ware" in="$loadout.wares.list">
+         <do_if value="$ware.hastag.engine"><set_value name="$e" exact="true"/></do_if>
+         <do_if value="$ware.hastag.shield"><set_value name="$s" exact="true"/></do_if>
+         <do_if value="$ware.hastag.thruster"><set_value name="$t" exact="true"/></do_if>
+        </do_for_each>
+       </do_if>
+       <set_value name="$whose" exact="if $i == 1 then 'noted' else lookup.faction.{$i - 1}.id"/>
+       <do_if value="$engine and $e">
+        <apply_loadout object="$ship" loadout="$loadout" flags="engines"/>
+        <set_value name="$engine" exact="false"/>
+        <set_value name="$by" exact="$by + 'engines:' + $whose + ','"/>
+       </do_if>
+       <do_if value="$shield and $s">
+        <apply_loadout object="$ship" loadout="$loadout" flags="shields shieldgroups"/>
+        <set_value name="$shield" exact="false"/>
+        <set_value name="$by" exact="$by + 'shields:' + $whose + ','"/>
+       </do_if>
+       <do_if value="$thruster and $t">
+        <apply_loadout object="$ship" loadout="$loadout" flags="thrusters"/>
+        <set_value name="$thruster" exact="false"/>
+        <set_value name="$by" exact="$by + 'thruster:' + $whose + ','"/>
+       </do_if>
+      </do_if>
+     </do_all>
+    </do_if>
+    <debug_text text="'[X4LAN] PILOT_RESPAWN_EQUIP slot=%s why=%s macro=%s by=%s lacks=%s%s%s engines=%s/%s shields=%s/%s top=%s time=%s'.[$slotname, $why, $ship.macro.id, if $by == '' then 'x4' else $by, if $engine then 1 else 0, if $shield then 1 else 0, if $thruster then 1 else 0, $ship.engines.all.count, $ship.engines.numslots, $ship.shields.all.count, $ship.shields.numslots, @$ship.maxspeed, player.age]"/>
+   </actions>
+  </library>
   <cue name="Note" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_PilotRespawn'" control="'Note'"/></conditions>
    <actions>
@@ -54,7 +124,22 @@
      <do_if value="typeof $own != datatype.faction">
       <set_value name="$own" exact="$ship.owner"/>
      </do_if>
-     <set_value name="State.$slots.{'$s' + $a.$slotname}" exact="table[$macro=$ship.macro, $sector=$ship.sector, $owner=$own]"/>
+     <!-- A saved game in which a version before Equip made this ship: its player sits in it and cannot move. Told from a ship
+          somebody stripped or is building by all of these: the save's own note is of such a version (no $parts; from then on
+          this is never asked again), it names this kind of ship and this company, as Respawn makes it; and there is no engine
+          at all, not a wrecked one and none under construction (all counts these). X4's own menu orders no ship with an empty
+          engine place. Shields are no part of the sign: for three big Boron ships X4 has makers with shields and no engine.
+          Nor is what X4 would make for this owner (generate_loadout): it draws anew each time. A first form asked it and left
+          slot 2's ship bare (tbrd2-again2-0298eq). -->
+     <set_value name="$old" exact="@State.$slots.{'$s' + $a.$slotname}"/>
+     <do_if value="typeof $old == datatype.table and not $old.$parts? and @$old.$macro == $ship.macro and @$old.$owner == $ship.owner and $ship.engines.numslots gt 0 and $ship.engines.all.count == 0">
+      <run_actions ref="Equip">
+       <param name="ship" value="$ship"/>
+       <param name="slotname" value="$a.$slotname"/>
+       <param name="why" value="'saved'"/>
+      </run_actions>
+     </do_if>
+     <set_value name="State.$slots.{'$s' + $a.$slotname}" exact="table[$macro=$ship.macro, $sector=$ship.sector, $owner=$own, $parts=$ship.loadout]"/>
      <debug_text text="'[X4LAN] PILOT_RESPAWN_NOTE slot=%s macro=%s sector=%s owner=%s time=%s ship_owner=%s'.[$a.$slotname, $ship.macro.id, $ship.sector.macro.id, $own.id, player.age, $ship.owner.id]"/>
     </do_elseif>
     <do_else>
@@ -303,6 +388,12 @@
      </create_ship>
     </do_elseif>
     <do_if value="@$ship.isoperational">
+     <run_actions ref="Equip">
+      <param name="ship" value="$ship"/>
+      <param name="slotname" value="$a.$slotname"/>
+      <param name="why" value="'new'"/>
+      <param name="kept" value="@$n.$parts"/>
+     </run_actions>
      <do_if value="$a.$slotname == '1'">
       <set_value name="State.$suit1_dying" exact="null"/>
       <teleport_player object="$ship" control="true" instant="true" force="true"/>
@@ -338,6 +429,9 @@
      <set_value name="$sector" exact="$n.$sector"/>
      <do_if value="@$a.$macro and @macro.{$a.$macro}">
       <set_value name="$macro" exact="macro.{$a.$macro}"/>
+      <do_if value="$n.$macro != $macro">
+       <set_value name="$n.$parts" exact="null"/>
+      </do_if>
       <set_value name="$n.$macro" exact="$macro"/>
      </do_if>
      <do_if value="@$a.$sector and @macro.{$a.$sector}">
@@ -356,6 +450,12 @@
       <rotation yaw="($a.$yaw)deg" pitch="($a.$pitch)deg" roll="($a.$roll)deg"/>
      </create_ship>
      <do_if value="@$ship.isoperational">
+      <run_actions ref="Equip">
+       <param name="ship" value="$ship"/>
+       <param name="slotname" value="$a.$slotname"/>
+       <param name="why" value="'start'"/>
+       <param name="kept" value="@$n.$parts"/>
+      </run_actions>
       <set_value name="$n.$suit" exact="null"/>
       <set_value name="$stay" exact="if @$a.$staydocked == 1 and not $ship.isplayerowned and not $ship.iscapitalship then 1 else 0"/>
       <create_order object="$ship" id="'Wait'" default="true">

@@ -30,6 +30,7 @@ use super::bank::{
 use super::doors::{ACCOUNTS, ORDERS, new_bank};
 use super::filed::{self, list_at, with_list, with_map};
 use super::{exchange, watch};
+use crate::determinism::creation::dead_objects;
 use crate::determinism::creation::id_maps::x4_needs::{BANK_ARRAY, BANK_SLOTS, GROUP_FLAGS, INSERTS};
 use crate::perf::switches;
 
@@ -135,6 +136,7 @@ pub(super) fn sum(map: Address) -> u64 {
 
 /// Every PC that plays, right behind step `tick`, before the save for somebody who joins.
 fn even(tick: u64) {
+    dead_objects::somebody_joins();
     if !is_on() || list_at(ORDERS).is_none() {
         return;
     }

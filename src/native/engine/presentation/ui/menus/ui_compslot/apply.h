@@ -78,6 +78,32 @@ static int uics_bomb_run(unsigned slot, uint64_t runtime, const char *name, unsi
     InterlockedIncrement64(uics_ran ? &uics_bomb_applied : &uics_bomb_stale);
     return 1;
 }
+static int mpp_faction_enter(unsigned k); /* players/missions/mission_owners: slot k's company as the player's */
+static void mpp_faction_leave(unsigned k);
+/* A device switched on or off, or match speed (header, switches): X4's own perform, slot 1 canonically, slot k in its
+ * scope and with its company as the player's: X4 switches only what the player's faction owns. */
+static int uics_switch_run(unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass,
+                           const char **why) {
+    if (slot >= 2 && pstk_scope_slot != slot) {
+        InterlockedIncrement64(&uics_stale);
+        InterlockedIncrement64(&uics_switch_stale);
+        return 1;
+    }
+    const int company = slot >= 2 && mpp_faction_enter(slot);
+    const int called = uics_call(UICS_APPLY, runtime, name, action, klass);
+    if (company) {
+        mpp_faction_leave(slot);
+    }
+    if (!called) {
+        *why = "ui_compslot_fault";
+        return 0;
+    }
+    InterlockedIncrement64(uics_ran ? &uics_applied : &uics_stale);
+    InterlockedIncrement64(!uics_ran  ? &uics_switch_stale
+                           : uics_did ? &uics_switch_applied
+                                      : &uics_switch_refused);
+    return 1;
+}
 /* The apply: slot 1 canonical, slot k in its scope (uirep_run_native). */
 static int uics_run(unsigned slot, const unsigned char *data, const char **why) {
     uint64_t runtime = 0;
@@ -170,6 +196,9 @@ static int uics_run(unsigned slot, const unsigned char *data, const char **why) 
         }
         InterlockedIncrement64(&uics_applied);
         return 1;
+    }
+    if (uics_is_switch(klass)) {
+        return uics_switch_run(slot, runtime, name, data[UIREP_REF], klass, why);
     }
     if (slot >= 2 && uics_slot_performs(klass)) {
         return uics_bomb_run(slot, runtime, name, data[UIREP_REF], klass, why);

@@ -124,7 +124,7 @@ const fn owner_getter(place: usize) -> u64 {
 
 /// The true owner's faction; None none. A ship or station and a person keep it at different places: the object's own
 /// getter says at which, any other getter gives none. Read, not called (mpp_true_owner).
-fn true_owner(at: u64) -> Option<u64> {
+pub(super) fn true_owner(at: u64) -> Option<u64> {
     let at = Address::new(at as usize);
     let slot = Address::new(script_u64(at)? as usize).offset(component::slot::OWNER.offset());
     let code = script_u64(Address::new(script_u64(slot)? as usize))?;
@@ -429,11 +429,11 @@ fn active_company_factions(
 }
 
 /// An entity and its parents up to `AI_ABOARD_DEPTH`.
-const CHAIN: usize = AI_ABOARD_DEPTH as usize + 1;
+pub(super) const CHAIN: usize = AI_ABOARD_DEPTH as usize + 1;
 
 /// Walk `entity` and up to `AI_ABOARD_DEPTH` parents once into `chain`; returns length (`>= 1`).
 #[inline]
-fn walk_chain(entity: u64, chain: &mut [u64; CHAIN]) -> usize {
+pub(super) fn walk_chain(entity: u64, chain: &mut [u64; CHAIN]) -> usize {
     chain[0] = entity;
     let mut len = 1usize;
     let mut cur = entity;

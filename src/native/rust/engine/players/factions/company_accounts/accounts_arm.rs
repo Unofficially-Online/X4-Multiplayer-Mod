@@ -4,7 +4,7 @@ use x4::{CText, Ordering};
 
 use super::sites_install::{install, uninstall};
 use super::state::STATE;
-use super::{c_api, refund};
+use super::{c_api, delivery, refund, yards};
 
 /// The counters cleared, the page and the sites in; true armed (cacc_arm).
 pub fn arm() -> bool {
@@ -27,6 +27,19 @@ pub fn arm() -> bool {
         STATE.why.set(CText::of(c"refund"));
         return false;
     }
+    if !yards::take() {
+        uninstall();
+        refund::give_back();
+        STATE.why.set(CText::of(c"yards"));
+        return false;
+    }
+    if !delivery::take() {
+        uninstall();
+        refund::give_back();
+        yards::give_back();
+        STATE.why.set(CText::of(c"delivery"));
+        return false;
+    }
     STATE.armed.set(true);
     STATE.why.set(CText::of(c"-"));
     true
@@ -38,7 +51,7 @@ pub fn restore() {
         return;
     }
     uninstall();
-    if !refund::give_back() {
+    if !(refund::give_back() & yards::give_back() & delivery::give_back()) {
         STATE.why.set(CText::of(c"restore_refused"));
     }
     if !STATE.installed.is_set() {

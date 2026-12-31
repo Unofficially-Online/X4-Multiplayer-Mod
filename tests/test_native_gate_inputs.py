@@ -50,6 +50,11 @@ SAVE = '01' + '50460000' + '7a1e0000'   # periodic save report v1 (native_gate_s
 # runtime ID recycling cells v1 (lockstep_runtime_ids.h rrc_report_text): round 3, cells 6 and 7 (count, key, check: 14 bytes each)
 IDS = '01' + '03000000' + '0600' + '02' + ('0100' + '2a0000000200' + '112233445566') + ('ffff' + '2a0000000200' + '112233445566')
 
+# The hits sections as the engine writes them, byte by byte: read from its own test, which fails when it writes others.
+HIT_SECTIONS = [(what, ''.join(re.findall('"([0-9a-f]+)"', text))) for what, text in re.findall(
+    r'\{"([^"]+)",\s*((?:"[0-9a-f]+"\s*)+)\}',
+    (ENGINE / 'determinism/physics/tests/test_hit_native.h').read_text(encoding='utf-8').split('test_hitn_sections[] = {')[1].split('\n};')[0])]
+
 
 def lua_core():
     lua = LuaRuntime(unpack_returned_tuples=True)
@@ -218,7 +223,7 @@ class CodecTests(unittest.TestCase):
         self.assertEqual([(c.kind, c.observe16, c.projectile, c.target, list(c.point.values())) for c in decoded.values()],
                          [(c['kind'], c['observe16'], c['projectile'], c['target'], c['point']) for c in claims])
         bad_payloads = [('00', 'length'), ('09' + CLAIM_HEX * 9, 'length'), ('01' + CLAIM_HEX[:-2], 'length'),
-                        ('01' + '13' + CLAIM_HEX[2:], 'claim'), ('01' + '32' + CLAIM_HEX[2:], 'claim'), ('01' + '1201' + CLAIM_HEX[4:], 'claim'),
+                        ('01' + '13' + CLAIM_HEX[2:], 'claim'), ('01' + '42' + CLAIM_HEX[2:], 'claim'), ('01' + '1201' + CLAIM_HEX[4:], 'claim'),
                         ('01' + CLAIM_HEX[:40] + '0080' + CLAIM_HEX[44:], 'point'), ('01' + CLAIM_HEX[:8] + '00' * 8 + CLAIM_HEX[24:], 'identity'),
                         ('02' + CLAIM_HEX + CLAIM_HEX, 'duplicate')]
         # A lot has one encoding. text: 3 claims, 2 targets, the oldest at 0xbeed.
@@ -250,6 +255,42 @@ class CodecTests(unittest.TestCase):
                     ref.encode_hits(claims)
                 self.assertEqual(str(caught.exception), reason)
                 self.assertEqual(lua_result(K.hits_encode(lua.eval(json_to_lua(claims))))[1], reason)
+
+    def test_a_section_of_hits_named_by_their_touch_leaves(self):
+        """The strings are the C test's (test_hit_native.h test_hitn_sections), which proves that hit_native/names.h writes them. They
+        go the way of the game: the multiplexer's proposal, whose check ended a player's session at the first such hit (30 Dec)."""
+        self.assertEqual([(what, len(text) // 2) for what, text in HIT_SECTIONS],
+                         [('one hit', 6), ('70 hits, the first message', 176), ('70 hits, the second', 68), ('the largest a message can carry', 224),
+                          ('one with a touch, one without', 34), ('one without', 28)])
+        counts = {}
+        for what, text in HIT_SECTIONS:
+            with self.subTest(what=what):
+                lua, K = lua_core()
+                self.assertEqual(lua_result(K.section_ok('hits', text))[0], True)
+                mux = K.mux(lambda *_: None)
+                mux.register('hits', 'hits_native', lua.eval('function(text) return {proposal=function() return text end} end')(text))
+                blob = mux.proposal(45)
+                self.assertEqual((K.decode(blob).hits, ref.decode(blob)['hits']), (text, text))
+                self.assertEqual(ref.encode({'hits': text}), blob)
+                claims, mine = ref.decode_hits(text), list(K.hits_decode(text).values())
+                self.assertEqual([(c.kind, c.observe16, c.place, c.projectile, c.target) for c in mine],
+                                 [(c['kind'], c['observe16'], c.get('place'), c.get('projectile'), c.get('target')) for c in claims])
+                counts[what] = (sum('place' in c for c in claims), len(claims))
+        self.assertEqual(list(counts.values()), [(1, 1), (32, 38), (32, 32), (32, 41), (1, 2), (0, 1)])
+        self.assertEqual(ref.decode_hits(HIT_SECTIONS[0][1]), [{'kind': 1, 'observe16': 45, 'place': 0}])
+
+    def test_a_wrong_section_of_named_hits_is_refused_as_the_engine_does(self):
+        lua, K = lua_core()
+        both = dict(HIT_SECTIONS)['one with a touch, one without']
+        full = dict(HIT_SECTIONS)['70 hits, the second']
+        for text, reason in ((full[:-2], 'length'), (full + '00', 'length'), ('21' + full[2:] + 'ff0f', 'length'), ('2032' + full[4:], 'length'),
+                             (both[:12], 'length'), (both[:14], 'length'), (both[:14] + '11' + both[16:], 'length'), (both[:-2], 'length'),
+                             (full[:12] + full[8:12] + full[16:], 'claim'), (full[:10] + '8b' + full[12:], 'claim'), (full[:8] + '0210' + full[12:], 'claim')):
+            with self.subTest(reason=reason, payload=text[:20], n=len(text)):
+                with self.assertRaises(ref.Refused) as caught:
+                    ref.decode_hits(text)
+                self.assertEqual(str(caught.exception), reason)
+                self.assertEqual(lua_result(K.hits_decode(text))[1], reason)
 
     def test_as_many_claims_go_in_as_the_room_and_their_age_allow(self):
         lua, K = lua_core()

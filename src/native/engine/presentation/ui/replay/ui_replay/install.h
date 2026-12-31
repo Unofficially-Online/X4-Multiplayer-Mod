@@ -5,7 +5,7 @@
 /* The page is searched from the image's middle; each stride reaches the code between these two RVAs. */
 #define UIREP_PAGE_NEAR 0x800000u
 #define UIREP_REACH_LOW 0x100000u
-#define UIREP_REACH_HIGH 0xc00000u
+#define UIREP_REACH_HIGH 0xe00000u
 #ifndef X4MP_RUST_UI_REPLAY /* the install; Rust: hooks_install.rs */
 static unsigned char *uirep_alloc_page(void) {
     uintptr_t at = (uintptr_t)(X4B(pnat_base, UIREP_PAGE_NEAR)) & ~(uintptr_t)65535;
@@ -40,8 +40,23 @@ static int uirep_hook_used(unsigned i) {
 static unsigned char *uirep_stride(unsigned i) {
     return uirep_page + UIREP_STRIDE * i;
 }
+static int uirep_site_used(unsigned i) {
+    return (uirep_families & (i == UIREP_S_POINT_LABEL ? UIREP_FAMILY_QUEUE : UIREP_FAMILY_TARGET)) != 0;
+}
 static unsigned char *uirep_site_stride(unsigned i) {
     return uirep_page + UIREP_STRIDE * (UIREP_HOOKS + i);
+}
+/* The label's block: the number without its company's thousands, X4's test again, and its two ways on. */
+static unsigned uirep_write_label(unsigned char *p) {
+    static const unsigned char number[21] = {
+            0x81, 0xfe, 0xe8, 0x03, 0x00, 0x00, 0x72, 0x08, /* again: cmp esi,1000; jb test */
+            0x81, 0xee, 0xe8, 0x03, 0x00, 0x00, 0xeb, 0xf0, /* sub esi,1000; jmp again */
+            0x83, 0xfe, 0x18, 0x77, 0x0e};                  /* test: cmp esi,24; ja over the 14-byte jump */
+    unsigned n = sizeof(number);
+    memcpy(p, number, sizeof(number));
+    n += pview_abs_jump(p + n, X4B(pnat_base, uirep_sites[UIREP_S_POINT_LABEL].resume));
+    n += pview_abs_jump(p + n, X4B(pnat_base, UIREP_LABEL_NUMBERED));
+    return n;
 }
 /* mov rcx,rbx; [mov rdx,r13;] mov rax,stub; call rax; jmp [rip] resume: the frame is X4's, aligned, with its
  * shadow space, and rbx, r13 and rdi (zero) survive the stub. */
@@ -52,6 +67,9 @@ static unsigned uirep_write_site(unsigned i, unsigned char *p) {
     void *stub = i == UIREP_S_TARGET_SET ? (void *)uirep_target_set_stub : (void *)uirep_target_clear_stub;
     unsigned n = 0;
     memset(p, 0xcc, UIREP_STRIDE);
+    if (i == UIREP_S_POINT_LABEL) {
+        return uirep_write_label(p);
+    }
     if (i ==
         UIREP_S_TARGET_CLEAR) { /* no component: the stock error path; the jne hops over this 14-byte jump */
         memcpy(p, head, 8);
@@ -70,7 +88,7 @@ static unsigned uirep_write_site(unsigned i, unsigned char *p) {
     n += pview_abs_jump(p + n, X4B(pnat_base, uirep_sites[i].resume));
     return n;
 }
-/* The site blocks' unwind entries (x4/unwind.h): each runs in 0xaecb60's frame (jumped to), moves no stack to
+/* The site blocks' unwind entries (x4/unwind.h): each runs in its site's frame (jumped to), moves no stack to
  * its call. */
 static int uirep_unwind(void) {
     for (unsigned i = 0; i < UIREP_SITES; i++) {
@@ -83,8 +101,8 @@ static int uirep_unwind(void) {
 }
 static void uirep_write_hook(unsigned i, unsigned char *p) {
     memset(p, 0xcc, UIREP_STRIDE);
-    memcpy(p, uirep_hooks[i].bytes, uirep_hooks[i].prefix);
-    pview_abs_jump(p + uirep_hooks[i].prefix, X4B(pnat_base, uirep_hooks[i].rva) + uirep_hooks[i].prefix);
+    const unsigned copied = uirep_hook_copy(i, p);
+    pview_abs_jump(p + copied, X4B(pnat_base, uirep_hooks[i].rva) + uirep_hooks[i].prefix);
     pview_abs_jump(p + UIREP_STUB, uirep_hooks[i].wrapper);
 }
 static int uirep_write(unsigned rva, const unsigned char *expected, const unsigned char *value) {
@@ -94,7 +112,7 @@ static void uirep_uninstall(void) {
     ppar_ui_thread_restore();
     x4step_move_reset();
     for (unsigned i = UIREP_SITES; i-- > 0;) {
-        if (!(uirep_families & UIREP_FAMILY_TARGET) || !uirep_page ||
+        if (!uirep_site_used(i) || !uirep_page ||
             memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_site_patched[i], 5)) {
             continue;
         }
@@ -105,20 +123,19 @@ static void uirep_uninstall(void) {
             memcmp(X4B(pnat_base, uirep_hooks[i].rva), uirep_patched[i], 5)) {
             continue;
         }
-        uirep_write(uirep_hooks[i].rva, uirep_patched[i], uirep_hooks[i].bytes);
+        uirep_write(uirep_hooks[i].rva, uirep_patched[i], UIREP_HOOK_BYTES(i));
     }
     int clean = 1;
     for (unsigned i = 0; i < UIREP_HOOKS; i++) {
         if (uirep_hook_used(i) && uirep_page &&
-            memcmp(X4B(pnat_base, uirep_hooks[i].rva), uirep_hooks[i].bytes, 5)) {
+            memcmp(X4B(pnat_base, uirep_hooks[i].rva), UIREP_HOOK_BYTES(i), 5)) {
             clean = 0;
         }
     }
-    if (uirep_families & UIREP_FAMILY_TARGET) {
-        for (unsigned i = 0; i < UIREP_SITES; i++) {
-            if (uirep_page && memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_sites[i].bytes, 5)) {
-                clean = 0;
-            }
+    for (unsigned i = 0; i < UIREP_SITES; i++) {
+        if (uirep_site_used(i) && uirep_page &&
+            memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_sites[i].bytes, 5)) {
+            clean = 0;
         }
     }
     uirep_restored = clean;
@@ -132,15 +149,13 @@ static int uirep_install(void) {
     }
     for (unsigned i = 0; i < UIREP_HOOKS; i++) {
         if (uirep_hook_used(i) &&
-            memcmp(X4B(pnat_base, uirep_hooks[i].rva), uirep_hooks[i].bytes, uirep_hooks[i].prefix)) {
+            memcmp(X4B(pnat_base, uirep_hooks[i].rva), UIREP_HOOK_BYTES(i), uirep_hooks[i].prefix)) {
             return 0;
         }
     }
-    if (uirep_families & UIREP_FAMILY_TARGET) {
-        for (unsigned i = 0; i < UIREP_SITES; i++) {
-            if (memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_sites[i].bytes, 5)) {
-                return 0;
-            }
+    for (unsigned i = 0; i < UIREP_SITES; i++) {
+        if (uirep_site_used(i) && memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_sites[i].bytes, 5)) {
+            return 0;
         }
     }
     if (!uirep_page && !(uirep_page = uirep_alloc_page())) {
@@ -192,19 +207,17 @@ static int uirep_install(void) {
     uirep_restored = 0;
     uirep_installed = 1;
     for (unsigned i = 0; i < UIREP_HOOKS; i++) {
-        if (uirep_hook_used(i) && !uirep_write(uirep_hooks[i].rva, uirep_hooks[i].bytes, uirep_patched[i])) {
+        if (uirep_hook_used(i) && !uirep_write(uirep_hooks[i].rva, UIREP_HOOK_BYTES(i), uirep_patched[i])) {
             uirep_uninstall();
             uirep_installed = 0;
             return 0;
         }
     }
-    if (uirep_families & UIREP_FAMILY_TARGET) {
-        for (unsigned i = 0; i < UIREP_SITES; i++) {
-            if (!uirep_write(uirep_sites[i].rva, uirep_sites[i].bytes, uirep_site_patched[i])) {
-                uirep_uninstall();
-                uirep_installed = 0;
-                return 0;
-            }
+    for (unsigned i = 0; i < UIREP_SITES; i++) {
+        if (uirep_site_used(i) && !uirep_write(uirep_sites[i].rva, uirep_sites[i].bytes, uirep_site_patched[i])) {
+            uirep_uninstall();
+            uirep_installed = 0;
+            return 0;
         }
     }
     uicode_installed();
@@ -220,11 +233,9 @@ static int uirep_intact(void) {
             return 0;
         }
     }
-    if (uirep_families & UIREP_FAMILY_TARGET) {
-        for (unsigned i = 0; i < UIREP_SITES; i++) {
-            if (memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_site_patched[i], 5)) {
-                return 0;
-            }
+    for (unsigned i = 0; i < UIREP_SITES; i++) {
+        if (uirep_site_used(i) && memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_site_patched[i], 5)) {
+            return 0;
         }
     }
     return 1;
@@ -243,6 +254,8 @@ const char **x4uig_state_uiguard_why_text(void);
 #define uiguard_why_text (*x4uig_state_uiguard_why_text())
 #endif
 static int uiguard_pass(uint64_t tick);
+static void uiguard_admit_wait(void); /* core/gate/boot.h: the load comes next */
+static int uiguard_end_wait(void);
 static void uiguard_restore(void);
 static int uibuild_plot_intact(void);
 static void uibuild_plot_restore(void);
@@ -274,6 +287,9 @@ static void uirep_async_fail(const char *why) {
 static int uirep_pass(uint64_t tick) {
     if (uirep_failed) {
         return uirep_fail(uirep_why);
+    }
+    if (!uiguard_end_wait()) { /* before the install below: the guard stood in for these hooks in the wait */
+        return uirep_fail("ui_guard_wait");
     }
     if (tick > pilot_stop) {
         uirep_stopped = 1;
@@ -387,8 +403,11 @@ static int uirep_arm_using(unsigned families) {
 }
 #ifdef X4_RUST_BRIDGE
 extern void x4pcopy_arm(void); /* perf/pipe_copy: its stubs go in before the load makes the game's Lua state */
+extern void x4envb_arm(void);  /* perf/env_pool: before the load makes the players' cameras */
 #else
 static void x4pcopy_arm(void) {
+}
+static void x4envb_arm(void) {
 }
 #endif
 static int uirep_arm(unsigned families) {
@@ -411,6 +430,7 @@ static int uirep_arm(unsigned families) {
         return 0;
     }
     x4pcopy_arm();
+    x4envb_arm();
     return 1;
 }
 #endif /* X4MP_RUST_UI_REPLAY */

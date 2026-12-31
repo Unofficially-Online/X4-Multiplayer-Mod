@@ -2727,15 +2727,16 @@ class StandingStill(FlowCase):
         flow.backend.__class__ = self.Backend
         return flow
 
-    def test_a_step_without_progress_ends_with_what_to_try_and_the_log(self):
+    def test_a_step_without_progress_ends_with_what_to_try(self):
         flow = self.helper()
         flow.request('HOST|0|3|Spiel für alle')
         self.assertEqual(flow.state.phase, 'preparing')
         self.wait_phase(flow, 'error', 5)
         lines = flow.state.view()[2]
         self.assertIn('looking for a ready-made session made no progress', lines[0])
+        self.assertIn('press Send report on this page', lines[1])   # row 328: never a log file to send, it holds names
         self.assertIn('shortcut', lines[1])
-        self.assertEqual(lines[2], str(self.Backend.log_file))
+        self.assertFalse(any('.log' in line or 'send us' in line for line in lines), lines)
         rows = chr(10).join(flow.logs)
         self.assertIn("netplay: request HOST players=3 drop-in=0 public=0 start=(default) company=(default) name='Spiel für alle'", rows)
         self.assertIn('netplay: Hanging: looking for a ready-made session', rows)
@@ -3194,7 +3195,10 @@ class ServerCommand(unittest.TestCase):
         env = {'X4MP_JOIN_WAY': 'second'}   # (set by hand it stays: its first friend comes in while the server plays on)
         self.assertEqual(netcli.server_request(self.args(slots=2, ping_target=200), env), 'HOST|0|1+1|Srv')
         self.assertEqual((env['X4LS_SERVER_PING_TARGET'], env['X4MP_JOIN_WAY']), ('200', 'second'))
-        for bad in (dict(slots=1), dict(slots=9), dict(draw=-1), dict(ping_target=401), dict(mode='factions')):
+        each = self.args(mode='factions')   # a company each: slot 1 is the server's and no friend's
+        netcli.server_request(each, {})
+        self.assertEqual((each.mode, each.players, each.drop_in), ('factions', 1, each.slots - 1))
+        for bad in (dict(slots=1), dict(slots=9), dict(draw=-1), dict(ping_target=401)):
             with self.assertRaises(SystemExit, msg=str(bad)):
                 netcli.server_request(self.args(**bad), {})
 
@@ -3217,6 +3221,15 @@ class ServerCommand(unittest.TestCase):
             self.assertNotIn('-srv', netkit.host_session_key(kit, 4, 'coop', 'x4ep1_gamestart_discover', (2, 3, 4)))
             self.assertNotIn('--set', netkit.new_session_command(kit, 4, 'coop', 'x4ep1_gamestart_discover', 'out',
                                                                  gate_dll='g.dll'))
+
+    def test_a_public_server_behind_the_relay_is_not_announced_on_its_own_network(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import nethost
+        job = SimpleNamespace(net={'landisco': SimpleNamespace(Announcer=fakes.FakeAnnouncer)}, on_end=lambda stop: None,
+                              config=SimpleNamespace(lan_discovery=True, release='rk', port=47020, relay_only=False))
+        for relay_only, announced in (('', True), ('1', False)):
+            with mock.patch.dict(os.environ, {'X4LS_SERVER_SLOT': '1', netplay.RELAY_ONLY_ENV: relay_only}):
+                self.assertEqual(nethost.HostJob.announce(job, True, 'K7QX-3FNA', 'A server', 8) is not None, announced)
 
     def test_a_server_gives_its_drop_in_slots_their_own_starts(self):
         import os

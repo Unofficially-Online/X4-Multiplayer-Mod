@@ -2,7 +2,7 @@
  * X4 posts it when the shown object has streamed in; that differs per PC and split the scripts that wait.
  * Here X4's own post never runs; the gate posts X4's event 2.0 s of game time after a cutscene first shows.
  * Turn on: native_gate_cutscene_ready = true, with serial pathing; on in every session. Stop reason 178.
- * Limits: a talking head may show before its body has streamed in; the render catches up.
+ * Limits: the scripts may go on before the caller has streamed in; the screen waits for them (presentation/ui/call_open.h).
  * History: docs/native/history/cutscene_ready.md */
 
 #ifndef X4MP_RUST_CUTSCENE_READY /* the C module; Rust: src/native/rust/engine */

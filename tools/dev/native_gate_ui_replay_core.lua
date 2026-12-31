@@ -170,6 +170,35 @@ function K.guard_groups(value)
  return mask
 end
 
+-- The wait before the first step (native_gate_ui_guard_wait): the world loads, X4's Lua runs, and nothing captures a call
+-- yet. The guard is in from the load's request and refuses the deeds of these groups there. true: these; 'count': none, its row counts every
+-- call; or a list of groups. Returns the mask, or nil and the reason.
+K.WAIT_GROUPS={'orders','fleet','trade','assets','build','conflict'}
+function K.wait_groups(value)
+ if value=='count' then return 0 end
+ local mask=type(value)=='table' and K.guard_groups(value) or value==true and K.guard_groups(K.WAIT_GROUPS)
+ if mask then return mask end
+ return nil,"native_gate_ui_guard_wait must be true, 'count' or a list of "..table.concat(K.GUARD_GROUPS,', ')
+end
+-- The wait's frames, from the arming on: a row at its begin and its end, and at a refusal X4's own sound for what cannot be done and a
+-- row (at most K.WAIT_ROWS); nothing on the screen. The function returned is asked every frame until it answers false.
+K.WAIT_ROWS=20
+function K.wait_frames(gate,log,sound)
+ local begun,told,rows=false,0,0
+ return function()
+  local state,refused,row=gate.ui_guard_wait_status()
+  if state~=1 and state~=2 then log((state==3 and 'UI_GUARD_WAIT_OVER ' or 'UI_GUARD_WAIT_OFF ')..tostring(row));return false end
+  if state==1 then return true end
+  if not begun then begun=true;log('UI_GUARD_WAIT_BEGUN '..tostring(row)) end
+  if refused>told then
+   told,rows=refused,rows+1
+   pcall(sound)
+   if rows<=K.WAIT_ROWS then log('UI_GUARD_WAIT_REFUSED '..tostring(row)) end
+  end
+  return true
+ end
+end
+
 local function byte_hex(b) return string.format('%02x',b) end
 local function double_hex(v)
  local d=ffi.new('double[1]',v);local p=ffi.cast('const uint8_t*',d);local out={}
@@ -374,8 +403,8 @@ K.UNBLOCKED={
 -- Entries whose calls belong to several families: open when the replay has all of them. Opened 6 Dec (the user's hand test:
 -- "Remove All Orders And Assignments" did nothing, five clicks, only the row PILOT_ORDER_BLOCKED): every entry the block
 -- still refused was read in X4's scripts (the same in 9.00 and the hotfix) against what the families capture since.
--- What stays blocked makes a call nothing captures: the formation shape (SetFormationShape), the sync points
--- (Set/Remove/ReleaseOrderSyncPoint...), a fleet's replacement slots (SetFleetUnit...). Not run live.
+-- By name nothing of these menus stays blocked. Coordination points: the queue family's. A lost ship that waits to be
+-- built again, a wing's formation: native_gate_ui_build_core.lua. Not run live.
 K.UNBLOCKED_ALL={
  -- "Remove All Orders", "Remove All Orders And Assignments", "Resume duties": per ship RemoveOrder for each order;
  -- ResetOrderLoop, a default Wait, EnablePlannedDefaultOrder; RemoveCommander2 (the faction family's claim).
@@ -393,6 +422,8 @@ K.UNBLOCKED_ALL={
  ['MapMenu.orderCollectDeployables']={'orders','queue'},
  -- a subordinate's own list in place of its commander's: RemoveOrderListParam or SetOrderParam, ResetOrder
  ['MapMenu.checkboxOrderPlayerOverride']={'queue'},['MapMenu.checkboxOrderPlayerOverrideValue']={'queue'},
+ -- a coordination point: an order waits at one (Set/RemoveOrderSyncPointID), it is released (ReleaseOrderSyncPoint, ..FromOrder)
+ ['InteractMenu.buttonTriggerSyncPoint']={'queue'},['MapMenu.buttonReleaseSyncPoint']={'queue'},['MapMenu.dropdownNewSyncPoint']={'queue'},
 }
 function K.unblocked(mask)
  local out={}
@@ -414,6 +445,8 @@ end
 K.ORDER_CALLS={CreateOrder=true,SetOrderParam=true,RemoveOrderListParam=true,CreateOrder3=true,EnableOrder=true,AdjustOrder=true,
  RemoveOrder2=true,ResetOrder=true,EnablePlannedDefaultOrder=true,RemovePlannedDefaultOrder=true,CreateDeployToStationOrder=true,
  SetOrderLoop=true,SetCurrentLoopOrder=true,ResetOrderLoop=true,RemoveAllOrders=true,RemoveAllOrders2=true,
+ SetOrderSyncPointID=true,RemoveOrderSyncPointID=true,ReleaseOrderSyncPoint=true,ReleaseOrderSyncPointFromOrder=true,
+ SetSyncPointAutoRelease=true,SetSyncPointAutoReleaseFromOrder=true,
  orders_clear=true,orders_clear2=true,lua_call=true,queue=true,queue_param=true,queue_list_param=true,CopyDefaultOrderParamsForPlanning=true}
 K.HUD_EVERY=10   -- ticks between two looks of hud_watch
 -- What X4's crosshair script builds its weapon panel from (crosshair handling.lua initWeaponPanel), for the player X4's
@@ -754,6 +787,7 @@ function K.order_refusal(why)
  why=tostring(why)
  if why:find('slot_ship',1,true) then return 'Multiplayer: a ship that a player flies takes no orders - nothing happened.' end
  if why=='queue_full' then return 'Multiplayer: too many orders at once, some were not sent - give them again for the rest.' end
+ if why:find('own_points',1,true) then return 'Multiplayer: you have no company to use a coordination point for - nothing happened.' end
  if why:find('gone',1,true) then return 'Multiplayer: that ship is gone - nothing happened.' end
  return 'Multiplayer: this order could not be sent ('..why..').'
 end
@@ -780,6 +814,8 @@ function K.skipped_words(op,what)
  if what:find('no_ship',1,true) or what:find('no_faction',1,true) then why=': you have no ship right now.'
  elseif what:find('slot_ship',1,true) then why=': a player is flying that ship.'
  elseif what:find('not_owner',1,true) then why=': that is not your company\'s.'
+ elseif what:find('own_points',1,true) then why=': this player has no company to use a coordination point for.'
+ elseif what:find('order_gone',1,true) then why=': the order it was for is over.'
  elseif what:find('gone',1,true) then why=': what it was for is not there any more.' end
  return 'Your order was not carried out'..why
 end
@@ -800,7 +836,7 @@ end
 -- Let go off the map or the map closed: the last place on the map, as in X4. The order done or the ship gone meanwhile:
 -- nothing more is sent. One order of one ship, as in X4, whatever is selected. Every slot, player 1 too (its orders take the
 -- delay as well). An order the drag itself makes (a ship's line bent) is drawn once it is there, the delay later.
--- Also: a position defence's drag (a call nothing shares) asks X4 once, when it is let go, not every frame; a storage
+-- Also: a position defence's drag (a claim of the faction family) asks once, when it is let go, not every frame; a storage
 -- ware's price slider sends its price once it rests, not at every move.
 -- p: env (the menus' globals), C, menus(), log, natives {position(holomap, adaptive, sector, {x,y,z}) -> component, x, y, z;
 -- queue(ship) -> its orders' names, nil for a ship that is gone; loop(ship) -> whether it has one, the current index},
@@ -1250,6 +1286,7 @@ function K.refused_text(p,name)
   else sits=gate.pilot_foot_walking(slot)~=1 and not (gate.pilot_suited and gate.pilot_suited(slot)==1) end
   if sits then return 'Stand up first (Get Up, Shift+D), then travel.',true end
  end
+ if name=='TriggerAutosave' then return 'A tutorial is a game of its own: leave the multiplayer game first.',true end
  return 'Multiplayer: '..name..' is not shared between the players yet - nothing happened.'
 end
 function K.map_teleport(p,S)
@@ -1463,17 +1500,24 @@ function K.other_ship_menus(p)
 end
 
 -- p: gate, C (ffi.C), env (the Lua globals), log, mask, slot_ships() -> {decimal=slot}, script (by absolute tick).
--- The players' colours, one per slot: the chat's names (native_gate_chat.lua takes this list), the HUD's brackets, the
--- radar's and the map's icons and the map's lists (native_gate_player_colours; players/player_colours.h). Colours X4 9.00
+-- The players' colours by name: the chat's names (native_gate_chat.lua takes this list), the name tags, the HUD's
+-- brackets, the radar's and the map's icons and the map's lists (native_gate_player_colours; players/player_colours.h).
+-- The first eight are the slots' own; a player takes any that nobody has with /color (native_gate_chat_core.lua
+-- K.colors_of), so a code names a colour, not a slot. Colours X4 9.00
 -- does not use on its HUD, radar or map (user, 27 Nov): each one's OKLab hue is at least 14 degrees from every hue of
 -- the 490 colour mappings those use (libraries/colors.xml: relations, factions, missions, guidance, highlights, the
 -- holomap, the target monitor, the chat authors) and at least 0.08 (OKLab) from every one of those colours; the eight are
--- 0.117 or more apart, slots 1..4 and 1..5 also for protan and deutan vision (docs/PLAYTEST.md has the table). A
--- player's fleet takes a lighter tint of its player's colour (K.PLAYER_TINT of the way to white). Codes: 1..8 a slot's
--- own objects, 9..16 (8 + the slot) its fleet.
+-- 0.117 or more apart, slots 1..4 and 1..5 also for protan and deutan vision (docs/PLAYTEST.md has the table). The four
+-- after them (30 Dec, for /color) keep the 0.117 from one another and from the eight, and 0.08 from every colour X4 has
+-- for an enemy, a neutral one, a friend and one's own; bronze lies by X4's dark orange (0.04: Split's colour on the map by
+-- factions, ore), steel by its middle grey (0.078). Protan and deutan vision: violet and blue 0.025, all others 0.055 or more.
+-- A player's fleet takes a lighter tint of its player's colour (K.PLAYER_TINT of the way to white). Codes: 1..12 the
+-- colours (a player's own objects), 13..24 (12 + the colour) their tints (its fleet).
 K.PLAYER_PALETTE={
  {name='lime',r=190,g=245,b=0},{name='violet',r=165,g=85,b=235},{name='rose',r=255,g=60,b=135},{name='mint',r=90,g=235,b=170},
- {name='lavender',r=195,g=170,b=255},{name='teal',r=0,g=160,b=120},{name='indigo',r=95,g=100,b=255},{name='raspberry',r=200,g=40,b=110}}
+ {name='lavender',r=195,g=170,b=255},{name='teal',r=0,g=160,b=120},{name='blue',r=95,g=100,b=255},{name='raspberry',r=200,g=40,b=110},
+ {name='bronze',r=190,g=110,b=40},{name='steel',r=135,g=135,b=180},{name='sand',r=185,g=185,b=130},{name='orchid',r=235,g=110,b=215}}
+K.PLAYER_COLOURS=12       -- the colours; with their tints the gate's codes (PCOL_CODES 24)
 K.PLAYER_TINT=0.30
 K.PLAYER_COLOURS_MAX=64   -- objects in the set (the gate's PCOL_MAX)
 -- A course to a place in space, as X4 shows it (native_gate_tempzone_local, determinism/navigation/tempzone_local.h). With the module,
@@ -1638,26 +1682,26 @@ function K.order_page(p)
  end
  return P
 end
--- The 16 colours {r,g,b} in code order: the palette (default K.PLAYER_PALETTE), then its tints.
+-- The 24 colours {r,g,b} in code order: the palette (default K.PLAYER_PALETTE), then its tints.
 function K.player_colour_list(palette)
  palette=palette or K.PLAYER_PALETTE
- local list={}
- for k=1,8 do
+ local list,n={},K.PLAYER_COLOURS
+ for k=1,n do
   local c=type(palette)=='table' and palette[k] or nil
-  if type(c)~='table' or type(c.r)~='number' or type(c.g)~='number' or type(c.b)~='number' then return nil,'no colour for slot '..k end
+  if type(c)~='table' or type(c.r)~='number' or type(c.g)~='number' or type(c.b)~='number' then return nil,'no colour '..k end
   list[k]={r=c.r,g=c.g,b=c.b}
  end
- for k=1,8 do
+ for k=1,n do
   local c=list[k]
   local function tint(v) return math.floor(v+(255-v)*K.PLAYER_TINT+0.5) end
-  list[8+k]={r=tint(c.r),g=tint(c.g),b=tint(c.b)}
+  list[n+k]={r=tint(c.r),g=tint(c.g),b=tint(c.b)}
  end
  return list
 end
 -- "rrggbb,..." for the gate's map and radar answer.
 function K.player_colour_hex(list)
  local parts={}
- for code=1,16 do local c=list[code];parts[code]=string.format('%02x%02x%02x',c.r,c.g,c.b) end
+ for code=1,2*K.PLAYER_COLOURS do local c=list[code];parts[code]=string.format('%02x%02x%02x',c.r,c.g,c.b) end
  return table.concat(parts,',')
 end
 -- The chunk the gate runs once in the target system's own environment (ui/core/lua/targetsystem.lua, its own Anark Lua
@@ -1914,8 +1958,8 @@ function K.player_colour_chunk(list)
   'local function entry(r,g,b) local function d(v) return floor(v*dim+0.5) end',
   ' return {element={normal=copy(base.element.normal,r,g,b),obstructed=copy(base.element.obstructed,d(r),d(g),d(b))},',
   '  text={normal=copy(base.text.normal,r,g,b),obstructed=copy(base.text.obstructed,r,g,b)}} end'}
- for code=1,16 do local c=list[code];lines[#lines+1]=string.format('rc[%d]=entry(%d,%d,%d)',7+code,c.r,c.g,c.b) end
- lines[#lines+1]='X4LAN_PCOLOUR=16'
+ for code=1,2*K.PLAYER_COLOURS do local c=list[code];lines[#lines+1]=string.format('rc[%d]=entry(%d,%d,%d)',7+code,c.r,c.g,c.b) end
+ lines[#lines+1]='X4LAN_PCOLOUR='..2*K.PLAYER_COLOURS
  return table.concat(lines,'\n')
 end
 -- X4's restricted Lua functions (the online ones: OnlineGetUserItems, the player information's venture items) check every
@@ -2640,9 +2684,12 @@ function K.session(p)
  -- A question answered in vain because somebody talks stays on the monitor: the answer key takes it again (native_gate_chat.lua poll_answer).
  function K.ask_again() if type(X4LAN_CHAT)=='table' then X4LAN_CHAT.answered=nil end end
  K.ASKED_IN_VAIN={not_on_every_pc=true,no_answer=true,asks_full=true,conversation_busy=true,person_not_everywhere=true}
- function S.asked_in_vain(what,why)
+ local function vain_sound()
   local play=p.env and p.env.PlaySound
-  local ok=play and pcall(play,'ui_target_set_fail')
+  return play and pcall(play,'ui_target_set_fail')
+ end
+ function S.asked_in_vain(what,why)
+  local ok=vain_sound()
   log('UI_ASKED_IN_VAIN tick='..tostring(S.tick)..' what='..what..' why='..why..' sound='..tostring(ok and true or false))
   if why=='conversation_busy' then K.ask_again() end
   -- its own talk still running here (a double click) is not worth a word, as at the apply
@@ -2674,12 +2721,17 @@ function K.session(p)
   if not owner or owner==p.own_slot or (owner==0 and p.own_slot==1) then return false end
   return name=='UnsuspendConversation' or owner~=0 or idle
  end
- -- The apply of a start that found the conversation taken: the player who asked is told (the routine call above used to
- -- do that by accident); a second start of the owner's own (a double click) is not worth a word.
+ -- The apply of a start that found the conversation taken: the player who asked hears X4's sound of a click that cannot be, on
+ -- their PC alone, as after a click asked in vain (S.asked_in_vain); the words go to the log (no line on the screen: owner, 19 Dec).
+ -- MEASURED 30 Dec (md-0297e16-oberth-twob2): player 2's call during a story talk of player 1's did nothing at all, seen or heard.
+ -- A second start of the owner's own (a double click) is not worth a sound.
  local function conversation_busy(slot)
   local owner=conversation_now()
   if slot==p.own_slot then K.ask_again() end
-  if slot==p.own_slot and owner and owner~=slot then slot_notice(owner~=0 and K.CONVERSATION_OTHER or K.CONVERSATION_RUNNING) end
+  if slot==p.own_slot and owner and owner~=slot then
+   log('UI_TALK_REFUSED tick='..tostring(S.tick)..' slot='..slot..' owner='..owner..' sound='..tostring(vain_sound() and true or false))
+   slot_notice(owner~=0 and K.CONVERSATION_OTHER or K.CONVERSATION_RUNNING)
+  end
   return false,'busy'
  end
  if conversation then
@@ -4233,8 +4285,9 @@ function K.session(p)
  end
  -- Every other player in its own colour on this client (native_gate_player_colours, p.colours; players/player_colours.h
  -- colours the HUD's target brackets, the radar's and the map's icons): every half second the objects of every other slot
- -- (p.colours.objects(k): its ship, the ship its player is in, its player entity, its stand-in figure) with code k, and
- -- the ships those command (p.colours.fleet(k)) with code 8 + k, handed to the gate whenever the set changes; this
+ -- (p.colours.objects(k): its ship, the ship its player is in, its player entity, its stand-in figure) with its player's
+ -- colour (p.colours.code(k): what /color gave it, else the slot's own), and the ships those command (p.colours.fleet(k))
+ -- with that colour's tint, handed to the gate whenever the set changes; this
  -- client's own player's objects never (they stay as X4 draws the player's own). The map's lists and its info header
  -- take the same colours (its own two colour functions, wrapped once). Presentation only. Row PLAYER_COLOURS_SET.
  local colour_codes,colour_text,colour_row={},nil,nil
@@ -4271,6 +4324,10 @@ function K.session(p)
   colour_map()
   local entries,codes,counts,mine={},{},{},{}
   local own=p.own_slot or 1
+  local function code_of(k)
+   local v=c.code and c.code(k)
+   return type(v)=='number' and v>=1 and v<=K.PLAYER_COLOURS and v or k
+  end
   do   -- this client's own player's objects stay X4's, also where another player's ship commands them
    local ok,list=pcall(c.objects,own)
    if ok and type(list)=='table' then for _,id in ipairs(list) do mine[escort_key(id)]=true end end
@@ -4282,17 +4339,17 @@ function K.session(p)
    codes[key]=code;entries[#entries+1]=key..':'..code;counts[code]=(counts[code] or 0)+1
   end
   for k=1,p.slots or 1 do   -- the players' own objects first: a player's ship stays its player's colour when another's ship commands it
-   if k~=own then local ok,list=pcall(c.objects,k);if ok and type(list)=='table' then for _,id in ipairs(list) do add(id,k) end end end
+   if k~=own then local ok,list=pcall(c.objects,k);if ok and type(list)=='table' then for _,id in ipairs(list) do add(id,code_of(k)) end end end
   end
   for k=1,p.slots or 1 do
-   if k~=own and c.fleet then local ok,list=pcall(c.fleet,k);if ok and type(list)=='table' then for _,id in ipairs(list) do add(id,8+k) end end end
+   if k~=own and c.fleet then local ok,list=pcall(c.fleet,k);if ok and type(list)=='table' then for _,id in ipairs(list) do add(id,K.PLAYER_COLOURS+code_of(k)) end end end
   end
   local text=table.concat(entries,',')
   if text==colour_text then return end
   local set=gate.player_colours_set(text)
   if set==1 then colour_text=text;colour_codes=codes end
   local parts={}
-  for code=1,16 do if counts[code] then parts[#parts+1]=code..'='..counts[code] end end
+  for code=1,2*K.PLAYER_COLOURS do if counts[code] then parts[#parts+1]=code..'='..counts[code] end end
   local row=' slot='..tostring(own)..' objects='..#entries..' codes='..(#parts>0 and table.concat(parts,',') or '-')..' set='..tostring(set)
   if row~=colour_row then colour_row=row;log('PLAYER_COLOURS_SET tick='..tick..row..' ids='..(text~='' and text or '-')) end
  end
@@ -4360,6 +4417,12 @@ function K.session(p)
      local quiet=K.GUARD_QUIET[name] or group=='mods'   -- args: the mod's folder and the file that called; the log only
      log('UI_GUARD_REFUSED tick='..at..' op='..name..' group='..group..named..(quiet and ' quiet=1' or ''))
      if not quiet then last=name end
+     if name=='TriggerAutosave' then
+      -- The question before a tutorial waits for that save: the next one of the session's own would start the tutorial.
+      for _,menu in ipairs(p.env and type(p.env.Menus)=='table' and p.env.Menus or {}) do
+       if type(menu)=='table' and menu.name=='UserQuestionMenu' then menu.saveTriggered=nil end
+      end
+     end
     end
    end
    if last and p.notify and (not notice_at or tick-notice_at>=K.GUARD_NOTICE_TICKS) then
@@ -7937,6 +8000,33 @@ function K.order_failure_types()
    'void RemoveOrderFailure(UniverseID controllableid, uint32_t id);','void RemoveDefaultOrderFailure(UniverseID controllableid);',
    'uint32_t GetNumOrders(UniverseID controllableid);'}) do pcall(ffi.cdef,decl) end
 end
+-- Test only: X4's own calls for the coordination points, as its menus make them. e: {tick,op,...}; ships are saved IDs, or 'named:NAME'.
+function K.sync_point_op(tools,e)
+ for _,decl in ipairs({'typedef uint64_t UniverseID;','bool SetOrderSyncPointID(UniverseID controllableid, size_t orderidx, uint32_t syncid, bool checkonly);',
+   'void RemoveOrderSyncPointID(UniverseID controllableid, size_t orderidx);','void ReleaseOrderSyncPoint(uint32_t syncid);',
+   'void ReleaseOrderSyncPointFromOrder(UniverseID controllableid, size_t idx);','void SetSyncPointAutoRelease(uint32_t syncid, bool all, bool any);',
+   'void SetSyncPointAutoReleaseFromOrder(UniverseID controllableid, size_t orderidx, bool all, bool any);',
+   'uint32_t GetNumObjectsWithSyncPoint(uint32_t syncid, bool onlyreached);','bool GetSyncPointAutoRelease(uint32_t syncid, bool checkall);',
+   'uint32_t GetNumOrders(UniverseID controllableid);',
+   'typedef struct { uint32_t id; UniverseID owningcontrollable; size_t owningorderidx; bool reached; } SyncPointInfo2;',
+   'bool GetSyncPointInfo2(UniverseID controllableid, size_t orderidx, SyncPointInfo2* result);'}) do pcall(ffi.cdef,decl) end
+ local C,op,last=tools.C,e[2],3
+ if op=='sync_info' then   -- the point of the order in that place, as the map's row and its list show it (read only)
+  local info=ffi.new('SyncPointInfo2')
+  local known=C.GetSyncPointInfo2(tools.saved_id(e[3]),e[4],info)
+  return ('known=%s point=%d reached=%s'):format(tostring(known),info.id,tostring(info.reached))
+ elseif op=='sync_set' then last=5;C.SetOrderSyncPointID(tools.saved_id(e[3]),e[4],e[5],false)
+ elseif op=='sync_remove' then last=4;C.RemoveOrderSyncPointID(tools.saved_id(e[3]),e[4])
+ elseif op=='sync_release' then C.ReleaseOrderSyncPoint(e[3])
+ elseif op=='sync_release_order' then last=4;C.ReleaseOrderSyncPointFromOrder(tools.saved_id(e[3]),e[4])
+ elseif op=='sync_auto' then last=5;C.SetSyncPointAutoRelease(e[3],e[4]==1,e[5]==1)
+ elseif op=='sync_auto_order' then last=6;C.SetSyncPointAutoReleaseFromOrder(tools.saved_id(e[3]),e[4],e[5]==1,e[6]==1) end
+ -- what stands behind it: of the point named last in the plan's line, how many ships have it, how many wait there
+ local point=(op=='sync_release' or op=='sync_auto' or op=='sync_state') and e[3] or op=='sync_set' and e[5] or e[last+1]
+ if not point then return 'done' end
+ return ('point=%d ships=%d waiting=%d auto=%s'):format(point,tonumber(C.GetNumObjectsWithSyncPoint(point,false)),
+  tonumber(C.GetNumObjectsWithSyncPoint(point,true)),tostring(C.GetSyncPointAutoRelease(point,true)))
+end
 -- The failures of the ship (64-bit ID), loop ones too: {id=,order=,message=,default=,loop=} each.
 function K.order_failure_list(tools,id)
  K.order_failure_types()
@@ -9388,6 +9478,11 @@ function K.script(plan,start,tools)
   elseif op=='effect_distance' then call=function()
     SetGfxQualityOption(0);SetEffectDistanceOption(e[3])
     return string.format('effect_distance=%.2f',GetEffectDistanceOption()) end
+  -- {tick,'gfx_quality',N}: this client's own "Preset" of the graphics as the options menu sets it (1 low to 4 ultra), and
+  -- what it was before. X4 writes it into the profile's settings: a test puts the old one back.
+  elseif op=='gfx_quality' then call=function()
+    local before=GetGfxQualityOption();SetGfxQualityOption(e[3])
+    return string.format('gfx_quality=%s was=%s',tostring(GetGfxQualityOption()),tostring(before)) end
   elseif op=='undock' then call=function() return ffi.string(tools.C.UndockPlayerShip(false)) end
   -- Read only: X4's answer to "may this client's player undock now" ({tick,'undock_check'}: 'granted', or why not,
   -- e.g. 'tradecomputerbusy' for some seconds after a docked trade), as the dock menu asks before it offers the button.
@@ -9501,6 +9596,11 @@ function K.script(plan,start,tools)
   -- failure ID (without one: the first listed), 'default': the failed behaviour's X (RemoveDefaultOrderFailure). Answers
   -- what was removed and the ship's failures after it.
   elseif op=='q_failures' then call=function() return K.order_failures(tools,tools.saved_id(e[3])) end
+  -- Test only, coordination points (K.sync_point_op): {tick,'sync_set',SHIP,PLACE,POINT}, 'sync_remove',SHIP,PLACE[,POINT],
+  -- 'sync_release',POINT, 'sync_release_order',SHIP,PLACE[,POINT], 'sync_auto',POINT,ALL,ANY,
+  -- 'sync_auto_order',SHIP,PLACE,ALL,ANY[,POINT], 'sync_info',SHIP,PLACE and 'sync_state',POINT (read only); a POINT is
+  -- named in the answer.
+  elseif tostring(op):find('^sync_') then call=function() return K.sync_point_op(tools,e) end
   elseif op=='q_failure_remove' then call=function()
     local id=tools.saved_id(e[3])
     K.order_failure_types()
@@ -9593,7 +9693,7 @@ function K.script(plan,start,tools)
   --    'blocked'), or what failed. An argument 'saved:ID' is a saved object, as the map's 'addSelectedComponent' takes one.
   --  {tick,'menu_look',MENU}: read only: on screen or not, its mode, its context menu's mode; for the map's trade
   --    context also the trading ship, the trade computer flag and the amounts set.
-  --  {tick,'trade_menu_amount',WARE,AMOUNT}: the open trade menu's amount slider of that ware's row, AMOUNT units into
+  --  {tick,'trade_menu_amount',WARE,AMOUNT[,'mission']}: the open trade menu's amount slider of that ware's row, AMOUNT units into
   --    the ship (negative: out of it): menu.orderAmountHelper with the station's offer, as the slider's handler calls.
   elseif op=='menu_call' then call=function()
     local menu=tools.menu(e[3])
@@ -9744,7 +9844,7 @@ function K.script(plan,start,tools)
     local station=tools.env.ConvertStringToLuaID((tostring(menu.contextMenuData.component):gsub('ULL$','')))
     local sell,buy
     for _,td in ipairs(tools.env.GetTradeList(station) or {}) do
-     if td.ware==e[3] and not td.ismissionoffer then
+     if td.ware==e[3] and (td.ismissionoffer and true or false)==(e[5]=='mission') then
       if td.isselloffer then sell=sell or td.id elseif td.isbuyoffer then buy=buy or td.id end
      end
     end
@@ -10640,14 +10740,17 @@ function K.script(plan,start,tools)
   -- Test only, read only (scoped; tele-4, 13 Dec): {tick,'body_at'}: where this client's own player's body is in its
   -- sector (X4's GetObjectPositionInSector of GetPlayerID): a walk moves it, a teleport too.
   elseif op=='body_at' then call=function()
-    pcall(ffi.cdef,'typedef struct { float x; float y; float z; float yaw; float pitch; float roll; } UIPosRot;')
-    pcall(ffi.cdef,'UIPosRot GetObjectPositionInSector(UniverseID objectid);')
+    if not tools.body_cdef then   -- once: asked every step, the declarations filled LuaJIT's table of C types after about 5,000 steps
+      tools.body_cdef=true
+      pcall(ffi.cdef,'typedef struct { float x; float y; float z; float yaw; float pitch; float roll; } UIPosRot;')
+      pcall(ffi.cdef,'UIPosRot GetObjectPositionInSector(UniverseID objectid);')
+      pcall(ffi.cdef,'UniverseID GetPlayerContainerID(void);')
+      pcall(ffi.cdef,'UIPosRot GetPositionalOffset(UniverseID positionalid, UniverseID spaceid);')
+    end
     local ok,p=pcall(tools.C.GetObjectPositionInSector,tools.C.GetPlayerID())
     if not ok then return 'body_at=error '..tostring(p) end
     -- ...and its place in the frame of the container it stands in (X4's GetPositionalOffset; tele-live-1: the sector
     -- position reads 0 for a player on foot): a fall through a floor shows as a falling y.
-    pcall(ffi.cdef,'UniverseID GetPlayerContainerID(void);')
-    pcall(ffi.cdef,'UIPosRot GetPositionalOffset(UniverseID positionalid, UniverseID spaceid);')
     local ok2,o=pcall(tools.C.GetPositionalOffset,tools.C.GetPlayerID(),tools.C.GetPlayerContainerID())
     return string.format('body_at=%.2f/%.2f/%.2f',p.x,p.y,p.z)..(ok2 and string.format(' off=%.2f/%.2f/%.2f',o.x,o.y,o.z) or ' off=error') end
   -- Test only, read only (scoped; view-9, 13 Dec): {tick,'view_alive'}: the picture's precondition after a teleport: the
@@ -12801,7 +12904,11 @@ function T.resolve_offer(env,ref,ship)
  if source==0 then list=env.GetTradeList(ref.s,nil,false)
  elseif T.id_text(env,ship) and env.GetWareExchangeTradeList then list=env.GetWareExchangeTradeList(env.ConvertStringToLuaID(T.id_text(env,ship)),ref.s) end
  local same=trade_matches(list,ref.w,kind,mission)
- if #same~=count or not same[at] then return nil,'offer_changed' end
+ if #same~=count or not same[at] then
+  -- what was counted, for the log row: the click's number, this one, which list and how many offers it holds at all
+  return nil,'offer_changed',string.format('was=%d now=%d kind=%s mission=%d list=%s of=%d',count,#same,kind==T.BUY and 'buy' or 'sell',
+   mission and 1 or 0,source==0 and 'station' or 'exchange',#trade_items(list))
+ end
  return same[at].id
 end
 -- The family's part of a session. p: the session's parameters (gate, C, env, log, mask, slot_ships, own_slot, slots, fleet_tick,
@@ -12946,10 +13053,11 @@ function T.attach(S,p,refuse)
    local ok,why=pcall(T.check_balance,gate,env,slot,name,args)
    if not ok or why then R.skipped=R.skipped+1;return false,name..' '..(ok and why or 'balance_unavailable') end
   end
+  local plain,plain_why,station_list,counted
   if name=='AddTradeToShipQueue' then
-   local offer,why=T.resolve_offer(env,args[1],args[2])
-   if not offer then R.skipped=R.skipped+1;return false,name..' '..why end
-   args[1]=offer
+   station_list=type(args[1])=='table' and type(args[1].c)=='number' and math.floor(args[1].c/T.EXCHANGE)%2==0
+   plain,plain_why,counted=T.resolve_offer(env,args[1],args[2])
+   if not plain and not station_list then R.skipped=R.skipped+1;return false,name..' '..plain_why..(counted and ' '..counted or '') end
   elseif name=='SignalObject' then
    if not T.SIGNALS[args[2]] then gate.ui_replay_fail('ui_trade_op');return false,'signal' end
    args[1]=env.ConvertStringTo64Bit(T.id_text(env,C.GetPlayerID()))
@@ -12960,11 +13068,30 @@ function T.attach(S,p,refuse)
    scope=gate.ui_trade_scope(slot)
    if scope<0 then R.skipped=R.skipped+1;return false,name..' no_faction' end
   end
+  -- A station's offer is looked up inside the slot's company, as the click named it: X4's list of a station
+  -- [F 9.00: GetTradeList 0x2afd50, no ship named: the filter by g_PlayerFaction] leaves out what is reserved for another
+  -- faction than the player's. A mission's offer to a player with an own company was therefore there at the click and gone
+  -- here, asked as player 1's company: refused offer_changed on every client (0.29.6.2: player 2 could not deliver a
+  -- mission's wares). An offer that really changed is refused as before. own_offers: how often only the company's view had it.
+  local own=''
+  if name=='AddTradeToShipQueue' then
+   local offer,why=plain,plain_why
+   if scope==1 and station_list then
+    local okr,found,no,count=pcall(T.resolve_offer,env,args[1],args[2])
+    if okr then offer,why,counted=found,no,count else offer,why,counted=nil,'offer',nil end
+    if offer and not (plain and T.id_text(env,plain)==T.id_text(env,offer)) then R.own_offers=(R.own_offers or 0)+1;own=' own_offer' end
+   end
+   if not offer then
+    if scope==1 and gate.ui_trade_scope_end()~=1 then return false,'scope' end
+    R.skipped=R.skipped+1;return false,name..' '..why..(counted and ' '..counted or '')
+   end
+   args[1]=offer
+  end
   local ok,result=pcall(stock[name],unpack(args,1,n))
   if scope==1 and gate.ui_trade_scope_end()~=1 then return false,'scope' end
   if ok and T.DUE_CALLS[name] then T.due_refresh(env,log,slot,tick) end   -- the credit display (T.due_refresh)
   if ok then R.applied=R.applied+1 else R.skipped=R.skipped+1 end
-  return ok,ok and name..(scope==1 and ' scope' or '') or tostring(result)
+  return ok,ok and name..(scope==1 and ' scope' or '')..own or tostring(result)
  end
  -- A money call of this client's own player skipped at its apply (on every client alike): said on this client's screen.
  local run_call=R.run
@@ -13028,7 +13155,7 @@ function T.attach(S,p,refuse)
   local text=table.concat(rows,';')
   if text~=last then last=text;log('UI_TRADE_MONEY tick='..tick..' '..text) end
   if tick%T.STATUS_TICKS==0 then
-   log('UI_TRADE_STATUS tick='..tick..' '..tostring(gate.ui_trade_status())..' lua='..R.captured..'/'..R.applied..'/'..R.skipped..'/'..R.refused..' view='..R.view)
+   log('UI_TRADE_STATUS tick='..tick..' '..tostring(gate.ui_trade_status())..' lua='..R.captured..'/'..R.applied..'/'..R.skipped..'/'..R.refused..' view='..R.view..' own_offers='..(R.own_offers or 0))
   end
   return '|'..text
  end
@@ -13168,6 +13295,79 @@ function T.due_look(tools)
  local state=shown==nil and 'none' or shown~=real and 'stale' or real>0 and 'shown' or 'zero'
  return string.format('due=%s real=%.0f trade=%.0f build=%.0f display=%s drawn=%s',state,real,trade,build,shown and string.format('%.0f',shown) or '-',drawn)
 end
+-- Read only, for tests: does the name a click gives an offer still find it when the click is carried out?
+--   {tick,'offers_name'[,SHIP]} in this client's own view, as a click: every known station's offers, counted as T.offer_ref
+--     counts them; with SHIP (a slot or a saved ID) also the ware exchange list between it and each station, and hidden=: the
+--     offers X4's trade page has for that ship (it names the ship in its GetTradeList) which the list without a ship leaves out
+--   {tick,'offers_ask'[,SHIP]} the same stations again outside that view, as T.resolve_offer asks at the apply: what parts from
+--     the click's count (ware/kind/mission/list:was>now), and the same against the ask before it (what the economy changed)
+T.SCRIPT_OPS.offers_name,T.SCRIPT_OPS.offers_ask=true,true
+K.SCOPED.offers_name=true
+local function offer_counts(env,stations,ship)
+ local out,sum={},{offers=0,mission=0,exchange=0,hidden=0,kinds={}}
+ for i,station in ipairs(stations) do
+  if ship then
+   local listed={}
+   for _,td in ipairs(trade_items(env.GetTradeList(station,nil,false))) do listed[T.id_text(env,td.id) or '-']=true end
+   for _,td in ipairs(trade_items(env.GetTradeList(station,ship,false))) do
+    if not listed[T.id_text(env,td.id) or '-'] then
+     sum.hidden=sum.hidden+1
+     if #sum.kinds<6 then sum.kinds[#sum.kinds+1]=i..'/'..tostring(td.ware)..'/'..(td.isbuyoffer and 'buy' or 'sell')..'/'..(td.ismissionoffer and 1 or 0) end
+    end
+   end
+  end
+  for source=0,ship and 1 or 0 do
+   local list=trade_items(source==0 and env.GetTradeList(station,nil,false) or source==1 and env.GetWareExchangeTradeList(ship,station) or nil)
+   if source==0 then sum.offers=sum.offers+#list else sum.exchange=sum.exchange+#list end
+   for _,td in ipairs(list) do
+    if td.ismissionoffer then sum.mission=sum.mission+1 end
+    local key=table.concat({i,tostring(td.ware),td.isbuyoffer and 'buy' or td.isselloffer and 'sell' or 'none',td.ismissionoffer and 1 or 0,source},'/')
+    local row=out[key] or {}
+    row[#row+1]=T.id_text(env,td.id) or '-';out[key]=row
+   end
+  end
+ end
+ return out,sum
+end
+local function offer_parts(was,now)
+ local keys,parted,moved,shown={},0,0,{}
+ for key in pairs(was) do keys[#keys+1]=key end
+ for key in pairs(now) do if not was[key] then keys[#keys+1]=key end end
+ table.sort(keys)
+ for _,key in ipairs(keys) do
+  local a,b=was[key] or {},now[key] or {}
+  if #a~=#b then
+   parted=parted+1
+   if #shown<6 then shown[#shown+1]=key..':'..#a..'>'..#b end
+  elseif table.concat(a,',')~=table.concat(b,',') then moved=moved+1 end
+ end
+ return string.format('%d/%d',parted,moved),table.concat(shown,',')
+end
+function T.offers_look(tools,ask,ship)
+ local env=tools.env
+ if not ask then
+  local stations={}
+  for _,cluster in ipairs(env.GetClusters(true) or {}) do
+   for _,sector in ipairs(env.GetSectors(cluster) or {}) do
+    for _,station in ipairs(env.GetContainedStations(sector,true) or {}) do stations[#stations+1]=station end
+   end
+  end
+  T.offers_named={stations=stations}
+  T.offers_named.click,T.offers_named.sum=offer_counts(env,stations,ship)
+  local sum=T.offers_named.sum
+  return string.format('stations=%d offers=%d mission=%d exchange=%d hidden=%d [%s]',#stations,sum.offers,sum.mission,sum.exchange,sum.hidden,
+   table.concat(sum.kinds,','))
+ end
+ local named=T.offers_named
+ if not named then return 'not_named' end
+ local now,sum=offer_counts(env,named.stations,ship)
+ local click,first=offer_parts(named.click,now)
+ local world,changed='-','-'
+ if named.world then world,changed=offer_parts(named.world,now) end
+ named.world=now
+ return string.format('stations=%d offers=%d mission=%d exchange=%d hidden=%d click_parted/moved=%s [%s] world_parted/moved=%s [%s]',#named.stations,
+  sum.offers,sum.mission,sum.exchange,sum.hidden,click,first,world,changed)
+end
 -- Scripted use for runs without people (native_gate_ui_replay_script): the stock entries as the menus call them, captured as
 -- a person's click is. A ship argument is a slot number or a saved ID; without one, this client's own slot ship.
 function T.script_call(e,tools)
@@ -13175,6 +13375,7 @@ function T.script_call(e,tools)
  if op=='trade_due' then return function() return T.due_look(tools) end end
  local function ship64(v) v=v==nil and tools.own_slot or v;if type(v)=='number' then return tools.slot_id(v) end;return tools.saved_id(v) end
  local function shiplua(v) v=v==nil and tools.own_slot or v;if type(v)=='number' then return tools.slot_lua(v) end;return tools.saved_lua(v) end
+ if op=='offers_name' or op=='offers_ask' then return function() return T.offers_look(tools,op=='offers_ask',e[3]~=nil and shiplua(e[3]) or nil) end end
  if op=='trade_to_ship' then return function() tools.env.TransferPlayerMoneyTo(e[3],ship64(e[4]));return 'lua' end end
  if op=='trade_from_ship' then return function() tools.env.TransferMoneyToPlayer(e[3],ship64(e[4]));return 'lua' end end
  if op=='trade_loop' then return function()
@@ -13265,10 +13466,19 @@ F.CLAIMS={'CreateBlacklist2','UpdateBlacklist2','RemoveBlacklist','SetPlayerBlac
  'UpdateSupplyOverrides','PauseProcessingModule','PauseProductionModule','SetDefensibleLoadoutLevel','RemoveCommander2',
  'SetSubordinateGroupAssignment','SetSubordinateGroupAttackOnSight','SetSubordinateGroupDockAtCommander','SetSubordinateGroupReinforceFleet',
  'SetSubordinateGroupRespondToDistressCalls','SetSubordinateGroupResupplyAtFleet','SetFleetName','SetRelationBoostToFaction',
- 'SetNotificationTypeEnabled'}
+ 'SetNotificationTypeEnabled','SetFleetManagement','RemoveFleetUnit','SetFleetUnitCommander','AddFleetUnitSubordinate',
+ 'SetFleetUnitSubordinateGroupAssignment','ReassignControllableToFleetUnit',
+ 'SetSubordinateGroupProtectedLocation','ReleaseDetachedSubordinateGroup',
+ 'SetFleetLogo',
+ 'SetFactionRelationToPlayerFaction',
+ 'SetAllowedWeaponSystems',
+ 'SetDockingBayReservation','RemoveDockingBayReservation',
+ 'SetFormationShape'}
+-- The gate claims every one of them (the probe, at the arming); the native Linux gate claims fewer: the last ones are not there.
+F.whole=false
 -- Claims whose component is not the slot faction's own (the authority check lets it be anybody's but another slot's ship):
--- "Mark as hostile" names the object that is to be hostile.
-F.FOREIGN={SetRelationBoostToFaction=true}
+-- "Mark as hostile" names the object that is to be hostile; a pad is any station's a ship of the player's is stored at.
+F.FOREIGN={SetRelationBoostToFaction=true,SetDockingBayReservation=true,RemoveDockingBayReservation=true}
 -- Claims that give a thing a rule or take it off. A mod knows one player and gives its list to all its ships, player 2's too:
 -- a player's company's thing may be given one by any player. X4's own pages offer another company's things to nobody.
 F.GIVEN={SetControllableBlacklist=true,SetControllableFightRule=true}
@@ -13281,6 +13491,8 @@ F.LAYOUTS={
  {'TradeRuleInfo',40,{id=0,name=8,numfactions=16,factions=24,iswhitelist=32}},
  {'UILogo',24,{file=0,icon=8,ispersonal=16}},
  {'SupplyOverride',16,{macro=0,amount=8}},
+ {'UIPosRot',24,{x=0,y=4,z=8,yaw=12,pitch=16,roll=20}},
+ {'WeaponSystemInfo',24,{id=0,name=8,active=16}},
 }
 function F.check_layouts(ffi_)
  local missing={}
@@ -13308,7 +13520,15 @@ F.VIEW_HELPER={'getBlackLists','getFightRules','updateTradeRules'}
 -- empireData.mode[2]) and the menu's edited copy of that rule.
 F.INFO_MENU='PlayerInfoMenu'
 F.CREATES={CreateTradeRule='traderule',CreateBlacklist2='blacklist',CreateFightRule='fightrule'}
-F.EMPIRE_REFRESH={SetPlayerPaintTheme=true,SetPlayerClothingTheme=true,SetPlayerLogo=true}
+F.EMPIRE_REFRESH={SetPlayerPaintTheme=true,SetPlayerClothingTheme=true,SetPlayerLogo=true,SetFactionRelationToPlayerFaction=true}
+-- Claims whose call is made here (R.deeds), once the native run has checked the record: it answers 'Name says=<its string>'.
+-- 'player': inside the scope of the slot's player, so that X4 tells its scripts of it as that player's.
+-- 'company': inside the scope of the slot's company, as its orders are (the replay core's ORDER_OPS).
+F.DEEDS={SetFactionRelationToPlayerFaction='player',SetFormationShape='company'}
+-- The escort's orders and where the first of their five formation parameters stands (the page's own two).
+F.ESCORT={Escort=2,SupplyFleet=3}
+-- "Declare war" as X4's faction page has it (the native half: types.h UIFAC_WAR_*): at war from this relation down.
+F.WAR,F.WAR_STEP,F.WAR_REASON=-25,-0.32,'wardeclaration'
 F.EDITED={traderule='editedTradeRule',blacklist='editedBlacklist',fightrule='editedFightRule'}
 F.TOKEN_KEEP=10   -- seconds a token holds the page at most
 -- A create's token (players/factions/ui_faction.h UIFAC_TOKEN: 0x7f000000 | slot << 16 | sequence), of `slot` when given.
@@ -13460,6 +13680,52 @@ function F.attach(S,p)
   if not (faction and F.GIVEN[name] and S.companies.is_company(theirs)) then return 'not_owner' end
   R.given=(R.given or 0)+1
  end
+ -- What X4's page does with a claim's function, on every PC in the same step. A deed answers why it was not done, or nil.
+ R.deeds={}
+ -- War with a faction of X4. The page's own two looks again, in the step it is done in: at war already the step would make
+ -- peace of it, and a relation that is locked stays. Another player's company is no faction of X4's.
+ function R.deeds.SetFactionRelationToPlayerFaction(slot,_,other)
+  if S.companies.is_company(other) then return 'company' end
+  if p.C.GetUIRelation(slot_faction(slot),other)<=F.WAR then return 'at_war' end
+  if env.GetFactionData(other,'isrelationlocked') then return 'locked' end
+  p.C.SetFactionRelationToPlayerFaction(other,F.WAR_REASON,F.WAR_STEP)
+ end
+ -- The formation of a wing: X4's word to its leader, then the shape's numbers for every ship of it that escorts, in its orders
+ -- and in what it does by default. Another player's own ship in the wing keeps its orders.
+ function R.deeds.SetFormationShape(slot,subject,shape)
+  local C=p.C
+  local info=C.SetFormationShape(env.ConvertStringTo64Bit(subject),shape)
+  shape=ffi.string(info.shape)
+  if shape=='' then return 'shape' end
+  local values={shape,info.radius,info.rollMembers,info.rollFormation,tonumber(info.maxShipsPerLine)}
+  local function give(ship,order,def)
+   local first=F.ESCORT[ffi.string(def)]
+   if first then for i=1,5 do env.SetOrderParam(ship,order,first+i-1,nil,values[i]) end end
+  end
+  local wing=env.GetSubordinates(env.ConvertStringToLuaID(subject)) or {}
+  for i=#wing,1,-1 do
+   local ship=env.ConvertIDTo64Bit(wing[i])
+   local other=p.slot_ships()[(tostring(ship):gsub('U?LL$',''))]
+   if not other or other==slot then
+    local n=C.GetNumOrders(ship)
+    local orders=ffi.new('Order[?]',n)
+    n=C.GetOrders(orders,n,ship)
+    for j=1,n do give(ship,j,orders[j-1].orderdef) end
+    local default=ffi.new('Order')
+    if C.GetDefaultOrder(default,ship) then give(ship,'default',default.orderdef) end
+   end
+  end
+ end
+ function R.deed(slot,name,subject,what)
+  local scoped=F.DEEDS[name]=='player' and slot~=1
+  if scoped and gate.mpp_scope(slot)~=1 then return 'no_scope' end
+  local company=F.DEEDS[name]=='company' and gate.ui_trade_scope(slot)==1
+  local ok,why=pcall(R.deeds[name],slot,subject,tostring(what):match(' says=(%S+)$'))
+  if company and gate.ui_trade_scope_end()~=1 then gate.ui_replay_fail('ui_faction_scope') end
+  if scoped and gate.mpp_unscope(slot)~=1 then gate.ui_replay_fail('mpp_leave') end
+  if not ok then gate.ui_replay_fail('ui_faction_deed');error(why,0) end
+  return why
+ end
  -- One part at its apply; the record runs when whole.
  R.first={}
  S.ops[F.OP]=function(slot,hex,tick)
@@ -13473,6 +13739,10 @@ function F.attach(S,p)
   if state==0 then R.parts=R.parts+1;return true,'part' end
   local no=R.authority(slot,subject,name)
   local ok,what=gate.ui_faction_run(slot,slot_faction(slot) or '',no)
+  if ok==1 and F.DEEDS[name] then
+   local why=R.deed(slot,name,subject,what)
+   if why then ok,what=0,what..' not_done='..why end
+  end
   if ok==1 then R.applied=R.applied+1 else R.skipped=R.skipped+1 end
   local token=F.CREATES[name] and F.token_of(R.first[slot])
   local real=token and ok==1 and tonumber(tostring(what):match('=(%-?%d+)$')) or 0

@@ -10,7 +10,7 @@ use x4::state::CText;
 use x4::{Address, AtomicI64, AtomicU64, Cell};
 
 use super::c_api::{ClaimHandler, LuaStringFn};
-use super::types::{ARGS_TEXT, ENTRIES, JUMP_BYTES, MAX, NO_REFUSAL, PIN_WHY_BYTES, RING, Refusal};
+use super::types::{ARGS_TEXT, ENTRIES, JUMP_BYTES, MAX, NO_REFUSAL, PIN_WHY_BYTES, RING, Refusal, WAIT_OFF};
 
 /// The counters of the status row (interlocked; tests read them).
 #[repr(C)]
@@ -50,6 +50,19 @@ pub struct State {
     pub arm_why: Cell<CText>,
     /// The pin refusal's text (C's static in uiguard_arm).
     pub pin_why_text: Cell<[u8; PIN_WHY_BYTES]>,
+    /// The wait before the first step, WAIT_* (uiguard_wait; written by the arming and the main thread, read by the
+    /// shared routine's question on any thread).
+    pub wait: Cell<i32>,
+    /// The groups refused in the wait, 0 counts alone (uiguard_wait_groups).
+    pub wait_groups: Cell<u32>,
+    /// Per entry: 1 while it is in for the wait alone (uiguard_wait_only).
+    pub wait_only: Cell<[u8; MAX]>,
+    /// Per entry: the calls of the wait (uiguard_wait_calls).
+    pub wait_calls: [AtomicI64; MAX],
+    /// Of the wait's calls those of the Lua's one frame behind the load (uiguard_wait_late).
+    pub wait_late: AtomicI64,
+    /// Per entry: the calls refused in the wait (uiguard_wait_refused).
+    pub wait_refused: [AtomicI64; MAX],
     /// Per entry: 1 while our jump is in it (uiguard_on).
     pub on: Cell<[u8; MAX]>,
     /// Per entry: which arguments its rows name (uiguard_args_kind; written at the arming).
@@ -104,6 +117,12 @@ pub static STATE: State = State {
     why_text: Cell::new(CText::of(c"-")),
     arm_why: Cell::new(CText::of(c"-")),
     pin_why_text: Cell::new([0; PIN_WHY_BYTES]),
+    wait: Cell::new(WAIT_OFF),
+    wait_groups: Cell::new(0),
+    wait_only: Cell::new([0; MAX]),
+    wait_calls: [ZERO; MAX],
+    wait_late: ZERO,
+    wait_refused: [ZERO; MAX],
     on: Cell::new([0; MAX]),
     args_kind: Cell::new([0; MAX]),
     claimed: Cell::new([0; MAX]),

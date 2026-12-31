@@ -79,6 +79,7 @@ static int uifac_arm_using(void) {
     uifac_map_count = uifac_map_next = 0;
     uifac_seq = 0;
     uifac_token_seq = 0;
+    uifac_pad = uifac_pad_again = 0;
     uifac_hash = 0;
     uifac_ring_head = uifac_ring_tail = 0;
     uifac_captured = uifac_refused = uifac_records_out = uifac_parts_out = uifac_dropped = uifac_records_in =

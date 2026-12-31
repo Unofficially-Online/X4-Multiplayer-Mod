@@ -34,6 +34,9 @@ pub fn status(row: &mut Row<'_>) {
     row.u64("duplicate", STATE.duplicate.get());
     row.i64("unreadable", STATE.unreadable.load(Ordering::Relaxed));
     row.i64("overflow", STATE.pending_overflow.load(Ordering::Relaxed));
+    row.uint("most", STATE.most.get());
+    row.u64("most_tick", STATE.most_tick.get());
+    row.uint("grown", STATE.grown.get());
     row.hex64("digest", STATE.digest.get());
     row.int("rows_armed", STATE.rows_armed.load(Ordering::Relaxed));
     row.i64("rows", cursor);

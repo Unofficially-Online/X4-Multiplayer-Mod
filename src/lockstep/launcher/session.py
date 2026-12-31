@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from . import background, chatlog, dlcs, exitwhy, extension, game, hangstacks, hostswitches, instance, modoptions, modscripts, ownsettings, perflog, priority, profile, savetext, steam, timelines, wineplat
+from . import background, chatlog, dlcs, exitwhy, extension, game, hangstacks, hostswitches, instance, modoptions, modscripts, ownsettings, perflog, priority, relayask, profile, savetext, steam, timelines, wineplat
 from . import saves as periodic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -2776,6 +2776,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                 'chat_lines': chat.lines, 'chat_log': str(chat.path)}
 
     alive = alive_for(o, clients, stopped, ended, exited)   # busy is not gone: this PC's X4 lives (the relay waits for it)
+    asker = relayask.asker_for(o, lambda k: k not in stopped and k not in ended and k not in exited)
     hang_mode, hang_taken = hangstacks.option(), set()   # X4LS_HANG_STACKS: a BUSY client's stacks (hang_evidence)
     with (Rows(run_dir / 'errors.log') as errors, Rows(run_dir / 'desyncs.log') as desyncs,
           local_webmap(o, clients, log) as map_line):
@@ -2898,6 +2899,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                             if stopped[k] != 1:
                                 log(f'client {k}: its gate stopped (reason {stopped[k]}): the relay drops it after its stall '
                                     f'bound and the others play on')
+                        relayask.tell(asker, k, line, log)
                         scan(k, line)
                         if alive is not None and k in ended and k not in armed and not isinstance(stopped.get(k), int) and alive.gone(k):
                             # probe ended the session before arming (e.g. tick-0 pin error): no NGLEAVE will arrive
@@ -2932,6 +2934,9 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         log(f'test: the restart request failed: {type(error).__name__}: {error}')
                 if o.rejoin is not None:   # the restart after a desync: the session ends here once its part is done
                     try:
+                        server = getattr(o.rejoin, 'server', None)
+                        if server is not None:   # x4ls server: a word from outside, an X4 that is gone (serverkeep.py)
+                            server.poll(o.rejoin, stopped, ended, exited, kill)
                         o.rejoin.poll(keeper)
                     except Exception as error:   # noqa: BLE001 - the session goes on as before
                         log(f'the restart after a desync failed: {type(error).__name__}: {error}')
@@ -2981,6 +2986,8 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
         finally:
             if alive is not None:
                 alive.stop()
+            if asker is not None:
+                asker.stop()
 
 
 def monitor(o, run_dir, relay, clients, log):

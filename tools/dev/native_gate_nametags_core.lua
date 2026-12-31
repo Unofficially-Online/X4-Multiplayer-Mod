@@ -17,8 +17,8 @@ K.FOOT_MIN_OFFSET_PX = 22           -- minimum pixels above walking avatar ancho
 K.FOOT_MAX_OFFSET_PX = 150          -- maximum pixels above walking avatar anchor (1080p)
 K.MAP_ICON_OFFSET_PX = 18           -- pixels above map icon center when projected on 3D holomap
 K.SCREEN_MARGIN_PX = 12             -- viewport edge clamp margin (1080p)
-K.MAP_BAR_TOP_Y = 58                -- top Y for pure-Lua fallback MapMenu player pills (below X4 top bar)
-K.MAP_BAR_GAP_PX = 8                -- horizontal gap between pills in fallback MapMenu bar
+K.MAP_BAR_TOP_Y = 58                -- top Y of the row of players and places over the map (map_bar, off)
+K.MAP_BAR_GAP_PX = 8                -- horizontal gap between its pills
 K.OVERLAP_GAP_PX = 4                -- vertical spacing when nudging overlapping nametags apart
 K.MOVE_DEADZONE_PX = 2              -- screen quantization/deadzone to prevent sub-pixel rebuild churn
 K.DEFAULT_REFRESH_HZ = 30           -- default update cadence while tags move on screen
@@ -39,7 +39,7 @@ K.FACTION_PALETTE = (type(X4LAN_UI_REPLAY_CORE) == 'table' and type(X4LAN_UI_REP
   {name = 'mint',      r = 90,  g = 235, b = 170},
   {name = 'lavender',  r = 195, g = 170, b = 255},
   {name = 'teal',      r = 0,   g = 160, b = 120},
-  {name = 'indigo',    r = 95,  g = 100, b = 255},
+  {name = 'blue',      r = 95,  g = 100, b = 255},
   {name = 'raspberry', r = 200, g = 40,  b = 110},
 }
 
@@ -71,6 +71,7 @@ function K.parse_config(cfg)
     max_foot_dist_m = K.MAX_FOOT_DIST_M,
     show_distance = true,
     show_on_map = true,
+    map_bar = false,
     own_cells = true,
     refresh_hz = K.DEFAULT_REFRESH_HZ,
   }
@@ -86,6 +87,7 @@ function K.parse_config(cfg)
     end
     if raw.show_distance == false then out.show_distance = false end
     if raw.show_on_map == false then out.show_on_map = false end
+    if raw.map_bar == true then out.map_bar = true end
     if raw.own_cells == false then out.own_cells = false end
     if tonumber(raw.refresh_hz) and tonumber(raw.refresh_hz) >= 1 then
       out.refresh_hz = clamp(tonumber(raw.refresh_hz), 1, 120)
@@ -107,6 +109,14 @@ function K.color_mode(cfg)
     return 'factions'
   end
   return 'coop'
+end
+
+-- The color {r, g, b} of player `slot`: its own (the chat, the HUD and the map draw the same; /color changes it), else the
+-- slot's of the mode's palette (a session whose chat has no colors).
+function K.player_color(slot, mode)
+  local own = type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.color_of) == 'function' and X4LAN_CHAT.color_of(slot)
+  if own then return {r = own.r, g = own.g, b = own.b} end
+  return K.slot_color(slot, mode)
 end
 
 -- Slot accent color {r, g, b} matching Split Companies in factions mode or crisp cyan/green in Co-op.
@@ -191,13 +201,7 @@ function K.format_label(peer, opts)
     if #parts > 0 then
       suffix = ' · ' .. table.concat(parts, ' · ')
     end
-  elseif opts.mode == 'map_pin' then
-    if peer.on_foot then
-      suffix = ' · On Foot'
-    elseif peer.spacesuit then
-      suffix = ' · EVA'
-    end
-  else
+  elseif opts.mode ~= 'map_pin' then     -- a pin on the map is the name alone
     -- 3D world mode (space / on-foot)
     local show_dist = opts.show_distance ~= false
     local d = tonumber(peer.dist_m)
@@ -440,9 +444,9 @@ end
 
 -- Layout MapMenu nametags:
 --   1. Peers with exact 2D holomap coordinates (p.map_screen = {x, y, visible=true}, e.g. from gate.holomap_project or hover)
---      float directly above their ship/station icon on the 3D tactical map.
---   2. Remaining peers (pure-Lua fallback without native holomap projection) appear as crisp compact pills
---      along the top-center of the map viewport so every remote player is immediately visible when opening MapMenu.
+--      float directly above their ship/station icon on the 3D tactical map: the name alone.
+--   2. The others: nothing. Until 0.29.7 a row of pills under the map's top bar said who is where ('Nightowl · Argon Prime');
+--      the owner does not want the players' places as text on the map (31 Dec). Its old form only with ctx.map_bar, for tests.
 function K.layout_map_tags(peers, ctx)
   ctx = type(ctx) == 'table' and ctx or {}
   local view_w = tonumber(ctx.view_w) or 1920
@@ -473,7 +477,7 @@ function K.layout_map_tags(peers, ctx)
           bg = K.PILL_BG_MAP, fontsize = fsize, x = x, y = y, w = w, h = pill_h,
           kind = 'map_pin', on_foot = p.on_foot == true,
         }
-      elseif ctx.map_bar_fallback ~= false then
+      elseif ctx.map_bar == true then
         local plain, colored = K.format_label({
           slot = p.slot, name = p.name, color = accent,
           sector_name = p.sector_name, on_foot = p.on_foot, spacesuit = p.spacesuit,
@@ -493,7 +497,7 @@ function K.layout_map_tags(peers, ctx)
   table.sort(pinned, function(a, b) return (tonumber(a.slot) or 0) < (tonumber(b.slot) or 0) end)
   K.declutter_tags(pinned, view_h, margin)
 
-  -- Place fallback map bar pills centered horizontally below X4's top bar.
+  -- The row's pills, centered horizontally below X4's top bar.
   if #bar_items > 0 then
     table.sort(bar_items, function(a, b) return (tonumber(a.slot) or 0) < (tonumber(b.slot) or 0) end)
     local gap = math.floor(K.MAP_BAR_GAP_PX * scale + 0.5)

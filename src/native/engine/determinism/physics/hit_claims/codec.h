@@ -40,7 +40,7 @@ static int hit_claim_decode(const unsigned char in[HIT_CLAIM_BYTES], hit_claim *
     }
     return c->projectile && c->target;
 }
-_Static_assert(HIT_STAGED_MAX == HIT_SLOTS * HIT_CLAIMS_MAX, "every slot's lot of one tick is staged");
+_Static_assert(HIT_STAGED_MAX == HIT_SLOTS * (HIT_CLAIMS_MAX + HIT_NAMED_MAX), "every slot's hits of one tick are staged");
 _Static_assert(HIT_LOT_SPREAD > HIT_WINDOW && HIT_CLAIMS_MAX < 16, "a hit's age and its target fit their bits");
 /* What the first `count` hits have in common as far as they go into one lot of `capacity` bytes. */
 typedef struct {

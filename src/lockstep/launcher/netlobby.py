@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines, waitroom
+from . import awake, console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines, waitroom
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -585,6 +585,9 @@ def session_start_files(view):
     return {extension.FIGURE_MACROS: text} if text else {}
 
 
+MODS_NOTICE_S = 8   # GETMODS: the page says this long why X4 closes (Cancel keeps it)
+MODS_NOTICE = ('This X4 closes now. Your own X4 starts once, fetches the mods and closes again; then X4 Online comes '
+               'back here. It takes a few minutes.')
 START_FILES_RESTART = 'X4 restarts once to load this game\'s files'   # the page's line (restart_why) for the guard
 
 
@@ -776,11 +779,11 @@ class LobbyGame:
         with self.lock:
             return self.proc is not None and self.proc.poll() is None
 
-    def hold(self):
+    def hold(self, why='it is held while a session is made'):
         """Close X4 for a while (a session is being made); start() brings it back."""
         with self.lock:
             self.busy = True
-            self.stop_process('it is held while a session is made')
+            self.stop_process(why)
 
     def take(self, form):
         """The running X4 takes another session without a restart: every file of its overlay into the installed extension
@@ -1227,25 +1230,26 @@ class LobbyGame:
         the moment X4 had started: 'X4 exited before its start menu' ended the launcher and the game, 26 Dec)."""
         proc = self.proc
         watch = menuwait.MenuWait(self.log, progress.menu_late, progress.load_asked, stuck=self.stuck_watch())
-        while True:
-            try:
-                session.wait_for_log(self.log_path, 'Entering startmenu', proc, getattr(self, 'start_wait', START_MENU_WAIT_S),
-                                     watch=watch)
-                break
-            except menuwait.StartAgain as why:
-                watch.begin()
-                proc, first = self.start_anew(proc, why), proc
-                if proc is None:
-                    self.log(f'lobby: X4 pid {first.pid} was closed here before its start menu')
-                    return False
-            except SystemExit:
-                second = self.start_again(proc) if getattr(self, 'closed_here', None) is not proc else None
-                if second is None and getattr(self, 'closed_here', None) is not proc:
-                    raise
-                if second is None:
-                    self.log(f'lobby: X4 pid {proc.pid} was closed here before its start menu')
-                    return False
-                proc = second
+        with awake.begin(lambda: getattr(self, 'proc', None), self.log):   # minimized, X4 never gets there
+            while True:
+                try:
+                    session.wait_for_log(self.log_path, 'Entering startmenu', proc, getattr(self, 'start_wait', START_MENU_WAIT_S),
+                                         watch=watch)
+                    break
+                except menuwait.StartAgain as why:
+                    watch.begin()
+                    proc, first = self.start_anew(proc, why), proc
+                    if proc is None:
+                        self.log(f'lobby: X4 pid {first.pid} was closed here before its start menu')
+                        return False
+                except SystemExit:
+                    second = self.start_again(proc) if getattr(self, 'closed_here', None) is not proc else None
+                    if second is None and getattr(self, 'closed_here', None) is not proc:
+                        raise
+                    if second is None:
+                        self.log(f'lobby: X4 pid {proc.pid} was closed here before its start menu')
+                        return False
+                    proc = second
         watch.over()
         self.log(f'lobby: released {instance.freed(proc.pid)} instance mutex handle(s)')
         return True
@@ -1344,6 +1348,17 @@ class LobbyGame:
             self.log(f'{netkit.RESTART_MARK}: lobby X4 pid {self.proc.pid} closes: {why or "it starts again"}')
         self.closed_here = self.proc   # a start that still waits for this X4's menu ends in silence (wait_start_menu)
         self.end_process()
+
+    def give_up(self, why):
+        """A start outside of wait_for_start that failed: what is left of it ends, and that loop starts X4 once more or ends
+        with the reason (it does neither while busy stands, and an ended proc is to it an X4 that its player closed)."""
+        self.log(f'lobby: {why}')
+        with self.lock:
+            try:
+                self.stop_process(why)
+            except Exception as error:   # noqa: BLE001 - the next start does not wait for it
+                self.log(f'lobby: that X4 was not cleared away: {type(error).__name__}: {error}')
+            self.proc, self.busy, self.started_once = None, False, False
 
     def end_process(self):
         if self.own_game:
@@ -1554,6 +1569,12 @@ def own_chat_lines(o, profile_id, log):
     except (OSError, ValueError, SystemExit):
         told = ''
     return chat_key_lines(o, profile_id, log) + told
+
+
+def again_line(flow):
+    """The config line of a round that goes on with a game this PC was in (a Resync, a restart, a friend who came), else '':
+    its chat then says the colour its player had before a new player's wish for it counts (native_gate_chat.lua tell_color)."""
+    return 'X4LAN_CONFIG.native_gate_chat_again = true\n' if getattr(getattr(flow, 'config', None), 'rejoin', None) else ''
 
 
 class LobbyBackend(netplay.Backend):
@@ -2073,6 +2094,50 @@ class LobbyBackend(netplay.Backend):
         Path(mark).write_text('single-player\n', encoding='utf-8')
         self.single = True
         return 'X4 starts again in your own profile, for single-player.'
+
+    def workshop_sync(self, install, items, say, cancelled=lambda: False, start=None, wait=None, sleep=time.sleep):
+        """GETMODS' second step (netplay.Flow.get_mods): this X4 closes after a notice, the player's own X4 starts once from
+        its folder, and its Workshop sync fetches the items ([{workshop, name, version}]). In its start menu that sync is
+        over: it is closed, and this lane's X4 comes back on the Multiplayer page, whatever came of it.
+        workshop.WorkshopError with the why. start, wait: a test's stand-ins for workshop.start_own_x4 and wait_installed."""
+        from . import workshop
+        if any(not ours for _pid, ours in session.other_clients()):   # two X4s would fetch into one folder
+            raise workshop.WorkshopError('your own X4 is open: close it first')
+        say(MODS_NOTICE)
+        for _ in range(2 * MODS_NOTICE_S):
+            sleep(0.5)
+            if cancelled():
+                raise workshop.WorkshopError('cancelled: X4 stays open')
+        listed = ', '.join(workshop.names(items))
+        process, done = None, False
+        try:
+            self.game.hold('the player\'s own X4 fetches the game\'s mods')
+            workshop.forget_sync_logs()
+            began = time.time()
+            self.log(f'lobby: Workshop: the player\'s own X4 starts from {install} for its Workshop sync ({listed})')
+            process = (start or workshop.start_own_x4)(install, log=True)
+
+            def over():
+                nonlocal done
+                done = done or workshop.in_start_menu(began)
+                return done
+            (wait or workshop.wait_installed)(install, items, process=process, over=over)
+            self.log(f'lobby: Workshop: X4\'s sync installed {listed}')
+        except OSError as error:
+            raise workshop.WorkshopError(f'X4 did not start: {error}') from None
+        finally:
+            try:
+                if done:   # one that never came to its menu stays: its player may be reading something
+                    workshop.close_own_x4(process)
+                sleep(2)
+                workshop.forget_sync_logs()
+            except Exception as error:   # noqa: BLE001 - the page comes back all the same
+                self.log(f'lobby: Workshop: the player\'s own X4 did not close: {type(error).__name__}: {error}')
+            progress.begin('page')
+            try:
+                self.game.start(self.default_form())
+            except (Exception, SystemExit) as error:   # noqa: BLE001
+                self.game.give_up(f'X4 did not come back after the Workshop sync: {type(error).__name__}: {error}')
 
     def restart_why(self, files):
         """Why X4 closes and starts again for this session (install_session), or None: the page says it first."""
@@ -2859,7 +2924,7 @@ class InPlaceGuard:
 
 
 def start_relay(o, start, run_dir, record, save_record, log):
-    """Direct and LAN modes: the relay on this PC, on every interface, allowing what the host's lobby saw."""
+    """Direct and LAN modes: the relay on this PC (netplay.host_address), allowing what the host's lobby saw."""
     if start.relay is None:
         return None, None
     plan = start.relay
@@ -2874,7 +2939,7 @@ def start_relay(o, start, run_dir, record, save_record, log):
     play.gone_at_start = tuple(sorted(k for k in (getattr(start, 'gone_at_start', ()) or ()) if k in play.rejoin_slots))
     play.remote_slots = tuple(k for k in range(1, start.clients + 1) if k != start.slot and k not in play.open_slots)
     play.host_slot = start.slot
-    play.bind = '0.0.0.0'
+    play.bind = netplay.host_address()
     play.allow_from = tuple(dict.fromkeys(('127.0.0.1', *plan.allow_from)))
     play.stand_in = tuple(getattr(start, 'stand_in', ()) or ())   # a continued game's missing players: their ships stay parked
     play.net_delay_ms = session.explicit_net_delay_ms()   # a test rig's emulated round trip only (X4LS_NET_DELAY_MS)
@@ -3016,6 +3081,12 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
     if not Form(start.overlay, start.snapshot, start.clients).same(lobby_game.form):
         raise SystemExit('the session to load is not the one this X4 runs (the flow installs it before the start)')
     arm_at = netplay.local_arm(start)   # a master game's second by this PC's clock (armclock), else the start's
+    with awake.begin(lambda: getattr(lobby_game, 'proc', None), log) as awakened:   # minimized, X4 never hears of the session
+        return play_awake(o, flow, lobby_game, start, relay, run_dir, log, arm_at, awakened)
+
+
+def play_awake(o, flow, lobby_game, start, relay, run_dir, log, arm_at, awakened):
+    """The start and the session of an X4 that is watched until its library is armed (awake.py)."""
     wait_for_page(lobby_game, arm_at - PAGE_WAIT_MARGIN_S, log)
     away = nothere.slots(start, getattr(o, 'rejoin', None))
     if away:
@@ -3024,7 +3095,7 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
     text = lobby.session_config(start.overlay, lobby_game.files, start.slot, start.port, start.token, start.clients,
                                 lobby_game.profile_id, arm_at, start.relay_host, adaptive=start.adaptive,
                                 window=start.window, chat_name=player_name(o, lobby_game.profile_id)[0] or None,
-                                chat_keys=own_chat_lines(o, lobby_game.profile_id, log),
+                                chat_keys=own_chat_lines(o, lobby_game.profile_id, log) + again_line(flow),
                                 timelines=timelines.own_line(log), hosted_rows=getattr(lobby_game, 'hosted_rows', False),
                                 host_slot=getattr(start, 'host_slot', 1) or 1, not_here=away)
     again = bool(getattr(lobby_game, 'again', False))
@@ -3064,11 +3135,17 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         play.rejoin = watch
         watch.inplace = left > 0   # its words: X4 stays open (rejoin.inplace_words)
         flow.session_info['rejoin_watch'] = watch
+        if getattr(o, 'server', None) is not None:   # x4ls server: its game kept over a crash, ended on request
+            def room():
+                door = flow.session_info.get('wait_room')
+                return door.holder() if door is not None else None
+            o.server.began(watch, info, run_dir, start.snapshot, lobby_game.log_path, lobby_game.proc.pid, room=room)
     if isinstance(info, dict):   # who is in this session as it ends, for the round after a Resync
         play.client_hook = both(play.client_hook, nothere.Count(info, start.clients, away).client_line)
     if relay is not None and isinstance(info, dict) and callable(info.get('ask_server')):   # nobody heard: whose line is it?
         play.relay_hook = both(play.relay_hook, ownline.Watch(info['ask_server'], flow.relay_control, log).relay_line)
     play.client_hook = both(play.client_hook, progress.client_line)   # the load's passes, the first steps (progress.py)
+    play.client_hook = both(play.client_hook, awakened.client_line)
     play.relay_hook = both(play.relay_hook, progress.relay_line)
     if again:
         play.client_hook = both(play.client_hook, second_used(profile.profile_dir(lobby_game.profile_id) / ARM_AGAIN_FILE, log))
@@ -3094,6 +3171,8 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         result = session.monitor_play(play, run_dir, relay, [(o.lane, lobby_game.profile_id, lobby_game.proc)], log, **kept)
     finally:
         loadview.end()
+    if watch is not None and getattr(watch, 'server', None) is not None:
+        result = watch.server.over(result)
     result.update(slot=start.slot, relay=f'{start.relay_host}:{start.port}', mode=start.mode,
                   log_start=log_start(lobby_game) if log_from is None else log_from)   # this round's rows (hand_over)
     out_of_the_room(flow, result, info)
@@ -3192,6 +3271,8 @@ def resync_pre_upload(o, flow, lobby_game, result, log):
     if kit is None or getattr(kit, 'gate_dll', None) is None:
         return None
     info = result.get('rejoin_info')
+    if rejoin.server_opens(info):   # x4ls server: the upload ahead knows no open places of players who were in
+        return None
     next_text = rejoin.next_round(result, info)
     if not next_text:
         return None
@@ -3921,11 +4002,12 @@ def relay_tick(status_file):
 def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
     """X4 closed, its log kept, its view and staged save removed, the lane free again. keep: this X4 stays open for the
     next round (hand_over): its log copied so far, nothing closed or removed."""
+    copy_log = o.server.parts.copy_log if getattr(o, 'server', None) else shutil.copy2
     if keep:
         try:
             out = run_dir / f'client{o.lane}'
             out.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(lobby_game.log_path, out / 'engine-output.log')
+            copy_log(lobby_game.log_path, out / 'engine-output.log')
         except OSError as error:
             log(f'lobby: the log was not copied: {error}')
         if o.steam_fix and (o.state / 'steam-fix.json').exists():
@@ -3947,7 +4029,7 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
         time.sleep(2)
         progress.event('x4_closed')
         try:
-            profile.collect(lobby_game.profile_id, lobby_game.log_name, run_dir / f'client{o.lane}')
+            profile.collect(lobby_game.profile_id, lobby_game.log_name, run_dir / f'client{o.lane}', copy_log=copy_log)
             profile.unstage(lobby_game.profile_id)
         except (SystemExit, OSError) as error:
             log(f'lobby: the profile was not collected: {error}')

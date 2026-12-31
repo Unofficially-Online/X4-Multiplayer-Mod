@@ -55,3 +55,33 @@ pub fn write_rows_text(out: &mut [u8]) -> i32 {
     }
     n as i32
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::persons_hand;
+    use super::super::types::{KINDS, PERSON};
+    use super::*;
+
+    /// Every number behind the C table has a name without a read of that table: the handover's its export's.
+    #[test]
+    fn no_number_reads_past_the_table() {
+        for kind in KINDS as u8..=u8::MAX {
+            let name = row_name(CapturedRow { tick: 0, id: 0, op: OP_MISSION as u8, kind });
+            let expected = if kind == PERSON { persons_hand::NAME } else { c"?" };
+            assert_eq!(name.bytes(), Some(expected.to_bytes()), "{kind}");
+        }
+    }
+
+    /// The row a handover leaves is read back whole; the shipped script asks for the rows on every PC.
+    #[test]
+    fn a_handovers_row_is_read_back() {
+        let row = CapturedRow { tick: 1860, id: 1_961_611, op: OP_MISSION as u8, kind: PERSON };
+        STATE.rows.set_at(0, row);
+        STATE.row_tail.set(0);
+        STATE.row_head.set(1);
+        let mut out = [0; 128];
+        let length = write_rows_text(&mut out) as usize;
+        assert_eq!(&out[..length], b"1860:72:SignalObjectWithNPCSeedAndMissionID:1961611");
+        assert_eq!(write_rows_text(&mut out), 0);
+    }
+}

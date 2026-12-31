@@ -79,6 +79,7 @@ pub fn status_write(row: &mut Row<'_>) {
     row.append_text(",made:").append_uint(made as u32);
     row.append_text("/").append_u64(STATE.grown.get());
     row.append_text("/").append_u64(STATE.returns.get());
+    row.append_text("/").append_u64(STATE.synced.get());
 }
 
 /// A row's cue up to its terminator.

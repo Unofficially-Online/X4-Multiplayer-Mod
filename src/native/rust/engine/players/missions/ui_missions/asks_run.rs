@@ -5,6 +5,7 @@
 //! A click that takes the world's one conversation asks for that too: a talk with a person only one PC has (a trader
 //! on a station near that player) keeps that PC's conversation busy and no other's.
 use super::c_api::{EVENT_MAX, OP_CONVERSATION, OP_MISSION, OP_SIGNAL};
+use super::persons_hand;
 use super::types::{
     ALONE, ASK, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BUSY, C_START, HAVE, OBJECTS, REF, YES,
 };
@@ -119,8 +120,15 @@ impl Asks {
         let (op, data) = action;
         // An offer's accept needs the person behind the offer as well: asked every time.
         let accept = op == OP_SIGNAL && data.starts_with(&WITHOUT_OBJECT) && reference.is_some();
-        let (objects, handed) =
-            if op == OP_SIGNAL && reference.is_some() { objects(data) } else { ([0; OBJECTS * REF], 0) };
+        // What is handed over, and its length.
+        let (objects, handed) = match op {
+            OP_SIGNAL if reference.is_some() => {
+                let (objects, count) = objects(data);
+                (objects, count * REF)
+            }
+            OP_MISSION => persons_hand::named(data),
+            _ => ([0; OBJECTS * REF], 0),
+        };
         let known = others == 0
             || !talk
                 && !accept
@@ -157,7 +165,7 @@ impl Asks {
             question[1] = held.number;
             question[2..2 + REF].copy_from_slice(&named);
             question[2 + REF..].copy_from_slice(&objects);
-            if !wire.push(OP_MISSION, &question[..2 + REF + handed * REF]) {
+            if !wire.push(OP_MISSION, &question[..2 + REF + handed]) {
                 return false;
             }
             self.number = held.number;
@@ -441,6 +449,21 @@ mod tests {
         assert!(asks.send(&mut out, (OP_SIGNAL, &data), Some(&OFFER), false, 0b10, 5));
         assert_eq!(out.sent().last(), Some(&(0x48, ASK_HANDOVER, 2 + 3 * REF)));
         asks.answered(&mut out, 2, 2, NO);
+        assert_eq!((out.refused, out.why), (1, Some(c"not_on_every_pc")));
+    }
+
+    /// A person of a ship's crew handed over: the question names the object, the ship and the person's number.
+    #[test]
+    fn a_persons_handover_asks_for_the_person_too() {
+        let call =
+            persons_hand::Handover { mission: OFFER, object: [1; REF], ship: [2; REF], person: 3 }.encode();
+        let (mut asks, mut out) = (Asks::new(), Out::default());
+        for number in [1, 2] {
+            assert!(asks.send(&mut out, (0x48, &call), Some(&OFFER), false, 0b10, 1));
+            assert_eq!(out.sent().last(), Some(&(0x48, ASK_HANDOVER, 2 + REF + persons_hand::NAMED)));
+            asks.answered(&mut out, 2, number, if number == 1 { YES } else { NO });
+        }
+        assert_eq!((out.sent()[1], out.count), ((0x48, call[0], call.len()), 3));
         assert_eq!((out.refused, out.why), (1, Some(c"not_on_every_pc")));
     }
 

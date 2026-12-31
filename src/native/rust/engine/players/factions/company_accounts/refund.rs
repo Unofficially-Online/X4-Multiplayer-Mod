@@ -7,7 +7,9 @@
 //! other way round when the yard had paid for what came off a ship, nothing at a yard of its own; and a paint that was taken for
 //! it goes back to the first player of the company. X4's player faction is not exchanged for it, for scripts run beside other
 //! work. The order's own fields decide, and they are saved: the same on every PC, and behind a load.
-//! In one shared company, for player 1 and for everybody else's orders X4 does it all, as ever.
+//! Player 1 is one of them: a yard of players 2 to 8 runs its scripts in its company's name, and when it gave up player 1's
+//! order there, X4 found that its player faction had not paid (row 361).
+//! In one shared company and for everybody else's orders X4 does it all, as ever.
 //! X4's third way, `remove_build`, gives nothing back to anybody, player 1 included, and stays as it is.
 //! `refunds=` in COMPANY_ACCOUNTS: orders with something to give back, cents to companies, cents from them, paints.
 use x4::data::{app, build_task, container, order_registry, player};
@@ -15,7 +17,7 @@ use x4::hook::Code;
 use x4::patch::{Door, Doors};
 use x4::{Address, AtomicI64, Ordering, Row, image};
 
-use super::c_api;
+use super::{c_api, yards};
 use crate::players::factions::faction_present;
 use crate::presentation::ui::replay::ui_replay;
 
@@ -135,7 +137,7 @@ impl X4 for Game {
     }
 
     fn is_players(&self, company: Address) -> bool {
-        !company.is_null() && c_api::is_players_faction(company)
+        !company.is_null() && yards::is_a_players(company)
     }
 
     fn owner(&self, container: Address) -> Address {
@@ -251,7 +253,7 @@ mod tests {
             company == self.now
         }
         fn is_players(&self, company: Address) -> bool {
-            company == SECOND || company == THIRD
+            company == FIRST || company == SECOND || company == THIRD
         }
         fn owner(&self, _: Address) -> Address {
             self.owner
@@ -314,6 +316,11 @@ mod tests {
         let mut first = world();
         first.order.company = FIRST;
         assert_eq!(done_in(first, 7), [Did::Cancelled]);
+        // the yard of player 2 gives player 1's order up, in player 2's name
+        let mut at_seconds = world();
+        at_seconds.order.company = FIRST;
+        (at_seconds.now, at_seconds.owner) = (SECOND, SECOND);
+        assert_eq!(done_in(at_seconds, 7), [Did::Cancelled, Did::Paid(50_000, FIRST)]);
         // another player's button: player 2's order is still player 2's
         let mut other = world();
         other.now = THIRD;

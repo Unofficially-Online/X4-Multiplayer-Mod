@@ -1,0 +1,13 @@
+# Who pays when a yard hands over what was ordered (players/factions/company_accounts/delivery.rs).
+
+class build_task
+field kind  0x10  status=proposed  -- 1: a new ship, 3 and 6: a refit, 5: supplies
+field at_container  0x18  status=proposed  -- the yard's number in X4's registry
+field object  0x20  status=proposed  -- the number of the ship it is about
+function price  0x3ad520  status=proposed  -- (order) -> cents: its wares, less what came off the ship; at a yard of the player faction another's new ship costs game_parameters.price_part_at_players_yard of it
+
+class container
+function order_done  0x3f5ff0  status=proposed  -- slot 268: (container, who is told, -, where it was built, the order's number): at the player faction's yard any other buyer pays now
+
+class game_parameters
+field price_part_at_players_yard  0x51b4  status=proposed  -- the part of a new ship's price that X4's own companies pay at a player's yard

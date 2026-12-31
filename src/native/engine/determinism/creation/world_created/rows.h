@@ -31,6 +31,9 @@ static int created_status(char *out, size_t capacity) {
     status_u64(&row, "duplicate", created_duplicate);
     status_i64(&row, "unreadable", created_unreadable);
     status_i64(&row, "overflow", created_pending_overflow);
+    status_uint(&row, "most", created_most);
+    status_u64(&row, "most_tick", created_most_tick);
+    status_uint(&row, "grown", created_grown);
     status_hex64(&row, "digest", created_digest);
     status_int(&row, "rows_armed", created_rows_armed);
     status_i64(&row, "rows", cursor);

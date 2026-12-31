@@ -112,3 +112,85 @@ not from player 1's. The mod gives its list out behind a button alone, that word
 company's ship it was refused at step 1,699, while the mod's page said "on" to both. So a record that gives a list or a fight
 rule to a thing, or takes it off, may name any player's company's thing (`F.GIVEN`, the Lua half's authority; X4's function asks
 nobody whose ship it is). A ship a player sits in and everybody else's things stay refused. Counter: `given=`.
+
+## Lost ship replacement (30 Dec)
+
+READ (0.29.6.2 and before): X4's entry "Enable Lost Ship Replacement" of a fleet's leader calls SetFleetManagement (0x1ffc90),
+an entry of the UI guard that no family claimed: every player's click was thrown out, the host's too, no fleet came onto X4's
+list (the map at 0x6cf1870 the step's fleet pass reads) and no lost ship was ever ordered again. Six claims, at the table's end:
+- SetFleetManagement; and the calls about a fleet unit, a lost ship that waits to be built again: RemoveFleetUnit,
+  SetFleetUnitCommander, AddFleetUnitSubordinate, SetFleetUnitSubordinateGroupAssignment, ReassignControllableToFleetUnit.
+- three letters of the spec: `U` a fleet unit's number, `u` the same or 0, `C` a component or 0 (a byte says which). The number
+  goes over the wire as it is: X4 counts it with the counter of the orders, alike on every PC. A record whose number stands in
+  no fleet is skipped (gone), one of another company's fleet too (not_owner); the company is the fleet's in the same map.
+- the entry shows once md/fleet_reconstitution.xml has seen a yard of the player faction; it now looks for any player's
+  company's (native_gate_company_lost_ships.xml).
+- "Assign Role" and "Change assignment" about such a ship are open (native_gate_ui_build_core.lua K.UNBLOCK, K.GUARDS) where the
+  gate has all the claims (`X4LAN_UI_FACTION.whole`); the native Linux gate has not, and refuses them as before.
+The lost ship's loadout ("Edit": SetFleetUnitLoadout) is the build family's: docs/native/history/ui_build.md.
+
+## Position Defence (30 Dec)
+
+READ (0.29.6.2 and before): "Position Defence" of a wing's group, its place dragged on the map and its end
+call SetSubordinateGroupProtectedLocation (0x200b50) and ReleaseDetachedSubordinateGroup (0x1fe300), entries
+of the UI guard that no family claimed: thrown out for every player, the host too, and nothing was told of it
+by "Assign Role" and "Change assignment", which refused that role before. Two claims, at the table's end; the
+letter `P` is X4's UIPosRot. The commander is the subject, the slot's company's; the sector is anybody's, but
+every PC looks whether it is there (gone: skipped). The role is open where the gate has the claims
+(`X4LAN_UI_FACTION.whole`). A place dragged on the map asks once, when it is let go (K.order_drag).
+
+## A fleet's logo (30 Dec)
+
+READ (0.29.6.2 and before): SetFleetLogo (0x1ffb80), by value the UILogo the menu took from X4's list, stood in
+the UI guard without a claim: every click thrown out. The claim is by the fleet's leader. The menu sets every
+logo clicked at once and the one from before when it is left without a choice, so each click is a record. X4
+keeps the file's name and whether it is the player's own (`+0x490`) and has the wing's ships drawn again. A logo of the
+player's own is a file of one PC, as with SetPlayerLogo: another PC without that file shows none. A logo without a
+file at all (NULL) is refused at the capture and in a record: X4 reads the name without a look.
+
+## Declare war (30 Dec)
+
+READ (0.29.6.2 and before): the faction page's "Declare war" calls SetFactionRelationToPlayerFaction (0x1b7f00) with the
+reason "wardeclaration" and -0.32. The entry stands in the UI guard's group of cheats, so the click was thrown out for
+every player. The claim takes that one step alone: another reason or value is refused at the capture (`no_war`), and so is
+a player's company (`company`), whose war is not a click of this page. Only the other faction's ID is sent.
+
+The call is the Lua half's (`UIFAC_RET_LUA`, X4LAN_UI_FACTION.DEEDS): the native run checks the record and names the
+faction. The page's own two looks are made again in the step it is done in, on every PC: at war already
+(GetUIRelation, both named, 25 or worse) the step would raise the relation, and a locked relation stays. For players
+2 to 8 it runs in the scope of that player (gate.mpp_scope): X4 tells its scripts of a relation at once and as its own
+player's (players_property.md, 24 Dec), and they take the ranks and licences that go with it.
+
+## The weapons an attack may use (30 Dec)
+
+READ (0.29.6.2 and before): "Configure weapons" of an attack order, and of the behaviour by default, calls
+SetAllowedWeaponSystems (0x224000), an entry of the UI guard's flight group without a claim: thrown out for every player. X4
+puts the list together to one word, of the order (`+0x30`) or of the ship (`+0x6b8`). The claim carries the whole list, and
+the order by its place in the queue with the count of the player's own orders this PC had seen made (`q`): the queue family's
+own way to find an order that came in elsewhere (`uirep_q_map`).
+
+## The pad a stored ship is asked onto (30 Dec)
+
+READ (0.29.6.2 and before): a pad's console, and the page that asks a ship out of a dock's store onto it, call
+SetDockingBayReservation (0x1b7d30) every 4 seconds with 5 seconds, so that no other ship lands there meanwhile;
+RemoveDockingBayReservation (0x1b65f0) gives the pad back before the ship is asked for. Entries of the UI guard without a
+claim: refused every 4 seconds, without a click, each time with a line for the player.
+
+One word holds a pad for 40 seconds of the game on every PC (`+0x370` of the pad is the time it is held until), and
+the page is heard again about the same pad after 500 steps: 17 s at 30 steps a second, 25 s where a busy save goes down to
+20, always before the hold is over. A page left open sends two to four words a minute. Left without a ship asked for,
+the pad is free after 40 seconds at the latest instead of 5; so it is when its player drops out. A pad may be any
+station's a ship of the player's is stored at.
+
+## The formation of a wing (30 Dec)
+
+READ (0.29.6.2 and before): both menus that have it (the interact menu's "Change formation", the map's behaviour page) stood in
+the block of order entries, and SetFormationShape (0x1b80c0) in the UI guard's fleet group without a claim. The function
+puts a word for the leader into the pathing manager's queue and answers with a struct (UIFormationInfo, 40 bytes: the shape and
+its radius, roll and ships a line, from the size of the wing), and the page then sets the five formation parameters of every
+Escort and SupplyFleet order of the wing with SetOrderParam.
+
+The claim carries the leader and the shape. At its apply the Lua half does what the page does (`R.deeds.SetFormationShape`),
+in the scope of the slot's company, from the wing as it stands in that step: every PC asks X4 for the same numbers. The page is
+answered with an empty struct (`H`), captured or refused, and leaves its own loop out. Two differences from X4's page: it asks
+each order what it is, where the page asks the first one for all; and a ship of the wing another player flies keeps its orders.

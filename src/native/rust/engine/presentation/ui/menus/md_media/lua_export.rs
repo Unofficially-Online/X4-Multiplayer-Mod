@@ -106,6 +106,7 @@ pub fn md_media_status(lua: &mut Lua) -> i32 {
     let answer = {
         let mut row = Row::begin(&mut out);
         status(&mut row);
+        super::calls_write::write(&mut row);
         row.end()
     };
     let n = c_api::status_done(&mut out, answer);

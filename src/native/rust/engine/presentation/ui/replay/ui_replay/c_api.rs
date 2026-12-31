@@ -555,6 +555,35 @@ pub fn hook_bytes(i: u32) -> [u8; 9] {
     bytes
 }
 
+/// The same bytes as hook `i`'s stride runs them, and how many they are (uirep_hook_copy: a load from beside the
+/// instruction loads the place itself).
+pub fn hook_copy(i: u32) -> ([u8; HOOK_COPY], usize) {
+    let mut bytes = [0u8; HOOK_COPY];
+    let length = hook_copy_c(i, bytes.as_mut_ptr());
+    (bytes, length as usize)
+}
+
+/// The number X4 gave the order in place `place` (from 1) of `ctl`'s queue; 0 without one.
+pub fn order_number(ctl: u64, place: u32) -> u64 {
+    order_number_c(ctl, place)
+}
+
+/// Where the order of that number stands now, first looked for at `place`; None when it is over.
+pub fn order_place(ctl: u64, place: u32, number: u64) -> Option<u32> {
+    Some(order_place_c(ctl, place, number)).filter(|&place| place != 0)
+}
+
+/// Whether hook `hook` is a coordination point's and slot `slot` has no company among players who have their own
+/// (uirep_points_closed).
+pub fn points_closed(hook: u32, slot: u32) -> bool {
+    is(points_closed_c(hook, slot))
+}
+
+/// Coordination point `point`, as the menus count them, of slot `slot`'s company, as X4 holds it (uirep_point_number).
+pub fn point_number(slot: u32, point: u32) -> u32 {
+    point_number_c(slot, point)
+}
+
 /// Soft target site `i`'s five bytes (uirep_sites[i].bytes).
 pub fn site_bytes(i: u32) -> [u8; 5] {
     let mut bytes = [0u8; 5];
@@ -645,6 +674,11 @@ pub fn trade_pass(tick: u64) -> bool {
 /// The faction family's part of the pass (uifac_pass).
 pub fn faction_pass(tick: u64) -> bool {
     is(faction_pass_c(tick))
+}
+
+/// The guard's wait before the first step is over, its own entries X4's again (uiguard_end_wait).
+pub fn guard_end_wait() -> bool {
+    is(guard_end_wait_c())
 }
 
 /// The UI guard's part of the pass (uiguard_pass).
@@ -748,8 +782,8 @@ x4::c_api! {
         uirep_other_ship_skipped: Volatile<i64> = STATE.calls.other_ship_skipped;
         uirep_target_swept: Volatile<i64> = STATE.receipt.target_swept;
         uirep_page: *mut u8 = STATE.install.page;
-        uirep_patched: [[u8; 5]; 64] = STATE.install.patched;
-        uirep_site_patched: [[u8; 5]; 2] = STATE.install.site_patched;
+        uirep_patched: [[u8; 5]; 75] = STATE.install.patched;
+        uirep_site_patched: [[u8; 5]; 3] = STATE.install.site_patched;
         uirep_arm_why: CText = STATE.install.arm_why;
     }
     functions {
@@ -873,7 +907,12 @@ x4::c_api! {
         fn command_note(slot: u32, id: u64) = "mpp_cmd_note(slot, id)";
         fn hook_rva(i: c_uint) -> c_uint = "uirep_hooks[i].rva";
         fn hook_prefix(i: c_uint) -> c_uint = "uirep_hooks[i].prefix";
-        fn hook_bytes_c(i: c_uint, out: *mut u8) = "memcpy(out, uirep_hooks[i].bytes, sizeof uirep_hooks[i].bytes)";
+        fn hook_bytes_c(i: c_uint, out: *mut u8) = "memcpy(out, UIREP_HOOK_BYTES(i), uirep_hooks[i].prefix)";
+        fn hook_copy_c(i: c_uint, out: *mut u8) -> c_uint = "uirep_hook_copy(i, out)";
+        fn order_number_c(ctl: u64, place: c_uint) -> u64 = "uirep_order_number(ctl, place)";
+        fn order_place_c(ctl: u64, place: c_uint, number: u64) -> c_uint = "uirep_order_place(ctl, place, number)";
+        fn points_closed_c(hook: c_uint, slot: c_uint) -> c_int = "uirep_points_closed(hook, slot)";
+        fn point_number_c(slot: c_uint, point: c_uint) -> c_uint = "uirep_point_number(slot, point)";
         fn hook_wrapper(i: c_uint) -> Address = "(unsigned char *)uirep_hooks[i].wrapper";
         fn hook_pin_holds_c(i: c_uint) -> c_int =
             "hash_ok(X4P(uirep_hooks[i].rva), uirep_hooks[i].pin, uirep_hooks[i].sha)";
@@ -891,6 +930,7 @@ x4::c_api! {
         fn md_clear_fn() -> c_uint = "UIREP_MD_CLEAR_FN";
         fn md_run_entry(vtable: c_uint) -> Address = "(unsigned char *)((void **)(X4P(vtable)))[3]";
         fn clear_error_rva() -> c_uint = "UIREP_CLEAR_ERROR";
+        fn label_numbered_rva() -> c_uint = "UIREP_LABEL_NUMBERED";
         fn page_near_rva() -> c_uint = "UIREP_PAGE_NEAR";
         fn reach_low_rva() -> c_uint = "UIREP_REACH_LOW";
         fn reach_high_rva() -> c_uint = "UIREP_REACH_HIGH";
@@ -909,6 +949,7 @@ x4::c_api! {
         fn trade_why() -> CText = "uitrade_why_text";
         fn faction_pass_c(tick: u64) -> c_int = "uifac_pass(tick)";
         fn faction_why() -> CText = "uifac_why";
+        fn guard_end_wait_c() -> c_int = "uiguard_end_wait()";
         fn guard_pass_c(tick: u64) -> c_int = "uiguard_pass(tick)";
         fn guard_why() -> CText = "uiguard_why_text";
         fn missions_ready_c() -> c_int = "uimis_ready()";
@@ -1077,6 +1118,7 @@ x4::c_api! {
         UIREP_REFUSALS = REFUSALS;
         UIREP_DETAIL = DETAIL;
         UIREP_HOOKS = HOOKS;
+        UIREP_HOOK_COPY = HOOK_COPY;
         UIREP_LUA_GLOBALS = LUA_GLOBALS;
         UIREP_ROUTE_SHOWN = ROUTE_SHOWN;
         UIREP_ACT_ROWS = ACT_ROWS;
@@ -1099,6 +1141,7 @@ x4::c_api! {
         #[c_define_early] UIREP_FAMILIES = family::ALL;
         UIREP_S_TARGET_SET = site::TARGET_SET;
         UIREP_S_TARGET_CLEAR = site::TARGET_CLEAR;
+        UIREP_S_POINT_LABEL = site::POINT_LABEL;
         PILOT_SLOTS = PILOT_SLOTS;
         UIREP_ARGS = ARGS;
         UIREP_STRING_MAX = STRING_MAX;

@@ -197,6 +197,7 @@ x4::c_api! {
         mpp_notice_forwarded: Volatile<i64> = STATE.counts.notice_forwarded;
         mpp_notice_scoped: Volatile<i64> = STATE.counts.notice_scoped;
         mpp_notice_param: Volatile<i64> = STATE.counts.notice_param;
+        mpp_notice_other: Volatile<i64> = STATE.counts.notice_other;
         mpp_notice_deeds1: Volatile<i64> = STATE.counts.notice_deeds1;
         mpp_camera_by: c_uint = STATE.camera_by;
         mpp_camera_frames: Volatile<i64> = STATE.counts.camera_frames;

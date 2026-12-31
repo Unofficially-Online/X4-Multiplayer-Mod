@@ -56,6 +56,11 @@ fn word_at(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
 }
 
+/// The eight bytes at `at` as a little-endian number.
+fn number_at(data: &[u8], at: usize) -> u64 {
+    u64::from(word_at(data, at)) | u64::from(word_at(data, at + 4)) << 32
+}
+
 /// A reference on this client: (runtime ID, resolved), resolved false when gone; Err when the identities differ
 /// (uirep_resolve: 1, 0, -1).
 fn resolve(reference: &[u8; REF]) -> Result<(u64, bool), ()> {
@@ -82,6 +87,7 @@ pub fn run(slot: u32, data: &[u8], what: &mut Row<'_>) -> Ran {
     let mut predicted = 0u32;
     let mut at = 3;
     let mut gone = false;
+    let mut order_gone = false;
     for (i, &letter) in spec.iter().enumerate() {
         match letter {
             b'I' => {
@@ -104,8 +110,22 @@ pub fn run(slot: u32, data: &[u8], what: &mut Row<'_>) -> Ran {
                 at += 4;
                 args[i] = u64::from(map_index(slot, ctl, index, seen));
             }
+            b'o' => {
+                let (place, number) = (word_at(data, at), number_at(data, at + 4));
+                at += 12;
+                let now = match number {
+                    0 => Some(map_index(slot, ctl, place, seen)).filter(|&place| place != 0),
+                    number => c_api::order_place(ctl, place, number),
+                };
+                order_gone |= now.is_none();
+                args[i] = u64::from(now.unwrap_or(0));
+            }
             b'u' => {
                 args[i] = u64::from(word_at(data, at));
+                at += 4;
+            }
+            b'p' => {
+                args[i] = u64::from(c_api::point_number(slot, word_at(data, at)));
                 at += 4;
             }
             b'b' => {
@@ -128,6 +148,10 @@ pub fn run(slot: u32, data: &[u8], what: &mut Row<'_>) -> Ran {
     let mut result = 0u64;
     let refused = if gone {
         Some("gone")
+    } else if order_gone {
+        Some("order_gone")
+    } else if c_api::points_closed(u32::from(data[0]), slot) {
+        Some("own_points")
     } else if ships_check::slot_ship_for(ctl, slot) {
         Some("slot_ship")
     } else if ships_check::friends_ship(ctl, slot) {

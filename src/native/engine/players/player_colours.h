@@ -55,7 +55,7 @@ static unsigned pcol_code_of(uint64_t id) {
     }
     return 0;
 }
-/* This client's set, whole: "id:code,id:code,..." (decimal runtime IDs, codes 1..16; '' clears it). 1
+/* This client's set, whole: "id:code,id:code,..." (decimal runtime IDs, codes 1..24; '' clears it). 1
  * taken; 0 refused (malformed, a code out of range, too many), and the old set stays. */
 static int pcol_set_text(const char *text) {
     uint64_t ids[PCOL_MAX];
@@ -96,7 +96,7 @@ static int pcol_set_text(const char *text) {
     InterlockedIncrement64(&pcol_sets);
     return 1;
 }
-/* The chunk for the target system's environment and the 16 colours for the map and the radar ("rrggbb,..."
+/* The chunk for the target system's environment and the 24 colours for the map and the radar ("rrggbb,..."
  * in code order), given before the arm. 1 taken. */
 static int pcol_configure(const char *chunk, size_t size, const char *colours) {
     uint32_t rgb[PCOL_CODES + 1] = {0};

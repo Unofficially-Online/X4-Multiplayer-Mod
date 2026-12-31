@@ -147,6 +147,11 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # native_gate_company_diplomacy.xml, native_gate_company_representative.xml).
 # And aiscripts/lib.boost.relations.xml swaps boosts against a company ship onto the NPC object toward that company
 # rather than boosting the company ship against the entire NPC faction (issue 79; native_gate_company_boost.xml).
+# And md/fleet_reconstitution.xml offers the lost ship replacement once any player's company has a yard, not player 1's alone
+# (native_gate_company_lost_ships.xml).
+# And X4's own companies pay at every player's yard as at player 1's: for the ships they order (md/job_helper.xml), for supplies
+# (aiscripts/interrupt.restock.xml) and for repairs (aiscripts/order.repair.xml); native_gate_company_yard_jobs.xml,
+# native_gate_company_yard_supplies.xml, native_gate_company_yard_repairs.xml.
 # And md/story_timelines_epilogue.xml hands the ship it sells to the player who paid for it (native_gate_raceship_payer.xml).
 # And md/story_hq_discovery.xml, the Terran cadet's way to the headquarters (one per game, no offer to accept), is the player's
 # who was given it and brings it on, not always player 1's (native_gate_hq_story_players.xml, with the approach relays).
@@ -195,10 +200,15 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'aiscripts/lib.respond.inspected.xml': 'native_gate_company_halt.xml',
               'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
               'aiscripts/lib.boost.relations.xml': 'native_gate_company_boost.xml',
+              'md/fleet_reconstitution.xml': 'native_gate_company_lost_ships.xml',
+              'md/job_helper.xml': 'native_gate_company_yard_jobs.xml',
+              'aiscripts/interrupt.restock.xml': 'native_gate_company_yard_supplies.xml',
+              'aiscripts/order.repair.xml': 'native_gate_company_yard_repairs.xml',
               'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
               'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml',
               'extensions/ego_dlc_mini_02/md/story_unbihexium.xml': 'native_gate_envoy_article.xml',
               'extensions/ego_dlc_terran/md/story_hq_discovery.xml': 'native_gate_hq_story_players.xml',
+              'extensions/ego_dlc_terran/md/story_terraforming.xml': 'native_gate_crew_talk.xml',
               'extensions/ego_dlc_split/md/story_split.xml': 'native_gate_split_story_players.xml',
               'md/story_paranid.xml': 'native_gate_paranid_story_players.xml',
               'md/x4ep1_mentor_subscription.xml': 'native_gate_hq_usual_way.xml'}

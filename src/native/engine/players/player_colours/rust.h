@@ -27,7 +27,7 @@ int *x4pcol_state_pcol_hud_refused(void);
 #define pcol_hud_refused (*x4pcol_state_pcol_hud_refused())
 volatile long *x4pcol_state_pcol_count(void);
 #define pcol_count (*x4pcol_state_pcol_count())
-uint32_t (*x4pcol_state_pcol_rgb(void))[17];
+uint32_t (*x4pcol_state_pcol_rgb(void))[25];
 #define pcol_rgb (*x4pcol_state_pcol_rgb())
 size_t *x4pcol_state_pcol_chunk_size(void);
 #define pcol_chunk_size (*x4pcol_state_pcol_chunk_size())

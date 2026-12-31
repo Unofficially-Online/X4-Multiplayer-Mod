@@ -17,7 +17,7 @@ fn head(row: &mut Row) {
     row.append_text(" collect=").append_int(c_api::installed()).append_text("/").append_int(KINDS as i32);
     row.append_text("/").append_i64(scoped).append_text("/").append_i64(count(&c.refused)).append_text("/");
     row.append_i64(count(&c.played)).append_text(":").append_i64(count(&c.dropped));
-    row.append_text(" nav:probe:sat:tower:wares=");
+    row.append_text(" nav:probe:sat:tower:wares:learn=");
     for (i, kind) in c.scoped.iter().enumerate() {
         if i > 0 {
             row.append_text(":");

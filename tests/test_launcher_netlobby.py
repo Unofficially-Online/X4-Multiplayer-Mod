@@ -6,6 +6,7 @@ import dataclasses
 import time
 import io
 import json
+import subprocess
 import sys
 import types
 import unittest
@@ -82,7 +83,7 @@ class FakeGame:
         self.x4_open = True
         self.new_target()
 
-    def hold(self):
+    def hold(self, why=''):
         self.held += 1
         self.x4_open = False
 
@@ -217,6 +218,97 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.game.taken, [netlobby.Form(other.overlay, other.snapshot, 3)])
         self.assertEqual(seen, [0.1, 1.0, 0.1, 1.0])
         self.assertEqual(self.backend.default_form(), netlobby.Form())        # a release kit without sessions: the page
+
+    def fetch_mods(self, wait, in_menu=True, cancelled=lambda: False, close=None, others=()):
+        """workshop_sync with stand-ins for the own X4: (what happened in its order, the page's lines)."""
+        from lockstep.launcher import workshop
+        order, said = [], []
+        own = mock.Mock(pid=4711)
+        hold, start = self.game.hold, self.game.start
+        self.game.hold = lambda why='': (order.append('page closes'), hold(why))
+        self.game.start = lambda form: (order.append(('page', form)), start(form))
+
+        def own_start(install, log=False):
+            order.append(('own X4', install, log))
+            return own
+
+        def waiting(install, items, process, over):
+            over()
+            order.append('waits')
+            wait(items)
+        with mock.patch.object(workshop, 'forget_sync_logs'), \
+                mock.patch.object(netlobby.session, 'other_clients', lambda: [(1, True), *others]), \
+                mock.patch.object(workshop, 'in_start_menu', lambda since: in_menu), \
+                mock.patch.object(workshop, 'close_own_x4', close or (lambda process: order.append('own X4 closes'))):
+            try:
+                self.backend.workshop_sync('C:/X4', [{'workshop': '5', 'name': 'Mod', 'version': '1'}], said.append,
+                                           cancelled=cancelled, start=own_start, wait=waiting, sleep=lambda s: None)
+            except workshop.WorkshopError as error:
+                order.append(str(error))
+        return order, said
+
+    def test_the_games_mods_are_fetched_by_the_players_own_x4(self):
+        """Row 336: this launcher had no second step; the page told its player to do it by hand."""
+        page = ('page', netlobby.Form())
+        order, said = self.fetch_mods(lambda items: None)
+        self.assertEqual(order, ['page closes', ('own X4', 'C:/X4', True), 'waits', 'own X4 closes', page])
+        self.assertEqual(said, [netlobby.MODS_NOTICE])
+
+    def test_the_page_comes_back_whatever_came_of_the_mods(self):
+        from lockstep.launcher import workshop
+
+        def missing(items):
+            raise workshop.WorkshopError('still missing', items)
+        page = ('page', netlobby.Form())
+        self.assertEqual(self.fetch_mods(missing)[0][-3:], ['own X4 closes', page, 'still missing'])
+
+    def test_the_page_comes_back_after_a_fault_of_the_launcher_too(self):
+        page = ('page', netlobby.Form())
+        stays = mock.Mock(side_effect=subprocess.TimeoutExpired('X4', 30))
+        self.assertEqual(self.fetch_mods(lambda items: None, close=stays)[0][-2:], ['waits', page])
+        stays.assert_called_once()
+        self.game.hold = mock.Mock(side_effect=OSError('no list of processes'))
+        self.assertEqual(self.fetch_mods(lambda items: None)[0],
+                         ['page closes', page, 'X4 did not start: no list of processes'])
+
+    def test_a_page_that_does_not_come_back_is_started_once_more_by_the_menu_loop(self):
+        """LobbyGame's own start, whose X4 is launched and ends before its menu: busy stands then, and proc is an ended one."""
+        game = netlobby.LobbyGame(types.SimpleNamespace(), 'C:/X4', self.folder.path / 'view', 1, self.folder.path, {'pids': []},
+                                  lambda: None, lambda text: None)
+        x4s, menus = [], iter([SystemExit('X4 exited before its start menu'), True, True])
+
+        def menu():
+            came = next(menus)
+            if isinstance(came, BaseException):
+                raise came
+            return came
+        with mock.patch.multiple(game, launch=lambda form: x4s.append(mock.Mock(pid=len(x4s) + 1, **{'poll.return_value': None})) or x4s[-1],
+                                 note_process=mock.Mock(), note_start=mock.Mock(), wait_start_menu=menu,
+                                 end_process=mock.Mock(side_effect=OSError('its log is held'))):
+            self.game.start = game.start
+            self.game.give_up = game.give_up
+            self.fetch_mods(lambda items: None)
+            self.assertEqual((game.proc, game.busy, game.started_once, game.exited()), (None, False, False, False))
+            flow = mock.Mock(**{'take_start.side_effect': [None, 'a start']})
+            flow.state.phase = 'error'
+            o = types.SimpleNamespace(request='', auto=None, page_first=False, lobby_timeout=0)
+            with mock.patch.object(netlobby, 'activate_chosen_mods'), mock.patch.object(netlobby, 'activate_chosen_dlcs'), \
+                    mock.patch.object(netlobby, 'auto_request', lambda auto: None), \
+                    mock.patch.object(game, 'open', lambda: True), mock.patch.object(game, 'again', True):
+                netlobby.wait_for_start(o, flow, game, self.backend, lambda text: None)
+        self.assertEqual(len(x4s), 2)   # the loop started the second one
+        self.assertTrue(game.started_once)
+
+    def test_with_the_own_x4_open_nothing_is_fetched(self):
+        order, _said = self.fetch_mods(lambda items: None, others=[(77, False)])
+        self.assertEqual((order, self.game.held), (['your own X4 is open: close it first'], 0))
+
+    def test_an_own_x4_that_never_came_to_its_menu_stays(self):
+        self.assertNotIn('own X4 closes', self.fetch_mods(lambda items: None, in_menu=False)[0])
+
+    def test_cancel_in_the_notice_closes_nothing(self):
+        order, _said = self.fetch_mods(lambda items: None, cancelled=lambda: True)
+        self.assertEqual((order, self.game.held, self.game.started), (['cancelled: X4 stays open'], 0, []))
 
     def test_the_hosted_start_and_its_story_form_reach_the_session_tool(self):
         cadet = 'x4ep1_gamestart_terran1'
@@ -379,6 +471,12 @@ class SessionStart(unittest.TestCase):
         self.assertEqual((command[command.index('--port') + 1], command[command.index('--token') + 1]), ('47000', 'ab' * 16))
         self.assertIn('--keep-going', command)
         self.assertEqual(record['relay_pid'], 4242)
+        # a server whose players come over the lobby server's relay: its own relay (nobody there yet) hears this PC alone
+        for environ, address in (({'X4LS_SERVER_SLOT': '1'}, '0.0.0.0'), ({netplay.RELAY_ONLY_ENV: '1'}, '0.0.0.0'),
+                                 ({'X4LS_SERVER_SLOT': '1', netplay.RELAY_ONLY_ENV: '1'}, '127.0.0.1')):
+            with mock.patch.object(netlobby.subprocess, 'Popen', Proc), mock.patch.dict(netlobby.os.environ, environ):
+                netlobby.start_relay(self.options, start, self.run_dir, record, lambda: None, lambda text: None)[1].close()
+            self.assertEqual(commands[-1][commands[-1].index('--bind') + 1], address, environ)
         no_relay = netplay.SessionStart(slot=2, clients=2, relay_host='203.0.113.50', port=47200, token='ab' * 16,
                                         arm_at=1800000000, overlay=self.overlay, snapshot=self.snapshot, mode='relay')
         self.assertEqual(netlobby.start_relay(self.options, no_relay, self.run_dir, record, lambda: None, print), (None, None))
@@ -492,8 +590,14 @@ class SessionStart(unittest.TestCase):
         for part in ('X4LAN_CONFIG.slot = "p2"', 'X4LAN_CONFIG.token = "' + 'cd' * 16 + '"', 'X4LAN_CONFIG.port = 47000',
                      "native_gate_relay_host = '192.168.10.7'", 'native_gate_arm_at = 1800000000', 'session = true'):
             self.assertIn(part, seen['config'])
+        self.assertNotIn('native_gate_chat_again', seen['config'])
         self.assertEqual(seen['ticks'], 640 + session.PLAY_TAIL_TICKS)
         self.assertEqual((result['slot'], result['mode']), (2, 'lan'))
+        # a round that goes on with a game this PC was in: its chat says the colour its player had (/color)
+        flow.config.rejoin = {'role': 'join'}
+        with mock.patch.object(netlobby.session, 'monitor_play', monitor):
+            netlobby.play_session(self.options, flow, game, start, None, self.run_dir, lambda text: None)
+        self.assertIn('X4LAN_CONFIG.native_gate_chat_again = true\n', seen['config'])
         other = netplay.SessionStart(slot=2, clients=2, relay_host='192.168.10.7', port=47000, token='cd' * 16,
                                      arm_at=1800000000, overlay=self.folder.path / 'elsewhere', snapshot=self.snapshot, mode='lan')
         with self.assertRaisesRegex(SystemExit, 'not the one this X4 runs'):

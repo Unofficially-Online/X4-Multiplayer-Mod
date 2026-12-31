@@ -12,7 +12,9 @@ use super::state::STATE;
 use super::status_write;
 use super::touch_apply;
 use super::toucher_find;
-use super::types::{DEPTH, KIND_NAV, KIND_PROBE, KIND_SAT, KIND_TOWER, KIND_WARES, KINDS, TouchRest};
+use super::types::{
+    DEPTH, KIND_LEARN, KIND_NAV, KIND_PROBE, KIND_SAT, KIND_TOWER, KIND_WARES, KINDS, TouchRest,
+};
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS; the Rust name differs, FAQ S30).
 pub const PLAYER_SLOTS: usize = 8;
@@ -88,7 +90,7 @@ fn touch_of(
 x4::c_api! {
     module "players/slots/pilot_collect" prefix x4pkup;
     state {
-        pkup_scoped: [Volatile<i64>; 5] = STATE.counts.scoped;
+        pkup_scoped: [Volatile<i64>; 6] = STATE.counts.scoped;
         pkup_refused: Volatile<i64> = STATE.counts.refused;
         pkup_played: Volatile<i64> = STATE.counts.played;
         pkup_dropped: Volatile<i64> = STATE.counts.dropped;
@@ -115,6 +117,9 @@ x4::c_api! {
         fn pkup_touch_wares(object: *mut c_void, other: *mut c_void, time: f64, toucher: *mut c_void, a5: u64,
             a6: u64, a7: u64, a8: u64, a9: u64, a10: u64, a11: u64, a12: u64) =
             touch_of(KIND_WARES, object, other, time, toucher, [a5, a6, a7, a8, a9, a10, a11, a12]);
+        fn pkup_touch_learn(object: *mut c_void, other: *mut c_void, time: f64, toucher: *mut c_void, a5: u64,
+            a6: u64, a7: u64, a8: u64, a9: u64, a10: u64, a11: u64, a12: u64) =
+            touch_of(KIND_LEARN, object, other, time, toucher, [a5, a6, a7, a8, a9, a10, a11, a12]);
         fn pkup_sound(manager: *mut c_void, id: *mut c_void, emitter: *mut c_void, a4: u64, a5: u64, a6: u64,
             a7: u64, a8: u64, a9: u64, a10: u64, a11: u64, a12: u64, a13: u64, a14: u64, a15: u64) -> u64 =
             sound_play::sound(at(manager), at(id), at(emitter),
@@ -145,6 +150,8 @@ x4::c_api! {
         fn slot_ship(k: c_uint) -> Address = "pslots[k].ship";
         fn slot_enter(k: c_uint) -> c_int = "pslot_enter(k)";
         fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
+        fn company_enter(k: c_uint) -> c_int = "mpp_faction_enter(k)";
+        fn company_leave(k: c_uint) = "mpp_faction_leave(k)";
         fn local_audio_on_c() -> c_int = "laud_on != 0";
         fn stats_active_c() -> c_int = "stats.active != 0";
         fn stats_slot() -> c_uint = "stats.slot";
@@ -156,6 +163,7 @@ x4::c_api! {
         PKUP_SAT = KIND_SAT;
         PKUP_TOWER = KIND_TOWER;
         PKUP_WARES = KIND_WARES;
+        PKUP_LEARN = KIND_LEARN;
         PKUP_KINDS = KINDS;
         PKUP_DEPTH = DEPTH;
         PKUP_PARENT = data::component::PARENT.offset;

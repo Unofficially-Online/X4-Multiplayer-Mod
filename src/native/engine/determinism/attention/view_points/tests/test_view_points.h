@@ -569,17 +569,17 @@ static void test_view_points(void) {
         assert(view_status(text, sizeof(text)) && strstr(text, " owed=-"));
         test_vp_vtable[X4_SLOT_COMPONENT_ACTIVE_AT] = test_vp_vtable[X4_SLOT_COMPONENT_STORED_ACTIVE] = NULL;
         ((unsigned char *)&test_vp_guest.room)[0xd1] = 0;
+        /* In the ship's zone, a station (0) and a ship (1): their own ship docked there keeps the point, and when it
+         * flies off without them the point stays with the player, in the step in which it leaves. */
         test_vp_guest.far_object.parent = &test_vp_zone;
-        assert(view_frame(9) && !view_points_latched.followed);
-        assert(x4_component_pointer(view_points[1]) == &test_vp_b);
-        /* Another ship in the same zone needs the point, one that carries their own does not. */
-        test_vp_far_is_ship = 1;
-        assert(view_frame(9) && view_points_latched.followed == 1);
-        assert(x4_component_pointer(view_points[1]) == &test_vp_guest.far_object);
-        test_vp_b.parent = &test_vp_guest.far_object;
-        assert(view_frame(9) && !view_points_latched.followed);
-        assert(x4_component_pointer(view_points[1]) == &test_vp_b);
-        test_vp_b.parent = &test_vp_zone;
+        for (test_vp_far_is_ship = 0; test_vp_far_is_ship < 2; ++test_vp_far_is_ship) {
+            test_vp_b.parent = &test_vp_guest.far_object;
+            assert(view_frame(9) && !view_points_latched.followed);
+            assert(x4_component_pointer(view_points[1]) == &test_vp_b);
+            test_vp_b.parent = &test_vp_zone;
+            assert(view_frame(9) && view_points_latched.followed == 1);
+            assert(x4_component_pointer(view_points[1]) == &test_vp_guest.far_object);
+        }
         test_vp_far_is_ship = 0;
         test_vp_guest.far_object.parent = &test_vp_zone2;
         test_vp_guest.room.parent = &test_vp_b;

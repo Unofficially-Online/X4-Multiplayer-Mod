@@ -11,8 +11,10 @@ pub const KIND_SAT: u32 = 2;
 pub const KIND_TOWER: u32 = 3;
 /// U::CollectableWares.
 pub const KIND_WARES: u32 = 4;
+/// U::CollectableBlueprints and U::CollectableData: what is in them goes to a player, not into a hold.
+pub const KIND_LEARN: u32 = 5;
 /// How many kinds (PKUP_KINDS).
-pub const KINDS: usize = 5;
+pub const KINDS: usize = 6;
 /// How many parents up a toucher is followed to its ship (ours).
 pub const DEPTH: u32 = 8;
 /// The deployable diagnosis's mask values (X4's three tests that fail).

@@ -112,7 +112,7 @@ KINDS = {
                'later': 'When you host, continue or join a game, X4 may close and open {n} more to load it.'},
     # a game is over and its player chose the Multiplayer page again: X4 starts again on the page
     'page': {'title': 'Back to the Multiplayer page', 'restart': False, 'until_menu': True,
-             'sub': 'The game is over. X4 Online opens X4 again on its Multiplayer page.',
+             'sub': 'X4 Online opens X4 again on its Multiplayer page.',
              'steps': ('setup', 'x4', 'menu', 'back'),
              'labels': {'back': 'The Multiplayer page'}, 'expected': {'x4': 6},
              'starts': 'X4 opens {n} more.'},
@@ -1636,11 +1636,20 @@ def plain_reason(text, limit=300):
 
 # ---- the installer's end (helper.pyw --installed): a word for the player, not a wait ----
 INSTALLED_KEEP_S = 30 * 60
+# The last versions whose installer made the desktop icon again at every update. A newer one leaves the icon alone.
+ICON_MADE_AGAIN = (0, 29, 7)
 
 
-def installed_snapshot(version, previous=None, name='X4 Online', shortcut=None, upgrade=False, log_path=None):
+def icon_may_have_moved(previous):
+    """An update from PREVIOUS made the desktop icon again ('' or None: a version too old to say which it was)."""
+    numbers = tuple(int(n) for n in re.findall(r'\d+', previous or '')[:3])
+    return not numbers or numbers <= ICON_MADE_AGAIN
+
+
+def installed_snapshot(version, previous=None, name='X4 Online', shortcut=None, upgrade=False, log_path=None, icon=True):
     """What the window says when the installer finished: the version (updated from which), where the icon is, a button
-    that starts X4 Online as the icon does (shortcut: the installed .lnk it opens; None: no button)."""
+    that starts X4 Online as the icon does (shortcut: the installed .lnk it opens; None: no button). icon: False when
+    there is no icon on the desktop (a player who deleted it: an update does not bring it back)."""
     version = str(version or '').strip()
     previous = str(previous or '').strip()
     if previous and previous != version:
@@ -1649,10 +1658,11 @@ def installed_snapshot(version, previous=None, name='X4 Online', shortcut=None, 
         title = f'{name} is updated to {version}' if version else f'{name} is updated'
     else:
         title = f'{name} {version} is installed' if version else f'{name} is installed'
-    lines = [f'To play, start {name} with the "{name}" icon on your desktop, or with "{name} (play)" in the Start menu '
-             f'(open Start and type {name}).',
-             'You do not need to start X4 from Steam: the icon starts X4 by itself, already in its multiplayer profile.']
-    if upgrade or previous:
+    where = f'the "{name}" icon on your desktop, or with ' if icon else ''
+    lines = [f'To play, start {name} with {where}"{name} (play)" in the Start menu (open Start and type {name}).',
+             f'You do not need to start X4 from Steam: {"the icon" if icon else name} starts X4 by itself, already in its '
+             'multiplayer profile.']
+    if icon and (upgrade or previous) and icon_may_have_moved(previous):
         lines.append('An update makes the desktop icon again, so it may now be in another place on your desktop.')
     out = {'v': VERSION, 'kind': 'installed', 'state': 'info', 'show': True, 'title': title, 'restart': False,
            'sub': '', 'starts': '', 'lines': lines, 'owner': None, 'keep_s': INSTALLED_KEEP_S, 'wait': f'installed-{version}',

@@ -20,7 +20,7 @@ fn status_part(row: &mut Row<'_>) {
 }
 
 /// compslot=<on>:<claimed>:<captured>:<refused>:<applied>:<stale>:<passed> last= seat= instant= terminal= hack=
-/// bombs= other_seats= goto= posts_aboard= talk= scans= (uics_status, continuing the UI_REPLAY row).
+/// bombs= switches= other_seats= goto= posts_aboard= talk= scans= (uics_status, continuing the UI_REPLAY row).
 pub fn status(row: &mut Row<'_>) {
     let counts = &STATE.counts;
     let arming = &STATE.arming;
@@ -40,6 +40,9 @@ pub fn status(row: &mut Row<'_>) {
     row.append_text(":").append_i64(count(&counts.hack_stale));
     row.key("bombs").append_i64(count(&counts.bomb_applied));
     row.append_text(":").append_i64(count(&counts.bomb_stale));
+    row.key("switches").append_i64(count(&counts.switch_applied));
+    row.append_text(":").append_i64(count(&counts.switch_stale));
+    row.append_text(":").append_i64(count(&counts.switch_refused));
     row.i64("other_seats", count(&counts.other_seats));
     if row.fits() {
         row.key("goto").append_int(c_api::claimed_teleport(arming.teleport_index.get()));

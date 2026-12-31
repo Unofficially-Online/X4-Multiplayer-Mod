@@ -32,6 +32,7 @@ ROWS_MAX = 32
 _DEPENDENCY = re.compile(r'<dependency\b[^>]*>', re.S)
 _ATTRIBUTE = re.compile(r'''\b([a-z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)')''')
 _GAMESTART = re.compile(r'''<gamestart\b[^>]*?\bid\s*=\s*["']([^"']+)["']''', re.S)
+_OF_A_PACK = re.compile(r'''<extension\b[^>]*?\bid\s*=\s*["'](ego_dlc_[a-z0-9_]+)["']''')
 _CONTENT_HEAD = 262144
 _ROW = re.compile(r'<extension\b[^>]*>', re.S)
 _LOOKING = threading.RLock()
@@ -323,8 +324,8 @@ def allowed(names, install, installed, mods=()):
 
 
 def start_packs(tree):
-    """{gamestart id: the DLC that brings it} of an unpacked game data tree (gamedata.unpack); a start the base game has
-    too is no pack's."""
+    """{gamestart id: the DLC that brings it} of an unpacked game data tree (gamedata.unpack). X4 9.00's base game lists the
+    packs' starts too, without their content: each names its pack in an <extension>. Any other start of the base is no pack's."""
     out = {}
     for folder in sorted(Path(tree).glob('ego_dlc_*')):
         try:
@@ -337,8 +338,13 @@ def start_packs(tree):
         base = (Path(tree) / 'base/libraries/gamestarts.xml').read_text(encoding='utf-8', errors='replace')
     except OSError:
         return out
-    for start in _GAMESTART.findall(base):
-        out.pop(start, None)
+    found = list(_GAMESTART.finditer(base))
+    for row, after in zip(found, [*(one.start() for one in found[1:]), len(base)]):
+        pack = _OF_A_PACK.search(base, row.end(), after)
+        if pack:
+            out[row.group(1)] = pack.group(1)
+        else:
+            out.pop(row.group(1), None)
     return out
 
 

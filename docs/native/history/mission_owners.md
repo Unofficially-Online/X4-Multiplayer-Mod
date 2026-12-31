@@ -214,6 +214,19 @@ outside every scope, shows and says what slot k's own frames do while that claim
 only what it presents is slot k's. A cutscene stays in X4's cutscene list on every client, so every client's save
 waits for it as before (X4's reason 9).
 
+## 30 Dec: the scene's talk too
+
+The rule above asked only for the frame's own script, and a scene's talk is not the scene's script: the step's chatter is
+a cue of X4's library (`ref="md.LIB_Dialog.Speak_Actors"`), which signals `md.NPC_UseCases.UseCase`, whose new root
+instance speaks the lines in later frames. All of these were nobody's, so player 1's: a player's report of 0.29.6.2 shows
+player 2 watching the Avarice gate's scene on their own screen with all 24 lines requested as owner 0 and muted there.
+Now a frame shows for slot k when the script of its cue or of one of its ancestors is shown to slot k, or when one of them
+is a root instance made inside a frame that showed for slot k (`shown_latch`). No scope and no claim: the
+frames run as they did. Owned missions were never affected, a root instance made in an owned frame is claimed. The MPP
+row's `shown_talk=<instances noted>/<frames shown by an ancestor>`.
+64 instances are known, the one not asked for the longest goes first: with 32 in turn the talk itself was forgotten after 40
+of its helpers (talk288-0298hc-p2, step 1,900), and the last third of the scene spoke on player 1's PC again.
+
 ## New root instances follow their slot
 
 MD::Cue_CreateInstance 0x1111a40 (this, the static cue, the parent instance) has four callers; two pass no parent and
@@ -710,3 +723,33 @@ Shared as before: which guilds are joined. While a player's own pause lasts the 
 Rows: `GUILDS_OWN`, `GUILD_OFFERS` (each time a player's offers were worked out), `GUILD_PAUSE`. Off
 (`native_gate_guilds_per_player=false`): the scripts as X4 has them. Tests: tests/test_native_gate_guilds.py (the files and
 X4's own scripts, not the game).
+
+## 30 Dec: an event is not its other side's
+
+The rule of 3 Dec (an attack names the attacker as its parameter, so the parameter's player owns the frame) is right for
+`event_player_owned_attacked_object`, whose parameter is the company's own attacker. Six events name the OTHER side
+there: `event_player_owned_attacked` and `event_object_attacked` (who attacked), `event_player_attacked_object` and
+`event_player_killed_object` (whom), `event_player_changed_target` and `event_autopilot_target_set` (the target). When that
+other side was the ship another player flies, the script ran in that player's name. With a company each, player 2 shot at a
+ship of player 1's company and was told himself that it was under attack, in his list, his logbook and by its pilot's call;
+player 1 was told nothing. Player 1's shot at or kill of the ship player 2 flies was worked out for player 2's company, and
+player 1's autopilot on that ship was announced to player 2, in one shared company too.
+
+Another player's ship in the parameter of these six decides nothing any more: player 1's event is nobody's, as with a
+stranger on the other side, and the event of a player 2 to 8 is the one's in whose scope it runs. The events are told apart
+by the number X4 writes into the cue's event record (cue +0x18), so no address was added. Counter: ` otherside=` in
+mpp_status, the same on every PC.
+
+A mod's scripts had the same fault, for every ship of a company and not the flown one alone (mod_events_resolve.rs;
+MEASURED 30 Dec: a test mod heard player 1's shot at a ship of player 2's company as player 2). There
+`event_object_attacked` stays as it was: its object is often nobody's, and the attacker then says whose deed it is.
+## The crew's talk is no report to the head scientist (30 Dec)
+
+md-0298talk-oberth-twob3, two cadets with a company each, player 2 a chapter behind, both logs alike. Player 1 was home at step 11,077.
+Player 2's second crew meeting began at 15,008 and its first line came from another script: X4's terraforming story
+(`Story_Terraforming ... Ch0_Reporting_To_Superiors`), which waits behind the end of the way to the headquarters for any talk with the head
+scientist and speaks its report in it. The meeting stood at the report's choice to the end of the game; X4's meeting has none. With one
+player the way is over before that story listens; with two, one is home while the other still flies, and the scientist it knows
+is the one made last. tools/dev/native_gate_crew_talk.xml: the nine places of that story that take every talk with this person leave out the
+way's own two (`hq_disco_team_meeting_1`, `_2`). Still one story for the game: the report is made once, by whoever calls the scientist made
+last. Tests: test_native_gate_crew_talk.py. Not played yet.

@@ -208,3 +208,19 @@ machine, 16 of them, 50.6 s with X4's own way and 8.7 s with the store (octree-0
 So it is on in every session. The bytes are X4's and the step at which an octree shows is agreed as before, so a PC may
 have it on beside one that has it off: the switch is a PC's own now, the host sends it to nobody (hostswitches.py). A
 shape the store refuses is worked out by X4 itself and counted in octs_refused= of every PERF_ENGINE row.
+
+## 2026-12-31: the clock of the last picture
+
+One station's octree had another content on a server than on its three friends in three rounds of three, and the 21 to 29
+others of a round were alike (srvgive-1, 0.29.7; the server draws one step in 30, `parked.md`). At last a small ship flew by
+that station, and its motion parted.
+
+READING, X4 9.00: since the 24th a child's place comes from the live chain at "the step's time as this thread has it". A
+child whose movement controller is a ConnectionMovementController (slot 6, 0xd56340) stands where the connection of its
+parent stands (0x74be30, 0x74c2d0), and on an animated part that is the animation's place at the time asked for. The join
+runs on the main thread, and X4 sets that thread's clock (TLS +0x300) in one place of a running game: at the start of a
+picture (BeginThreadedRenderFrame 0xfa23a0 calls SyncThreadGameTime 0x14b8e20). A step without a picture leaves it where it
+was. The controller asks the thread's clock once more itself, so handing over another time is not enough.
+
+So a collection runs at the game's own time (0x6b60e38), which every PC has alike at the join, and the thread's clock is put
+back behind it. A PC that draws every step sees no difference: its clock was that time already.

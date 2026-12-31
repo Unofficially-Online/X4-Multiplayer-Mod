@@ -7,6 +7,7 @@ use super::lists_apply::{ASSIGN_UI, ASSIGN_VIEW};
 use super::state::STATE;
 use super::types::{AssignFn, CUE, ROUTE_SHARED, ROUTE_UI, ROUTE_VIEW, STACK};
 use super::{c_api, callers_count, frames_read, names_read, routes_resolve, rows_log};
+use crate::perf::fight_move::numbers;
 
 /// Assign `object` its runtime ID; `caller` is AssignNewID's caller (C's rid_assign).
 pub fn assign(object: Opaque, caller: Address) -> u64 {
@@ -49,14 +50,22 @@ pub fn assign(object: Opaque, caller: Address) -> u64 {
         // A hot joiner's load (session/join/join_ids.h).
         assign = c_api::join_ids_route(assign, frames.first().copied().unwrap_or(0));
     }
-    let result = c_api::created_assign_execute(assign, object);
-    let after = x4::os::last_error();
-    let name = if cue_len != 0 { Some(&cue_buf[..cue_len]) } else { None };
-    let key = callers_count::note_caller(frames, route, thread, name);
-    rows_log::row_note(key, thread, route, result);
-    if let Some(observer) = STATE.assign_observer.get() {
-        observer(route, result);
+    let take = || {
+        let result = c_api::created_assign_execute(assign, object);
+        let after = x4::os::last_error();
+        let name = if cue_len != 0 { Some(&cue_buf[..cue_len]) } else { None };
+        let key = callers_count::note_caller(frames, route, thread, name);
+        rows_log::row_note(key, thread, route, result);
+        if let Some(observer) = STATE.assign_observer.get() {
+            observer(route, result);
+        }
+        x4::os::set_last_error(after);
+        result
+    };
+    if route == ROUTE_SHARED {
+        // Inside the threaded walk the order of the walk decides who comes first, not the threads.
+        numbers::in_turn(frames.first().copied().unwrap_or(0), take)
+    } else {
+        take()
     }
-    x4::os::set_last_error(after);
-    result
 }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own companies: X4 offers "Enable Lost Ship Replacement" once a player's company has a yard, whichever player's it is.
+
+     md/fleet_reconstitution.xml looks every 30 s for a station of the player faction that can build ships and then sets one
+     switch of the game (IsFleetManagerPlayerEnabled) for good: the interact menu shows the entry from then on. The player
+     faction of that script is player 1's company, so a yard of player 2's alone never brought the entry to anybody.
+
+     Here the same search goes on with the companies listed in global.$X4LAN_Companies (the slot factions' ids, set at the
+     same step on every client by native_gate_player_identity.xml) when the player faction has none. The switch is one for the
+     whole game, so a player whose company has no yard sees the entry too; X4 orders a lost ship from its own company's yard
+     only. Nothing listed (one company, a game without the gate): the stock search alone. Our own expressions only; X4's
+     diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='EnableUI']/cues/cue[@name='EnableUI_Periodic']/actions/find_station_by_true_owner" pos="after">
+  <do_if value="not @this.$FoundShipyard and global.$X4LAN_Companies?">
+   <do_all exact="lookup.faction.count" counter="$X4LAN_I">
+    <do_if value="not @this.$FoundShipyard and @global.$X4LAN_Companies.{'$' + lookup.faction.{$X4LAN_I}.id} == true">
+     <find_station_by_true_owner name="this.$FoundShipyard" faction="lookup.faction.{$X4LAN_I}" canbuildships="true" space="player.galaxy"/>
+    </do_if>
+   </do_all>
+  </do_if>
+ </add>
+</diff>

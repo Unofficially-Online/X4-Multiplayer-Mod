@@ -19,6 +19,14 @@ created_note_t **x4wc_state_created_pending(void);
 #define created_pending (*x4wc_state_created_pending())
 unsigned *x4wc_state_created_pending_count(void);
 #define created_pending_count (*x4wc_state_created_pending_count())
+unsigned *x4wc_state_created_pending_room(void);
+#define created_pending_room (*x4wc_state_created_pending_room())
+unsigned *x4wc_state_created_grown(void);
+#define created_grown (*x4wc_state_created_grown())
+unsigned *x4wc_state_created_most(void);
+#define created_most (*x4wc_state_created_most())
+uint64_t *x4wc_state_created_most_tick(void);
+#define created_most_tick (*x4wc_state_created_most_tick())
 unsigned *x4wc_state_created_live_count(void);
 #define created_live_count (*x4wc_state_created_live_count())
 uint32_t **x4wc_state_created_by_runtime(void);

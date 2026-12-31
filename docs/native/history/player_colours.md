@@ -39,3 +39,10 @@ its player entity and its stand-in figure on foot, codes 1..8 = the slot; the sh
 
 Nothing else changes: no owner, relation, order or script sees a thing (census equal). The page's entry patches are
 invisible to the other modules' pins (they read X4's bytes through `pcol_unpatch_copy`).
+
+## 30 Dec: a code names a colour, not a slot (/color)
+
+A player chooses the colour the others see it in (`/color blue`; tools/dev/native_gate_chat_core.lua `K.colors_of` decides,
+docs/PLAYTEST.md "/color"). The colours are twelve, so the codes became 24 (they were 16): 1..12 a colour for a player's own
+objects, 13..24 its tint for the fleet; the target system's statuses 7..30. The probe's chunk puts all 24 entries in at the
+arm, so a change of colour is only the next set: nothing is armed, patched or run again.

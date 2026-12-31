@@ -316,3 +316,16 @@ counted up along that chain, and down along his own when they ran out outside of
 The scope's end now moves what the player's own count has grown by from the one chain to the other (`orders_moved.rs`). The
 first idea, a second order that keeps a place's order alive (`contrib/ferrite-place-ends`), was wrong: no second order came.
 The native Linux gate (linux/gate_pilot_present.h) lends the player the same way and does not have this yet.
+
+## 30 Dec: a click in the open map seated a player who stood behind the chair
+
+A player's report on 0.29.6: put into the pilot's seat while another player sat down in another ship. The other one had
+nothing to do with it (13 seconds lay between the two). The player stood behind the chair of the own ship with the map open and gave
+orders there; X4 sets the click flag (`0x3d19b08`) for every mouse click, also one in a menu, and the click's pick went
+through the map to the chair. X4 itself does nothing with that pick, but the chair help (`uics_seat_pick`, for a click whose
+own action did not come) took it for a sit-down. One of 937 clicks of that session did it.
+
+`pres_click_take` now asks how many menus this client has open (`gate.pilot_foot_menus`, which the UI script tells every
+frame, the chat box included) and leaves the chair help out while there is one and for two steps after. Counter
+`menu_clicks=`, beside `clicks=`: the clicks of a walking player that were held back. The seated player was never at risk: a seat's
+click does nothing to a slot that sits.

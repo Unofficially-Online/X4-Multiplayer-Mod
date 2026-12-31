@@ -96,6 +96,187 @@ static void tcvo_queued_starts(void) {
     cvo_md_pending = tcvo_requests.queue = 0;
 }
 
+/* X4MP_TALK_WAITS: a line of waiting talks as X4 keeps it, the next one first. */
+static struct {
+    uint64_t line[CVO_WAIT_LINE][CVO_WAIT_STRIDE / 8u];
+    unsigned count, person;
+    int first; /* the new talk goes before the others */
+} tcvo_line;
+
+static void tcvo_line_set(void) {
+    const uintptr_t span[2] = {(uintptr_t)tcvo_line.line, (uintptr_t)tcvo_line.line[tcvo_line.count]};
+    memcpy(tcvo_manager() + CVO_START_QUEUE, span, sizeof(span));
+}
+static uint64_t tcvo_line_execute(void *action, void *state, void *frame) {
+    (void)action;
+    (void)state;
+    (void)frame;
+    const unsigned at = tcvo_line.first ? 0 : tcvo_line.count;
+    memmove(tcvo_line.line[at + 1u], tcvo_line.line[at], (tcvo_line.count - at) * sizeof(tcvo_line.line[0]));
+    memset(tcvo_line.line[at], (int)(++tcvo_line.count), sizeof(tcvo_line.line[0]));
+    const uint64_t who[3] = {17, tcvo_line.person, 0};
+    memcpy((unsigned char *)tcvo_line.line[at] + CVO_WAIT_PERSON, who, sizeof(who));
+    tcvo_line_set();
+    return 99;
+}
+/* Player k's script (0 nobody's) asks for a talk with `person`. */
+static void tcvo_line_ask(unsigned k, unsigned person) {
+    tcvo_line.person = person;
+    pstk_scope_slot = k >= 2 ? k : 0;
+    mpp_depth = k >= 2;
+    mpp_depth1 = k == 1;
+    assert(cvo_start_execute(NULL, NULL, NULL) == 99);
+    pstk_scope_slot = mpp_depth = mpp_depth1 = 0;
+}
+/* X4 takes the first out of the line and begins it: whose it is then. */
+static unsigned tcvo_line_begin(void) {
+    memmove(tcvo_line.line[0], tcvo_line.line[1], --tcvo_line.count * sizeof(tcvo_line.line[0]));
+    tcvo_line_set();
+    assert(cvo_wrappers[0](NULL, NULL, NULL, 1.0) == 8);
+    return cvo_owner;
+}
+static void tcvo_talk_waits(void) {
+    cvo_execute_fn original = cvo_start_original;
+    unsigned char *(*manager)(void) = cvo_manager;
+    const uint64_t issued = stats.issued;
+    const int state = tcvo_state_value;
+    char text[1024];
+    cvo_start_original = tcvo_line_execute;
+    cvo_manager = tcvo_manager;
+    memset(&tcvo_requests, 0, sizeof(tcvo_requests));
+    memset(&tcvo_line, 0, sizeof(tcvo_line));
+    tcvo_line_set();
+    cvo_waits_on = 1;
+    stats.issued = 6000;
+    /* one person, called by player 1's story and three steps later by player 2's */
+    tcvo_line_ask(1, 5);
+    stats.issued = 6003;
+    tcvo_line_ask(2, 5);
+    assert(cvo_waits_count == 2 && cvo_waits_queued == 2 && cvo_mode_slot() == 1);
+    /* who waits behind somebody else's talk: nobody's talk is player 1's */
+    cvo_owner = 1;
+    assert(cvo_waits_other() == 2);
+    cvo_owner = 2;
+    assert(cvo_waits_other() == 1);
+    cvo_owner = 0;
+    assert(cvo_waits_other() == 2);
+    assert(tcvo_line_begin() == 1 && cvo_may(1) && !cvo_may(2) && cvo_waits_first == 1);
+    assert(cvo_waits_mended == 1 && !cvo_waits_late); /* the one mark was player 2's by then */
+    tcvo_state_value = 3; /* a set-up inside the talk (another speaker) */
+    assert(cvo_mode_slot() == 1);
+    tcvo_state_value = 1;
+    /* player 1 takes their time: the second is still player 2's */
+    stats.issued = 6500;
+    cvo_owner = 0;
+    assert(cvo_mode_slot() == 2 && tcvo_line_begin() == 2 && cvo_may(2) && !cvo_may(1));
+    assert(cvo_waits_late == 1 && cvo_waits_mended == 2 && cvo_waits_begun == 2 && !cvo_waits_count);
+    assert(!cvo_waits_other());
+    cvo_owner = 0;
+    /* a later talk of a higher rank goes first; nobody's stays nobody's in another player's frame */
+    tcvo_line_ask(2, 6);
+    tcvo_line.first = 1;
+    tcvo_line_ask(0, 7);
+    tcvo_line.first = 0;
+    assert(!cvo_mode_slot());
+    pstk_scope_slot = 3;
+    mpp_depth = 1;
+    assert(!tcvo_line_begin());
+    /* a talk that no script of ours queued is the running frame's, and takes nobody's place in the list */
+    assert(cvo_wrappers[0](NULL, NULL, NULL, 1.0) == 8 && cvo_owner == 3 && cvo_waits_count == 1);
+    pstk_scope_slot = mpp_depth = 0;
+    cvo_owner = 0;
+    assert(cvo_wrappers[0](NULL, NULL, NULL, 1.0) == 8 && !cvo_owner && cvo_waits_count == 1);
+    /* X4 begins the next one before a look has seen the holder's over: the set-up from idle and the start are its own
+     * player's, a set-up inside the holder's talk is the holder's */
+    cvo_owner = 4;
+    cvo_owner_left_idle = 1;
+    cvo_talk_alone = 1;
+    tcvo_state_value = 5;
+    assert(cvo_mode_slot() == 4);
+    tcvo_state_value = 1;
+    assert(cvo_mode_slot() == 2 && tcvo_line_begin() == 2 && cvo_waits_held == 1 && !cvo_waits_count);
+    assert(cvo_waits_followed == 1 && !cvo_owner_left_idle && !cvo_talk_alone && cvo_owner_tick == stats.issued);
+    /* the holder's own next one changes nothing; nobody's behind it is nobody's */
+    cvo_owner_left_idle = 1;
+    tcvo_line_ask(2, 6);
+    tcvo_line_ask(0, 7);
+    assert(cvo_mode_slot() == 2 && tcvo_line_begin() == 2 && cvo_waits_followed == 1 && cvo_owner_left_idle);
+    assert(!cvo_mode_slot() && !tcvo_line_begin() && cvo_waits_followed == 2 && !cvo_waits_count);
+    cvo_owner = cvo_owner_left_idle = 0;
+    /* one that leaves the line without a beginning is dropped as soon as no talk runs */
+    tcvo_line_ask(2, 8);
+    tcvo_line.count = 0;
+    tcvo_line_set();
+    tcvo_state_value = 5;
+    cvo_frame(6501);
+    assert(cvo_waits_count == 1 && !cvo_waits_lost);
+    tcvo_state_value = 1;
+    cvo_frame(6502);
+    assert(!cvo_waits_count && cvo_waits_lost == 1);
+    /* no room: the talk is left to the running frame, never to another player */
+    for (unsigned i = 0; i < 17; ++i) {
+        tcvo_line_ask(2, 20u + i);
+    }
+    assert(cvo_waits_count == 16 && cvo_waits_lost == 2);
+    assert(cvo_status(text, sizeof(text)) > 0 && strstr(text, " waits=1/24/6:1:5:1/2/3:0:2/16 "));
+    /* a line we do not believe */
+    const uintptr_t end = (uintptr_t)tcvo_line.line + 8u;
+    memcpy(tcvo_manager() + CVO_START_QUEUE + sizeof(end), &end, sizeof(end));
+    assert(!cvo_mode_slot() && cvo_wrappers[0](NULL, NULL, NULL, 1.0) == 8 && !cvo_owner && cvo_waits_count == 16);
+    /* player 2 has clicked and nothing runs yet: player 1's story begins its talk, which is player 1's, and player 2's
+     * own stays in the line as player 2's */
+    tcvo_line.count = cvo_waits_count = 0;
+    tcvo_line_set();
+    tcvo_state_value = 1;
+    cvo_owner = 0;
+    const LONG64 held = cvo_waits_held;
+    assert(cvo_take(2, stats.issued));
+    tcvo_line_ask(1, 5);
+    tcvo_line_ask(2, 6);
+    assert(cvo_mode_slot() == 1 && tcvo_line_begin() == 1 && cvo_may(1) && !cvo_may(2));
+    assert(cvo_waits_handed == 1 && cvo_waits_held == held + 1 && cvo_waits_count == 1);
+    cvo_owner = 0;
+    assert(cvo_mode_slot() == 2 && tcvo_line_begin() == 2 && cvo_waits_handed == 1);
+    /* begun, and nobody has looked at X4's state since: it is the holder's to the end, whoever waits behind it */
+    cvo_owner = 0;
+    assert(cvo_take(2, stats.issued));
+    tcvo_line_ask(2, 5);
+    tcvo_line_ask(1, 6);
+    assert(cvo_mode_slot() == 2 && tcvo_line_begin() == 2 && !cvo_owner_left_idle);
+    tcvo_state_value = 3;
+    assert(cvo_mode_slot() == 2 && cvo_waits_handed == 1);
+    tcvo_state_value = 1;
+    assert(cvo_mode_slot() == 1); /* over already */
+    cvo_owner = 0;
+    assert(cvo_mode_slot() == 1 && tcvo_line_begin() == 1);
+    /* the holder's own talk is the holder's; player 1's click is queued in nobody's frame and waits as player 1's */
+    cvo_owner = 0;
+    assert(cvo_take(1, stats.issued));
+    tcvo_line.first = 1;
+    tcvo_line_ask(0, 7);
+    tcvo_line.first = 0;
+    tcvo_line_ask(3, 8);
+    assert(cvo_mode_slot() == 1 && tcvo_line_begin() == 1 && cvo_waits_handed == 1);
+    /* nobody's talk in player 3's hold stays player 3's, as before */
+    cvo_owner = 0;
+    assert(tcvo_line_begin() == 3);
+    cvo_owner = 0;
+    tcvo_line_ask(0, 9);
+    assert(cvo_take(3, stats.issued) && cvo_mode_slot() == 3 && tcvo_line_begin() == 3 && cvo_waits_handed == 1);
+    cvo_owner = 0;
+    cvo_waits_on = 0;
+    cvo_waits_count = 0;
+    cvo_waits_handed = cvo_waits_followed = 0;
+    cvo_waits_queued = cvo_waits_begun = cvo_waits_late = cvo_waits_mended = cvo_waits_first = cvo_waits_lost =
+            cvo_waits_held = 0;
+    memset(&tcvo_requests, 0, sizeof(tcvo_requests));
+    cvo_md_pending = 0;
+    cvo_start_original = original;
+    cvo_manager = manager;
+    tcvo_state_value = state;
+    stats.issued = issued;
+}
+
 #include "x4/conversation_owner/test_start.h"
 
 /* X4 delivers its started event inside the running MD frame. Only an unowned start can take a slot. */
@@ -127,6 +308,7 @@ static void tcvo_md_starts(void) {
     assert(cvo_wrappers[0](NULL, NULL, NULL, 1.0) == 8 && !cvo_owner);
     cvo_armed = 1;
     tcvo_queued_starts();
+    tcvo_talk_waits();
     pstk_scope_slot = 0;
     mpp_depth = depth;
     mpp_depth1 = depth1;

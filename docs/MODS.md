@@ -95,6 +95,18 @@ mod's menu stays that player's to its end: the page a script opens behind a clic
 two seconds later. Player 1's PC says with each word whether it is the player's own or the game's (an answer everybody
 needs, a clock); the word carries that until X4 hands it to the scripts.
 
+### If you write a mod: no order before the game runs
+
+X4's interface and its Lua run already while a save still loads, and after the load every PC waits until all the others have
+loaded too. That can take a minute and more, and the game time stands still. An order, a build, a trade or a payment that a
+mod's script gives in that time is done on the one PC that gave it, and the players' worlds part at the first steps (seen in
+test games with a script that ordered a ship at a wharf while the save still loaded). So an order of a menu or a script in
+that wait is refused on the PC that gave it, with X4's own sound for it.
+
+So a script must not count seconds from the moment it was loaded. It should wait until the game time has moved on:
+`GetCurrentGameTime()` rises. The load itself moves the clock a few times, so wait for some twenty changes before the first order.
+What only shows something (a menu, a text, a sound) may come at any time.
+
 ### Known problems of a mod
 Some mods are known to put a multiplayer game out of sync, or to work in it only in part. The Host form writes one line under
 such a mod, On or Off ("Known problem in multiplayer: ..." or "Works in multiplayer with a limit: ..."), and while the game
@@ -132,19 +144,24 @@ For Workshop mods the page offers **Get this game's mods** ("Subscribes you to t
 starts once so that its Workshop sync fetches them: ..."). The player's click, each time:
 
 1. A short child process loads the player's own `steam_api64.dll` from the X4 folder, starts the Steam API as X4 (app
-   392160) and subscribes to each listed item that is not subscribed yet, until Steam confirms it ("Steam: subscribing
-   you to ..."). Nothing is ever unsubscribed; no download is asked of Steam (X4 does that).
-2. X4 fetches them: in the X4 Online helper (the page of a Steam-started X4) the page says "Steam: subscribed ... X4
-   closes now and starts again in your own profile", X4 quits, and the helper starts the player's own X4 from its folder
-   as Steam's Play does (no switches, so its Workshop sync runs). The page reads "Steam: subscribed. X4 is fetching the
-   game's mods ..." while the helper watches X4's `extensions\` until every item is there in the host's version (20
-   minutes at most; X4 ending first is a failure). Then the page (open Multiplayer in that X4) says the mods are
-   installed and offers **Try again**. Where the launcher cannot start X4's sync itself (an X4 already in its
-   multiplayer profile), the page says: start X4 from Steam once (Single-player if Steam's Play starts X4 Online), wait
-   for its Workshop sync, then join again.
+   392160) and subscribes to each listed item ("Steam: subscribing you to ..."). Steam's answer to the call itself
+   counts (its EResult, in the launcher's log for each item); its mark for "subscribed" (GetItemState) does not, for X4's
+   items do not get one. Without an answer within 15 seconds it goes on: X4's own start shows it. Nothing is ever
+   unsubscribed; no download is asked of Steam (X4 does that). Under Proton the kit's own Windows Python runs the child.
+2. X4 fetches them: the page's X4 closes, and the launcher starts the player's own X4 from its folder, in the player's own
+   profile (its Workshop sync runs), and watches X4's `extensions\` until that X4 stands in its start menu (its sync is
+   over then; it writes the log `x4online-mods.log` for that; 20 minutes at most).
+   - X4 Online's icon and Steam's Play: the page says for 8 seconds what will happen (Cancel keeps X4). In its start menu
+     the own X4 is closed again, and X4 Online's X4 comes back on the Multiplayer page. An own X4 that never reaches its
+     start menu stays open (on Linux the page's X4 waits until it ends). With the player's own X4 open already nothing is
+     fetched: the page asks to close it first, for two X4s would fetch into one folder.
+   - The X4 Online helper (the page of a Steam-started X4): X4 quits after its notice, and the own X4 stays open; the page
+     goes on there.
+   With every item there in the host's version the page says that the mods are installed and offers **Try again**.
 
-If Steam refuses, the page names why and gives the items' Steam pages. A copy of X4 outside Steam gets no button. A
-version or file mismatch of a Workshop mod is offered the same button: X4's sync updates an item at its start.
+What Steam refuses, or X4's sync does not bring, is one line with the mod's name and the reason, and a button **Open its
+Workshop page** (in Steam): press Subscribe there, then **Get this game's mods** again. A copy of X4 outside Steam gets no
+button. A version or file mismatch of a Workshop mod is offered the same button: X4's sync updates an item at its start.
 
 ## The mod's own starts
 A game mod's own game starts (After the Fall's three: a carrier or a scrapper with a fleet, crews, stations, known space)

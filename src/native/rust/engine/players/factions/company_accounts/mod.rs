@@ -5,11 +5,14 @@
 //! that loads that owner instead. SIMULATION-AFFECTING: money and accounts (saves, the world hash); the answer
 //! depends on the owner alone, the same on every PC.
 //! `refund`: what such a company paid at a yard comes back when X4 takes the order back.
+//! `yards`: what a yard of theirs builds is asked by its owner's blueprints.
+//! `delivery`: a player has paid when they ordered, and X4's own companies pay at every player's yard.
 //! `offers_sum` only looks: what the players' stations offer, need and lack, in the row. `known_sum` too: whose offers
 //! each player knows. `search_watch` and `search_ask`: what the players' traders are told when they look for an offer.
 //! History: docs/native/history/company_accounts.md
 mod accounts_arm;
 mod c_api;
+mod delivery;
 mod known_sum;
 mod lua_export;
 mod offers_sum;
@@ -22,3 +25,4 @@ mod sites_verify;
 mod state;
 mod status_write;
 mod types;
+pub(crate) mod yards;

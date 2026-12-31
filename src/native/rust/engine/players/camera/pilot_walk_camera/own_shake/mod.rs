@@ -17,6 +17,7 @@ mod make;
 mod parts;
 pub(super) mod seat;
 mod turn;
+mod word;
 
 use core::ffi::CStr;
 
@@ -30,6 +31,7 @@ use parts::Parts;
 
 pub(super) use list::{age, forget};
 pub use parts::MAKER;
+pub use word::kept;
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_OWN_SHAKE";
@@ -65,6 +67,7 @@ pub fn arm() {
     PARTS.set(found.ok());
     seat::arm();
     between::arm();
+    word::arm();
 }
 
 /// At the gate's stop: X4's own call back (player 1's PC).
@@ -81,6 +84,7 @@ pub fn reset() {
     }
     seat::reset();
     between::reset();
+    word::reset();
 }
 
 /// X4 has turned `effect` into player 1's shakes (in the step); now `own`'s, when it reaches him. `rumble` makes X4's
@@ -141,4 +145,5 @@ pub fn status(row: &mut Row) {
     row.append_text("/").append_ctext(WHY.get());
     seat::status(row);
     between::status(row);
+    word::status(row);
 }

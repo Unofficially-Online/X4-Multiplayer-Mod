@@ -244,6 +244,52 @@ class When(unittest.TestCase):
         self.assertEqual([what for _, what in done], ['say', 'press', 'say', 'press'])
         self.assertTrue(any('did not begin the resync' in line for line in self.logs))
 
+    def suit_over(self, door, seconds):
+        """[(second, number of the press)] of the looks at which the wait for player 1 in the suit begins to be over."""
+        out, start, was = [], self.now, False
+        while self.now < start + seconds:
+            view = door.look('play', True)
+            if view.get('suit_over', False) != was:
+                was = not was
+                out.append((round(self.now - start), view.get('press')))
+            self.now += 0.5
+        return out
+
+    def test_the_wait_for_player_1_in_the_suit_ends_by_this_pcs_clock(self):
+        door = self.door()
+        self.room.here = [friend(3)]
+        with mock.patch.object(letin.time, 'time', lambda: self.now):   # (the number of a press)
+            over = self.suit_over(door, 330)
+            # 180 s after the press at 30; given up at 250; the press made anew at 310 has waited already
+            self.assertEqual([at for at, _ in over], [210, 250, 310])
+            self.assertEqual((over[0][1] < over[2][1], over[1][1]), (True, None))
+            self.room.here = []
+            self.assertEqual([at for at, _ in self.suit_over(door, 5)], [])
+            self.assertNotIn('suit_over', door.look('play', True))
+            self.room.here = [friend(4, 'Ann')]                         # another friend: the wait begins anew
+            self.assertEqual([at for at, _ in self.suit_over(door, 230)], [210])
+
+    def test_x4s_slow_clock_lets_the_friend_in_all_the_same(self):
+        """31 Dec, a friend was never let in while the host was out in the suit: X4's clock went 140 s in the launcher's 210,
+        X4 counted its 180 s by it and began again with every press, which the launcher made anew after 220 s."""
+        from test_native_gate_chat import FakeX4
+        x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        x.run('''presses = 0
+          X4LAN_RESYNC_UI = {state = function() return {} end, suit = function() return true end,
+            start = function() presses = presses + 1 return true end}''')
+        door = self.door()
+        self.room.here = [friend(3)]
+        start = self.now
+        with mock.patch.object(letin.time, 'time', lambda: self.now):
+            while self.now < start + 1200 and not x.lua.eval('presses'):
+                view = door.look('play', True)
+                x.g.clock = 100 + (self.now - start) * 2 / 3
+                room = ', '.join(f'{key}={str(view[key]).lower()}' for key in ('press', 'suit_over') if key in view)
+                x.g.files['./extensions/x4_lan_lab/lobby/state.lua'] = f'return {{players={{{{slot=1}}}}, room={{{room}}}}}'
+                x.run('X4LAN_CHAT.poll_lobby()')
+                self.now += 2
+        self.assertEqual((x.lua.eval('presses'), self.now - start <= 215), (1, True))
+
     def test_not_before_the_game_runs_here(self):
         door = self.door()
         self.room.here = [friend(3)]
@@ -783,6 +829,23 @@ class WholeGame(Game):
         start = host.take_start(timeout=WAIT_S)
         self.assertIsNotNone(start, self.why(host))
         self.assertEqual((start.clients, start.stand_in, start.open_slots), (3, (2, 3), ()))
+
+    def test_a_prepared_kit_starts_alone_only_for_explicit_later_places(self):
+        host = self.player('Ana', own=self.session_files(2), auto_start=True)
+        host.request('HOST|0|1+1|Friday')
+        start = host.take_start(timeout=WAIT_S)
+        self.assertIsNotNone(start, self.why(host))
+        self.assertEqual((start.clients, start.stand_in, start.open_slots), (2, (2,), ()))
+
+    def test_a_prepared_kit_waits_for_the_requested_first_players(self):
+        host = self.player('Ana', own=self.session_files(3), auto_start=True)
+        host.request('HOST|0|2+1|Friday')
+        self.wait_phase(host, 'hosting')
+        self.assertIsNone(host.take_start(timeout=0.25), self.why(host))
+        tom = self.asks(self.player('Tom'), self.fields(host)['code'])
+        start = host.take_start(timeout=WAIT_S)
+        self.assertIsNotNone(start, self.why(host, tom))
+        self.assertEqual((start.clients, start.stand_in, start.open_slots), (3, (3,), ()))
 
     def test_a_friend_more_beside_another_player(self):
         again, asked, tom, back = self.with_ben()

@@ -26,3 +26,13 @@ static unsigned event_order_rows_ticks;
 /* Rows for from <= issued <= from + ticks (0: 1..ticks); a hot joiner's window starts at its join tick. */
 static uint64_t event_order_rows_from;
 static uint64_t event_order_row_faults;
+/* 1 (X4MP_EVENT_TIMES=0): all due events of a source stand where its first one does. 0, the default: each at its
+ * own time. Runs begun because the time changed: each PC's own number, its own player's events are in it. */
+static unsigned event_order_by_source;
+static uint64_t event_order_split;
+/* At the arm, before the first pass. */
+static void event_order_read_switch(void) {
+    char value[4];
+    event_order_by_source =
+            GetEnvironmentVariableA("X4MP_EVENT_TIMES", value, sizeof(value)) == 1 && value[0] == '0';
+}

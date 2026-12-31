@@ -19,6 +19,7 @@ pub(crate) mod batch;
 pub(crate) mod bullets;
 mod events;
 pub(crate) mod later;
+pub(crate) mod numbers;
 mod sites;
 pub(crate) mod stations;
 
@@ -168,6 +169,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     batch::fields(row);
     later::fields(row);
     sites::fields(row);
+    numbers::fields(row);
     bullets::fields(row);
     stations::fields(row);
 }

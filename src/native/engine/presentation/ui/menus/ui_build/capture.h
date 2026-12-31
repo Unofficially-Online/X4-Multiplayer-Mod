@@ -89,6 +89,13 @@ static int uibuild_encode(const uibuild_claim *c, const uint64_t *frame, uibuild
                 }
                 break;
             }
+            case 'U':
+                if (!uifac_unit_company(a)) {
+                    w->why = "unmapped";
+                    break;
+                }
+                uibuild_u64(w, a);
+                break;
             case 'u':
                 uibuild_u64(w, a);
                 break;
@@ -278,6 +285,16 @@ static int uibuild_other_ship(const uibuild_claim *c, const uint64_t *a, unsigne
         }
     }
     return 0;
+}
+/* Why a call about a lost ship (U, the first argument) is not slot `slot`'s, NULL when it is: built or given up
+ * since the click, or of another company's fleet. The same on every client. */
+static const char *uibuild_unit_refused(const uibuild_claim *c, uint64_t number, unsigned slot) {
+    if (c->spec[0] != 'U') {
+        return NULL;
+    }
+    void *const company = uifac_unit_company(number),
+               *own = uibuild_factions && slot >= 2 ? uitrade_slot_faction(slot) : *uitrade_player_faction();
+    return !company ? "gone" : company != own ? "owner" : NULL;
 }
 /* Appends a whole record to the open batch, flushing it first when the record does not fit: 0 = refused. */
 static int uibuild_flush(const char *reason);

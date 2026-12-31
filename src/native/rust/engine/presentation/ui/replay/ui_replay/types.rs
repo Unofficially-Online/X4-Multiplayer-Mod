@@ -28,7 +28,7 @@ pub const DETAIL: usize = 120;
 /// The last autopilot place text (UIREP_DETAIL + 48).
 pub const AP_LAST: usize = DETAIL + 48;
 /// The captured X4 functions (C's UIREP_HOOKS).
-pub const HOOKS: u32 = 64;
+pub const HOOKS: u32 = 75;
 /// The events family's Lua globals (numbered 1.. on the wire).
 pub const LUA_GLOBALS: u8 = 2;
 /// The last UI route's frames the status shows.
@@ -319,23 +319,27 @@ pub const ACTIVITY_EVENT_BEFORE: usize = 0x1c;
 pub const ROUTE_DEPTH: usize = 12;
 /// Our own frames between the walk and the stride at most (C's UIREP_ROUTE_OWN).
 pub const ROUTE_OWN: u32 = 8;
-/// The replay's code page (C's UIREP_PAGE): two pages since 19 Dec (64 hooks and 2 sites: 66 strides).
+/// The replay's code page (C's UIREP_PAGE): two pages since 19 Dec (75 hooks and 3 sites: 78 strides).
 pub const PAGE: u64 = 0x2000;
 /// The code page's bytes, as the page type takes them.
 pub const PAGE_BYTES: usize = PAGE as usize;
 /// A hook's or a site's room on the page (C's UIREP_STRIDE).
 pub const STRIDE: u32 = 0x40;
+/// The longest copy of a hook's first bytes (C's UIREP_HOOK_COPY).
+pub const HOOK_COPY: usize = 13;
 /// In a hook's stride: the jump the entry patch targets (C's UIREP_STUB).
 pub const STUB: u32 = 0x20;
-/// The soft target's sites (C's UIREP_SITES).
-pub const SITES: u32 = 2;
+/// The patched places inside X4's functions (C's UIREP_SITES).
+pub const SITES: u32 = 3;
 
-/// The soft target's two sites (C's UIREP_S_*): their index in the site table.
+/// The soft target's two sites and the coordination point's name on the map (C's UIREP_S_*): their index in the site table.
 pub mod site {
     /// The block that clears the soft target.
     pub const TARGET_CLEAR: u32 = 0;
     /// The block that sets the soft target.
     pub const TARGET_SET: u32 = 1;
+    /// Whether the map names a coordination point or numbers it.
+    pub const POINT_LABEL: u32 = 2;
 }
 
 /// What a soft target block's call becomes (C's UIREP_ROUTE_*).

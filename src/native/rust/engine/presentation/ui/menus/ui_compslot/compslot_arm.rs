@@ -119,6 +119,9 @@ pub fn arm() -> i32 {
         &STATE.counts.hack_stale,
         &STATE.counts.bomb_applied,
         &STATE.counts.bomb_stale,
+        &STATE.counts.switch_applied,
+        &STATE.counts.switch_stale,
+        &STATE.counts.switch_refused,
     ] {
         clear(counter);
     }

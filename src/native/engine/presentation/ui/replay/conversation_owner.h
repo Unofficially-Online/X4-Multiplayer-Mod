@@ -99,8 +99,12 @@ static int cvo_idle(void) {
     int state = -1, current = 0;
     return cvo_state && cvo_state(&state, &current) && state == CVO_IDLE && !current;
 }
+#include "presentation/ui/replay/conversation_owner/talk_waits.h"
 /* Once per tick, the probe's frame: the owner of now (0 nobody). */
 static unsigned cvo_frame(uint64_t tick) {
+    if (cvo_armed) {
+        cvo_waits_settle();
+    }
     if (!cvo_armed || !cvo_owner) {
         return 0;
     }
@@ -165,6 +169,7 @@ static int cvo_take_for(unsigned slot, uint64_t tick, unsigned grace) {
     }
     const int alone = cvo_click(slot, tick);
     if (cvo_owner == slot && !cvo_owner_left_idle && cvo_idle()) { /* its own again: nothing started yet */
+        cvo_waits.runs = 0;
         cvo_talk_alone = alone;
         cvo_owner_tick = tick;
         cvo_owner_grace = grace;
@@ -179,6 +184,7 @@ static int cvo_take_for(unsigned slot, uint64_t tick, unsigned grace) {
     cvo_talk_alone = alone;
     cvo_owner_tick = tick;
     cvo_owner_left_idle = 0;
+    cvo_waits.runs = 0;
     cvo_owner_grace = grace;
     InterlockedIncrement64(&cvo_taken);
     return 1;
@@ -235,15 +241,33 @@ static int cvo_may(unsigned slot) {
 /* The manager can post the start after the initiating MD frame has returned. The next
  * unowned start takes the recent mark, unless its own frame already supplies a player. */
 static void cvo_md_take(unsigned i) {
-    if (!cvo_armed || i || cvo_owner || GetCurrentThreadId() != ui_thread) {
+    if (!cvo_armed || i || GetCurrentThreadId() != ui_thread) {
         return;
     }
-    unsigned k = mpp_show_slot();
-    if ((k < 2 || k > PILOT_SLOTS) && cvo_md_pending &&
-        stats.issued <= cvo_md_pending_tick + CVO_MD_PENDING) {
-        k = cvo_md_pending;
+    const unsigned frame = mpp_show_slot(), framed = frame >= 2 && frame <= PILOT_SLOTS;
+    const int marked = cvo_md_pending && stats.issued <= cvo_md_pending_tick + CVO_MD_PENDING;
+    unsigned k = framed ? frame : marked ? cvo_md_pending : 0;
+    int handed = 0;
+    if (cvo_waits.on) {
+        /* asked although somebody holds the talk: this one has left the line. One of ours that is nobody's stays
+         * nobody's; a talk that is none of ours is the player's whose frame runs. */
+        const unsigned own = cvo_waits_begin(cvo_manager ? cvo_manager() : NULL, k);
+        k = own != CVO_WAIT_UNKNOWN ? own : framed ? frame : 0;
+        handed = cvo_waits_hands(own);
+        if (cvo_waits_follows(own)) {
+            InterlockedIncrement64(&cvo_waits.followed);
+            cvo_owner = 0; /* nobody's stays nobody's; its finished event came before this one */
+            cvo_owner_left_idle = 0;
+            cvo_talk_alone = 0;
+        }
     }
-    if (k >= 2 && k <= PILOT_SLOTS) {
+    if (handed) {
+        InterlockedIncrement64(&cvo_waits.handed);
+    } else if (cvo_owner) {
+        cvo_waits.runs = 1;
+        return;
+    }
+    if (k) {
         cvo_owner = k;
         cvo_owner_tick = stats.issued;
         cvo_owner_left_idle = 0;
@@ -251,6 +275,7 @@ static void cvo_md_take(unsigned i) {
         cvo_talk_alone = 0;
         cvo_md_pending = 0;
         InterlockedIncrement64(&cvo_md_taken);
+        cvo_waits.runs = 1;
     }
 }
 
@@ -460,6 +485,7 @@ static int cvo_arm(void) {
     cvo_md_pending = 0;
     cvo_md_pending_tick = 0;
     cvo_md_queued = 0;
+    cvo_waits_reset(cvo_waits_asked());
     if (cvo_start_pins(image, (uintptr_t)image)) {
         cvo_start_install_at(image);
     }

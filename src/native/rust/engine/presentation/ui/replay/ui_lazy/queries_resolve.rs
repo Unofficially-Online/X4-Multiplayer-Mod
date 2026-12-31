@@ -12,11 +12,30 @@ use super::types::{
 };
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
-/// 1 for a UI query that is skipped; 0: run natively (C's order of reads, counters and rows).
+/// X4's menus or their Lua ask before the first step, on the main thread, while the MoveWorker loads the world
+/// (ui_guard/c_kept.h). An update they made then would be made on this PC alone. The load's own calls come on the
+/// MoveWorker. No row: the identities are being read.
+fn held_before_steps(mode: i32) -> bool {
+    if mode < MODE_BLOCK
+        || c_api::boot_mode() == 0
+        || c_api::boot_phase() >= BOOT_PHASE_FRAMES
+        || os::thread_id() != c_api::main_thread()
+    {
+        return false;
+    }
+    let (lua, display) = c_api::from_lua(&mut [0u32; CHAIN]);
+    let is_held = lua || display;
+    if is_held {
+        STATE.early.bump();
+    }
+    is_held
+}
+
+/// 1 for a UI query that is skipped, also before the first step; 0: run natively (C's order of reads, counters and rows).
 pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool {
     let mode = STATE.mode.get();
     if mode == 0 || !(c_api::active() != 0 && c_api::boot_phase() == BOOT_PHASE_FRAMES) {
-        return false;
+        return held_before_steps(mode);
     }
     let to = STATE.window_to.get();
     // C reads stats.issued once per comparison

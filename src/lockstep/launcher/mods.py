@@ -967,11 +967,15 @@ def same(game_mods, environ=None):
 # ---- the host's choice ----
 
 SETTING = 'host_mods'   # game.read_settings(): the folder names of the mods the host ticked, kept for the next game
+SERVER_MODS_ENV = 'X4LS_SERVER_MODS'   # START SERVER's answer (serverstart.py), JSON: a server has no Host form, and the player's
+                                       # own launcher on the same PC keeps its ticks in the setting above
 
 
 def chosen(local=None):
     from . import game
     value = game.read_settings(local).get(SETTING)
+    if local is None and os.environ.get(SERVER_MODS_ENV):
+        value = json.loads(os.environ[SERVER_MODS_ENV])
     return [name for name in value if isinstance(name, str)] if isinstance(value, list) else []
 
 

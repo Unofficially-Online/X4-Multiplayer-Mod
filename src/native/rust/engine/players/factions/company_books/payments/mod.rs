@@ -5,13 +5,16 @@
 //! has a log of its own in X4's economy log. X4 asks whoever a log belongs to by virtual functions, so an object of ours
 //! stands for the company (`stand_in.rs`): X4 writes for it, and reads for it when the page asks for "the player". The log
 //! itself is kept as X4 keeps that of a station that is gone, by a name of ours, and so goes through saves (`logs.rs`).
-//! Stations of the other companies get their own logs the way player 1's have them.
+//! Stations of the other companies get their own logs the way player 1's have them. Who is told of a payment: `told.rs`.
+//! What a company's ships and stations are paid for by themselves goes into its account past the company's own door: they
+//! have a door of theirs (`thing_paid`).
 //!
 //! In one shared company nothing of this is touched. Every PC writes the same rows in the same step.
-//! Not covered: what a company paid before this, and a payment to player 1's company while X4's player faction is another
-//! company (as before).
+//! Not covered: what a company paid before this, and the row of a payment to player 1's company while X4's player faction
+//! is another company (as before).
 mod logs;
 mod stand_in;
+mod told;
 
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -20,7 +23,8 @@ use x4::patch::{Door, Doors};
 use x4::{Address, Row, gate, hook::Code, image};
 
 use super::companies;
-use crate::players::factions::account_door::{self, Change};
+use crate::players::factions::account_door::{self, Change, account_of, shared_account};
+use crate::players::factions::faction_present::player_faction;
 use crate::presentation::ui::menus::md_presentation::own_slot;
 use stand_in::StandIn;
 
@@ -105,6 +109,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
         for count in &COUNTS {
             row.append_text("/").append_u64(count.load(Relaxed) as u64);
         }
+        told::fields(row);
     }
 }
 
@@ -114,17 +119,79 @@ fn economy_log() -> Option<Address> {
 }
 
 /// A company's account has changed; `x4` is X4's own work. X4 writes a row and tells its scripts, both only for its player
-/// faction. That is another company while a player's own act runs or a building of theirs is worked on: the scripts are to
-/// hear of it (the notice of that player comes from there), but the row would stand in player 1's log. So another company's
-/// row is written here, and X4 writes none meanwhile.
+/// faction. That is another company while a player's own act runs or a building of theirs is worked on, and the row would
+/// stand in player 1's log. So another company's row is written here, and its player is told here (`told.rs`): nothing is
+/// left for X4 to do. Where that cannot be, X4 tells its scripts and writes no row meanwhile.
 pub(in super::super) fn account_changed(change: &Change, x4: impl FnOnce() -> i64) -> i64 {
-    let number = companies::number_of_known(Address::new(change.company));
-    if number < 2 || change.more == 0 || TAKEN.state() != 1 {
+    let company = Address::new(change.whose);
+    let number = companies::number_of_known(company);
+    if number == 0 || change.more == 0 || TAKEN.state() != 1 {
         return x4();
     }
+    if number == 1 {
+        let is_x4s = player_faction() == company;
+        let more = x4();
+        if !is_x4s && gate::on_frame_thread() {
+            told::tell(number, change);
+        }
+        return more;
+    }
+    let economy = write_down(number, change);
+    if economy.is_some() && told::tell(number, change) {
+        return change.more;
+    }
+    unwritten(economy, x4)
+}
+
+/// The account a ship or station pays from has changed; `x4` is X4's own work. X4 tells the ship or station, and when it is
+/// its player faction's its player too, with a row in that one's log. A ship without an account of its own pays from its
+/// company's: then the company's row is written here, and its player is told here. With an account of its own it is X4's to
+/// write down, in its own log (`is_logged`).
+pub(in super::super) fn thing_paid(change: &Change, x4: impl FnOnce() -> i64) -> i64 {
+    if change.more == 0 || TAKEN.state() != 1 {
+        return x4();
+    }
+    let thing = Address::new(change.whose);
+    let company = stand_in::owner_of(thing);
+    let number = companies::number_of_known(company);
+    if number == 0 || !is_same_account(shared_account(thing), account_of(company)) {
+        return x4();
+    }
+    let is_x4s = player_faction() == company;
+    if number == 1 && is_x4s {
+        return x4();
+    }
+    let economy = if number == 1 { None } else { write_down(number, change) };
+    if !is_x4s {
+        let more = x4(); // the ship is told; nothing for a player, no row
+        if gate::on_frame_thread() {
+            told::tell(number, change);
+        }
+        return more;
+    }
+    // X4 would tell its player of the moment, who need not be of this company, and write in player 1's log
+    if economy.is_some() && told::tell_thing(thing, change) {
+        told::tell(number, change);
+        return change.more;
+    }
+    unwritten(economy, x4)
+}
+
+/// Whether a ship pays from its company's account; nobody's is not the same as nobody's.
+fn is_same_account(ship: Option<u64>, company: Option<u64>) -> bool {
+    company.is_some() && ship == company
+}
+
+/// The row of a change in company `number`'s log, counted. X4's economy log; None where nothing can be written.
+fn write_down(number: u8, change: &Change) -> Option<Address> {
     let economy = economy_log().filter(|_| gate::on_frame_thread());
     let is_written = economy.is_some_and(|economy| write(economy, number, change));
     count(if is_written { WRITTEN } else { LOST });
+    economy
+}
+
+/// X4's own work, but no row in `economy`.
+fn unwritten(economy: Option<Address>, x4: impl FnOnce() -> i64) -> i64 {
     let Some(quiet) = economy.map(|economy| economy.offset(WRITES_NOTHING)) else { return x4() };
     let was = quiet.load_plain::<u8>();
     quiet.store_plain(1_u8);
@@ -208,7 +275,7 @@ mod tests {
     /// 4,000 credits for a company that has 15,000: the page shows 4,000, not 19,000.
     #[test]
     fn a_new_log_begins_with_the_account_as_it_was() {
-        let change = Change { company: 0, before: 1_500_000, more: 400_000, kind: 5, other: 7, detail: 9 };
+        let change = Change { whose: 0, before: 1_500_000, more: 400_000, kind: 5, other: 7, detail: 9 };
         let shown = |is_new| {
             let mut before = 0;
             let more = |(_, account, ..): Said| account - core::mem::replace(&mut before, account);
@@ -217,5 +284,14 @@ mod tests {
         assert_eq!(shown(true), [1_500_000, 400_000]);
         assert_eq!(rows_of(&change, true).next(), Some((INIT, 1_500_000, 0, 0)));
         assert_eq!(rows_of(&change, false).collect::<Vec<_>>(), [(5, 1_900_000, 7, 9)]);
+    }
+
+    /// A freighter of company 2 has no account of its own; a station of it has one; a company without one owns nothing.
+    #[test]
+    fn a_ship_pays_from_its_company_or_from_its_own() {
+        assert!(is_same_account(Some(7), Some(7)));
+        assert!(!is_same_account(None, Some(7)));
+        assert!(!is_same_account(Some(5), Some(7)));
+        assert!(!is_same_account(None, None));
     }
 }

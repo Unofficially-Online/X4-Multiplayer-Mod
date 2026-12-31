@@ -108,3 +108,17 @@ The entry, the pins, the map and the macro facts go through the build table.
 The per-step sweep reads every live object's ID, a cache miss each (0.55 ms of a busy step's 0.65), so it asks Find
 for 16 objects at a time and prefetches their IDs: the misses overlap, and the entries are still judged one by one in
 the table's order.
+
+## 2026-12-31: a step with very many things
+
+A players' game (0.29.7, two PCs, about 1,400 ships in one battle) stopped on every PC with reason 96, and its save again
+69 to 254 steps after each load: 420,000 to 456,000 notes in one step, the list held 2^18. One call path made them
+(RUNTIME_IDS_CALLER at the stop): X4's own fight scripts make a script group for every enemy a ship sees and drop it in the
+same step. Nothing of them is left at the boundary, so nothing of them needs an ID; the list only has to hold them.
+
+So a frame's list is an address range of 2^24 notes with memory for 2^18 (4 MiB, as before); when it is full it gets 4 MiB
+more, inside the step, and keeps them. A step with 456,000 things costs 4 MiB once in each of the two lists. A game that
+never has such a step has the memory it had. Limits that stay: 2^18 new Components that one frame KEEPS (stage kept_full;
+the list of candidates; before, the note list's end came first) and 2^19 living ones in all (live_full).
+Status: `most=` and `most_tick=` (the frame with the most notes), `grown=` (times a list got more memory). The log says
+MANY_THINGS at 50,000 and again at each doubling, and writes the caller table with it.

@@ -80,6 +80,7 @@ pub fn status(row: &mut Row) {
     } else {
         row.append_text("-");
     }
+    super::waiting_talks::status(row);
     mode_status(row);
     end_status(row);
 }

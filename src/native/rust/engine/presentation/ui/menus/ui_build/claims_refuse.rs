@@ -1,5 +1,7 @@
 //! The slot rules of a claimed call (C's uibuild_inventory_claim, uibuild_slot_refusal, uibuild_other_ship): at the
 //! capture a refused call never enters a batch; at the apply every client skips the same record for the same rule.
+use core::ffi::CStr;
+
 use x4::{Address, CText};
 
 use super::c_api::{self, Claim};
@@ -42,6 +44,27 @@ pub fn slot_refusal(claim: &Claim, slot: u32, argument: u64, why: &mut CText) ->
         return true;
     }
     false
+}
+
+/// Why a call about a lost ship ('U', the first argument: `number`) is not slot `slot`'s, None when it is: built or given
+/// up since the click, or of another company's fleet. The same on every client (uibuild_unit_refused).
+pub fn unit_refused(claim: &Claim, number: u64, slot: u32) -> Option<&'static CStr> {
+    if claim.spec.bytes().expect("uibuild_claim spec").first() != Some(&b'U') {
+        return None;
+    }
+    let company = c_api::unit_company(number);
+    let own = if STATE.factions.get() != 0 && slot >= 2 {
+        c_api::slot_faction(slot)
+    } else {
+        c_api::player_faction()
+    };
+    if company.is_null() {
+        Some(c"gone")
+    } else if company != own {
+        Some(c"owner")
+    } else {
+        None
+    }
 }
 
 // Coop crew claims (c_shared.h's crew names): refused only on a ship another player holds a post on now

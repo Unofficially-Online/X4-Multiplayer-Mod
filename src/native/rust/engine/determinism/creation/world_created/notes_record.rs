@@ -7,7 +7,7 @@ use x4::{Address, Ordering, os};
 use super::c_api;
 use super::reads_guard::thread_class;
 use super::state::STATE;
-use super::types::{LOAD_FRAMES, LOAD_NOTES, LOAD_STACKS, PENDING};
+use super::types::{LOAD_FRAMES, LOAD_NOTES, LOAD_STACKS, NOTES, PENDING};
 
 /// The object's runtime ID (at +8), counted unreadable when it cannot be read or is 0.
 fn runtime_of_object(object: Address) -> Option<u64> {
@@ -21,6 +21,18 @@ fn runtime_of_object(object: Address) -> Option<u64> {
     runtime
 }
 
+/// The pending list is full: memory for PENDING notes more, inside the range reserved at arming (pending lock held).
+/// False: the range is used up, or Windows has no memory (C's created_pending_grow).
+fn pending_grow() -> bool {
+    let room = STATE.pending_room.get() as usize;
+    if room + PENDING > NOTES || !STATE.pending.get().is_some_and(|pending| pending.grow(room, PENDING)) {
+        return false;
+    }
+    STATE.pending_room.set((room + PENDING) as u32);
+    STATE.grown.set(STATE.grown.get() + 1);
+    true
+}
+
 /// Note a frame's creation from thread class `thread` (C's created_note_with).
 pub fn note_with(object: Address, thread: u32) {
     let Some(runtime) = runtime_of_object(object) else {
@@ -29,8 +41,8 @@ pub fn note_with(object: Address, thread: u32) {
     STATE.pending_lock.with_exclusive(|| {
         let count = STATE.pending_count.get();
         match STATE.pending.get() {
-            Some(pending) if (count as usize) < PENDING => {
-                let note = &pending.rows()[count as usize];
+            Some(pending) if count < STATE.pending_room.get() || pending_grow() => {
+                let note = &pending.rows(STATE.pending_room.get() as usize)[count as usize];
                 note.runtime.set(runtime);
                 note.thread.set(thread);
                 STATE.pending_count.set(count + 1);

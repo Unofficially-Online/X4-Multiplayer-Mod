@@ -317,6 +317,9 @@ mod r9;
 
 mod views;
 
+/// The thunks of `heap_search` with X4's registers (the engine's unit test asks).
+pub mod heap;
+
 mod b3i {
     use crate::facts::Function;
     use crate::module::Needs;

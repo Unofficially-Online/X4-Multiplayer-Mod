@@ -46,6 +46,13 @@ static int hitn_status(char *out, size_t capacity) {
         status_u64(&row, "kept", hitn_kept);
         status_u64(&row, "kept_left_out", hitn_kept_left_out);
     }
+    status_uint(&row, "names", (unsigned)hitn_names_on); /* names.h: touches in the lists, hits told and read by them */
+    status_u64(&row, "names_kept", hitn_names_kept);
+    status_u64(&row, "names_told", hitn_names_told);
+    status_u64(&row, "names_read", hitn_names_read);
+    status_u64(&row, "names_lost", hitn_names_lost); /* no touch here for a name; with one world on all PCs 0 */
+    status_u64(&row, "names_full", hitn_names_full);
+    status_u64(&row, "names_late", hitn_names_late);
     if (hitn_log_on()) { /* hit_log.h: every keyed ray so far */
         status_u64(&row, "rays", hitn_log_rays);
         status_hex64(&row, "rays_digest", hitn_log_rays_digest);

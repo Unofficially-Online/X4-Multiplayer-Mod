@@ -294,7 +294,7 @@ local fakeffi = {cdef = function() end, C = {IsGamePaused = function() return pa
 local real_require = require
 require = function(name) if name == 'ffi' then return fakeffi end return real_require(name) end
 X4LAN_NATIVE_GATE_DEFAULTS = {notice = function(text) notices[#notices+1] = text end}
-ticklog = {save_clock = function(tick) return tick end}
+ticklog = {save_clock = function(tick) return tick end, write = function(text) logs[#logs+1] = text end}
 """
 
 
@@ -674,6 +674,22 @@ class SessionEnd(unittest.TestCase):
         self.assertEqual(len(g.notices), 3)   # at the end, and twice from the frame (frames 1 and 601)
         self.assertIn('The session was ended for every player', g.notices[2])
 
+    def test_a_stopped_server_is_named_and_is_no_resync(self):
+        # x4ls server --stop: the end word's mark (rejoin.STOPPED_MARK) among the host's addresses
+        for word, cause in (('2:4142:b798:c0000201,1', 'server_stop'), ('2:-:-:1', 'server_stop'),
+                            ('2:4142:b798:c0000201', 'resync'), ('2:-:-:-', 'resync'), ('2:4142:b798:c0000201,0', 'resync')):
+            with self.subTest(word=word):
+                lua, _install, state, end_tick = self.run_block()
+                lua.execute(f"gate.sync_view = function() return 'x|ee:5e5c:{word}' end")
+                self.assertTrue(state.resync_watch(2, 1830))
+                self.assertEqual(state.ended.cause, cause)
+                self.assertEqual(state.ended.title, 'The server was stopped.' if cause == 'server_stop' else 'Resync.')
+                # a window's reload held at the stop is dropped behind either word
+                lua.execute("cfg.native_gate_again = true; reload_drops = 0; "
+                            "gate.ui_reload_leave = function() reload_drops = reload_drops + 1; return 'dropped=1' end")
+                end_tick()
+                self.assertEqual(lua.globals().reload_drops, 1)
+
     def test_leave_ends_the_session_on_this_client(self):
         lua, install, state, end_tick = self.run_block('; cfg.lobby = {files = {}, session = true}')
         g = lua.globals()
@@ -810,7 +826,7 @@ class SendReport(unittest.TestCase):
         self.assertEqual(self.button(g).value, 'Send')
         self.button(g).callback()
         self.assertEqual(self.button(g).value, 'Sending...')   # drawn again in the click itself
-        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending'])
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sent', 'MP_MENU_REPORT page=sending after=0'])
         sent = [g.requests[i] for i in range(1, len(g.requests) + 1) if 'REPORT|' in g.requests[i]]
         self.button(g).callback()                               # pressed again: nothing more is asked
         self.assertEqual([g.requests[i] for i in range(1, len(g.requests) + 1) if 'REPORT|' in g.requests[i]], sent)
@@ -823,7 +839,7 @@ class SendReport(unittest.TestCase):
         for _ in range(30):
             tick()
         self.assertEqual(self.button(g).value, 'Send')
-        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending', 'MP_MENU_REPORT page=sent'])
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sent', 'MP_MENU_REPORT page=sending after=0', 'MP_MENU_REPORT page=sent after=0'])
 
     def test_without_an_answer_the_button_is_free_again_after_90_seconds(self):
         g, state, tick = self.run_block()
@@ -834,7 +850,134 @@ class SendReport(unittest.TestCase):
         g.now = 190
         tick()
         self.assertEqual(self.button(g).value, 'Send')
-        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending', 'MP_MENU_REPORT page=silent'])
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sent', 'MP_MENU_REPORT page=sending after=0', 'MP_MENU_REPORT page=silent after=90'])
+
+
+# X4's options page with a table that takes rows, so that the page is drawn as in the game (UI.session_page), and its box:
+# X4 runs a button's script first and leaves the box the player typed in afterwards; a page that is drawn anew in that script
+# has taken the old box's scripts away, so nobody hears that it was left (widget_fullscreen.lua, onMouseClickButton and
+# hideEditBox; helper.lua, clearDataForRefresh).
+NATIVE_PAGE = r"""
+; pages, box = 0, nil
+function menu.displayOptions(p)
+  menu.currentOption = p; drawn = {}; box = nil
+  menu.displayOption({addRow = function() end}, {id = 'multiplayer_server'})
+end
+function type_in(text) box.active = true; box.typing(true); box.set_note(text); box.typing(true) end
+function leave_box() local own = box; if own and own.active then own.active = false; own.typing(false) end end
+function click(does) does(); leave_box() end
+function close_menu() box = nil; menu.currentOption = nil end
+"""
+NATIVE_UI = r"""
+function X4LAN_MP_UI.session_page(ftable, info)
+  pages, page = pages + 1, info
+  local report = X4LAN_MP_UI.report_now(info.lobby or {})
+  shown = report and report.state or 'none'
+  box = {typing = info.report.typing, set_note = info.report.set_note}
+end
+"""
+
+
+class ReportWithANote(unittest.TestCase):
+    """30 Dec, the owner: a player's reports "keep getting stuck on sending", while each was at the server within 42 s. Who
+    typed what happened and then clicked Send report had a page that went on waiting for the end of the typing."""
+    def run_block(self, extra=''):
+        lua = LuaRuntime()
+        lua.execute(SETUP + ENDED + '; now = 100; function getElapsedTime() return now, 0 end; '
+                    'cfg.lobby = {files = {}, session = true}' + NATIVE_PAGE + extra)
+        lua.execute('local UI = {}\nfunction UI.now() return (getElapsedTime()) end\n' + REPORT_UI
+                    + '\nX4LAN_MP_UI = UI\n' + NATIVE_UI)
+        install, tick, state = lua.execute(BLOCK + '\nreturn mp_menu.install, mp_menu.tick, mp_menu')
+        g = lua.globals()
+        g.ended = lambda: state.__setitem__('ended', lua.table(title='x', text='y'))
+        g.files[STATE_FILE] = STATE
+        install()
+        g.menu.submenuHandler('x4lan_mp')
+        return lua, g, tick
+
+    def says(self, g, stamp, report):
+        g.files[STATE_FILE] = STATE.replace('stamp = 7,', f'stamp = {stamp}, report = {{{report}}},')
+
+    def pictures(self, tick, n=30):
+        for _ in range(n):
+            tick()
+
+    def logs(self, g):
+        return [g.logs[i] for i in range(1, len(g.logs) + 1) if g.logs[i].startswith('MP_MENU_REPORT page=')]
+
+    def test_a_click_on_send_right_out_of_the_box_hears_that_the_report_was_sent(self):
+        lua, g, tick = self.run_block()
+        lua.execute("type_in('it froze'); click(function() page.report.send('REPORT|0|session|it froze') end)")
+        self.assertEqual(g.shown, 'sending')
+        self.says(g, 8, "state = 'sending'")
+        self.pictures(tick)
+        g.now = 121
+        self.says(g, 9, "state = 'sent', code = 'R-9XWZ'")
+        self.pictures(tick)
+        self.assertEqual(g.shown, 'sent')
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending after=0', 'MP_MENU_REPORT page=sent after=21'])
+
+    def test_the_page_opened_again_after_the_menu_closed_on_the_box_hears_everything(self):
+        lua, g, tick = self.run_block()
+        lua.execute("type_in('half a word'); close_menu(); menu.submenuHandler('x4lan_mp')")
+        self.says(g, 8, "state = 'sending'")
+        self.pictures(tick, 150)
+        self.assertEqual(g.shown, 'sending')
+        self.says(g, 9, "state = 'sent', code = 'R-9XWZ'")
+        self.pictures(tick, 150)
+        self.assertEqual(g.shown, 'sent')
+
+    def test_a_page_closed_before_the_end_shows_it_when_it_is_opened_again_and_the_log_says_when(self):
+        # (log() drops the lines of most steps: a row of the page goes straight into the log)
+        lua, g, tick = self.run_block('; function log() end')
+        lua.execute("type_in('it froze'); click(function() page.report.send('REPORT|0|session|it froze') end); close_menu()")
+        self.says(g, 9, "state = 'sent', code = 'R-9XWZ'")
+        g.now = 160
+        self.pictures(tick, 300)
+        lua.execute("menu.submenuHandler('x4lan_mp')")
+        self.assertEqual(g.shown, 'sent')
+        self.assertEqual(self.logs(g), ['MP_MENU_REPORT page=sending after=0', 'MP_MENU_REPORT page=sent after=60'])
+
+    def test_only_send_report_itself_says_sending(self):
+        # 'Send logs automatically', 'Include username' and 'Send save & inputs' said 'Sending...' for 90 s as well
+        lua, g, tick = self.run_block()
+        for request in ('AUTOREPORT|0', 'REPORTNAME|1', 'SAVEREPORT|1', 'COPYREPORT'):
+            lua.execute(f"page.report.send('{request}')")
+        self.assertIn('[X4LAN] LOBBY REQUEST AUTOREPORT|0', [g.requests[i] for i in range(1, len(g.requests) + 1)])
+        self.says(g, 8, "state = 'none'")   # the launcher's answer: read at once, not 150 pictures later
+        pages = g.pages
+        self.pictures(tick)
+        self.assertEqual((g.pages, self.logs(g)), (pages + 1, []))
+        lua.execute("page.report.send('REPORT|0|session|')")
+        self.assertEqual(g.shown, 'sending')
+
+    def test_the_page_stays_while_somebody_types_and_not_longer(self):
+        lua, g, tick = self.run_block()
+        lua.execute("type_in('it')")
+        pages = g.pages
+        self.says(g, 8, "state = 'sending'")
+        g.now = 105
+        self.pictures(tick, 150)
+        self.assertEqual(g.pages, pages)            # five seconds after the last key: the box stays as it is
+        g.now = 111
+        self.pictures(tick, 150)
+        self.assertEqual((g.pages, g.shown), (pages + 1, 'sending'))
+        lua.execute("type_in('it froze'); leave_box()")
+        self.says(g, 9, "state = 'sent', code = 'R-9XWZ'")
+        self.pictures(tick)
+        self.assertEqual(g.shown, 'sent')           # left with a key or a click elsewhere: at once, as before
+
+    def test_the_ended_page_waits_as_long_as_the_report_goes_not_a_number_of_pictures(self):
+        lua, g, tick = self.run_block()
+        lua.execute("page.report.send('REPORT|0|ended|')")
+        lua.execute('ended()')
+        for second in range(1, 41):                 # 200 pictures a second, 40 s: more than the 6,000 pictures it had
+            g.now = 100 + second
+            self.says(g, 7 + second, f"state = 'sending', step = 'sending', sent = {second}, size = 41")
+            self.pictures(tick, 200)
+        self.says(g, 60, "state = 'sent', code = 'R-9XWZ'")
+        self.pictures(tick)
+        self.assertEqual(self.logs(g)[-1], 'MP_MENU_REPORT page=sent after=40')   # the ended page draws rows of its own
 
 
 HOST_LEFT = r"""

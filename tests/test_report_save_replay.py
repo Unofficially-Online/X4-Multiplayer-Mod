@@ -15,6 +15,10 @@ import json
 import lzma
 import os
 from pathlib import Path
+import shutil
+import socket
+import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -589,6 +593,239 @@ class MasterSaveApiAndEndToEndTests(MasterCase):
                 self.assertEqual(sent_save_indices[0], 0)
                 self.assertEqual(sent_save_indices.count(0), 1)      # part 0 NOT re-sent!
                 self.assertTrue((self.data / 'reports' / 'saves' / f'{save_sha2}.xml.gz').is_file())
+
+
+class ServerWithoutRoomTests(MasterCase):
+    """31 Dec 2026, the owner's PC: two reports were 'not sent' up to seven times. They had arrived; the server had no room for
+    their saves and said so at once, but nobody read that while the first 8 MB still went out, and the line was cut."""
+
+    def sources(self, root, journal=True):
+        local, session = root / '.local', root / 'session'
+        run, overlay = local / 'runs' / '20261231-120000-lobby1', session / 'overlay'
+        run.mkdir(parents=True)
+        overlay.mkdir(parents=True)
+        (local / 'helper.log').write_text('helper started\n')
+        if journal:
+            (run / 'native-inputs.jsonl').write_text(make_journal(8), encoding='ascii', newline='\n')
+        (session / 'session-save.xml.gz').write_bytes(make_gzip_save(os.urandom(400_000)))
+        (overlay / 'play-recipe.json').write_text(json.dumps({'kind': 'x4ls-play-recipe', 'version': 1, 'players': 2,
+                                                              'mode': 'coop', 'minutes': 40}))
+        (session / 'session.json').write_text(json.dumps({'players': 2, 'mode': 'coop'}))
+        return local, report.Sources(local=local, runs=local / 'runs', current=run,
+                                     session=(overlay, session / 'session-save.xml.gz'))
+
+    def queue(self, sources, logs=()):
+        return report.queue_report(sources, {'game': GAME, 'release': RELEASE, 'slot': 1, 'kind': 'ended'},
+                                   log=self.lines.append, logs=logs, save_enabled=True)
+
+    def setUp(self):
+        super().setUp()
+        self.lines = []
+        self.errors = (OSError, masterclient.MasterError)
+        self.client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}')
+
+    def test_the_rest_of_the_report_goes_and_the_save_is_left_out(self):
+        self.master.reports.save_bytes_max = 1000
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(report, 'LOG_PAUSE_S', 0):
+            local, sources = self.sources(Path(tmp))
+            self.queue(sources)
+            began = time.monotonic()
+            sent = report.send_queue(local, self.client, log=self.lines.append, errors=self.errors)
+            self.assertLess(time.monotonic() - began, 20)
+            self.assertEqual(len(sent), 1)
+            folder = next((self.data / 'reports').glob(f'*/{sent[0][0]}'))
+            self.assertEqual({path.name for path in (folder / 'replay').iterdir()},
+                             {'play-recipe.json', 'session.json', 'native-inputs.jsonl.xz'})
+            self.assertEqual(report.queued(local), [])                            # done: no try after try
+            self.assertTrue(any('save store is full' in line and 'left out' in line for line in self.lines), self.lines)
+            self.assertFalse(any('not sent' in line for line in self.lines), self.lines)
+
+    def test_a_save_that_never_gets_through_is_given_up(self):
+        real, tried = self.client.send_save_part, []
+
+        def cut(code, token, kind, *args, **kwargs):
+            tried.append(kind)
+            if kind == 'save':
+                raise masterclient.MasterError('unreachable', 'EOF occurred in violation of protocol', 0)
+            return real(code, token, kind, *args, **kwargs)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(report, 'LOG_PAUSE_S', 0), \
+                mock.patch.object(self.client, 'send_save_part', side_effect=cut):
+            local, sources = self.sources(Path(tmp))
+            path = self.queue(sources)
+            now = time.time()
+            for _ in range(20):
+                if not report.queued(local):
+                    break
+                report.send_queue(local, self.client, log=self.lines.append, errors=self.errors, now=now)
+                now += 5 * 3600
+            self.assertEqual(tried, ['recipe', 'session', 'journal'] + ['save'] * report.SAVE_TRIES)
+            self.assertFalse(path.exists())
+            self.assertFalse(any('not sent' in line for line in self.lines), self.lines)   # the report itself was there
+            self.assertTrue(any('is at the server; its save' in line for line in self.lines), self.lines)
+
+    def test_the_small_files_wait_while_the_reports_store_is_full(self):
+        """The inputs are what a desync is found by: 'server_full' is no last word for them, however often it comes."""
+        real, full = self.client.send_save_part, [True]
+
+        def no_room(code, token, kind, *args, **kwargs):
+            if full[0] and kind != 'save':
+                raise masterclient.MasterError('server_full', 'the server keeps no more reports now', 503)
+            return real(code, token, kind, *args, **kwargs)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(report, 'LOG_PAUSE_S', 0), \
+                mock.patch.object(self.client, 'send_save_part', side_effect=no_room):
+            local, sources = self.sources(Path(tmp))
+            self.queue(sources)
+            now = time.time()
+            for _ in range(report.SAVE_TRIES + 3):
+                report.send_queue(local, self.client, log=self.lines.append, errors=self.errors, now=now)
+                now += 5 * 3600
+            self.assertEqual(len(report.queued(local)), 1)
+            full[0] = False
+            report.send_queue(local, self.client, log=self.lines.append, errors=self.errors, now=now)
+            self.assertEqual(report.queued(local), [])
+            folder = next((self.data / 'reports').glob('*/R-*'))
+            self.assertEqual({path.name for path in (folder / 'replay').iterdir()},
+                             {'play-recipe.json', 'session.json', 'native-inputs.jsonl.xz'})
+            self.assertFalse(any('left out' in line for line in self.lines), self.lines)
+
+    def test_what_a_report_needs_stays_for_it_when_the_games_folders_go(self):
+        """The next start makes the session's folder anew: another save under the same name, or none at all. Until 31 Dec 2026
+        the report's save was 'gone: left out' then, or the other round's save went under this report's name."""
+        for again in (False, True):
+            self.lines.clear()
+            with self.subTest(again=again), tempfile.TemporaryDirectory() as tmp, mock.patch.object(report, 'LOG_PAUSE_S', 0):
+                local, sources = self.sources(Path(tmp))
+                folder, run = sources.session[1].parent, sources.current
+                (run / 'client1').mkdir()
+                (run / 'client1' / 'engine-output.log').write_text('[=ERROR=] 0.00 a row of the game\n' * 50)
+                played = sources.session[1].read_bytes()
+                path = self.queue(sources, logs=None)
+                self.queue(sources, logs=None)                            # a second report of the same game
+                one_file = [os.path.samefile(name, sources.session[1]) for name in path.parent.glob('*.replay-src-save.xml.gz')]
+                shutil.rmtree(folder)
+                shutil.rmtree(run)
+                if again:
+                    (folder / 'overlay').mkdir(parents=True)
+                    (folder / 'session-save.xml.gz').write_bytes(make_gzip_save(os.urandom(1000)))
+                    (folder / 'session.json').write_text('{"players": 5}')
+                    (folder / 'overlay' / 'play-recipe.json').write_text('{"players": 5}')
+                sent = report.send_queue(local, self.client, log=self.lines.append, errors=self.errors)
+                self.assertEqual(len(sent), 2)
+                self.assertEqual([line for line in self.lines if 'left out' in line], [])
+                for code, _entry in sent:
+                    there = next((self.data / 'reports').glob(f'*/{code}'))
+                    for name in ('play-recipe.json', 'session.json'):
+                        self.assertEqual(json.loads((there / 'replay' / name).read_text())['players'], 2)
+                    self.assertTrue((there / 'replay' / 'native-inputs.jsonl.xz').is_file())
+                    logs = [lzma.decompress(log.read_bytes()).decode() for log in there.rglob('engine-output.log.xz')]
+                    self.assertEqual([log.count('a row of the game') for log in logs], [50])
+                    self.assertEqual(json.loads((there / 'replay-bundle.json').read_text())['save_sha256'],
+                                     hashlib.sha256(played).hexdigest())
+                self.assertEqual(self.master.reports.save_path(hashlib.sha256(played).hexdigest()).read_bytes(), played)
+                self.assertEqual(one_file, [True, True])                  # two names, one file on the disk
+                self.assertEqual(list(path.parent.iterdir()), [])         # and nothing of it stays behind
+
+    def test_a_kept_file_takes_no_room_without_end_and_goes_with_the_box(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local, sources = self.sources(Path(tmp))
+            save = sources.session[1]
+
+            def kept(entry):
+                return sorted(name.name.partition('.replay-src-')[2] for name in entry.parent.glob(entry.stem + '.replay-src-*'))
+            small = ['recipe.json', 'session.json']
+            with mock.patch.object(os, 'link', side_effect=OSError('no links here')):
+                first = self.queue(sources)
+                self.assertEqual(kept(first), ['recipe.json', 'save.xml.gz', 'session.json'])  # the save is copied then
+                copy = first.with_name(first.stem + '.replay-src-save.xml.gz')
+                self.assertEqual(copy.read_bytes(), save.read_bytes())
+                self.assertFalse(os.path.samefile(copy, save))
+                with mock.patch.object(shutil, 'disk_usage', return_value=mock.Mock(free=report.KEPT_FREE)):
+                    self.assertEqual(kept(self.queue(sources)), small)    # a full disk: the path alone, as before
+            with mock.patch.object(report, 'KEPT_MAX', 500_000):          # two different saves of 400 KB are too many
+                self.assertEqual(kept(self.queue(sources)), ['inputs.jsonl', *small])   # what still fits stays
+            self.assertTrue(any('is not kept for it' in line for line in self.lines), self.lines)
+            entry = json.loads(first.with_suffix('.json').read_text())
+            self.assertTrue(report.cancel_entry_replays(first, entry))    # 'Send save & inputs' unticked: at once
+            self.assertEqual(kept(first), [])
+            self.assertTrue(save.is_file())                               # never the session's own
+
+    def slow_part(self, client, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 's.xml.gz'
+            path.write_bytes(body)
+            began = time.monotonic()
+            with self.assertRaises(masterclient.MasterError) as refused:
+                client.send_save_part('R-AAAA', 't' * 32, 'save', 0, 1, path, 0, len(body), len(body),
+                                      hashlib.sha256(body).hexdigest(), rate=64 * 1024)
+            return refused.exception, time.monotonic() - began
+
+    def test_the_servers_answer_is_read_while_the_part_still_goes_out(self):
+        self.master.reports.save_bytes_max = 1000
+        with tempfile.TemporaryDirectory() as tmp:
+            zipped = Path(tmp) / 'r.zip'
+            zipped.write_bytes(make_zip())
+            answer = self.client.send_report(zipped, GAME, RELEASE, 1, 'ended', auto=True)
+        real = self.client._request
+        with mock.patch.object(self.client, '_request', side_effect=lambda method, path, **more: real(
+                method, path.replace('R-AAAA', answer['code']),
+                **{**more, 'headers': {**more['headers'], masterclient.LOG_TOKEN_HEADER: answer['log_token']}})):
+            error, seconds = self.slow_part(self.client, make_gzip_save(os.urandom(640_000)))   # ten seconds at this rate
+        self.assertEqual((error.code, error.status), ('server_full', 503))
+        self.assertLess(seconds, 5)
+
+    def answers_and_reads_on(self, context=None):
+        """A server as nginx is one: its answer goes out at once, and the line stays open while it reads the rest away.
+        Returns (port, [how many bytes of a body it read])"""
+        listener = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(listener.close)
+        read = []
+
+        def serve():
+            line, _address = listener.accept()
+            with context.wrap_socket(line, server_side=True) if context else line as line:
+                line.settimeout(20)
+                head = b''
+                while b'\r\n\r\n' not in head:
+                    head += line.recv(65536)
+                body = b'{"ok": false, "error": "server_full", "why": "the server save store is full"}'
+                line.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: '
+                             + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+                count = len(head.partition(b'\r\n\r\n')[2])
+                try:
+                    while block := line.recv(65536):
+                        count += len(block)
+                except OSError:
+                    pass
+                read.append(count)
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 20)
+        return listener.getsockname()[1], read, thread
+
+    def test_behind_a_proxy_that_reads_on(self):
+        port, read, thread = self.answers_and_reads_on()
+        error, seconds = self.slow_part(masterclient.MasterClient(f'http://127.0.0.1:{port}'), bytes(640_000))
+        self.assertEqual((error.code, error.why, error.status), ('server_full', 'the server save store is full', 503))
+        self.assertLess(seconds, 5)
+        thread.join(20)
+        self.assertLess(read[0], 320_000)
+
+    @unittest.skipUnless(shutil.which('openssl'), 'needs openssl for a certificate')
+    def test_behind_a_proxy_that_reads_on_over_tls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key, cert = Path(tmp) / 'k.pem', Path(tmp) / 'c.pem'
+            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost',
+                            '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+        port, read, thread = self.answers_and_reads_on(context)
+        with mock.patch.object(masterclient.ssl, 'create_default_context', side_effect=ssl._create_unverified_context):
+            client = masterclient.MasterClient(f'https://127.0.0.1:{port}')
+        error, seconds = self.slow_part(client, bytes(640_000))
+        self.assertEqual((error.code, error.why, error.status), ('server_full', 'the server save store is full', 503))
+        self.assertLess(seconds, 5)
+        thread.join(20)
+        self.assertLess(read[0], 320_000)
 
 
 class JournalReplayFromReportTests(unittest.TestCase):

@@ -51,10 +51,11 @@ pub fn brought_by(ran: &Run) -> u64 {
 }
 
 /// Forwarding: the oldest report still needed (C's adapt_oldest_needed). It brings the permit of F+1 (again, when lost),
-/// and this client checks it against that report. The quiet ticks before it free no permit, so none tells that the relay
-/// has their reports, and it takes no later one without them. An F+1 that has not run: any delay reaches back kmax at
-/// most (the newest two entries say less: a third may be known while steps of the first delay still wait).
+/// and this client checks it against that report.
 pub fn oldest_needed() -> u64 {
+    // The quiet ticks before it free no permit, so none tells that the relay has their reports, and it takes no later
+    // one without them. An F+1 that has not run: any delay reaches back kmax at most (the newest two entries say less:
+    // a third may be known while steps of the first delay still wait).
     let last = STATE.final_tick.get();
     let next = last.wrapping_add(1);
     let ran = STATE.runs.with_mut(|runs| {

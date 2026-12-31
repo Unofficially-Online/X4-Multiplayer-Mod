@@ -155,6 +155,42 @@ static int test_pfoot_pass(uint64_t tick, unsigned char *controller) {
     return pnat_pass(tick, controller, test_pnat_refresh, (uint32_t *)(pnat_base + PNAT_COUNTER),
                      pnat_base + PNAT_CONTEXTS, pnat_base + PNAT_FLIGHT, pnat_authority_stock);
 }
+/* This client's own map is open, and another slot sits down in its scope: X4 asks for the flight contexts there, so an
+ * on edge comes at the next input poll, outside every scope. It is not this client's: the pass withdraws the contexts
+ * again and the off edge that answers is not recorded either. The closing map's on edge is its own, also when it comes
+ * before that answer (then no edge comes, and the pass records it). MEASURED, under-map-02956a: player 1's flight control
+ * went on under the open map as player 2 sat down, and a push on the stick turned the ship by 5.5 degrees. */
+static void test_pfoot_seat_under_map(void) {
+    const LONG64 ig = pfoot_k1_ignored, tn = pfoot_k1_turned, fx = pfoot_k1_fixed;
+    const unsigned n = pstk_build.count;
+    volatile uint32_t *const holds = (volatile uint32_t *)(pnat_base + PNAT_COUNTER);
+    assert(!pfoot_k1_held && !*holds);
+    *holds = 1;
+    pstk_space(0);
+    assert(pstk_build.count == n + 1 && !pstk_build.events[n].value); /* the map: its own */
+    pstk_space(1);
+    assert(pstk_build.count == n + 1 && pfoot_k1_held == -1 && pfoot_k1_ignored == ig + 1);
+    pfoot_k1_reconcile();
+    assert(pstk_build.count == n + 1 && pfoot_k1_held == -1 && pfoot_k1_turned == tn + 1 &&
+           !*PNAT_U8(PNAT_CONTEXTS));
+    pstk_space(0);
+    assert(pstk_build.count == n + 1 && !pfoot_k1_held && pfoot_k1_ignored == ig + 2);
+    *holds = 0;
+    pstk_space(1);
+    assert(pstk_build.count == n + 2 && pstk_build.events[n + 1].value == 1 && !pfoot_k1_held);
+    *holds = 1;
+    pstk_space(0);
+    pstk_space(1);
+    assert(pstk_build.count == n + 3 && pfoot_k1_held == -1);
+    *holds = 0;
+    pfoot_k1_reconcile();
+    assert(pstk_build.count == n + 4 && pstk_build.events[n + 3].value == 1 && !pfoot_k1_held);
+    memset(&pstk_build.events[n], 0, 4 * sizeof(pstk_build.events[0]));
+    pstk_build.count = n;
+    InterlockedExchange64(&pfoot_k1_ignored, ig);
+    InterlockedExchange64(&pfoot_k1_turned, tn);
+    InterlockedExchange64(&pfoot_k1_fixed, fx);
+}
 static void test_pilot_foot(void) {
     pstk_focus_forced = 1;
     unsigned char *saved_image_base = pnat_base;
@@ -1557,6 +1593,7 @@ static void test_pilot_foot(void) {
         *(uint32_t *)(region + PNAT_COUNTER) = 0;
         pstk_space(1);
         assert(pstk_build.count == 2 && pstk_build.events[1].value == 1);
+        test_pfoot_seat_under_map(); /* slot 1 sits down under slot 2's open map */
         /* The enabled byte clear, no menu, slot 2 holding its controls: X4 cleared it for its own player (slot 1's
          * stand-up at 70e48b, an eject) and a refresh withdrew the contexts: not slot 2's, whatever slot 1 does now; the
          * pass sets the byte again before X4's refresh reads it, and the on edge that answers is not recorded either. */
@@ -2057,6 +2094,7 @@ static void test_pilot_foot(void) {
             *(uint32_t *)(region + PNAT_COUNTER) = 0;
             pstk_space(1);
             assert(pstk_build.count == 2 && !pfoot_k1_held);
+            test_pfoot_seat_under_map(); /* slot 2 sits down under slot 1's open map */
             /* Slot 2 sits down while slot 1 walks (X4's player has no PlayerController): the on edge is not slot 1's, the
              * pass clears the byte the seat set and withdraws; slot 1's own stand-up (its controller gone) is recorded. */
             pnat_controller = NULL;

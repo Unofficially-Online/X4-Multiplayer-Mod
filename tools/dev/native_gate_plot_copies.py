@@ -135,6 +135,8 @@ PLOTS = {
                    'set': {'$HasCustomGamestartSkip': 'false'}, 'asks_start': True, 'given': '$HQ'},
 }
 TERRAN_WAY = 'terran_way'
+WAY_BEGINS = 'Ch1_Intro_Fly_To_Scientist'   # its step that gives the order to fly to the ship
+WAY_HANDS_TO = 'Phase_Terranborn'   # the headquarters plot's step the Terran way's last line hands the station to
 # Where both ways to a headquarters end: one point of one sector (HQ_POINT). X4 has one player: the usual way sets its station
 # exactly there, without looking for a free place, and the Terran way jumps to a free place beside it. Two players' stations
 # would stand inside each other, so each slot's copies have a point of their own ('apart': metres along x). The usual way
@@ -146,6 +148,7 @@ HQ_APART = -20000
 POSITION = re.compile(r'position\.\[([^,\[\]]+), ([^,\[\]]+), ([^,\[\]]+)\]')
 # The station of slot k's Terran way: a table in every save, md.$X4LAN_WayStation.{k} (story_md makes it).
 WAY_STATION = 'md.$X4LAN_WayStation'
+WAY_COPIES = 'md.$X4LAN_WayCopies'   # {player's number: true}: who has the way as a copy in one shared company
 # The headquarters plot of a slot whose start comes with the headquarters (ON BY DEFAULT in own companies, 19 Dec: player
 # 2's headquarters had no office and no mentor, the owner's game): X4's own root cue reads the start's story states into
 # these variables (gamestart.storystate, the game's start: player 1's), and its first step takes the headquarters path
@@ -174,6 +177,7 @@ HQ_OWN = ('md.$PersistentCharacters.$BosoTa', 'md.$PersistentCharacters.$DalBust
 # The copy answers player.module with a word no start has: X4 leaves the usual way out for some starts, here every player has it.
 SHARED_MODULE = 'x4lan_usual'
 SHARED_FLAG = '$X4LAN_Copies'   # in X4's script: this game's players have copies (native_gate_session_start.py story_md)
+SHARES_WAY = 'way'   # an entry's 'shares' for a player of one company who has the Terran way as their own copy too (True: without it)
 SHARED_SEAM = 'Boron_Arrives'   # the step in which Boso Ta comes to the station
 # X4's listeners that a copy in one company must not have: the vaults and 'research is unlocked' are the company's (X4's own
 # script hears them), and a research begun at the first station is no news for a copy whose station is still to come. X4 tells
@@ -187,6 +191,7 @@ OWN_NAME = re.compile(r'(md(\.[A-Za-z_][A-Za-z0-9_]*)*|global)\.\$[A-Za-z_][A-Za
 STORY = 'story'   # the plot id of a start's own story played as a slot's copy (the catalog's start script)
 STORY_FILE = re.compile(r'gs_[a-z0-9_]+\.xml')
 START = re.compile(r'[a-z][a-z0-9_]*')   # a gamestart id
+TURNS = 999   # how often one place may begin anew in a game (suffix)
 MODULE = re.compile(r'(?<![A-Za-z0-9_$.])player\.module(?![A-Za-z0-9_])')
 STARTS_ASKED = re.compile(r"(?<![A-Za-z0-9_$.])player\.module\s*==\s*'([a-z][a-z0-9_]*)'")
 HEADER = ("<!-- Made on this PC by tools/dev/native_gate_plot_copies.py from the installed game's own files for one session: "
@@ -229,8 +234,20 @@ class PlotError(ValueError):
     pass
 
 
-def copy_name(script, slot):
-    return f'{script}_P{int(slot)}'
+def suffix(slot, turn=None):
+    """What a slot's own names end with: _P<slot>, and in a place that began anew with a start of its own (a player who took one
+    when a running game was loaded again) _T<turn>_P<slot>. X4 keeps a script's steps in the save by the script's name: under the
+    name of the copies the place had before, the new player's story would go on where the last player's stood."""
+    return f'_T{int(turn)}_P{int(slot)}' if turn else f'_P{int(slot)}'
+
+
+def turn_form(value):
+    """A 'turn' field as an entry may hold it (None: the place's first copies, as entries were made before 31 Dec)."""
+    return value is None or (type(value) is int and 1 <= value <= TURNS)
+
+
+def copy_name(script, slot, turn=None):
+    return script + suffix(slot, turn)
 
 
 def target(plot_id, slot):
@@ -283,12 +300,12 @@ def outside_strings(value, change):
     return "'".join(change(part) if i % 2 == 0 else part for i, part in enumerate(parts))
 
 
-def check_links(links, script, slot):
+def check_links(links, script, slot, turn=None):
     """An entry's links: {stock script: the slot's copy of it}, other scripts of the slot's copy set only."""
     if links is None:
         return {}
     if not (isinstance(links, dict) and all(isinstance(k, str) and NAME.fullmatch(k) and k != script and
-                                            v == copy_name(k, slot) for k, v in links.items())):
+                                            v == copy_name(k, slot, turn) for k, v in links.items())):
         raise PlotError(f'{script}: links {links!r} name no copies of slot {slot}')
     return dict(sorted(links.items()))
 
@@ -763,7 +780,90 @@ def move_point(tree, script, apart):
         raise PlotError(f'{script}: names no place of its own for the headquarters')
 
 
-def share_way(tree, script, cue, slot):
+def shared_free(stock, cue):
+    """One shared company: whether X4's own headquarters script still sleeps for the first player home (no station, nobody's, no
+    mission of its own), as an MD expression."""
+    return (f'@{stock}.{cue}.{SHARED_FLAG} and @{stock}.X4LAN_Arrival.state == cuestate.waiting and not @{stock}.{cue}.$HQ.exists '
+            f'and not @{stock}.{cue}.$X4LAN_HolderSlot and not @{stock}.{cue}.$BoronMet and not @{stock}.{cue}.$MissionCue.hasmission '
+            f'and @{stock}.Phase_Boron_Player_Enters_Heretics_End.state != cuestate.complete')
+
+
+def shared_give(stock, cue, slot):
+    """X4's own headquarters script becomes this slot's player's, whole (X4LAN_StoryTake: the step for which the gate gives a story
+    nobody owns to the player whose copy signals it); player 1 needs none."""
+    return '' if slot == 1 else (f'<set_value name="{stock}.{cue}.$X4LAN_HolderSlot" exact="global.$X4LAN_Players.indexof.{{player.entity}}"/>'
+                                 f'<signal_cue_instantly cue="{stock}.X4LAN_StoryTake"/>')
+
+
+def way_given(slot):
+    """Whether slot `slot`'s own Terran start's story has given its player the order to the ship, as an MD expression: that step
+    is done, or cancelled with the chapter it ended (as native_gate_hq_story_players.xml asks it)."""
+    mine = '' if slot == 1 else f'_P{slot}'
+    steps = (f'md.Story_Yaki{mine}.Ch9_1_Conversation_HQ_Mission_Handover_Finished', f'md.GS_Terran2{mine}.Ch3_Complete')
+    return '(' + ' or '.join(f'@{step}.state == cuestate.{state}' for step in steps for state in ('complete', 'cancelled')) + ')'
+
+
+def way_wanted(slot):
+    """A game saved before every player of one company had the Terran way as a copy: whether slot `slot` still gets one, as an MD
+    expression the running game answers (the launcher does not guess). Not who has X4's own script; not who has a station, or
+    whose copy of the usual way has ended; and who was put on the usual way after their own story had sent them to a ship that
+    was another's stays on it: two ways would end in two stations of one player. Player 1 has X4's own script unless somebody took it."""
+    taker, mine = f"@md.{PLOTS[TERRAN_WAY]['script']}.Start.$X4LAN_Taker", f"md.{copy_name(PLOTS[HQ]['script'], slot)}.{PLOTS[HQ]['cue']}"
+    return ((f'{taker} ge 2' if slot == 1 else f'not ({taker} == {slot})') +
+            f' and not @{mine}.$HQ.exists and @{mine}.state != cuestate.cancelled and (@{mine}.{HQ_TERRAN} or not {way_given(slot)})')
+
+
+def share_way_end(tree, script, cue, slot, carried=False, turn=None):
+    """A Terran way's copy of one shared company: its last line hands the station to the headquarters plot. The first player home
+    gives it to X4's own script, which sleeps for it (shared_free), as share_way does at the usual way's end: research and every
+    later story of the company hang on that one. The next one keeps it in the copy of their own; when that is no longer free (a
+    game saved before there were such copies, in which this player had begun the usual way) the station is the company's all the same.
+    carried: a copy such a game gets when it goes on (carried_entries): the story before it may have given its order already."""
+    plot = PLOTS[HQ]
+    stock, mine = 'md.' + plot['script'], f"md.{copy_name(plot['script'], slot, turn)}.{WAY_HANDS_TO}"
+    last = [(up, e) for up in tree.iter() for e in up if e.tag == 'signal_cue_instantly' and e.get('cue') == mine]
+    if len(last) != 1 or not last[0][1].get('param'):
+        raise PlotError(f'{script}: hands the station over {len(last)} times, not once')
+    up, line = last[0]
+    param = line.get('param')
+    free = f"{shared_free(stock, plot['cue'])} and @{stock}.{WAY_HANDS_TO}.state == cuestate.waiting"
+    new = ET.fromstring(f'''<actions>
+<set_value name="$X4LAN_Goes" exact="{free}"/>
+<debug_text text="'[X4LAN] HQ_HANDOVER slot={slot} form=own to_stock=%s station=%s player=%s time=%s'.[$X4LAN_Goes, $HQ, player.entity, player.age]"/>
+<do_if value="$X4LAN_Goes">{shared_give(stock, plot['cue'], slot)}<signal_cue_instantly cue="{stock}.{WAY_HANDS_TO}" param="{param}"/></do_if>
+<do_elseif value="{mine}.state == cuestate.waiting"><signal_cue_instantly cue="{mine}" param="{param}"/></do_elseif>
+</actions>''')
+    at = list(up).index(line)
+    up.remove(line)
+    for i, e in enumerate(new):
+        up.insert(at + i, e)
+    if carried:
+        # X4 opens the step that gives the order only behind Activate_Story, so that one is asked for first; and a step's delay
+        # counts from the moment its parent's conditions held, not from the parent's actions: 5 s behind them is 15 s.
+        below = next(c for c in tree.find('cues').findall('cue') if c.get('name') == cue).find('cues')
+        missing = {'Activate_Story', WAY_BEGINS} - {c.get('name') for c in below.iter('cue')}
+        if missing:
+            raise PlotError(f"{script}: no step {', '.join(sorted(missing))}")
+        below.append(ET.fromstring(f'''<cue name="X4LAN_Given" checkinterval="1s">
+ <conditions><check_value value="{way_given(slot)}"/></conditions>
+ <delay exact="10s"/>
+ <actions>
+  <debug_text text="'[X4LAN] WAY_GIVEN slot={slot} waits=%s player=%s time=%s'.[Activate_Story.state == cuestate.waiting, player.entity, player.age]"/>
+  <do_if value="Activate_Story.state == cuestate.waiting"><signal_cue cue="Activate_Story"/></do_if>
+ </actions>
+ <cues>
+  <cue name="X4LAN_Given_Fly">
+   <delay exact="15s"/>
+   <actions>
+    <debug_text text="'[X4LAN] WAY_ORDER slot={slot} waits=%s player=%s time=%s'.[{WAY_BEGINS}.state == cuestate.waiting, player.entity, player.age]"/>
+    <do_if value="{WAY_BEGINS}.state == cuestate.waiting"><signal_cue cue="{WAY_BEGINS}"/></do_if>
+   </actions>
+  </cue>
+ </cues>
+</cue>'''))
+
+
+def share_way(tree, script, cue, slot, wakes=True, carried=False):
     """The headquarters plot's copy of one shared company (SHARED_*): where Boso Ta comes to the station, the copy asks whether
     X4's own script still sleeps (no station, nobody's, no mission of its own). It does: that script gets the station and
     what the way before it has set, goes to this slot's player (X4LAN_StoryTake, the step for which the gate gives a story
@@ -773,7 +873,11 @@ def share_way(tree, script, cue, slot):
     (X4LAN_Leave): one station for each player. It does not sleep: the copy goes on by itself, as X4 wrote it.
     The copy keeps its station's name on its player's object (X4LAN_OwnStation), as X4's own script does for the player it runs
     for: that player's research page puts it first. A late guest's load makes the objects of players 2..8 anew on that PC alone,
-    so at the word that names them every PC takes the name off and asks again (X4LAN_OwnStationJoin)."""
+    so at the word that names them every PC takes the name off and asks again (X4LAN_OwnStationJoin).
+    wakes False: this player has the Terran way as their own copy too, so another player's Terran way is nothing to them; only a
+    player without one begins the usual way when that one is somebody else's (X4LAN_Wake). carried: a game saved before may have
+    begun the usual way for them already: it stops again, as X4LAN_Sleep stops X4's own script, when their own ship is theirs to
+    fly to, as long as the leak is not found."""
     stock = 'md.' + script
     root = next(c for c in tree.find('cues').findall('cue') if c.get('name') == cue)
     below = root.find('cues')
@@ -793,11 +897,7 @@ def share_way(tree, script, cue, slot):
             ET.SubElement(waits, 'check_value', {'value': f'@{own}.exists and @event.param.container == {own}'})
     for e in callers:
         e.set('cue', 'X4LAN_Arrive')
-    give = '' if slot == 1 else (f'<set_value name="{stock}.{cue}.$X4LAN_HolderSlot" exact="global.$X4LAN_Players.indexof.{{player.entity}}"/>'
-                                 f'<signal_cue_instantly cue="{stock}.X4LAN_StoryTake"/>')
-    free = (f'@{stock}.{cue}.{SHARED_FLAG} and @{stock}.X4LAN_Arrival.state == cuestate.waiting and not @{stock}.{cue}.$HQ.exists '
-            f'and not @{stock}.{cue}.$X4LAN_HolderSlot and not @{stock}.{cue}.$BoronMet and not @{stock}.{cue}.$MissionCue.hasmission '
-            f'and @{stock}.Phase_Boron_Player_Enters_Heretics_End.state != cuestate.complete')
+    give, free = shared_give(stock, cue, slot), shared_free(stock, cue)
     taken = 'md.Story_HQ_Discovery'
     added = ET.fromstring(f'''<cues>
 <cue name="X4LAN_Arrive">
@@ -868,11 +968,30 @@ def share_way(tree, script, cue, slot):
  </cues>
 </cue>
 </cues>''')
-    below.extend(added)
+    below.extend(e for e in added if wakes or e.get('name') != 'X4LAN_Wake')
+    if carried:
+        below.append(ET.fromstring(f'''<cue name="X4LAN_Back" checkinterval="5s">
+ <conditions>
+  <check_value value="@md.{copy_name(PLOTS[TERRAN_WAY]['script'], slot)}.{WAY_BEGINS}.state == cuestate.complete"/>
+  <check_value value="not @{HQ_TERRAN} and not @$HQ.exists and not @$BoronMet and (not @$CurrentPhase or $CurrentPhase == Phase_SignalLeak)
+   and @Phase_SignalLeak_Unlocked.state != cuestate.complete and not @$MissionCue.hasmission and not @$MissionCue.hasoffer"/>
+ </conditions>
+ <actions>
+  <debug_text text="'[X4LAN] HQ_COPY_BACK slot={slot} phase=%s time=%s'.[Phase_SignalLeak.state, player.age]"/>
+  <do_if value="@$Leaks.count gt 0"><destroy_group group="$Leaks"/></do_if>
+  <do_if value="@$SignalLeakActors.count gt 0">
+   <do_all exact="$SignalLeakActors.count" counter="$X4LAN_I"><destroy_object object="$SignalLeakActors.{{$X4LAN_I}}"/></do_all>
+   <clear_list list="$SignalLeakActors"/>
+   <remove_value name="$X4LAN_I"/>
+  </do_if>
+  <cancel_cue cue="Phase_SignalLeak"/>
+  <set_value name="{HQ_TERRAN}" exact="true"/>
+ </actions>
+</cue>'''))
 
 
 def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, links=None, watch=None, keep=None, given=None,
-              apart=None, shares=None):
+              apart=None, shares=None, carried=None, turn=None):
     """The copy of a stock script (its patched tree; changed in place) for one slot, as text; refuses another shape.
     faction: the slot's own faction (factions mode), written where the stock script names the player faction.
     sets: {variable: value} the copy's root cue sets instead of what the stock root cue sets them to (a plot's 'set').
@@ -883,10 +1002,12 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
     writes and reads them (HQ_OWN); None: as copies were made before 19 Dec. given: a variable the root cue looks for in
     the world and the copy is given instead (a plot's 'given', give_object). apart: metres along x between this copy's
     headquarters and player 1's (move_point); None: at the same point, as copies were made before 27 Dec. shares: a copy of
-    one shared company (share_way); only such a copy is ever player 1's."""
+    one shared company (True: share_way, and only such a copy is ever player 1's; SHARES_WAY: the two of a player who has the
+    Terran way as a copy too, that way's end by share_way_end; carried: in a game saved before there were such copies, where player
+    1 may need them too). turn: which of the place's sets of copies this is (suffix)."""
     if faction is not None and not FACTION.fullmatch(faction):
         raise PlotError(f'copy for faction {faction!r}')
-    if not (NAME.fullmatch(script or '') and NAME.fullmatch(cue or '') and type(slot) is int and (1 if shares else 2) <= slot <= 8):
+    if not (NAME.fullmatch(script or '') and NAME.fullmatch(cue or '') and type(slot) is int and (1 if shares is True or (shares and carried) else 2) <= slot <= 8):
         raise PlotError(f'copy of {script!r}.{cue!r} for slot {slot!r}')
     if module is not None and not (isinstance(module, str) and START.fullmatch(module)):
         raise PlotError(f'copy answering player.module as {module!r}')
@@ -900,14 +1021,16 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
         raise PlotError(f'copy {apart!r} metres apart')
     if shares and faction is not None:
         raise PlotError('copy of one shared company for a company of its own')
-    links = check_links(links, script, slot)
+    if not turn_form(turn) or (turn and carried):
+        raise PlotError(f'copy of turn {turn!r}')
+    links = check_links(links, script, slot, turn)
     cues = tree.find('cues')
     if tree.tag != 'mdscript' or tree.get('name') != script or cues is None:
         raise PlotError(f'not the MD script {script}')
     roots = [c for c in cues.findall('cue') if c.get('name') == cue]
     if len(roots) != 1 or roots[0].get('instantiate') == 'true' or roots[0].find('conditions') is None:
         raise PlotError(f'{script}: needs exactly one static root cue {cue} with conditions')
-    new = copy_name(script, slot)
+    new = copy_name(script, slot, turn)
     own = re.compile(r'\bmd\.' + re.escape(script) + r'(?![A-Za-z0-9_])')
     player_faction = re.compile(r'(?<![A-Za-z0-9_$.])faction\.player(?![A-Za-z0-9_])')
     headquarters = re.compile(r'(?<![A-Za-z0-9_$.])player\.headquarters(?![A-Za-z0-9_])')
@@ -915,7 +1038,7 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
     linked = [(re.compile(r'\bmd\.' + re.escape(stock) + r'(?![A-Za-z0-9_])'), 'md.' + mine) for stock, mine in links.items()]
     # A kept global is the slot's own (<name>_P<slot>): written as it is, read with '@' (a copy reads one it never wrote,
     # the diplomat of a player without one: the stock reads assume player 1's table entry, 19 Dec run hqF1's lookup error).
-    kept = [(re.compile(r'(?<![A-Za-z0-9_$.@])@?' + re.escape(name) + r'(?![A-Za-z0-9_])'), f'{name}_P{slot}') for name in keep or ()]
+    kept = [(re.compile(r'(?<![A-Za-z0-9_$.@])@?' + re.escape(name) + r'(?![A-Za-z0-9_])'), name + suffix(slot, turn)) for name in keep or ()]
 
     def rewrite(value, target=False):
         value = own.sub('md.' + new, value)
@@ -970,8 +1093,10 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
     for parent in tree.iter():
         for force in parent.findall('force'):
             parent.remove(force)
-    if shares:
-        share_way(tree, script, cue, slot)
+    if shares and script == PLOTS[TERRAN_WAY]['script']:
+        share_way_end(tree, script, cue, slot, carried, turn)
+    elif shares:
+        share_way(tree, script, cue, slot, shares != SHARES_WAY, carried)
     # The steps it waits in are looked after (step_watch; under the root cue, so its frames are the slot's). Nothing to
     # watch: the copy is as before.
     steps = library_steps(tree)[0] if watch else []
@@ -1006,17 +1131,18 @@ def plot_of(e):
     return {k: e[k] for k in ('extension', 'file', 'script', 'cue')} if ok else None
 
 
-def _entry(plot_id, plot, slot, root, faction=None, module=None, links=None, sets=None, keep=None, before=None, apart=None, shares=None):
+def _entry(plot_id, plot, slot, root, faction=None, module=None, links=None, sets=None, keep=None, before=None, apart=None, shares=None,
+           carried=None, turn=None):
     tree, sources = stock_tree(root, plot)
     if plot.get('asks_start') and module not in starts_asked(tree, plot['cue']):
         raise PlotError(f'{plot_id}: {module!r} is not a start this story begins with')
     out = {'id': plot_id, 'slot': int(slot), 'extension': plot['extension'], 'file': plot['file'], 'script': plot['script'],
-           'cue': plot['cue'], 'copy': copy_name(plot['script'], slot), 'target': target(plot_id, slot), 'sources': sources,
+           'cue': plot['cue'], 'copy': copy_name(plot['script'], slot, turn), 'target': target(plot_id, slot), 'sources': sources,
            'faction': faction}
     if module is not None:   # entries without these fields (made before 24 Nov) are copied as they were
         out['module'] = module
     if links:
-        out['links'] = check_links(links, plot['script'], int(slot))
+        out['links'] = check_links(links, plot['script'], int(slot), turn)
     if sets:   # entries without these two (made before 19 Dec) are copied as they were
         if not set_form(sets):
             raise PlotError(f'{plot_id}: set {sets!r}')
@@ -1032,24 +1158,29 @@ def _entry(plot_id, plot, slot, root, faction=None, module=None, links=None, set
     if apart is not None:   # entries without it (made before 27 Dec) are copied as they were
         out['apart'] = apart
     if shares:   # a copy of one shared company (share_way); entries without it are copied as they were
-        out['shares'] = True
+        out['shares'] = shares
+    if carried:   # one a game saved before gets when it goes on (carried_entries)
+        out['carried'] = True
+    if turn:   # the place began anew (suffix); entries without it are the place's first copies
+        out['turn'] = turn
     out['watch'] = WATCH   # entries without it (made before 3 Dec) are copied as they were
     out['sha256'] = sha256_text(copy_text(tree, out['script'], out['cue'], out['slot'], faction, entry_sets(out, plot), module,
-                                          links, WATCH, out.get('keep'), plot.get('given'), out.get('apart'), out.get('shares')))
+                                          links, WATCH, out.get('keep'), plot.get('given'), out.get('apart'), out.get('shares'), out.get('carried'),
+                                          turn))
     return out
 
 
-def entry(plot_id, slot, root, faction=None, module=None, links=None, sets=None, keep=None, before=None, apart=None, shares=None):
+def entry(plot_id, slot, root, faction=None, module=None, links=None, sets=None, keep=None, before=None, apart=None, shares=None, turn=None):
     """The recipe entry of plot `plot_id` for `slot`, made from this PC's unpacked game data (root: gamedata's cache).
     faction: the slot's own faction in factions mode; module and links: see copy_text; sets: {root cue variable: 'true'
     or 'false'} over the plot's own 'set'; keep: globals the copy keeps as its slot's (copy_text); before: root cue
-    variables the story MD sets true before it begins the copy; apart, shares: see copy_text."""
+    variables the story MD sets true before it begins the copy; apart, shares, turn: see copy_text."""
     plot = PLOTS.get(plot_id)
     if plot is None:
         raise PlotError(f'unknown plot {plot_id!r} (known: {", ".join(sorted(PLOTS))})')
     if plot.get('follows') and module != plot['follows']:
         raise PlotError(f"plot {plot_id} continues the story of {plot['follows']}: it is copied with that story (story_entries)")
-    return _entry(plot_id, plot, slot, root, faction, module, links, sets, keep, before, apart, shares)
+    return _entry(plot_id, plot, slot, root, faction, module, links, sets, keep, before, apart, shares, turn=turn)
 
 
 def hq_start(states):
@@ -1063,7 +1194,7 @@ def hq_sets(states):
     return {var: 'true' if (states or {}).get(ref) else 'false' for var, ref in sorted(HQ_STATES.items())}
 
 
-def hq_entry(slot, root, faction, start, states):
+def hq_entry(slot, root, faction, start, states, turn=None):
     """The headquarters plot as slot `slot`'s own copy for a player whose start (`start`, its story states `states`) comes
     with the headquarters (hq_start), in own companies (faction: the slot's own): the copy answers player.module as that
     start, sets the start's story states (hq_sets), names the slot's faction and its headquarters where the stock script
@@ -1073,10 +1204,10 @@ def hq_entry(slot, root, faction, start, states):
     as the stock script does for player 1 on that start. PlotError when the start does not come with one."""
     if not hq_start(states):
         raise PlotError(f'start {start!r} does not come with the headquarters (story states {states!r})')
-    return entry(HQ, slot, root, faction, start, None, hq_sets(states), HQ_OWN)
+    return entry(HQ, slot, root, faction, start, None, hq_sets(states), HQ_OWN, turn=turn)
 
 
-def own_hq_entry(slot, root, faction, start, states, terran=False):
+def own_hq_entry(slot, root, faction, start, states, terran=False, turn=None):
     """The headquarters plot as slot `slot`'s own copy for ANY start, in own companies: every company has X4's usual way to
     its own headquarters, as player 1's has (hq_entry: the same, for a start that comes with one). None when this game data
     has no such script. terran: the copy is told that this player comes the Terran way: it starts nothing and waits for that
@@ -1084,10 +1215,10 @@ def own_hq_entry(slot, root, faction, start, states, terran=False):
     plot = PLOTS[HQ]
     if not (Path(root) / plot['extension'] / 'md' / plot['file']).is_file():
         return None
-    return entry(HQ, slot, root, faction, start, None, hq_sets(states), HQ_OWN, (HQ_TERRAN,) if terran else None, hq_apart(slot))
+    return entry(HQ, slot, root, faction, start, None, hq_sets(states), HQ_OWN, (HQ_TERRAN,) if terran else None, hq_apart(slot), turn=turn)
 
 
-def shared_hq_entry(slot, root, terran=False):
+def shared_hq_entry(slot, root, terran=False, turn=None):
     """The headquarters plot as slot `slot`'s own copy in one shared company, player 1's (slot 1) too: X4's usual way for every
     player, whatever the start is, each at a point of its own (hq_apart), and share_way at its end. None when this game data has
     no such script. terran: this player's start has the Terran way: the copy waits, as X4 has it, until that way (one in a game)
@@ -1095,7 +1226,8 @@ def shared_hq_entry(slot, root, terran=False):
     plot = PLOTS[HQ]
     if not (Path(root) / plot['extension'] / 'md' / plot['file']).is_file():
         return None
-    return entry(HQ, slot, root, None, SHARED_MODULE, None, hq_sets({}), HQ_OWN, (HQ_TERRAN,) if terran else None, hq_apart(slot) or None, True)
+    return entry(HQ, slot, root, None, SHARED_MODULE, None, hq_sets({}), HQ_OWN, (HQ_TERRAN,) if terran else None, hq_apart(slot) or None, True,
+                 turn)
 
 
 def follow_on(start):
@@ -1103,32 +1235,97 @@ def follow_on(start):
     return sorted(pid for pid, plot in PLOTS.items() if plot.get('follows') == start)
 
 
-def story_entries(story, start, slot, root, faction=None, follow=(), way=None):
+def story_entries(story, start, slot, root, faction=None, follow=(), way=None, shared=False, turn=None):
     """The entries of a slot that plays the story of `start` (story: the catalog's start script) as its own copy, and the
     plots of `follow` that continue it (follow_on), as one set: every copy names the slot's own scripts of the set
     where the stock text names the stock ones (Story_Yaki_P2 waits for GS_Terran1_P2's last step, GS_Terran1_P2 reads
     Story_Yaki_P2's actors), and answers player.module as `start`. The story first, then the plots in the given order
-    (the order the story MD begins them in, within one frame). way (own companies, a start of way_starts): that start's
+    (the order the story MD begins them in, within one frame). way (a start of way_starts): that start's
     story states; the set then ends with the headquarters plot, told that this player comes the Terran way, and with that
-    way itself, so its end hands the station to this player's own headquarters plot."""
+    way itself, so its end hands the station to this player's own headquarters plot. shared: in one shared company: the two
+    in the form of share_way and share_way_end (the first player home gives the station to X4's own script). turn: see copy_text."""
     plot = plot_of(dict(story or {}, id=STORY))
     if plot is None or not START.fullmatch(start or ''):
         raise PlotError(f'not a start script of {start!r}: {story!r}')
     unknown = [pid for pid in follow if pid not in follow_on(start)]
     if unknown:
         raise PlotError(f'{", ".join(unknown)}: no plot that continues the story of {start}')
-    names = {plot['script']: copy_name(plot['script'], slot)}
+    names = {plot['script']: copy_name(plot['script'], slot, turn)}
     ways = [] if way is None else [HQ, TERRAN_WAY]
-    names.update({PLOTS[pid]['script']: copy_name(PLOTS[pid]['script'], slot) for pid in [*follow, *ways]})
+    names.update({PLOTS[pid]['script']: copy_name(PLOTS[pid]['script'], slot, turn) for pid in [*follow, *ways]})
     if len(names) != 1 + len(follow) + len(ways):
         raise PlotError(f'slot {slot}: two copies of one script')
 
     def links(script):
         return {s: n for s, n in names.items() if s != script}
-    return ([_entry(STORY, plot, slot, root, faction, start, links(plot['script']))] +
-            [_entry(pid, PLOTS[pid], slot, root, faction, start, links(PLOTS[pid]['script'])) for pid in follow] +
-            [_entry(pid, PLOTS[pid], slot, root, faction, start, links(PLOTS[pid]['script']),
-                    *((hq_sets(way), HQ_OWN, (HQ_TERRAN,)) if pid == HQ else ()), apart=hq_apart(slot)) for pid in ways])
+    return ([_entry(STORY, plot, slot, root, faction, start, links(plot['script']), turn=turn)] +
+            [_entry(pid, PLOTS[pid], slot, root, faction, start, links(PLOTS[pid]['script']), turn=turn) for pid in follow] +
+            [_entry(pid, PLOTS[pid], slot, root, faction, SHARED_MODULE if shared and pid == HQ else start, links(PLOTS[pid]['script']),
+                    *((hq_sets({} if shared else way), HQ_OWN, (HQ_TERRAN,)) if pid == HQ else ()), apart=hq_apart(slot),
+                    shares=SHARES_WAY if shared else None, turn=turn) for pid in ways])
+
+
+def carried_entries(old, slot, start, root):
+    """A game of one shared company saved before every player had the Terran way as their own: the entries of a slot with a start
+    of way_starts (`old`: as the save names them; player 1's: 'own_plots') with that way behind them: the same copies, whose
+    steps the save holds, each leading to the slot's own next one now, and the new one last. The running game says whether it
+    begins (way_wanted). None for a slot whose copy of the headquarters plot is not the one that waits for that way. The old ones
+    must be this launcher's to make (generate), else PlotError."""
+    waits = [e for e in old if e.get('id') == HQ and e.get('shares') is True and HQ_TERRAN in (e.get('before') or ())]
+    if len(waits) != 1 or any(e.get('id') == TERRAN_WAY for e in old):
+        return None
+    generate(old, root)
+    names = {e['script']: e['copy'] for e in old}
+    names[PLOTS[TERRAN_WAY]['script']] = copy_name(PLOTS[TERRAN_WAY]['script'], slot)
+
+    def again(plot_id, plot, e):
+        way = plot_id in (HQ, TERRAN_WAY)
+        return _entry(plot_id, plot, slot, root, None, e.get('module'), {s: n for s, n in names.items() if s != plot['script']}, e.get('set'),
+                      e.get('keep'), e.get('before'), e.get('apart'), SHARES_WAY if way else e.get('shares'), True if way else None)
+    return ([again(e['id'], plot_of(e), e) for e in old] +
+            [again(TERRAN_WAY, PLOTS[TERRAN_WAY], {'module': start, 'apart': hq_apart(slot) or None})])
+
+
+def alone_entry(e, root):
+    """The headquarters plot's copy `e` of a slot whose other copies end (the place begins anew, the headquarters stays its company's):
+    the same copy under its own name, whose steps the save holds, naming the stock scripts where it named the slot's others, as the
+    copy of a start without a story does (own_hq_entry)."""
+    if not e.get('links'):
+        return e
+    return _entry(e['id'], plot_of(e), e['slot'], root, e.get('faction'), e.get('module'), None, e.get('set'), e.get('keep'), e.get('before'),
+                  e.get('apart'), e.get('shares'), e.get('carried'), e.get('turn'))
+
+
+def kept_copies(slots):
+    """The names of the copies a place keeps from before its player began anew (its company's headquarters): of another turn than the
+    place's own. They go on from the save at every load, also while nobody sits in that place yet."""
+    return {e['copy'] for slot in (slots or {}).values() for e in slot.get('plots') or () if e.get('turn') != slot.get('turn')}
+
+
+def later_names(plots):
+    """{a copy's first name: the name it has} of the copies made for a place that began anew. Our static scripts ask a player's copy by
+    its first name (diplomacy's embassy, research, who brought the Terran station home): name_later gives them these."""
+    return {copy_name(e['script'], e['slot']): e['copy'] for group in (plots or {}).values() for e in group if e.get('turn')}
+
+
+def name_later(out, files, plots):
+    """In the overlay folder `out`: those of `files` that ask a copy by its first name get the name it has; returns them. Each is written
+    anew, never into the file it may share with another overlay (a hard link)."""
+    names, changed = later_names(plots), []
+    if not names:
+        return changed
+    asked = re.compile(rb'(?<!\w)(?:' + b'|'.join(re.escape(n.encode()) for n in sorted(names)) + rb')(?!\w)')
+    for name in sorted(set(files)):
+        path = Path(out) / name
+        if not path.is_file():
+            continue
+        text = path.read_bytes()
+        put = asked.sub(lambda m: names[m.group().decode()].encode(), text)
+        if put != text:
+            path.unlink()
+            path.write_bytes(put)
+            changed.append(name)
+    return changed
 
 
 FIRST_STEPS = ('instantly', 'signal', 'cancel')
@@ -1165,10 +1362,13 @@ def first_plots(data):
 def check_entry(e):
     plot = plot_of(e)
     shares = isinstance(e, dict) and e.get('shares')
-    ok = (plot is not None and type(e.get('slot')) is int and (1 if shares else 2) <= e['slot'] <= 8 and
-          (shares is None or shares is True) and (not shares or (e['id'] == HQ and e.get('faction') is None)) and
+    ok = (plot is not None and type(e.get('slot')) is int and (1 if shares is True or (shares and e.get('carried')) else 2) <= e['slot'] <= 8 and
+          e.get('carried') in (None, True) and (not e.get('carried') or shares == SHARES_WAY) and
+          (shares is None or shares is True or shares == SHARES_WAY) and
+          (not shares or ((e['id'] == HQ or (e['id'] == TERRAN_WAY and shares == SHARES_WAY)) and e.get('faction') is None)) and
           all(e.get(k) == plot[k] for k in ('extension', 'file', 'script', 'cue')) and
-          e.get('copy') == copy_name(plot['script'], e['slot']) and e.get('target') == target(e['id'], e['slot']) and
+          turn_form(e.get('turn')) and not (e.get('turn') and (e.get('carried') or e['slot'] == 1)) and
+          e.get('copy') == copy_name(plot['script'], e['slot'], e.get('turn')) and e.get('target') == target(e['id'], e['slot']) and
           e.get('faction') in (None, f"x4lan_player{e['slot']}") and
           (e.get('module') is None or (isinstance(e['module'], str) and START.fullmatch(e['module']))) and
           (not plot.get('follows') or e.get('module') == plot['follows']) and
@@ -1181,7 +1381,7 @@ def check_entry(e):
               re.fullmatch(r'[0-9a-f]{64}', x[1] or '') for x in e['sources']))
     if ok:
         try:
-            check_links(e.get('links'), plot['script'], e['slot'])
+            check_links(e.get('links'), plot['script'], e['slot'], e.get('turn'))
         except PlotError:
             ok = False
     if not ok:
@@ -1246,7 +1446,7 @@ def generate(entries, root):
             raise PlotError(f"{e['file']}: this PC's game files are not the session's (another game version or set of DLCs: "
                             f"{[x[0] for x in sources]} here, {[x[0] for x in e['sources']]} in the session)")
         made = copy_text(tree, e['script'], e['cue'], e['slot'], e.get('faction'), entry_sets(e, plot), e.get('module'), e.get('links'),
-                         e.get('watch'), e.get('keep'), plot.get('given'), e.get('apart'), e.get('shares'))
+                         e.get('watch'), e.get('keep'), plot.get('given'), e.get('apart'), e.get('shares'), e.get('carried'), e.get('turn'))
         if sha256_text(made) != e['sha256']:
             raise PlotError(f"{e['file']}: the copy made on this PC is not the session's (another launcher version)")
         files[e['target']] = made
@@ -1267,11 +1467,12 @@ def watched(e, root):
     if sources != e['sources']:
         raise PlotError(f"{e['file']}: this PC's game files are not the session's")
     args = (e['script'], e['cue'], e['slot'], e.get('faction'), entry_sets(e, plot), e.get('module'), e.get('links'))
-    if sha256_text(copy_text(tree, *args, e.get('watch'), e.get('keep'), plot.get('given'), e.get('apart'), e.get('shares'))) != e['sha256']:
+    more = (e.get('keep'), plot.get('given'), e.get('apart'), e.get('shares'), e.get('carried'), e.get('turn'))
+    if sha256_text(copy_text(tree, *args, e.get('watch'), *more)) != e['sha256']:
         raise PlotError(f"{e['file']}: the session's copy was made by another launcher version")
     tree, _ = stock_tree(root, plot)
     out = dict(e, watch=WATCH)
-    out['sha256'] = sha256_text(copy_text(tree, *args, WATCH, e.get('keep'), plot.get('given'), e.get('apart'), e.get('shares')))
+    out['sha256'] = sha256_text(copy_text(tree, *args, WATCH, *more))
     return out
 
 

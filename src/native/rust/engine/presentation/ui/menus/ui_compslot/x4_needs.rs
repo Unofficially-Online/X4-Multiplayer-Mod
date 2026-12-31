@@ -21,6 +21,18 @@ pub const HASH: usize = 8;
 pub const CRATE: u32 = 0x2b5b9d8;
 /// OpenLockboxAction.
 pub const LOCKBOX: u32 = 0x2ab9b30;
+/// ToggleLaserTowerAction. The five devices share one execute.
+pub const LASER_TOWER: u32 = 0x2ab9908;
+/// ToggleNavBeaconAction.
+pub const NAV_BEACON: u32 = 0x2ab9ca0;
+/// ToggleResourceProbeAction.
+pub const RESOURCE_PROBE: u32 = 0x2ab9a48;
+/// ToggleSatelliteAction.
+pub const SATELLITE: u32 = 0x2ab9c00;
+/// ToggleSwitchableAction.
+pub const SWITCHABLE: u32 = 0x2ab99a8;
+/// ToggleMatchSpeedAction.
+pub const MATCH_SPEED: u32 = 0x2b848f8;
 /// Crate opening method in the supported image.
 pub const OPEN: usize = 0x84b190;
 /// Vtable index of that method.

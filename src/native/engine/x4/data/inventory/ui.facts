@@ -604,6 +604,7 @@ function ffi_install_weapon_mod  0x1b1980  pin=0  status=proposed  -- UI guard e
 function ffi_learn_blueprint  0x1b4890  pin=0  status=proposed  -- UI guard entry (FFI export LearnBlueprint, group conflict); hooked prefix 7 bytes; pinned, 242 bytes
 function ffi_new_game  0x1b4b60  pin=0  status=proposed  -- UI guard entry (FFI export NewGame, group session); hooked prefix 5 bytes; pinned, 66 bytes
 function ffi_new_multiplayer_game  0x1b4ee0  pin=0  status=proposed  -- UI guard entry (FFI export NewMultiplayerGame, group session); hooked prefix 7 bytes; pinned, 27 bytes
+function ffi_trigger_autosave  0x9f31d0  pin=0  status=proposed  -- UI guard entry (FFI export TriggerAutosave, group session: the export 0x1bcd10 is a move and a jump here); hooked prefix 5 bytes; pinned, 512 bytes
 function ffi_pause_production_module  0x1b5140  pin=0  status=proposed  -- UI guard entry (FFI export PauseProductionModule, group trade); hooked prefix 5 bytes; pinned, 327 bytes
 function ffi_pause_processing_module  0x1b5310  pin=0  status=proposed  -- UI guard entry (FFI export PauseProcessingModule, group trade); hooked prefix 5 bytes; pinned, 306 bytes
 function ffi_quick_dock  0x1b5940  pin=0  status=proposed  -- UI guard entry (FFI export QuickDock, group flight); hooked prefix 11 bytes; pinned, 58 bytes

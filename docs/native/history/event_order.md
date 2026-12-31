@@ -75,3 +75,20 @@ Addresses map to the hotfix build through the build table.
 
 `anim_clock.h` catches a bay's and a production module's animation units up before a due event of their owner is
 delivered, outside every scope.
+
+## 2026-12-31: a run is one source's events of one time (X4MP_EVENT_TIMES)
+
+Two PCs, one with its cockpit radar off: the three pieces of loot of a wreck had the shared numbers N, N+1, N+2 on one
+and N+2, N+3, N+4 on the other, seen 12,700 steps later when they vanished by age (NUMBER_STORE dead_ids unlike once,
+the world's sums alike to the end). In the step that made them both PCs gave the same numbers to the same takers in
+another order (RUNTIME_IDS_ROW sum alike, seq unlike). The event rows of that step: X4 had posted three
+U::MappedBoundsChangedEvent (`0x2ba5990`, from the player's radar, AI::Gravidar `0x10b34c0`) for a sector on one PC
+only, due before the sector's TradeCompletedEvent (`0x2baaaf0`), and a run took the time of its source's first event: the
+trade and the two cues that hear it came before the loot there, behind it on the other PC. Eight of the first 46 steps
+handed the shared events out in another order that way.
+
+Now a source's events of another time are a run of their own. An event only one PC has can no longer move a shared one:
+it is a run of its own, or stands beside shared ones of the same source and time, which keep their FIFO order. Events of
+one source stay in time order, as X4 keeps them; between them stand those of other sources that fell due in between.
+split= counts the runs begun for a change of time (each PC's own number). X4MP_EVENT_TIMES=0, the host's, is the old
+order.

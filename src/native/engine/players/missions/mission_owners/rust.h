@@ -137,6 +137,8 @@ volatile int64_t *x4mpp_state_mpp_notice_scoped(void);
 #define mpp_notice_scoped (*x4mpp_state_mpp_notice_scoped())
 volatile int64_t *x4mpp_state_mpp_notice_param(void);
 #define mpp_notice_param (*x4mpp_state_mpp_notice_param())
+volatile int64_t *x4mpp_state_mpp_notice_other(void);
+#define mpp_notice_other (*x4mpp_state_mpp_notice_other())
 volatile int64_t *x4mpp_state_mpp_notice_deeds1(void);
 #define mpp_notice_deeds1 (*x4mpp_state_mpp_notice_deeds1())
 unsigned *x4mpp_state_mpp_camera_by(void);

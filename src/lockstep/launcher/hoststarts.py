@@ -12,6 +12,7 @@ player: its slots get the ship, place and kit.
 The table comes from this PC's game data (gamedata.unpack: the installed DLCs), every start's own name from the game's
 English text (the page shows X4's own text in the player's language: ReadText of the start's name reference)."""
 from pathlib import Path
+import json
 import re
 import threading
 
@@ -388,6 +389,42 @@ def others_rows(rows, row):
     if where:
         return [r for r in rows or () if r.get('universe') == where and r.get('others')]
     return [r for r in rows or () if (not r.get('galaxy') or r.get('players')) and not r.get('universe')]
+
+def given_starts(rows, start):
+    """The ids of the starts the other players of a game with this start may pick, for its manifest ('starts'): others_rows
+    without the editor's blank templates (customstarts.lobby_picks refuses them). None without a table or its row."""
+    from . import customstarts
+    row = find(rows, start) if isinstance(rows, (list, tuple)) else None
+    return None if row is None else [r['id'] for r in others_rows(rows, row) if r['id'] not in customstarts.EDITOR_BASES]
+
+
+MANIFEST_ROOM = 12000   # bytes; the lobby server refuses a game whose manifest is over 16 KiB (master/games.py)
+
+
+def with_starts(manifest, rows, start):
+    """manifest with the list of given_starts, left out where it would grow over MANIFEST_ROOM (a host with many mods that
+    bring starts): the game opens all the same, and its friends see what they see over an older host."""
+    given = given_starts(rows, start)
+    full = manifest if given is None else {**manifest, 'starts': given}
+    return full if len(json.dumps(full, separators=(',', ':')).encode('utf-8')) <= MANIFEST_ROOM else manifest
+
+
+def not_given(rows, manifest):
+    """{id: why} of this PC's starts that the host's game cannot give, by its manifest: a start of a DLC pack the game runs
+    without ('dlcs'), and whatever is not on the host's list ('starts'; a host before 0.29.8 sends none). The host drops
+    such a pick, so its player is told before anything loads (31 Dec: a Terran start picked at a server without packs)."""
+    from . import game as x4game
+    manifest = manifest if isinstance(manifest, dict) else {}
+    runs, given = manifest.get('dlcs'), manifest.get('starts')
+    where = 'this server' if manifest.get('server') is True else "the host's game"
+    out = {}
+    for row in rows or ():
+        if row.get('dlc') and isinstance(runs, dict) and row['dlc'] not in runs:
+            out[row['id']] = f"Needs {x4game.dlc_names([row['dlc']])}, which {where} does not run"
+        elif isinstance(given, list) and row['id'] not in given:
+            out[row['id']] = f'{where[0].upper()}{where[1:]} does not have this start'
+    return out
+
 
 # A GALAXY START (a game mod's own start, docs/MODS.md "The mod's own starts"): slot 1 is that start exactly as X4 makes it
 # in single player (the capture runs X4's own new game with it: its fleets, stations, crews, known space and story parts

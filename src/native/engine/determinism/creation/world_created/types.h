@@ -16,7 +16,11 @@
 #define CREATED_TICK_SHIFT 40u
 #define CREATED_TICK_LIMIT 0x7fffffULL
 #define CREATED_HASH_MASK 0xffffffffffULL
+/* A frame's list of notes: this many at first and at each growth (4 MiB), and the new Components one frame may keep.
+ * X4's fight scripts make a script group for every enemy a ship sees and drop it at once: 456,000 in one step with
+ * 1,400 ships in battle (players' game, 31 Dec). */
 #define CREATED_PENDING 262144u
+#define CREATED_NOTES (1u << 24) /* the list's address range: it never grows past this */
 /* live identities: a long session grows about 0.34 a tick */
 #define CREATED_LIVE 524288u
 #define CREATED_INDEX (CREATED_LIVE * 2u)

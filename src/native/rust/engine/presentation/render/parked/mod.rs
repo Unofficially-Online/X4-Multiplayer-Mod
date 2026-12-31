@@ -8,6 +8,7 @@ mod branch_set;
 mod c_api;
 mod copies_filter;
 mod lua_export;
+pub(crate) mod rest;
 mod session_arm;
 mod state;
 mod status_write;

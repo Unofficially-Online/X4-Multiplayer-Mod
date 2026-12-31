@@ -62,6 +62,8 @@ pub struct Call {
     pub seen_position: Cell<i32>,
     /// The perform ran in an apply (uics_ran).
     pub ran: Cell<i32>,
+    /// X4's answer to that perform; a control position's is not kept (uics_did).
+    pub did: Cell<i32>,
     /// The last class decided on (uics_last; the status row).
     pub last: Cell<u32>,
 }
@@ -150,6 +152,12 @@ pub struct Counts {
     pub bomb_applied: AtomicI64,
     /// Bomb actions stale (uics_bomb_stale).
     pub bomb_stale: AtomicI64,
+    /// Devices and match speed switched (uics_switch_applied).
+    pub switch_applied: AtomicI64,
+    /// Switches stale (uics_switch_stale).
+    pub switch_stale: AtomicI64,
+    /// Switches X4 was asked for and refused (uics_switch_refused).
+    pub switch_refused: AtomicI64,
 }
 
 /// Test seams: each in place of X4's function or the guard's trampoline when set (C tests only).
@@ -233,6 +241,7 @@ pub static STATE: State = State {
         expected: Cell::new(0),
         seen_position: Cell::new(0),
         ran: Cell::new(0),
+        did: Cell::new(0),
         last: Cell::new(0),
     },
     shadow: Shadow { words: Cell::new([0; 1 + SHADOW_SLOTS]), action: Cell::new(Address::NULL) },
@@ -276,6 +285,9 @@ pub static STATE: State = State {
         talks_taken: ZERO,
         bomb_applied: ZERO,
         bomb_stale: ZERO,
+        switch_applied: ZERO,
+        switch_stale: ZERO,
+        switch_refused: ZERO,
     },
     seams: Seams {
         lua_original: Cell::new(None),

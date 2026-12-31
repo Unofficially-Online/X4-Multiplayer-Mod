@@ -9,6 +9,7 @@ mod claims;
 mod claims_encode;
 mod entity_read;
 mod faction_arm;
+mod fleets_find;
 mod lua_export;
 mod parts_write;
 mod passes_verify;

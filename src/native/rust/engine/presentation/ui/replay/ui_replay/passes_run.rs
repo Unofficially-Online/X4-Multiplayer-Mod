@@ -29,6 +29,10 @@ pub fn pass(tick: u64) -> bool {
     if c_api::failed() {
         return fail(STATE.why.get());
     }
+    // before the install below: the guard stood in for these hooks in the wait
+    if !c_api::guard_end_wait() {
+        return fail(CText::of(c"ui_guard_wait"));
+    }
     if tick > c_api::pilot_stop() {
         STATE.stopped.set(1);
         c_api::plot_restore();

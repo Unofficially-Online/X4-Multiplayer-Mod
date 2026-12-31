@@ -53,7 +53,8 @@ RETRY_KINDS = ('HOST', 'JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')   # a failed o
 # session, an invite code); JOIN<k> is a kit server's start picker (lobby.py, steamplay.py).
 SIMPLE_REQUESTS = ('BROWSE', 'START', 'READY', 'CANCEL', 'COPY', 'LEAVE', 'JOIN', 'HOST', 'FIREWALL', 'SINGLEPLAYER',
                    'STEAMRESTART', 'OPENLOG', 'OPENSAVES', 'CHANGESAVESDIR', 'RESETSAVESDIR', 'COPYREPORT',
-                   'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS', 'MPPROFILE', 'OPENUPDATE', 'CHECKUPDATE')
+                   'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS', 'MODPAGE', 'MPPROFILE', 'OPENUPDATE',
+                   'CHECKUPDATE')
 SWITCH_REQUESTS = ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING', 'FRAMEGEN', 'WEBMAP')   # KIND|<0/1>
 # MPPROFILE: the Steam-started X4's 'Restart in the multiplayer profile' (host-norestart): X4 starts again once, on the
 # Multiplayer page of its multiplayer profile, with no request: hosting and joining need no restart from there.
@@ -63,6 +64,7 @@ SWITCH_REQUESTS = ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOAD
 # DLC|<DLC id>|on or DLC|<DLC id>|off: a DLC pack of the next new game hosted here (dlcs.py), kept as the mods are.
 # GETMODS: a joiner's "Get this game's mods" (workshop.py): Steam subscribes the player to the game's Workshop items,
 # then X4 fetches them itself at a start with its Workshop sync (the backend's workshop_sync, else the player's start).
+# MODPAGE: the Workshop page, in Steam, of the first mod that is still missing.
 MOD_FOLDER = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\- ]{0,79}')
 # RESTART: the host's /restart after the session ended or Restart from the last save (rejoin.Watch.restart): every
 # player back in the newest save; RESTART|back=N (parse_request): /restart -N, the N-th save of the game, newest first
@@ -746,16 +748,31 @@ class State:
 
     def set(self, phase, lines, **fields):
         """A new phase and lines; fields replace the earlier ones (the sticky ones stay, unless named)."""
-        limit = ERROR_LINE_MAX_CHARS if phase == 'error' else LINE_MAX_CHARS
-        lines = tuple(str(line)[:limit] for line in lines if line is not None)[:LINES_MAX]
-        fields = clean_value({**self.sticky, **fields})
-        with self.lock:
+        lines = self.cut(phase, lines)
+        fields = clean_value(fields)
+        with self.lock:   # the sticky ones as they are now: one that changes meanwhile (the word on a report) is not put back
+            fields = {**self.sticky, **fields}
             if (phase, lines, fields) == (self.phase, self.lines, self.fields):
                 return
             self.stamp += 1
             self.phase = phase
             self.lines = lines
             self.fields = fields
+
+    @staticmethod
+    def cut(phase, lines):
+        limit = ERROR_LINE_MAX_CHARS if phase == 'error' else LINE_MAX_CHARS
+        return tuple(str(line)[:limit] for line in lines if line is not None)[:LINES_MAX]
+
+    def say(self, lines, only=None):
+        """Other lines, and nothing else: the phase and the fields stay as they are at that moment, not as somebody read them some
+        seconds before. only: while the lines are still these."""
+        with self.lock:
+            lines = self.cut(self.phase, lines)
+            if lines == self.lines or (only is not None and self.lines != self.cut(self.phase, only)):
+                return
+            self.stamp += 1
+            self.lines = lines
 
     def update(self, **fields):
         """Change some fields and keep the phase and lines (players coming, a ping); None takes a field away."""
@@ -1068,6 +1085,13 @@ def relay_only(config, environ=None):
     return bool(getattr(config, 'relay_only', False)) or environ.get(RELAY_ONLY_ENV, '').strip() == '1'
 
 
+def host_address(config=None):
+    """The address a host's lobby and its own relay listen on: every one. A server whose players all come over the lobby
+    server's relay listens to its own PC alone: nobody else asks here, and Windows' firewall has nothing to ask about them."""
+    from . import netkit
+    return '127.0.0.1' if netkit.server_slot() and relay_only(config) else '0.0.0.0'
+
+
 class Cancelled(Exception):
     """The player cancelled, or the flow ended: a job unwinds and cleans up."""
 
@@ -1076,6 +1100,8 @@ COMMAND_POLL_S = 0.1   # how often a job waiting for a request looks at its queu
 LOADING_POLL_S = 0.2
 RESTART_NOTICE_S = 4   # the page shows why X4 closes this long before it quits (state field quit_after)
 # What a player does where the launcher cannot start X4's Workshop sync itself (workshop.py's text).
+MODS_PAGE_LINE = "Open its Workshop page, press Subscribe there, then press Get this game's mods again."
+MODS_AGAIN_LINE = "Press Get this game's mods to try it once more."
 MODS_BY_X4_LINE = ("X4 fetches Workshop mods itself when it starts in your own profile: close X4, start it from Steam "
                    "(Single-player if Steam's Play starts X4 Online), wait for its Workshop sync, then join again.")
 # The Steam-started X4's notice before it restarts for a host, a join or a continue (docs/NETPLAY.md "Second X4 and
@@ -1211,12 +1237,15 @@ class Job:
                           f'for at most {BUSY_S} s')
         if now - self.busy['since'] >= BUSY_S:
             return False
-        _, phase, lines, fields = self.flow.state.view()
-        self.show(phase, *BUSY_LINES, **fields)
+        lines = self.flow.state.view()[2]
+        self.moved()
+        if self.current():
+            self.flow.state.say(BUSY_LINES)
         self.sleep(seconds)
         self.busy['last'] = time.monotonic()
-        if self.flow.state.view()[2] == BUSY_LINES:
-            self.show(phase, *lines, **fields)
+        self.moved()
+        if self.current():
+            self.flow.state.say(lines, only=BUSY_LINES)
         return True
 
     def command(self, timeout=0.0):
@@ -1504,6 +1533,28 @@ LOBBY_PAUSE_S = {'started': 1.5, 'ended': 10}
 # Dec). Once the server has refused this one (crowded), it looks again after a pause, but not when every joiner is ready:
 # then nobody has steps to tell, and the Start is still heard at once.
 LOBBY_CROWDED_S = (2, 4)
+
+
+class Refusals:
+    """How often the server refused this launcher as one too many from its address, for the log alone: a row at the first one and
+    the number at every Start, 0 too. The short waits write nothing, so a game that came through did not say whether it had met
+    one (30 Dec, eight launchers behind one address)."""
+
+    def __init__(self, log):
+        self.log, self.count, self.lock = log, 0, threading.Lock()
+
+    def note(self):
+        with self.lock:
+            self.count += 1
+            is_first = self.count == 1
+        if is_first:
+            self.log('netplay: the server refused a request for the first time (too many at once from this address): asked again')
+
+    def at_start(self):
+        """The Start is here; what comes behind it counts for the next one."""
+        with self.lock:
+            count, self.count = self.count, 0
+        self.log(f'netplay: requests refused before this Start (too many at once from this address): {count}')
 
 
 def crowded(client):
@@ -1995,6 +2046,7 @@ class Flow:
             )
             self.state.stick(update_check=self.update_checker.snapshot())
         self.lock = threading.RLock()
+        self.refusals = Refusals(self.log)
         self.job = None
         self.starts = queue.Queue()
         self.handover = None              # the Steam helper: the request X4 is started again for (backend.restart_for)
@@ -2013,6 +2065,9 @@ class Flow:
         # Send report (docs/NETPLAY.md "Problem reports"): the game a report belongs to (its id and this PC's slot,
         # kept in .local across X4's restarts), the report being made, what the other players of the game sent.
         self.report_busy = False
+        self.report_say = threading.Lock()   # the page's word on it: report_word, report_told, report_end
+        self.report_going = None             # the state field report while one is made and sent
+        self.report_told_at = 0.0
         self.report_code = ''
         self.game_now = None
         self.others_reported = {}         # slot -> why, of the game_now
@@ -2030,6 +2085,7 @@ class Flow:
         # The game's mods (mods.py): the Host form's Mods rows; a joiner's missing Workshop items (GETMODS)
         self.mods_wanted = []
         self.mods_busy = False
+        self.mods_stop = threading.Event()   # the page's Cancel while they are fetched
         self.refused_saves = set()   # ids of the saves a CONTINUE of this launcher could not go on from (nethost)
         self.named_saves = set()     # ids of the earlier saves it found instead
         self._mods_lock = threading.RLock()
@@ -2776,15 +2832,17 @@ class Flow:
         """GETMODS, the player's own click every time: (1) Steam subscribes this player to the game's Workshop items
         (workshop.run_child: a child process with the player's own steam_api64.dll; nothing is unsubscribed); (2) X4
         fetches them ITSELF at a start with its Workshop sync (workshop.py's text: Steam never downloads X4's items): the
-        backend's workshop_sync does that where it can (the helper: the page's X4 closes, the player's own X4 starts from
-        its folder, the items are awaited in X4's extensions folder), else the page says to start X4 from Steam once.
-        Then the page offers Try again (the join)."""
+        backend's workshop_sync does that where it can (the page's X4 closes, the player's own X4 starts from its folder,
+        the items are awaited in X4's extensions folder), else the page says to start X4 from Steam once. Then the page
+        offers Try again (the join). What Steam refuses, or X4 does not bring, is one line with the mod's Workshop page
+        (MODPAGE)."""
         from . import workshop
         items = list(self.mods_wanted)
         install = self.x4_install()
         if not items or install is None or self.mods_busy:
             return
         self.mods_busy = True
+        self.mods_stop.clear()
         listed = ', '.join(workshop.names(items))
         retry = self.retry_text
         request = parse_request(retry) if retry else None
@@ -2792,43 +2850,75 @@ class Flow:
         self.state.set('preparing', (f'Steam: subscribing you to {listed}...',), progress={'what': 'mods', 'done': 0.0})
 
         def fetching(line):
-            self.state.set('preparing', (f"Steam: subscribed. X4 is fetching the game's mods: {listed}"[:LINE_MAX_CHARS],
-                                         line[:LINE_MAX_CHARS]), progress={'what': 'mods', 'done': 0.5})
+            self.state.set('preparing', (f"X4 fetches the game's mods: {listed}"[:LINE_MAX_CHARS], line[:LINE_MAX_CHARS]),
+                           progress={'what': 'mods', 'done': 0.5})
+
+        def failed(line, left=None):
+            """left: what is still missing, first the one whose Workshop page helps; None: only another try does."""
+            self.log(f'netplay: Workshop: {line}')
+            if self.mods_stop.is_set():   # Cancel: the page is idle already
+                return
+            self.mods_wanted = left or items
+            self.state.stick(mods_get={'items': self.mods_wanted, 'text': MODS_PAGE_LINE if left else MODS_AGAIN_LINE,
+                                       'page': left[0]['name'][:LINE_MAX_CHARS] if left else None})
+            self.state.set('error', (line[:ERROR_LINE_MAX_CHARS],), **again)
 
         def run():
             try:
                 try:
-                    done = workshop.run_child(install, [item['workshop'] for item in items],
-                                              on_row=lambda data: self.log(f'netplay: Workshop: {data}'))
-                except workshop.WorkshopError as error:
-                    self.state.set('error', (f"Steam did not subscribe you to the game's mods: {str(error)[:LINE_MAX_CHARS]}",
-                                             "Open the mods' Workshop pages in Steam and press Subscribe: "
-                                             + ', '.join(f"steam://url/CommunityFilePage/{item['workshop']}" for item in items),
-                                             MODS_BY_X4_LINE))
+                    answer = workshop.run_child(install, [item['workshop'] for item in items],
+                                                on_row=lambda data: self.log(f'netplay: Workshop: {data}'),
+                                                cancelled=self.mods_stop)
+                except (OSError, workshop.WorkshopError) as error:
+                    failed(f"Steam did not subscribe you to the game's mods: {error}", items)
                     return
-                self.log(f"netplay: Workshop: subscribed now {done or 'none'} (the rest were already)")
+                refused = [item for item in items if item['workshop'] in answer['refused']]
+                if refused:
+                    code = answer['refused'][refused[0]['workshop']]
+                    failed(f"Steam did not subscribe you to {refused[0]['name']}: {workshop.result_words(code)}.",
+                           refused + [item for item in items if item not in refused])
+                    return
+                self.log(f"netplay: Workshop: subscribed to {', '.join(answer['subscribed']) or 'none'}, no answer for "
+                         f"{', '.join(answer['silent']) or 'none'}")
                 sync = getattr(self.backend, 'workshop_sync', None)
                 if not callable(sync):
                     self.mods_wanted = []
                     self.state.stick(mods_get=None)
-                    self.state.set('error', (f'Steam: subscribed to {listed}.'[:LINE_MAX_CHARS], MODS_BY_X4_LINE), **again)
+                    self.state.set('error', (f'Steam was asked for {listed}.'[:LINE_MAX_CHARS], MODS_BY_X4_LINE), **again)
                     return
                 fetching('X4 fetches Workshop mods itself when it starts.')
                 try:
-                    sync(install, items, fetching)
+                    sync(install, items, fetching, cancelled=self.mods_stop.is_set)
                 except workshop.WorkshopError as error:
-                    self.log(f'netplay: Workshop: X4 did not fetch them: {error}')
-                    self.state.set('error', (f"X4 did not fetch the game's mods: {str(error)[:LINE_MAX_CHARS]}",
-                                             MODS_BY_X4_LINE), **again)
+                    failed(f"X4 did not fetch the game's mods: {error}", error.items)
                     return
                 self.log(f'netplay: Workshop: X4 installed {listed}')
                 self.mods_wanted = []
                 self.state.stick(mods_get=None)
                 self.state.set('error', (f"The game's mods are installed: {listed}."[:LINE_MAX_CHARS],
                                          'Press Try again to join the game.' if again else 'Join the game again.'), **again)
+            except (Exception, SystemExit) as error:   # noqa: BLE001 - never a page that waits for ever
+                failed(f"The game's mods were not fetched: {type(error).__name__}: {error}")
             finally:
                 self.mods_busy = False
         threading.Thread(target=run, name='netplay-workshop', daemon=True).start()
+
+    def open_mod_page(self):
+        """MODPAGE: the Workshop page, in the player's Steam, of the first mod that is still missing."""
+        import webbrowser
+
+        from . import mods
+        item = str(self.mods_wanted[0].get('workshop') or '') if self.mods_wanted else ''
+        if not mods.WORKSHOP_ID.fullmatch(item):
+            return
+        try:
+            opened = webbrowser.open(f'steam://url/CommunityFilePage/{item}')
+        except Exception as error:   # noqa: BLE001 - a line for the page, never a failed request
+            self.log(f'netplay: MODPAGE {item}: {type(error).__name__}: {error}')
+            opened = False
+        self.log(f"netplay: MODPAGE {item}: {'opened' if opened else 'not opened'}")
+        if not opened:
+            self.note(f'Steam did not open the page of Workshop item {item}.')
 
     # saved games (savedgames.py): the page's "Continue a game", and the name a continued game matches its slots by
     def chat_name(self):
@@ -3064,6 +3154,9 @@ class Flow:
                 self.log('netplay: GETMODS while a game is being hosted or joined: Cancel first')
                 return
             self.get_mods()
+            return
+        if request.kind == 'MODPAGE':
+            self.open_mod_page()
             return
         if request.kind == 'FIREWALL':
             # Windows' elevation prompt waits for the player: not in the thread that answers the page (a Steam-started
@@ -3385,9 +3478,8 @@ class Flow:
 
     def note(self, line):
         """One more line under the page's current lines (the phase and the rest of the state stay)."""
-        _stamp, phase, lines, fields = self.state.view()
-        kept = [text for text in lines if not str(text).startswith('Windows Firewall')][:LINES_MAX - 1]
-        self.state.set(phase, [*kept, line], **fields)
+        kept = [text for text in self.state.view()[2] if not str(text).startswith('Windows Firewall')][:LINES_MAX - 1]
+        self.state.say([*kept, line])
 
     def clear_rejoin(self):
         """Drop ended-round auto-resync state once the player cancels, browses, or leaves a failed restart."""
@@ -3400,6 +3492,7 @@ class Flow:
         """CANCEL: the job unwinds in its thread (it leaves or deletes its game there); the page is idle at once."""
         job = self.job
         self.job = None
+        self.mods_stop.set()
         if self.restarting and self.state.phase == 'restart':
             self.log('netplay: the restart was cancelled: X4 stays')
         self.handover = None
@@ -3606,10 +3699,8 @@ class Flow:
         self.note('Saves folder reset to the default location.')
 
     def help_lines(self):
-        """What to try after a host or join that stood still, and where the log is."""
-        where = self.log_path()
-        return ('Try again. If it happens again, start "X4 Online" from its shortcut, and send us the log:',
-                str(where) if where else "the launcher's log (helper.log in the X4 Online folder).")
+        """What to try after a host or join that stood still. Never a file to send: a log holds names, a report leaves them out."""
+        return ('Try again. If it happens again, press Send report on this page, then start "X4 Online" from its shortcut.',)
 
     # problem reports (report.py; docs/NETPLAY.md "Problem reports")
     REPORT_POLL_S = 60             # the master is asked this often which players of the game sent a report ...
@@ -3787,8 +3878,19 @@ class Flow:
         if kind != 'checking':
             self.log(f'netplay: the split from step {start} ' + ('matched again: the game is in sync' if kind == 'healed' else
                                                                  f'is a real desync ({why or "apart"})'))
+        if kind == 'apart':
+            self.first_world(start)   # a split behind one that healed: another step than trouble_desync's
         if self.desync_tick is not None:
             self.state.stick(trouble=self.trouble_fields())
+
+    def first_world(self, tick):
+        """The game parted at `tick`: X4's world files around it stay for a report by hand, hours later (firstworld.py)."""
+        from . import firstworld
+        with self.lock:
+            keeper = getattr(self, 'world_keeper', None)
+            if keeper is None:
+                keeper = self.world_keeper = firstworld.Keeper(self.report_sources, self.log, self.DESYNC_POLL_S, self.session_over)
+        keeper.unlike(tick)
 
     def trouble_fields(self, **fields):
         """The state's trouble (a desync): the first step, the report's state, and the split rule's verdict."""
@@ -3839,6 +3941,7 @@ class Flow:
                 return
             self.desync_tick = tick
         job = self.start_desync_report(tick, source, row)
+        self.first_world(tick)
         self.host_problem('desync', tick)   # this PC's record of it to the game's host (hostreports.py)
         self.log(f'netplay: the desync at step {tick} was seen ({source}): '
                  + ('the desync report is made and sent now' if job is not None else 'the page offers Send report'))
@@ -3879,6 +3982,7 @@ class Flow:
             client = module.MasterClient(self.config.master_url)
         except (ValueError, TypeError):
             return
+        client.on_refused = self.refusals.note
         started = time.time()
         try:
             while (self.game_now or {}).get('game_id') == game_id and time.time() - started < self.REPORT_WATCH_S:
@@ -3896,19 +4000,53 @@ class Flow:
             if self.report_watching == game_id:
                 self.report_watching = None
 
+    REPORT_TOLD_S = 1.0      # the page hears how far a report is at most this often
+    REPORT_COPY_S = 0.5      # the page waits this long for the clipboard to have the code
+
     def send_report(self, request):
-        """REPORT: the report is made and sent in a thread of its own (it takes seconds); the page shows the state
-        field report: sending, then sent (its code), saved (the Desktop, no server) or failed."""
+        """REPORT: the report is made and sent in a thread of its own (it takes seconds, on a slow line minutes); the page shows
+        the state field report: sending (step: making, what is being done; sending, the MB out and in all; answer, all is out),
+        then sent (its code), kept (in the queue, it goes by itself), saved (the Desktop, no server) or failed. One at a time:
+        a second press is answered on the page (again)."""
         with self.lock:
-            if self.report_busy:
-                self.log('netplay: REPORT while a report is being made (ignored)')
-                return
+            busy = self.report_busy
             self.report_busy = True
-        self.state.stick(report={'state': 'sending'})
+        if busy:
+            self.log('netplay: REPORT while a report is being made (ignored)')
+            self.report_word(again=True)
+            return
+        with self.report_say:
+            self.report_going = {'state': 'sending', 'step': 'making'}
+            self.state.stick(report=dict(self.report_going))
         threading.Thread(target=self.report_main, args=(request,), name='netplay-report', daemon=True).start()
+
+    def report_word(self, **fields):
+        """More about the report on its way, on the page at once; nothing once it has its end (report_end)."""
+        with self.report_say:
+            if self.report_going is None:
+                return
+            self.report_going.update(fields)
+            self.report_told_at = time.monotonic()
+            self.state.stick(report=dict(self.report_going))
+
+    def report_told(self, step, **fields):
+        """report.make_and_send's tell: every new step at once, the numbers in it REPORT_TOLD_S apart."""
+        going = self.report_going
+        if going is None or going.get('step') == step and time.monotonic() - self.report_told_at < self.REPORT_TOLD_S:
+            return
+        self.report_word(step=step, **fields)
+
+    def report_end(self, result):
+        """The report's last word on the page; from now on the next one may be asked for."""
+        with self.report_say:
+            self.report_going = None
+            self.state.stick(report=result)
+        with self.lock:
+            self.report_busy = False
 
     def report_main(self, request):
         from . import report
+        outcome = None
         try:
             sources = self.report_sources()
             if sources is None:
@@ -3929,18 +4067,44 @@ class Flow:
                 outcome = report.make_and_send(sources, meta, names=request.on, master=master,
                                                master_url=self.config.master_url or '', log=self.log,
                                                errors=master_error_types(self.net),
-                                               keep_usernames=self.report_name_on())
+                                               keep_usernames=self.report_name_on(), tell=self.report_told)
                 result = self.report_result(outcome)
-                if outcome.state == 'sent':
-                    self.send_whole_logs(sources, meta, outcome, request.on)
         except Exception as error:   # noqa: BLE001 - the page must hear of it
             import traceback
             self.log(f'netplay: the report failed: {type(error).__name__}: {error}\n' + traceback.format_exc()[-1500:])
             result = {'state': 'failed', 'why': f'The report could not be made ({type(error).__name__}).'}
-        finally:
-            with self.lock:
-                self.report_busy = False
-        self.state.stick(report=result)
+        self.report_end(result)
+        if outcome is not None and outcome.state == 'sent':   # behind the page's word: nothing here can keep it from the player
+            try:
+                self.send_whole_logs(sources, meta, outcome, request.on)
+            except Exception as error:   # noqa: BLE001 - the report itself is sent
+                self.log(f'netplay: the whole log of {outcome.code} was not queued ({type(error).__name__}: {error})')
+
+    def report_copy(self, code):
+        """The code to the clipboard in a thread of its own: Windows asks the program that filled it last, and one that stands
+        still would keep the page's word back for as long."""
+        def copy():
+            try:
+                self.backend.clipboard_set(code)
+            except Exception:   # noqa: BLE001 - Copy on the page does it again
+                pass
+        thread = threading.Thread(target=copy, name='netplay-report-copy', daemon=True)
+        thread.start()
+        thread.join(self.REPORT_COPY_S)
+
+    def report_arrived(self, code, entry):
+        """A report kept by hand went out of the queue by itself: the page that said so has its code now. No code: the server had
+        it already, and its answer was lost (report.arrived)."""
+        with self.report_say:
+            shown = self.state.sticky.get('report') or {}
+            if self.report_going is not None or shown.get('state') != 'kept':
+                return
+            if not code:
+                self.state.stick(report={'state': 'there'})
+                return
+            self.report_code = code
+            self.state.stick(report={'state': 'sent', 'code': code, 'what': str(entry.get('what') or 'the logs'), 'later': True,
+                                     'linked': bool((entry.get('meta') or {}).get('game'))})
 
     def send_whole_logs(self, sources, meta, outcome, names):
         """Send report's whole X4 logs (the running X4's, or the last game's), after its zip: queued with its code and
@@ -3971,16 +4135,13 @@ class Flow:
         what = outcome.manifest.summary() if outcome.manifest else ''
         if outcome.state == 'sent':
             self.report_code = outcome.code
-            try:
-                self.backend.clipboard_set(outcome.code)
-            except Exception:   # noqa: BLE001 - Copy on the page does it again
-                pass
+            self.report_copy(outcome.code)
             if outcome.others:
                 self.others_seen(outcome.others)
             return {'state': 'sent', 'code': outcome.code, 'what': what,
                     'linked': bool((self.game_now or {}).get('game_id'))}
         if outcome.state == 'kept':   # the server did not answer: in the queue, sent when it answers (report.keep_manual)
-            return {'state': 'kept', 'what': what, 'why': outcome.why}
+            return {'state': 'kept', 'what': what, 'why': outcome.why, **({'slow': True} if outcome.slow else {})}
         return {'state': 'saved', 'path': outcome.path, 'name': Path(outcome.path).name, 'what': what,
                 'why': outcome.why}
 
@@ -4014,6 +4175,8 @@ class Flow:
         self.start_host_reports(folder)
         if folder is None:   # a launcher without logs to send: no setting, no notice
             return
+        if any(entry and entry.get('manual') and not entry.get('code') for _path, entry in report.queued(folder)):
+            self.state.stick(report={'state': 'kept', 'waiting': True})   # one by hand is left from an earlier start
         self.publish_report_auto()
         self.publish_report_name()
         self.publish_report_save()
@@ -4581,9 +4744,13 @@ class Flow:
                                      may_send=lambda: not self.playing() and not rejoin.resync_heard()
                                      and (self.report_settings['auto'] or not auto),
                                      logs=logs, only=lambda entry: auto or bool(entry.get('manual')),
-                                     saves_allowed=self.save_reports_on)
+                                     saves_allowed=self.save_reports_on,
+                                     there=lambda entry: self.report_arrived('', entry) if entry.get('manual') else None)
         finally:
             self.auto_sending = False
+        for code, entry in sent:
+            if entry.get('manual'):
+                self.report_arrived(code, entry)
         if sent:
             code, entry = sent[-1]
             self.report_settings['last'] = {'code': code, 'kind': (entry.get('meta') or {}).get('kind', ''),
@@ -4889,7 +5056,7 @@ class Flow:
         if module is None:
             return None, 'This launcher has no master client: LAN games only.'
         client = module.MasterClient(url)
-        client.while_busy = self.while_busy
+        client.while_busy, client.on_refused = self.while_busy, self.refusals.note
         try:
             if ask:
                 ask(client, client.health)
@@ -5179,8 +5346,8 @@ class Backend:
         """The launcher profile whose X4's Extensions page is this player's (dlcs.look); None: presses there do not count."""
         return None
 
-    # A backend that can start X4's own Workshop sync has workshop_sync(install, items, say): the page's X4 closes, the
-    # player's own X4 starts from its folder, and it returns once every item ([{workshop, name, version}]) is in X4's
+    # A backend that can start X4's own Workshop sync has workshop_sync(install, items, say, cancelled): the page's X4 closes,
+    # the player's own X4 starts from its folder, and it returns once every item ([{workshop, name, version}]) is in X4's
     # extensions folder (workshop.WorkshopError else); say(line) for the page. Without it the page tells the player.
 
     def work_folder(self):

@@ -185,8 +185,10 @@ pub const WINDOW_TICKS: u64 = 24;
 pub const RING: usize = 64;
 /// Most slots.
 pub const SLOTS: u32 = 8;
-/// Most claims staged for one tick: what comes in at one, `SLOTS` times `CLAIMS_MAX`.
-pub const STAGED_MAX: usize = 112;
+/// Most hits in one section that are named by their shot's touch (C's `hit_native/names.h`).
+pub const NAMED_MAX: usize = 32;
+/// Most claims staged for one tick: what comes in at one, `SLOTS` times both.
+pub const STAGED_MAX: usize = SLOTS as usize * (CLAIMS_MAX + NAMED_MAX);
 /// Most consumed projectile keys kept.
 pub const CONSUMED_CAP: usize = 4096;
 /// One unit of a claimed point, millimetres (1/8 m).

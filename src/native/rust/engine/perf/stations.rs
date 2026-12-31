@@ -7,11 +7,11 @@ use x4::c::lua_State;
 use x4::lua::Lua;
 use x4::net;
 
-use crate::determinism::attention::plot_traffic;
-use crate::determinism::creation::{own_numbers, sign_order};
+use crate::determinism::attention::{plot_traffic, traffic_tells};
+use crate::determinism::creation::{dead_objects, own_numbers, sign_order};
 use crate::determinism::flight::place_boxes;
-use crate::determinism::navigation::{left_leader, observe_speed};
-use crate::determinism::physics::zone_pending;
+use crate::determinism::navigation::{course_stays, left_leader, observe_speed};
+use crate::determinism::physics::{ray_ties, zone_pending};
 use crate::determinism::random::wake_spot;
 use crate::determinism::scripts::{offer_order, person_size};
 use crate::presentation::ui::scan_long::finds;
@@ -37,6 +37,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_OBSERVE_SPEED", c"2"),
     (c"X4MP_COPY_COUNTS", c"1"),
     (c"X4MP_LEFT_LEADER", c"2"),
+    (c"X4MP_COURSE_STAYS", c"2"),
     (c"X4MP_DOCK_PAUSE", c"1"),
     (c"X4MP_UNDOCK_LAST", c"3"),
     (c"X4MP_PATH_SLEEP", c"1"),
@@ -44,10 +45,15 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_OFFER_ORDER", c"1"),
     (c"X4MP_SIGN_ORDER", c"1"),
     (c"X4MP_PERSON_SIZE", c"1"),
+    (c"X4MP_TALK_WAITS", c"1"),
+    (c"X4MP_TALK_MENUS", c"1"),
+    (c"X4MP_RAY_TIES", c"1"),
     (c"X4MP_PLOT_TRAFFIC", c"3"),
+    (c"X4MP_TRAFFIC_TELLS", c"1"),
     (c"X4MP_SCOPE_ORDERS", c"1"),
     (c"X4MP_REQUEST_LIVES", c"1"),
     (c"X4MP_ZONE_HOLDS", c"1"),
+    (c"X4MP_DEAD_OBJECTS", c"2"),
 ];
 
 /// C's `x4station_values` (core/gate.c `DllMain`); the two others for determinism/physics/tests/test_zone_pending.h.
@@ -158,18 +164,26 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"sign_order")
     } else if person_size::refused() {
         Some(c"person_size")
+    } else if ray_ties::refused() {
+        Some(c"ray_ties")
     } else if own_numbers::refused() {
         Some(c"look_numbers")
     } else if observe_speed::refused() {
         Some(c"observe_speed")
     } else if left_leader::refused() {
         Some(c"left_leader")
+    } else if course_stays::refused() {
+        Some(c"course_stays")
     } else if place_boxes::refused() {
         Some(c"place_boxes")
     } else if plot_traffic::refused() {
         Some(c"plot_traffic")
+    } else if traffic_tells::refused() {
+        Some(c"traffic_tells")
     } else if finds::refused() {
         Some(c"scan_finds")
+    } else if dead_objects::refused() {
+        Some(c"dead_objects")
     } else if zone_pending::lost() {
         Some(c"zone_lock")
     } else {

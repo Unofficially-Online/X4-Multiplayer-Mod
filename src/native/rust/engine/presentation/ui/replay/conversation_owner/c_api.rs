@@ -11,7 +11,8 @@ use x4::{Address, CText};
 use super::state::STATE;
 use super::types::{ANSWER_GRACE, ENDED, EVENTS, FINISHED, GRACE, IDLE, MD_PENDING};
 use super::{
-    events_dispatch, lua_export, owner_arm, owner_take, slots_install, starts_queue, status_write, x4_needs,
+    events_dispatch, lua_export, owner_arm, owner_take, slots_install, starts_queue, status_write,
+    waiting_talks, x4_needs,
 };
 
 /// The player slots (pilot_slots' PILOT_SLOTS).
@@ -44,6 +45,11 @@ pub fn entry_swap(entry: Address, expected: Address, value: Address) -> bool {
     entry_swap_c(entry, expected, value) != 0
 }
 
+/// Who waits in the manager's line into `line`, a `cvo_line`; false for a line we do not believe (cvo_line_read).
+pub fn line_read(line: *mut c_void, manager: Address) -> bool {
+    line_read_c(manager, line) != 0
+}
+
 /// The hot join's text into `out`; its length, 0 when it does not fit (kept C: cvo_join_state).
 pub fn join_state(out: &mut [u8]) -> c_int {
     join_state_c(out.as_mut_ptr(), out.len())
@@ -72,6 +78,17 @@ x4::c_api! {
         cvo_md_queued: Volatile<i64> = STATE.md_queued;
         cvo_md_pending: c_uint = STATE.pending;
         cvo_md_pending_tick: u64 = STATE.pending_tick;
+        cvo_waits_on: c_int = STATE.waits_on;
+        cvo_waits_count: c_uint = STATE.waits_count;
+        cvo_waits_queued: Volatile<i64> = STATE.waits_queued;
+        cvo_waits_begun: Volatile<i64> = STATE.waits_begun;
+        cvo_waits_late: Volatile<i64> = STATE.waits_late;
+        cvo_waits_mended: Volatile<i64> = STATE.waits_mended;
+        cvo_waits_first: Volatile<i64> = STATE.waits_first;
+        cvo_waits_lost: Volatile<i64> = STATE.waits_lost;
+        cvo_waits_held: Volatile<i64> = STATE.waits_held;
+        cvo_waits_handed: Volatile<i64> = STATE.waits_handed;
+        cvo_waits_followed: Volatile<i64> = STATE.waits_followed;
         cvo_start_installed: c_int = STATE.start_installed;
         cvo_start_original: Option<extern "C" fn(Opaque, Opaque, Opaque) -> u64> = STATE.start_original;
         cvo_manager: Option<extern "C" fn() -> Address> = STATE.manager;
@@ -120,6 +137,7 @@ x4::c_api! {
         fn cvo_blocks_stand(slot: c_uint) -> c_int = flag(owner_take::blocks_stand(slot));
         fn cvo_event_slot_now() -> c_uint = events_dispatch::event_slot();
         fn cvo_mode_slot() -> c_uint = owner_take::mode_slot();
+        fn cvo_waits_other() -> c_uint = waiting_talks::other();
         fn cvo_end_scope(k: c_uint, scope: c_uint, ui: c_int) -> c_int =
             owner_take::end_scope(k, scope, ui != 0, player_slots());
         fn cvo_look_guard() = owner_take::look_guard();
@@ -183,6 +201,7 @@ x4::c_api! {
         fn wrapper_c(i: c_uint) -> Address = "(unsigned char *)(void *)cvo_wrappers[i]";
         fn manager_native() -> Address = "(unsigned char *)(void *)cvo_manager_native";
         fn queue_end(manager: Address) -> usize = "cvo_queue_end(manager)";
+        fn line_read_c(manager: Address, line: *mut c_void) -> c_int = "cvo_line_read(manager, (cvo_line *)line)";
         fn start_entry(at: Address) -> Address = "(unsigned char *)cvo_start_slot(at)";
         fn start_word(at: Address) -> Address = "(unsigned char *)*cvo_start_slot(at)";
         fn start_hook() -> Address = "(unsigned char *)(void *)cvo_start_execute";

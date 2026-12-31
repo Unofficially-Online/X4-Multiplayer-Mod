@@ -32,6 +32,7 @@ K.PILOT_BYTES,K.PILOT_VERSION=28,1
 K.HITS_MAX,K.HIT_WINDOW=14,24
 K.HIT_LOT_VERSION,K.HIT_LOT_HEAD,K.HIT_LOT_TARGET,K.HIT_LOT_CLAIM,K.HIT_LOT_SPREAD=2,4,8,16,31
 K.HIT_BYTES,K.HIT_VERSION,K.HITS_OLD_MAX=26,1,8   -- the first form of a claim, read only
+K.HIT_NAMES_VERSION,K.HIT_NAMES_HEAD,K.HIT_NAMED_MAX,K.HIT_NAMES_PLACES,K.HIT_NAMES_WORDS=3,4,32,128,4096   -- hit_native/names.h
 K.INCOMING,K.OUTGOING=1,2
 K.KIND={pilot=0x01,chat=0x43,hits=0x48,ids=0x49,join=0x4a,navmesh=0x4e,octree=0x4f,orders=0x50,stock=0x53,ui=0x55,save=0x56,ffi=0x58,hybrid=0x59,mapview=0x5a}
 K.SECTIONS={'pilot','chat','hits','ids','join','navmesh','octree','orders','stock','ui','save','ffi','hybrid','mapview'}   -- wire order (ascending kind)
@@ -279,12 +280,36 @@ local function hits_lot_decode(hex,n,count)
  if named_so_far<named or oldest>0 then return nil,'claim' end
  return claims
 end
+-- Hits named by their shot's touch (determinism/physics/hit_native/names.h, which alone writes and resolves them): count u8
+-- 1..32, 3<<4|1 when a lot follows, the step the ages count from (u16), a word for each hit in rising order: its age above
+-- bit 7, its place in that step's list below. What the engine refuses is refused here, or the sender's session ends.
+local function hits_names_decode(hex,n,count)
+ local more,used=byte(hex,2)%16,K.HIT_NAMES_HEAD+2*count
+ if count>K.HIT_NAMED_MAX or more>1 or (more==0 and n~=used) or (more==1 and n<used+2) then return nil,'length' end
+ local function u16(j) return byte(hex,j)+256*byte(hex,j+1) end
+ local from,claims,last=u16(3),{},-1
+ for i=1,count do
+  local word=u16(K.HIT_NAMES_HEAD+2*i-1)
+  if word>=K.HIT_NAMES_WORDS or word<=last then return nil,'claim' end
+  last=word
+  claims[i]={kind=K.INCOMING,observe16=(from+math.floor(word/K.HIT_NAMES_PLACES))%65536,place=word%K.HIT_NAMES_PLACES}
+ end
+ if more==1 then
+  local rest=hex:sub(2*used+1)
+  if math.floor(byte(rest,2)/16)~=K.HIT_LOT_VERSION then return nil,'length' end
+  local others,why=hits_lot_decode(rest,n-used,byte(rest,1))
+  if not others then return nil,why end
+  for _,c in ipairs(others) do claims[#claims+1]=c end
+ end
+ return claims
+end
 function K.hits_decode(hex)
  if not hex_ok(hex) then return nil,'encoding' end
  local n=#hex/2
  local count=n>=1 and byte(hex,1) or 0
  if n<2 or count==0 then return nil,'length' end
  if math.floor(byte(hex,2)/16)==K.HIT_LOT_VERSION then return hits_lot_decode(hex,n,count) end
+ if math.floor(byte(hex,2)/16)==K.HIT_NAMES_VERSION then return hits_names_decode(hex,n,count) end
  if count>K.HITS_OLD_MAX or n~=1+count*K.HIT_BYTES then return nil,'length' end
  local claims,seen={},{}
  for i=1,count do
@@ -587,8 +612,9 @@ function K.hit_carrier(p)
     else
      for i,c in ipairs(claims) do
       local observe,far=K.hit_observe(c.observe16,tick)
-      local row=string.format('%d/%d/%s/%s/%s/%s/%d,%d,%d/%s',slot,i,c.kind==K.INCOMING and 'in' or 'out',observe and tostring(observe) or '-',
-       c.projectile,c.target,c.point[1],c.point[2],c.point[3],observe and 'carried' or 'refused_'..far)
+      local what=c.place and 'touch/'..c.place or string.format('%s/%s/%d,%d,%d',c.projectile,c.target,c.point[1],c.point[2],c.point[3])
+      local row=string.format('%d/%d/%s/%s/%s/%s',slot,i,c.kind==K.INCOMING and 'in' or 'out',observe and tostring(observe) or '-',
+       what,observe and 'carried' or 'refused_'..far)
       rows[#rows+1]=row
       log('HIT_CLAIM tick='..tick..' '..row)
      end

@@ -157,10 +157,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_target_swept), vola
 _Static_assert(_Generic(&(uirep_target_swept), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uirep_target_swept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_page), uint8_t *), "c_api.rs state uirep_page: not the C type");
 _Static_assert(_Generic(&(uirep_page), uint8_t *volatile *: 1, default: 0) == 0, "c_api.rs state uirep_page: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_patched), uint8_t[64][5]), "c_api.rs state uirep_patched: not the C type");
-_Static_assert(_Generic(&(uirep_patched), volatile uint8_t (*)[64][5]: 1, default: 0) == 0, "c_api.rs state uirep_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_site_patched), uint8_t[2][5]), "c_api.rs state uirep_site_patched: not the C type");
-_Static_assert(_Generic(&(uirep_site_patched), volatile uint8_t (*)[2][5]: 1, default: 0) == 0, "c_api.rs state uirep_site_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_patched), uint8_t[75][5]), "c_api.rs state uirep_patched: not the C type");
+_Static_assert(_Generic(&(uirep_patched), volatile uint8_t (*)[75][5]: 1, default: 0) == 0, "c_api.rs state uirep_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_site_patched), uint8_t[3][5]), "c_api.rs state uirep_site_patched: not the C type");
+_Static_assert(_Generic(&(uirep_site_patched), volatile uint8_t (*)[3][5]: 1, default: 0) == 0, "c_api.rs state uirep_site_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_arm_why), const char *), "c_api.rs state uirep_arm_why: not the C type");
 _Static_assert(_Generic(&(uirep_arm_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state uirep_arm_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_alloc_page), uint8_t *(void)), "c_api.rs function uirep_alloc_page: not the C prototype");

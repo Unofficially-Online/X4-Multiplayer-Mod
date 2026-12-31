@@ -105,7 +105,7 @@ pub fn hud_rooms_status(rest: &mut [u8]) -> c_int {
     hud_rooms_status_c(rest.as_mut_ptr().cast(), rest.len())
 }
 
-/// pilot_transit's part of the present row at the row's end (ptran_status).
+/// pilot_transit's part of the present row at the row's end (ptran_row: the gate's effect, the field's).
 pub fn transit_status(rest: &mut [u8]) -> c_int {
     transit_status_c(rest.as_mut_ptr().cast(), rest.len())
 }
@@ -199,6 +199,7 @@ x4::c_api! {
         pres_refills: Volatile<i64> = STATE.counts.refills;
         pres_picks: Volatile<i64> = STATE.counts.picks;
         pres_clicks: Volatile<i64> = STATE.counts.clicks;
+        pres_menu_clicks: Volatile<i64> = STATE.counts.menu_clicks;
         pres_refused: Volatile<i64> = STATE.counts.refused;
         pres_refused_player: Volatile<i64> = STATE.counts.refused_player;
         pres_faults: Volatile<i64> = STATE.counts.faults;
@@ -285,7 +286,7 @@ x4::c_api! {
         fn foot_moved() -> i64 = "pres_foot_moved";
         fn hud_zone_status_c(out: *mut c_char, capacity: usize) -> c_int = "phz_status(out, capacity)";
         fn hud_rooms_status_c(out: *mut c_char, capacity: usize) -> c_int = "phr_status(out, capacity)";
-        fn transit_status_c(out: *mut c_char, capacity: usize) -> c_int = "ptran_status(out, capacity)";
+        fn transit_status_c(out: *mut c_char, capacity: usize) -> c_int = "ptran_row(out, capacity)";
         fn eye_status_c(out: *mut c_char, capacity: usize) -> c_int = "peye_status(out, capacity)";
         fn walk_camera_status_c(out: *mut c_char, capacity: usize) -> c_int = "pwcam_status(out, capacity)";
     }

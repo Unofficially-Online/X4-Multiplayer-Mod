@@ -10,9 +10,10 @@ use super::reads_guard::{connection_of, macro_of, read_address, read_u64};
 use super::state::STATE;
 use super::types::{
     CLASS_CACHE, COMPONENT_CLASS, Candidate, ClassEntry, KIND_COMPONENT, KIND_EXCLUDED, KIND_OTHER, LOG,
-    MACRO_NAME, MapSlot, ORPHAN, ROW_ASSIGN, ROW_FOREIGN, ROW_RETIRE, RowRecord, SALTS, SWEEP_BATCH,
+    MACRO_NAME, MapSlot, ORPHAN, PENDING, ROW_ASSIGN, ROW_FOREIGN, ROW_RETIRE, RowRecord, SALTS, SWEEP_BATCH,
     THREAD_MAIN, THREAD_MOVEWORKER, TICK_LIMIT,
 };
+use crate::determinism::creation::named_numbers;
 
 /// A failure: the stage named, counted; the gate stops (C's created_fail, answering 0).
 pub fn fail(stage: x4::CText) -> bool {
@@ -331,6 +332,7 @@ fn give(tick: u64, position: usize, parent: u64) -> bool {
         if !live_add(c.runtime, id, tick as u32) {
             return fail(x4::CText::of(c"live_full"));
         }
+        named_numbers::named(id, c.runtime);
         c.created = id;
         c.assigned = 1;
         candidates.set_at(position, c);
@@ -438,6 +440,9 @@ pub fn resolve(tick: u64, count: usize, note: impl Fn(usize) -> (u64, u32), find
         let Some(c) = candidate_of(tick, runtime, thread, finder) else {
             continue;
         };
+        if n == PENDING {
+            return fail(x4::CText::of(c"kept_full"));
+        }
         candidates.set_at(n, c);
         let at = map_slot(parents, runtime);
         if parents.at(at).stamp == stamp {
@@ -518,9 +523,16 @@ fn frame_core(tick: u64, finder: Option<&Finder>, event_driven: bool) -> bool {
         let batch = STATE.pending.get();
         STATE.pending.set(STATE.batch.get());
         STATE.batch.set(batch);
+        let room = STATE.pending_room.get();
+        STATE.pending_room.set(STATE.batch_room.get());
+        STATE.batch_room.set(room);
         STATE.pending_count.set(0);
         (batch, count)
     });
+    if count > STATE.most.get() {
+        STATE.most.set(count);
+        STATE.most_tick.set(tick);
+    }
     if STATE.pending_overflow.load(Ordering::SeqCst) != 0 {
         return fail(x4::CText::of(c"pending_overflow"));
     }
@@ -541,7 +553,7 @@ fn frame_core(tick: u64, finder: Option<&Finder>, event_driven: bool) -> bool {
         STATE.last_assigned.set(0);
         true
     } else {
-        let rows = batch.as_ref().map(|batch| batch.rows());
+        let rows = batch.as_ref().map(|batch| batch.rows(count as usize));
         assert!(rows.is_some() || count == 0, "created_batch");
         let note = |i: usize| rows.map_or((0, 0), |rows| (rows[i].runtime.get(), rows[i].thread.get()));
         STATE.lock.with_exclusive(|| {

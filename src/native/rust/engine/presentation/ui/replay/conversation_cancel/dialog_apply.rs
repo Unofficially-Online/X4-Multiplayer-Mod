@@ -116,6 +116,7 @@ pub fn status(row: &mut Row<'_>) {
     row.i64("skip", STATE.applied.load(Ordering::SeqCst));
     row.append_text("/").append_i64(STATE.skipped.load(Ordering::SeqCst));
     row.i64("page", STATE.page_kept.load(Ordering::SeqCst));
+    crate::presentation::ui::replay::talk_menus::fields(row);
 }
 
 /// The three action-to-event mappings do not claim unrelated keys.

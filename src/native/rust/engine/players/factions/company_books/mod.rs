@@ -24,7 +24,7 @@ mod lines;
 mod payments;
 mod views;
 
-pub(super) use payments::account_changed;
+pub(super) use payments::{account_changed, thing_paid};
 
 /// Once a step, behind it: the companies as they are now, and what is done for them.
 pub(crate) fn step() {

@@ -291,7 +291,8 @@ def milestones_md(rows, roots=(), players=MAX_SLOTS):
     for w in rows:
         # A root cue, not instantiated: once per game, complete in every later save (a continued session never hears a
         # milestone of its past again: the chapter's cancel was before the save).
-        cue = ET.SubElement(cues, 'cue', {'name': f"{w['story']}_M{w['n']}_S{w['slot']}"})
+        turn = re.search(r'_T(\d+)_P\d$', w['script'])   # a place that began anew: heard again (plot_copies.suffix)
+        cue = ET.SubElement(cues, 'cue', {'name': f"{w['story']}_M{w['n']}_S{w['slot']}" + (f'_T{turn[1]}' if turn else '')})
         # the chapter's success: its clean-up signalled (a chapter without that signal: cancelled by its clean-up)
         on = w.get('on', 'signal')
         marker = w['end'] if on == 'signal' else w['cue']
@@ -405,7 +406,7 @@ AMOUNT_MAX = 10 ** 9
 
 # Why a player saved on foot begins in its own ship's seat: the room was in a ship of nobody of the players, in a small one
 # of theirs that a pilot of the game flies, or the save has no such room.
-PUT_BACK = ('stranger', 'npc_ship', 'no_room')
+PUT_BACK = ('stranger', 'npc_ship', 'no_room')   # 'npc_ship': written until 30 Dec 2026
 
 
 def check_continue(block):
@@ -548,7 +549,9 @@ def owned_lines(session):
     # copies a slot that played before gets in this session (new_plots: the headquarters plot of games made before 19 Dec)
     late = set(session['continue'].get('late') or ()) | set(session['continue'].get('fresh') or ())
     new = {p[1] for p in session['continue'].get('new_plots') or ()}
-    rows = [(path.split('.')[0], k) for k, path in story_roots(session) if int(k) not in late and path.split('.')[0] not in new]
+    old = plot_copies.kept_copies(session.get('slots'))   # a place that began anew keeps these (its company's headquarters)
+    rows = [(path.split('.')[0], k) for k, path in story_roots(session)
+            if path.split('.')[0] in old or int(k) not in late and path.split('.')[0] not in new]
     if not rows:
         return []
     return ['X4LAN_CONFIG.native_gate_plot_owned = {' + ','.join(f"{{{lua_word(script)},{int(k)}}}" for script, k in rows) + '}']

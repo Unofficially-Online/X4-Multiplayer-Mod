@@ -407,6 +407,7 @@ pub fn claim_decide(index: u32, frame: Address, ret: Word<u64>) -> i32 {
         return refuse(index, ret);
     }
     let seen = STATE.call.seen.get();
+    c_api::guard_detail_class(seen);
     if seen == CLASS_HACK && !hack_question(component, c_api::buffer_address(&name_buffer)) {
         STATE.call.last.set(seen);
         return refuse(index, ret);

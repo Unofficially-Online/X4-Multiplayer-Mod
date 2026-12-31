@@ -1,14 +1,14 @@
 //! The deferred area job's one post: kept on the job thread while its body runs (C's areaj_post), made by the
 //! main thread at the gate tick it is due, in request order, after waiting for the job if needed (C's
-//! areaj_release), or behind its own step in a save's window; the post source's reference let go as the body does
-//! (C's areaj_sector_release).
+//! areaj_release), or behind the step of a save (C's areaj_answer); the post source's reference let go as the body
+//! does (C's areaj_sector_release).
 use x4::data::{component, sector};
 use x4::{Address, CText, Ordering};
 
 use super::c_api;
-use super::rows_write;
 use super::state::{CURRENT, STATE};
-use super::types::{JOB_FAILED, JOB_FREE, JOB_QUEUED, Job, JobRow};
+use super::types::{JOB_FAILED, JOB_FREE, JOB_QUEUED, JOIN_MS, Job, JobRow};
+use super::{rows_write, saves_note};
 use crate::perf::probe_helpers;
 
 /// The post source's reference state while handed out (component reference_state; 1 -> 2 when handed out).
@@ -55,12 +55,12 @@ pub fn sector_release(source: Address) {
     c_api::release_call(interface, release);
 }
 
-/// The due job of the earliest request (tick, place), of those asked in a save's window alone with `window`;
-/// None when none is due at `tick` (C's areaj_due).
-fn job_due(tick: u64, window: bool) -> Option<&'static Job> {
+/// The due job of the earliest request (tick, place); None when none is due at `tick` (u64::MAX: any in flight)
+/// (C's areaj_due).
+fn job_due(tick: u64) -> Option<&'static Job> {
     let mut best: Option<&'static Job> = None;
     for job in STATE.jobs.iter() {
-        if state_read(job) == JOB_FREE || job.release.get() > tick || (window && !is_in_window(job)) {
+        if state_read(job) == JOB_FREE || job.release.get() > tick {
             continue;
         }
         let earlier = match best {
@@ -82,62 +82,95 @@ fn counter_us(started: i64, ended: i64, frequency: i64) -> i64 {
     ended.wrapping_sub(started).wrapping_mul(1_000_000) / frequency
 }
 
+/// What a wait for a job came to.
+enum Wait {
+    /// It was done.
+    None,
+    /// It was waited for, so many microseconds.
+    Us(u64),
+    /// It did not end in time.
+    TimedOut,
+}
+
+/// Wait for `job`, at most `timeout_ms` (C's areaj_wait).
+fn job_wait(job: &Job, timeout_ms: u32) -> Wait {
+    if state_read(job) != JOB_QUEUED {
+        return Wait::None;
+    }
+    let started = x4::os::performance_counter();
+    let frequency = x4::os::performance_frequency();
+    let started_ms = x4::net::tick_count_ms();
+    while state_read(job) == JOB_QUEUED {
+        let waited_ms = x4::net::tick_count_ms().wrapping_sub(started_ms);
+        if waited_ms > u64::from(timeout_ms) {
+            STATE.defer_why.set(CText::of(c"join_timeout"));
+            return Wait::TimedOut;
+        }
+        x4::thread::sleep(u32::from(waited_ms > 2));
+    }
+    let ended = x4::os::performance_counter();
+    Wait::Us(if frequency != 0 { counter_us(started, ended, frequency) as u64 } else { 0 })
+}
+
 /// Main thread, every gate tick of an admitted session: the jobs due at `tick`, in request order, waited for,
-/// then their post made (C's areaj_release). False: a job did not end in time (the gate stops, stop 259).
+/// then their post made (C's areaj_release). False: a job did not end in time (the gate stops, stop 259). At a
+/// save's own tick posts_settle answers them, so that no answer is on its way in the save.
 pub fn posts_apply(tick: u64, timeout_ms: u32) -> bool {
-    while let Some(job) = job_due(tick, false) {
-        let started = x4::os::performance_counter();
-        let frequency = x4::os::performance_frequency();
-        let started_ms = x4::net::tick_count_ms();
-        let mut waited = false;
-        while state_read(job) == JOB_QUEUED {
-            if x4::net::tick_count_ms().wrapping_sub(started_ms) > u64::from(timeout_ms) {
-                STATE.defer_why.set(CText::of(c"join_timeout"));
-                return false;
+    if saves_note::save_due(tick) {
+        return true;
+    }
+    while let Some(job) = job_due(tick) {
+        let us = match job_wait(job, timeout_ms) {
+            Wait::None => 0,
+            Wait::TimedOut => return false,
+            Wait::Us(us) => {
+                STATE.waits.set(STATE.waits.get() + 1);
+                STATE.wait_us.set(STATE.wait_us.get().wrapping_add(us));
+                STATE.wait_max_us.set(STATE.wait_max_us.get().max(us));
+                us
             }
-            waited = true;
-            x4::thread::sleep(if waited && x4::net::tick_count_ms().wrapping_sub(started_ms) > 2 {
-                1
-            } else {
-                0
-            });
-        }
-        let ended = x4::os::performance_counter();
-        let us = if waited && frequency != 0 { counter_us(started, ended, frequency) as u64 } else { 0 };
-        if waited {
-            STATE.waits.set(STATE.waits.get() + 1);
-            STATE.wait_us.set(STATE.wait_us.get().wrapping_add(us));
-            if us > STATE.wait_max_us.get() {
-                STATE.wait_max_us.set(us);
-            }
-        }
-        job_end(job, tick, us);
+        };
+        job_end(job, tick, us, false);
     }
     true
 }
 
-/// It was asked in a save's window: its post is made behind the step it was asked in.
-fn is_in_window(job: &Job) -> bool {
-    job.release.get() == job.tick.get()
+/// Main thread, behind step `tick`, nothing moving: every job in flight, in request order, waited for, then its
+/// post made at the step's time (C's areaj_answer). Only the save's tick counts, never when a PC heard of the save.
+/// False: a job did not end in time; the gate's next tick finds it due, and stops.
+pub fn posts_answer(tick: u64, timeout_ms: u32) -> bool {
+    while let Some(job) = job_due(u64::MAX) {
+        let waited = job_wait(job, timeout_ms);
+        job.release.set(tick);
+        let us = match waited {
+            Wait::None => 0,
+            Wait::Us(us) => us,
+            Wait::TimedOut => return false,
+        };
+        STATE.at_save.set(STATE.at_save.get() + 1);
+        job_end(job, tick, us, true);
+    }
+    true
 }
 
-/// Main thread, behind step `tick` and before anything is saved: what was asked in a save's window is answered
-/// (C's areaj_settle). Such an answer in a save lacks what it speaks of, and X4 ends when it loads it.
+/// Main thread, behind step `tick` and before anything is saved: at a save's tick no job stays in flight (C's
+/// areaj_settle). An answer on its way in a save lacks what it speaks of, and X4 ends when it loads it.
 pub fn posts_settle(tick: u64) {
     probe_helpers::settle();
-    while let Some(job) = job_due(tick, true) {
-        job_end(job, tick, 0);
+    if saves_note::save_due(tick) {
+        let _ = posts_answer(tick, JOIN_MS);
     }
 }
 
-/// The end of a job that ran: its post, the source's reference, its row (C's areaj_end).
-fn job_end(job: &Job, tick: u64, waited_us: u64) {
+/// The end of a job that ran: its post (`behind`: behind the step, at its time, heard at once; else into the step
+/// that begins), the source's reference, its row (C's areaj_end).
+fn job_end(job: &Job, tick: u64, waited_us: u64, behind: bool) {
     let failed = state_read(job) == JOB_FAILED;
     if failed {
         STATE.failed.fetch_add(1, Ordering::SeqCst);
     }
     if job.posted.get() != 0 {
-        if !failed && is_in_window(job) {
+        if !failed && behind {
             c_api::post_now(job.sector.get(), job.event.get(), job.key.get());
         } else if !failed {
             c_api::post_call(job.sector.get(), job.event.get(), job.time.get());

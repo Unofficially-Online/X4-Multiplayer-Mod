@@ -36,7 +36,8 @@ pub fn status(row: &mut Row<'_>) {
         .u64("row_faults", state::row_faults.get())
         .u64("created", state::created.get())
         .u64("view_runs", state::view_runs())
-        .u64("view_entries", state::view_entries());
+        .u64("view_entries", state::view_entries())
+        .u64("split", state::split.get());
 }
 
 /// Decide whether an index is published before beginning the output buffer. Return its eviction status.

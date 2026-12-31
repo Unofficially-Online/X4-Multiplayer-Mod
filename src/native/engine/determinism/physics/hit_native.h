@@ -23,6 +23,7 @@
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_hit_claims   'victim' (default) | 'shooter' (also true) | 'first'; 'carry': Lua test carrier
  *   X4MP_HIT_KEPT            1 (default) | 0 (kept.h); the same on every client
+ *   X4MP_HIT_NAMES           1 (default) | 0 (names.h); the same on every client
  *   X4MP_HIT_THROUGH         0 (default) | 1 verify | 2 on (through.h); the same on every client
  * Needs native_gate_pilot_inputs with native_gate_pilot_source = 'wire', native_gate_world_identities and
  * native_gate_bullet_cadence = 'every'. Refused while the combat DLL is loaded.
@@ -32,6 +33,7 @@
  *   determinism/physics/hit_native/access.h      X4 reads: bullets, ships, their read banks, the game clock
  *   determinism/physics/hit_native/identities.h  projectile keys, the same on every client
  *   determinism/physics/hit_native/owner.h       the owner's view of its ship, claim geometry, claim queue
+ *   determinism/physics/hit_native/names.h       X4MP_HIT_NAMES: a hit is told by its shot's touch, in 2 bytes
  *   determinism/physics/hit_native/through.h     X4MP_HIT_THROUGH: what is behind a player's ship on the ray
  *   determinism/physics/hit_native/kept.h        X4MP_HIT_KEPT: a shot that touched a player's ship is that hit's alone
  *   determinism/physics/hit_native/hit_log.h     X4MP_HIT_LOG=1: a row per ray at a player's ship (diagnostic)
@@ -48,6 +50,7 @@
 #include "determinism/physics/hit_native/access.h"
 #include "determinism/physics/hit_native/identities.h"
 #include "determinism/physics/hit_native/owner.h"
+#include "determinism/physics/hit_native/names.h"
 #include "determinism/physics/hit_native/through.h"
 #include "determinism/physics/hit_native/kept.h"
 #include "determinism/physics/hit_native/hit_log.h"

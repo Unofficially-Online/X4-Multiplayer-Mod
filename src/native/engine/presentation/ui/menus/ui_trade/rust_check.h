@@ -63,6 +63,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_balance), int (vo
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_company_keep), int (unsigned slot, const char *id)), "c_api.rs function uitrade_company_keep: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_ship_given), int (unsigned slot, const uint8_t *ship)), "c_api.rs function uitrade_ship_given: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_friends_ship), int (unsigned slot, const uint8_t *ship)), "c_api.rs function uitrade_friends_ship: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_companies_differ), int (void)), "c_api.rs function uitrade_companies_differ: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_company_number), int (unsigned slot)), "c_api.rs function uitrade_company_number: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_account_ensure), int (unsigned slot)), "c_api.rs function uitrade_account_ensure: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_frame_text), int (char *out, size_t capacity)), "c_api.rs function uitrade_frame_text: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_status), int (char *out, size_t capacity)), "c_api.rs function uitrade_status: not the C prototype");

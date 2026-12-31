@@ -65,10 +65,63 @@ static uint64_t uiguard_arg(const uint64_t *frame, unsigned i) {
 
 /* ---- The decision ---- */
 
+/* The answer of a function that writes a struct (its first argument, hidden) and is not run: zeros, and the empty text in
+ * every word that is one. */
+static uint64_t uiguard_empty_record(unsigned index, const uint64_t *frame) {
+    const uiguard_entry *e = &uiguard_tab[index];
+    unsigned char *out = (unsigned char *)(uintptr_t)uiguard_arg(frame, 0);
+    if (out) {
+        memset(out, 0, e->size);
+        for (unsigned s = 0; s < 8; s++) {
+            if ((e->strings >> s) & 1u) {
+                const char *empty = uiguard_empty;
+                memcpy(out + 8 * s, &empty, 8);
+            }
+        }
+    }
+    return (uint64_t)(uintptr_t)out;
+}
+/* The answer a refused call gets: 0, the empty text, or the empty record. */
+static uint64_t uiguard_empty_answer(unsigned index, const uint64_t *frame) {
+    const uiguard_entry *e = &uiguard_tab[index];
+    if (e->ret == UIGUARD_RET_STRING) {
+        return (uint64_t)(uintptr_t)uiguard_empty;
+    }
+    return e->ret == UIGUARD_RET_STRUCT ? uiguard_empty_record(index, frame) : 0;
+}
+/* The question in the wait before the first step, on the thread that runs X4's Lua in it. The world is loading, and nothing
+ * captures the Lua's calls yet: a deed would be done on this PC alone. Every call is counted by name, those of the wait's
+ * groups are refused. Checks and X4's readers run. */
+static int (*uiguard_wait_asks)(uint64_t caller); /* c_kept.h: 1 or 2 where X4's Lua calls while a world loads */
+static int uiguard_decide_wait(unsigned index, const uint64_t *frame) {
+    const uiguard_entry *e = &uiguard_tab[index];
+    if (e->group == UIGUARD_G_READS ||
+        (e->checkonly >= 0 && (uiguard_arg(frame, (unsigned)e->checkonly) & 0xffu))) {
+        return 0;
+    }
+    InterlockedIncrement64(&uiguard_wait_calls[index]);
+    if (!((uiguard_wait_groups >> e->group) & 1u)) {
+        return 0;
+    }
+    uiguard_ret = uiguard_empty_answer(index, frame);
+    InterlockedIncrement64(&uiguard_wait_refused[index]);
+    return 1;
+}
 /* The shared routine's question, any thread: 0 = run X4's function, 1 = refused (uiguard_ret is the answer).
  * Only in a local phase, outside the probe's frame and the replay's apply: simulation callers pass. */
 static int uiguard_decide(uint64_t index, const uint64_t *frame) {
     if (index >= uiguard_count) {
+        return 0;
+    }
+    if (uiguard_wait == UIGUARD_WAIT_ON) { /* every other call is the load's or asks for it: X4's */
+        const int asks = uiguard_wait_asks(frame[5]);
+        if (asks) {
+            if (asks == 2) {
+                InterlockedIncrement64(&uiguard_wait_late);
+            }
+            return uiguard_decide_wait((unsigned)index, frame);
+        }
+        InterlockedIncrement64(&uiguard_passed);
         return 0;
     }
     const uiguard_entry *e = &uiguard_tab[index];
@@ -114,23 +167,7 @@ static int uiguard_decide(uint64_t index, const uint64_t *frame) {
         }
         return 0;
     }
-    uint64_t value = 0;
-    if (e->ret == UIGUARD_RET_STRING) {
-        value = (uint64_t)(uintptr_t)uiguard_empty;
-    } else if (e->ret == UIGUARD_RET_STRUCT) {
-        unsigned char *out = (unsigned char *)(uintptr_t)uiguard_arg(frame, 0);
-        if (out) {
-            memset(out, 0, e->size);
-            for (unsigned s = 0; s < 8; s++) {
-                if ((e->strings >> s) & 1u) {
-                    const char *empty = uiguard_empty;
-                    memcpy(out + 8 * s, &empty, 8);
-                }
-            }
-        }
-        value = (uint64_t)(uintptr_t)out;
-    }
-    uiguard_ret = value;
+    uiguard_ret = uiguard_empty_answer((unsigned)index, frame);
     InterlockedIncrement64(&uiguard_refused);
     const LONG64 times = InterlockedIncrement64(&uiguard_refused_by[index]);
     if (e->group == UIGUARD_G_MODS) { /* one row a function and run of X4, with the page that called */

@@ -52,6 +52,7 @@ static inline int ptran_status(char *out, size_t capacity) {
 /* ---- C headers the Rust module still needs, in this order ---- */
 
 #include "players/slots/pilot_transit/c_shared_fn.h"
+#include "players/slots/pilot_transit/c_kept_field.h"
 #include "players/slots/pilot_transit/c_kept_pins.h"
 #include "players/slots/pilot_transit/c_kept.h"
 #endif /* X4_RUST_SHELL_PILOT_TRANSIT_H */

@@ -125,3 +125,12 @@ so every map drew player 1's. Before the finds were their player's, that memory 
 The call now goes to `asked`: the same question to the PC's own player's memory. It is asked in the drawing alone and only
 read there; no step knows of it. In one company nothing looks different, for its players share their finds. SCAN_LONG
 `map`: the questions that went to a player from 2 on (0 on player 1's PC) / the things in the last answer, each PC's own.
+
+## 30 Dec: a scan is not heard in another sector
+
+Players of 0.29.6.2 heard each other's scans in other sectors. Two games showed it, both ways round: the wave started on
+both PCs in the same step, and the pings of the finds too. X4's wave is a sound without a place (`is3d="0"`), its pings do
+not fall off within 60 km, and every PC runs every player's scan. `p2_sensory/scan_far.rs` now answers X4's question
+whether a voice may play (`0x14f068a`) with no while the player of this PC is in another sector than the sound. A player
+beside the one who scans hears it as before; the rings stay for everybody. `X4MP_SCAN_FAR=0`: as before. In LOCAL_AUDIO
+`scan_far=<switch>/<answers that kept such a voice silent>`.

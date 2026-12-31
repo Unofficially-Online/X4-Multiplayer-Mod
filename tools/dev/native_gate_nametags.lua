@@ -6,8 +6,8 @@
 --      projected via X4's built-in ffi.C.GetComponentScreenPosition (exact active camera, zero native hooks).
 --   2. On foot (inside stations & ship interiors): floated right above each remote player's walking avatar head.
 --   3. In X4's in-game Map (MapMenu): presentation-only [PlayerName] badges in MapMenu's object/property lists
---      (via MapMenu.getContainerNameAndColors, never mutating simulation names) PLUS floating map nametags
---      (direct 3D holomap icon pins when gate.holomap_project or hover is active, plus compact top-center map pills).
+--      (via MapMenu.getContainerNameAndColors, never mutating simulation names) and the name above the ship or station
+--      under the mouse. No text says where a player is; the old row that did: native_gate_nametags={map_bar=true}, tests only.
 --
 -- Respects HUD visibility (IsHUDActive), start menu (IsStartmenu), cutscenes (IsFullscreenCutsceneActive),
 -- non-map fullscreen menus (Encyclopedia, Player Info, Station Build, Options), and View.maxFrames yielding.
@@ -284,11 +284,26 @@ function M.local_context()
   end
   local sector = anchor and context_of(anchor, 'sector', true) or nil
   local host = container or (anchor and (context_of(anchor, 'station', true) or context_of(anchor, 'ship', true))) or nil
+  -- On foot a distance is measured from the walker: a station's own place is its centre, up to kilometres away. X4's player
+  -- object is player 1's on every PC; the gate knows this PC's own.
+  local walker
+  if not ship and M.gate and type(M.gate.ui_inventory_player) == 'function' then
+    local ok, e = pcall(M.gate.ui_inventory_player, tonumber(M.slot) or 1)
+    if ok and is_nonzero_id(e) then walker = e end
+  end
   return {
     anchor = anchor,
+    walker = walker,
     sector = id_key(sector),
     container = id_key(host),
   }
+end
+
+local function distance_to(local_ctx, id)
+  for _, from in ipairs({local_ctx.walker or local_ctx.anchor, local_ctx.anchor}) do
+    local ok, d = C_call('GetDistanceBetween', to_u64(from), to_u64(id))
+    if ok and type(d) == 'number' and d >= 0 then return d end
+  end
 end
 
 local function peer_is_walking(slot, fig_id, fig_container, pilot_ship)
@@ -364,7 +379,7 @@ function M.collect_peers(view_mode, local_ctx, ui_state)
       local walking = peer_is_walking(k, fig_id, fig_container, ship_id)
       local ship_ok = is_nonzero_id(ship_id) and is_operational(ship_id)
       local name = M.slot_name(k)
-      local accent = K.slot_color(k, color_mode)
+      local accent = K.player_color(k, color_mode)
 
       -- MapMenu row badge ownership: label both active ship and any station/ship the player walks on.
       if ship_ok then
@@ -386,11 +401,7 @@ function M.collect_peers(view_mode, local_ctx, ui_state)
       else
         if walking then
           on_foot = true
-          local fig_dist
-          if local_ctx.anchor then
-            local ok_d, d = C_call('GetDistanceBetween', to_u64(local_ctx.anchor), to_u64(fig_id))
-            if ok_d and type(d) == 'number' and d >= 0 then fig_dist = d end
-          end
+          local fig_dist = distance_to(local_ctx, fig_id)
           local same_c = local_ctx.container ~= nil and id_key(fig_container) == local_ctx.container
           if same_c or (fig_dist ~= nil and fig_dist <= (M.max_foot_dist_m or K.MAX_FOOT_DIST_M)) then
             target_id = fig_id
@@ -419,10 +430,7 @@ function M.collect_peers(view_mode, local_ctx, ui_state)
         if view_mode == 'world' then
           -- Skip projection work entirely if remote player is in another sector.
           if local_ctx.sector == nil or sec_key == nil or sec_key == local_ctx.sector then
-            if local_ctx.anchor then
-              local ok_d, d = C_call('GetDistanceBetween', to_u64(local_ctx.anchor), to_u64(target_id))
-              if ok_d and type(d) == 'number' and d >= 0 then dist_m = d end
-            end
+            dist_m = distance_to(local_ctx, target_id)
             if not (on_foot and not on_container) then
               local ok_sz, sz = C_call('GetComponentCollidableSize', to_u64(target_id))
               if ok_sz and type(sz) == 'number' and sz > 0 then size_m = sz end
@@ -450,7 +458,7 @@ function M.collect_peers(view_mode, local_ctx, ui_state)
         end
 
         local sec_name
-        if view_mode == 'map' and is_nonzero_id(sec_id) then
+        if view_mode == 'map' and M.map_bar and is_nonzero_id(sec_id) then
           local sn = comp_prop(sec_id, 'name')
           if type(sn) == 'string' and sn ~= '' then sec_name = sn end
         end
@@ -981,6 +989,7 @@ function M.update()
     max_foot_dist_m = M.max_foot_dist_m,
     show_distance = M.show_distance,
     color_mode = K.color_mode(M.cfg),
+    map_bar = M.map_bar == true,
     measure_text = measure_text,
   }
 
@@ -1038,6 +1047,7 @@ function M.start(o)
   M.max_foot_dist_m = parsed.max_foot_dist_m
   M.show_distance = parsed.show_distance
   M.show_on_map = parsed.show_on_map
+  M.map_bar = parsed.map_bar == true
   M.refresh_hz = parsed.refresh_hz
   M.frames, M.shows, M.failures, M.retry_at = 0, 0, 0, 0
   if M.way == 'own' then M.hide() end

@@ -15,6 +15,7 @@ and sha-256 and only then rename, so a half-downloaded session save is never tak
 a player's ticket goes in the header X-X4MP-Auth on every call that needs one (the API accepts it there) and also in
 the JSON body field the API table names.
 """
+import functools
 import hashlib
 import http.client
 import io
@@ -30,7 +31,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import armclock, savereport
+from . import armclock, report, savereport
 from . import game as x4game
 from .nat import normalize_code
 
@@ -72,6 +73,13 @@ RECV_BUFFER = 4 * 1024 * 1024
 SEND_STALL_S = 30         # a file on its way up waits this long for a line that stands still: as long as the server does
 DRAIN_MAX_S = 120         # what the last bytes in the send buffer get at the longest: 4 MiB at 0.3 Mbit/s
 SLOWEST_BPS = 128 * 1024  # bytes a second: the line that is reckoned with when a file is too small to show its speed
+# A report sent by hand (row 299: 'gets stuck on sending' was 10.6 MB at 34 KB/s): its page says how much is out, so on a slow
+# line no more than HAND_BUFFER may lie in this PC's own send buffer (4 MiB there are two minutes the page knows nothing of).
+HAND_BUFFER = 256 * 1024
+HAND_FAST_BPS = 400 * 1024   # from this speed on the buffer is SEND_BUFFER, as every upload's
+HAND_ANSWER_S = 60           # the server's answer behind the last byte (it packs the relay's files of the game first)
+ZIP_END_S = 45 * 60          # a report's zip from the queue ends at the latest here: before another launcher of this PC takes it
+                             # for a dead one's and sends it too (report.CLAIM_STALE_S)
 # One connect attempt while another address of the host remains. The master's name has an IPv6 address as well as its
 # IPv4 one: a PC with IPv6 that cannot reach it there waited the whole call timeout (10 s) on every call before IPv4.
 NET_FAST_VARIABLE = 'X4MP_NET_FAST'   # '0': the master's connections the old way (urllib's own connect, 64 KiB buffer)
@@ -120,16 +128,56 @@ def net_fast():
     return os.environ.get(NET_FAST_VARIABLE, '').strip() != '0'
 
 
-def drain_s(sent, seconds):
+def drain_s(sent, seconds, buffer=None):
     """How much longer than usual the server's answer may take when `sent` bytes were handed over in `seconds`: the last of
     them, up to SEND_BUFFER, still lie in this PC's own buffer and go out at the line's speed (twice that long, for a line
     that stumbles). The speed is what went out before them; a file no larger than the buffer shows none (SLOWEST_BPS), and
     a longer one may show a slower line than that. Never more than DRAIN_MAX_S: nobody's Cancel is heard meanwhile. A small
     request: nothing."""
-    left = min(sent, SEND_BUFFER)
+    left = min(sent, buffer or SEND_BUFFER)
     gone = sent - left
     rate = max(gone / seconds, SLOWEST_BPS / 8) if gone > left / 4 and seconds > 0 else SLOWEST_BPS
     return min(2 * left / rate, DRAIN_MAX_S)
+
+
+class _Answered(Exception):
+    """The server has answered and wants no more of the body."""
+
+
+class _Rest(io.RawIOBase):
+    """What comes on a socket whose first byte was read already."""
+
+    def __init__(self, first, raw):
+        super().__init__()
+        self.first, self.raw = first, raw
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.first and len(buffer):
+            buffer[0], self.first = self.first[0], b''
+            return 1
+        return self.raw.readinto(buffer)
+
+    def close(self):
+        if not self.closed:
+            self.raw.close()
+        super().close()
+
+
+class _Begun:
+    """The socket as http.client.HTTPResponse uses it, with the byte that _Sending.look read put back in front."""
+
+    def __init__(self, first, sock):
+        self.first, self.sock = first, sock
+
+    def makefile(self, _mode):
+        return io.BufferedReader(_Rest(self.first, self.sock.makefile('rb', buffering=0)))
+
+
+def _response(first, sock, *args, **kwargs):
+    return http.client.HTTPResponse(_Begun(first, sock), *args, **kwargs)
 
 
 class _Sending:
@@ -137,10 +185,58 @@ class _Sending:
     upload of more than a few MB ended on a line slower than 3.4 Mbit/s: each was given up behind its last byte, sent once
     more from its start, and given up again."""
     sent, began = 0, None
+    hand = False    # a report sent by hand: SEND_STALL_S for every block, and HAND_BUFFER until the line shows that it is fast
+    full, judged = None, False
+    looks = False   # a part of a report on its way: is the server's answer there before the whole body went out (look)
+
+    def request(self, method, url, body=None, headers=None, **more):
+        self.looks = isinstance(body, (Throttled, Counted))
+        try:
+            super().request(method, url, body, headers or {}, **more)
+        except _Answered:
+            pass   # getresponse reads what it says
+
+    def look(self):
+        """The server refuses an upload before it reads it, and then closes the line behind a while. Nobody read that answer while
+        the body still went out: a save the server had no room for was sent for 48 s, ended as 'the line was cut' and was sent
+        again, seven times (31 Dec 2026)."""
+        usual = self.sock.gettimeout()
+        try:
+            self.sock.settimeout(0)
+            first = self.sock.recv(1)
+        except OSError:   # nothing there (BlockingIOError, SSLWantReadError), or a dead line: the next send says so
+            return
+        finally:
+            self.sock.settimeout(usual)
+        if first:
+            self.response_class = functools.partial(_response, first)
+            raise _Answered
+
+    def connect(self):
+        super().connect()
+        if self.hand:
+            self.buffer(HAND_BUFFER)
+
+    def buffer(self, size):
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, size)
+        except (OSError, AttributeError):
+            pass
 
     def send(self, data):
+        if self.looks and self.began is not None and self.sock is not None:
+            self.look()
         if self.began is None:
             self.began = time.monotonic()
+        elif self.hand and self.sock is not None:
+            self.sock.settimeout(SEND_STALL_S)
+            now = time.monotonic()
+            if self.full is None and self.sent >= 3 * HAND_BUFFER:
+                self.full = now, self.sent   # the first bytes only fill the buffers on the way: they show no speed
+            elif self.full and not self.judged and self.sent >= self.full[1] + 2 * HAND_BUFFER:
+                self.judged = True
+                if self.sent - self.full[1] > HAND_FAST_BPS * (now - self.full[0]):
+                    self.buffer(SEND_BUFFER)
         elif self.sent > UPLOAD_BLOCKSIZE and self.sock is not None and isinstance(self.timeout, (int, float)):
             self.sock.settimeout(max(self.timeout, SEND_STALL_S))
         super().send(data)
@@ -150,19 +246,21 @@ class _Sending:
     def getresponse(self):
         if self.sock is not None and isinstance(self.timeout, (int, float)):
             usual = max(self.timeout, SEND_STALL_S) if self.sent > UPLOAD_BLOCKSIZE else self.timeout
-            self.sock.settimeout(usual + drain_s(self.sent, time.monotonic() - (self.began or 0)))
+            self.sock.settimeout(usual + drain_s(self.sent, time.monotonic() - (self.began or 0), HAND_BUFFER if self.hand else None))
         return super().getresponse()
 
 
 class _HTTPConnection(_Sending, http.client.HTTPConnection):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, hand=False, **kwargs):
+        self.hand = hand
         kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
         super().__init__(*args, **kwargs)
         self._create_connection = connect
 
 
 class _HTTPSConnection(_Sending, http.client.HTTPSConnection):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, hand=False, **kwargs):
+        self.hand = hand
         kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
         super().__init__(*args, **kwargs)
         self._create_connection = connect
@@ -170,19 +268,74 @@ class _HTTPSConnection(_Sending, http.client.HTTPSConnection):
 
 class _HTTPHandler(urllib.request.HTTPHandler):
     def http_open(self, req):
-        return self.do_open(_HTTPConnection, req)
+        return self.do_open(_HTTPConnection, req, hand=by_hand(req))
 
 
 class _HTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(_HTTPSConnection, req, context=self._context)
+        return self.do_open(_HTTPSConnection, req, context=self._context, hand=by_hand(req))
+
+
+class SlowLine(OSError):
+    """The upload ended itself with bytes left: the server keeps nothing of half a file (files.receive), so the whole goes later
+    without coming twice."""
+
+
+class Counted:
+    """The zip of a report, read in small blocks and counted; it can go back to its start (_open's 'slow down').
+    hand: a report sent by hand (report.Hand): told(sent, total) hears what was handed to the line, limit(sent, total,
+    seconds) says why the upload ends here, or ''. Without it a zip of the queue: it stands back while one by hand goes
+    out and ends after ZIP_END_S."""
+    BLOCK = 64 * 1024
+
+    def __init__(self, handle, total, hand=None, clock=time.monotonic, sleep=time.sleep):
+        self.handle, self.total, self.hand = handle, total, hand
+        self.clock, self.sleep = clock, sleep
+        self.sent, self.began = 0, None
+
+    def tell(self):
+        return self.handle.tell()
+
+    def seek(self, at):
+        self.sent, self.began = at, None
+        return self.handle.seek(at)
+
+    def ending(self, seconds):
+        if self.hand is not None:
+            return self.hand.limit(self.sent, self.total, seconds)
+        return f'not through after {ZIP_END_S // 60} minutes' if seconds > ZIP_END_S else ''
+
+    def read(self, size=-1):
+        if self.began is None:
+            self.began = self.clock()
+        if self.hand is not None:
+            self.hand.told(self.sent, self.total)
+        why = self.ending(self.clock() - self.began) if self.sent < self.total else ''
+        if why:
+            raise SlowLine(why)
+        block = self.BLOCK if size is None or size < 0 else min(size, self.BLOCK)
+        if self.hand is None and report.BY_HAND.going():
+            self.sleep(Throttled.HOLD_GAP_S)
+            block = min(block, Throttled.HOLD_BLOCK)
+        rate = self.hand.rate if self.hand is not None else 0
+        data = self.handle.read(min(block, max(1024, rate // 4)) if rate else block)
+        self.sent += len(data)
+        if rate:   # a test's slow line
+            self.sleep(max(0.0, self.began + self.sent / rate - self.clock()))
+        return data
+
+
+def by_hand(request):
+    """Whether the request's body is the zip of a report sent by hand."""
+    return isinstance(request.data, Counted) and request.data.hand is not None
 
 
 class Throttled:
     """A file read at most `rate` bytes a second, in small blocks (http.client sends a file body by reading it): an
     upload beside a running game keeps the player's line free. hold() is asked before every block: '' (go on), or why
     it waits; then a few bytes go every HOLD_GAP_S (the server gives a connection without one up after 30 s). What
-    hold() raises ends the upload."""
+    hold() raises ends the upload. A report sent by hand goes first: every upload of this kind is one of the launcher's
+    own and stands back while it goes out (report.BY_HAND)."""
     HOLD_GAP_S = 2.0
     HOLD_BLOCK = 64
 
@@ -196,7 +349,7 @@ class Throttled:
         self.done = 0
 
     def read(self, size=-1):
-        if self.hold is not None and self.hold():
+        if self.hold is not None and self.hold() or report.BY_HAND.going():
             self.sleep(self.HOLD_GAP_S)
             self.started, self.done = None, 0   # no burst afterwards for the time it waited
             return self.handle.read(self.HOLD_BLOCK if size is None or size < 0 else min(size, self.HOLD_BLOCK))
@@ -325,7 +478,9 @@ class MasterClient:
             self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ssl_context))
         self._echo = None
         self.refused_at = None   # when the server last said 'slow down' to this client (crowded)
+        self.by_hand = None      # report.Hand: the next report (send_report) is one the player sent by hand
         self.while_busy = None   # while_busy(seconds): True once they are over and a refused request may be asked again
+        self.on_refused = None   # called at every 'slow down', on the thread that asked (netplay.Refusals)
 
     # ---- plumbing ----------------------------------------------------------------------------------------------
 
@@ -400,10 +555,13 @@ class MasterClient:
                 raw = b''
             finally:
                 error.close()
-            raise self._error(error.code, raw) from None
+            answer = self._error(error.code, raw)
+            if answer.slow_down and self.on_refused is not None:
+                self.on_refused()
+            raise answer from None
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
             reason = getattr(error, 'reason', error)
-            raise MasterError('unreachable', str(reason), 0) from error
+            raise MasterError('slow_line' if isinstance(reason, SlowLine) else 'unreachable', str(reason), 0) from error
 
     @staticmethod
     def _error(status, raw):
@@ -598,15 +756,20 @@ class MasterClient:
             if isinstance(val, str) and val.strip():
                 query[key] = val.strip()
         headers = {'Content-Type': 'application/zip', 'Content-Length': str(size), SHA256_HEADER: digest}
+        hand = self.by_hand
         with path.open('rb') as raw_handle:
-            handle = Throttled(raw_handle, rate, hold=hold) if rate else raw_handle
+            handle = Throttled(raw_handle, rate, hold=hold) if rate else Counted(raw_handle, size, hand)
             request = self._request('POST', '/reports', query=query, headers=headers, data=handle)
-            response = self._open(request, timeout)
             try:
-                with response:
-                    raw = response.read(ANSWER_MAX + 1)
-            except (OSError, http.client.HTTPException) as error:
-                raise MasterError('unreachable', str(error), 0) from error
+                response = self._open(request, HAND_ANSWER_S if hand is not None else timeout)
+                try:
+                    with response:
+                        raw = response.read(ANSWER_MAX + 1)
+                except (OSError, http.client.HTTPException) as error:
+                    raise MasterError('unreachable', str(error), 0) from error
+            except MasterError as error:
+                error.unsure = not rate and handle.sent >= size and not error.status   # all of it is out and no answer: it may be there
+                raise
         answer = self._answer(response.status, raw)
         if not isinstance(answer.get('code'), str) or answer.get('size') != size:
             raise MasterError('bad_answer', 'the server did not confirm the report', response.status)

@@ -66,6 +66,7 @@ UIREP_CALL(scan_start, UIREP_H_SCAN_START)
 UIREP_CALL(cover_faction, UIREP_H_COVER_FACTION)
 UIREP_CALL(cover_last, UIREP_H_COVER_LAST)
 UIREP_CALL(stance, UIREP_H_STANCE)
+UIREP_CALL(console_light, UIREP_H_CONSOLE_LIGHT)
 UIREP_CALL(cine_activate, UIREP_H_CINE_ACTIVATE)
 UIREP_CALL(cine_livestream, UIREP_H_CINE_LIVESTREAM)
 UIREP_CALL(cine_target, UIREP_H_CINE_TARGET)
@@ -173,6 +174,52 @@ UIREP_GUARD(loop_current, UIREP_H_LOOP_CURRENT,
 UIREP_GUARD(reset_loop, UIREP_H_RESET_LOOP, 0) /* (controllable) */
 UIREP_GUARD(failure_remove, UIREP_H_FAILURE_REMOVE, 0) /* (controllable, the failure's ID) */
 UIREP_GUARD(failure_default, UIREP_H_FAILURE_DEFAULT, 0) /* (controllable) */
+UIREP_GUARD(point_set, UIREP_H_POINT_SET, d & 0xff) /* (controllable, idx, the point, checkonly) */
+UIREP_GUARD(point_remove, UIREP_H_POINT_REMOVE, 0) /* (controllable, idx) */
+UIREP_GUARD(point_release, UIREP_H_POINT_RELEASE, 0) /* (the point) */
+UIREP_GUARD(point_release_order, UIREP_H_POINT_RELEASE_ORDER, 0) /* (controllable, idx) */
+UIREP_GUARD(point_auto, UIREP_H_POINT_AUTO, 0) /* (the point, all, any) */
+UIREP_GUARD(point_auto_order, UIREP_H_POINT_AUTO_ORDER, 0) /* (controllable, idx, all, any) */
+/* What the menus ask about coordination points: they count 1 to 10, X4 has them in the band of the asking player's company
+ * (uirep_point_number). A point of another company is none on this map. */
+#define UIREP_POINT_BAND 1000u
+static uint32_t uirep_point_number(unsigned slot, uint32_t point);
+static void *uitrade_owner(void *object); /* included later: ui_trade/factions.h, as the next two */
+static void *uitrade_slot_faction(unsigned slot);
+static int uitrade_companies_differ(void);
+static unsigned char *uirep_component(uint64_t runtime); /* calls.h */
+/* The ship is of the asking player's company. */
+static int uirep_point_own_ship(uint64_t ship) {
+    void *const company = uitrade_slot_faction(pstk_capture_slot);
+    return company ? uitrade_owner(uirep_component(ship)) == company : !uitrade_companies_differ();
+}
+#define UIREP_POINT_READ(n, slot)                                                                                 \
+    static uint64_t uirep_point_##n(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,       \
+                                    uint64_t g, uint64_t h) {                                                     \
+        return uirep_fn.forward[slot](uirep_point_number(pstk_capture_slot, (uint32_t)a), b, c, d, e, f, g, h);   \
+    }
+UIREP_POINT_READ(count, UIREP_H_POINT_COUNT)         /* (the point, only the ships that wait there) */
+UIREP_POINT_READ(auto_read, UIREP_H_POINT_AUTO_READ) /* (the point, all or any) */
+/* (controllable, idx, the answer: the point's number first). A friend's ship is at no point: the menu would count, tick and
+ * release the asking player's own point of that number beside it. An own ship shows its point whatever band it is in (a
+ * save made with other companies), so that it can be taken off. */
+static uint64_t uirep_point_info(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g,
+                                 uint64_t h) {
+    const uint64_t known = uirep_fn.forward[UIREP_H_POINT_INFO](a, b, c, d, e, f, g, h);
+    if (!(known & 0xffu) || !c) {
+        return known;
+    }
+    uint32_t *const point = (uint32_t *)(uintptr_t)c;
+    const int own = uirep_point_own_ship(a);
+    *point = own ? *point % UIREP_POINT_BAND : 0;
+    return own ? known : 0;
+}
+static uint64_t uirep_point_picked(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g,
+                                   uint64_t h) {
+    const uint32_t there = (uint32_t)uirep_fn.forward[UIREP_H_POINT_PICKED](a, b, c, d, e, f, g, h),
+                   point = there % UIREP_POINT_BAND;
+    return uirep_point_number(pstk_capture_slot, point) == there ? point : 0;
+}
 /* A queue editor wrapper as the hook table holds it. */
 #define UIREP_GUARD_FN(n) ((void *)uirep_guard_##n)
 #define UIREP_QUEUE_HOOK (UIREP_FAMILY_ORDERS | UIREP_FAMILY_QUEUE)
@@ -391,4 +438,84 @@ static const struct {
         {"RemoveDefaultOrderFailure", X4_RVA_UI_EXPORT_FFI_REMOVE_DEFAULT_ORDER_FAILURE, 5, UIREP_QUEUE_HOOK,
          UIREP_ENTRY5, UIREP_GUARD_FN(failure_default), 125,
          "a57193a8e4a012466065ee62b6bdab657f7dfe704a7eb26a7501a4bfe467ee42"},
+        /* A trader's console on foot lights up while its page is open: an animation event of the room, which is
+         * in the world's event queue and in a joiner's save. So no picture of one PC: every client posts it. */
+        {"TriggerCompSlotAnimation",
+         0x1bcd20u,
+         6,
+         UIREP_FAMILY_FLIGHT,
+         {0x40, 0x53, 0x56, 0x57, 0x41, 0x56},
+         (void *)uirep_call_console_light,
+         0x6f,
+         "df637a3e64f1212fe5b0bf8ddeac5392bd50705418adcb48208654842b2d1733"},
+        /* Coordination points (row 317): set and taken off an order, released, released by themselves. */
+        {"SetOrderSyncPointID", X4_RVA_UI_EXPORT_FFI_SET_ORDER_SYNC_POINT_ID, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5,
+         UIREP_GUARD_FN(point_set), 273, "b8e21061f6a4e8dbb98533b1aee1fd49048b530145582a38c26479e5f4f79dac"},
+        {"RemoveOrderSyncPointID", X4_RVA_UI_EXPORT_FFI_REMOVE_ORDER_SYNC_POINT_ID, 5, UIREP_QUEUE_HOOK,
+         UIREP_ENTRY5, UIREP_GUARD_FN(point_remove), 275,
+         "c82c30d505db4214c93ecb08cdc1803d413e504002b946f89389f07f4bea9dfc"},
+        {"ReleaseOrderSyncPoint",
+         X4_RVA_UI_EXPORT_FFI_RELEASE_ORDER_SYNC_POINT,
+         7,
+         UIREP_QUEUE_HOOK,
+         {0x48, 0x8b, 0x15, 0x19, 0xb5, 0xb3, 0x06}, /* mov rdx,[rip+..]: uirep_hook_copy */
+         UIREP_GUARD_FN(point_release),
+         37,
+         "dfdf6d8c95dded0c4a3070e702e8e7ea67d9f773e18f044b4e319d5748cfdc85"},
+        {"ReleaseOrderSyncPointFromOrder", X4_RVA_UI_EXPORT_FFI_RELEASE_ORDER_SYNC_POINT_FROM_ORDER, 5,
+         UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(point_release_order), 320,
+         "613c2aa0188ccae619a9dd24bad5fd96c879d1e89b6bb6ed29323aa764644f33"},
+        {"SetSyncPointAutoRelease",
+         X4_RVA_UI_EXPORT_FFI_SET_SYNC_POINT_AUTO_RELEASE,
+         8,
+         UIREP_QUEUE_HOOK,
+         {0x48, 0x83, 0xec, 0x48, 0x45, 0x0f, 0xb6, 0xc8}, /* sub rsp,0x48; movzx r9d,r8b */
+         UIREP_GUARD_FN(point_auto),
+         52,
+         "a65d437e261ca81fe8e8b2ed75dd305680d23a2a5889ac135ab1291e15691693"},
+        {"SetSyncPointAutoReleaseFromOrder", X4_RVA_UI_EXPORT_FFI_SET_SYNC_POINT_AUTO_RELEASE_FROM_ORDER, 5,
+         UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(point_auto_order), 268,
+         "f5d41d2e416e90eada2a3026de9ce361ca1d6c671111d364553dca6bdaf273d9"},
+        {"GetNumObjectsWithSyncPoint",
+         0x19de90u,
+         6,
+         UIREP_FAMILY_QUEUE,
+         {0x40, 0x53, 0x48, 0x83, 0xec, 0x60}, /* push rbx; sub rsp,0x60 */
+         (void *)uirep_point_count,
+         142,
+         "3f470e8e29068195180719aafb1ef0e6ec4d959120a6587c552dc25ef29aa876"},
+        {"GetSyncPointAutoRelease",
+         0x1a7bd0u,
+         5,
+         UIREP_FAMILY_QUEUE,
+         {0x44, 0x8b, 0xc1, 0x84, 0xd2}, /* mov r8d,ecx; test dl,dl (the jump back changes no flag) */
+         (void *)uirep_point_auto_read,
+         160,
+         "0fe713937ce03373d1d34851d88e68b05ab7e4402dc83e811390605d785071a7"},
+        {"GetSyncPointInfo2", 0x1fc830u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, (void *)uirep_point_info, 434,
+         "d4a5adce54e12f6ac204764e810d4e4ceab59f8a6219ac8daa564b87c8240402"},
+        {"GetPickedMapSyncPoint", 0x230470u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, (void *)uirep_point_picked, 136,
+         "638b90181b0af667c77fb4d031761a2b6259f4b2c223d2eb9b32442e21c2dc26"},
 };
+/* Hook i's first bytes as the running X4 has them (x4/builds.h: a RIP-relative load in them moved). */
+#define UIREP_HOOK_BYTES(i) \
+    ((const unsigned char *)X4EXPECT(uirep_hooks[i].rva, uirep_hooks[i].bytes, uirep_hooks[i].prefix))
+#define UIREP_HOOK_COPY 13u /* the longest copy of a hook's first bytes */
+/* The same bytes for the hook's stride; the answer is their length. mov rdx,[rip+d] reads from where it stands, so the
+ * copy loads the place itself: mov rdx,place; mov rdx,[rdx]. */
+static unsigned uirep_hook_copy(unsigned i, unsigned char *p) {
+    static const unsigned char load[3] = {0x48, 0x8b, 0x15}, place[2] = {0x48, 0xba}, from[3] = {0x48, 0x8b, 0x12};
+    const unsigned char *const bytes = UIREP_HOOK_BYTES(i);
+    const unsigned prefix = uirep_hooks[i].prefix;
+    int32_t distance;
+    if (prefix != 7 || memcmp(bytes, load, sizeof(load))) {
+        memcpy(p, bytes, prefix);
+        return prefix;
+    }
+    memcpy(&distance, bytes + sizeof(load), 4);
+    const uint64_t at = (uint64_t)(uintptr_t)(X4B(pnat_base, uirep_hooks[i].rva) + prefix) + (uint64_t)(int64_t)distance;
+    memcpy(p, place, sizeof(place));
+    memcpy(p + 2, &at, 8);
+    memcpy(p + 10, from, sizeof(from));
+    return UIREP_HOOK_COPY;
+}

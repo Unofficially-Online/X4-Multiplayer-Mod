@@ -19,10 +19,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_defer_on), int), "c
 _Static_assert(_Generic(&(areaj_defer_on), volatile int *: 1, default: 0) == 0, "c_api.rs state areaj_defer_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_post_installed), int), "c_api.rs state areaj_post_installed: not the C type");
 _Static_assert(_Generic(&(areaj_post_installed), volatile int *: 1, default: 0) == 0, "c_api.rs state areaj_post_installed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_win_from), uint64_t), "c_api.rs state areaj_win_from: not the C type");
-_Static_assert(_Generic(&(areaj_win_from), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_win_from: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_win_to), uint64_t), "c_api.rs state areaj_win_to: not the C type");
-_Static_assert(_Generic(&(areaj_win_to), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_win_to: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_saves), uint64_t[8]), "c_api.rs state areaj_saves: not the C type");
+_Static_assert(_Generic(&(areaj_saves), volatile uint64_t (*)[8]: 1, default: 0) == 0, "c_api.rs state areaj_saves: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_deferred), uint64_t), "c_api.rs state areaj_deferred: not the C type");
 _Static_assert(_Generic(&(areaj_deferred), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_deferred: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_released), uint64_t), "c_api.rs state areaj_released: not the C type");
@@ -33,8 +31,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_wait_us), uint64_t)
 _Static_assert(_Generic(&(areaj_wait_us), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_wait_us: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_wait_max_us), uint64_t), "c_api.rs state areaj_wait_max_us: not the C type");
 _Static_assert(_Generic(&(areaj_wait_max_us), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_wait_max_us: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_window_inline), uint64_t), "c_api.rs state areaj_window_inline: not the C type");
-_Static_assert(_Generic(&(areaj_window_inline), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_window_inline: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_at_save), uint64_t), "c_api.rs state areaj_at_save: not the C type");
+_Static_assert(_Generic(&(areaj_at_save), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_at_save: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_full), uint64_t), "c_api.rs state areaj_full: not the C type");
 _Static_assert(_Generic(&(areaj_full), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state areaj_full: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_bg_failed), volatile int64_t), "c_api.rs state areaj_bg_failed: not the C type");
@@ -67,7 +65,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_sector_release), vo
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_release), int (uint64_t tick, unsigned timeout_ms)), "c_api.rs function areaj_release: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_settle), void (uint64_t tick)), "c_api.rs function areaj_settle: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_in_flight), unsigned (void)), "c_api.rs function areaj_in_flight: not the C prototype");
-_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_window_at), void (uint64_t save_tick, uint64_t now)), "c_api.rs function areaj_window_at: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_answer), int (uint64_t tick, unsigned timeout_ms)), "c_api.rs function areaj_answer: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_save_at), void (uint64_t save_tick, uint64_t now)), "c_api.rs function areaj_save_at: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(areaj_save_due), int (uint64_t tick)), "c_api.rs function areaj_save_due: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_restore), void (void)), "c_api.rs function areaj_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_status), int (char *out, size_t capacity)), "c_api.rs function areaj_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(areaj_row_next), int (char *out, size_t capacity)), "c_api.rs function areaj_row_next: not the C prototype");

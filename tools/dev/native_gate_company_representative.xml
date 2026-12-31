@@ -3,6 +3,7 @@
      md/npc_factionrepresentative.xml. A representative offers the way to the faction's agent while there is room for one more: by
      X4's count of all agents in the world and one limit, so other companies' agents ended it for everybody. Around the two
      questions X4's limit answers for the talker's own company (native_gate_company_agents.xml, X4LAN_AgentLimit).
+     And the invitation to a promotion is the talker's own company's (native_gate_quiet_playerreputation.xml, X4LAN_Mark).
      The first one is found by its place among its kind: its condition has line ends of its own.
 
      Nothing of a session, or one shared company: the stock behaviour. Our own lines only; X4's diff loading patches the stock
@@ -20,4 +21,16 @@
  <add sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationNextSection']/actions/do_elseif[@value=&quot;event.param == 'cFactionRepresentative_diplomacyoverview'&quot;]/do_if[@value='md.$AgentFactionTable?']" pos="after">
   <run_actions ref="md.NPC_Agent.X4LAN_AgentLimitBack"/>
  </add>
+ <add sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationStarted']/actions/do_if[@value='@md.$FactionData.{$Faction}.$PromotionActive']" pos="before">
+  <include_actions ref="md.PlayerReputation.X4LAN_Mark"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationStarted']/actions/do_if[@value='@md.$FactionData.{$Faction}.$PromotionActive']/@value">@md.$FactionData.{$Faction}.{$X4LAN_Mark}</replace>
+ <add sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationNextSection']/actions/do_elseif[@value=&quot;event.param == 'cFactionRepresentative_promotion'&quot;]/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']" pos="before">
+  <include_actions ref="md.PlayerReputation.X4LAN_Mark"/>
+  <set_value name="$FactionRepresentative.$X4LAN_CeremonyMark" exact="$X4LAN_Mark" comment="whose ceremony this one holds, until its last word"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationNextSection']/actions/do_elseif[@value=&quot;event.param == 'cFactionRepresentative_promotion'&quot;]/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']/@param">[$FactionRepresentative, 'ceremonystarted', null, $FactionRepresentative.$X4LAN_CeremonyMark]</replace>
+ <replace sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='LineSpoken']/actions/do_else/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']/@param">[$FactionRepresentative, 'ceremonyline', event.param2, @$FactionRepresentative.$X4LAN_CeremonyMark]</replace>
+ <replace sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationComplete']/actions/do_if[@value='$CeremonyOver?']/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']/@param">[$FactionRepresentative, 'ceremonycomplete', event.param2, @$FactionRepresentative.$X4LAN_CeremonyMark]</replace>
+ <replace sel="/mdscript/cues/cue[@name='Handler_FactionRepresentative']/cues/cue[@name='FactionRepresentativeCreated']/cues/cue[@name='ConversationHandler_FactionRepresentative_Activate']/cues/cue[@name='ConversationComplete']/actions/do_if[@value='$CeremonyOver?']/remove_value[@name='md.$FactionData.{$Faction}.$PromotionActive']/@name">md.$FactionData.{$Faction}.{(if $FactionRepresentative.$X4LAN_CeremonyMark? then $FactionRepresentative.$X4LAN_CeremonyMark else '$PromotionActive')}</replace>
 </diff>

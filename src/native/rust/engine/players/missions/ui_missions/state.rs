@@ -3,6 +3,7 @@
 use x4::state::{CText, Flag};
 use x4::{AtomicI64, Cell};
 
+use super::persons_hand::SignalFn;
 use super::types::{
     CLAIM_WHY_BYTES, CONV_KINDS, CallFn, CapturedRow, KINDS, LuaNumberFn, NO_ROW, PIN_WHY_BYTES, RING,
     TEXTURE_BYTES,
@@ -27,6 +28,10 @@ pub struct Counts {
     pub rows_lost: AtomicI64,
     /// Mission offers' interactions captured: the target monitor's clicks on an offer (uimis_offer_talks).
     pub offer_talks: AtomicI64,
+    /// People handed over for a mission by this PC's player (persons_hand).
+    pub persons_sent: AtomicI64,
+    /// Such calls run here, of every player.
+    pub persons_applied: AtomicI64,
 }
 
 /// The module's state.
@@ -34,6 +39,8 @@ pub struct Counts {
 pub struct State {
     /// The mission exports by wire number: the image's (arming) or a test's stand-ins (uimis_fn).
     pub functions: Cell<[Option<CallFn>; KINDS]>,
+    /// The export that hands a person over (persons_hand), set at arming.
+    pub signal_person: Cell<Option<SignalFn>>,
     /// The Lua number reader the capture uses, set at arming (uimis_lua_number).
     pub lua_number: Cell<Option<LuaNumberFn>>,
     /// Armed (arming).
@@ -69,6 +76,7 @@ const ZERO: AtomicI64 = AtomicI64::new(0);
 /// The one state.
 pub static STATE: State = State {
     functions: Cell::new([None; KINDS]),
+    signal_person: Cell::new(None),
     lua_number: Cell::new(None),
     armed: Flag::new(false),
     why: Cell::new(CText::of(c"-")),
@@ -90,6 +98,8 @@ pub static STATE: State = State {
         unmapped: ZERO,
         rows_lost: ZERO,
         offer_talks: ZERO,
+        persons_sent: ZERO,
+        persons_applied: ZERO,
     },
 };
 

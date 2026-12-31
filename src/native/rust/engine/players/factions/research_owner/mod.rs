@@ -20,4 +20,4 @@ mod status_write;
 mod types;
 mod uses_apply;
 
-pub(crate) use libraries_apply::holder;
+pub(crate) use libraries_apply::{Library, NO_LIBRARY, exchange_libraries, exchange_library_with, holder};

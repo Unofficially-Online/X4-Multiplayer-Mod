@@ -683,6 +683,24 @@ class SliderTests(unittest.TestCase):
         self.assertEqual((g.OK, g.BYPASS), (False, 0))
 
 
+class LicenceTests(unittest.TestCase):
+    """Row 334: at another player's wharf nothing is locked for want of a licence that no player's company gives."""
+    ASKED = ("table.concat({tostring(env.HasLicence('player','generaluseship','x4lan_player2')),"
+             "tostring(env.HasLicence('x4lan_player3','militaryship','player')),"
+             "tostring(env.HasLicence('player','generaluseship','argon')),"
+             "tostring(env.HasLicence('argon','generaluseship','player'))},' ')")
+
+    def test_between_the_players_companies_it_counts_as_held(self):
+        lua, _ = client(factions=True)
+        lua.execute('inv_session(2,{factions=true})')
+        self.assertEqual(lua.eval(self.ASKED), 'true true false false')
+
+    def test_one_shared_company_asks_x4_alone(self):
+        lua, _ = client()
+        lua.execute('inv_session(2)')
+        self.assertEqual(lua.eval(self.ASKED), 'false false false false')
+
+
 class KnownTests(unittest.TestCase):
     """The encyclopedia: what one player has seen is an event once and known to all."""
     def test_a_new_entry_is_one_event_once_and_nothing_runs_here(self):

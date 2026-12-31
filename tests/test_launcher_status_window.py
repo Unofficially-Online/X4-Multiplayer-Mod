@@ -600,13 +600,18 @@ class InstalledTests(Base):
         self.assertEqual(code, 0)
         snap = self.read(started[0])
         self.assertEqual((snap['state'], snap['title']), ('info', 'X4 Online 0.26.5 is installed'))
-        self.assertIn('the "X4 Online" icon on your desktop, or with "X4 Online (play)" in the Start menu', snap['lines'][0])
+        self.assertIn('start X4 Online with "X4 Online (play)" in the Start menu', snap['lines'][0])   # no icon there
+        self.assertNotIn('icon', ' '.join(snap['lines']))
         self.assertEqual(snap['button']['label'], 'Start X4 Online now')
         self.assertEqual(snap['button']['open'], str(menu / 'X4 Online (play).lnk'))
         desktop = self.folder / 'desktop'
         desktop.mkdir()
         (desktop / 'X4 Online.lnk').write_bytes(b'lnk')
         self.assertEqual(steamplay.installed_shortcut(steamplay.RELEASE, (desktop, menu)), desktop / 'X4 Online.lnk')
+        steamplay.installed(kit, ['--installed', '0.26.5', '--upgrade'], start=lambda path, owner: started.append(path),
+                            folders=(desktop, menu))
+        self.assertIn('the "X4 Online" icon on your desktop, or with "X4 Online (play)" in the Start menu',
+                      self.read(started[1])['lines'][0])
         self.assertIsNone(steamplay.installed_shortcut(steamplay.RELEASE, (None, self.folder)))
         self.assertEqual((kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).read_text().split(),
                          ['0.26.5', steamplay.INSTALLED_MARK])
@@ -623,6 +628,15 @@ class InstalledTests(Base):
         steamplay.installed(kit, ['--installed', '0.26.5'], start=lambda path, owner: started.append(path),
                             folders=(None, None), locate=lambda: (self.folder, 'steam'))
         self.assertNotIn(steamplay.NOT_FOUND_YET, self.read(started[1])['lines'])
+
+    def test_the_icon_is_said_to_have_moved_only_where_the_update_made_it_again(self):
+        moved = lambda *a, **k: 'another place' in ' '.join(progress.installed_snapshot('0.31.0', *a, upgrade=True, **k)['lines'])
+        for before in ('', None, '0.28.14', '0.29.6.2', '0.29.7', '0.29.7.3'):
+            self.assertTrue(moved(before), before)
+        for before in ('0.29.8', '0.30.0', '0.30.0-rc1', '1.0'):
+            self.assertFalse(moved(before), before)
+        self.assertFalse(moved('0.29.7', icon=False))   # the player deleted it, and it stays deleted
+        self.assertNotIn('another place', ' '.join(progress.installed_snapshot('0.31.0')['lines']))   # no update
 
     def test_an_update_names_both_versions_and_the_moved_icon(self):
         kit = self.kit()

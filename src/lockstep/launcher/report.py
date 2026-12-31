@@ -1199,6 +1199,7 @@ class ZipWriter:
 CENSUS_HEAD = re.compile(rb'WORLD_RECORD_([12]) tick=(\d+) objects=\d+ changed=\d+ rows=(\d+) state=\S+\n')
 # bytes per object row (WORLD_RECORD_ROW: fixed width, newline included) by the record's version: 2 (12 Dec) adds the raw
 # hull, shield value and shield changed-time bits to each row
+FIRST_WORLD = 'x4lan-census-first-t'  # + <step>.txt: the world files of the first unlike step, kept in the game folder (firstworld.py)
 CENSUS_ROWS = {b'1': 120, b'2': 171}
 CENSUS_ROW = CENSUS_ROWS[b'2']
 CENSUS_ONLY = re.compile(r'WORLD_RECORD_([12]) tick=\d+ objects=\d+ changed=\d+ rows=\d+ state=[A-Z0-9_]+(?::[0-9a-f]+)*\n')
@@ -1431,6 +1432,7 @@ class Bundle:
         self.out = Path(out_zip)
         self.machine = None       # machine.json as written (add_machine): the summary's source
         self.config_sha = ''      # the session's config block's SHA-256 (add_machine)
+        self.told = None          # told(files so far) hears of every file (make_and_send's page)
 
     def add_text(self, name, text, cut=False):
         self.budget -= len(text)
@@ -1443,6 +1445,8 @@ class Bundle:
         return False
 
     def add_file(self, name, path, kind=None, file_max=FILE_MAX, file_head=FILE_HEAD):
+        if self.told is not None:
+            self.told(len(self.manifest.files) + 1)
         try:
             if not plain_text(path):
                 self.manifest.left_out.append({'name': name, 'why': 'not a text the cleaner can read'})
@@ -1570,10 +1574,12 @@ def report_summary(bundle, sources, meta, tick=None, desync=None, files=None):
         return None
 
 
-def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEPT, beside=()):
+def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEPT, beside=(), told=None):
     """Write the report zip `out_zip` from `sources`, every text through `scrubber`; meta: the report.json fields
-    (release, game, slot, kind, note); beside: the replay files (kind, path) that go after it. Returns the Manifest."""
+    (release, game, slot, kind, note); beside: the replay files (kind, path) that go after it; told: Bundle's. Returns
+    the Manifest."""
     bundle = Bundle(out_zip, scrubber, cap)
+    bundle.told = told
     manifest = bundle.manifest
     add_machine(bundle, sources, meta)
     local = Path(sources.local)
@@ -1593,7 +1599,7 @@ def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEP
     except Exception:   # noqa: BLE001 - perf files never block a report
         pass
     current = Path(sources.current).resolve() if sources.current is not None else None
-    rest = []
+    rest, worlds, kept = [], [], set()   # worlds: the game folders' world files, behind every log; kept: (folder, step)
     for path, run in ((path, run) for run in newest_runs(sources.runs, runs_kept, sources.current)
                       for path in run_files(run, rest)):
         relative = path.relative_to(run).as_posix()
@@ -1609,6 +1615,9 @@ def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEP
                 manifest.left_out.append({'name': f'runs/{run.name}/{relative}',
                                           'why': f'census of step {found[0]}: sent with the desync report'})
                 continue
+        if path.name.startswith('x4lan-census-'):
+            worlds.append((f'runs/{run.name}/{relative}', path, this_game))
+            continue
         bundle.add_file(f'runs/{run.name}/{relative}', path, 'barrier' if path.name == 'native-barrier.json' else None)
         if (path.name == 'engine-output.log' and this_game and tick is not None and not sources.window_sent
                 and path.stat().st_size > FILE_MAX):   # the cut keeps the start and the end: the desync's rows too
@@ -1620,9 +1629,16 @@ def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEP
             if name.endswith('engine-output.log') and tick is not None and path.stat().st_size > FILE_MAX:
                 bundle.add_window(f'live/{name[:-len("engine-output.log")]}engine-output-desync.log', path, tick,
                                   session=dict(sources.live_from).get(name, 0))
+    for name, path, this_game in worlds:   # the first unlike step's: whole, and before every other world file
+        if path.name.startswith(FIRST_WORLD) and bundle.add_census(name, path) and this_game:
+            kept.add((path.parent.name, (census_record(path) or (None,))[0]))
     for prefix, folder, since in sources.census:   # a running X4's census records (x4ls copies them only at the end)
         for record_tick, path, _complete in ordered_census(census_files(folder, since), tick):
-            bundle.add_census(census_name(f'live/{prefix}', record_tick), path)
+            if (prefix, record_tick) not in kept:
+                bundle.add_census(census_name(f'live/{prefix}', record_tick), path)
+    for name, path, this_game in worlds:
+        if not path.name.startswith(FIRST_WORLD) and not (this_game and (path.parent.name, (census_record(path) or (None,))[0]) in kept):
+            bundle.add_file(name, path)
     taken = set()
     for name, path in sources.attach:   # the other players' records (hostreports.py): what fits under the cap
         if not scrubber.names and not scrubber.keep_usernames:
@@ -1806,6 +1822,68 @@ def send_with(master, path, meta, names=False, auto=False, rate=None, hold=None)
                               meta.get('kind', 'ended'), meta.get('note', ''), names, auto=auto, **more)
 
 
+# ---- a report sent by hand: what its page says of it, and its end (row 299, 30 Dec) ----
+# Players saw 'Sending the report...' for minutes and pressed again: the zip took 10 to 50 s to make without a word, then
+# 10.6 MB went out at 34 KB/s for 312 s. Now the page says what is done and how much is out, and the report has an end: it
+# is in the queue before its first byte goes, so whatever ends the upload (a line that stands, this limit, the launcher
+# itself) leaves it there, and it goes by itself later.
+HAND_S = 180             # so long it may go at whatever speed
+HAND_MORE_S = 300        # ... then on only while the rest needs no longer than this at the speed so far
+HAND_END_S = 900         # ... and never longer than this
+HAND_HELD_S = 1800       # the queue leaves the entry alone so long: its own sender has it (or died with its launcher)
+HAND_LATE_S = 30         # an upload whose answer never came may still be stored this long after we gave it up
+RATE_VARIABLE = 'X4MP_REPORT_RATE'   # tests: bytes a second at most for a report sent by hand (a slow line)
+
+
+class ByHand:
+    """Whether a report sent by hand is on its way out: what the launcher sends of itself stands back meanwhile
+    (masterclient.Throttled, Counted)."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.count = 0
+
+    def __enter__(self):
+        with self.lock:
+            self.count += 1
+
+    def __exit__(self, *_error):
+        with self.lock:
+            self.count -= 1
+
+    def going(self):
+        return self.count > 0
+
+
+BY_HAND = ByHand()
+
+
+def megabytes(size):
+    return f'{size / MIB:.1f}'
+
+
+class Hand:
+    """One report sent by hand, as masterclient.Counted asks it: tell(step, **fields) hears 'sending' with the MB out and in
+    all, then 'answer' once everything is out."""
+
+    def __init__(self, tell=None, env=os.environ):
+        self.tell = tell or (lambda step, **fields: None)
+        try:
+            self.rate = max(0, int(env.get(RATE_VARIABLE) or 0))
+        except ValueError:
+            self.rate = 0
+
+    def told(self, sent, total):
+        self.tell('answer' if sent >= total else 'sending', sent=megabytes(sent), size=megabytes(total))
+
+    @staticmethod
+    def limit(sent, total, seconds):
+        left = (total - sent) * seconds / max(1, sent)
+        if seconds <= HAND_S or left <= HAND_MORE_S and seconds <= HAND_END_S:
+            return ''
+        return f'{megabytes(sent)} of {megabytes(total)} MB in {round(seconds / 60)} minutes'
+
+
 @dataclass
 class Outcome:
     state: str                 # 'sent', 'kept' (queued: sent when the server answers), 'saved', 'failed'
@@ -1815,17 +1893,21 @@ class Outcome:
     manifest: Manifest | None = None
     others: list = field(default_factory=list)
     token: str = ''            # the master's log_token: the whole X4 log goes after the zip (queue_logs)
+    slow: bool = False         # kept, for the line was too slow: why says how far it came
 
 
 def make_and_send(sources, meta, names=False, master=None, master_url='', work=None, log=print,
-                  desktop=None, show=None, errors=(OSError,), keep_usernames=None):
-    """The whole Send report: collect into work/, send to `master` (a MasterClient or None). A server is configured
-    (master_url) and did not answer or take it: the report is KEPT in the queue (.local/reports/queue, a 'manual' entry,
-    send_queue sends it when the server answers: at the next start or within RETRY_S; 18 Dec, a Send report from a
-    Steam-started X4 timed out and was gone from the player's view). No server configured: the zip goes to the Desktop
-    and Explorer shows it. Returns an Outcome."""
+                  desktop=None, show=None, errors=(OSError,), keep_usernames=None, tell=None):
+    """The whole Send report: collect into work/, send to `master` (a MasterClient or None). With a server configured
+    (master_url) the zip is in the queue (.local/reports/queue, a 'manual' entry) before its first byte goes and leaves it
+    when the server has it: one the server does not answer or take, one the line is too slow for (Hand.limit) or whose
+    launcher ends in the middle is KEPT there, and send_queue sends it (at the next start or within RETRY_S; 18 Dec, a
+    Send report from a Steam-started X4 timed out and was gone from the player's view). No server configured, or one that
+    will never take it: the zip goes to the Desktop and Explorer shows it. tell(step, **fields) hears what is done:
+    'making' (doing), 'sending' and 'answer' (sent, size in MB). Returns an Outcome."""
     desktop = desktop or desktop_folder
     show = show or show_in_explorer
+    tell = tell or (lambda step, **fields: None)
     work = Path(work or Path(sources.local) / 'reports')
     work.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime('%Y%m%d-%H%M%S')
@@ -1834,30 +1916,50 @@ def make_and_send(sources, meta, names=False, master=None, master_url='', work=N
     extras = [meta.get('player'), meta.get('steam_user')] if keep_names else ()
     scrubber = this_pc_scrubber(keep_ips=master_addresses(master_url), names=names,
                                 keep_usernames=keep_names, extra_players=extras)
-    manifest = collect(sources, zip_path, meta, scrubber)
+    tell('making', doing='Reading the logs of your last games')
+    manifest = collect(sources, zip_path, meta, scrubber,
+                       told=lambda number: tell('making', doing=f'Taking out personal data and packing, file {number}'))
     log(f'report: {zip_path.name} made ({manifest.summary()}; taken out: '
         f'{", ".join(f"{k} {v}" for k, v in sorted(manifest.scrubbed.items())) or "nothing"})')
     why = 'no X4 Online server is configured'
-    if master is not None:
+    kept, refused = None, False
+    if master_url:
         try:
-            answer = send_with(master, zip_path, {'kind': 'manual', **meta}, names)
+            kept = keep_manual(sources.local, zip_path, meta, manifest, names, master_url, held=HAND_HELD_S)
+        except OSError as error:
+            log(f'report: not kept in the queue ({error}): sent from where it was made')
+    if master is not None:
+        source, began = kept or zip_path, time.time()
+        try:
+            size = megabytes(source.stat().st_size)
+            master.by_hand = Hand(tell)
+            with BY_HAND:
+                answer = send_with(master, source, {'kind': 'manual', **meta}, names)
             code = str(answer.get('code') or '')
-            log(f'report: sent as {code}')
+            log(f'report: sent as {code} ({size} MB in {time.time() - began:.0f} s)')
+            let_go(kept, code=code)
             zip_path.unlink(missing_ok=True)
             return Outcome('sent', code=code, manifest=manifest, others=list(answer.get('others') or []),
                            token=answer.get('log_token') if isinstance(answer.get('log_token'), str) else '')
         except errors as error:
             why = str(getattr(error, 'why', '') or error)[:160]
+            code = getattr(error, 'code', '')
             log(f'report: the server did not take it: {why}')
+            refused = code in FINAL_CODES
+            if kept is not None and not refused:
+                doubt(kept, error, began)
+        finally:
+            master.by_hand = None
     elif master_url:
         why = 'the lobby server cannot be reached'
-    if master_url:
-        try:
-            kept = keep_manual(sources.local, zip_path, meta, manifest, names, master_url)
-            log(f'report: kept in the queue as {kept.name} ({why}): it is sent when the server answers')
-            return Outcome('kept', path=str(kept), why=why, manifest=manifest)
-        except OSError as error:
-            log(f'report: not kept in the queue ({error}): on the Desktop instead')
+    if kept is not None and not refused:
+        slow = master is not None and code == 'slow_line'
+        let_go(kept, why=why)
+        log(f'report: kept in the queue as {kept.name} ({why}): it is sent when the server answers')
+        return Outcome('kept', path=str(kept), why=why, manifest=manifest, slow=slow)
+    if kept is not None:   # the server will never take it: the player has the file
+        shutil.copyfile(kept, zip_path)
+        drop(kept)
     try:
         target = Path(desktop()) / zip_path.name
         target.write_bytes(zip_path.read_bytes())
@@ -2217,8 +2319,19 @@ def report_logs(sources, starts=None):
     for path in sorted(newest[0].glob(f'client*/{LOG_NAME}')) if newest else ():
         client = path.parent.name
         if client not in seen:
-            out.append((f'runs/{newest[0].name}/{client}/{LOG_NAME}', path, int(starts.get(client, 0))))
+            out.append((f'{log_place(newest[0].name, client)}/{LOG_NAME}', path, int(starts.get(client, 0))))
     return [(name, path, start) for name, path, start in out if path.stat().st_size > start]
+
+
+EARLIER_X4 = re.compile(r'(client\d+)(-start\d+)')   # netlobby.LobbyGame.end_process: an X4 that ended before the game's own did
+
+
+def log_place(run, client):
+    """The folders a client's log has in a report. The server takes clientK and nothing longer, so the log of an X4 that was
+    started before the game's own (client1-start1) was refused by its name in every report: its number stands behind the game's
+    folder instead (runs/<game>-start1/client1; tools/dev/fetch_reports.py log_client reads it back)."""
+    earlier = EARLIER_X4.fullmatch(client)
+    return f'runs/{run}{earlier.group(2)}/{earlier.group(1)}' if earlier else f'runs/{run}/{client}'
 
 
 LOG_HEAD = 4096   # a log's first bytes: the same log when it is packed later (an X4 started again writes a new one)
@@ -2288,6 +2401,7 @@ def pack_entry_logs(path, entry, log=print):
             changed = True
             continue
         item.update(info, file=target.name, parts=max(1, -(-info['bytes'] // LOG_PART_MAX)))
+        kept_no_more(item)
         entry['ips'] = scrubbed_ips(scrubber)   # with the log's own addresses: the next report of the game names them so
         for key in ('src', 'upto', 'head'):
             item.pop(key, None)
@@ -2385,6 +2499,77 @@ def replay_file(zip_path, kind):
     return zip_path.with_name(f'{zip_path.stem}.replay-{kind}.{"json" if kind in ("recipe", "session") else "xz"}')
 
 
+KEPT = '.replay-src-'      # <entry's stem>.replay-src-<...>: what a waiting report keeps of the game (drop() takes it away)
+KEPT_NAMES = {'save': 'save.xml.gz', 'recipe': 'recipe.json', 'session': 'session.json', 'journal': 'inputs.jsonl',
+              'relay_log': 'relay.log'}
+KEPT_MAX = 2 << 30         # all waiting reports together
+KEPT_FREE = 4 << 30        # what a copied save must leave free on the disk (a second name takes nothing)
+
+
+def second_name(src, zip_path, name, copy=False):
+    """`src` under a second name beside the queue entry (a hard link; copy: a copy where the disk knows none). OSError: not kept."""
+    src, target = Path(src), zip_path.with_name(zip_path.stem + KEPT + name)
+    own = src.stat()
+    held = {(own.st_dev, own.st_ino): own.st_size}   # the reports of one game share their files
+    for path in zip_path.parent.glob(f'*{KEPT}*'):
+        try:
+            there = path.stat()
+        except OSError:
+            continue
+        held[there.st_dev, there.st_ino] = there.st_size
+    if sum(held.values()) > KEPT_MAX:
+        raise OSError(f'the waiting reports hold {KEPT_MAX >> 20} MiB')
+    try:
+        os.link(src, target)
+    except OSError:
+        if not copy or shutil.disk_usage(target.parent).free < own.st_size + KEPT_FREE:
+            raise
+        try:
+            shutil.copyfile(src, target)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+    return target
+
+
+def keep_files(zip_path, entry, log=print):
+    """What a report just queued still needs of its game stays for it beside it: the save, the inputs, the relay's log and the X4
+    logs of the game's folder under a second name, recipe and session.json (a few KB) as copies. Their folders do not wait for the
+    upload: the next start of the same session makes its folder anew, so the save was gone when its turn came, or was another
+    round's (31 Dec 2026: 7 of 11 saves were left out, the logs of the game's folder with them). An X4 log that is still in X4's own
+    folder stays there alone: the next X4 writes into it. They go with the report (drop, cancel_entry_replays)."""
+    for item in entry.get('replay') or ():
+        kind = item['kind']
+        try:
+            if kind in ('recipe', 'session'):
+                target = zip_path.with_name(zip_path.stem + KEPT + KEPT_NAMES[kind])
+                if Path(item['src']).stat().st_size > REPLAY_SMALL_MAX:
+                    continue   # never sent (prepare_replay_item)
+                shutil.copyfile(item['src'], target)
+            else:
+                target = second_name(item['src'], zip_path, KEPT_NAMES[kind], copy=kind == 'save')
+        except OSError as error:
+            log(f'report: the {kind} of {zip_path.name} is not kept for it ({error}): it goes if it is still there then')
+            continue
+        item.update(src=str(target), kept=True)
+    for k, item in enumerate(entry.get('logs') or ()):
+        if item['name'].startswith('runs/'):
+            try:
+                item.update(src=str(second_name(item['src'], zip_path, f'log{k}.log')), kept=True)
+            except OSError as error:
+                log(f'report: the log {item["name"]} of {zip_path.name} is not kept for it ({error}): it goes if it is still there '
+                    'then')
+
+
+def kept_no_more(item):
+    """A kept file whose packed form is there now."""
+    if item.pop('kept', None):
+        try:
+            Path(item['src']).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def entry_scrubber(entry, names=False):
     """The scrubber of a queued report: its choice of names, and the stand-ins its zip gave."""
     keep_names = bool(entry.get('keep_usernames'))
@@ -2399,7 +2584,7 @@ def entry_scrubber(entry, names=False):
 # session has the session's places. The text at any other place becomes '<text>', or the stand-in SIDECAR_TYPED gives it.
 SIDECAR_TEXTS = frozenset("""
 .base_class .base_start .base_story[] .build .cards.N.base .cards.N.shaN .cards.N.start .companies .continue.format
-.continue.from.shaN .continue.kind .continue.mission_keys[][] .continue.refs.format .continue.refs.paths[]
+.continue.from.shaN .continue.kind .continue.mission_keys[][] .continue.new_plots[][] .continue.refs.format .continue.refs.paths[]
 .continue.refs.vars[] .continue.slots.N.active[] .continue.slots.N.blueprints[] .continue.slots.N.foot.room
 .continue.slots.N.inventory[].ware .continue.slots.N.research[] .continue.slots.N.suit .dlcs.* .fixture_form .format
 .gate_dll_sha .gate_so_sha .hulls.N .join_mode .kind .lua_block .mode .mods[].folder .mods[].id .mods[].link .mods[].name
@@ -2410,8 +2595,11 @@ SIDECAR_TEXTS = frozenset("""
 .slots.N.kit.known.sectors[] .slots.N.kit.reputation[].faction .slots.N.kit.research[] .slots.N.sector .slots.N.ship
 .slots.N.world_omitted[] .snapshot.path .snapshot.shaN .snapshot_sha .spec_shaN .switches.* .terran_way.station.macro
 .terran_way.station.owner .terran_way.station.plan .terran_way.station.sector
-""".split()) | {plots + field for plots in ('.slots.N.plots[]', '.own_plots[]') for field in """
-.before[] .copy .cue .extension .faction .file .id .keep[] .links.* .module .script .set.* .shaN .sources[][] .target
+""".split()) | {way + field for way in ('.terran_way', '.terran_way_before', '.terran_way_now') for field in """
+.shared[].start .station.macro .station.owner .station.plan .station.sector
+""".split()} | {plots + field for plots in ('.slots.N.plots[]', '.slots.N.plots_before[]', '.slots.N.plots_now[]',
+                                                    '.own_plots[]', '.own_plots_before[]', '.own_plots_now[]') for field in """
+.before[] .copy .cue .extension .faction .file .id .keep[] .links.* .module .script .set.* .shaN .shares .sources[][] .target
 """.split()}
 SIDECAR_TYPED = {'.saved_game.name': '<game name>', '.cards.N.name': '<start name>', '.continue.name': '<save name>',
                  '.continue.from.file': '<save name>'}
@@ -2554,6 +2742,7 @@ def prepare_replay_item(path, item, entry, log=print):
             entry['ips'] = scrubbed_ips(scrubber)
         item.update(bytes=info['bytes'], sha256=info['sha256'], file=target.name,
                     parts=max(1, -(-info['bytes'] // SAVE_PART_MAX)))
+        kept_no_more(item)
         return True
     raise OSError(f'unknown replay kind {kind!r}')
 
@@ -2565,11 +2754,12 @@ def cancel_entry_replays(path, entry, reason='save reports turned off'):
         return False
     for item in left:
         item['gone'] = reason
-        if item.get('file'):
-            try:
-                (Path(path).parent / item['file']).unlink(missing_ok=True)
-            except OSError:
-                pass
+        for own in (item.get('file') and Path(path).parent / item['file'], item.get('kept') and Path(item['src'])):
+            if own:
+                try:
+                    own.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return True
 
 
@@ -2579,7 +2769,7 @@ def queue_report(sources, meta, master_url='', log=print, logs=None, keep_userna
     game folder is fresh, sent by send_queue when nobody plays. The chat never goes into an auto report. logs:
     report_logs' logs (default: those of sources), packed and sent after the zip. When save_enabled is True, local
     replay file paths (base save, recipe, session, local journal/relay_log) are recorded in the queue entry metadata
-    only (never copied into report.zip)."""
+    only (never copied into report.zip); they stay beside the entry for it (keep_files)."""
     kind = meta.get('kind') if meta.get('kind') in AUTO_KINDS else 'ended'
     zip_path = queue_path(queue_folder(sources.local), kind)
     keep = master_addresses(master_url)
@@ -2599,6 +2789,7 @@ def queue_report(sources, meta, master_url='', log=print, logs=None, keep_userna
                  'logs': pending_logs(logs), 'ips': scrubbed_ips(scrubber)}
         if replays:
             entry['replay'] = pending_replay(replays)
+        keep_files(zip_path, entry, log)
         return entry, manifest
     manifest = make_queued(zip_path, make)
     log(f'report: auto report {zip_path.name} queued ({manifest.summary()}'
@@ -2632,19 +2823,63 @@ def queue_desync(sources, meta, tick, part=1, sent=(), window_at=None, master_ur
     return zip_path, entry, info
 
 
-def keep_manual(local, zip_path, meta, manifest, names=False, master_url=''):
+def keep_manual(local, zip_path, meta, manifest, names=False, master_url='', held=0):
     """A Send report the server did not take now, into the queue as a 'manual' entry (send_queue sends it as the player
-    made it: names as chosen, not as an auto report; even with automatic sending off). Returns the queued zip."""
+    made it: names as chosen, not as an auto report; even with automatic sending off). held: it is on its way out now, so
+    send_queue leaves it alone for so many seconds (let_go gives it free). Returns the queued zip."""
     target = queue_path(queue_folder(local), 'manual')
 
     def make(path):
         shutil.copyfile(zip_path, path)
-        return {'meta': {'kind': 'manual', **meta}, 'made': time.time(), 'tries': 0, 'next_at': 0,   # as sent at once
+        return {'meta': {'kind': 'manual', **meta}, 'made': time.time(), 'tries': 0, 'next_at': time.time() + held if held else 0,
                 'what': manifest.summary() if manifest else 'a report', 'manual': True, 'names': bool(names),
                 'keep_ips': sorted(master_addresses(master_url))}, None
     make_queued(target, make)
     Path(zip_path).unlink(missing_ok=True)
     return target
+
+
+def let_go(path, code='', why=''):
+    """The queue's entry of a report sent by hand once its own sender is through with it: out of the queue with its code (first
+    in the entry: a zip somebody has open for a moment is never sent again), or free for send_queue."""
+    if path is None:
+        return
+    try:
+        entry = json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
+        write_entry(path, {**entry, 'code': code} if code else {**entry, 'next_at': 0, 'why': why})
+    except (OSError, ValueError):
+        pass   # as it is, it goes after HAND_HELD_S
+    if code:
+        drop(path)
+
+
+def doubt(path, error, began):
+    """An upload ended without an answer. When all of it was out (MasterError.unsure) the server may have the report: the entry
+    says when that was, and arrived() asks before it goes once more."""
+    if not getattr(error, 'unsure', False):
+        return
+    try:
+        entry = json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
+        write_entry(path, {**entry, 'unsure': [began, time.time() + HAND_LATE_S]})
+    except (OSError, ValueError):
+        pass
+
+
+def arrived(master, entry, now=None):
+    """True when the server lists a report of this entry's game, slot and kind from the very time of a try whose answer never
+    came (the ages are the server's own, so no clock is compared). Without a game nothing can be asked, and a desync's report
+    has others of its kind beside it: those go once more, for one too many is better than none."""
+    times, meta = entry.get('unsure'), entry.get('meta') or {}
+    asked = getattr(master, 'game_reports', None)
+    if not times or not meta.get('game') or meta.get('kind') == 'desync' or not callable(asked):
+        return False
+    now = now or time.time()
+    try:
+        rows = asked(meta['game'])
+    except Exception:   # noqa: BLE001 - not asked: it goes once more
+        return False
+    return any(isinstance(row, dict) and row.get('slot') == meta.get('slot') and row.get('kind') == meta.get('kind')
+               and times[0] - 2 <= now - float(row.get('age_s') or 0) <= times[1] for row in rows)
 
 
 def queue_logs(local, code, token, meta, logs, names=False, master_url='', log=print, keep_usernames=None):
@@ -2724,8 +2959,10 @@ def drop(path):
 FINAL_CODES = ('too_large', 'bad_request', 'not_zip')   # the master will never take such a report
 LOG_FINAL_CODES = FINAL_CODES + ('bad_log', 'not_found', 'forbidden')   # ... nor this part of a log
 SAVE_FINAL_CODES = FINAL_CODES + ('bad_save', 'not_gzip', 'forbidden')  # ... nor this replay file
+SAVE_TRIES = 6   # a save of which not one part more got through in so many tries (over nine hours) is left out; the small files
+                 # wait as long as the report does
 OLDER_SERVER_CODES = ('not_found', 'http_404', 'bad_method')            # 404 on /save: older server without replay endpoint
-WAIT_ALL_CODES = ('unreachable', 'rate_limited', 'server_full')   # the rest of the queue waits as well
+WAIT_ALL_CODES = ('unreachable', 'slow_line', 'rate_limited', 'server_full')   # the rest of the queue waits as well
 
 
 def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate=None, logs=True, log_rate=LOG_RATE,
@@ -2734,7 +2971,8 @@ def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate
     whole logs (packed now if they are not yet, sent in parts at log_rate while may_go()), then any queued replay files
     while saves_allowed() and may_go(). Answers ('sent', code) (the zip went now; on_sent(code) heard it at once),
     ('done', code) (only logs/replays were left and they went), ('pending', code) (logs/replays are left: may_go() said
-    no, or logs=False), ('dropped', why), ('wait', error code, why) or ('busy', '')."""
+    no, or logs=False), ('arrived', '') (an earlier try's answer was lost: arrived()), ('dropped', why),
+    ('wait', error code, why) or ('busy', '')."""
     now = now or time.time()
     meta = entry.get('meta') or {}
     claim = path.with_suffix('.sending')
@@ -2745,6 +2983,11 @@ def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate
         return ('busy', '')
     stage, sent_now = 'zip', False
     try:
+        if not entry.get('code') and arrived(master, entry):
+            log(f'report: {path.name} is at the server already (only its answer was lost): not sent again')
+            drop(claim)
+            return ('arrived', '')
+        began = time.time()
         if not entry.get('code'):
             answer = send_with(master, claim, meta, bool(entry.get('names')), auto=not entry.get('manual'), rate=rate)
             entry['code'] = str(answer.get('code') or '')
@@ -2776,13 +3019,19 @@ def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate
             os.rename(claim, path)
         except OSError:
             pass
+        if stage == 'zip' and getattr(error, 'unsure', False):
+            entry['unsure'] = [began, time.time() + HAND_LATE_S]
         tries = int(entry.get('tries') or 0) + 1
         entry.update(tries=tries, next_at=now + RETRY_S[min(tries, len(RETRY_S)) - 1], why=why)
         try:
             write_entry(path, entry)
         except OSError:
             pass
-        log(f'report: auto report {path.name} not sent ({why}); try {tries + 1} later')
+        if stage == 'zip':
+            log(f'report: auto report {path.name} not sent ({why}); try {tries + 1} later')
+        else:   # until 31 Dec 2026 this said 'not sent' as well, of a report that had arrived
+            log(f'report: {entry["code"]} is at the server; its {"X4 log" if stage == "log" else "save or replay files"} did not '
+                f'go yet ({why}); try {tries + 1} later')
         if sent_now:
             return ('sent', entry['code'])
         return ('wait', code, why)
@@ -2839,6 +3088,13 @@ def _is_older_server_error(error):
     return getattr(error, 'status', 0) == 404 or getattr(error, 'code', '') in OLDER_SERVER_CODES
 
 
+def replay_refused(error, kind):
+    """The server will never take this file. 'server_full' says it of a save alone (its store of saves makes no room); for the small
+    files it is the store of the reports, full for the moment."""
+    code = getattr(error, 'code', '')
+    return code in SAVE_FINAL_CODES or code == 'server_full' and kind == 'save'
+
+
 def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allowed):
     """Upload queued replay files (deduplicated save, recipe, session, journal.xz, scrubbed relay.log.xz) in 8 MiB
     chunks after the report zip and whole logs, ONLY while saves_allowed() and may_go() are True."""
@@ -2855,7 +3111,14 @@ def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allow
             write_entry(path, entry)
             log(f'report: replay upload for {code} skipped (server/client does not support /save)')
         return True
-    for item in replay_left(entry):
+    left = replay_left(entry)
+    saves = [item for item in left if item['kind'] == 'save']
+    # first the question whether the server has the save (an older one takes no replay files at all), then the small files, the
+    # save itself last: nothing waits for it
+    for item, asked_only in [*((item, True) for item in saves), *((item, False) for item in left if item not in saves),
+                             *((item, False) for item in saves)]:
+        if item.get('done') or item.get('gone'):
+            continue
         if not saves_allowed():
             cancel_entry_replays(path, entry, 'save reports turned off')
             write_entry(path, entry)
@@ -2881,7 +3144,7 @@ def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allow
                     write_entry(path, entry)
                     log(f'report: the server takes no replay saves (404): {code} goes without them')
                     return True
-                if getattr(error, 'code', '') in SAVE_FINAL_CODES:
+                if replay_refused(error, kind):
                     item['gone'] = str(getattr(error, 'why', '') or error)[:160]
                     write_entry(path, entry)
                     continue
@@ -2895,6 +3158,8 @@ def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allow
                 continue
             item['checked_have'] = True
             write_entry(path, entry)
+        if asked_only:
+            continue
         source = (claim.parent / item['file']) if item.get('file') else Path(item['src'])
         if not source.is_file():
             item['gone'] = 'source file is gone'
@@ -2923,12 +3188,21 @@ def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allow
                     write_entry(path, entry)
                     log(f'report: the server takes no replay files (404): {code} goes without them')
                     return True
-                if getattr(error, 'code', '') in SAVE_FINAL_CODES:
+                if replay_refused(error, kind):
                     log(f'report: replay {kind} of {code} was refused ({getattr(error, "why", error)}): left out')
                     item['gone'] = str(getattr(error, 'why', '') or error)[:160]
                     write_entry(path, entry)
                     break
+                if kind == 'save':
+                    item['tries'] = int(item.get('tries') or 0) + 1
+                if kind == 'save' and item['tries'] >= SAVE_TRIES:
+                    log(f'report: replay {kind} of {code} did not go in {item["tries"]} tries ({getattr(error, "why", error)}): '
+                        'left out')
+                    item['gone'] = f'did not go in {item["tries"]} tries'
+                    write_entry(path, entry)
+                    break
                 raise
+            item.pop('tries', None)
             if answer.get('already_have'):
                 item['done'] = True
                 item['already_have'] = True
@@ -2946,12 +3220,12 @@ def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allow
 
 
 def send_queue(folder, master, log=print, now=None, errors=(OSError,), may_send=lambda: True, logs=True,
-               only=lambda entry: True, saves_allowed=lambda: True):
+               only=lambda entry: True, saves_allowed=lambda: True, there=lambda entry: None):
     """Every queued report that is due goes to `master` (a MasterClient, or None: nothing is sent), its whole logs
     after it (logs=False: they wait), and its replay files while saves_allowed(); one the master does not take waits
     RETRY_S and is tried again, one older than QUEUE_KEEP_S is dropped. Returns the reports sent [(code, entry)].
     may_send() is asked before each one and before each part (False: a game started; the rest waits); only(entry):
-    which entries go."""
+    which entries go; there(entry): one the server had already (arrived())."""
     now = now or time.time()
     sent = []
     for path, entry in queued(folder):
@@ -2969,6 +3243,8 @@ def send_queue(folder, master, log=print, now=None, errors=(OSError,), may_send=
                              saves_allowed=saves_allowed)
         if outcome[0] == 'sent':
             sent.append((outcome[1], entry))
+        elif outcome[0] == 'arrived':
+            there(entry)
         elif outcome[0] == 'wait' and outcome[1] in WAIT_ALL_CODES:
             break
     return sent

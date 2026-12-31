@@ -767,7 +767,7 @@ static void test_ul_need_copies(void) {
 }
 static void test_ui_lazy(void) {
     uint64_t saved_issued = stats.issued;
-    DWORD saved_ui = ui_thread;
+    DWORD saved_ui = ui_thread, saved_main = main_thread;
     uint32_t saved_active = stats.active;
     int saved_boot = boot_mode, saved_phase = boot_phase;
     int saved_ids = world_identity_installed;
@@ -819,6 +819,7 @@ static void test_ui_lazy(void) {
     boot_phase = 3;
     stats.issued = 1077;
     ui_thread = GetCurrentThreadId();
+    main_thread = ui_thread + 1;
     /* Off: never a UI query. */
     ul_mode = UL_OFF;
     test_ul_lua = 1;
@@ -855,6 +856,25 @@ static void test_ui_lazy(void) {
     ul_mode = UL_BLOCK;
     boot_phase = 2;
     assert(!ul_ui_query(UL_UNITS, station, 0, 0));
+    /* The menus beside the load, on the main thread: held and counted, without a row. Not in a game without a session, and
+     * not what X4 does there itself. */
+    {
+        const uint64_t looks = ul_lua[UL_UNITS], early = ul_early;
+        const LONG64 rows = ul_rows;
+        main_thread = GetCurrentThreadId();
+        assert(ul_ui_query(UL_UNITS, station, 0, 0) && ul_ui_query(UL_CARGO, station, 0, 1) && ul_early == early + 2);
+        test_ul_lua = 0;
+        assert(!ul_ui_query(UL_UNITS, station, 0, 0));
+        test_ul_lua = 1;
+        ul_mode = UL_OBSERVE;
+        assert(!ul_ui_query(UL_UNITS, station, 0, 0));
+        ul_mode = UL_BLOCK;
+        boot_mode = 0;
+        assert(!ul_ui_query(UL_UNITS, station, 0, 0));
+        boot_mode = 1;
+        assert(ul_early == early + 2 && ul_lua[UL_UNITS] == looks && ul_rows == rows);
+        main_thread = ui_thread + 1;
+    }
     boot_phase = 3;
     ui_thread = GetCurrentThreadId() + 1;
     assert(!ul_ui_query(UL_UNITS, station, 0, 0));
@@ -1198,6 +1218,7 @@ static void test_ui_lazy(void) {
     world_identity_installed = saved_ids;
     stats.issued = saved_issued;
     ui_thread = saved_ui;
+    main_thread = saved_main;
     stats.active = saved_active;
     boot_mode = saved_boot;
     boot_phase = saved_phase;

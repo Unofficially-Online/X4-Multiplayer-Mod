@@ -113,6 +113,7 @@ pub(crate) fn write(row: &mut Row<'_>) {
     append_whole(row, OPTIONAL_ROOM_GUARD, super::picture::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::step_breakdown::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, crate::determinism::creation::dead_objects::cost::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::orphans::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, crate::players::on_foot::person_door::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_path::fields);
@@ -138,13 +139,16 @@ pub(crate) fn write(row: &mut Row<'_>) {
 pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
     row.text("pe", "on");
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_hud::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::render::parked::rest::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::trade_search::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::path_tidy::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_sound::fields);
     if super::particles_beside::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::particles_beside::fields);
     }
     append_whole(row, OPTIONAL_ROOM_GUARD, super::font_guard::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, super::space_guard::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::env_pool::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
@@ -155,8 +159,17 @@ pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
     if super::v4_menu::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::v4_menu::fields);
     }
+    if super::heap_search::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::heap_search::fields);
+    }
     if super::shape_due::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::shape_due::fields);
+    }
+    if super::names_kept::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::names_kept::fields);
+    }
+    if super::map_layers::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::map_layers::fields);
     }
     if super::lane_ways::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::lane_ways::fields);

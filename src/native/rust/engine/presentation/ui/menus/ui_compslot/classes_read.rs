@@ -7,6 +7,7 @@ use super::c_api;
 use super::parts_apply::{DOOR, TRIGGER, is_part};
 use super::state::{STATE, bump};
 use super::types::{NAME_MAX, SLOT_ONE, SLOT_OTHERS, VerdictRow};
+use super::x4_needs::{LASER_TOWER, MATCH_SPEED, NAV_BEACON, RESOURCE_PROBE, SATELLITE, SWITCHABLE};
 
 /// CycleAirlockAction: slot 1 ejects into a spacesuit (X4's own); slots 2..N their own ship's airlock while they walk.
 pub const CLASS_AIRLOCK: u32 = data::cycle_airlock_action::global::VTABLE.rva;
@@ -36,7 +37,7 @@ pub const CLASS_BOMB_DEFUSE: u32 = data::defuse_bomb_action::global::VTABLE.rva;
 pub const CLASS_BOMB_DETACH: u32 = data::detach_bomb_action::global::VTABLE.rva;
 
 /// The classes a slot may use (uics_verdicts).
-const VERDICTS: [VerdictRow; 13] = [
+const VERDICTS: [VerdictRow; 19] = [
     VerdictRow { class: CLASS_AIRLOCK, slots: SLOT_ONE | SLOT_OTHERS, name: "CycleAirlockAction" },
     // A slot 2..N: a seat in another ship than its own (c_kept_seat.h).
     VerdictRow { class: CLASS_CONTROL, slots: SLOT_ONE | SLOT_OTHERS, name: "ControlPositionAction" },
@@ -67,11 +68,22 @@ const VERDICTS: [VerdictRow; 13] = [
         name: "OpenLockboxAction",
     },
     VerdictRow { class: DOOR, slots: SLOT_ONE | SLOT_OTHERS, name: "OpenDoorAction" },
+    VerdictRow { class: LASER_TOWER, slots: SLOT_ONE | SLOT_OTHERS, name: "ToggleLaserTowerAction" },
+    VerdictRow { class: NAV_BEACON, slots: SLOT_ONE | SLOT_OTHERS, name: "ToggleNavBeaconAction" },
+    VerdictRow { class: RESOURCE_PROBE, slots: SLOT_ONE | SLOT_OTHERS, name: "ToggleResourceProbeAction" },
+    VerdictRow { class: SATELLITE, slots: SLOT_ONE | SLOT_OTHERS, name: "ToggleSatelliteAction" },
+    VerdictRow { class: SWITCHABLE, slots: SLOT_ONE | SLOT_OTHERS, name: "ToggleSwitchableAction" },
+    VerdictRow { class: MATCH_SPEED, slots: SLOT_ONE | SLOT_OTHERS, name: "ToggleMatchSpeedAction" },
 ];
 
-/// Lockboxes use the normal world check and perform in the acting player's scope.
+/// Lockboxes and switches use the normal world check and perform in the acting player's scope.
 pub fn slot_performs(class: u32) -> bool {
-    is_bomb(class) || class == super::crate_open::LOCKBOX
+    is_bomb(class) || class == super::crate_open::LOCKBOX || is_switch(class)
+}
+
+/// A device's on and off, or match speed (uics_is_switch).
+pub fn is_switch(class: u32) -> bool {
+    matches!(class, LASER_TOWER | NAV_BEACON | RESOURCE_PROBE | SATELLITE | SWITCHABLE | MATCH_SPEED)
 }
 
 /// The class is one of a placed bomb's four actions (uics_is_bomb).

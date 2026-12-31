@@ -383,7 +383,8 @@ class PageOverRealPipes(PipeHelperCase):
         self.assertEqual(state.phase, 'error')
         self.assertEqual(state.lines[1], "X4 Online's helper did not get the request (HOST):")
         self.assertEqual(state.lines[2], 'the helper did not confirm it')
-        self.assertEqual(state.lines[4], str(self.helper.log_file))
+        self.assertIn('press Send report', state.lines[3])   # row 328: never a log file to send, it holds names
+        self.assertIsNone(state.lines[4])
         self.assertTrue(any('the answer to tend failed' in row for row in self.logs))
 
 if __name__ == '__main__':

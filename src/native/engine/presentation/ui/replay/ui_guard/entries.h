@@ -23,6 +23,13 @@ static unsigned char *uiguard_region;
 static size_t uiguard_region_size;
 static void *uiguard_tramp[UIGUARD_MAX];
 static unsigned char uiguard_patched[UIGUARD_MAX][5], uiguard_on[UIGUARD_MAX];
+/* The wait before the session's first step (UIGUARD_WAIT_*): the groups refused in it (0: only counted), and per entry
+ * the calls made and the calls refused in it. Written by the arming and the main thread, read on any thread. */
+static int uiguard_wait;
+static unsigned uiguard_wait_groups;
+static unsigned char uiguard_wait_only[UIGUARD_MAX]; /* entries in for the wait alone */
+static volatile LONG64 uiguard_wait_calls[UIGUARD_MAX], uiguard_wait_refused[UIGUARD_MAX];
+static volatile LONG64 uiguard_wait_late; /* of the calls: those of the Lua's one frame on the MoveWorker, behind the load */
 /* Counters: any thread, interlocked. */
 static volatile LONG64 uiguard_refused_by[UIGUARD_MAX], uiguard_passed, uiguard_queries, uiguard_refused,
         uiguard_ring_lost;

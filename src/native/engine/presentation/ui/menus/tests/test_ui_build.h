@@ -64,6 +64,7 @@ static void tub_describe(const uibuild_claim *c, const uint64_t a[UIBUILD_ARGS],
             case 'B':
             case 't':
             case 'u':
+            case 'U':
             case 'K':
                 tub_cat(out, cap, "%llx;", (unsigned long long)v);
                 break;
@@ -289,6 +290,7 @@ TUB(35)
 TUB(36)
 TUB(37)
 TUB(38)
+TUB(39)
 static void tub_float(uint64_t station, float v) {
     assert(station == 0x7001);
     tub_level = v;
@@ -303,7 +305,7 @@ static void *const tub_fns[] = {
         (void *)tub_fn_20, (void *)tub_fn_21, (void *)tub_fn_22, (void *)tub_fn_23, (void *)tub_fn_24,
         (void *)tub_fn_25, (void *)tub_fn_26, (void *)tub_fn_27, (void *)tub_fn_28, (void *)tub_fn_29,
         (void *)tub_fn_30, (void *)tub_fn_31, (void *)tub_fn_32, (void *)tub_fn_33, (void *)tub_fn_34,
-        (void *)tub_fn_35, (void *)tub_fn_36, (void *)tub_fn_37, (void *)tub_fn_38};
+        (void *)tub_fn_35, (void *)tub_fn_36, (void *)tub_fn_37, (void *)tub_fn_38, (void *)tub_fn_39};
 _Static_assert(sizeof(tub_fns) / sizeof(*tub_fns) == UIBUILD_CLAIMS, "a stand-in per claim");
 /* The plot's size and centre at the apply (GetBuildPlotSize, GetBuildPlotCenterOffset). */
 static float tub_plot_size[3] = {7000, 8000, 9000}, tub_plot_center[3] = {1, 2, 3};
@@ -1743,7 +1745,8 @@ static void test_ui_build(void) {
                                              "CreateBoardingOperation",
                                              "AddAttackerToBoardingOperation",
                                              "StartBoardingOperation",
-                                             "AbortBoardingOperation"};
+                                             "AbortBoardingOperation",
+                                             "SetFleetUnitLoadout"};
         for (unsigned i = 0; i < sizeof(scoped) / sizeof(*scoped); i++) {
             int found = 0;
             for (unsigned c = 0; c < UIBUILD_CLAIMS; c++) {
@@ -1754,6 +1757,59 @@ static void test_ui_build(void) {
             }
             assert(found);
         }
+    }
+    /* The loadout of a lost ship that waits to be built again: X4's map of the fleets holds one of the player's and
+     * one of another company's. */
+    {
+        enum { OURS = 0x40007, THEIRS = 0x80009, NOBODYS = 0x40099 };
+        typedef void (*tub_unit_fn)(uint64_t, const char *, const uibuild_loadout2 *);
+        static char own_faction[64], other_faction[64];
+        const tub_unit_fn carry = (tub_unit_fn)tub_entry("SetFleetUnitLoadout");
+        void *const saved_faction = *uitrade_player_faction();
+        uint64_t units[2] = {OURS, THEIRS};
+        unsigned char head[UIFAC_FLEET_UNITS_END + 8] = {0}, nodes[2][sizeof(head)] = {{0}};
+        for (unsigned i = 0; i < 2; i++) {
+            const void *link[] = {i ? nodes[0] : head, NULL, i ? NULL : nodes[1]};
+            const void *fleet[] = {i ? other_faction : own_faction, units + i, units + i + 1};
+            memcpy(nodes[i], link, sizeof(link));
+            memcpy(nodes[i] + UIFAC_FLEET_COMPANY, fleet, sizeof(fleet));
+        }
+        unsigned char *first = nodes[0], *map = head;
+        memcpy(head + UIFAC_N_LEFT, &first, 8);
+        memcpy(head + UIFAC_N_KEY, &first, 8);
+        *uitrade_player_faction() = own_faction;
+        pstk_capture_slot = 1;
+        tub_capture_phase(1);
+        carry(OURS, "m", &loadout); /* no fleet at all */
+        assert(!uibuild_open_records);
+        memcpy(region + UIFAC_FLEETS, &map, 8);
+        carry(NOBODYS, "m", &loadout);
+        carry(OURS, NULL, &loadout);
+        assert(!uibuild_open_records);
+        {
+            char rows[512];
+            assert(uibuild_refusals_text(rows, sizeof(rows)) && strstr(rows, ":SetFleetUnitLoadout:unmapped"));
+        }
+        carry(OURS, "m", &loadout);
+        carry(THEIRS, "m", &loadout);
+        assert(uibuild_open_records == 2);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        const unsigned claim = tub_claim("SetFleetUnitLoadout");
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        tub_reset_counts();
+        assert(tub_apply(1, 515, NULL, NULL) == 1 && tub_calls[claim] == 1 &&
+               !strncmp(tub_seen[claim], "40007;'m';", 10) &&
+               strstr(tub_rows, "SetFleetUnitLoadout skipped=owner"));
+        /* Built before the call ran: gone, the same everywhere. */
+        units[0] = NOBODYS;
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        tub_reset_counts();
+        assert(tub_apply(1, 516, NULL, NULL) == 1 && !tub_calls[claim] &&
+               strstr(tub_rows, "SetFleetUnitLoadout skipped=gone"));
+        memset(region + UIFAC_FLEETS, 0, 8);
+        *uitrade_player_faction() = saved_faction;
     }
     /* ---- refusals: unmapped components, a batch too long, a full queue ---- */
     tub_capture_phase(1);

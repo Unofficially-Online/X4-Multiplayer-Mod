@@ -5,12 +5,13 @@ use x4::Address;
 use x4::c::Opaque;
 use x4::lua::LuaState;
 
-use super::args_read::{read_arg, read_args};
+use super::args_read::{read_arg, read_args, read_caller};
 use super::c_api;
 use super::caller_find;
 use super::entries_filter::is_selected;
 use super::state::{STATE, bump};
-use super::types::{ARGS_TEXT, GROUP_MODS, KIND_LUA, MAX, RET_STRING, RET_STRUCT, RING, Refusal};
+use super::types::{ARGS_TEXT, GROUP_MODS, KIND_LUA, MAX, RET_STRING, RET_STRUCT, RING, Refusal, WAIT_ON};
+use super::wait_resolve::resolve_waiting;
 
 /// The shared routine's question (uiguard_decide): 0 = run X4's function, 1 = refused (uiguard_ret is the answer).
 pub fn resolve_call(index: u64, frame: Address) -> i32 {
@@ -18,6 +19,17 @@ pub fn resolve_call(index: u64, frame: Address) -> i32 {
         return 0;
     }
     let i = index as u32;
+    if STATE.wait.get() == WAIT_ON {
+        let asks = c_api::wait_asks(read_caller(frame));
+        if asks != 0 {
+            if asks == 2 {
+                bump(&STATE.wait_late);
+            }
+            return resolve_waiting(i, frame);
+        }
+        bump(&STATE.counts.passed); // every other call is the load's or asks for it: X4's
+        return 0;
+    }
     if STATE.live.get() == 0
         || c_api::replay_stopped() != 0
         || c_api::replaying() != 0
@@ -68,22 +80,23 @@ pub fn resolve_call(index: u64, frame: Address) -> i32 {
         write_ring(i, 1, &args);
         return 0;
     }
-    let ret = c_api::entry_ret(i);
-    let mut value = 0u64;
-    if ret == RET_STRING {
-        value = c_api::empty_text().value() as u64;
-    } else if ret == RET_STRUCT {
-        let out = Address::new(read_arg(frame, 0) as usize);
-        if !out.is_null() {
-            write_empty_record(i, out);
-        }
-        value = out.value() as u64;
-    }
-    c_api::set_answer(value);
+    write_answer(i, frame);
     bump(&STATE.counts.refused);
     bump(&STATE.counts.refused_by[index as usize]);
     write_ring(i, 0, &args);
     1
+}
+
+/// The answer a refused call gets: 0, the empty text, or the empty record (C's uiguard_empty_answer).
+pub fn write_answer(index: u32, frame: Address) {
+    let ret = c_api::entry_ret(index);
+    c_api::set_answer(if ret == RET_STRING {
+        c_api::empty_text().value() as u64
+    } else if ret == RET_STRUCT {
+        write_empty_record(index, frame)
+    } else {
+        0
+    });
 }
 
 /// A deed no road of ours shares is refused, whoever calls: the page goes on with a 0. One row a deed and game, with the
@@ -104,9 +117,13 @@ fn resolve_mods(index: u32, frame: Address) -> i32 {
     1
 }
 
-/// A refused call's out record: zeros (C's memset of e->size bytes), then the empty text in every word e->strings
-/// marks.
-fn write_empty_record(index: u32, out: Address) {
+/// The answer of a function that writes a struct (its first argument, hidden) and is not run: zeros (C's memset of
+/// e->size bytes), then the empty text in every word e->strings marks.
+pub fn write_empty_record(index: u32, frame: Address) -> u64 {
+    let out = Address::new(read_arg(frame, 0) as usize);
+    if out.is_null() {
+        return 0;
+    }
     for k in 0..usize::from(c_api::entry_size(index)) {
         out.offset(k).store_plain::<u8>(0);
     }
@@ -116,6 +133,7 @@ fn write_empty_record(index: u32, out: Address) {
             out.offset(8 * word).store_plain::<u64>(c_api::empty_text().value() as u64);
         }
     }
+    out.value() as u64
 }
 
 /// One row for the probe's log, or a lost row when the ring is full (UI thread, plain).

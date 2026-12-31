@@ -790,13 +790,13 @@ def unstage(profile, root=None):
     return False
 
 
-def collect(profile, logfile, out, root=None):
-    """Copy the client's log (and any saves it wrote) into the run directory."""
+def collect(profile, logfile, out, root=None, copy_log=shutil.copy2):
+    """Copy the client's log (and any saves it wrote) into the run directory. copy_log: a server's (serverfiles.LogParts)."""
     path = profile_dir(profile, root)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     if (path / logfile).is_file():
-        shutil.copy2(path / logfile, out / 'engine-output.log')  # the name the census tools read
+        copy_log(path / logfile, out / 'engine-output.log')  # the name the census tools read
     if (path / 'x4lan-crash.txt').is_file():  # the crash note (native_gate_crash_note): an unhandled exception's CRASH line
         shutil.copy2(path / 'x4lan-crash.txt', out / 'x4lan-crash.txt')
     for name in report.RING_FILES:

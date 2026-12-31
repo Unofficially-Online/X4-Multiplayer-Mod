@@ -3,6 +3,7 @@
 use x4::Row;
 
 mod dispatch;
+mod scan_far;
 mod sites;
 
 use crate::players::camera::pilot_walk_camera::own_shake;
@@ -27,10 +28,12 @@ pub fn status(row: &mut Row<'_>) {
     row.append_uint(standing);
     row.append_text("/");
     row.append_u64(refused);
+    scan_far::status(row);
 }
 
 /// Reset per-session local cooldowns and diagnostic counters.
 pub fn reset() {
     own_shake::reset();
     dispatch::reset();
+    scan_far::reset();
 }

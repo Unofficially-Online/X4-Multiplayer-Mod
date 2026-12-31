@@ -1,10 +1,11 @@
 //! The posts: the latest yes of a post's own questions says whose notice it is; the notice goes to that slot's
-//! player, an immediate one through the scripts nobody owns first, in the slot's scope. SIMULATION-AFFECTING.
+//! player, one X4 delivers at once through the scripts nobody owns first, in the slot's scope. SIMULATION-AFFECTING.
 use x4::{Address, Ordering};
 
 use super::c_api;
 use super::state::STATE;
 use super::types::{ATTACKED_POST, LAST_SLOT, Record};
+use crate::players::slots::pilot_travel::is_due;
 
 /// The slot (1..N) whose ship the object is: its pilot ship, or the ship its player sits in, not one they gave away
 /// (the notice is its new owner's); 0 none (fnot_ship_slot).
@@ -39,6 +40,14 @@ fn x4_post(target: Address, event: Address, time: f64, immediate: u8) {
         Some(test) => c_api::post_by_test(test, target, event, time, immediate),
         None => c_api::post_event(target, event, time, immediate),
     }
+}
+
+/// X4 keeps this event for later, and its queue tells the scripts nobody owns when it is due: in slot j's scope, while
+/// its player is seated and the deliveries are ours (`pilot_death::deliver`). X4's flag says only that it may go at
+/// once: a finished trade has it and a time one second ahead. The tests: a time above 0 is ahead.
+fn is_told_later(j: u32, time: f64) -> bool {
+    let is_ahead = if STATE.post_test.get().is_some() { time > 0.0 } else { !is_due(time) };
+    is_ahead && c_api::slot_seated(j) != 0 && c_api::are_deliveries_ours() != 0
 }
 
 /// The record of post p's questions that said yes last on this thread, its yes flags cleared: (object, company).
@@ -104,14 +113,15 @@ pub fn post(p: u32, source: Address, event: Address, time: f64, immediate: u8) {
         }
         i += 1;
     }
-    if j == 0 || immediate == 0 {
+    if j == 0 || immediate == 0 || is_told_later(j, time) {
         x4_post(target, event, time, immediate);
         return;
     }
     forward_then_post(j, target, event, time, immediate);
 }
 
-/// Immediate on player j: the scripts nobody owns first, in slot j's scope with its faction, then X4's post.
+/// At once on player j, or later with nobody seated there: the scripts nobody owns first, in slot j's scope with its
+/// faction, then X4's post.
 fn forward_then_post(j: u32, target: Address, event: Address, time: f64, immediate: u8) {
     if let Some(test) = STATE.told_test.get() {
         c_api::told_by_test(test, j, event, time);

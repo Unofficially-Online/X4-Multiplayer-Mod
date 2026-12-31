@@ -1,5 +1,49 @@
 /* UI replay, part: the queue editor (family queue) and the ship-slot rules of slots' orders. */
 
+/* ---- An order by its own number (both halves) ---- */
+
+/* X4 numbers its orders from one list, the same on every PC (determinism/creation/own_numbers). A click names the order it
+ * means by its place and by that number: orders before it may be over until the click is applied. */
+#define UIREP_ORDERS_MAX 1000u /* as far as X4's own GetNumOrders counts */
+/* The number of the order in place `place` (from 1) of a controllable's queue; 0 without one. */
+static uint64_t uirep_order_number(uint64_t ctl, uint32_t place) {
+    unsigned char *const object = uirep_component(ctl), *span[2] = {NULL, NULL}, *order = NULL;
+    uint64_t number = 0;
+    if (!object || !place || place > UIREP_ORDERS_MAX ||
+        !read_local(object + X4_OFF_CONTROLLABLE_ORDERS, span, sizeof(span)) || !span[0] ||
+        (uintptr_t)span[1] < (uintptr_t)span[0] || place > ((uintptr_t)span[1] - (uintptr_t)span[0]) / 8u ||
+        !read_local(span[0] + (place - 1u) * 8u, &order, 8) || !order ||
+        !read_local(order + X4_OFF_AI_ORDER_ID, &number, 8)) {
+        return 0;
+    }
+    return number;
+}
+/* Where the order of that number stands now, first looked for in the place it had; 0: it is over. */
+static uint32_t uirep_order_place(uint64_t ctl, uint32_t place, uint64_t number) {
+    if (!number || uirep_order_number(ctl, place) == number) {
+        return number ? place : 0;
+    }
+    for (uint32_t i = 1; i <= UIREP_ORDERS_MAX; i++) {
+        const uint64_t there = uirep_order_number(ctl, i);
+        if (!there || there == number) {
+            return there ? i : 0;
+        }
+    }
+    return 0;
+}
+/* X4 has one set of numbered coordination points, its player's: two companies would wait for each other at them and release
+ * each other's ships. So each company has a band of a thousand numbers in it, by the number in its own ID: a save keeps
+ * them, whoever plays it. X4's player's company has X4's own numbers, and the menus show 1 to 10 to everybody. */
+static int uitrade_company_number(unsigned slot); /* included later: ui_trade/factions.h */
+static uint32_t uirep_point_number(unsigned slot, uint32_t point) {
+    const int company = uitrade_company_number(slot);
+    return company > 0 && point && point < UIREP_POINT_BAND ? point + UIREP_POINT_BAND * (uint32_t)company : point;
+}
+/* The player has no company to use a point for, among players who have their own. */
+static int uirep_points_closed(unsigned hook, unsigned slot) {
+    return hook >= UIREP_H_POINT_SET && hook <= UIREP_H_POINT_AUTO_ORDER && uitrade_company_number(slot) < 0;
+}
+
 #ifndef X4MP_RUST_UI_REPLAY /* this part's C; Rust: src/native/rust/engine/presentation/ui/replay/ui_replay */
 /* ---- The queue editor (family queue) ---- */
 
@@ -142,6 +186,14 @@ static uint32_t uirep_q_map(unsigned slot, uint64_t ctl, uint32_t index, uint32_
     }
     return index;
 }
+/* The menu's own question to X4 (check only), with the points as X4 has them. */
+static uint64_t uirep_queue_ask(unsigned hook, const char *spec, uint64_t a[UIREP_ARGS]) {
+    const char *const point = strchr(spec, 'p');
+    if (point) {
+        a[point - spec] = uirep_point_number(pstk_capture_slot, (uint32_t)a[point - spec]);
+    }
+    return uirep_forward(hook, a);
+}
 static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
     const uirep_call_spec *c = uirep_queue_spec_of(hook);
     if (!c || !uirep_capture_now()) {
@@ -150,7 +202,7 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
     }
     int k = uirep_spec_checkonly(c->spec);
     if (k >= 0 && (a[k] & 0xffu)) {
-        return uirep_forward(hook, a); /* a query changes nothing */
+        return uirep_queue_ask(hook, c->spec, a); /* a query changes nothing */
     }
     unsigned char data[UIREP_EVENT_MAX];
     unsigned n = 0;
@@ -159,6 +211,9 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
     data[n++] = (unsigned char)hook;
     data[n++] = (unsigned char)seen;
     data[n++] = (unsigned char)(seen >> 8);
+    if (uirep_points_closed(hook, pstk_capture_slot)) {
+        why = "own_points";
+    }
     for (unsigned i = 0; c->spec[i] && !why; i++) {
         switch (c->spec[i]) {
             case 'I':
@@ -172,14 +227,21 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
                 }
                 break;
             case 'q':
+            case 'o':
                 if (a[i] > 0xffffffffu) {
                     why = "index";
                 } else {
                     for (unsigned b = 0; b < 4; b++) {
                         data[n++] = (unsigned char)(a[i] >> (8 * b));
                     }
+                    if (c->spec[i] == 'o') { /* 0: an order made in this same breath, known by its predicted place */
+                        const uint64_t number = uirep_order_number(a[0], (uint32_t)a[i]);
+                        memcpy(data + n, &number, 8);
+                        n += 8;
+                    }
                 }
                 break;
+            case 'p': /* the point as the menu counts it: whose band it is in, the apply knows from the slot */
             case 'u': /* a uint32_t argument: the register's upper half is not part of it */
                 for (unsigned b = 0; b < 4; b++) {
                     data[n++] = (unsigned char)(a[i] >> (8 * b));
@@ -233,7 +295,7 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
     }
     if (c->returns == UIREP_RET_PREDICT && k >= 0) {
         a[k] = 1;
-        return uirep_forward(hook, a);
+        return uirep_queue_ask(hook, c->spec, a);
     }
     return c->returns == UIREP_RET_ONE;
 }
@@ -275,13 +337,28 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
                 break;
             }
             case 'q':
+            case 'p':
             case 'u': {
                 uint32_t w = 0;
                 for (unsigned b = 0; b < 4; b++) {
                     w |= (uint32_t)data[at + b] << (8 * b);
                 }
                 at += 4;
-                a[i] = c->spec[i] == 'q' ? uirep_q_map(slot, ctl, w, seen) : w;
+                a[i] = c->spec[i] == 'q'   ? uirep_q_map(slot, ctl, w, seen)
+                       : c->spec[i] == 'p' ? uirep_point_number(slot, w)
+                                           : w;
+                break;
+            }
+            case 'o': {
+                uint32_t place = 0;
+                uint64_t number = 0;
+                memcpy(&place, data + at, 4);
+                memcpy(&number, data + at + 4, 8);
+                at += 12;
+                a[i] = number ? uirep_order_place(ctl, place, number) : uirep_q_map(slot, ctl, place, seen);
+                if (!a[i] && !gone) {
+                    gone = 4;
+                }
                 break;
             }
             case 'b':
@@ -308,7 +385,10 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
     const char *name = uirep_hooks[data[0]].name;
     uint64_t result = 0;
     if (!gone) {
-        gone = uirep_slot_ship_for(ctl, slot) ? 2 : uirep_friends_ship(ctl, slot) ? 3 : 0;
+        gone = uirep_points_closed(data[0], slot)  ? 5
+               : uirep_slot_ship_for(ctl, slot) ? 2
+               : uirep_friends_ship(ctl, slot)  ? 3
+                                                : 0;
     }
     if (!gone) {
         result = uirep_forward(data[0], a);
@@ -335,7 +415,12 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
         status_separate(&row);
         status_append_text(&row, name);
         status_separate(&row);
-        status_append_text(&row, gone == 3 ? "friends_ship" : gone == 2 ? "slot_ship" : "gone");
+        status_append_text(&row, 
+                           gone == 5   ? "own_points"
+                           : gone == 4 ? "order_gone"
+                           : gone == 3 ? "friends_ship"
+                           : gone == 2 ? "slot_ship"
+                                       : "gone");
     } else if (c->returns == UIREP_RET_VOID) {
         status_row row = status_begin(what, capacity);
         status_separate(&row);

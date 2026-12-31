@@ -276,6 +276,7 @@ function K.session(p)
   for _,name in ipairs(K.RECORDED) do stock[name]=kept[name] or env[name] end
   for _,name in ipairs(K.READS) do stock[name]=env[name] end
   stock.AddKnownItem=env.AddKnownItem
+  stock.HasLicence=env.HasLicence
   for name in pairs(K.VIRTUAL) do stock[name]=env[name] end
   env.X4LAN_UI_INVENTORY_STOCK=stock
  end
@@ -384,6 +385,16 @@ function K.session(p)
    local key=library..'/'..item
    if known[key] or known_count>=K.KNOWN_MAX or (own_slot~=1 and not p.mpp) then return end
    if push('known',{library,item},2,key,true) then known[key]=true;known_count=known_count+1;S.known=S.known+1 end
+  end
+ end
+ -- Between the players' companies a licence counts as held. X4 gives licences by the standing with a company of its own; a
+ -- player's company gives none, so at another player's wharf every ship and every part stood locked (row 334). Only what the
+ -- pages show: X4 takes the order without asking for one, and at war a yard is not open to the other player at all.
+ if stock.HasLicence and p.factions then
+  env.HasLicence=function(holder,licence,issuer,...)
+   local has=stock.HasLicence(holder,licence,issuer,...)
+   if has==false and R.companies.is_company(holder) and R.companies.is_company(issuer) then return true end
+   return has
   end
  end
  -- A craft click: the stock function removed the resources and added the product; the event is the product and the amount

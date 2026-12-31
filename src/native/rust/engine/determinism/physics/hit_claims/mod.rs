@@ -2,7 +2,7 @@
 //! A slot ship's owner proposes hits as claims in its per-tick input; every client admits the same claims, checks
 //! them against the simulated state in integer geometry and applies them in the same order. No X4 access: the
 //! world is behind the callbacks of `World`. Used by hit_native (on in every session) and the input adapter.
-//! Limits: 14 claims per blob, 112 staged per tick, 4096 consumed projectile keys.
+//! Limits: 14 claims per blob and 32 named by their touch (C's hit_native/names.h), 368 staged per tick, 4096 consumed projectile keys.
 //! History: docs/native/history/hit_claims.md
 mod claims_encode;
 mod claims_resolve;

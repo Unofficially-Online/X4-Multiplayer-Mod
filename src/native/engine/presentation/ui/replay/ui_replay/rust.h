@@ -227,9 +227,9 @@ volatile int64_t *x4uirep_state_uirep_target_swept(void);
 #define uirep_target_swept (*x4uirep_state_uirep_target_swept())
 uint8_t **x4uirep_state_uirep_page(void);
 #define uirep_page (*x4uirep_state_uirep_page())
-uint8_t (*x4uirep_state_uirep_patched(void))[64][5];
+uint8_t (*x4uirep_state_uirep_patched(void))[75][5];
 #define uirep_patched (*x4uirep_state_uirep_patched())
-uint8_t (*x4uirep_state_uirep_site_patched(void))[2][5];
+uint8_t (*x4uirep_state_uirep_site_patched(void))[3][5];
 #define uirep_site_patched (*x4uirep_state_uirep_site_patched())
 const char **x4uirep_state_uirep_arm_why(void);
 #define uirep_arm_why (*x4uirep_state_uirep_arm_why())

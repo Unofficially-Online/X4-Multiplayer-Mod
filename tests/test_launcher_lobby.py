@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -231,6 +232,18 @@ class LaneRecords(unittest.TestCase):
         path = self.record(launcher=child.pid, pids=[child.pid])
         self.assertFalse(lobby.lane_in_use(self.state, 2, self.logs.append))
         self.assertFalse(path.exists())
+
+    @unittest.skipIf(os.name == 'nt', 'Windows keeps no ended process under its pid')
+    def test_an_ended_process_nobody_asked_after_is_not_running(self):
+        child = subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE)
+        stamp = lobby.process_stamp(child.pid)
+        self.assertTrue(lobby.same_process(child.pid, stamp))
+        child.stdin.close()
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)   # it has ended and is not collected
+        try:
+            self.assertFalse(lobby.same_process(child.pid, stamp))
+        finally:
+            child.wait()
 
     def test_same_process_rules(self):
         stamp = lobby.process_stamp(os.getpid())

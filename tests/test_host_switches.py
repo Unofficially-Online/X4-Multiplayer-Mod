@@ -237,6 +237,13 @@ class Defaults(unittest.TestCase):
             self.assertIn(f'{name}="{there}"', switches.config_lines({name: mine}))
         self.assertTrue(set(switches.OWN_DEFAULTS) <= switches.OWN)
 
+    def test_every_pc_searches_its_graphics_memory_four_places_at_a_time(self):
+        """Each PC's own memory: the host's list does not have it, and a player may turn it off for this PC alone."""
+        name = 'X4MP_HEAP_SEARCH'
+        self.assertNotIn(name, switches.host_list(self.rows.append, {name: '0'}))
+        for mine, there in (('', '2'), ('0', '0'), ('1', '1')):
+            self.assertIn(f'{name}="{there}"', switches.config_lines({name: mine}))
+
     def test_every_pc_writes_its_saves_on_several_threads(self):
         """A save's packing is each PC's own; '-' is X4's own way, and a test may name several ways in turn."""
         name = 'X4MP_SAVE_LANES'
@@ -264,6 +271,15 @@ class Defaults(unittest.TestCase):
         self.assertIn('X4MP_PIPE_HUD="4"', switches.config_lines(joiner))
         self.assertIn('X4MP_PIPE_HUD="1"', switches.config_lines({'X4MP_PIPE_HUD': '1'}))
 
+    def test_the_scripts_run_beside_the_radar_on_every_pc(self):
+        """Another simulation than with 0 (a script is told what the radar knew one step before), so the host's list says it."""
+        joiner = {self.RADAR: '0'}
+        sent = switches.host_list(self.rows.append, {})
+        self.assertEqual((sent[self.SCRIPTS], sent[self.RADAR]), ('2', '2'))
+        self.assertIn(self.RADAR + '="2"', switches.config_lines({}))   # the host's own X4
+        switches.take(sent, self.rows.append, joiner)
+        self.assertIn(self.RADAR + '="2"', switches.config_lines(joiner))
+
     def test_the_radars_default_goes_with_the_scripts_default(self):
         for rows, env in (({name: value for name, value in switches.DEFAULTS.items() if name != self.SCRIPTS}, {}),
                           (switches.DEFAULTS, {self.SCRIPTS: '0'})):
@@ -278,7 +294,7 @@ class Defaults(unittest.TestCase):
     PARTS = (('X4MP_V3_CUTS', '2', '0'), ('X4MP_V3_PROBE', '2', '0'), ('X4MP_OWN_TRIM', '2', '0'),
              ('X4MP_V3_REGISTER', '2', '0'), ('X4MP_FIGHT_GUNS', '70', '6'), ('X4MP_FIGHT_MOVE', '2', '0'),
              ('X4MP_FIGHT_MOVE_STATIONS', '1', '0'), ('X4MP_V3_SCRIPTS', '2', '0'),
-             ('X4MP_REGIONS_DUE', '2', '0'))
+             ('X4MP_REGIONS_DUE', '2', '0'), ('X4MP_V4_RADAR', '2', '0'), ('X4MP_PATH_TIDY', '2', '0'))
 
     def test_each_speed_part_is_on_and_the_host_alone_turns_it_off_for_everybody(self):
         for name, on, off in self.PARTS:
@@ -446,8 +462,8 @@ class Launcher(unittest.TestCase):
         every = lua.eval('(function() local n=0 for _ in pairs(X4LAN_CONFIG.host_switches) do n=n+1 end return n end)()')
         self.assertEqual(dict(lua.globals().env), {'X4MP_PIPE_FAR': '2', 'PATH': 'kept', **switches.OWN_DEFAULTS})
         self.assertEqual(list(lua.globals().logs.values()), [
-            f'[X4LAN] NATIVE_GATE HOST_SWITCHES applied={every} changed=10 '
-            'X4MP_HOLO_MAP_STRIDE=0 X4MP_JOB_WAKE=0 X4MP_PARTICLES_BESIDE=2 X4MP_PICTURE=0 X4MP_PICTURE_WINDOW=0 X4MP_PIPE_FAR=2 X4MP_PIPE_HUD=4 '
+            f'[X4LAN] NATIVE_GATE HOST_SWITCHES applied={every} changed=12 '
+            'X4MP_HEAP_SEARCH=2 X4MP_HOLO_MAP_STRIDE=0 X4MP_JOB_WAKE=0 X4MP_NAMES_KEPT=2 X4MP_PARTICLES_BESIDE=2 X4MP_PICTURE=0 X4MP_PICTURE_WINDOW=0 X4MP_PIPE_FAR=2 X4MP_PIPE_HUD=4 '
             'X4MP_SAVE_LANES=sorq X4MP_V3_SCRIPTS=unset X4MP_V4_MENU=2'])
         self.assertGreater(every, 70)
         lua.execute(self.probe_part())   # the UI's reload in the same game

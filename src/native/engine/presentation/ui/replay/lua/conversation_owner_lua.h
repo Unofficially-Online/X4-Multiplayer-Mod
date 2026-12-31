@@ -9,7 +9,8 @@
  *   lua_conversation_ends(1)           the probe, after it: a finished event in the ticks after its owner's
  *                                      release is that owner's
  *   lua_conversation_owner_frame()     the probe, once per tick in its frame: the owner, 0 nobody; -1 when a
- *                                      dispatch slot is not ours any more
+ *                                      dispatch slot is not ours any more; and the player whose talk waits
+ *                                      behind another player's, 0 none
  *   lua_conversation_owner_take(k, a)  tools/dev/native_gate_ui_replay_core.lua, at the apply of slot k's
  *                                      replayed start (a = 1: an answer's grace); 1 taken, 0 busy;
  *                                      a = 2: its click named a person this PC does not have, nothing is
@@ -35,7 +36,8 @@ static int lua_conversation_owner_frame(lua_State *L) {
         cvo_look_guard();
     }
     p_lua_pushnumber(L, ok ? (double)cvo_frame(stats.issued) : -1.0);
-    return 1;
+    p_lua_pushnumber(L, ok ? (double)cvo_waits_other() : 0.0);
+    return 2;
 }
 static int lua_conversation_owner_take(lua_State *L) {
     const double slot = p_lua_tonumber(L, 1), kind = p_lua_tonumber(L, 2);

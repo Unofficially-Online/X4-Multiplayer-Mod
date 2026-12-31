@@ -111,6 +111,7 @@ class StockClient:
               if PRESENT_REFUSAL then return 0,PRESENT_REFUSAL end
               return 1 end,
             crash_note=function(note,log) calls[#calls+1]='crash_note:'..note..'|'..tostring(log);return 1 end,
+            left_window_early=function() calls[#calls+1]='left_window_early';return 0 end,
             pilot_death=function(delay,suit)
               calls[#calls+1]='death:'..delay..'/'..suit
               if DEATH_REFUSAL then return 0,DEATH_REFUSAL end
@@ -556,6 +557,15 @@ class StockProbeTests(unittest.TestCase):
         self.assertTrue(any('CRASH_NOTE_ARMED file=45841/x4lan-crash.txt' in line for line in client.values('logs')))
         self.assertIn('native_gate_crash_note must be true', stock_failures(stock_config(native_gate_crash_note="'yes'")))
         self.assertEqual(stock_failures(stock_config(native_gate_crash_note='true')), [])
+
+    def test_a_left_window_is_seen_to_before_the_wait_for_the_others(self):
+        client = StockClient(1, native_gate_crash_note=True)
+        calls = [c.split(':')[0] for c in client.values('calls')]
+        notes = [i for i, c in enumerate(calls) if c == 'crash_note']   # the probe runs at the menu and once more in the game
+        self.assertEqual([i for i, c in enumerate(calls) if c == 'left_window_early'], [i + 1 for i in notes])
+        self.assertLess(notes[0], calls.index('boot_hold') if 'boot_hold' in calls else len(calls))
+        self.assertTrue(any('LEFT_WINDOW_EARLY ok=0' in line for line in client.values('logs')))
+        self.assertEqual(client.errors(), [])   # a no at the load refuses no session
 
     def test_a_refusal_names_itself(self):
         # The gate's reason reaches the error row, from the early pin check and from the arming.

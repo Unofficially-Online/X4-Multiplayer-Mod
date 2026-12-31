@@ -137,13 +137,14 @@ static void test_wb_refused(void) {
 }
 static void test_write_back_native_image(const char *path) {
     static const unsigned char free[3] = {0x31, 0xc0, 0xc3}; /* return 0: X4's lock, taken and given back */
-    unsigned char *const prior = image;
+    unsigned char *const prior = image, *const prior_base = pnat_base;
     world_identity_entry *const names = world_identities;
     const LONG64 names_count = world_identity_count;
     const LONG names_sealed = world_identity_sealed;
     image = NULL;
     assert(!wback_arm() && !strcmp(wback_self()->why, "no_image"));
     image = test_pmath_map(path);
+    pnat_base = image; /* pslot_alloc_page uses the pilot's image for the write-back call. */
     test_wb_refused();
     memcpy(X4P(0x1746d44), free, sizeof(free));
     memcpy(X4P(0x1746d4c), free, sizeof(free));
@@ -163,6 +164,7 @@ static void test_write_back_native_image(const char *path) {
     assert(VirtualFree(wback_self()->last, 0, MEM_RELEASE));
     wback_self()->page = NULL;
     wback_self()->last = NULL;
+    pnat_base = prior_base;
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior;
     puts("write-back on X4's image: the pushed bodies lead, alike on two PCs with other slots");

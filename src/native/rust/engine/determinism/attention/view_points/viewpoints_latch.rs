@@ -468,35 +468,36 @@ fn walk_container_find(slot: u32) -> Option<(Component, u64)> {
     Some((container, id))
 }
 
-/// Only a known destination needs a new point: outside the ship's zone, or in another ship. A station in the ship's zone
-/// needs none.
+/// Only a known destination needs a new point: outside the ship's zone, or a station or ship that does not carry the
+/// player's own. A ship that flew off without its player kept the point while it was still in the station's zone: a few
+/// km away the station fell asleep, X4 took its inner rooms away and put the player who stood in one into space.
 fn needs_point<T: Eq>(
     destination: Option<T>,
     ship_zone: impl FnOnce() -> Option<T>,
-    is_other_ship: impl FnOnce() -> bool,
+    carries_ship: impl FnOnce() -> bool,
 ) -> bool {
-    destination.is_some() && (destination != ship_zone() || is_other_ship())
+    destination.is_some() && (destination != ship_zone() || !carries_ship())
 }
 
-/// `container` is a ship, and not one that carries the player's own.
-fn is_other_ship(container: Component, own: Option<Component>) -> bool {
+/// `container` carries the ship `own`: it is docked there, below one of its docking bays.
+fn carries_ship(container: Component, own: Option<Component>) -> bool {
     let mut link = own;
     for _ in 0..CLASS_SEARCH_DEPTH {
         let Some(at) = link else { break };
         if at == container {
-            return false;
+            return true;
         }
         link = at.parent();
     }
-    container.is_class(x4::data::class_id::proposed::SHIP as i32) == Some(true)
+    false
 }
 
-/// A teleported walker needs attention and a physics scene around the new container.
+/// A walker away from their ship needs attention and a physics scene around the container they stand in.
 fn follow(slot: u32, ship: Option<Component>) -> Option<(Component, u64)> {
     let class = x4::data::class_id::proposed::CONTAINER as i32;
     let container = class_find(c_api::slot_parent(slot), class)?;
     let zone = zone_find(Some(container));
-    if Some(container) == ship || !needs_point(zone, || zone_find(ship), || is_other_ship(container, ship)) {
+    if Some(container) == ship || !needs_point(zone, || zone_find(ship), || carries_ship(container, ship)) {
         return None;
     }
     let id = container.runtime_id().filter(|&id| id != 0)?;
@@ -745,13 +746,13 @@ mod tests {
         set
     }
 
-    /// An unknown destination is none; in a shared zone the point stays on the ship, unless they are in another one.
+    /// An unknown destination is none; in a shared zone the point stays on the ship only while the place carries it.
     #[test]
-    fn follow_across_zones_and_into_another_ship() {
+    fn follow_unless_the_place_carries_the_ship() {
         let unread = || -> bool { panic!("unexpected read") };
         assert!(!needs_point(None::<u32>, || panic!("unexpected ship read"), unread));
-        assert!(!needs_point(Some(3), || Some(3), || false));
-        assert!(needs_point(Some(3), || Some(3), || true));
+        assert!(!needs_point(Some(3), || Some(3), || true));
+        assert!(needs_point(Some(3), || Some(3), || false));
         assert!(needs_point(Some(3), || Some(4), unread));
         assert!(needs_point(Some(3), || None, unread));
     }

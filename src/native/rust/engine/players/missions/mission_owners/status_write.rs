@@ -109,7 +109,7 @@ fn notices_fields(row: &mut Row<'_>) {
     }
 }
 
-/// The fields a1= to shownscripts= (mpp_status_a1).
+/// The fields a1= to shown_talk= (mpp_status_a1).
 fn a1_fields(row: &mut Row<'_>) {
     let c = &STATE.counts;
     row.key("a1").append_hex_u64(STATE.active.at(1));
@@ -139,6 +139,7 @@ fn a1_fields(row: &mut Row<'_>) {
         .append_uint(STATE.shown_count.get())
         .append_text("/")
         .append_i64(v(&c.shown_frames));
+    row.key("shown_talk").append_i64(v(&c.talks_made)).append_text("/").append_i64(v(&c.talk_frames));
 }
 
 /// The MPP status row and the neighbours' parts at its end (mpp_status).
@@ -171,6 +172,9 @@ pub fn status(row: &mut Row<'_>) {
     }
     if row.fits() {
         row.i64("deeds1", v(&STATE.counts.notice_deeds1));
+    }
+    if row.fits() {
+        row.i64("otherside", v(&STATE.counts.notice_other));
     }
     if row.fits() {
         row.uint("camera", STATE.camera_by.get());

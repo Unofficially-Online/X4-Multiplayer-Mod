@@ -1463,6 +1463,7 @@ x4::c_api! {
             "gdl_armed && !gdl_admit() && (InterlockedIncrement64(&gdl_failures), 1)";
         fn gdl_stop_reason_c() -> c_uint = "GDL_STOP_REASON";
         fn join_jobs_once_c() = "join_jobs_once()";
+        fn uiguard_admit_wait_c() = "uiguard_admit_wait()";
         fn join_admit_refused_c() -> c_int = "!join_admit()";
         fn join_stop_reason_c() -> c_uint = "JOIN_STOP_REASON";
         fn unowned_detail_set_c(text: CText) = "gate_unowned_detail = text";

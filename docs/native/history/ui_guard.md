@@ -93,3 +93,36 @@ one pair of shared numbers was taken on that PC alone, under the page's own scri
 function, `players/on_foot/person_door`: called by a page in a session it refuses a person all PCs share, and anybody put into
 a room or ship all PCs share, and counts it (`pd_refused=`, `pd_by=` in the `BACKGROUND` row). Steps and applied calls go
 through, and a page's own person in a room of its own, whose link's numbers then come from this PC's own lists (`pd_own=`).
+
+## The wait before the first step (30 Dec)
+
+While a world loads, and until every PC is ready for step 1, X4's interface is already up: 50 to 85 seconds are usual. Its
+Lua runs in the loading frames, and neither the guard nor the replay was in yet: both went in at the session's first pass. A
+test mod that ordered a ship by the clock did it in the load's last part on player 2's PC alone, before X4's line about the
+save's signature, and the two games were out of step at step 2 (MEASURED, in the released 0.29.7 too).
+
+A person's hand does not get there at a new start (MEASURED, 30 Dec, both PCs): through 80 seconds of it 57 key presses and
+mouse clicks opened no menu, and X4's own display was not up; the same key opened the map 17 s behind step 1. The same through
+the load of a Resync, 60 presses. In 836 reports of players none is explained by it. So this is for mods and scripts that go by the clock.
+
+The guard now goes in when the load is asked for and has not begun (`uiguard_admit_wait` in `gate.load_requested`), and the
+first pass ends the wait. By then every module that hashes one of these functions has done so, once, at its arming. All 27 order
+functions, and 74 others of flight, trade and fleet, are hooked by the replay itself at the first pass; for the wait the guard stands in
+for them, and gives them back before the replay's install (`uiguard_end_wait`, stop reason `ui_guard_wait`). In between a
+rule of its own stands before all others: every call of X4's Lua is counted by name, and the groups orders, fleet,
+trade, assets, build and conflict are refused, with X4's own sound for what cannot be done and nothing on the screen. The rest
+runs as before, since X4's own pages call into it on every PC while a world comes up. In the loading frames X4 runs its Lua on
+the main thread, and its MoveWorker, the menus' thread in a running game, is inside the load: the rule asks for the main
+thread and a boot that still loads, and what the load calls itself passes. The round of the MoveWorker that held the load goes
+on behind it and runs the Lua once more, in the finished world, where a page that waits for "game loaded" would act: there a
+call from outside X4's image is the Lua's, and is counted apart too (`late=`). Then no Lua runs before the first pass.
+`gate.*` does not take the main thread for the menus' (`accept_ui`), so the wait's status can be read from any thread.
+
+- `native_gate_ui_guard_wait`: true, the default | `'count'`: nothing refused, the row counts | a list of groups | false: as before.
+- Rows: `UI_GUARD_WAIT_BEGUN`, `_REFUSED` (at most 20) and `_OVER`, each `wait= in= groups= refused= late= by=NAME:calls:refused,...`.
+- What the count showed (31 Dec, kit 0298q8t, two PCs, MEASURED): in a new start, a Continue, the load behind a Resync, with seven of X4's
+  menus open one after the other, and with the map held open, nothing was refused. The chat line does open by its key in the
+  wait. A test mod's order was refused on its PC, and the game stayed in step to its end; so did a page that orders by itself. What
+  such a page only LOOKS at is `ui_lazy.md`, 31 December.
+- Not covered: the native Linux gate, which has no such wait yet. No game has
+  shown it with the fast join, which is off.

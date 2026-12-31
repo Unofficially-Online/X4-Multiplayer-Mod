@@ -73,6 +73,8 @@ x4::c_api! {
         vsc_pre: u64 = STATE.pre;
         vsc_grown: u64 = STATE.grown;
         vsc_returns: u64 = STATE.returns;
+        vsc_synced: u64 = STATE.synced;
+        vsc_sync_found: u64 = STATE.sync_found;
         vsc_spare_on: c_int = STATE.spare_on;
         vsc_a: Entry = STATE.a;
         vsc_pins: u64 = STATE.pins;

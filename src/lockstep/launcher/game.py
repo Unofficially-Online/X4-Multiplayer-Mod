@@ -21,7 +21,7 @@ import time
 import uuid
 import zlib
 
-from . import linuxplat, shop, wineplat
+from . import linuxplat, nocard, shop, wineplat
 from .x4_builds import BUILDS
 
 # The X4.exe builds the lockstep gate accepts (x4_builds.py, generated with the gate's table): X4 9.00 Windows (Steam
@@ -541,6 +541,8 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
         if not (source / 'content.xml').is_file():
             raise SystemExit(f'{EXTRA_ENV} / the game\'s mods: {source} has no content.xml')
         junction(source, extensions / name)
+    if os.environ.get(nocard.ENV):   # a server without a graphics card
+        log(f'{view}: X4 draws nothing here ({", ".join(nocard.lay(view))} of X4 Online beside it)')
     return view
 
 

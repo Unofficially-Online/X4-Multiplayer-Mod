@@ -4,8 +4,14 @@ static int uics_is_bomb(uint32_t klass) {
     return klass == UICS_CLASS_BOMB_TRIGGER || klass == UICS_CLASS_BOMB_TRIGGER_ALL ||
            klass == UICS_CLASS_BOMB_DEFUSE || klass == UICS_CLASS_BOMB_DETACH;
 }
+/* A device's on and off, or match speed (header, switches). */
+static int uics_is_switch(uint32_t klass) {
+    return klass == UICS_CLASS_LASER_TOWER || klass == UICS_CLASS_NAV_BEACON ||
+           klass == UICS_CLASS_RESOURCE_PROBE || klass == UICS_CLASS_SATELLITE ||
+           klass == UICS_CLASS_SWITCHABLE || klass == UICS_CLASS_MATCH_SPEED;
+}
 static int uics_slot_performs(uint32_t klass) {
-    return uics_is_bomb(klass) || klass == UICS_CLASS_LOCKBOX;
+    return uics_is_bomb(klass) || klass == UICS_CLASS_LOCKBOX || uics_is_switch(klass);
 }
 static const uics_verdict_row uics_verdicts[] = {
         {UICS_CLASS_AIRLOCK, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "CycleAirlockAction"},
@@ -26,7 +32,13 @@ static const uics_verdict_row uics_verdicts[] = {
         {UICS_CLASS_TRIGGER, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "TriggerPartAction"},
         {UICS_CLASS_CRATE, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "OpenCrateAction"},
         {UICS_CLASS_LOCKBOX, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "OpenLockboxAction"},
-        {UICS_CLASS_DOOR, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "OpenDoorAction"}};
+        {UICS_CLASS_DOOR, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "OpenDoorAction"},
+        {UICS_CLASS_LASER_TOWER, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "ToggleLaserTowerAction"},
+        {UICS_CLASS_NAV_BEACON, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "ToggleNavBeaconAction"},
+        {UICS_CLASS_RESOURCE_PROBE, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "ToggleResourceProbeAction"},
+        {UICS_CLASS_SATELLITE, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "ToggleSatelliteAction"},
+        {UICS_CLASS_SWITCHABLE, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "ToggleSwitchableAction"},
+        {UICS_CLASS_MATCH_SPEED, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "ToggleMatchSpeedAction"}};
 #define UICS_VERDICTS (sizeof(uics_verdicts) / sizeof(*uics_verdicts))
 
 /* ---- State ---- */
@@ -46,13 +58,14 @@ static uics_message_details *(*uics_details_fn)(uics_message_details *, uint32_t
 static double (*uics_lua_number)(void *L, int index);
 static void *(*uics_panel_info_fn)(void *, const void *);
 /* A call of ours through the export: its mode and thread, the class the hooks saw and the one expected, the
- * control position of a peeked ControlPositionAction, whether the perform ran. Written by the thread that
+ * control position of a peeked ControlPositionAction, whether the perform ran, X4's answer to it (a control
+ * position's is not kept). Written by the thread that
  * runs uics_call: the UI thread at a capture, the frame thread at an apply. */
 static volatile LONG uics_mode;
 static DWORD uics_thread;
 static uint32_t uics_seen, uics_expected;
 static int uics_seen_position;
-static int uics_ran;
+static int uics_ran, uics_did;
 static uint32_t uics_last;
 /* Slot 1's seat at the apply: the action's vtable copied with its check answered yes, the action that has the
  * copy, its own vtable. The thread of the apply. */
@@ -79,6 +92,8 @@ static volatile LONG64 uics_other_seats;
 static volatile LONG64 uics_posts_aboard;
 static volatile LONG64 uics_talks, uics_talks_taken;
 static volatile LONG64 uics_bomb_applied, uics_bomb_stale;
+/* A device or match speed, any slot: done; nothing asked of X4; X4 asked and answered no. */
+static volatile LONG64 uics_switch_applied, uics_switch_stale, uics_switch_refused;
 /* Test seams: each in place of X4's function or the guard's trampoline when set. */
 static int (*uics_lua_original)(void *L); /* tests: in place of the guard's trampoline of PerformAction */
 static int (*uics_zone_test)(unsigned char *); /* tests: in place of X4's class test */

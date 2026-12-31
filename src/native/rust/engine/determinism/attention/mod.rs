@@ -15,6 +15,7 @@ pub mod quiet_cells;
 pub mod region_camera;
 pub mod ship_bodies;
 pub mod traffic_rows;
+pub(crate) mod traffic_tells;
 pub mod view_cameras;
 pub mod view_events;
 pub mod view_points;

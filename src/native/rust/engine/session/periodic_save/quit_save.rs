@@ -20,7 +20,10 @@ pub fn quit(held: bool, completed: u64) -> i32 {
     let mut outcome = QUIT_NONE;
     let mut why = [0u8; WHY_BYTES];
     if arming.state.get() == ARMED {
-        if held && completed > 0 {
+        if held && completed > 0 && c_api::area_answer(completed, QUIT_WAIT_MS as u32) == 0 {
+            // No save with an area job in flight in it (determinism/threads/area_jobs.h).
+            save_arm::fail(b"quit_area_job");
+        } else if held && completed > 0 {
             // The save of the step just done, under its own name; no older save is dropped at a quit.
             arming.tick.set(completed);
             arming.drop.set(0);

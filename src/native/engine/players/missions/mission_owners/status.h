@@ -258,6 +258,9 @@ static int mpp_status(char *out, size_t cap) {
         status_i64(&row, "deeds1", mpp_notice_deeds1);
     }
     if (status_fits(&row)) {
+        status_i64(&row, "otherside", mpp_notice_other);
+    }
+    if (status_fits(&row)) {
         status_uint(&row, "camera", mpp_camera_by);
         status_append_text(&row, "/");
         status_append_i64(&row, mpp_camera_frames);

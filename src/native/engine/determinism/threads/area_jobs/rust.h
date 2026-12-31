@@ -33,10 +33,8 @@ int *x4areaj_state_areaj_defer_on(void);
 #define areaj_defer_on (*x4areaj_state_areaj_defer_on())
 int *x4areaj_state_areaj_post_installed(void);
 #define areaj_post_installed (*x4areaj_state_areaj_post_installed())
-uint64_t *x4areaj_state_areaj_win_from(void);
-#define areaj_win_from (*x4areaj_state_areaj_win_from())
-uint64_t *x4areaj_state_areaj_win_to(void);
-#define areaj_win_to (*x4areaj_state_areaj_win_to())
+uint64_t (*x4areaj_state_areaj_saves(void))[8];
+#define areaj_saves (*x4areaj_state_areaj_saves())
 uint64_t *x4areaj_state_areaj_deferred(void);
 #define areaj_deferred (*x4areaj_state_areaj_deferred())
 uint64_t *x4areaj_state_areaj_released(void);
@@ -47,8 +45,8 @@ uint64_t *x4areaj_state_areaj_wait_us(void);
 #define areaj_wait_us (*x4areaj_state_areaj_wait_us())
 uint64_t *x4areaj_state_areaj_wait_max_us(void);
 #define areaj_wait_max_us (*x4areaj_state_areaj_wait_max_us())
-uint64_t *x4areaj_state_areaj_window_inline(void);
-#define areaj_window_inline (*x4areaj_state_areaj_window_inline())
+uint64_t *x4areaj_state_areaj_at_save(void);
+#define areaj_at_save (*x4areaj_state_areaj_at_save())
 uint64_t *x4areaj_state_areaj_full(void);
 #define areaj_full (*x4areaj_state_areaj_full())
 volatile int64_t *x4areaj_state_areaj_bg_failed(void);
@@ -118,9 +116,17 @@ unsigned x4areaj_areaj_in_flight(void);
 static inline unsigned areaj_in_flight(void) {
     return x4areaj_areaj_in_flight();
 }
-void x4areaj_areaj_window_at(uint64_t save_tick, uint64_t now);
-static inline void areaj_window_at(uint64_t save_tick, uint64_t now) {
-    x4areaj_areaj_window_at(save_tick, now);
+int x4areaj_areaj_answer(uint64_t tick, unsigned timeout_ms);
+static inline int areaj_answer(uint64_t tick, unsigned timeout_ms) {
+    return x4areaj_areaj_answer(tick, timeout_ms);
+}
+void x4areaj_areaj_save_at(uint64_t save_tick, uint64_t now);
+static inline void areaj_save_at(uint64_t save_tick, uint64_t now) {
+    x4areaj_areaj_save_at(save_tick, now);
+}
+int x4areaj_areaj_save_due(uint64_t tick);
+static inline int areaj_save_due(uint64_t tick) {
+    return x4areaj_areaj_save_due(tick);
 }
 void x4areaj_areaj_restore(void);
 static inline void areaj_restore(void) {

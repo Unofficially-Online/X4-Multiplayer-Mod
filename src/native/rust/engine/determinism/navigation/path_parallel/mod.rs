@@ -41,4 +41,4 @@ pub(crate) use map_find::{MapView, map_get};
 pub(crate) use site_patch::auto_max_helpers;
 pub(crate) use tables_make::{classes_table, ids_table, tasks_table};
 pub(crate) use types::{List, Node, Task};
-pub(crate) use update_replay::{move_list, with_queue};
+pub(crate) use update_replay::{move_list, readers_enter, readers_leave, with_queue};

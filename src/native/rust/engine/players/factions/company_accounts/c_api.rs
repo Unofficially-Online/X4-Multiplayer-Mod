@@ -39,6 +39,17 @@ pub fn player_faction_now() -> Address {
     if cell.is_null() { Address::NULL } else { Address::new(cell.load_plain::<usize>()) }
 }
 
+/// X4's player faction is this one from now on (`yards`: for the length of one question).
+pub fn set_player_faction_now(company: Address) {
+    let cell = match STATE.cell_test.get() {
+        Some(cell) => at(cell()),
+        None => player_faction_cell(),
+    };
+    if !cell.is_null() {
+        cell.store_plain::<usize>(company.value());
+    }
+}
+
 /// The faction is a player's own: the C test's answer, else faction_present's.
 pub fn is_players_faction(faction: Address) -> bool {
     let answer = match STATE.pool_test.get() {

@@ -62,6 +62,9 @@ fn life(row: &mut Row<'_>) {
         row.append_text("/").append_i64(count);
     }
     row.append_text(" late_lost=").append_i64(c_api::late_lost());
+    row.append_text(" p1_held=").append_int(c_api::factory_refs_before());
+    row.append_text("/").append_int(c_api::factory_refs_after());
+    row.append_text("/").append_u64(c_api::factory_refs_unlike());
 }
 
 /// Each slot's last resolve ("-" resolved, else where it stopped), then what a bare hull lacked.

@@ -11,10 +11,26 @@ static int lua_picture_desk(lua_State *L) {
                                                p_lua_tonumber(L, 3), p_lua_tonumber(L, 4)));
     return 1;
 }
-/* gate.picture_wait_status(): the module's row. */
+/* gate.left_window_early(): an X4 whose window is left goes on from now on, not only from the arming on (minimize.h). 1: so.
+ * X4's base is not set before the arming (verify()): the running X4's, for this call only. Its build is known from the library's
+ * load on, and where it is not one of ours the pins refuse. */
+static int lua_left_window_early(lua_State *L) {
+    unsigned char *const was = image;
+    if (!image) {
+        image = (unsigned char *)GetModuleHandleW(NULL);
+    }
+    p_lua_pushnumber(L, minimize_early());
+    image = was;
+    return 1;
+}
+/* gate.picture_wait_status(): the module's row, and behind it how often the window was left already when the cure for that went
+ * in (minimize.h). */
 static int lua_picture_wait_status(lua_State *L) {
-    char out[1024];
-    const int n = picture_status(out, sizeof(out));
+    char out[1100];
+    int n = picture_status(out, 1024);
+    if (n > 0) {
+        n += snprintf(out + n, sizeof(out) - (size_t)n, " left_at_start=%u", minimize_found);
+    }
     if (n) {
         p_lua_pushlstring(L, out, (size_t)n);
     } else {

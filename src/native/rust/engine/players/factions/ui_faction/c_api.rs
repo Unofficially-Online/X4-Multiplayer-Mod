@@ -9,14 +9,15 @@ use super::claims::COUNT as CLAIM_COUNT;
 use super::state::{PIN_COUNT, STATE};
 use super::types::{
     ARGS, ARRAY_MAX, Blacklist, Claim, DEPTH_MAX, FactionSetting, FightRule, KIND_BLACKLIST, KIND_FIGHT,
-    KIND_NONE, KIND_TRADE, KINDS, Logo, Mapping, PART_DATA, PART_HEAD, PARTS_MAX, PRED_TOKEN, PRED_TRUE,
-    PRED_VOID, Pin, RECORD_MAX, RET_BOOL, RET_ID, RET_VOID, RING, RX_IDLE, RX_PARTS, RX_READY, Refusal, Rx,
-    STR_NULL, STRING_MAX, Supply, TOKEN, TOKEN_MASK, TOKENS, TREE_MAX, TradeRule,
+    KIND_NONE, KIND_TRADE, KINDS, Logo, Mapping, PAD_AGAIN, PART_DATA, PART_HEAD, PARTS_MAX, PLACE,
+    PRED_TOKEN, PRED_TRUE, PRED_VOID, Pin, RECORD_MAX, RET_BOOL, RET_ID, RET_LUA, RET_VOID, RING, RX_IDLE,
+    RX_PARTS, RX_READY, Refusal, Rx, STR_NULL, STRING_MAX, Supply, TOKEN, TOKEN_MASK, TOKENS, TREE_MAX,
+    TradeRule, Weapon,
 };
-use super::x4_needs::{FLAGS, NOTIFICATION_MANAGER};
+use super::x4_needs::{FLAGS, FLEET_COMPANY, FLEET_UNITS, FLEETS, NOTIFICATION_MANAGER};
 use super::{
-    claims_encode, faction_arm, lua_export, passes_verify, pins_verify, receipt_write, records_apply,
-    records_decode, status_write, tokens_resolve, view_set,
+    claims_encode, faction_arm, fleets_find, lua_export, passes_verify, pins_verify, receipt_write,
+    records_apply, records_decode, status_write, tokens_resolve, view_set,
 };
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS).
@@ -135,6 +136,11 @@ pub fn resolve(reference: &[u8; 12], runtime: &mut u64) -> c_int {
     resolve_c(reference.as_ptr(), runtime, &mut component)
 }
 
+/// uiguard_empty_record: the struct the claimed call answers with, empty, where its caller wants it.
+pub fn empty_record(index: u32, frame: Address) -> u64 {
+    empty_record_c(index, frame.value() as *const u64)
+}
+
 /// uiguard_arg: the claimed call's argument `i` from the guard's frame.
 pub fn guard_arg(frame: Address, i: u32) -> u64 {
     guard_arg_c(frame.value() as *const u64, i)
@@ -236,8 +242,8 @@ x4::c_api! {
         uifac_arm_why: CText = STATE.arm_why;
         uifac_armed: c_int = STATE.armed;
         uifac_captured: Volatile<i64> = STATE.captured;
-        uifac_claims: [Claim; 43] = STATE.claims;
-        uifac_guard_of: [u16; 43] = STATE.guard_of;
+        uifac_claims: [Claim; 57] = STATE.claims;
+        uifac_guard_of: [u16; 57] = STATE.guard_of;
         uifac_hash: u64 = STATE.hash;
         uifac_manager_rva: [c_uint; 4] = STATE.manager_rva;
         uifac_map: [Mapping; 256] = STATE.map;
@@ -268,6 +274,8 @@ x4::c_api! {
             part(slot, data, n, why);
         fn uifac_pass(tick: u64) -> c_int = flag(passes_verify::pass(tick));
         fn uifac_pins() -> c_int = flag(pins_verify::pins());
+        fn uifac_unit_company(number: u64) -> *mut c_void =
+            fleets_find::unit_company(number).map_or(0, |company| company.value()) as *mut c_void;
         fn uifac_player_faction() -> *mut c_void = view_set::player_faction().value() as *mut c_void;
         fn uifac_ready() -> c_int = flag(faction_arm::ready());
         fn uifac_ready_subject(slot: c_uint, name: *mut *const c_char, runtime: *mut u64) -> c_int =
@@ -324,6 +332,9 @@ x4::c_api! {
         fn resolve_c(data: *const u8, runtime: *mut u64, component: *mut *mut u8) -> c_int =
             "uirep_resolve(data, runtime, component)";
         fn async_fail(why: CText) = "uirep_async_fail(why)";
+        fn orders_seen() -> u32 = "uirep_q_own_applied()";
+        fn order_place(slot: c_uint, subject: u64, place: u32, seen: u32) -> u32 =
+            "uirep_q_map(slot, subject, place, seen)";
         fn guard_armed() -> c_int = "uiguard_armed";
         fn guard_installed() -> c_int = "uiguard_installed";
         fn guard_count() -> c_uint = "uiguard_count";
@@ -332,6 +343,7 @@ x4::c_api! {
         fn guard_name(i: c_uint) -> CText = "uiguard_tab[i].name";
         fn guard_rva(i: c_uint) -> c_uint = "uiguard_tab[i].rva";
         fn guard_arg_c(frame: *const u64, i: c_uint) -> u64 = "uiguard_arg(frame, i)";
+        fn empty_record_c(index: c_uint, frame: *const u64) -> u64 = "uiguard_empty_record(index, frame)";
         fn guard_claim(index: c_uint) -> c_int = "uiguard_claim(index, uifac_claim_decide)";
         fn guard_unclaim() = "uiguard_unclaim(uifac_claim_decide)";
         fn guard_claim_why() -> CText = "uiguard_claim_why";
@@ -376,6 +388,7 @@ x4::c_api! {
         UIFAC_STR_NULL = STR_NULL;
         UIFAC_ARRAY_MAX = ARRAY_MAX;
         UIFAC_ARGS = ARGS;
+        UIFAC_PLACE = PLACE;
         UIFAC_TOKEN = TOKEN;
         UIFAC_TOKEN_MASK = TOKEN_MASK;
         UIFAC_TOKENS = TOKENS;
@@ -387,9 +400,11 @@ x4::c_api! {
         UIFAC_K_FIGHT = KIND_FIGHT;
         UIFAC_K_TRADE = KIND_TRADE;
         UIFAC_KINDS = KINDS;
+        UIFAC_PAD_AGAIN = PAD_AGAIN;
         UIFAC_RET_VOID = RET_VOID;
         UIFAC_RET_BOOL = RET_BOOL;
         UIFAC_RET_ID = RET_ID;
+        UIFAC_RET_LUA = RET_LUA;
         UIFAC_PRED_VOID = PRED_VOID;
         UIFAC_PRED_TRUE = PRED_TRUE;
         UIFAC_PRED_TOKEN = PRED_TOKEN;
@@ -408,6 +423,10 @@ x4::c_api! {
         UIFAC_N_VALUE = data::x4_tree_node::VALUE;
         UIFAC_NOTIFY = NOTIFICATION_MANAGER;
         UIFAC_NOTIFY_FLAGS = FLAGS;
+        UIFAC_FLEETS = FLEETS;
+        UIFAC_FLEET_COMPANY = FLEET_COMPANY;
+        UIFAC_FLEET_UNITS = FLEET_UNITS[0];
+        UIFAC_FLEET_UNITS_END = FLEET_UNITS[1];
         UIFAC_GAME = data::universe::global::INSTANCE.rva;
         UIFAC_GAME_PLAYER = data::universe::PLAYER.offset;
         UIFAC_E_SHIPS_WAIT = data::player::SHIPS_WAIT;
@@ -433,5 +452,6 @@ x4::c_api! {
                                            iswhitelist: is_whitelist };
         type uifac_logo = Logo { file: file, icon: icon, ispersonal: is_personal };
         type uifac_supply = Supply { r#macro: macro_name, amount: amount };
+        type uifac_weapon = Weapon { id: id, name: name, active: is_active };
     }
 }

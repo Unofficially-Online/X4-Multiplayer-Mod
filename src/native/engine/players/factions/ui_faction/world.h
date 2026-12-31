@@ -91,6 +91,34 @@ static int uifac_tree_next(unsigned char *node, unsigned char **out) {
     *out = node;
     return 1;
 }
+/* The company whose fleet lists the fleet unit `number` (alike on every PC); NULL: no fleet does, or the map cannot be
+ * read. The head keeps the least node where a node keeps its key. */
+static void *uifac_unit_company(uint64_t number) {
+    unsigned char *head = NULL, *node = NULL, *company = NULL;
+    if (!uifac_ptr(X4B(pnat_base, UIFAC_FLEETS), &head) || !number || !head ||
+        !uifac_ptr(head + UIFAC_N_KEY, &node)) {
+        return NULL;
+    }
+    for (unsigned steps = 0; node && node != head && steps <= UIFAC_TREE_MAX; steps++) {
+        unsigned char *unit = NULL, *end = NULL;
+        if (!uifac_ptr(node + UIFAC_FLEET_UNITS, &unit) || !uifac_ptr(node + UIFAC_FLEET_UNITS_END, &end)) {
+            return NULL;
+        }
+        for (; unit != end && steps <= UIFAC_TREE_MAX; unit += 8, steps++) {
+            uint64_t listed = 0;
+            if (!read_local(unit, &listed, 8)) {
+                return NULL;
+            }
+            if (listed == number) {
+                return uifac_ptr(node + UIFAC_FLEET_COMPANY, &company) ? company : NULL;
+            }
+        }
+        if (!uifac_tree_next(node, &node)) {
+            return NULL;
+        }
+    }
+    return NULL;
+}
 
 /* A manager's counter and size, and how many of its rules each slot's faction owns, by the lister's in-order
  * walk. 1, or 0 when it cannot be read. */

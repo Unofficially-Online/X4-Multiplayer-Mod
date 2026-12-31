@@ -210,6 +210,8 @@ class Running(unittest.TestCase):
         self.assertEqual(command[:3], [str(self.setup.runtime), '--verb=waitforexitandrun', '--'])
         self.assertEqual(command[3:], [str(self.setup.proton / 'proton'), 'waitforexitandrun', str(view / 'X4.exe'),
                                        '-personalfolderid', '45841'])
+        beside = linuxplat.proton_command(self.setup, '/kit/python/python.exe', ['-m', 'x'], verb='run')   # with X4 open
+        self.assertEqual(beside[1:3] + beside[4:], ['--verb=run', '--', 'run', '/kit/python/python.exe', '-m', 'x'])
 
     def test_proton_environment(self):
         fake_ntsync = self.home / 'ntsync'

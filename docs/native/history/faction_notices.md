@@ -46,7 +46,7 @@ Each such question and its post become calls of stubs on a page near the image.
 
 Not covered: posts without a question before them or not on the universe's player: the build processor's ship and
 station built events (0x39143e..0x391994), PlayerBuildTaskAdded (0x439b52), BuildCancelled (0x43a533, 0x43a545),
-the resource collection at 0xbf6fd4, the money update. In coop a station's notices stay player 1's: a company station
+the resource collection at 0xbf6fd4, the money update (cured on 30 Dec elsewhere: company_books.md). In coop a station's notices stay player 1's: a company station
 has no player of its own.
 
 Pins: each post with its questions, from the first question to the end of the last post, and every site's bytes.
@@ -73,3 +73,17 @@ Player 1's combat check also runs for an own company's object, as it does for an
 (pilot_attack); it changes nothing but his music, and only with enemies near him.
 
 Not covered: the build storage's own version of the same (`0x3842b0`).
+
+## 30 Dec: a finished trade is told once (row 304's game)
+
+Three players with a company each sold two cargoes each (sl-trade-0297e16, 8,949 steps, MEASURED): nobody was told of another
+company's trade, but the scripts nobody owns heard every trade of players 2 and 3 twice, one second apart, player 1's once. X4
+posts `TradeCompletedEvent` with its own time plus one second and the flag 1 (0x40d8f0). The flag says that PostEvent MAY deliver
+at once, which it does for a time that is due; the later one waits in the player's queue. We read the flag alone: forwarded at
+once, and the queue's delivery in slot k's scope forwarded it again. Such an event is left to the queue now while its player is
+seated. Nobody seated, or our part of the deliveries off (`pvehk_events_more` 0: a byte check failed or a fault was caught): the
+delivery forwards nothing, so those are still told here, a second early, once. A slot's own missions listen on its player and
+always heard it once. Limit: of a player who leaves the seat within that one second these scripts are not told at all. In X4's own scripts the counts of large trades
+(`notifications.xml`, PlayerFactionTradeCompleted) were double, and so was whatever a mod does at a finished trade.
+
+Seen in the same game and still open: X4's "Payment received" comes for player 1's sale alone (the money update above).

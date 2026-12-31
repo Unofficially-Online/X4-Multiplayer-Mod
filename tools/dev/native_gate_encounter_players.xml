@@ -36,7 +36,7 @@
   </cue>
  </add>
  <add sel="/mdscript/cues/cue[@name='NewEncounterPosition']/actions">
-  <do_if value="@Manager.$X4LAN_Player.exists and typeof Manager.$X4LAN_Next == datatype.table">
+  <do_if value="@Manager.$X4LAN_Player.exists and typeof @Manager.$X4LAN_Next == datatype.table">
    <set_value name="Manager.$X4LAN_Next.{Manager.$X4LAN_Player}" exact="Manager.$NextCheckTime"/>
   </do_if>
  </add>
@@ -54,7 +54,7 @@
     <set_value name="$X4LAN_Player" exact="$X4LAN_E"/>
    </do_if>
   </do_all>
-  <do_if value="typeof Manager.$X4LAN_Next != datatype.table">
+  <do_if value="typeof @Manager.$X4LAN_Next != datatype.table">
    <set_value name="Manager.$X4LAN_Next" exact="table[]"/>
   </do_if>
   <do_if value="not $X4LAN_Player or player.age lt (if Manager.$X4LAN_Next.{$X4LAN_Player}? then Manager.$X4LAN_Next.{$X4LAN_Player} else (if $X4LAN_Player == player.entity then Manager.$NextCheckTime else 0s))">

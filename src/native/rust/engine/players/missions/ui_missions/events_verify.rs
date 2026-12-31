@@ -3,15 +3,20 @@ use core::ffi::CStr;
 
 use super::c_api::{self, FAMILY_CONVERSATION, FAMILY_MISSIONS, OP_CONVERSATION, OP_MISSION};
 use super::names_find;
+use super::persons_hand;
 use super::types::{
     ALONE, ASK, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, C_ANSWER,
-    C_HIRE_MONEY, C_OFFER, C_SKIPLINE, CONV_GLOBALS, HAVE, KINDS, OBJECTS, REF, TEXTURE_MAX, is_question,
+    C_HIRE_MONEY, C_OFFER, C_SKIPLINE, CONV_GLOBALS, HAVE, KINDS, OBJECTS, PERSON, REF, TEXTURE_MAX,
+    is_question,
 };
 use crate::players::factions::players_property;
 use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};
 
 /// A mission event's length from its kind and arguments, 0 when it cannot be one (uimis_mission_length).
 pub fn verify_mission_length(data: &[u8]) -> u32 {
+    if data.first() == Some(&PERSON) {
+        return persons_hand::BYTES as u32;
+    }
     if data.is_empty() || data[0] == 0 || usize::from(data[0]) >= KINDS {
         return 0;
     }
@@ -40,7 +45,10 @@ pub fn offer_shape(data: &[u8]) -> bool {
 fn question_shape(data: &[u8]) -> bool {
     match data.first() {
         Some(&(ASK | ASK_TALK | ASK_PERSON | ASK_OFFER)) => data.len() == 2 + REF,
-        Some(&ASK_HANDOVER) => (1..=OBJECTS).any(|n| data.len() == 2 + REF + n * REF),
+        Some(&ASK_HANDOVER) => {
+            let named = data.len().saturating_sub(2 + REF);
+            named == persons_hand::NAMED || (1..=OBJECTS).any(|n| named == n * REF)
+        }
         Some(&HAVE) => {
             data.len() == 4 && (1..=c_api::PLAYER_SLOTS).contains(&u32::from(data[1])) && data[3] <= ALONE
         }

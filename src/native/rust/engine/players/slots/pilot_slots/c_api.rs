@@ -340,6 +340,10 @@ x4::c_api! {
         // The construction: X4's factory (virtual_players), the canonical player, the stage, a failure.
         fn factory_make(p1: *mut Address, made: *mut Address) -> c_int = "vps_make(pnat_base, p1, made)";
         fn factory_why() -> CText = "vps_why";
+        // Player 1's references before and after the last factory call; the calls that saw them unlike.
+        fn factory_refs_before() -> c_int = "vps_refs_before";
+        fn factory_refs_after() -> c_int = "vps_refs_after";
+        fn factory_refs_unlike() -> u64 = "vps_refs_unlike";
         fn native_base() -> Address = "pnat_base";
         fn canonical_player() -> Address = "pslot_p1";
         fn canonical_player_set(p1: Address) = "(void)(pslot_p1 = p1)";

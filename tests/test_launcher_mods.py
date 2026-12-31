@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import dlcs, extension, game, hoststarts, mods, modscripts, netjoin, netkit, netplay, profile, workshop  # noqa: E402
+from lockstep.launcher import dlcs, extension, game, hoststarts, mods, modscripts, netjoin, netkit, netplay, profile, session, workshop  # noqa: E402
 
 
 def write(path, text):
@@ -362,31 +363,29 @@ class JoinCheckTest(Fixture):
 
 
 class StandInSteam:
-    """Steam's subscription functions as the stand-in sees them: a subscribe is confirmed after `lag` pumps."""
+    """Steam as it was for the players of 30 December: GetItemState never marks an item as subscribed. A subscribe is
+    answered after `lag` pumps: OK, the EResult in `says`, or never (`silent`)."""
 
-    def __init__(self, subscribed=(), lag=2, lost=()):
-        self.calls = []
-        self.subscribed = set(subscribed)
-        self.lag = lag
-        self.left = {}
-        self.lost = set(lost)   # a first subscribe Steam loses
+    def __init__(self, lag=2, says=None, silent=()):
+        self.calls, self.lag, self.says, self.silent = [], lag, dict(says or {}), set(silent)
+        self.pumps = 0
 
     def state(self, item):
-        return workshop.SUBSCRIBED if item in self.subscribed else 0
+        return 0
 
     def subscribe(self, item):
-        self.calls.append(('subscribe', item))
-        if item in self.lost:
-            self.lost.discard(item)
-            return 0
-        self.left[item] = self.lag
+        self.calls.append(item)
+        return 1000 + item
+
+    def answer(self, call):
+        item = call - 1000
+        if self.pumps < self.lag or item in self.silent:
+            return None
+        said = self.says.get(item, 1)
+        return said if isinstance(said, tuple) else (said, '')
 
     def pump(self):
-        for item in list(self.left):
-            self.left[item] -= 1
-            if self.left[item] <= 0:
-                self.subscribed.add(item)
-                del self.left[item]
+        self.pumps += 1
 
 
 def x4_copy(install, folder, item, version, lastupdate='1796512698'):
@@ -396,36 +395,71 @@ def x4_copy(install, folder, item, version, lastupdate='1796512698'):
 
 
 class WorkshopTest(unittest.TestCase):
-    def test_subscribes_and_waits_for_steam(self):
-        steam, rows = StandInSteam(), []
-        done = workshop.subscribe_all(steam, [3306781107], report=rows.append, sleep=lambda s: None)
-        self.assertEqual(done, ['3306781107'])
-        self.assertEqual(steam.calls, [('subscribe', 3306781107)])
-        self.assertEqual([row['step'] for row in rows], ['subscribe', 'subscribed'])
+    def ask(self, steam, items, step=0.2):
+        """subscribe_all with a clock that goes on by `step` a look: (its result, its rows, the seconds it took)."""
+        now, rows = [0.0], []
 
-    def test_never_subscribes_twice_and_never_downloads(self):
-        steam = StandInSteam(subscribed={5})
-        self.assertEqual(workshop.subscribe_all(steam, [5], report=lambda row: None, sleep=lambda s: None), [])
-        self.assertEqual(steam.calls, [])
+        def clock():
+            now[0] += step
+            return now[0]
+        done = workshop.subscribe_all(steam, items, report=rows.append, clock=clock, sleep=lambda s: None)
+        return done, rows, now[0]
+
+    def test_steams_answer_to_the_call_counts_not_its_mark(self):
+        """Seven presses of players stood until they cancelled: the mark in GetItemState never came."""
+        steam = StandInSteam()
+        done, rows, took = self.ask(steam, [3306781107, 5])
+        self.assertEqual(done, {'subscribed': ['3306781107', '5'], 'refused': {}, 'silent': []})
+        self.assertEqual(steam.calls, [3306781107, 5])   # each once
+        self.assertEqual([row['step'] for row in rows], ['subscribe', 'subscribe', 'subscribed', 'subscribed'])
+        self.assertIn('EResult 1', rows[-1]['why'])
+        self.assertLess(took, 5)
+
+    def test_an_item_the_player_has_already_is_only_confirmed(self):
+        done, _rows, _took = self.ask(StandInSteam(says={5: 29}), [5])   # DuplicateRequest
+        self.assertEqual(done['subscribed'], ['5'])
         self.assertFalse(hasattr(workshop.SteamUGC, 'download'))   # X4 downloads its items itself
 
-    def test_a_lost_subscribe_is_asked_again(self):
-        steam, now = StandInSteam(lost={7}), [0.0]
+    def test_a_refusal_is_named_and_the_others_go_on(self):
+        done, rows, _took = self.ask(StandInSteam(says={7: 15}), [7, 8])
+        self.assertEqual((done['subscribed'], done['refused']), (['8'], {'7': 15}))
+        self.assertIn('EResult 15', next(row for row in rows if row['step'] == 'refused')['why'])
+        self.assertIn('does not let this account', workshop.result_words(15))
+        self.assertEqual(workshop.result_words(4711), "Steam's error 4711")
 
-        def clock():
-            now[0] += 5
-            return now[0]
-        workshop.subscribe_all(steam, [7], report=lambda row: None, clock=clock, sleep=lambda s: None)
-        self.assertEqual(steam.calls.count(('subscribe', 7)), 2)
+    def test_without_an_answer_it_goes_on_after_fifteen_seconds(self):
+        done, rows, took = self.ask(StandInSteam(silent={7}, says={8: (None, 'the call failed (0)')}), [7, 8])
+        self.assertEqual((done['subscribed'], sorted(done['silent'])), ([], ['7', '8']))
+        self.assertEqual({row['why'] for row in rows if row['step'] == 'no answer'},
+                         {'no answer within 15 s', 'the call failed (0)'})
+        self.assertLess(took, 20)
 
-    def test_a_subscription_steam_never_confirms_ends(self):
-        steam, now = StandInSteam(lag=10 ** 9), [0.0]
+    def test_the_answer_is_fetched_by_its_handle(self):
+        """The wide call: SteamUtils, the call's handle, a buffer of 16 bytes, callback 1313."""
+        import ctypes
+        api, asked = mock.Mock(), []
+        api.SteamInternal_SteamAPI_Init.return_value = 0
+        api.SteamAPI_ISteamUGC_SubscribeItem.return_value = 77
 
-        def clock():
-            now[0] += 10
-            return now[0]
-        with self.assertRaises(workshop.WorkshopError):
-            workshop.subscribe_all(steam, [7], report=lambda row: None, clock=clock, sleep=lambda s: None, wait_s=60)
+        def result(_utils, call, buffer, size, number, _failed):
+            asked.append((call, size, number))
+            said = ctypes.cast(buffer, ctypes.POINTER(workshop.SubscribeAnswer)).contents
+            said.result, said.item = 15, 7
+            return True
+        api.SteamAPI_ISteamUtils_GetAPICallResult.side_effect = result
+        steam = workshop.SteamUGC(api=api)
+        steam.start()
+        call = steam.subscribe(7)
+        api.SteamAPI_ISteamUtils_IsAPICallCompleted.return_value = False
+        self.assertIsNone(steam.answer(call))
+        api.SteamAPI_ISteamUtils_IsAPICallCompleted.return_value = True
+        self.assertEqual(steam.answer(call), (15, ''))
+        self.assertEqual(asked, [(77, 16, 1313)])
+        api.SteamAPI_ISteamUtils_GetAPICallResult.side_effect = None
+        api.SteamAPI_ISteamUtils_GetAPICallResult.return_value = False
+        api.SteamAPI_ISteamUtils_GetAPICallFailureReason.return_value = 1
+        self.assertEqual(steam.answer(call), (None, 'the call failed (1)'))
+        self.assertEqual(steam.answer(0), (None, 'Steam did not take the call'))
 
     def test_steam_not_running(self):
         api = mock.Mock()
@@ -433,24 +467,58 @@ class WorkshopTest(unittest.TestCase):
         with self.assertRaises(workshop.WorkshopError):
             workshop.SteamUGC(api=api).start()
 
-    def test_child_answer(self):
-        lines = [json.dumps({'item': '5', 'step': 'subscribe'}) + '\n', 'noise\n',
-                 json.dumps({'result': 'ok', 'subscribed': ['5']}) + '\n']
+    def child(self, lines, **options):
+        """run_child with a child that writes these lines and then nothing until it is killed (`hangs`) or ends."""
+        hangs, dead = options.pop('hangs', False), threading.Event()
+
+        def out():
+            yield from lines
+            if hangs:
+                dead.wait(20)
 
         class Proc:
-            stdout = iter(lines)
+            stdout = out()
+            kill = staticmethod(dead.set)
 
             def wait(self):
                 return 0
 
             def poll(self):
                 return 0
-        seen = []
         popen = mock.Mock(return_value=Proc())
-        self.assertEqual(workshop.run_child('C:/X4', [5], on_row=seen.append, popen=popen), ['5'])
+        seen = []
+        return workshop.run_child('C:/X4', [5], on_row=seen.append, popen=popen, **options), seen, popen.call_args
+
+    def test_child_answer(self):
+        result = {'result': 'ok', 'subscribed': ['5'], 'refused': {}, 'silent': []}
+        done, seen, call = self.child([json.dumps({'item': '5', 'step': 'subscribe'}) + '\n', 'noise\n',
+                                       json.dumps(result) + '\n'])
+        self.assertEqual((done['subscribed'], done['refused']), (['5'], {}))
         self.assertEqual(seen[0]['step'], 'subscribe')
-        command = popen.call_args[0][0]
-        self.assertEqual(command[1:4], ['-m', 'lockstep.launcher.workshop', 'C:/X4'])
+        self.assertEqual(call[0][0][1:4], ['-m', 'lockstep.launcher.workshop', 'C:/X4'])
+
+    def test_a_child_without_a_result_leaves_it_to_x4(self):
+        self.assertEqual(self.child(['Traceback\n'])[0], {'subscribed': [], 'refused': {}, 'silent': ['5']})
+        self.assertEqual(self.child([], hangs=True, wait_s=0.3)[0]['silent'], ['5'])   # killed after its time
+
+    def test_cancel_ends_the_child(self):
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaisesRegex(workshop.WorkshopError, 'cancelled'):
+            self.child([], hangs=True, cancelled=stop)
+
+    def test_under_proton_the_kits_windows_python_asks(self):
+        from lockstep.launcher import linuxplat
+        with mock.patch.object(linuxplat, 'proton_here', lambda: True), \
+                mock.patch.object(linuxplat, 'setup', lambda: 'setup'), \
+                mock.patch.object(linuxplat, 'proton_environment', lambda setup: {'A': '1', linuxplat.PLATFORM_ENV: 'linux-proton'}), \
+                mock.patch.object(linuxplat, 'proton_command',
+                                  lambda setup, exe, args, verb=None: [verb, Path(exe).as_posix(), *args]):
+            command, env = workshop.child_command('/games/X4 Foundations', [5])
+        self.assertEqual(command[0], 'run')   # beside the page's X4, which the usual verb would wait for
+        self.assertTrue(command[1].endswith('python/python.exe'))
+        self.assertEqual(command[2:], ['-m', 'lockstep.launcher.workshop', 'Z:' + chr(92) + 'games' + chr(92) + 'X4 Foundations', '5'])
+        self.assertEqual(env, {'A': '1'})
 
     def test_child_refuses_bad_ids_and_non_steam_copies(self):
         out = io.StringIO()
@@ -504,6 +572,50 @@ class X4SyncTest(Fixture):
             x4_copy(self.x4, 'after_the_fall', '3306781107', '316', lastupdate='200')   # X4 downloaded Steam's newest
         workshop.wait_installed(self.x4, self.WANTED, sleep=sleep)
 
+    def test_with_an_end_of_the_sync_the_wait_lasts_until_then(self):
+        """The own X4 is closed after it: never while it may still be fetching another item."""
+        x4_copy(self.x4, 'after_the_fall', '3306781107', '315')
+        looks = []
+
+        def over():
+            looks.append(1)
+            return len(looks) == 3
+        workshop.wait_installed(self.x4, self.WANTED, sleep=lambda s: None, over=over)
+        self.assertEqual(len(looks), 3)
+        wanted = [*self.WANTED, {'workshop': '9', 'name': 'Another Mod (version 2)', 'version': '2'}]
+        with self.assertRaisesRegex(workshop.WorkshopError, 'still missing.*Another Mod') as caught:
+            workshop.wait_installed(self.x4, wanted, sleep=lambda s: None, over=lambda: True)
+        self.assertEqual([item['workshop'] for item in caught.exception.items], ['9'])   # the other one lies there
+
+    def test_the_own_x4s_log_tells_when_its_sync_is_over(self):
+        root = Path(self.tmp.name) / 'profiles'
+        log = write(root / '1234' / workshop.SYNC_LOG, 'Init\n')
+        began = log.stat().st_mtime
+        self.assertFalse(workshop.in_start_menu(began, root))
+        write(log, 'Init\n[Init   ] 0.00 Entering startmenu in 9.00 (634655)\n')
+        self.assertTrue(workshop.in_start_menu(began, root))
+        self.assertFalse(workshop.in_start_menu(began + 3600, root))   # an earlier press's
+        workshop.forget_sync_logs(root)
+        self.assertFalse(log.exists())
+        popen = mock.Mock()
+        workshop.start_own_x4(self.x4, popen=popen, log=True)
+        command = popen.call_args[0][0]
+        self.assertEqual(command[-2:], ['-logfile', workshop.SYNC_LOG])
+        self.assertNotIn('-noworkshopsync', command)
+
+    def test_the_own_x4_is_closed_as_by_its_player(self):
+        process = mock.Mock(pid=4711, **{'poll.side_effect': [None, 0, 0]})
+        with mock.patch.object(workshop.sys, 'platform', 'win32'), \
+                mock.patch.object(workshop, 'close_windows', return_value=1) as closed, \
+                mock.patch.object(session, 'kill') as kill:
+            workshop.close_own_x4(process)
+            closed.assert_called_once_with(4711)
+            kill.assert_not_called()
+            stays = mock.Mock(pid=4712, **{'poll.return_value': None})
+            stays.wait.side_effect = [subprocess.TimeoutExpired('X4', 20), 0]
+            workshop.close_own_x4(stays)
+            kill.assert_called_once_with(4712)
+
     def test_wait_ends_when_x4_ends_or_takes_too_long(self):
         proc = mock.Mock(**{'poll.return_value': 0})
         with self.assertRaisesRegex(workshop.WorkshopError, 'X4 closed before'):
@@ -538,8 +650,10 @@ class HelperSyncTest(unittest.TestCase):
         def sleep(_s):
             phases.append(fake.flow.state.phase)
         items = [{'workshop': '5', 'name': 'Mod', 'version': '1'}]
-        steamplay.NetHelper.workshop_sync(fake, 'C:/X4', items, said.append, start=lambda i: started.append(i) or 'proc',
-                                          wait=lambda i, w, process, on_wait: on_wait(w), sleep=sleep)
+        with mock.patch.object(workshop, 'sync_logs', lambda root=None: []):
+            steamplay.NetHelper.workshop_sync(fake, 'C:/X4', items, said.append,
+                                              start=lambda i, log: started.append(i) or 'proc',
+                                              wait=lambda i, w, process, on_wait, over: on_wait(w), sleep=sleep)
         self.assertEqual(phases[0], 'restart')                 # the page says why X4 closes, then X4 quits
         self.assertEqual(fake.flow.state.view()[3].get('quit_after'), steamplay.WORKSHOP_QUIT_S)
         self.assertEqual(started, ['C:/X4'])                   # only after the page's X4 closed
@@ -721,7 +835,7 @@ class FlowModsTest(Fixture):
         flow.log = lambda *a: None
         flow.backend = mock.Mock()
         flow.backend.x4_install.return_value = self.install
-        flow.mods_wanted, flow.mods_busy = [], False
+        flow.mods_wanted, flow.mods_busy, flow.mods_stop = [], False, threading.Event()
         flow.host_starts = None   # Flow.__init__ has a Starts there before any click can come
         return flow
 
@@ -749,7 +863,8 @@ class FlowModsTest(Fixture):
 
             def start(self):
                 self.target()
-        with mock.patch.object(workshop, 'run_child', child or (lambda install, ids, on_row=None: ['3306781107'])), \
+        answer = {'subscribed': ['3306781107'], 'refused': {}, 'silent': []}
+        with mock.patch.object(workshop, 'run_child', child or (lambda install, ids, on_row=None, cancelled=None: answer)), \
                 mock.patch.object(netplay.threading, 'Thread', Inline):
             flow.get_mods()
         return flow.state.view()
@@ -757,7 +872,7 @@ class FlowModsTest(Fixture):
     def test_get_mods_subscribes_then_x4_syncs_then_try_again(self):
         flow = self.flow()
         said = []
-        _stamp, phase, lines, fields = self.run_get_mods(flow, sync=lambda install, items, say: said.append(items))
+        _stamp, phase, lines, fields = self.run_get_mods(flow, sync=lambda install, items, say, cancelled: said.append(items))
         self.assertEqual(said[0][0]['workshop'], '3306781107')
         self.assertEqual(phase, 'error')
         self.assertIn("The game's mods are installed", lines[0])
@@ -769,26 +884,88 @@ class FlowModsTest(Fixture):
         flow = self.flow()
         _stamp, phase, lines, fields = self.run_get_mods(flow)
         self.assertEqual(phase, 'error')
-        self.assertIn('Steam: subscribed to After the Fall', lines[0])
+        self.assertIn('Steam was asked for After the Fall', lines[0])
         self.assertIn('X4 fetches Workshop mods itself when it starts', lines[1])
 
-    def test_get_mods_when_steam_refuses(self):
+    def refused(self, flow, code=15):
+        return self.run_get_mods(flow, sync=mock.Mock(), child=lambda install, ids, on_row=None, cancelled=None: {
+            'subscribed': [], 'refused': {'3306781107': code}, 'silent': []})
+
+    def test_a_refusal_is_one_line_and_the_mods_page(self):
+        flow, log = self.flow(), []
+        flow.log = log.append
+        _stamp, phase, lines, fields = self.refused(flow)
+        self.assertEqual((phase, len(lines)), ('error', 1))
+        self.assertIn('After the Fall (version 7): Steam does not let this account subscribe to it', lines[0])
+        self.assertNotIn('steam://', lines[0] + fields['mods_get']['text'])
+        self.assertEqual(fields['mods_get']['page'], 'After the Fall (version 7)')
+        self.assertEqual(len(flow.mods_wanted), 1)          # the button stays
+        flow.backend.workshop_sync.assert_not_called()      # X4 does not start for an item it cannot get
+        self.assertTrue(any('did not subscribe' in line for line in log))
+        opened = []
+        with mock.patch('webbrowser.open', lambda url: opened.append(url) or True):
+            flow.open_mod_page()
+        self.assertEqual(opened, ['steam://url/CommunityFilePage/3306781107'])
+
+    def test_steam_that_does_not_start(self):
         flow = self.flow()
 
-        def child(install, ids, on_row=None):
+        def child(install, ids, on_row=None, cancelled=None):
             raise workshop.WorkshopError('Steam did not start for X4')
-        _stamp, phase, lines, _fields = self.run_get_mods(flow, child=child)
-        self.assertEqual(phase, 'error')
-        self.assertIn('steam://url/CommunityFilePage/3306781107', lines[1])
+        _stamp, phase, lines, fields = self.run_get_mods(flow, child=child)
+        self.assertEqual((phase, len(lines)), ('error', 1))
+        self.assertIn('Steam did not start for X4', lines[0])
+        self.assertIn('page', fields['mods_get'])
 
-    def test_get_mods_when_x4_does_not_fetch(self):
+    def test_no_answer_goes_on_to_x4(self):
+        flow, synced = self.flow(), []
+        _stamp, _phase, lines, _fields = self.run_get_mods(
+            flow, sync=lambda install, items, say, cancelled: synced.append(items),
+            child=lambda install, ids, on_row=None, cancelled=None: {'subscribed': [], 'refused': {}, 'silent': ids})
+        self.assertEqual(len(synced), 1)
+        self.assertIn("The game's mods are installed", lines[0])
+
+    def test_what_x4_did_not_bring_is_named_and_stays_wanted(self):
+        flow, left = self.flow(), [{'workshop': '9', 'name': 'Another Mod (version 2)', 'version': '2'}]
+
+        def sync(install, items, say, cancelled):
+            raise workshop.WorkshopError("still missing after X4's Workshop sync: Another Mod (version 2)", left)
+        _stamp, _phase, lines, fields = self.run_get_mods(flow, sync=sync)
+        self.assertIn('still missing', lines[0])
+        self.assertEqual((flow.mods_wanted, fields['mods_get']['page']), (left, 'Another Mod (version 2)'))
+        self.assertEqual(fields.get('retry'), 'JOINCODE|ABCD-EFGH')
+
+    def test_a_step_that_only_wants_another_try_has_no_workshop_page(self):
         flow = self.flow()
 
-        def sync(install, items, say):
-            raise workshop.WorkshopError('X4 closed before its Workshop sync had After the Fall')
+        def sync(install, items, say, cancelled):
+            raise workshop.WorkshopError('your own X4 is open: close it first')
+        _stamp, _phase, lines, fields = self.run_get_mods(flow, sync=sync)
+        self.assertIn('close it first', lines[0])
+        self.assertIsNone(fields['mods_get'].get('page'))
+        self.assertEqual(len(flow.mods_wanted), 1)
+
+    def test_a_fault_of_the_launcher_ends_the_wait_with_its_words(self):
+        flow = self.flow()
+
+        def sync(install, items, say, cancelled):
+            raise subprocess.TimeoutExpired('X4', 30)
         _stamp, phase, lines, fields = self.run_get_mods(flow, sync=sync)
-        self.assertIn("X4 did not fetch the game's mods", lines[0])
+        self.assertEqual(phase, 'error')
+        self.assertIn('TimeoutExpired', lines[0])
         self.assertEqual(fields.get('retry'), 'JOINCODE|ABCD-EFGH')
+        self.assertFalse(flow.mods_busy)
+
+    def test_cancel_leaves_the_page_as_it_is(self):
+        flow = self.flow()
+
+        def child(install, ids, on_row=None, cancelled=None):
+            flow.state.set('idle', ())
+            cancelled.set()                                 # as Flow.cancel does
+            raise workshop.WorkshopError('cancelled')
+        _stamp, phase, _lines, _fields = self.run_get_mods(flow, child=child)
+        self.assertEqual(phase, 'idle')
+        self.assertFalse(flow.mods_busy)
 
     def test_no_button_without_steam(self):
         flow = self.flow()

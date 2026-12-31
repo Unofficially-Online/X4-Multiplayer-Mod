@@ -690,7 +690,7 @@ static int pslot_status(char *out, size_t capacity) {
             " slots=%s slots_why=%s slots_mask=%x hook=%d updates=%lld/%lld routes=%lld/%lld/%lld canonical_gone=%lld"
             " seat_live=%d:%lld:%lld first_stores=%d:%lld:%lld post=%d:%lld:%lld:%lld:%lld:%lld"
             " seat_vector=%d:%lld bare=%lld start_posts=%lld start_throttles=%lld made=%lld"
-            " seat_settle=%d/%lld/%lld/%lld late_lost=%lld",
+            " seat_settle=%d/%lld/%lld/%lld late_lost=%lld p1_held=%d/%d/%llu",
             pslot_stage, pslot_why, pslot_mask, pslot_hook_installed, (long long)pslot_updates,
             (long long)pslot_hook_calls, (long long)pslot_route_hits[0], (long long)pslot_route_hits[1],
             (long long)pslot_route_hits[2], (long long)pslot_canonical_gone, pslot_seat_live_pose,
@@ -701,7 +701,8 @@ static int pslot_status(char *out, size_t capacity) {
             (long long)pslot_vector_restored, (long long)pilot_bare, (long long)pslot_start_posts,
             (long long)pslot_start_throttles, (long long)pilot_slots_made, pslot_seat_settle,
             (long long)pslot_settled,
-            (long long)pslot_settle_restamped, (long long)pslot_settle_left, (long long)pslot_late_lost);
+            (long long)pslot_settle_restamped, (long long)pslot_settle_left, (long long)pslot_late_lost,
+            vps_refs_before, vps_refs_after, (unsigned long long)vps_refs_unlike);
     /* each slot's last resolve ("-" resolved, else where it stopped), then what a bare hull lacked */
     for (unsigned i = 0; n > 0 && (size_t)n < capacity && i < pilot_slot_count && i < PILOT_SLOTS; i++) {
         n += snprintf(out + n, capacity - (size_t)n, "%s%u:%s%s%s", i ? "," : " resolve=", i + 1,

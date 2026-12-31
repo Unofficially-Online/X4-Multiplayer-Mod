@@ -107,6 +107,10 @@ x4::c_api! {
     state {
         created_pending: *mut Note = STATE.pending;
         created_pending_count: c_uint = STATE.pending_count;
+        created_pending_room: c_uint = STATE.pending_room;
+        created_grown: c_uint = STATE.grown;
+        created_most: c_uint = STATE.most;
+        created_most_tick: u64 = STATE.most_tick;
         created_live_count: c_uint = STATE.live_count;
         created_by_runtime: *mut u32 = STATE.by_runtime;
         created_by_id: *mut u32 = STATE.by_id;
@@ -269,6 +273,7 @@ x4::c_api! {
         CREATED_TICK_LIMIT = TICK_LIMIT;
         CREATED_HASH_MASK = HASH_MASK;
         CREATED_PENDING = PENDING;
+        CREATED_NOTES = NOTES;
         CREATED_LIVE = LIVE;
         CREATED_INDEX = INDEX;
         CREATED_BATCH_MAP = BATCH_MAP;

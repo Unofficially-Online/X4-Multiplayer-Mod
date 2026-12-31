@@ -223,6 +223,7 @@ x4::c_api! {
         fn mission_faction_leave(k: c_uint) = "mpp_faction_leave(k)";
         fn forward_shared(k: c_uint, event: Address, time: f64) = "pvehk_forward(k, event, time)";
         fn forward_on() -> c_int = "pvehk_forward_on";
+        fn are_deliveries_ours() -> c_int = "pvehk_events_more";
         fn view_cas_c(rva: u32, expected: *const u8, value: *const u8, n: c_uint) -> c_int =
             "view_cas_bytes(rva, expected, value, n)";
         fn pnat_base() -> Address = "pnat_base";

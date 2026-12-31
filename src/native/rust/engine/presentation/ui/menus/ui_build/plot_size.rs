@@ -12,6 +12,7 @@
 //! One thread: the UI's, whose probe frame also applies.
 use core::sync::atomic::{AtomicI64, Ordering::SeqCst};
 
+use x4::float::to_i64_c;
 use x4::math::floor;
 use x4::{Cell, Row};
 
@@ -292,7 +293,7 @@ pub fn fields(row: &mut Row<'_>) {
     row.i64("plot_cut", CUTS[0].load(SeqCst)).append_text("/").append_i64(CUTS[1].load(SeqCst));
     row.key("plot_at");
     for (n, half) in LAST.get().into_iter().enumerate() {
-        row.append_text(if n == 0 { "" } else { "/" }).append_i64(half as i64);
+        row.append_text(if n == 0 { "" } else { "/" }).append_i64(to_i64_c(f64::from(half)));
     }
 }
 

@@ -17,6 +17,11 @@ pub fn read_arg(frame: Address, i: u32) -> u64 {
     frame.offset(8 * word).load_plain::<u64>()
 }
 
+/// The hooked call's return address, as the shared routine found it (frame[5]).
+pub fn read_caller(frame: Address) -> u64 {
+    frame.offset(8 * 5).load_plain::<u64>()
+}
+
 /// A Lua argument as the rows show it, ARG_TEXT at most: letters, digits and _ . - as they are, anything else
 /// '?'; NUL-terminated in `out`; its length (uiguard_arg_text).
 fn read_arg_text(text: Option<&[u8]>, out: &mut [u8; ARG_TEXT + 1]) -> usize {

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The crew's talks of the Terran way to the headquarters are no report to the head scientist (30 Dec, a test game of two cadets,
+     md-0298talk-oberth-twob3). X4's terraforming story, one script for the game, waits behind the end of that way for any talk
+     that begins with the head scientist, and speaks its own lines and choices in it ("what happened to the station?"). With
+     one player the way is over by then. With two, one is home while the other still flies: the other's second crew meeting,
+     begun by their story and without a choice of its own, got the report's lines and stood at a choice nobody had been told of.
+     So the nine places that take every talk with the scientist leave out the two the way itself begins. A player's own call
+     to them (X4: 'default') and the terraforming story's own talks go on as in X4. A player alone never sees a difference.
+     Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch0_Reporting_To_Superiors']/cues/cue[@name='Ch0_Reporting_To_ChiefScientist']/cues/cue[@name='Ch0_Conversation_ChiefScientist']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch1_Intro']/cues/cue[@name='Ch1_Conversation_HeadScientist']/cues/cue[@name='Ch1_Conv_HS_Main']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch2_HQ_Attack']/cues/cue[@name='Ch2_Converastion_HeadScientist']/cues/cue[@name='Ch2_Conv_HS_Main']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch3_Deliver_Research']/cues/cue[@name='Ch3_2_Deliver_Item']/cues/cue[@name='Ch3_Conv_HS_Main']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch3_Deliver_Research']/cues/cue[@name='Ch3_2_Deliver_Item']/cues/cue[@name='Ch3_Delivered_Conversation_Started']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch4_Mission_Ship']/cues/cue[@name='Ch4_Conv_HeadScientist']/cues/cue[@name='Ch4_Conv_HeadScientist_Started']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch7_Escape']/cues/cue[@name='Ch7_HS_Conv']/cues/cue[@name='Ch7_Conv_ChiefScientist_Intro']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch7_Escape']/cues/cue[@name='Ch7_HS_Conv']/cues/cue[@name='Ch7_Conv_ChiefScientist_Main']/cues/cue[@name='Ch7_Conv_CS_Main_Start']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch8_Terraforming']/cues/cue[@name='Ch8_Conv_ChiefScientist']/cues/cue[@name='Ch8_Conv_CS_Main_Start']/conditions">
+  <check_value value="@event.param != 'hq_disco_team_meeting_1' and @event.param != 'hq_disco_team_meeting_2'"/>
+ </add>
+</diff>

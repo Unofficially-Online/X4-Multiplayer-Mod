@@ -194,3 +194,66 @@ section, and a forced cancel sends the section chosen last once more: the story'
 So the byte is set first, as that script action does it, and X4 leaves by its own cancel section (`forbade=` counts
 them). The story waits for its player at that place.
 Off: `native_gate_conversation_gone=false`.
+
+## A talk that waits stays its own player's (30 Dec, X4MP_TALK_WAITS)
+
+Asked by a player: can two players fly the same story in one session, each a copy of their own. Read in X4's code: the
+script action start_conversation (`0xbc6fc0`) puts a talk in the manager's line (`+0x1c0`, 0x50 bytes a talk, a heap by
+priority) and X4 begins the next one when no talk runs. The rule before this one remembered the player of one frame for 30
+ticks. So
+- a talk that waited longer than that (the talk before it was still open) began as nobody's: on every screen, and only
+  player 1 could answer it;
+- of two talks queued close together one took the other's player;
+- what player 1's own scripts started was never marked: it showed on the other players' screens too.
+
+Now every talk a script queues is kept with the called person's three words and the player whose frame queued it (0:
+nobody's). When a talk begins, the one of ours that is no longer in X4's line is that one; of two for one person the older.
+Nobody's stays nobody's, whatever frame runs by then. A talk we did not queue belongs to the running frame, never to an old
+mark. X4 sets a talk up BEFORE it takes it out of the line (`0x1179ea0`, then `0x117e4c0`): `cvo_mode_slot` answers with the
+line's first. One that leaves the line without a beginning is dropped as soon as no talk runs.
+
+Alike on every PC: the frames, the line and the events come in the steps. No save can meet a waiting talk: X4 refuses it.
+What this does not do: X4 still has one conversation. A choice left open holds the talks behind it until its player
+answers, leaves (CONVERSATION_GONE), an autosave ends it, or the rule of the next section.
+
+Row CONVERSATION_OWNER: `waits=on/queued/begun:late:mended:player 1's/lost/held:handed:followed/waiting now`. late = began after more than
+30 ticks; mended = the old rule gave it to another player or to nobody. `X4MP_TALK_WAITS=0` is the old rule.
+
+**A click only holds the talk (30 Dec, found by share-audit's reading).** A player's click or answer takes the talk before
+X4 has begun anything: 150 steps for a click, 30 for an answer. When a story's talk of another player began inside that hold,
+the holder kept it: player 1's story on player 2's screen, the same picture as without the list. Now one of ours that begins
+under another player's name goes to that player, as long as the holder's own talk has not begun; the holder's waits in the line
+under the holder's name and comes next. The set-up before it (the speaker's turn, the camera) asks the same. Player 1's own click runs in nobody's
+frame, so a talk nobody's frame asks for while player 1 holds the talk is kept as player 1's. handed = begun in another
+player's hold and given to its own. 'Not begun' ends with the start itself, not with the next look at the manager's state: between the
+two the set-up would have named the one who waits behind (the C test's own check found it).
+
+**The next talk begins before we see the last one over (30 Dec, found by a game).** md-0298talk-oberth-two3, both players on the
+Oberth story with the list on, both logs alike to the last step: player 1's talk with Boso Ta ended at step 17,960, player 2's
+stood in X4 at 17,961 and stayed player 1's; its page was shown on player 1's PC, and player 2 could not answer. The crew's
+talk at 13,080 went the same way. X4 ends a talk late in a step; its manager (`0x1177d60`) begins the next one of the line at
+the start of the following step, before our look of that step. No look saw it idle, so nothing let the owner go. Now the start itself tells:
+X4 has one conversation, so one of ours that begins under another player's name behind a talk that ran means that one is
+over, and the new one goes to its own player (nobody's to nobody). X4 delivers finished before started, so the finished event
+is still the earlier player's. The set-up is also called inside a talk, for another speaker (`0x1176190`); it is the next
+player's only while the manager's state is 1, the state from which alone X4 begins a talk. The three minutes of the next section count
+anew when the open talk is another player's. followed = begun straight behind another player's talk and given to its own.
+
+## An open talk that holds another player's ends after three minutes (30 Dec)
+
+Measured in a test of the Oberth story by two players (md-0297e16-oberth-twoz, both logs alike): player 2 left a talk open at
+step 3,789, player 1's own story talk waited behind it from about 3,900 and began at 9,020, when the second autosave had ended
+the open one. X4 has one conversation for the world; a list of talks for each player would need a second manager.
+
+`gate.conversation_owner_frame` now also says whose talk waits behind another player's (`cvo_waits_other`), and the probe
+(`X4LAN_TALK.behind`) ends the open one 180 seconds after that began, counted in steps and anew at every answer of its own
+player, 360 at the longest: X4's own cancel in its player's scope, at the same step on every PC (`S.end_talk`). It ends no talk
+that holds nobody up. One X4 does not let its player leave goes on, and is asked again as much later. The player gets no line:
+the person they called stands there to be called again. What a talk's voice does is not asked, only steps and clicks: when a
+voice ends is not known to be alike on two PCs. A story's scene of more than three minutes without a question, in a talk that
+may be left, would be cut; none is known.
+
+Row: CONVERSATION_ENDED save=talk-of-K-behind-L, K the player who waited, L whose talk was open (0: nobody's). Off: `native_gate_conversation_waits_end=false`, and with
+`X4MP_TALK_WAITS=0`, which knows no waiting talk. Tests: test_native_gate_milestones_probe
+`test_a_talk_that_holds_another_players_ends_after_three_minutes`, test_conversation_owner.h `tcvo_talk_waits`,
+waiting_talks.rs `another_players_talk_waits_behind_this_one`. No game yet.

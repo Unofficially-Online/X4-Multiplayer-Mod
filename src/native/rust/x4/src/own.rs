@@ -160,6 +160,66 @@ impl<T: CellStruct, const N: usize> OwnCells<T, N> {
 // SAFETY: OwnCells is a transparent non-null pointer, so Option<OwnCells> is C's nullable `T *`.
 unsafe impl<T: CellStruct, const N: usize> crate::c::SameLayout<*mut T> for Option<OwnCells<T, N>> {}
 
+/// As OwnCells, but `reserve` takes only the address range of `N` rows and `grow` commits them piece by piece, so a
+/// list that is rarely long costs its short length and its rows never move. The module keeps how many rows are
+/// committed (its room) beside the table, as C does, and reaches no row past it.
+#[repr(transparent)]
+pub struct GrowCells<T: CellStruct, const N: usize>(NonNull<T>);
+
+impl<T: CellStruct, const N: usize> Clone for GrowCells<T, N> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: CellStruct, const N: usize> Copy for GrowCells<T, N> {}
+
+// SAFETY: as OwnCells.
+unsafe impl<T: CellStruct, const N: usize> Sync for GrowCells<T, N> {}
+// SAFETY: as above.
+unsafe impl<T: CellStruct, const N: usize> Send for GrowCells<T, N> {}
+
+impl<T: CellStruct, const N: usize> GrowCells<T, N> {
+    /// C's `VirtualAlloc(NULL, N * sizeof(T), MEM_RESERVE, PAGE_NOACCESS)`: no row can be reached before `grow`;
+    /// None when Windows refuses (C's NULL).
+    pub fn reserve() -> Option<Self> {
+        let range = os::reserve(crate::Address::new(0), size_of::<[T; N]>())?;
+        NonNull::new(range.value() as *mut T).map(Self)
+    }
+
+    /// C's `VirtualAlloc(table + room, more * sizeof(T), MEM_COMMIT, PAGE_READWRITE)`: rows `room..room + more`,
+    /// zeroed; false past N or when Windows has no memory.
+    pub fn grow(self, room: usize, more: usize) -> bool {
+        room.checked_add(more).is_some_and(|end| end <= N)
+            && os::commit(
+                crate::Address::new(self.0.as_ptr() as usize + room * size_of::<T>()),
+                more * size_of::<T>(),
+            )
+    }
+
+    /// The first `room` rows, each reached through its cells; `room` is what `grow` committed.
+    #[inline(always)]
+    pub fn rows(&self, room: usize) -> &[T] {
+        assert!(room <= N);
+        // SAFETY: our own live range, committed up to the room the module keeps; zeroed memory is a valid cell struct
+        // and every write goes through cells.
+        unsafe { core::slice::from_raw_parts(self.0.as_ptr(), room) }
+    }
+
+    /// The address C sees (`T *`).
+    #[inline(always)]
+    pub fn as_ptr(self) -> *mut T {
+        self.0.as_ptr()
+    }
+
+    /// C's `VirtualFree(table, 0, MEM_RELEASE)`: the whole range is gone (the caller drops every copy of the handle).
+    pub fn release(self) -> bool {
+        os::release(self.0.as_ptr().cast())
+    }
+}
+
+// SAFETY: GrowCells is a transparent non-null pointer, so Option<GrowCells> is C's nullable `T *`.
+unsafe impl<T: CellStruct, const N: usize> crate::c::SameLayout<*mut T> for Option<GrowCells<T, N>> {}
+
 /// A table of our own records whose length is known only at run time (C's `VirtualAlloc(NULL, count * sizeof(T),
 /// MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)` of world_hash's items, step_watch's system buffer): zeroed, NULL
 /// until allocated. A State field `Cell<Option<RunTable<T>>>` is C's `T *`. The room is the allocation's own (its

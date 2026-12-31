@@ -4,7 +4,7 @@
 use x4::{Address, AtomicI32, AtomicI64, CText, Cell, ThreadLocal};
 
 use super::c_api::{BodyFn, JobFn, PostFn};
-use super::types::{DEFER_MAX, Job, JobRow, NO_ROW, ROWS};
+use super::types::{DEFER_MAX, Job, JobRow, NO_ROW, ROWS, SAVES};
 
 /// Area jobs' state (C's areaj_* variables).
 #[repr(C, align(16))]
@@ -33,10 +33,8 @@ pub struct State {
     pub defer_on: Cell<i32>,
     /// The area body's post site goes through our page (the kept C install).
     pub post_installed: Cell<i32>,
-    /// The latest save's window: its first tick (0: none).
-    pub window_from: Cell<u64>,
-    /// The latest save's window: its last tick, the save's (0: none).
-    pub window_to: Cell<u64>,
+    /// The ticks of the saves asked for (0: none; written by the UI thread, read by the main thread).
+    pub saves: Cell<[u64; SAVES]>,
     /// Requests deferred (simulation thread).
     pub deferred: Cell<u64>,
     /// Jobs released (main thread).
@@ -47,8 +45,8 @@ pub struct State {
     pub wait_us: Cell<u64>,
     /// The longest of those waits, in microseconds (main thread).
     pub wait_max_us: Cell<u64>,
-    /// Requests run at once inside a save's window (simulation thread).
-    pub window_inline: Cell<u64>,
+    /// Jobs answered behind a save's step or at X4's quit (main thread).
+    pub at_save: Cell<u64>,
     /// Requests run at once because every job was in flight (simulation thread).
     pub full: Cell<u64>,
     /// Deferred jobs whose body broke off (job threads, Interlocked).
@@ -83,14 +81,13 @@ pub static STATE: State = State {
     row_tail: AtomicI64::new(0),
     defer_on: Cell::new(0),
     post_installed: Cell::new(0),
-    window_from: Cell::new(0),
-    window_to: Cell::new(0),
+    saves: Cell::new([0; SAVES]),
     deferred: Cell::new(0),
     released: Cell::new(0),
     waits: Cell::new(0),
     wait_us: Cell::new(0),
     wait_max_us: Cell::new(0),
-    window_inline: Cell::new(0),
+    at_save: Cell::new(0),
     full: Cell::new(0),
     bg_failed: AtomicI64::new(0),
     posts_kept: AtomicI64::new(0),

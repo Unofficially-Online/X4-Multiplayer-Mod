@@ -1723,6 +1723,125 @@ static void test_ui_compslot_parts(void) {
     puts("ui compslot parts: lift motion, docking, press scope and connection records PASS");
 }
 
+/* A device's on and off, and match speed (header, switches), as the game does it: the press in the ring menu, its event
+ * out of the queue, the apply; X4's own perform runs there alone, slot k's in its scope with its company as the
+ * player's. In front of an image that holds the kinds' own addresses, the ID table and the player's faction. */
+#define TEST_UICS_THING 17475u
+static unsigned char *test_uics_image, test_uics_thing[0x200];
+static char test_uics_companies[PILOT_SLOTS + 1];
+static void *test_uics_faction_seen, *test_uics_owner;
+static void *test_uics_find_thing(void *map, uint64_t id, unsigned flags) {
+    (void)flags;
+    return map == (void *)test_uics_thing && id == TEST_UICS_THING ? test_uics_thing : NULL;
+}
+/* The thing's lasting identity: with sector loading on nothing without one is found again. */
+static uint64_t test_uics_portable(uint64_t id) {
+    return id + 0x1000;
+}
+static void *test_uics_faction_of(unsigned k) {
+    return &test_uics_companies[k];
+}
+static unsigned char test_uics_switch_perform(void *container, unsigned index) {
+    memcpy(&test_uics_faction_seen, test_uics_image + UITRADE_PLAYER_FACTION, 8);
+    (void)test_uics_original_single(container, index);
+    return test_uics_faction_seen == test_uics_owner; /* X4 switches what the player's faction owns, or says no */
+}
+static void test_uics_switch_press(uint32_t klass, unsigned k, uint64_t *frame) {
+    const unsigned count = uirep_queue_count, performed = uics_test.originals[0];
+    const LONG64 applied = uics_switch_applied, stale = uics_switch_stale, refused = uics_refused;
+    const LONG64 noes = uics_switch_refused;
+    const char *why = "-";
+    void *player = &test_uics_companies[1], *after = NULL;
+    uint64_t ret = 7;
+    pstk_capture_slot = k;
+    pstk_scope_slot = 0;
+    assert(uics_claim_decide(9, frame, &ret) == 1 && ret == 1 && uics_refused == refused &&
+           uics_test.originals[0] == performed && uirep_queue_count == count + 1);
+    assert(uics_seen == klass && uics_last == klass); /* the kind the action's own first word names */
+    const uirep_event event = uirep_queue[(uirep_queue_head + count) % UIREP_QUEUE];
+    uirep_queue_count = count;
+    assert(event.op == UICS_OP && uics_event_ok(k, UICS_OP, event.data, event.length, &why));
+    if (k >= 2) { /* outside its scope: nothing on any client */
+        assert(uics_run(k, event.data, &why) && uics_test.originals[0] == performed &&
+               uics_switch_stale == stale + 1);
+        pstk_scope_slot = k;
+    }
+    test_uics_faction_seen = NULL;
+    test_uics_owner = &test_uics_companies[k];
+    assert(uics_run(k, event.data, &why) && uics_test.originals[0] == performed + 1 &&
+           uics_switch_applied == applied + 1 && uics_switch_refused == noes && !strcmp(why, "-"));
+    memcpy(&after, test_uics_image + UITRADE_PLAYER_FACTION, 8);
+    assert(test_uics_faction_seen == &test_uics_companies[k] && after == player); /* and X4's own again behind it */
+    test_uics_owner = &test_uics_companies[0]; /* somebody else's thing: X4 says no, and that is what is counted */
+    assert(uics_run(k, event.data, &why) && uics_switch_applied == applied + 1 &&
+           uics_switch_refused == noes + 1 && uics_switch_stale == stale + (k >= 2));
+    pstk_scope_slot = 0;
+}
+static void test_uics_switches(unsigned char *cont, uint64_t *frame) {
+    static _Alignas(16) unsigned char act[32];
+    const uint32_t kinds[6] = {UICS_CLASS_LASER_TOWER, UICS_CLASS_NAV_BEACON,  UICS_CLASS_RESOURCE_PROBE,
+                               UICS_CLASS_SATELLITE,   UICS_CLASS_SWITCHABLE, UICS_CLASS_MATCH_SPEED};
+    void *(*const of)(unsigned) = mpp_faction_of;
+    const uirep_fns fns = uirep_fn;
+    const uics_perform_fn perform = uics_perform_test[0];
+    const unsigned scope = pstk_scope_slot;
+    const int uiarmed = uirep_armed;
+    const uint64_t issued = stats.issued, stop = pilot_stop, start = pstk_capture_start;
+    const LONG64 captured = uics_captured, applied = uics_applied, stale = uics_stale, bombs = uics_bomb_applied;
+    unsigned char *const base = pnat_base;
+    void *map = test_uics_thing, *player = &test_uics_companies[1], *q = act;
+    test_uics_image = VirtualAlloc(NULL, TEST_PNAT_REGION, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    assert(test_uics_image);
+    pnat_base = test_uics_image;
+    memcpy(test_uics_image + UIREP_MAP, &map, 8);
+    memcpy(test_uics_image + UITRADE_PLAYER_FACTION, &player, 8);
+    memcpy(cont + X4_OFF_SINGLE_ACTION_CONTAINER_ACTION, &q, 8);
+    uirep_fn.find = test_uics_find_thing;
+    uirep_fn.portable = test_uics_portable;
+    mpp_faction_of = test_uics_faction_of;
+    uics_perform_test[0] = test_uics_switch_perform;
+    uirep_armed = 1;
+    pstk_capture_start = 10;
+    stats.issued = 100;
+    pilot_stop = 1000;
+    for (unsigned i = 0; i < 6; i++) {
+        q = test_uics_image + kinds[i]; /* the action's vtable at the kind's address */
+        memcpy(act, &q, 8);
+        assert(uics_class(cont, 0, 0) == kinds[i] && uics_is_switch(kinds[i]) && !uics_is_bomb(kinds[i]) &&
+               !uics_is_part(kinds[i]) && !uics_menu_row_of(kinds[i]));
+        for (unsigned k = 1; k <= PILOT_SLOTS; k++) {
+            const int walking = pfslots[k].walking;
+            pfslots[k].walking = 0; /* in its pilot's seat, and on foot at a map */
+            test_uics_switch_press(kinds[i], k, frame);
+            pfslots[k].walking = 1;
+            test_uics_switch_press(kinds[i], k, frame);
+            pfslots[k].walking = walking;
+        }
+    }
+    assert(!uics_is_switch(UICS_CLASS_LOCKBOX) && !uics_is_switch(UICS_CLASS_BOMB_TRIGGER) && !uics_is_switch(0));
+    assert(uics_bomb_applied == bombs && uics_switch_applied >= 12 * (LONG64)PILOT_SLOTS);
+    {
+        char out[1280];
+        assert(uics_status(out, sizeof(out)) > 0 && strstr(out, " switches=96:84:96 "));
+    }
+    pstk_scope_slot = scope;
+    pnat_base = base;
+    uirep_fn = fns;
+    mpp_faction_of = of;
+    uics_perform_test[0] = perform;
+    uirep_armed = uiarmed;
+    pstk_capture_start = start;
+    stats.issued = issued;
+    pilot_stop = stop;
+    InterlockedExchange64(&uics_captured, captured);
+    InterlockedExchange64(&uics_applied, applied);
+    InterlockedExchange64(&uics_stale, stale);
+    InterlockedExchange64(&uics_switch_applied, 0);
+    InterlockedExchange64(&uics_switch_stale, 0);
+    InterlockedExchange64(&uics_switch_refused, 0);
+    VirtualFree(test_uics_image, 0, MEM_RELEASE);
+    memset(cont, 0, 64);
+}
 static void test_uics_menu_rows(void) {
     assert(UICS_LOCAL_MENUS == 9 && uics_local_menus[0].klass == UICS_CLASS_WORKBENCH &&
            !strcmp(uics_local_menus[0].menu, "CraftingMenu"));
@@ -1855,6 +1974,7 @@ static void test_uics_workbenches(LONG64 captured, LONG64 refused, LONG64 consol
     memcpy(&frame[4], &q, 8);
     frame[3] = 0; /* rcx the slot, edx the action's index */
     memset(cont, 0, sizeof(cont));
+    test_uics_switches(cont, frame);
     test_uics_menu_clicks(cont, frame, vt, captured, refused, consoles);
     test_uics_menu_refusal(cont, frame, vt, uics_refused, uics_consoles);
 }
@@ -2657,7 +2777,8 @@ static void test_ui_compslot(void) {
         char out[1024];
         assert(uics_status(out, sizeof(out)) && strstr(out, " goto=") && strstr(out, " compslot=") &&
                strstr(out, " last=") && strstr(out, " seat=") && strstr(out, " instant=") &&
-               strstr(out, " terminal=") && strstr(out, " hack=") && strstr(out, " bombs="));
+               strstr(out, " terminal=") && strstr(out, " hack=") && strstr(out, " bombs=") &&
+               strstr(out, " switches="));
     }
     uics_perform_test[0] = uics_perform_test[1] = NULL;
     uics_export_test = NULL;

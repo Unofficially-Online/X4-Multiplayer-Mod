@@ -1053,6 +1053,7 @@ typedef struct {
 static test_ns_object test_ns_a, test_ns_b, test_ns_c;
 static __attribute__((aligned(16))) unsigned char test_ns_view[0x400];
 static volatile LONG test_ns_seen_view = -1, test_ns_slot1_calls, test_ns_destroys;
+static double test_ns_seen_time;
 static void test_ns_destroy(void *holder) {
     (void)holder;
     InterlockedIncrement(&test_ns_destroys);
@@ -1093,6 +1094,7 @@ static void test_ns_slot1(void *builder_) {
     LONG view;
     memcpy(&view, test_ns_view + 0x314, 4);
     InterlockedExchange(&test_ns_seen_view, view);
+    memcpy(&test_ns_seen_time, test_ns_view + X4_OFF_THREAD_STATE_GAME_TIME, 8);
     for (unsigned i = 0; i < 0x30; i++) {
         builder[0x20 + i] = (unsigned char)(o->live + i + builder[0x180]);
     }
@@ -1962,8 +1964,16 @@ static void test_nav_octree_snapshot(void) {
     view = 0;
     memcpy(test_ns_view + 0x314, &view, 4);
     test_ns_a.live = 11;
+    /* The thread drew its last picture long ago: the collection works at the step's time, and its clock stays its own. */
+    const double saved_game = stats.game, last_picture = 40.0;
+    double clock = 0;
+    stats.game = 95.5;
+    memcpy(test_ns_view + X4_OFF_THREAD_STATE_GAME_TIME, &last_picture, 8);
     assert(noct_join_with(NULL, NULL, 22, 1000) && noct_snap_captured == 1 && test_ns_seen_view == 1 &&
            noct_main_view == 0);
+    memcpy(&clock, test_ns_view + X4_OFF_THREAD_STATE_GAME_TIME, 8);
+    assert(test_ns_seen_time == 95.5 && clock == last_picture);
+    stats.game = saved_game;
     memcpy(&view, test_ns_view + 0x314, 4);
     assert(view == 0 && test_ns_a.refs == 1 && !test_ns_destroys);
     WaitForSingleObject(builder, 2000);

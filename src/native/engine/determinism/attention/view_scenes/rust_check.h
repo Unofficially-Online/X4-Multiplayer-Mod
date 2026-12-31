@@ -43,6 +43,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_grown), uint64_t), "c
 _Static_assert(_Generic(&(vsc_grown), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_grown: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_returns), uint64_t), "c_api.rs state vsc_returns: not the C type");
 _Static_assert(_Generic(&(vsc_returns), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_returns: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_synced), uint64_t), "c_api.rs state vsc_synced: not the C type");
+_Static_assert(_Generic(&(vsc_synced), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_synced: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(vsc_sync_found), uint64_t), "c_api.rs state vsc_sync_found: not the C type");
+_Static_assert(_Generic(&(vsc_sync_found), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state vsc_sync_found: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_spare_on), int), "c_api.rs state vsc_spare_on: not the C type");
 _Static_assert(_Generic(&(vsc_spare_on), volatile int *: 1, default: 0) == 0, "c_api.rs state vsc_spare_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(vsc_a), vsc_entry_t), "c_api.rs state vsc_a: not the C type");

@@ -13,8 +13,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pcol_hud_refused), int), 
 _Static_assert(_Generic(&(pcol_hud_refused), volatile int *: 1, default: 0) == 0, "c_api.rs state pcol_hud_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pcol_count), volatile long), "c_api.rs state pcol_count: not the C type");
 _Static_assert(_Generic(&(pcol_count), volatile long *: 1, default: 0) == 1, "c_api.rs state pcol_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(pcol_rgb), uint32_t[17]), "c_api.rs state pcol_rgb: not the C type");
-_Static_assert(_Generic(&(pcol_rgb), volatile uint32_t (*)[17]: 1, default: 0) == 0, "c_api.rs state pcol_rgb: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pcol_rgb), uint32_t[25]), "c_api.rs state pcol_rgb: not the C type");
+_Static_assert(_Generic(&(pcol_rgb), volatile uint32_t (*)[25]: 1, default: 0) == 0, "c_api.rs state pcol_rgb: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pcol_chunk_size), size_t), "c_api.rs state pcol_chunk_size: not the C type");
 _Static_assert(_Generic(&(pcol_chunk_size), volatile size_t *: 1, default: 0) == 0, "c_api.rs state pcol_chunk_size: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pcol_hud_ok), volatile long), "c_api.rs state pcol_hud_ok: not the C type");

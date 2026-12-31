@@ -64,7 +64,7 @@ pub fn count(kind: u32, factions: &[Address; SLOTS], walk: &mut Walk) -> bool {
 }
 
 /// The next node in key order, bounded even if the links form a cycle.
-fn successor(node: Address) -> Option<Address> {
+pub fn successor(node: Address) -> Option<Address> {
     let mut next = pointer_at(node.offset(data::x4_tree_node::RIGHT))?;
     if !next.is_null() {
         for _ in 0..=DEPTH_MAX {

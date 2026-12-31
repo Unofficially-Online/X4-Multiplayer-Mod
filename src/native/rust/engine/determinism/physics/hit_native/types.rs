@@ -14,7 +14,7 @@ pub const EVICT_TICKS: u64 = 1800;
 /// Maximum unsent claims from this owner.
 pub const QUEUE: usize = 256;
 /// The text of a tick's hits: 41 bytes, then at most 47 for each of `STAGED_MAX`. Without room the tick has no receipt.
-pub const RECEIPT_BYTES: usize = 8192;
+pub const RECEIPT_BYTES: usize = 20_480;
 /// Maximum parent walk depth.
 pub const DEPTH: usize = 16;
 /// Maximum local evaluation range in metres before extending it by the ray.

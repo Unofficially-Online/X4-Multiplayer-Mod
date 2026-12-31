@@ -131,6 +131,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pres_picks), volatile int
 _Static_assert(_Generic(&(pres_picks), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pres_picks: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_clicks), volatile int64_t), "c_api.rs state pres_clicks: not the C type");
 _Static_assert(_Generic(&(pres_clicks), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pres_clicks: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pres_menu_clicks), volatile int64_t), "c_api.rs state pres_menu_clicks: not the C type");
+_Static_assert(_Generic(&(pres_menu_clicks), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pres_menu_clicks: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_refused), volatile int64_t), "c_api.rs state pres_refused: not the C type");
 _Static_assert(_Generic(&(pres_refused), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pres_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_refused_player), volatile int64_t), "c_api.rs state pres_refused_player: not the C type");

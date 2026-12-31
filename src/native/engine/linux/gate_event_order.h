@@ -50,6 +50,7 @@ static int event_order_arm(void) {
         return 0;
     }
     event_order_installed = 1;
+    event_order_read_switch();
     InterlockedExchange(&event_order_armed, 1);
     return 1;
 }

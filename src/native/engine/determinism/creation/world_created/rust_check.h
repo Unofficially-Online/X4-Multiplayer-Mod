@@ -5,6 +5,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(created_pending), created
 _Static_assert(_Generic(&(created_pending), created_note_t *volatile *: 1, default: 0) == 0, "c_api.rs state created_pending: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_pending_count), unsigned), "c_api.rs state created_pending_count: not the C type");
 _Static_assert(_Generic(&(created_pending_count), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state created_pending_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(created_pending_room), unsigned), "c_api.rs state created_pending_room: not the C type");
+_Static_assert(_Generic(&(created_pending_room), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state created_pending_room: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(created_grown), unsigned), "c_api.rs state created_grown: not the C type");
+_Static_assert(_Generic(&(created_grown), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state created_grown: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(created_most), unsigned), "c_api.rs state created_most: not the C type");
+_Static_assert(_Generic(&(created_most), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state created_most: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(created_most_tick), uint64_t), "c_api.rs state created_most_tick: not the C type");
+_Static_assert(_Generic(&(created_most_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state created_most_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_live_count), unsigned), "c_api.rs state created_live_count: not the C type");
 _Static_assert(_Generic(&(created_live_count), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state created_live_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_by_runtime), uint32_t *), "c_api.rs state created_by_runtime: not the C type");

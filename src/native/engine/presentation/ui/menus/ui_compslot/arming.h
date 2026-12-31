@@ -97,6 +97,7 @@ static int uics_arm(void) {
     }
     uics_hack_menus = uics_hack_refused = uics_hack_captured = uics_hack_applied = uics_hack_stale = 0;
     uics_bomb_applied = uics_bomb_stale = 0;
+    uics_switch_applied = uics_switch_stale = uics_switch_refused = 0;
     /* Slot 1's seat at the apply (header, crosshair). */
     uics_seat_pinned = pnat_base &&
                        hash_ok(X4B(pnat_base, UICS_CONTROL_POSSIBLE), UICS_CONTROL_POSSIBLE_SIZE,
@@ -254,6 +255,12 @@ static int uics_status(char *out, size_t capacity) {
     status_append_i64(&row, uics_bomb_applied);
     status_append_text(&row, ":");
     status_append_i64(&row, uics_bomb_stale);
+    status_key(&row, "switches");
+    status_append_i64(&row, uics_switch_applied);
+    status_append_text(&row, ":");
+    status_append_i64(&row, uics_switch_stale);
+    status_append_text(&row, ":");
+    status_append_i64(&row, uics_switch_refused);
     status_i64(&row, "other_seats", uics_other_seats);
     if (status_fits(&row)) {
         status_key(&row, "goto");

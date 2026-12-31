@@ -14,6 +14,7 @@
      - The diplomats' and Dal's answer 'where is your agent' goes by the talker's own agents (native_gate_company_agents.xml,
        X4LAN_AgentLimit). Dal's stands in a condition, where nothing can be counted: with a company each the condition lets
        everybody pass, and the answer itself is asked.
+     - A diplomat's invitation to a promotion is the talker's own company's (native_gate_quiet_playerreputation.xml, X4LAN_Mark).
      NOT here: the diplomats of the factions and the events of the Protocol are player 1's company's.
 
      Our own lines only; X4's diff loading patches the stock script in memory, never on disk. -->
@@ -74,4 +75,16 @@
  <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='AgentManagement']/cues/cue[@name='AgentIntroduction']/cues/cue[@name='Dal_AgentConversation']/cues/cue[@name='DalConversation_LocateAgents']/actions/add_player_choice_sub" pos="after">
   <run_actions ref="md.NPC_Agent.X4LAN_AgentLimitBack"/>
  </add>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='Diplomat_ConversationStarted']/actions/do_if[@value='@md.$FactionData.{this.$Faction}.$PromotionActive']" pos="before">
+  <include_actions ref="md.PlayerReputation.X4LAN_Mark"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='Diplomat_ConversationStarted']/actions/do_if[@value='@md.$FactionData.{this.$Faction}.$PromotionActive']/@value">@md.$FactionData.{this.$Faction}.{$X4LAN_Mark}</replace>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='ConversationNextSection']/actions/do_elseif[@value=&quot;event.param == 'cFactionDiplomat_promotion'&quot;]/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']" pos="before">
+  <include_actions ref="md.PlayerReputation.X4LAN_Mark"/>
+  <set_value name="this.$DiplomatActor.$X4LAN_CeremonyMark" exact="$X4LAN_Mark" comment="whose ceremony this one holds, until its last word"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='ConversationNextSection']/actions/do_elseif[@value=&quot;event.param == 'cFactionDiplomat_promotion'&quot;]/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']/@param">[this.$DiplomatActor, 'ceremonystarted', null, this.$DiplomatActor.$X4LAN_CeremonyMark]</replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='LineSpoken']/actions/do_else/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']/@param">[this.$DiplomatActor, 'ceremonyline', event.param2, @this.$DiplomatActor.$X4LAN_CeremonyMark]</replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='ConversationComplete']/actions/do_if[@value='$CeremonyOver?']/signal_cue_instantly[@cue='md.PlayerReputation.CeremonyEvent']/@param">[this.$DiplomatActor, 'ceremonycomplete', event.param2, @this.$DiplomatActor.$X4LAN_CeremonyMark]</replace>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='EmbassyCues']/cues/cue[@name='DiplomatManagement']/cues/cue[@name='DiplomatConversation']/cues/cue[@name='ConversationComplete']/actions/do_if[@value='$CeremonyOver?']/remove_value[@name='md.$FactionData.{this.$Faction}.$PromotionActive']/@name">md.$FactionData.{this.$Faction}.{(if this.$DiplomatActor.$X4LAN_CeremonyMark? then this.$DiplomatActor.$X4LAN_CeremonyMark else '$PromotionActive')}</replace>
 </diff>

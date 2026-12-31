@@ -68,6 +68,10 @@ slot's scope, through X4's own function.
   (static reading).
   The docked menu's cover (SetObjectCoverFaction), the player's last chosen cover (SetPlayerLastCoverFaction, the
   singleton's, U::Player +0x8a780) and the stance (SetShipStance): see cover_slots.
+  A trader's console on foot (TriggerCompSlotAnimation, 30 Dec): opening the trader's page lights the console up, closing
+  it puts it out. Refused until then, with a line on the screen each time. By reading it is not a picture of one PC: the
+  export posts a U::TriggerAnimationEvent to the room, its handler the next event of the animation, both in the world's
+  event queue. So every client posts it at the same tick; two players at one console switch the same light.
 - generic calls (op 5): a hook's arguments by a spec (the player, components as references, bytes, words, 16-byte
   vectors, strings). A check-only argument passes through and predicts the return value. The apply calls the same
   function through its trampoline with the slot's player.

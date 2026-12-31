@@ -8,7 +8,9 @@ static void tj_load_free(const join_load_state *held) {
 static void test_join_load_hold(void) {
     join_load_state *held = join_load_held();
     const int shape_hold = join_shape_hold_on;
+    unsigned char *const prior_base = pnat_base;
     char why[48];
+    pnat_base = image; /* mnode_arm allocates its page relative to the pilot's image. */
     join_shape_hold_on = 0;
     join_load_hold();
     tj_load_free(held);
@@ -28,5 +30,6 @@ static void test_join_load_hold(void) {
     mnode_self()->page = NULL;
     join_load_release(); /* the gate's stop, nothing held */
     tj_load_free(held);
+    pnat_base = prior_base;
     join_shape_hold_on = shape_hold;
 }

@@ -196,7 +196,7 @@ class FlowReports(FlowCase):
         flow = self.flow()
         flow.game_seen(GAME, 2, 3, 'join')
         flow.request('REPORT|0|session|it froze')
-        self.assertEqual(self.fields(flow)['report'], {'state': 'sending'})
+        self.assertEqual(self.fields(flow)['report']['state'], 'sending')
         self.assertTrue(wait_for(lambda: self.fields(flow)['report'].get('state') == 'sent'))
         shown = self.fields(flow)['report']
         self.assertEqual(shown['code'], 'R-AB01')

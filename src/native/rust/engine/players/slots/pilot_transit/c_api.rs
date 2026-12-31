@@ -115,6 +115,7 @@ x4::c_api! {
     }
     c_includes {
         "players/slots/pilot_transit/c_shared_fn.h";
+        "players/slots/pilot_transit/c_kept_field.h";
         "players/slots/pilot_transit/c_kept_pins.h";
         "players/slots/pilot_transit/c_kept.h";
     }

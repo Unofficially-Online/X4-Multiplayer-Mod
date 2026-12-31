@@ -12,6 +12,16 @@ static volatile LONG64 tp_rebuild_tick, tp_rebuilt, tp_rebuild_networks;
 #define TP_NETWORK_OFF 0x82f110u
 static tp_network_off_fn tp_network_off_native; /* tests only */
 static volatile LONG64 tp_quiet_checks, tp_quiet_offs;
+/* Behind the pass's question X4 takes away the traffic that is over: who is in it hears it first
+ * (rust determinism/attention/traffic_tells). goes_off: no player is near, X4 switches the zone's traffic off. */
+#ifdef X4_RUST_BRIDGE
+extern void x4tells_look(const void *zone, int32_t goes_off);
+#else
+static void x4tells_look(const void *zone, int32_t goes_off) {
+    (void)zone;
+    (void)goes_off;
+}
+#endif
 #define TP_SWITCH_ON 0x8aacb0u
 static tp_switch_on_fn tp_switch_on_native; /* tests only */
 /* One try: the octrees are there at the restart (determinism/navigation/nav_octree.h noct_join_native). */

@@ -106,6 +106,7 @@ x4::c_api! {
         fn add_view_entries(delta: u64) = "event_order_view_entries += delta";
         fn armed() -> c_int = "event_order_armed";
         fn publish_armed() = "InterlockedExchange(&event_order_armed, 1)";
+        fn read_switch() = "event_order_read_switch()";
         fn rows_armed() -> c_int = "event_order_rows_armed";
         fn publish_rows() = "InterlockedExchange(&event_order_rows_armed, 1)";
         fn cursor() -> i64 = "event_order_row_cursor";
@@ -159,6 +160,8 @@ x4::c_api! {
         rows_ticks: c_uint = "event_order_rows_ticks";
         rows_from: u64 = "event_order_rows_from";
         row_faults: u64 = "event_order_row_faults";
+        by_source: c_uint = "event_order_by_source";
+        split: u64 = "event_order_split";
     }
     constants {
         EVENT_ORDER_STRIDE = STRIDE;

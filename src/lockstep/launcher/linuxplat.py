@@ -1157,12 +1157,19 @@ def native_environment(setup=None, base=None, environ=None, kit=None, which=shut
     return env
 
 
-def proton_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/devices/system/node'), which=shutil.which):
-    """The command that runs a Windows exe in X4's prefix the way Steam does (or the player's plain Wine)."""
+def proton_here():
+    """This launcher starts Windows programs through Proton or Wine."""
+    return _installed and not is_native_linux()
+
+
+def proton_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/devices/system/node'), which=shutil.which,
+                   verb='waitforexitandrun'):
+    """The command that runs a Windows exe in X4's prefix the way Steam does (or the player's plain Wine). verb 'run': beside
+    what runs there already, which the usual one waits for."""
     if setup.wine is not None:
         return [*numa_prefix(environ=environ, sys_node=sys_node, which=which), str(setup.wine), str(exe), *map(str, args)]
-    run = [str(setup.proton / 'proton'), 'waitforexitandrun', str(exe), *map(str, args)]
-    cmd = run if setup.runtime is None else [str(setup.runtime), '--verb=waitforexitandrun', '--', *run]
+    run = [str(setup.proton / 'proton'), verb, str(exe), *map(str, args)]
+    cmd = run if setup.runtime is None else [str(setup.runtime), f'--verb={verb}', '--', *run]
     return [*numa_prefix(environ=environ, sys_node=sys_node, which=which), *cmd]
 
 

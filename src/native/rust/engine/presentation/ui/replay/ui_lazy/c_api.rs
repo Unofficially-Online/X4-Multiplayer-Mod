@@ -163,6 +163,7 @@ x4::c_api! {
         ul_callers: [Caller; UL_CALLERS] = STATE.callers;
         ul_callers_full: u64 = STATE.callers_full;
         ul_display_blocked: u64 = STATE.display_blocked;
+        ul_early: u64 = STATE.early;
         ul_display_passed: u64 = STATE.display_passed;
         ul_display_target: [u64; UL_TARGETS] = STATE.display_target;
     }
@@ -195,6 +196,7 @@ x4::c_api! {
         fn boot_phase() -> c_int = "(int)boot_phase";
         fn boot_mode() -> c_int = "(int)boot_mode";
         fn ui_thread() -> c_uint = "(unsigned)ui_thread";
+        fn main_thread() -> c_uint = "(unsigned)main_thread";
         fn identities_installed() -> c_int = "(int)world_identity_installed";
         fn replaying() -> c_long = "InterlockedCompareExchange(&uirep_replaying, 0, 0)";
         fn accept_ui() -> c_int = "accept_ui()";

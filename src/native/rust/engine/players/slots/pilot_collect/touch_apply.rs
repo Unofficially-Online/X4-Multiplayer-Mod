@@ -4,7 +4,7 @@ use x4::{Address, Ordering, image};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{KIND_TOWER, TouchFn, TouchRest};
+use super::types::{KIND_LEARN, KIND_TOWER, TouchFn, TouchRest};
 use super::{take_check, toucher_find};
 
 /// The handler a touch of `kind` runs: the tests' stand-in, else X4's own at the kind's target.
@@ -33,6 +33,12 @@ fn scope_leave(k: u32) {
             let _ = c_api::slot_leave(k);
         }
     }
+}
+
+/// Slot k's company becomes the player's for a touch of `kind` in its scope: X4 gives a blueprint to a ship of the player's
+/// company only. False: it need not (one company for all), or it is no such kind; nothing is to be closed then.
+fn company_enter(kind: u32, k: u32) -> bool {
+    kind == KIND_LEARN && STATE.tests.enter.get().is_none() && c_api::company_enter(k) != 0
 }
 
 /// A deployable's touch is diagnosed: X4's handler, the module on, the thing touched itself, outside every scope.
@@ -73,6 +79,7 @@ pub fn touch(kind: u32, object: Address, other: Address, time: f64, toucher: Add
             note_fails(0, object, toucher, player1);
         }
     }
+    let has_company = entered && company_enter(kind, k);
     let [a5, a6, a7, a8, a9, a10, a11, a12] = rest.0;
     original(
         object.as_c().cast(),
@@ -88,6 +95,9 @@ pub fn touch(kind: u32, object: Address, other: Address, time: f64, toucher: Add
         a11,
         a12,
     );
+    if has_company {
+        c_api::company_leave(k);
+    }
     if entered {
         scope_leave(k);
     }

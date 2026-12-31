@@ -50,17 +50,31 @@ K.UNBLOCK={['MapMenu.orderDeployToStation']={'orders','queue'},['InteractMenu.or
  -- "Change assignment" of the interact menu (a wing's ships get another role or another group): an AssignCommander
  -- order per ship, the order families'; the group's own role (SetSubordinateGroupAssignment) is a claim of the faction
  -- family since 19 Nov, as are the group's switches and a fleet's name. Refused until then.
- ['InteractMenu.buttonChangeAssignment']={'orders','queue','faction'}}
+ ['InteractMenu.buttonChangeAssignment']={'orders','queue','faction'},
+ -- The same two of a fleet unit, a lost ship that waits to be built again (lost ship replacement; refused until 30 Dec).
+ ['InteractMenu.buttonAssignFleetUnitCommander']={'orders','queue','faction'},
+ ['InteractMenu.buttonChangeFleetUnitAssignment']={'orders','queue','faction'},
+ -- The formation of a wing, in both menus: a claim of the faction family, whose apply gives it to the wing (refused until 30 Dec).
+ ['InteractMenu.buttonFormationShape']={'faction'},['MapMenu.dropdownBehaviourFormation']={'faction'}}
 -- Entries opened above whose other branches make calls nothing captures: refused there, by what the menu holds at the
--- click. A fleet unit (the fleet's replacement slots: SetFleetUnitSubordinateGroupAssignment, AddFleetUnitSubordinate)
--- and the position defence assignment (Helper.setIntersectorDefence).
+-- click. Where the gate has no claim of their calls (the native Linux one), the position defence assignment
+-- (Helper.setIntersectorDefence: SetSubordinateGroupProtectedLocation) and a fleet unit
+-- (SetFleetUnitSubordinateGroupAssignment, AddFleetUnitSubordinate, SetFleetUnitCommander, ReassignControllableToFleetUnit).
+function K.fleet_units() local F=X4LAN_UI_FACTION;return type(F)=='table' and F.whole==true end
+function K.fleet_unit(menu,assignment)
+ if K.fleet_units() then return end
+ return assignment=='positiondefence' and 'position_defence' or 'fleet_unit'
+end
+function K.formation() if not K.fleet_units() then return 'formation' end end
 K.GUARDS={
- InteractMenu={buttonAssignCommander=function(menu,assignment)
-  if menu.fleetunit then return 'fleet_unit' end
+ MapMenu={dropdownBehaviourFormation=K.formation},
+ InteractMenu={buttonFormationShape=K.formation,buttonAssignFleetUnitCommander=K.fleet_unit,buttonChangeFleetUnitAssignment=K.fleet_unit,
+ buttonAssignCommander=function(menu,assignment)
+  if menu.fleetunit or K.fleet_units() then return K.fleet_unit(menu,assignment) end
   if assignment=='positiondefence' then return 'position_defence' end
  end,
  buttonChangeAssignment=function(menu,assignment)
-  if menu.fleetunit then return 'fleet_unit' end
+  if menu.fleetunit or K.fleet_units() then return K.fleet_unit(menu,assignment) end
   if assignment=='positiondefence' then return 'position_defence' end
   if type(menu.shipswithcurrentcommander)=='table' and #menu.shipswithcurrentcommander>0 then return end
   if type(menu.groupShips)=='table' and #menu.groupShips>0 then

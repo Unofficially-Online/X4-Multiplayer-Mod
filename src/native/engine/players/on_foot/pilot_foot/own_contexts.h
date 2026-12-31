@@ -47,6 +47,16 @@ static int pfoot_canon_lock(void) {
            read_local(universe + 0x230, &player, 8) && player &&
            read_local(player + PFOOT_EJECT_LOCK, &lock, 1) && lock;
 }
+/* The menus, the map and the locks of this client's own that hold the controls: X4's count, without the canonical
+ * player's eject on a client of slot 2..N (pfoot_canon_lock). */
+static uint32_t pfoot_own_holds(void) {
+    const uint32_t share = *(volatile uint32_t *)(X4B(pnat_base, 0x2f4b7e4u));
+    return share && pstk_capture_slot >= 2 && pfoot_canon_lock() ? share - 1u : share;
+}
+/* This client's own slot flies its ship by hand: it holds its controls, and nothing of this client's holds them back. */
+static int pfoot_own_flies(void) {
+    return pfoot_own_seated() && !pfoot_own_holds();
+}
 /* A SPACE edge on this client that is not to be recorded as its slot's (1), or one that is (0). */
 static int pfoot_space_foreign(unsigned char active) {
     if (!pfoot_k1()) {
@@ -64,10 +74,7 @@ static int pfoot_space_foreign(unsigned char active) {
         foreign = 1; /* another slot's stand-up or sit-down, replayed in its scope */
     } else {
         /* The edge of another slot's change arrives outside every scope: who holds controls now tells. */
-        uint32_t share = *(volatile uint32_t *)(X4B(pnat_base, 0x2f4b7e4u));
-        if (own >= 2 && share && pfoot_canon_lock()) {
-            --share; /* the canonical player's eject holds that one (pfoot_canon_lock) */
-        }
+        const uint32_t share = pfoot_own_holds();
         const int holds = own >= 2 ? pfoot_own_seated()
                                    : (pnat_fn.controller &&
                                       pnat_fn.controller(X4B(pnat_base, PNAT_CONTROLLER_KEY)) != NULL);
@@ -76,7 +83,9 @@ static int pfoot_space_foreign(unsigned char active) {
             foreign = holds && !share &&
                       (own >= 2 || *(volatile unsigned char *)(X4B(pnat_base, PFOOT_CONTROLS_ENABLED)));
         } else {
-            foreign = !scope && !holds;
+            /* X4 asks for the contexts (0xd9cc30) only while nothing holds the controls back: under this client's own
+             * open map or menu the edge comes of another slot's seat, taken in that slot's scope. */
+            foreign = !scope && (!holds || share);
         }
     }
     if (foreign) {

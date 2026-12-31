@@ -83,6 +83,8 @@ pub struct Counters {
     pub notice_scoped: AtomicI64,
     /// Notices found by the event's parameter.
     pub notice_param: AtomicI64,
+    /// Notices whose parameter was another player's ship on the other side of the event.
+    pub notice_other: AtomicI64,
     /// Unscoped collections shown on the first player's ticker.
     pub notice_deeds1: AtomicI64,
     /// Nobody's frames of the live stream's script shown for the streamer.
@@ -97,6 +99,10 @@ pub struct Counters {
     pub place_denials: AtomicI64,
     /// Scripts shown to a slot: their frames.
     pub shown_frames: AtomicI64,
+    /// Root instances made in a frame that showed for one player (shown_latch).
+    pub talks_made: AtomicI64,
+    /// Frames shown to a player by an ancestor's script or instance, not by their own script.
+    pub talk_frames: AtomicI64,
     /// Player 1's own place frames.
     pub place1_frames: AtomicI64,
     /// Static cues watched in a tree.
@@ -382,6 +388,8 @@ pub struct State {
     pub ai_show_depth: Cell<[u32; SLOTS + 1]>,
     /// Ships that were given orders on this client.
     pub commands: super::commands::Commands,
+    /// Root instances that show for one player.
+    pub talks: super::shown_latch::Talks,
     /// Unscoped AI frames on the stack for each commanding player.
     pub cmd_show_depth: Cell<[u32; SLOTS + 1]>,
     /// The MPP_SWITCH ring (mpp_switch_rows).
@@ -547,6 +555,7 @@ pub static STATE: State = State {
     call_lent: Cell::new(false),
     ai_show_depth: Cell::new([0; SLOTS + 1]),
     commands: super::commands::Commands::new(),
+    talks: super::shown_latch::Talks::new(),
     cmd_show_depth: Cell::new([0; SLOTS + 1]),
     switch_rows: Cell::new([SwitchRow::ZERO; SWITCH_ROWS]),
     switch_rows_written: Cell::new(0),
@@ -621,6 +630,7 @@ pub static STATE: State = State {
         notice_forwarded: ZERO,
         notice_scoped: ZERO,
         notice_param: ZERO,
+        notice_other: ZERO,
         notice_deeds1: ZERO,
         camera_frames: ZERO,
         place_frames: ZERO,
@@ -628,6 +638,8 @@ pub static STATE: State = State {
         place_released: ZERO,
         place_denials: ZERO,
         shown_frames: ZERO,
+        talks_made: ZERO,
+        talk_frames: ZERO,
         place1_frames: ZERO,
         tree_watched: ZERO,
         tree_claims: ZERO,

@@ -23,6 +23,16 @@ static void *fpres_company(const char *id);
 static void *uitrade_slot_company[PILOT_SLOTS];
 /* The slots (bit k - 1) whose company is settled: no ship they fly, gave away or were given changes it any more. */
 static volatile LONG uitrade_slot_settled;
+/* The number in a settled company's own ID: 12 for x4lan_player12, 0 for X4's player's company. */
+static uint32_t uitrade_slot_number[PILOT_SLOTS];
+static uint32_t uitrade_id_number(const char *id) {
+    static const char pool[] = "x4lan_player";
+    uint32_t number = 0;
+    for (id = strncmp(id, pool, sizeof(pool) - 1) ? "" : id + sizeof(pool) - 1; *id >= '0' && *id <= '9'; id++) {
+        number = number * 10u + (uint32_t)(*id - '0');
+    }
+    return number;
+}
 /* Slot k's faction: its settled company (uitrade_company_keep); before that the owner of its ship now (the same on every client) while that is a player's company (X4's
  * player faction or a pool faction x4lan_player<k>); once the ship is no longer one (sold at a yard: the yard's
  * faction owns it; captured; destroyed and gone), the company it last had, while X4 still holds that faction; the
@@ -64,6 +74,7 @@ static int uitrade_company_keep(unsigned slot, const char *id) {
         return 0;
     }
     uitrade_slot_company[slot - 1] = company;
+    uitrade_slot_number[slot - 1] = uitrade_id_number(id);
     InterlockedOr(&uitrade_slot_settled, 1L << (slot - 1));
     return 1;
 }
@@ -76,6 +87,26 @@ static int uitrade_friends_ship(unsigned slot, const unsigned char *ship) {
     void *const settled = uitrade_slot_company[slot - 1];
     unsigned char *const owner = settled ? uitrade_owner((void *)ship) : NULL;
     return owner && owner != settled && (fpres_named(owner, "player") || fpres_pool_faction(owner));
+}
+/* Two players have different companies. World state, the same on every client at a tick. */
+static int uitrade_companies_differ(void) {
+    void *first = NULL;
+    for (unsigned k = 0; k < PILOT_SLOTS; k++) {
+        void *const own = uitrade_slot_settled >> k & 1 ? uitrade_slot_company[k] : NULL;
+        if (own && first && own != first) {
+            return 1;
+        }
+        first = first ? first : own;
+    }
+    return 0;
+}
+/* The number of the slot's settled company, the same in every save and whoever sits in the slot; of a slot without one: 0
+ * while all players share a company, else -1. World state, the same on every client at a tick. */
+static int uitrade_company_number(unsigned slot) {
+    if (slot >= 1 && slot <= PILOT_SLOTS && uitrade_slot_settled >> (slot - 1) & 1) {
+        return (int)uitrade_slot_number[slot - 1];
+    }
+    return uitrade_companies_differ() ? -1 : 0;
 }
 /* ship, the one the slot flew last, is another player's company's now (they gave it away, or it was taken) and they sit at
  * no post in it: a ship like any other of its new owner's, by this slot no player's ship any more. The one rule for

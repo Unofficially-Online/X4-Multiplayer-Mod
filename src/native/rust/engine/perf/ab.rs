@@ -91,6 +91,12 @@ pub(crate) enum Change {
     PathSleep = 1 << 22,
     /// `X4MP_SHAPE_DUE`: a body's shape is looked at when its time has come (`perf::shape_due`).
     ShapeDue = 1 << 42,
+    /// `X4MP_NAMES_KEPT`: a material found by its name once is not searched for again (`perf::names_kept`).
+    NamesKept = 1 << 43,
+    /// `X4MP_PATH_TIDY`: the ends of a path search taken out of X4's map directly (`perf::path_tidy`).
+    PathTidy = 1 << 45,
+    /// `X4MP_HEAP_SEARCH`: X4's walks over its free graphics memory, four places at a time (`perf::heap_search`).
+    HeapSearch = 1 << 48,
     /// `X4MP_PARTICLES_BESIDE`: X4's particle step on a helper (`perf::particles_beside`).
     ParticlesBeside = 1 << 51,
     /// `X4MP_JOB_WAKE`: one wake for one job (`perf::job_wake`).
@@ -140,12 +146,15 @@ impl Change {
         (b"v3_probe", Change::V3Probe),
         (b"path_sleep", Change::PathSleep),
         (b"shape_due", Change::ShapeDue),
+        (b"names_kept", Change::NamesKept),
         (b"particles_beside", Change::ParticlesBeside),
         (b"job_wake", Change::JobWake),
         (b"script_cuts", Change::ScriptCuts),
         (b"guns_empty", Change::GunsEmpty),
         (b"v3_carry", Change::V3Carry),
         (b"regions_due", Change::RegionsDue),
+        (b"path_tidy", Change::PathTidy),
+        (b"heap_search", Change::HeapSearch),
     ];
 }
 

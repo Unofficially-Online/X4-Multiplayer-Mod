@@ -8,9 +8,11 @@
 host and join are x4ls lobby with the page's first request already made: the same X4, page and flow as a click in
 the Multiplayer menu (--show opens the page, so what happens can be watched)."""
 import json
+import os
 from pathlib import Path
+import time
 
-from . import lobby, netkit, netplay
+from . import lobby, netkit, netplay, nocard, session
 
 LIST_LAN_S = 2.5
 
@@ -114,13 +116,28 @@ def add_parsers(sub):
     server.add_argument('--draw', type=int, default=SERVER_DRAW_DEFAULT, metavar='N',
                         help=f'the server draws one step of every N (default {SERVER_DRAW_DEFAULT}: one frame a second); '
                              '0: none (a PC without a GPU: software Vulkan)')
+    server.add_argument('--graphics-card', action='store_true',
+                        help="this PC's graphics card draws the server's pictures; default in the server package: no card is "
+                             'used or needed (nocard.py), elsewhere the card')
     server.add_argument('--ping-target', type=int, default=0, metavar='MS',
                         help='opt-in: plan the fixed input window for players up to MS round trip (the master\'s drop-in '
                              'window for that ping, k=7 at 200 ms); default: the drop-in window of today (k=1)')
+    asks = server.add_mutually_exclusive_group()
+    asks.add_argument('--stop', action='store_true',
+                      help='end the server that runs in this --lane: the game is saved, its next start goes on from there')
+    asks.add_argument('--restart', action='store_true', help='the server that runs in this --lane saves the game and starts it again')
+    asks.add_argument('--new', action='store_true', help="a new game (default: this --lane's last game goes on from its newest save)")
     server.add_argument('--name', default='', help='the game\'s name in the public list (at most 40 bytes)')
     server.add_argument('--public', action='store_true', help='list the game publicly and announce it on the LAN')
     add_netplay_options(server)
     add_lobby_options(server)
+    easy = sub.add_parser('server-start', help='the server package\'s START SERVER: checks this PC, asks a few questions the first '
+                                               'time, starts x4ls server and shows the join code (serverstart.py)')
+    word = easy.add_mutually_exclusive_group()
+    word.add_argument('--settings', action='store_true', help='ask the questions again; nothing is started')
+    word.add_argument('--stop', action='store_true', help='save the game and end the server')
+    word.add_argument('--fresh', action='store_true', help='save, end the server and start it again: X4 gives its memory back')
+    word.add_argument('--new', action='store_true', help='begin a new game')
     saved = sub.add_parser('saved-games', help="this PC's saved multiplayer games (the page's Continue a game); no X4")
     saved.add_argument('--runs', type=Path, help='the runs folder (default: the kit\'s .local/runs)')
     saved.add_argument('--all', action='store_true', help='every save of every game (autosaves, named saves, milestones), '
@@ -240,10 +257,8 @@ def server_request(args, environ):
         raise SystemExit('--draw must be 0..3600 steps per drawn frame (0: none)')
     if args.ping_target and not 0 < args.ping_target <= PING_TARGET_MAX:
         raise SystemExit(f'--ping-target must be 1..{PING_TARGET_MAX} ms')
-    if args.mode == 'factions':
-        raise SystemExit('x4ls server hosts coop games only: in factions mode slot 1 would hold X4\'s own player faction '
-                         '(HQ, terraforming) with nobody playing it')
-    args.mode, args.players, args.drop_in = 'coop', 1, args.slots - 1
+    # factions (a company each): the friends' companies are slots 2..N's own; slot 1's, X4's player faction, belongs to nobody
+    args.mode, args.players, args.drop_in = args.mode or 'coop', 1, args.slots - 1
     environ.setdefault(netplay.DROP_IN_ENV, '1')   # headless servers always host drop-in slots 2..N
     environ['X4LS_PARKED'] = f'1:{args.draw}'
     environ['X4LS_SERVER_SLOT'] = '1'   # netkit: the session's recipe carries native_gate_server_slot = 1
@@ -272,6 +287,33 @@ def lobby_options(args, width, height, request):
                               relay_only=bool(getattr(args, 'relay_only', False)),
                               dropin_direct=bool(getattr(args, 'drop_in_direct', False)),
                               start_after=getattr(args, 'start_after', 0) or 0)
+
+
+SERVER_STATE = Path('.local') / 'server'   # below the kit's repository folder: the game each lane's server ran last
+
+
+def run_server(args, width, height, request):
+    """x4ls server: goes on with this lane's last game from its newest save, else (or with --new, --continue) a new one, and keeps
+    it (serverkeep.py). --stop and --restart speak to the server that runs in this lane."""
+    from . import serverkeep
+    state = session.ROOT / SERVER_STATE
+    if args.stop or args.restart:
+        word, asked_at = ('STOP' if args.stop else 'RESTART'), time.time()
+        serverkeep.ask(state, args.lane, word)
+        answer = serverkeep.wait_answer(state, args.lane, asked_at)
+        if answer is None:
+            serverkeep.request_path(state, args.lane).unlink(missing_ok=True)
+        print(json.dumps(answer or {'word': word, 'what': 'no answer'}), flush=True)
+        return 0 if (answer or {}).get('what') in ('stopped', 'restarts') else 1
+    if nocard.use(os.environ, session.ROOT.parent, args.graphics_card):
+        print('x4ls server: no graphics card is used', flush=True)
+    shape = {'slots': args.slots, 'public': bool(args.public), **({'name': args.name} if args.name else {})}
+    keep = serverkeep.ServerKeep(state, args.lane, shape=shape)
+    own = bool(args.new or getattr(args, 'continue_save', None) or getattr(args, 'milestone', None))
+    result = serverkeep.run(lobby_options(args, width, height, request), keep, first=not own)
+    # only this of the result: the rest names the game's code, its secret at the lobby server and addresses, and people send this log
+    print(json.dumps({k: result[k] for k in ('outcome', 'ended', 'error') if result.get(k)}, indent=2, default=str))
+    return 0 if result.get('outcome') in ('played', 'closed') else 1
 
 
 def run_lobby(options):

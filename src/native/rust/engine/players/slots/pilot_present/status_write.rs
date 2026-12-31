@@ -94,6 +94,7 @@ fn present_fields(row: &mut Row, mode: i32) {
         .append_i64(count(&c.plan_faults));
     row.append_text("/").append_i64(count(&c.plan_unreadable)).append_text("/");
     row.append_i64(count(&c.plan_kicks)).append_text(" clicks=").append_i64(count(&c.clicks));
+    row.append_text(" menu_clicks=").append_i64(count(&c.menu_clicks));
     row.append_text(" foot=")
         .append_i64(c_api::foot_scopes())
         .append_text("/")

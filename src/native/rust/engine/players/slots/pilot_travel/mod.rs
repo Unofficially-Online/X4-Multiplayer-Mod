@@ -15,3 +15,5 @@ mod slot_find;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use post_apply::is_due;

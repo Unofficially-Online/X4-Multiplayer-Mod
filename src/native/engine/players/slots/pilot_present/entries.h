@@ -45,6 +45,8 @@ static void pres_ui_move_scoped(void *self) {
     phr_scope_pass();
     /* a gate this slot's ship passed: X4's cockpit effect of the player (pilot_transit.h) */
     ptran_scope_pass();
+    /* a field that hurt the ship this slot's player is in: X4's cockpit effect of that field */
+    ptran_field_pass();
     __try {
         pres_fn.ui_move(self);
         pres_leave(); /* nothing when the move went to the helper with the scope (pres_ui_lend) */
@@ -221,6 +223,20 @@ static void pres_refill_call_scoped(void *camera) {
 }
 static void uics_seat_pick(unsigned char *player);
 static void uics_seat_hover(unsigned char *player);
+/* A click while a menu or the chat box is on this client's screen is that menu's, but X4 asks for the pick behind it
+ * all the same. The chair help (uics_seat_pick) took such a click in the open map for one on the chair and seated a
+ * player who stood behind it. How many are open the UI script tells once a frame (gate.pilot_foot_menus, the HUD's
+ * bars left out). The click that closes a menu is still that menu's: PRES_MENU_AFTER steps. */
+#define PRES_MENU_AFTER 3u
+static uint64_t pres_menu_step; /* the last step with one open, plus one; 0 none yet */
+static void pres_menu_note(void) {
+    if (pfoot_lua_menus > 0) {
+        pres_menu_step = stats.issued + 1u;
+    }
+}
+static int pres_menu_click(void) {
+    return pres_menu_step && stats.issued + 1u - pres_menu_step < PRES_MENU_AFTER;
+}
 /* The click's pick was asked for: taken over from X4's own call, in the scope that is open. */
 static void pres_click_take(void *player) {
     uint32_t asked = 0;
@@ -230,12 +246,17 @@ static void pres_click_take(void *player) {
     *(volatile uint32_t *)(X4B(pnat_base, PRES_CLICK_ASKED)) = 0; /* as 9fe5e3 does before its call */
     InterlockedIncrement64(&pres_clicks);
     pres_fn.click(player);
-    uics_seat_pick(player);
+    if (!pres_menu_click()) {
+        uics_seat_pick(player);
+    } else if (pfslot_own_walking()) {
+        InterlockedIncrement64(&pres_menu_clicks); /* held back */
+    }
 }
 /* foot_figure.h: the own figure the picks pass, right before they run */
 static void ffig_pick_refresh(void);
 static void pres_pick_call(void *player) {
     ffig_pick_refresh();
+    pres_menu_note();
     if (!pres_enter()) {
         pres_fn.pick(player);
         return;

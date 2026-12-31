@@ -206,8 +206,8 @@ static void test_ui_missions(void) {
         for (unsigned i = 0; i < UIGUARD_MAX; i++) {
             claimed += uiguard_claim_by[i] == uimis_claim;
         }
-        assert(claimed == 10);
-    } /* 5 exports, 4 C functions, the answer to a notification's question */
+        assert(claimed == 11);
+    } /* 6 exports, 4 C functions, the answer to a notification's question */
     /* The pass refuses a missing arming with the replay's stop. */
     {
         int keep = uimis_armed;
@@ -567,6 +567,12 @@ static void test_ui_missions(void) {
                 test_uimis_frame(frame, 0x9001, test_uimis_texture_arg("x4lan_rt"), 0);
                 assert(!uimis_guard("StartBriefing", 0, frame, &ret));
                 assert(uirep_queue_count == before_q);
+                /* A person handed over for slot 2's mission: refused, and not counted as a call that got lost. */
+                const int64_t before_u = uimis_unmapped;
+                test_uimis_frame(frame, 0x9100, test_uimis_texture_arg("npctemplate_mission_delivery"), 0x9001);
+                frame[1] = 77; /* the person's number */
+                assert(!uimis_guard("SignalObjectWithNPCSeedAndMissionID", 0, frame, &ret));
+                assert(uirep_queue_count == before_q && uimis_unmapped == before_u);
                 /* StopBriefing on a foreign cue stays allowed so an open briefing can close cleanly. */
                 test_uimis_frame(frame, 0x9001, 0, 0);
                 assert(uimis_guard("StopBriefing", 0, frame, &ret) == 1 && uirep_queue_count == before_q + 1);

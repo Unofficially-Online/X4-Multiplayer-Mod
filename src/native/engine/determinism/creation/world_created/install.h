@@ -26,12 +26,24 @@ static void *created_alloc(size_t bytes) {
     return VirtualAlloc(NULL, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 }
 #endif
+/* A frame's list: its address range, with memory for the first CREATED_PENDING notes. */
+static created_note_t *created_notes_alloc(unsigned *room) {
+    created_note_t *notes = created_reserve(sizeof(*notes) * CREATED_NOTES);
+    if (notes && !created_commit(notes, sizeof(*notes) * CREATED_PENDING)) {
+        created_unreserve(notes);
+        notes = NULL;
+    }
+    if (notes) {
+        *room = CREATED_PENDING;
+    }
+    return notes;
+}
 static int created_allocate(int rows) {
     if (!created_pending) {
-        created_pending = created_alloc(sizeof(*created_pending) * CREATED_PENDING);
+        created_pending = created_notes_alloc(&created_pending_room);
     }
     if (!created_batch) {
-        created_batch = created_alloc(sizeof(*created_batch) * CREATED_PENDING);
+        created_batch = created_notes_alloc(&created_batch_room);
     }
     if (!created_live) {
         created_live = created_alloc(sizeof(*created_live) * CREATED_LIVE);

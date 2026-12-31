@@ -69,6 +69,8 @@ uint64_t *x4ulz_state_ul_callers_full(void);
 #define ul_callers_full (*x4ulz_state_ul_callers_full())
 uint64_t *x4ulz_state_ul_display_blocked(void);
 #define ul_display_blocked (*x4ulz_state_ul_display_blocked())
+uint64_t *x4ulz_state_ul_early(void);
+#define ul_early (*x4ulz_state_ul_early())
 uint64_t *x4ulz_state_ul_display_passed(void);
 #define ul_display_passed (*x4ulz_state_ul_display_passed())
 uint64_t (*x4ulz_state_ul_display_target(void))[UL_TARGETS];

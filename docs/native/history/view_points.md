@@ -142,6 +142,15 @@ not walk in a small ship's cockpit for a minute, until the two ships' zones were
 game: the point went to the ship 1,190 steps after the teleport, on the other PC at once). Now it goes along into any
 other ship, unless that one carries the player's own.
 
+## On foot in a station, the own ship flies off (31 Dec)
+
+A player of 0.29.6.2 sent their ship to a refit by the map while they stood at a trader in a station, in one of the
+rooms X4 makes and takes away. Their view point was the ship until the end (`VIEW_POINTS ids=`), for the ship was still
+in the station's zone. About 3.3 km away the station fell below the level at which X4 keeps such rooms; X4 took the room
+away without asking who stood in it, put the player into space in a suit, and they died. X4 alone has the player as its
+view point, so the station stays awake there. Now a walker's point is the station or ship they stand in unless that one
+carries their own ship: docked there, nothing changes; the point moves in the step in which the ship leaves.
+
 ## Player one on foot, their ship lost (25 Dec)
 
 Player one stood in a station and the ship they had left was destroyed. X4's own player walks on then, and no ship is

@@ -50,3 +50,9 @@ named over is asked for it once more, without waiting; if it is there, the token
 every other (`read_again=`, 0 on Windows). A pass that laid out nothing stays as it was (`read_over=`: the first pass
 of a session, on every PC). Tests: X4MP_TEST_LAYOUT_RACE=n takes the token first every n hundredth step,
 X4MP_LAYOUT_AGAIN=0 leaves the second look out.
+
+The race gives way (30 December, noon): since X4MP_UNDOCK_LAST=3 a pass with a ship that leaves its dock ends only behind
+the frame thread's word, which comes after the layout. That pass cannot be over when the layout is asked for, so there is
+no race to lose; the test waited for its end all the same, and the two stood for the limit of 5 s (a new world of 12,740
+steps: steps 5,400, 10,400, 11,000, 11,200; a busy world: 10 of 53 races). The test now looks for such a ship while it
+waits and asks for the layout as every other step does (row field read_gave_way, with the test's switch alone).

@@ -5,7 +5,7 @@ use x4::lua::Lua;
 use x4::{Row, float, math};
 
 use super::types::{ANSWER_GRACE, GRACE};
-use super::{c_api, owner_arm, owner_take, status_write};
+use super::{c_api, owner_arm, owner_take, status_write, waiting_talks};
 
 /// A Lua number that is a whole player slot 1..PILOT_SLOTS (C: isfinite, the range, floor).
 fn whole_slot(slot: f64) -> Option<u32> {
@@ -30,8 +30,8 @@ pub fn conversation_ends(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.conversation_owner_frame(): the owner, 0 nobody; -1 when a slot is not ours any more
-/// (C: lua_conversation_owner_frame).
+/// gate.conversation_owner_frame(): the owner, 0 nobody; -1 when a slot is not ours any more; and the player whose
+/// talk waits behind another player's, 0 none (C: lua_conversation_owner_frame).
 pub fn conversation_owner_frame(lua: &mut Lua) -> i32 {
     let ok = c_api::accept_ui() && owner_arm::check();
     if ok {
@@ -39,7 +39,8 @@ pub fn conversation_owner_frame(lua: &mut Lua) -> i32 {
     }
     let owner = if ok { f64::from(owner_take::frame(c_api::issued())) } else { -1.0 };
     lua.push_number(owner);
-    1
+    lua.push_number(if ok { f64::from(waiting_talks::other()) } else { 0.0 });
+    2
 }
 
 /// gate.conversation_owner_take(k, a): 1 taken for slot k, 0 busy; a = 1 an answer's hold; a = 2 slot k's click named a

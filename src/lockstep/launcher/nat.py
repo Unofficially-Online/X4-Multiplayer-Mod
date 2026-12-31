@@ -1299,6 +1299,10 @@ class _TcpStandIn:
 
     def close(self):
         self.stopped.set()
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)   # Linux: close() alone leaves the thread in its wait for up to POLL_INTERVAL
+        except OSError:
+            pass   # Windows: a listener is not connected, and close() wakes the thread
         self.sock.close()
         self.thread.join(1)
 

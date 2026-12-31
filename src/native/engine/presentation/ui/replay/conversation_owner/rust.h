@@ -45,6 +45,28 @@ unsigned *x4cvo_state_cvo_md_pending(void);
 #define cvo_md_pending (*x4cvo_state_cvo_md_pending())
 uint64_t *x4cvo_state_cvo_md_pending_tick(void);
 #define cvo_md_pending_tick (*x4cvo_state_cvo_md_pending_tick())
+int *x4cvo_state_cvo_waits_on(void);
+#define cvo_waits_on (*x4cvo_state_cvo_waits_on())
+unsigned *x4cvo_state_cvo_waits_count(void);
+#define cvo_waits_count (*x4cvo_state_cvo_waits_count())
+volatile int64_t *x4cvo_state_cvo_waits_queued(void);
+#define cvo_waits_queued (*x4cvo_state_cvo_waits_queued())
+volatile int64_t *x4cvo_state_cvo_waits_begun(void);
+#define cvo_waits_begun (*x4cvo_state_cvo_waits_begun())
+volatile int64_t *x4cvo_state_cvo_waits_late(void);
+#define cvo_waits_late (*x4cvo_state_cvo_waits_late())
+volatile int64_t *x4cvo_state_cvo_waits_mended(void);
+#define cvo_waits_mended (*x4cvo_state_cvo_waits_mended())
+volatile int64_t *x4cvo_state_cvo_waits_first(void);
+#define cvo_waits_first (*x4cvo_state_cvo_waits_first())
+volatile int64_t *x4cvo_state_cvo_waits_lost(void);
+#define cvo_waits_lost (*x4cvo_state_cvo_waits_lost())
+volatile int64_t *x4cvo_state_cvo_waits_held(void);
+#define cvo_waits_held (*x4cvo_state_cvo_waits_held())
+volatile int64_t *x4cvo_state_cvo_waits_handed(void);
+#define cvo_waits_handed (*x4cvo_state_cvo_waits_handed())
+volatile int64_t *x4cvo_state_cvo_waits_followed(void);
+#define cvo_waits_followed (*x4cvo_state_cvo_waits_followed())
 int *x4cvo_state_cvo_start_installed(void);
 #define cvo_start_installed (*x4cvo_state_cvo_start_installed())
 uint64_t (*(*x4cvo_state_cvo_start_original(void)))(void *, void *, void *);
@@ -171,6 +193,10 @@ static inline unsigned cvo_event_slot_now(void) {
 unsigned x4cvo_cvo_mode_slot(void);
 static inline unsigned cvo_mode_slot(void) {
     return x4cvo_cvo_mode_slot();
+}
+unsigned x4cvo_cvo_waits_other(void);
+static inline unsigned cvo_waits_other(void) {
+    return x4cvo_cvo_waits_other();
 }
 int x4cvo_cvo_end_scope(unsigned k, unsigned scope, int ui);
 static inline int cvo_end_scope(unsigned k, unsigned scope, int ui) {

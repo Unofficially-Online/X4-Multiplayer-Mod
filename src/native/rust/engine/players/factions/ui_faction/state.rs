@@ -59,6 +59,10 @@ pub struct State {
     pub seq: Cell<u8>,
     /// Tokens answered so far (capture).
     pub token_seq: Cell<u32>,
+    /// The pad this PC's player holds (its runtime ID, 0 none; capture).
+    pub pad: Cell<u64>,
+    /// The step from which X4's page is heard about that pad again (capture).
+    pub pad_again: Cell<u64>,
     /// Another slot's next create guessed last (`tokens_resolve::next_theirs`): the slot, the number, the step.
     pub guess: Cell<(u32, u32, u64)>,
     /// Calls captured.
@@ -172,6 +176,8 @@ pub static STATE: State = State {
     owners_calls: AtomicI64::new(0),
     seq: Cell::new(0),
     token_seq: Cell::new(0),
+    pad: Cell::new(0),
+    pad_again: Cell::new(0),
     guess: Cell::new((0, 0, 0)),
     captured: AtomicI64::new(0),
     refused: AtomicI64::new(0),

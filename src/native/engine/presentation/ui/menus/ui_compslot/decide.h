@@ -300,6 +300,7 @@ static int uics_claim_decide(unsigned index, const uint64_t *frame, uint64_t *re
     if (!uics_call(UICS_PEEK, slot.component, name, (uint32_t)action, 0)) {
         return uics_refuse(index, ret);
     }
+    snprintf(uiguard_detail, sizeof(uiguard_detail), "action/class%x", uics_seen);
     if (uics_seen == UICS_CLASS_HACK && !uics_hack_question(slot.component, name)) {
         uics_last = uics_seen;
         return uics_refuse(index, ret);

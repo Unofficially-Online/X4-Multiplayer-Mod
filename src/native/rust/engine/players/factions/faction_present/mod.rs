@@ -31,6 +31,16 @@ pub(crate) fn player_faction() -> x4::Address {
     if cell.is_null() { cell } else { cell.load_plain::<x4::Address>() }
 }
 
+/// The company of player 1, X4's player faction outside of every view and scope.
+pub(crate) fn first_company() -> x4::Address {
+    x4::Address::new(answers_resolve::true_player().value())
+}
+
+/// This PC's player looks (menus, the map, the picture), and it is no step's work.
+pub(crate) fn is_view_open() -> bool {
+    state::STATE.view_slot.get() != 0 && !step_works()
+}
+
 /// The gate applies what a player did, on every PC in the same step.
 pub(crate) fn is_applying() -> bool {
     c_api::replaying() != 0

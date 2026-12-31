@@ -41,9 +41,9 @@ class FormTests(unittest.TestCase):
                          [(True, 'X4LAN_CheckObject'), (True, 'X4LAN_CheckObject')])
         add = [e for e in diff if e.tag == 'add']
         self.assertEqual([(e.get('sel'), [(c.tag, c.get('name')) for c in e]) for e in add],
-                         [('/mdscript/cues', [('library', 'X4LAN_CheckObject'), ('library', 'X4LAN_FlownShips'),
+                         [('/mdscript/cues', [('library', 'X4LAN_CheckObject'), ('library', 'X4LAN_UpkeepWords'), ('library', 'X4LAN_FlownShips'),
                                              ('cue', 'X4LAN_UpkeepOwned'), ('cue', 'X4LAN_CheckOwned')])])
-        lib, flown, scan, owned = add[0]
+        lib, words, flown, scan, owned = add[0]
         gate = lib.find('actions/do_if')
         # ... and before anybody is named (the session's save is made 9 s into a new game, the stock scan begins at 5 s)
         self.assertEqual(gate.get('value'), '@$Object.trueowner != faction.player or (if global.$X4LAN_UpkeepP1? then not '
@@ -51,7 +51,7 @@ class FormTests(unittest.TestCase):
         # ... and never for a ship one of the players flies: in one shared company X4 wanted a captain for player 2's own
         unflown = 'not $X4LAN_Flown.indexof.{$Object}'
         self.assertEqual([(c.tag, c.get('ref') or c.get('value')) for c in gate], [('include_actions', 'X4LAN_FlownShips'), ('do_if', unflown)])
-        self.assertEqual([c.get('ref') for c in gate[1]], ['CheckObject'])
+        self.assertEqual([c.get('ref') for c in gate[1]], ['X4LAN_UpkeepWords', 'CheckObject'])
         steers = 'global.$X4LAN_Players.{$X4LAN_W}.controlled'
         self.assertEqual([(e.get('name'), e.get('exact')) for e in flown.iter('append_to_list')], [('$X4LAN_Flown', steers)])
         self.assertEqual([e.get('value') for e in flown.iter('do_if')], ['global.$X4LAN_Players?', '@' + steers])
@@ -79,10 +79,21 @@ class FormTests(unittest.TestCase):
         loop = owned.find('actions/do_all')
         self.assertEqual([(c.tag, c.get('name') or c.get('value')) for c in loop], [('set_value', '$Object'), ('do_if', unflown)])
         self.assertEqual([c.get('ref') for c in loop[1]], ['CheckObject'])
-        self.assertEqual([e.get('ref') for e in owned.iter('include_actions')], ['X4LAN_FlownShips', 'CheckObject'])   # once a round
+        self.assertEqual([e.get('ref') for e in owned.iter('include_actions')], ['X4LAN_FlownShips', 'X4LAN_UpkeepWords', 'CheckObject'])   # once a round
         rows = [e.get('text') for e in owned.iter('debug_text')]
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0].startswith("'[X4LAN] COMPANY_UPKEEP slot=%s faction=%s player=%s objects=%s missions=%s"))
+
+
+    def test_a_missions_text_is_put_into_this_pcs_language(self):
+        # X4's own $ID: 'Acquire_Control_Entity ' + $ControlPost, the post's name as this PC shows it (ApplyTests)
+        words = [c for c in diff_of(UPKEEP).iter('library') if c.get('name') == 'X4LAN_UpkeepWords'][0]
+        gate = words.find('actions/do_if')
+        self.assertEqual(gate.get('value'), '@global.$X4LAN_UpkeepWord != $X4LAN_Word')   # one comparison for an object, no walk
+        puts = [(e.get('name'), e.get('exact')) for e in gate.iter('set_value')]
+        for name in ('md.$ObjectUpkeepMissions.{$X4LAN_J}.{1}', '$X4LAN_M.$ID'):          # the list and the cue that looks itself up
+            self.assertIn((name, '$X4LAN_Word'), puts)
+        self.assertIn(('$X4LAN_Word', "'Acquire_Control_Entity ' + $X4LAN_M.$ControlPost"), puts)
 
 
 @unittest.skipUnless(GAMEDATA, 'needs X4LAN_GAMEDATA (the unpacked game data of X4 9.00, read only)')
@@ -98,9 +109,11 @@ class ApplyTests(unittest.TestCase):
         refs = [e.get('ref') for e in root.iter('include_actions') if 'CheckObject' in (e.get('ref') or '')]
         self.assertEqual(sorted(refs), ['CheckObject', 'CheckObject', 'X4LAN_CheckObject', 'X4LAN_CheckObject'])
         names = [c.get('name') for c in root.find('cues')]
-        self.assertEqual(names[-4:], ['X4LAN_CheckObject', 'X4LAN_FlownShips', 'X4LAN_UpkeepOwned', 'X4LAN_CheckOwned'])
+        self.assertEqual(names[-5:], ['X4LAN_CheckObject', 'X4LAN_UpkeepWords', 'X4LAN_FlownShips', 'X4LAN_UpkeepOwned', 'X4LAN_CheckOwned'])
         check = [c for c in root.find('cues') if c.get('name') == 'CheckObject'][0]
         self.assertIn('@$Object.isplayerowned', ET.tostring(check, encoding='unicode'))   # X4's own check, unchanged
+        ids = [e.get('exact') for e in ET.parse(Path(GAMEDATA) / 'base/md/upkeep.xml').getroot().iter('set_value') if e.get('name') == '$ID']
+        self.assertIn("'Acquire_Control_Entity ' + $ControlPost", ids)
 
 if __name__ == '__main__':
     unittest.main()

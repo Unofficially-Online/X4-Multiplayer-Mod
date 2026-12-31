@@ -9,6 +9,7 @@ use x4::data::navigation_controller;
 use x4::thread::{Handle, WAIT_SIGNALLED, wait_any};
 use x4::{Address, Ordering, Row, image, os};
 
+use super::super::path_parallel::leavers_alone;
 use super::state::STATE;
 use super::{c_api, list_compute, rest_apply, stamps_write, types};
 
@@ -18,10 +19,14 @@ static WALKS: AtomicU64 = AtomicU64::new(0);
 static OVER: AtomicU64 = AtomicU64::new(0);
 /// Passes named over whose layout was there all the same (row 284; 0 on Windows).
 static AGAIN: AtomicU64 = AtomicU64::new(0);
+/// A test's races given up for a ship that leaves its dock (`token_first`).
+static GAVE_WAY: AtomicU64 = AtomicU64::new(0);
 /// How `plain` looks (the arm).
 static LOOK_AGAIN: AtomicBool = AtomicBool::new(true);
 /// A test's race every so many hundred looks, 0 never (the arm).
 static RACE: AtomicU32 = AtomicU32::new(0);
+/// A test's race looks this often whether such a ship is there, ms.
+const RACE_LOOK_MS: u32 = 1;
 /// Looks of this session.
 static LOOKS: AtomicU64 = AtomicU64::new(0);
 /// Time waited for the layout, ns.
@@ -56,7 +61,7 @@ struct Look {
 /// The counters back to 0 and the two switches (the arm). X4MP_LAYOUT_AGAIN=0: no second look, as before row 284.
 /// X4MP_TEST_LAYOUT_RACE=1..9: Wine's race every so many hundred steps, on this client alone.
 pub(crate) fn reset(again: bool, race: u32) {
-    for count in [&WALKS, &OVER, &AGAIN, &LOOKS, &WAIT_NS, &PLAIN_NS, &REST_NS, &FAILED] {
+    for count in [&WALKS, &OVER, &AGAIN, &GAVE_WAY, &LOOKS, &WAIT_NS, &PLAIN_NS, &REST_NS, &FAILED] {
         count.store(0, Relaxed);
     }
     LOOK_AGAIN.store(again, Relaxed);
@@ -69,13 +74,33 @@ pub(crate) fn reset(again: bool, race: u32) {
 fn layout(lists: Option<Handle>, done: Option<Handle>, ms: u32, look: Look) -> Layout {
     let (Some(lists), Some(done)) = (lists, done) else { return Layout::Failed };
     let found = match look.race {
-        true if done.wait(ms) == WAIT_SIGNALLED => WAIT_SIGNALLED + 1,
+        true if token_first(done, ms, leavers_alone::found) => WAIT_SIGNALLED + 1,
         _ => wait_any(&[lists, done], ms),
     };
     match found {
         WAIT_SIGNALLED => Layout::Ready,
         answer if answer == WAIT_SIGNALLED + 1 => over(lists, done, look.again),
         _ => Layout::Failed,
+    }
+}
+
+/// A test's race: the pass's token, before anybody looks for the layout. False: it did not come within `ms`, or the pass
+/// has a ship that leaves its dock (`leaver`). Such a pass ends only behind this thread's word (`leavers_alone`), so it
+/// cannot be over at this place and there is no race to lose. Waited for all the same, the two stood until the limit
+/// of 5 s.
+fn token_first(done: Handle, ms: u32, leaver: impl Fn() -> bool) -> bool {
+    let start = os::now_ns();
+    loop {
+        if done.wait(ms.min(RACE_LOOK_MS)) == WAIT_SIGNALLED {
+            return true;
+        }
+        if leaver() {
+            GAVE_WAY.fetch_add(1, Relaxed);
+            return false;
+        }
+        if os::now_ns().saturating_sub(start) >= u64::from(ms) * 1_000_000 {
+            return false;
+        }
     }
 }
 
@@ -142,6 +167,9 @@ pub(crate) fn status(row: &mut Row<'_>) {
     row.u64("read_early", WALKS.load(Relaxed));
     row.u64("read_over", OVER.load(Relaxed));
     row.u64("read_again", AGAIN.load(Relaxed));
+    if RACE.load(Relaxed) != 0 {
+        row.u64("read_gave_way", GAVE_WAY.load(Relaxed));
+    }
     row.u64("read_wait_ns", WAIT_NS.load(Relaxed));
     row.u64("read_plain_ns", PLAIN_NS.load(Relaxed));
     row.u64("read_rest_ns", REST_NS.load(Relaxed));
@@ -186,6 +214,18 @@ mod tests {
     #[test]
     fn a_token_named_first_goes_back_when_the_layout_is_there() {
         assert!(check());
+    }
+
+    /// The token that is there is taken; without it the race ends at once for a ship that leaves, else by the clock.
+    #[test]
+    fn a_tests_race_gives_way_to_a_ship_that_leaves_its_dock() {
+        let done = x4::thread::semaphore_create(1, 1).expect("a semaphore");
+        assert!(token_first(done, 5_000, || true));
+        let start = os::now_ns();
+        assert!(!token_first(done, 5_000, || true));
+        assert!(os::now_ns() - start < 4_000_000_000);
+        assert!(!token_first(done, 2, || false));
+        assert!(done.close());
     }
 
     /// The race comes at every so many hundredth look, never at the first; without the switch at none.

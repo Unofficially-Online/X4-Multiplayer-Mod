@@ -9,7 +9,8 @@ Tests:
 - HUD & menu visibility: hides on start menu, cutscene, HUD-hide (IsHUDActive=false / onHUDRenderStateChanged),
   non-map fullscreen menus (Encyclopedia, Player Info, Station Build, Options); switches cleanly to Map mode in MapMenu
 - MapMenu support: presentation-only MapMenu.getContainerNameAndColors badges for remote ships AND stations with
-  walking players (never mutating simulation names), plus 3D holomap projection pins, hover pin, and fallback top-bar pills
+  walking players (never mutating simulation names), plus 3D holomap projection pins and the hover pin, the name alone.
+  No text says where a player is (owner, 31 Dec); the old row of pills that did stands only behind map_bar, for tests
 - Split Companies (factions) vs Co-op (cyan/green) color palettes
 - Opt-out config flag (native_gate_nametags=false), default ON, table config, and live /nametags chat toggle
 - View.maxFrames yielding, transparent click-through frame (no frame background), headless Linux graceful no-op
@@ -341,6 +342,13 @@ class CoreProjectionAndLayoutTests(unittest.TestCase):
         self.assertEqual(self.K.color_mode(self.lua.eval('{company="own"}')), 'factions')
         self.assertEqual(self.K.color_mode(self.lua.eval('{native_gate_player_identity_plan={mode="factions"}}')), 'factions')
 
+        # the player's own colour (/color) goes before both sets, the slot's own of the mode where the chat has none
+        self.assertEqual(self.K.player_color(2, 'coop').r, self.K.slot_color(2, 'coop').r)
+        self.lua.execute('X4LAN_CHAT={color_of=function(k) return k==2 and {r=190,g=110,b=40} or nil end}')
+        c = self.K.player_color(2, 'coop')
+        self.assertEqual((c.r, c.g, c.b), (190, 110, 40))
+        self.assertEqual(self.K.player_color(3, 'factions').r, self.K.slot_color(3, 'factions').r)
+        self.lua.execute('X4LAN_CHAT=nil')
         c_coop = self.K.slot_color(2, 'coop')
         c_fact = self.K.slot_color(2, 'factions')
         # Co-op slot 2 is crisp cyan (high g & b), Factions slot 2 is violet (165, 85, 235)
@@ -455,6 +463,26 @@ class RuntimeNametagsTests(unittest.TestCase):
         self.assertEqual(env.g.cdef_calls, before_cdefs)
         # Stationary tags -> signature unchanged -> no redundant frame rebuild!
         self.assertEqual(len(env.g.frames_built), 1)
+
+    def test_on_foot_the_distance_is_measured_from_the_walker_and_not_from_the_stations_centre(self):
+        """doorlook-0298q10-a, 31 December: 'A 3.0 km' over a player eight metres away, in a station three kilometres wide."""
+        for slot, other, entity in ((1, 2, 9101), (2, 1, 9102)):
+            for reading, label in ((8, 'NAME'), (-1, 'NAME \u00b7 3.0 km')):      # X4 gives no distance: the station's, as before
+                env = FakeNametagsEnv()
+                env.run(f"""
+                    state.local_ship, state.local_container, state.local_player = 0, 7000, 9101
+                    for _, id in ipairs({{'7000', '3003', '9101', '9102'}}) do state.sectors[id] = 500 end
+                    state.stations['3003'] = 7000
+                    state.distances['7000:3003'], state.distances['{entity}:3003'] = 3041, {reading}
+                    state.screen['3003'] = {{x = -200, y = 10, onScreen = true}}
+                    gate_state.entities[1], gate_state.entities[2] = 9101, 9102
+                    gate_state.foot_places[{other}] = {{container = 7000, x = 3026, y = -4, z = 321}}
+                    X4LAN_NAMETAGS.start{{cfg = {{}}, gate = gate, slot = {slot}, clients = 2, foot_figures = {{[{other}] = 3003}}}}
+                    X4LAN_NAMETAGS.update()
+                """)
+                tags = env.g.X4LAN_NAMETAGS.last_tags
+                name = {1: 'HostPilot', 2: 'Nightowl'}[other]
+                self.assertEqual([tags[i].plain for i in range(1, len(tags) + 1)], [label.replace('NAME', name)], (slot, reading))
 
     def test_the_tags_wait_for_x4s_menus_at_rest_and_never_ask_for_the_small_set(self):
         """25 Dec: the tags' frame that asked for X4's small set of menu parts, left alone while the map closed, cost the
@@ -727,7 +755,10 @@ class RuntimeNametagsTests(unittest.TestCase):
             X4LAN_NAMETAGS.update()
         """)
         self.assertEqual(env.g.X4LAN_NAMETAGS.mode, 'map')
-        self.assertTrue(bool(env.g.X4LAN_NAMETAGS.shown))
+        # Owner, 31 Dec: the map shows no text of where the players are. The row under its top bar ("Nightowl · Argon Prime",
+        # "Mara · Second Contact · On Foot") was that and nothing else, so with nothing under the mouse there is no tag at all.
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+        self.assertEqual(len(env.g.X4LAN_NAMETAGS.last_tags), 0)
 
         # Presentation-only MapMenu.getContainerNameAndColors badges for remote ship AND station where player walks!
         ship_row = env.run("return (MapMenu.getContainerNameAndColors(2002))")
@@ -740,9 +771,21 @@ class RuntimeNametagsTests(unittest.TestCase):
         self.assertEqual(env.run("return state.names['2002']"), 'Discoverer Vanguard (ABC-123)')
         self.assertEqual(env.run("return state.names['7000']"), 'Argon Wharf (XYZ-789)')
 
-        # Pure-Lua map fallback pills show both players + sectors + On Foot status
-        plains = [env.g.X4LAN_NAMETAGS.last_tags[i].plain for i in range(1, len(env.g.X4LAN_NAMETAGS.last_tags) + 1)]
-        self.assertEqual(plains, ['Nightowl · Argon Prime', 'Mara · Second Contact · On Foot'])
+        def plains():
+            tags = env.g.X4LAN_NAMETAGS.last_tags
+            return [tags[i].plain for i in range(1, len(tags) + 1)]
+
+        # The ship or station under the mouse: the player's name alone, no sector and no 'On Foot'.
+        env.run("state.picked_map, state.mouse_x, state.mouse_y = 7000, 100, 50; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertEqual(plains(), ['Mara'])
+        env.run("state.picked_map = 0; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertEqual(plains(), [])
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # The old row, for tests only.
+        env.run("X4LAN_NAMETAGS.start{cfg = {company = 'own', native_gate_nametags = {map_bar = true}}, gate = gate, slot = 1, "
+                "clients = 3, foot_figures = {[3] = 3003}}; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertEqual(plains(), ['Nightowl · Argon Prime', 'Mara · Second Contact · On Foot'])
 
         # When gate.holomap_project is available, tags pin directly to exact 3D holomap icon positions!
         env.run("""
@@ -758,6 +801,7 @@ class RuntimeNametagsTests(unittest.TestCase):
         self.assertEqual(len(tags), 2)
         self.assertEqual(tags[1].kind, 'map_pin')
         self.assertEqual(tags[2].kind, 'map_pin')
+        self.assertEqual(plains(), ['Nightowl', 'Mara'])
         self.assertLess(tags[1].y, 420)   # floats cleanly above map icon at y=420
         self.assertLess(tags[2].y, 560)   # floats cleanly above station icon at y=560
 
@@ -794,6 +838,7 @@ class RuntimeNametagsTests(unittest.TestCase):
         ok3, _ = x.run("return X4LAN_CHAT.submit('/nametags map')")
         self.assertTrue(ok3)
         self.assertFalse(bool(x.g.X4LAN_NAMETAGS.show_on_map))
+        self.assertFalse(bool(x.g.X4LAN_NAMETAGS.map_bar))      # no command brings the row of places back
 
         ok4, why4 = x.run("return X4LAN_CHAT.submit('/nametags bogus')")
         self.assertFalse(ok4)

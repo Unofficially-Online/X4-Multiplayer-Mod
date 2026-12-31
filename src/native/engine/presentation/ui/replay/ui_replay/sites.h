@@ -52,6 +52,7 @@ static const uirep_call_spec uirep_call_specs[] = {
         {UIREP_H_COVER_FACTION, "Is", UIREP_RET_ONE}, /* the ship, the faction ("" none) (void) */
         {UIREP_H_COVER_LAST, "s", UIREP_RET_ONE}, /* the faction (void) */
         {UIREP_H_STANCE, "Is", UIREP_RET_ONE},
+        {UIREP_H_CONSOLE_LIGHT, "Iss", UIREP_RET_ONE}, /* the room, the console's connection, on or off */
         {UIREP_H_CINE_ACTIVATE, "-", UIREP_RET_ONE}, /* (rcx) (void) */
         {UIREP_H_CINE_LIVESTREAM, "-C", UIREP_RET_ONE}, /* (rcx, the component to watch) (void) */
         {UIREP_H_CINE_TARGET, "-w", UIREP_RET_ONE}, /* (rcx, an int) (void) */
@@ -59,8 +60,8 @@ static const uirep_call_spec uirep_call_specs[] = {
         {UIREP_H_CINE_DEACTIVATE, "-b", UIREP_RET_ONE}};
 /* (rcx, a flag) (void) */ /* the ship, the stance (void) */
 /* The queue editor (family queue), Lua-run events in call order, applied in the probe's frame: q is an order
- * index (as the capturing menu saw the queue), u a 32-bit value taken as it is, the create's answer is
- * predicted (UIREP_RET_ORDER), void returns nothing. */
+ * index (as the capturing menu saw the queue), o an index with that order's own number behind it, u a 32-bit
+ * value taken as it is, p a coordination point as the menus count them (uirep_point_number), the create's answer is predicted (UIREP_RET_ORDER), void returns nothing. */
 static const uirep_call_spec uirep_queue_specs[] = {
         {UIREP_H_CREATE3, "Isbbb",
          UIREP_RET_ORDER}, /* controllable, order definition, default, override, temporary */
@@ -75,7 +76,14 @@ static const uirep_call_spec uirep_queue_specs[] = {
         {UIREP_H_LOOP_CURRENT, "Iqbbk", UIREP_RET_VOID},
         {UIREP_H_RESET_LOOP, "I", UIREP_RET_VOID},
         {UIREP_H_FAILURE_REMOVE, "Iu", UIREP_RET_VOID}, /* the failure's ID, as X4 numbers it: no index */
-        {UIREP_H_FAILURE_DEFAULT, "I", UIREP_RET_VOID}};
+        {UIREP_H_FAILURE_DEFAULT, "I", UIREP_RET_VOID},
+        /* Coordination points: a ship waits at one until it is released. A point has a number, or it is an order's. */
+        {UIREP_H_POINT_SET, "Iopk", UIREP_RET_PREDICT}, /* the order, the point's number, check only */
+        {UIREP_H_POINT_REMOVE, "Io", UIREP_RET_VOID},
+        {UIREP_H_POINT_RELEASE, "p", UIREP_RET_VOID},
+        {UIREP_H_POINT_RELEASE_ORDER, "Io", UIREP_RET_VOID},
+        {UIREP_H_POINT_AUTO, "pbb", UIREP_RET_VOID}, /* released by itself: when all are there, when one is */
+        {UIREP_H_POINT_AUTO_ORDER, "Iobb", UIREP_RET_VOID}};
 static const uirep_call_spec *uirep_queue_spec_of(unsigned hook) {
     for (unsigned i = 0; i < sizeof(uirep_queue_specs) / sizeof(*uirep_queue_specs); i++) {
         if (uirep_queue_specs[i].hook == hook) {
@@ -94,6 +102,8 @@ static unsigned uirep_queue_length(const unsigned char *data, unsigned n) {
     for (unsigned i = 0; c->spec[i]; i++) {
         unsigned need = c->spec[i] == 'I'                        ? UIREP_REF
                         : c->spec[i] == 'q' || c->spec[i] == 'u' ? 4
+                        : c->spec[i] == 'p'                      ? 4
+                        : c->spec[i] == 'o'                      ? 12
                         : c->spec[i] == 'b'                      ? 1
                                                                  : 0;
         if (c->spec[i] == 's') {
@@ -144,7 +154,11 @@ static const struct {
         {0xaed115u,
          0xaed219u,
          {0x41, 0x0f, 0xb6, 0x6d, 0x31}}, /* movzx ebp,byte [r13+0x31]: rbx = the target, r13 = the element */
+        {0xde9c41u,
+         0xde9c4au,
+         {0x83, 0xfe, 0x18, 0x0f, 0x87}}, /* cmp esi,24; ja: has the point a name of its own? esi is used for its text only */
 };
+#define UIREP_LABEL_NUMBERED 0xde9d13u /* where that jump goes: the point is called by its number */
 static const struct {
     unsigned rva, size;
     const char *sha;
@@ -166,6 +180,7 @@ static const struct {
          "eec1c6e468a9a2dfa26dab7fd4915b96aea64f5d4a78d7c8d4afc1e48d32fa57"}, /* the UI's target writer */
         {0xaf1db0u, 0x1ccc,
          "bd760df9eaf2e6bb4203a012be153bdfef709853df591149f4f86cefa7e42eae"}, /* the weapon group keys */
+        {0xde9720u, 4339, "7aed70d49acef19d6d777a74b227271f79a43c7d096cf48e334182ea808e7ac8"}, /* the map's points */
         {UIREP_NUM_ORDERS, 0xae,
          "3986c71ab2b808b44a27f37c0e7ff3338b09f6a8057187ba5ea8c4a9eb133bd6"}, /* GetNumOrders */
         {0x1135bc0u, 0x300,
@@ -179,7 +194,7 @@ static int uirep_pins(void) {
         int ok = 1;
         for (unsigned i = 0; ok && i < UIREP_HOOKS; i++) {
             if (!(ok = hash_ok(X4P(uirep_hooks[i].rva), uirep_hooks[i].pin, uirep_hooks[i].sha) &&
-                       !memcmp(X4P(uirep_hooks[i].rva), uirep_hooks[i].bytes, uirep_hooks[i].prefix))) {
+                       !memcmp(X4P(uirep_hooks[i].rva), UIREP_HOOK_BYTES(i), uirep_hooks[i].prefix))) {
                 pin_failed_rva = uirep_hooks[i].rva;
             }
         }

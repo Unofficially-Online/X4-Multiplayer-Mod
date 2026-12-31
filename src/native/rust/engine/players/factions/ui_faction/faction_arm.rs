@@ -83,6 +83,7 @@ pub fn arm_using() -> bool {
     STATE.map_next.set(0);
     STATE.seq.set(0);
     STATE.token_seq.set(0);
+    STATE.pad.set(0);
     STATE.guess.set((0, 0, 0));
     STATE.hash.set(0);
     STATE.ring_head.set(0);

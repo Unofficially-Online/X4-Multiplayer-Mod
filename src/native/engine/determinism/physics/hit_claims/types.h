@@ -69,7 +69,8 @@ typedef struct {
 #define HIT_WINDOW 24u
 #define HIT_RING 64u
 #define HIT_SLOTS 8u
-#define HIT_STAGED_MAX 112u /* HIT_SLOTS * HIT_CLAIMS_MAX: what comes in at one tick */
+#define HIT_NAMED_MAX 32u /* beside them, the hits named by their shot's touch (hit_native/names.h) */
+#define HIT_STAGED_MAX 368u /* HIT_SLOTS * (HIT_CLAIMS_MAX + HIT_NAMED_MAX): what comes in at one tick */
 #define HIT_CONSUMED_CAP 4096u
 #define HIT_POINT_UNIT_MM 125
 #define HIT_TOLERANCE_MM 10000 /* 10 m: prediction error plus shape extent */

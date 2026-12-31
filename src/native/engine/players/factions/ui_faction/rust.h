@@ -20,9 +20,9 @@ int *x4uifac_state_uifac_armed(void);
 #define uifac_armed (*x4uifac_state_uifac_armed())
 volatile int64_t *x4uifac_state_uifac_captured(void);
 #define uifac_captured (*x4uifac_state_uifac_captured())
-uifac_claim (*x4uifac_state_uifac_claims(void))[43];
+uifac_claim (*x4uifac_state_uifac_claims(void))[57];
 #define uifac_claims (*x4uifac_state_uifac_claims())
-uint16_t (*x4uifac_state_uifac_guard_of(void))[43];
+uint16_t (*x4uifac_state_uifac_guard_of(void))[57];
 #define uifac_guard_of (*x4uifac_state_uifac_guard_of())
 uint64_t *x4uifac_state_uifac_hash(void);
 #define uifac_hash (*x4uifac_state_uifac_hash())
@@ -90,6 +90,10 @@ static inline int uifac_pass(uint64_t tick) {
 int x4uifac_uifac_pins(void);
 static inline int uifac_pins(void) {
     return x4uifac_uifac_pins();
+}
+void *x4uifac_uifac_unit_company(uint64_t number);
+static inline void *uifac_unit_company(uint64_t number) {
+    return x4uifac_uifac_unit_company(number);
 }
 void *x4uifac_uifac_player_faction(void);
 static inline void *uifac_player_faction(void) {

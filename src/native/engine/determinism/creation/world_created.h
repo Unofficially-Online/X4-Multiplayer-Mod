@@ -2,7 +2,8 @@
  * Saved IDs cover only imported objects; new ships, pilots and modules need keys every client agrees on.
  * Each boundary names the last frame's new objects by parent, class, macro and rank; the seal, the load's.
  * Turn on: native_gate_created_identities, _portable_created and _created_load = true, on in every session.
- * Limits: only MoveWorker creations get IDs; a full table, overflow or salt exhaustion stops the gate (96).
+ * Limits: only MoveWorker creations get IDs; a full live table, more than 2^24 notes or 2^18 new Components in one
+ * frame, or salt exhaustion stops the gate (96). A frame's list of notes grows as far as the frame needs.
  * History: docs/native/history/world_created.md */
 #ifndef X4MP_RUST_WORLD_CREATED /* the C module; Rust: src/native/rust/engine */
 
@@ -52,6 +53,10 @@
 
 static created_note_t *created_pending, *created_batch;
 static unsigned created_pending_count;
+static unsigned created_pending_room, created_batch_room; /* notes each list has memory for */
+static unsigned created_grown;    /* times a list got more memory */
+static unsigned created_most;     /* the most notes of one frame, and that frame */
+static uint64_t created_most_tick;
 static SRWLOCK created_pending_lock = SRWLOCK_INIT;
 #include "determinism/creation/world_created/c_shared.h" /* created_live, created_failures: both builds */
 static unsigned created_live_count;

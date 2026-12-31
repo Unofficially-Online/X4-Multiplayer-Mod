@@ -317,6 +317,7 @@
     npcBySector: new Map(),
     playerShipsBySector: new Map(),
     palette: {},
+    companyColors: {},   // a player's own company in the colour its player has now (/color)
     mode: 'galaxy',        // 'galaxy' | 'sector'
     activeSectorId: null,
     followSlot: null,
@@ -353,7 +354,7 @@
 
   function factionColor(fid) {
     const k = (fid || 'ownerless').toLowerCase();
-    return (state.palette[k] && state.palette[k].color) || '#475569';
+    return state.companyColors[k] || (state.palette[k] && state.palette[k].color) || '#475569';
   }
   function factionName(fid) {
     const k = (fid || 'ownerless').toLowerCase();
@@ -1353,6 +1354,10 @@
       const data = await resp.json();
       if (request !== liveRequest) return;
       state.live = data;
+      state.companyColors = {};
+      if (data.server?.mode === 'factions') {
+        for (const p of data.players || []) if (p.faction && p.color) state.companyColors[p.faction.toLowerCase()] = p.color;
+      }
       misses = 0;
     } catch (_) {
       if (disconnected && ++misses >= 3) disconnected(false);

@@ -129,3 +129,44 @@ well, and nothing is let go here either.
 The addresses are read out of the pinned body, so there is no new one. `X4MP_PROBE_HELPERS=1` works every scan out both
 ways and compares (`pscan_apart=` in PERF_ENGINE must stay 0); 0 is the inline run. Not played yet when this was
 written.
+
+## 2026-12-30: the answer after 300 steps, and at a save behind its step
+
+Everybody stood still now and then where a resource area looks for its next place. Measured in a game of three on one
+machine, step 5,829: the query asked for at 5,799 ran 7.2, 6.8 and 7.7 s on the three PCs' job threads, its answer was
+due 30 steps later, and the gate waited 2.3, 2.0 and 2.8 s for it. In 41 logs of players' games (7.1 million steps):
+1,380 queries, 23 waited for, 9.5 s in all, five of the games stood once for 0.5 to 2.1 s. Of the 96 queries whose
+rows those logs kept half took 12 ms and the longest 2.0 s; never were there more than three within 300 steps.
+
+So the answer is taken 300 steps after the request (6.5 s at 46 steps a second), the same step on every PC. The area
+fills some 6 s later than before; X4 alone fills it whenever its job thread is done.
+
+A save must hold neither a job nor an answer on its way (see 27 Dec above). Until now a PC opened a window when it
+heard of the save: from T - 6 on requests ran at once, and what was in flight was answered at T - 6. That hung on when
+the PC heard of it: one that heard later than T - 6 answered in another step than the others, and two saves close to
+each other made one long window, which a player who had just come in did not have. With ten times as long a flight
+that would have mattered ten times as often. Now only the save's own step counts (`areaj_save_at` notes it,
+`areaj_answer` acts on it): behind step T, before anything is written, every job in flight is waited for and answered
+in request order, at the step's time, its dice from its request's key. What is due in step T itself waits for the same
+place. A late join's save, a Resync's, the autosave, a player's and a milestone's all go this way, on every PC of the
+session, also on one whose own arming was refused; so the save's world and the world that plays on are one. X4's quit
+answers them before its own last save as well, and writes none when a search does not end in time (`quit_area_job`).
+A session that begins forgets the saves of the one before.
+
+Seen in the row AREA_JOBS: `waits=` (answers waited for, now meant to stay 0), `released=` (answers taken) and
+`at_save=` (of these, the ones answered behind a save's step; alike on every PC). In AREA_JOB_ROW `release` - `tick` is
+300, or less for one answered at a save; `wait_us` tells every wait, also one at a save. Not played yet when this was
+written.
+
+## 2026-12-30, the same night: 600 steps
+
+In a night game on a slow PC (21 steps a second, two clients) five of 13 searches ran for 5.0 to 10.3 s, the others
+for less than the 30 steps of then. 300 steps are 10 s at 30 steps a second and 6.5 s at 46: a session at its full pace would have stood for the
+rest of such a search. So the answer is taken 600 steps after the request, 20 s and 13 s.
+
+What it does to a save. A save falls into the time between request and answer twice as often as with 300, and answers
+at its step whatever is in flight. That costs time only when the job itself still runs, and how often that is does not
+hang on the 600: it does when the save's step falls into the job's own length. Then the save's stop is longer by what
+is left of the job on the slowest PC: 12 ms at most for half of them, 10.3 s for the longest one seen, asked for in
+the very step of the save; 30 s end the session (stop 259) as before. The same holds for a Resync's save and a join's.
+`wait_us` in the job's AREA_JOB_ROW says it, `waits=` does not count it.

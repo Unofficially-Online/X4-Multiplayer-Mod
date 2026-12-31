@@ -12,8 +12,8 @@ use x4::{Address, CText};
 use super::state::STATE;
 use super::types::*;
 use super::{
-    jobs_apply, lua_export, posts_apply, requests_filter, rows_write, sites_arm, sites_restore, status_write,
-    window_set,
+    jobs_apply, lua_export, posts_apply, requests_filter, rows_write, saves_note, sites_arm, sites_restore,
+    status_write,
 };
 
 /// X4's JobThreadManager::QueueJob(manager, callback, payload, category, priority) (C's areaj_queue_fn).
@@ -39,14 +39,13 @@ x4::c_api! {
         areaj_row_tail: Volatile<i64> = STATE.row_tail;
         areaj_defer_on: c_int = STATE.defer_on;
         areaj_post_installed: c_int = STATE.post_installed;
-        areaj_win_from: u64 = STATE.window_from;
-        areaj_win_to: u64 = STATE.window_to;
+        areaj_saves: [u64; 8] = STATE.saves;
         areaj_deferred: u64 = STATE.deferred;
         areaj_released: u64 = STATE.released;
         areaj_waits: u64 = STATE.waits;
         areaj_wait_us: u64 = STATE.wait_us;
         areaj_wait_max_us: u64 = STATE.wait_max_us;
-        areaj_window_inline: u64 = STATE.window_inline;
+        areaj_at_save: u64 = STATE.at_save;
         areaj_full: u64 = STATE.full;
         areaj_bg_failed: Volatile<i64> = STATE.bg_failed;
         areaj_posts_kept: Volatile<i64> = STATE.posts_kept;
@@ -80,7 +79,9 @@ x4::c_api! {
         fn areaj_release(tick: u64, timeout_ms: c_uint) -> c_int = flag(posts_apply::posts_apply(tick, timeout_ms));
         fn areaj_settle(tick: u64) = posts_apply::posts_settle(tick);
         fn areaj_in_flight() -> c_uint = posts_apply::in_flight();
-        fn areaj_window_at(save_tick: u64, now: u64) = window_set::window_set(save_tick, now);
+        fn areaj_answer(tick: u64, timeout_ms: c_uint) -> c_int = flag(posts_apply::posts_answer(tick, timeout_ms));
+        fn areaj_save_at(save_tick: u64, now: u64) = saves_note::save_note(save_tick, now);
+        fn areaj_save_due(tick: u64) -> c_int = flag(saves_note::save_due(tick));
         fn areaj_restore() = sites_restore::sites_restore();
         fn areaj_status(out: *mut c_char, capacity: usize) -> c_int = {
             let mut row = x4::Row::begin_c(out, capacity);
@@ -139,7 +140,7 @@ x4::c_api! {
         AREAJ_DOMAIN = DOMAIN;
         AREAJ_DEFER_TICKS = DEFER_TICKS;
         AREAJ_DEFER_MAX = DEFER_MAX;
-        AREAJ_WINDOW_BEFORE = WINDOW_BEFORE_TICKS;
+        AREAJ_SAVES = SAVES;
         AREAJ_JOIN_MS = JOIN_MS;
         AREAJ_STOP_REASON = STOP_REASON;
         AREAJ_PAYLOAD = PAYLOAD_BYTES;

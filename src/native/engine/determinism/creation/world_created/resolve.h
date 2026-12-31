@@ -382,6 +382,9 @@ static int created_resolve(uint64_t tick, const created_note_t *batch, unsigned 
             created_row(CREATED_ROW_FOREIGN, (uint32_t)tick, 0, 0, type, 0, batch[i].thread, object);
             continue;
         }
+        if (n == CREATED_PENDING) {
+            return created_fail("kept_full");
+        }
         created_candidate_t *c = &created_candidates[n];
         char name[96];
         *c = (created_candidate_t){.runtime = runtime, .object = (uintptr_t)object, .type = type};
@@ -451,8 +454,15 @@ static int created_frame_with(uint64_t tick, world_hash_find_fn find, void *map)
     unsigned count = created_pending_count;
     created_pending = created_batch;
     created_batch = batch;
+    unsigned room = created_pending_room;
+    created_pending_room = created_batch_room;
+    created_batch_room = room;
     created_pending_count = 0;
     ReleaseSRWLockExclusive(&created_pending_lock);
+    if (count > created_most) {
+        created_most = count;
+        created_most_tick = tick;
+    }
     if (InterlockedCompareExchange64(&created_pending_overflow, 0, 0)) {
         return created_fail("pending_overflow");
     }

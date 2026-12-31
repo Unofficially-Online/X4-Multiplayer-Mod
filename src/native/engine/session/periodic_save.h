@@ -282,11 +282,14 @@ static int psave_hashing(void) {
  * MoveWorker parked, or held at its owed pathing join), as the save of step `completed` under its own name,
  * no older save dropped; else cancelled with its reason. Then every hashing job waited for, at most
  * PSAVE_QUIT_WAIT_MS. One EXIT_NOTE row in the crash note when anything was armed or hashing. */
+static int areaj_answer(uint64_t tick, unsigned timeout_ms); /* determinism/threads/area_jobs.h */
 static int psave_quit(int held, uint64_t completed) {
     const ULONGLONG start = GetTickCount64();
     int outcome = PSAVE_QUIT_NONE;
     if (psave.state == PSAVE_ARMED) {
-        if (held && completed) {
+        if (held && completed && !areaj_answer(completed, PSAVE_QUIT_WAIT_MS)) {
+            psave_fail("quit_area_job"); /* no save with an area job in flight in it */
+        } else if (held && completed) {
             psave.tick = completed;
             psave.drop = 0;
             snprintf(psave.name, sizeof(psave.name), "s%llu", (unsigned long long)completed);

@@ -125,6 +125,7 @@ pub fn write_status(row: &mut Row) -> i32 {
     row.append_u64(reserved.map(|target| STATE.display_target.at(target)).sum());
     row.u64("reservedlooks", c_api::reserved_looks());
     row.u64("reservedleft", c_api::reserved_left());
+    row.u64("early", STATE.early.get());
     row.end()
 }
 

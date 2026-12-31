@@ -47,14 +47,18 @@ pub fn step_time() -> f64 {
     if block.is_null() { 0.0 } else { block.offset(thread_state::GAME_TIME).load_plain() }
 }
 
-/// Call the original collector with the builder's view and restore the main view after timing it.
+/// Call the original collector with the builder's view and the step's game time, and restore the thread's own after timing it.
+/// The main thread's clock is as old as the last picture it drew: a server draws none, or one in many steps, and what moves
+/// on the object stood elsewhere there.
 fn collect(block: Address, scratch: Address) -> u64 {
     let view = c::builder_view();
     let selector = block.offset(thread_state::VIEW_SELECTOR);
+    let clock = block.offset(thread_state::GAME_TIME);
     let saved = (!block.is_null()).then(|| {
-        let previous = selector.load_plain::<i32>();
-        c::set_main_view(previous);
+        let previous = (selector.load_plain::<i32>(), clock.load_plain::<f64>());
+        c::set_main_view(previous.0);
         selector.store_plain(view.max(0));
+        clock.store_plain(c::game_time());
         previous
     });
     let start = os::performance_counter();
@@ -63,8 +67,9 @@ fn collect(block: Address, scratch: Address) -> u64 {
     COLLECTOR.store(0, Ordering::Release);
     let end = os::performance_counter();
     let micros = requests_read::micros(start, end, os::performance_frequency());
-    if let Some(previous) = saved {
-        selector.store_plain(previous);
+    if let Some((view, time)) = saved {
+        selector.store_plain(view);
+        clock.store_plain(time);
     }
     micros
 }

@@ -1,0 +1,60 @@
+X4 ONLINE SERVER, @LABEL@, for X4 Online @VERSION@
+
+A PC that holds your game while nobody plays on it. Your friends come and go with the ordinary X4 Online @VERSION@:
+they install nothing new. The server is an X4 that draws nothing, so it needs no graphics card. This is a TEST version.
+
+YOU NEED
+- Windows 10, 11 or Windows Server with its desktop, 64 bit, with 16 GB of memory, 6 processors and 60 GB of free disk. No
+  graphics card, no open port, no administrator, nothing else to install. A small rented server that shares its processors is
+  too slow for a big world. (Linux and Mac: below.)
+- The newest X4: Foundations 9.00 on that PC. From GOG it starts without signing in. From Steam it needs Steam running and
+  signed in there, and Steam lets an account play X4 on one PC at a time.
+
+SET IT UP
+1. Unpack this folder where you may write, for example C:\X4-Online-Server.
+2. Close X4 on that PC, then start "START SERVER". (Windows may warn of an unknown publisher: More info, Run anyway. If its
+   firewall asks, Cancel is fine: everything goes through our lobby server.) The first time it asks where X4 is, how many
+   friends, one company for all or a company each, which mods, a name, who may join, and whether problem reports are sent.
+3. Wait 5 to 10 minutes for the first world. Then the window shows the JOIN CODE. Send it to your friends: Multiplayer page,
+   Join, the code. The window may be closed; the server runs on. Do not sign out of Windows (closing a remote desktop is fine).
+
+EVERY DAY
+- "FRESH START" every 6 to 8 hours with 16 GB of memory, once a day with 32 GB. X4 takes up to 1 GB more each hour, and only
+  a new start gives it back. It saves, ends and starts again in about 4 minutes, with the same join code.
+- "STOP SERVER" saves and ends: tell your friends first. "START SERVER" goes on; after more than 2 minutes with a new code.
+- "SETTINGS" asks the questions again, shows who holds which place, and lets one go. "NEW GAME" (close X4 first) begins
+  another world with the companies and mods chosen there; the old one stays in its saves.
+- If your friends read "Out of sync", their games differ, and at a server nobody mends that by himself: press FRESH START.
+
+GOOD TO KNOW
+- Speed on 6 processors of a rented EPYC server: 76 steps a second in a new game, 35 in a big late world; below 20 is no fun.
+- Nobody presses Resync at a server. A friend whose page asks for it, or whose line was cut, leaves and presses Join again.
+- The world goes on while nobody is there: factions fight, stations trade, missions run out. The ship you sat in cannot be
+  destroyed while you are away, but only from the next common load on. Your other ships and stations are not protected.
+- The game saves itself every 15 minutes. If X4 crashes, the server starts it again; if Windows does, press START SERVER.
+- A join makes everybody load together once: 2 to 5 minutes. A dead line holds all up 30 seconds, while loading 3 minutes.
+- A friend's place stays theirs, known by their name (keep it). New friends get places nobody has played, seven people in
+  all; then let one go in SETTINGS: the next new friend gets its ship and all else it has.
+- Mods: into X4's extensions folder there before NEW GAME (GOG: copied from a PC that has the mod). Every friend needs the
+  same files. Best are mods that add ships or wares; those that work for "the player" do little: nobody sits at the server.
+- Saves and logs lie in app\repo\.local\runs; old ones go by themselves, never saves made by hand. Your X4 folder stays as is.
+
+HOW MUCH OF THIS IS SHOWN
+Longest test: 1 hour 51 minutes on Windows 10 with GOG's X4, graphics card unused: two friends came, fought, fell out and came
+back, with two FRESH STARTs, all in step. A program played, no person yet. Not tried: Steam's X4, a friend's graphics card,
+longer play. Please tell us in words, no file: what happened, when (your clock), how many friends, Windows, Linux or Mac, Steam
+or GOG, "@VERSION@, @LABEL@". Please do not post window.log anywhere: it holds your friends' names, maybe addresses.
+
+LINUX (the Windows X4 through Proton; X4 from Steam, Heroic or Lutris; tried on Ubuntu with GOG's X4 and Proton 11)
+Unpack the .tar.gz, then in a terminal: ./server.sh start. The other words are stop, fresh, settings and new. It needs python3
+(3.10 or newer) and, without a screen, the package xvfb. If X4 or Proton is not found: the first lines of server.sh.
+
+MAC (CrossOver 26 or newer) - NOBODY HAS RUN THIS ON A MAC YET
+X4 has to be in a CrossOver bottle, up to date; it need not show a picture there. Unpack the .tar.gz, open Terminal, type
+"bash ", drag server-mac.command into it, Return. Same words as Linux. Tried with Wine on Linux only: tell us how far it came.
+
+TAKE IT AWAY
+STOP SERVER (it also clears x4ls-lanes\c7 on X4's drive), then delete this folder and Documents\Egosoft\X4\45857 (Mac: also
+C:\X4-Online-Server in the bottle). If x4ls-lanes\c7 stays, START and STOP once more; no script: it links into X4's folders.
+
+An unofficial fan project, not affiliated with or supported by Egosoft. No file of X4 is in this package.

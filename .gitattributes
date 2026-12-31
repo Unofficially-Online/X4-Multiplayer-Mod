@@ -3,3 +3,6 @@ tools/mac/* text eol=lf
 # The Linux package's shell scripts run on Linux: LF in every checkout and in git archive (the release kit), also on
 # Windows with core.autocrlf (a CR after #!/bin/sh stops them).
 tools/linux/* text eol=lf
+# The server package (tools/make_server_package.py): the same for its two starters.
+tools/server_package/*.sh text eol=lf
+tools/server_package/*.command text eol=lf

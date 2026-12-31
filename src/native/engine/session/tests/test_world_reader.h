@@ -329,6 +329,31 @@ static void test_world_reader_equivalence(void) {
                world_view_left == left + 4);
         assert(!world_view_anchor);
     }
+    /* The HUD's anchor, wherever X4 hung it last: it had a wreck's mark on one PC alone (31 Dec 2026).
+     * A thing of the same class with another controller keeps its mark in the count. */
+    {
+        static unsigned char controller[0x40];
+        char state[384];
+        wcr_fixture();
+        wcr_reset();
+        *(void **)wcr_static = X4P(X4_RVA_POSITIONAL_VTABLE);
+        *(void **)(wcr_static + 0x70) = NULL;
+        *(void **)(wcr_static + 0x200) = controller;
+        *(void **)controller = X4P(X4_RVA_UI_ANCHOR_CONTROLLER_VTABLE);
+        *(unsigned *)(wcr_static + 0x68) = 0;
+        const uint64_t left = world_view_left;
+        assert(world_hash_capture_with(1, 1, wcr_find) &&
+               strstr(world_hash_summary, "tick=1 objects=7 present=5 ") && world_view_left == left + 1);
+        strcpy(state, strchr(world_hash_state + strlen("WORLD_IMPORTED_1:"), ':'));
+        *(unsigned *)(wcr_static + 0x68) = 1;
+        assert(world_hash_capture_with(2, 1, wcr_find) && strstr(world_hash_summary, " present=5 changed=0 ") &&
+               !strcmp(state, strchr(world_hash_state + strlen("WORLD_IMPORTED_1:"), ':')));
+        *(void **)(wcr_static + 0x200) = wcr_ship_controller;
+        assert(world_hash_capture_with(3, 1, wcr_find) && strstr(world_hash_summary, " present=6 changed=1 "));
+        *(unsigned *)(wcr_static + 0x68) = 0;
+        assert(world_hash_capture_with(4, 1, wcr_find) && strstr(world_hash_summary, " present=6 changed=1 ") &&
+               world_view_left == left + 2);
+    }
 #ifdef X4MP_RUST_WORLD_HASH
     extern void x4whash_sha_close_c(void);
     x4whash_sha_close_c();

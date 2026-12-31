@@ -53,6 +53,8 @@ int *x4uics_state_uics_seen_position(void);
 #define uics_seen_position (*x4uics_state_uics_seen_position())
 int *x4uics_state_uics_ran(void);
 #define uics_ran (*x4uics_state_uics_ran())
+int *x4uics_state_uics_did(void);
+#define uics_did (*x4uics_state_uics_did())
 uint32_t *x4uics_state_uics_last(void);
 #define uics_last (*x4uics_state_uics_last())
 uint64_t (*x4uics_state_uics_shadow(void))[20];
@@ -139,6 +141,12 @@ volatile int64_t *x4uics_state_uics_bomb_applied(void);
 #define uics_bomb_applied (*x4uics_state_uics_bomb_applied())
 volatile int64_t *x4uics_state_uics_bomb_stale(void);
 #define uics_bomb_stale (*x4uics_state_uics_bomb_stale())
+volatile int64_t *x4uics_state_uics_switch_applied(void);
+#define uics_switch_applied (*x4uics_state_uics_switch_applied())
+volatile int64_t *x4uics_state_uics_switch_stale(void);
+#define uics_switch_stale (*x4uics_state_uics_switch_stale())
+volatile int64_t *x4uics_state_uics_switch_refused(void);
+#define uics_switch_refused (*x4uics_state_uics_switch_refused())
 int (*(*x4uics_state_uics_lua_original(void)))(void *);
 #define uics_lua_original (*x4uics_state_uics_lua_original())
 int (*(*x4uics_state_uics_zone_test(void)))(uint8_t *);
@@ -191,6 +199,10 @@ static inline const char *uics_crate_run(unsigned slot, unsigned char *object) {
 int x4uics_uics_is_bomb(uint32_t klass);
 static inline int uics_is_bomb(uint32_t klass) {
     return x4uics_uics_is_bomb(klass);
+}
+int x4uics_uics_is_switch(uint32_t klass);
+static inline int uics_is_switch(uint32_t klass) {
+    return x4uics_uics_is_switch(klass);
 }
 int x4uics_uics_under(const uint8_t *component, const uint8_t *ship);
 static inline int uics_under(const uint8_t *component, const uint8_t *ship) {
@@ -419,6 +431,10 @@ static inline int uics_event_ok(unsigned slot, unsigned op, const uint8_t *data,
 int x4uics_uics_bomb_run(unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass, const char **why);
 static inline int uics_bomb_run(unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass, const char **why) {
     return x4uics_uics_bomb_run(slot, runtime, name, action, klass, why);
+}
+int x4uics_uics_switch_run(unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass, const char **why);
+static inline int uics_switch_run(unsigned slot, uint64_t runtime, const char *name, unsigned action, uint32_t klass, const char **why) {
+    return x4uics_uics_switch_run(slot, runtime, name, action, klass, why);
 }
 int x4uics_uics_run(unsigned slot, const uint8_t *data, const char **why);
 static inline int uics_run(unsigned slot, const uint8_t *data, const char **why) {

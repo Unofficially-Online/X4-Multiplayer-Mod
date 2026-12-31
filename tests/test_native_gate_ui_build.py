@@ -104,11 +104,13 @@ class ClaimTests(unittest.TestCase):
     def test_every_claim_is_an_inventoried_ffi_entry_no_other_family_covers(self):
         rows = claims()
         self.assertEqual(len(rows), int(len(re.findall(r'\{"\w+",UIREP_FAMILY_', code(BUILD_H, True)))))
-        self.assertEqual(len(rows), 39)   # 29 + the station plan commit and CancelConstruction (test_native_gate_ui_construct.py) + 7 boarding + SetPaintModLocked
+        # 29 + the station plan commit and CancelConstruction (test_native_gate_ui_construct.py) + 7 boarding + SetPaintModLocked + SetFleetUnitLoadout
+        self.assertEqual(len(rows), 40)
         for c in rows:
             entry = inv.INVENTORY.get(('ffi', c['name']))
             self.assertIsNotNone(entry, c['name'])
-            self.assertIn(entry[1], ('build', 'assets', 'trade', 'conflict') if 'Boarding' in c['name'] else ('build', 'assets', 'trade'), c['name'])
+            more = ('conflict',) if 'Boarding' in c['name'] else ('fleet',) if 'FleetUnit' in c['name'] else ()
+            self.assertIn(entry[1], ('build', 'assets', 'trade') + more, c['name'])
             self.assertEqual(entry[2], 0, c['name'])
         names = {c['name'] for c in rows}
         # Stay refused (report: the new NPC is read at once; the build method is the trade family's; a delivery's trade deal ID).
@@ -150,7 +152,7 @@ class ClaimTests(unittest.TestCase):
     @unittest.skipUnless(FFI_H.is_file(), 'x4-re data/x4_ffi.h not at hand')
     def test_every_spec_matches_the_stock_prototype(self):
         text = FFI_H.read_text(encoding='utf-8', errors='replace')
-        letters = {'UniverseID': 'IiBQ', 'BuildTaskID': 'tuK', 'NPCSeed': 'u', 'int64_t': 'u', 'bool': 'bk', 'const char*': 'sz',
+        letters = {'UniverseID': 'IiBQ', 'BuildTaskID': 'tuK', 'FleetUnitID': 'U', 'NPCSeed': 'u', 'int64_t': 'u', 'bool': 'bk', 'const char*': 'sz',
                    'UIPosRot': 'P', 'Coord3D': 'C', 'UILoadout2': 'L', 'CrewTransferInfo2': 'T', 'AddBuildTask6Container*': 'X',
                    'GenericActor': 'G', 'NPCSeed*': 'N', 'CrewTransferContainer*': 'R', 'uint32_t': 'nu',
                    'uint32_t*': 'W', 'int32_t*': 'w'}
@@ -1071,7 +1073,8 @@ class StationMenuTests(unittest.TestCase):
         for entry in ('InteractMenu.buttonAssignCommander', 'InteractMenu.orderAssignCommander'):
             self.assertTrue(check(K, entry, orders + queue), entry)
             self.assertFalse(check(K, entry, orders), entry)
-        for entry in ('InteractMenu.buttonRemoveAssignment', 'MapMenu.buttonRemoveAssignment'):
+        for entry in ('InteractMenu.buttonRemoveAssignment', 'MapMenu.buttonRemoveAssignment',
+                      'InteractMenu.buttonAssignFleetUnitCommander', 'InteractMenu.buttonChangeFleetUnitAssignment'):
             self.assertTrue(check(K, entry, orders + queue + faction), entry)
             self.assertFalse(check(K, entry, orders + queue), entry)
         guard = K.GUARDS.InteractMenu.buttonAssignCommander
@@ -1093,6 +1096,27 @@ class StationMenuTests(unittest.TestCase):
         self.assertIsNone(guard(menu(None, None, lua.eval('{{component=11},{component=12}}')), 'attack'))
         self.assertEqual(guard(menu(None, None, lua.eval('{{component=11},{fleetunit=3}}')), 'attack'), 'fleet_unit')
         self.assertEqual(guard(menu(None, None, None), 'attack'), 'fleet_unit')          # no GetCommander to read here
+        # a lost ship that waits to be built again and the position defence: refused where the gate does not claim their
+        # calls, else X4's own way
+        entries = [K.GUARDS.InteractMenu[name] for name in ('buttonAssignCommander', 'buttonChangeAssignment',
+                                                            'buttonAssignFleetUnitCommander', 'buttonChangeFleetUnitAssignment')]
+        unit = menu(1, ships, lua.eval('{{component=11},{fleetunit=3}}'))
+        self.assertEqual({guard(unit, 'attack') for guard in entries}, {'fleet_unit'})
+        self.assertEqual({guard(unit, 'positiondefence') for guard in entries}, {'position_defence'})
+        lua.execute('X4LAN_UI_FACTION=X4LAN_UI_FACTION or {};X4LAN_UI_FACTION.whole=true')
+        self.assertEqual({guard(unit, 'attack') for guard in entries}, {None})
+        self.assertIsNone(entries[1](menu(None, None, None), 'attack'))
+        self.assertEqual({guard(shown, 'positiondefence') for guard in entries for shown in (unit, menu(None, ships, None))}, {None})
+
+    def test_a_formation_is_open_where_the_gate_claims_it(self):
+        lua, _ = lua_client()
+        K = lua.eval('X4LAN_UI_BUILD_CORE')
+        guards = K.GUARDS.InteractMenu.buttonFormationShape, K.GUARDS.MapMenu.dropdownBehaviourFormation
+        self.assertEqual([list(K.UNBLOCK[entry].values()) for entry in ('InteractMenu.buttonFormationShape', 'MapMenu.dropdownBehaviourFormation')],
+                         [['faction'], ['faction']])
+        self.assertEqual([guard(None, 'delta') for guard in guards], ['formation', 'formation'])
+        lua.execute('X4LAN_UI_FACTION=X4LAN_UI_FACTION or {};X4LAN_UI_FACTION.whole=true')
+        self.assertEqual([guard(None, 'delta') for guard in guards], [None, None])
 
 
 class LongTransferTests(unittest.TestCase):

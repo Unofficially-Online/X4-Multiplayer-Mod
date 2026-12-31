@@ -7,7 +7,7 @@
       VERSION                               the release number
       kit/                                  the release kit, byte for byte: the same files as the Windows installer's
                                             (the same gate DLL and release id, so Linux and Windows players of one
-                                            release play together; python/ is Windows' and unused on Linux)
+                                            release play together; python/ is Windows': on Linux only workshop.py uses it)
 
 The kit must match its manifest (make_release_kit.verify), and with --expect-release its release id must be that one
 (the release workflow passes the id of the kit the MSI was made from). The archive is reproducible: files sorted, owner

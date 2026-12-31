@@ -22,7 +22,7 @@ static unsigned char *test_uirep_post_ship(unsigned k) {
     return k <= PILOT_SLOTS ? test_uirep_post[k] : NULL;
 }
 static __attribute__((aligned(16))) unsigned char test_uirep_player[0x7000], test_uirep_ship[0x400],
-        test_uirep_target[0x100], test_uirep_element[0x100];
+        test_uirep_target[X4_OFF_CONTROLLABLE_ORDERS + 0x20], test_uirep_element[0x100];
 static unsigned char test_uirep_offset_seen[UIREP_OFFSET];
 static void test_uirep_log(char what, void *a, uint64_t b, uint64_t c) {
     assert(test_uirep_call_count < 128);
@@ -2367,6 +2367,189 @@ static void test_ui_replay(void) {
         memset(uirep_ring, 0, sizeof(uirep_ring));
         test_uirep_call_count = 0;
     }
+    /* Coordination points (row 317): the six calls X4's menus make for them are captured and run on every client. An order is
+     * named by its own number: when orders before it are over until the click runs, it is still the one that was meant. */
+    {
+        const uint64_t ship = 28673;
+        unsigned saved_families = uirep_families, saved_capture = pstk_capture_slot;
+        unsigned char *const at_orders = test_uirep_target + X4_OFF_CONTROLLABLE_ORDERS, orders[3][0x20];
+        unsigned char *queue[3] = {orders[0], orders[1], orders[2]}, *span[2] = {(unsigned char *)queue,
+                                                                                   (unsigned char *)(queue + 3)};
+        const uint64_t numbers[3] = {0x111, 0x222, 0x333};
+        uirep_queue_head = uirep_queue_count = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        memset(orders, 0, sizeof(orders));
+        for (unsigned i = 0; i < 3; i++) {
+            memcpy(orders[i] + X4_OFF_AI_ORDER_ID, &numbers[i], 8);
+        }
+        memcpy(at_orders, span, sizeof(span));
+        assert(uirep_order_number(ship, 2) == 0x222 && !uirep_order_number(ship, 0) && !uirep_order_number(ship, 4));
+        assert(uirep_order_place(ship, 2, 0x222) == 2 && uirep_order_place(ship, 1, 0x333) == 3 &&
+               !uirep_order_place(ship, 1, 0x444) && !uirep_order_place(ship, 1, 0));
+        uirep_families = UIREP_FAMILY_QUEUE;
+        pstk_capture_slot = 2;
+        uirep_queue_reset();
+        for (unsigned i = UIREP_H_POINT_SET; i <= UIREP_H_POINT_AUTO_ORDER; i++) {
+            uirep_fn.forward[i] = test_uirep_queue_fwd;
+        }
+        test_uirep_call_count = 0;
+        test_uirep_queue_answer = 1;
+        uirep_ui_depth = 1;
+        /* The menu's question (check only) goes to X4 at once and is nobody else's. */
+        assert(uirep_guard_point_set(ship, 2, 7, 1, 0, 0, 0, 0) == 1 && test_uirep_count('Q') == 1 && !uirep_queue_count);
+        /* The call itself is answered by X4's own check; the rest of a register is not part of the point's number. */
+        assert(uirep_guard_point_set(ship, 2, (UINT64_C(3) << 40 | 7), 0, 0, 0, 0, 0) == 1 &&
+               test_uirep_count('Q') == 2 && test_uirep_call_args[3] == 1 && uirep_queue_count == 1);
+        assert(!uirep_guard_point_remove(ship, 3, 0, 0, 0, 0, 0, 0) && !uirep_guard_point_release(7, 0, 0, 0, 0, 0, 0, 0) &&
+               !uirep_guard_point_release_order(ship, 1, 0, 0, 0, 0, 0, 0) &&
+               !uirep_guard_point_auto(7, 1, 0, 0, 0, 0, 0, 0) &&
+               !uirep_guard_point_auto_order(ship, 2, 0, 1, 0, 0, 0, 0) &&
+               !uirep_guard_point_remove(ship, 4, 0, 0, 0, 0, 0, 0) && /* an order made in this same breath */
+               test_uirep_count('Q') == 2 && uirep_queue_count == 7 && uirep_q_captured == 7);
+        uirep_ui_depth = 0;
+        length = uirep_take(421, UIREP_SECTION_MAX, section);
+        assert(length && section[3] == 7);
+        /* Meanwhile the first order is over, and the one of the last click got place 3 on every client. */
+        span[0] = (unsigned char *)(queue + 1);
+        memcpy(at_orders, span, sizeof(span));
+        uirep_q_alias *al = &uirep_q_aliases[uirep_q_alias_count++ % UIREP_Q_ALIASES];
+        *al = (uirep_q_alias){.slot = 2, .ctl = ship, .predicted = 4, .real = 3, .seq = 99};
+        static const struct {
+            uint32_t hook;
+            int ran;
+            uint64_t args[4];
+            const char *what;
+        } points[7] = {
+                {UIREP_H_POINT_SET, 1, {28673, 1, 7, 0}, "SetOrderSyncPointID=1"},
+                {UIREP_H_POINT_REMOVE, 1, {28673, 2, 0, 0}, "RemoveOrderSyncPointID"},
+                {UIREP_H_POINT_RELEASE, 1, {7, 0, 0, 0}, "ReleaseOrderSyncPoint"},
+                {UIREP_H_POINT_RELEASE_ORDER, 0, {0}, "ReleaseOrderSyncPointFromOrder order_gone"},
+                {UIREP_H_POINT_AUTO, 1, {7, 1, 0, 0}, "SetSyncPointAutoRelease"},
+                {UIREP_H_POINT_AUTO_ORDER, 1, {28673, 1, 0, 1}, "SetSyncPointAutoReleaseFromOrder"},
+                {UIREP_H_POINT_REMOVE, 1, {28673, 3, 0, 0}, "RemoveOrderSyncPointID"},
+        };
+        char what[96];
+        unsigned at = UIREP_HEAD;
+        for (unsigned i = 0; i < 7; i++) {
+            const int before = (int)test_uirep_count('Q');
+            assert(section[at] == UIREP_OP_QUEUE && section[at + 2] == points[i].hook);
+            assert(uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) == points[i].ran &&
+                   !strcmp(what, points[i].what) && (int)test_uirep_count('Q') == before + points[i].ran);
+            assert(!points[i].ran || !memcmp(test_uirep_call_args, points[i].args, sizeof(points[i].args)));
+            at += 2u + section[at + 1];
+        }
+        assert(at == length && uirep_q_calls == 6 && uirep_q_skipped == 1);
+        /* A company each: X4 has one set of points, player 1's company would release player 2's ships. So each has its band in it,
+         * and its player's menus go on counting from 1. */
+        {
+            void *(*const owner_was)(void *) = uitrade_owner_fn;
+            unsigned char *(*const anchor_was)(void) = fpres_anchor_test;
+            unsigned char *const node = test_uirep_companies, *const theirs = node + FPRES_N_FACTION;
+            memset(test_uirep_companies, 0, sizeof(test_uirep_companies));
+            test_uirep_company(theirs, "x4lan_player2");
+            memcpy(node + FPRES_N_KEY, theirs + FPRES_F_HASH, 8);
+            memcpy(test_uirep_anchor() + FPRES_N_LEFT, &node, 8);
+            unsigned char *const second = test_uirep_companies + 0x300;
+            test_uirep_company(second + FPRES_N_FACTION, "x4lan_player3");
+            memcpy(second + FPRES_N_KEY, second + FPRES_N_FACTION + FPRES_F_HASH, 8);
+            uint64_t keys[2]; /* the tree's order: smaller to the left */
+            memcpy(&keys[0], node + FPRES_N_KEY, 8);
+            memcpy(&keys[1], second + FPRES_N_KEY, 8);
+            memcpy(node + (keys[1] < keys[0] ? FPRES_N_LEFT : FPRES_N_RIGHT), &second, 8);
+            fpres_anchor_test = test_uirep_anchor;
+            uitrade_owner_fn = test_uirep_owner;
+            test_uirep_owned_by = theirs;
+            assert(!uitrade_companies_differ() && uitrade_company_keep(1, "x4lan_player2") == 1 &&
+                   !uitrade_companies_differ() && uitrade_company_keep(2, "x4lan_player2") == 1 &&
+                   !uitrade_companies_differ()); /* one shared company, whatever its name */
+            assert(uitrade_company_keep(2, "x4lan_player3") == 1 && uitrade_companies_differ());
+            assert(uitrade_company_number(1) == 2 && uitrade_company_number(2) == 3 && uitrade_company_number(3) == -1);
+            const LONG64 captured = uirep_q_captured;
+            uirep_ui_depth = 1;
+            assert(!uirep_guard_point_release(7, 0, 0, 0, 0, 0, 0, 0) && uirep_q_captured == captured + 1);
+            pstk_capture_slot = 3; /* a player without a company among those who have one: nothing happens */
+            assert(!uirep_guard_point_release(7, 0, 0, 0, 0, 0, 0, 0) && uirep_q_captured == captured + 1);
+            pstk_capture_slot = 2;
+            /* X4 is asked about the company's own point: before the click, and by the menus that show it. */
+            assert(uirep_guard_point_set(ship, 1, 7, 1, 0, 0, 0, 0) == 1 && test_uirep_call_args[2] == 3007);
+            uirep_ui_depth = 0;
+            for (unsigned i = UIREP_H_POINT_COUNT; i <= UIREP_H_POINT_PICKED; i++) {
+                uirep_fn.forward[i] = test_uirep_queue_fwd;
+            }
+            assert(uirep_point_count(7, 1, 0, 0, 0, 0, 0, 0) == 1 && test_uirep_call_args[0] == 3007 &&
+                   test_uirep_call_args[1] == 1 && uirep_point_auto_read(7, 0, 0, 0, 0, 0, 0, 0) == 1 &&
+                   test_uirep_call_args[0] == 3007 && !test_uirep_call_args[1]);
+            test_uirep_owned_by = second + FPRES_N_FACTION; /* the ship is the asking player's own */
+            uint32_t info[8] = {3007, 0xaaaaaaaau, 5};
+            assert(uirep_point_info(ship, 1, (uint64_t)(uintptr_t)info, 0, 0, 0, 0, 0) == 1 && info[0] == 7 &&
+                   info[1] == 0xaaaaaaaau && info[2] == 5);
+            info[0] = 2007; /* the own ship at a point of another band, from a save: it can be taken off */
+            assert(uirep_point_info(ship, 1, (uint64_t)(uintptr_t)info, 0, 0, 0, 0, 0) == 1 && info[0] == 7);
+            test_uirep_owned_by = theirs; /* a friend's ship is at no point, whatever its number */
+            static const uint32_t friends[3] = {2007, 3007, 0};
+            for (unsigned i = 0; i < 3; i++) {
+                info[0] = friends[i];
+                assert(!uirep_point_info(ship, 1, (uint64_t)(uintptr_t)info, 0, 0, 0, 0, 0) && !info[0]);
+            }
+            static const uint32_t picked[5][2] = {{3007, 7}, {2007, 0}, {7, 0}, {0, 0}, {3010, 10}}; /* a friend's: none */
+            for (unsigned i = 0; i < 5; i++) {
+                test_uirep_queue_answer = picked[i][0];
+                assert(uirep_point_picked(1, 0, 0, 0, 0, 0, 0, 0) == picked[i][1]);
+            }
+            test_uirep_queue_answer = 0; /* X4 does not know the order: its answer is left as it is */
+            info[0] = 3007;
+            assert(!uirep_point_info(ship, 1, (uint64_t)(uintptr_t)info, 0, 0, 0, 0, 0) && info[0] == 3007);
+            test_uirep_queue_answer = 1;
+            /* The apply, on every client alike: the point of the company of the slot that clicked. */
+            at = UIREP_HEAD;
+            const LONG64 refused = uirep_q_skipped; /* the ship is player 1's still: player 2's click does nothing */
+            assert(!uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) &&
+                   !strcmp(what, "SetOrderSyncPointID friends_ship") && uirep_q_skipped == refused + 1);
+            test_uirep_owned_by = second + FPRES_N_FACTION; /* player 2's own */
+            assert(uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) == 1 &&
+                   test_uirep_call_args[2] == 3007);
+            at += 2u + section[at + 1];
+            at += 2u + section[at + 1]; /* the release of point 7 */
+            assert(uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) == 1 &&
+                   test_uirep_call_args[0] == 3007);
+            assert(uirep_queue_run(1, section + at + 2, section[at + 1], what, sizeof(what)) == 1 &&
+                   test_uirep_call_args[0] == 2007);
+            const int before = (int)test_uirep_count('Q');
+            assert(uirep_queue_run(3, section + at + 2, section[at + 1], what, sizeof(what)) == 0 &&
+                   !strcmp(what, "ReleaseOrderSyncPoint own_points") && (int)test_uirep_count('Q') == before);
+            /* The other player is gone, or everybody is in one company with a name: the band stays the company's. */
+            assert(uitrade_company_keep(1, "") == 1 && !uitrade_companies_differ() && uitrade_company_number(2) == 3 &&
+                   uirep_point_number(2, 7) == 3007 && uirep_point_number(1, 7) == 7 && !uirep_point_number(2, 0));
+            assert(uitrade_company_keep(1, "") == 1 && uitrade_company_keep(2, "") == 1 && !uitrade_companies_differ());
+            uitrade_owner_fn = owner_was;
+            fpres_anchor_test = anchor_was;
+        }
+        /* A hook's own copy of X4's first bytes: as they are, but the load from beside the instruction loads the place itself. */
+        for (unsigned i = 0; i < UIREP_HOOKS; i++) {
+            unsigned char copy[UIREP_HOOK_COPY];
+            const unsigned copied = uirep_hook_copy(i, copy);
+            if (i != UIREP_H_POINT_RELEASE) {
+                assert(copied == uirep_hooks[i].prefix && !memcmp(copy, UIREP_HOOK_BYTES(i), copied));
+                continue;
+            }
+            int32_t distance; /* the load's own, from its end */
+            memcpy(&distance, UIREP_HOOK_BYTES(i) + 3, 4);
+            const uint64_t place = (uint64_t)(uintptr_t)X4B(pnat_base, uirep_hooks[i].rva) + 7u + (uint64_t)distance;
+            assert(copied == 13 && copy[0] == 0x48 && copy[1] == 0xba && !memcmp(copy + 2, &place, 8) &&
+                   !memcmp(copy + 10, "\x48\x8b\x12", 3));
+        }
+        memset(at_orders, 0, sizeof(span));
+        test_uirep_queue_answer = 0;
+        uirep_queue_reset();
+        uirep_families = saved_families;
+        pstk_capture_slot = saved_capture;
+        for (unsigned i = UIREP_H_POINT_SET; i <= UIREP_H_POINT_PICKED; i++) {
+            uirep_fn.forward[i] = test_uirep_forward;
+        }
+        uirep_queue_head = uirep_queue_count = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        test_uirep_call_count = 0;
+    }
     uirep_families =
             UIREP_FAMILIES &
             ~UIREP_FAMILY_TRADE; /* every hook of this header (trade: presentation/ui/menus/tests/test_ui_trade.h) */
@@ -2385,6 +2568,15 @@ static void test_ui_replay(void) {
         pview_abs_jump(region + uirep_sites[1].resume, back);
         pview_abs_jump(region + UIREP_CLEAR_ERROR, back);
     }
+    /* A point's number is in esi at the label's site, X4 goes on in two ways: it names the point, or numbers it. */
+    static const unsigned char label_named[] = {0x89, 0xf0, 0x5e, 0xc3}, /* mov eax,esi; pop rsi; ret */
+            label_numbered[] = {0x89, 0xf0, 0x0d, 0x00, 0x00, 0x00, 0x80, 0x5e, 0xc3}, /* the same, and bit 31 */
+            label_enter[] = {0x56, 0x89, 0xce};                                       /* push rsi; mov esi,ecx */
+    memcpy(region + uirep_sites[UIREP_S_POINT_LABEL].resume, label_named, sizeof(label_named));
+    memcpy(region + UIREP_LABEL_NUMBERED, label_numbered, sizeof(label_numbered));
+    unsigned char *const label = region + UIREP_LABEL_NUMBERED + 0x20;
+    memcpy(label, label_enter, sizeof(label_enter));
+    pview_abs_jump(label + sizeof(label_enter), region + uirep_sites[UIREP_S_POINT_LABEL].rva);
     uirep_fns stubs = uirep_fn;
     uirep_fn.ui_move = NULL;
     uirep_fn.start = uirep_fn.stop = NULL;
@@ -2412,7 +2604,13 @@ static void test_ui_replay(void) {
     }
     assert(region[uirep_sites[0].rva] == 0xe9 && region[uirep_sites[1].rva] == 0xe9);
     assert(((uirep_sites[0].rva + 4) & ~15u) == (uirep_sites[0].rva & ~15u) &&
-           ((uirep_sites[1].rva + 4) & ~15u) == (uirep_sites[1].rva & ~15u));
+           ((uirep_sites[1].rva + 4) & ~15u) == (uirep_sites[1].rva & ~15u) &&
+           ((uirep_sites[2].rva + 4) & ~15u) == (uirep_sites[2].rva & ~15u) && region[uirep_sites[2].rva] == 0xe9);
+    static const uint32_t names[][2] = {{1, 1}, {10, 10}, {24, 24}, {25, 0x80000019u}, {999, 0x800003e7u},
+                                        {1001, 1}, {3010, 10}, {8024, 24}, {8025, 0x80000019u}, {12000, 0}};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        assert(((uint32_t(*)(uint32_t))label)(names[i][0]) == names[i][1]);
+    }
     /* A hook's whole chain: X4's entry -> the near page -> our wrapper -> the trampoline -> behind the prefix. */
     ((void (*)(void *))(region + uirep_hooks[UIREP_H_UI].rva))((void *)9);
     assert(!uirep_ui_depth);
@@ -2667,7 +2865,7 @@ static void test_ui_replay_native_image(const char *path) {
             const uint32_t *returns;
             unsigned count;
         } chains[3] = {{md_set, 3}, {md_clear, 4}, {element, 3}};
-        for (unsigned site = 0; site < UIREP_SITES; site++) {
+        for (unsigned site = 0; site <= UIREP_S_TARGET_SET; site++) {
             for (unsigned i = 0; i < 3; i++) {
                 uint32_t frames[UIREP_ROUTE_DEPTH];
                 unsigned n = test_uirep_chain(image, uirep_sites[site].resume, chains[i].returns,
@@ -2723,6 +2921,9 @@ static void test_ui_replay_native_image(const char *path) {
         static const unsigned char after_clear[] = {0x4d, 0x85, 0xed}, after_set[] = {0x80, 0x3d};
         assert(!memcmp(X4P(uirep_sites[UIREP_S_TARGET_CLEAR].resume), after_clear, 3) &&
                !memcmp(X4P(uirep_sites[UIREP_S_TARGET_SET].resume), after_set, 2));
+        int32_t numbered; /* the label's own jump, whose first bytes ours are written over */
+        memcpy(&numbered, X4P(uirep_sites[UIREP_S_POINT_LABEL].rva) + 5, 4);
+        assert(X4REL(uirep_sites[UIREP_S_POINT_LABEL].resume, numbered) == UIREP_LABEL_NUMBERED);
     }
     uirep_uninstall();
     assert(!uirep_installed && uirep_restored);

@@ -1176,6 +1176,51 @@ class JoinWatchTests(unittest.TestCase):
                     self.assertFalse(w.over() or w.lost_at, lines)
                     self.assertEqual(page[-1], {'phase': 'play'})
 
+    def test_a_game_that_stands_is_looked_for_under_its_code(self):
+        # 27 Dec, a test game: launcher and X4 of the host were killed, he went on 46 s later; the lobby server's old game never
+        # said 'ended', for its relay lived on with the player in it, who stood at step 4703
+        for late in (True, False):
+            with self.subTest(late=late), tempfile.TemporaryDirectory() as tmp:
+                clock, lines, asked, moved = Clock(), [], [], [False]
+                w = rejoin.Watch('join', tmp, clock() - 600, lines.append, clock=clock, share=lambda value: None,
+                                 look=lambda: (asked.append(clock()), moved[0])[1])
+                w.gone, w.late = (lambda: False), late
+
+                def pass_s(seconds, step=None):
+                    for n in range(seconds):
+                        clock.now += 1
+                        if step:
+                            w.client_line(2, f'[X4LAN] NATIVE_GATE BREAKUP_RNG tick={step + n} installed=0 keyed=0')
+                        w.poll()
+                        if w.looking is not None:
+                            w.looking.join(5)
+                pass_s(60, step=4643)
+                self.assertEqual(asked, [])                     # a game that goes on asks nothing
+                pass_s(rejoin.STANDS_S + 4 * rejoin.LOOK_LATER_S)
+                self.assertFalse(w.ended, lines)                # a long pause: the code still names this game
+                self.assertLessEqual(len(asked), 5)
+                pass_s(5, step=4703)
+                moved[0] = True
+                pass_s(rejoin.STANDS_S - 2)
+                self.assertFalse(w.ended, lines)
+                pass_s(4)
+                self.assertTrue(w.over(), lines)
+                self.assertIn('its host has continued it', ' '.join(lines))
+
+    def test_an_answer_that_comes_when_the_game_goes_on_again_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = Clock()
+            w = rejoin.Watch('join', tmp, clock() - 600, lambda line: None, clock=clock, look=lambda: True)
+            w.client_line(2, '[X4LAN] NATIVE_GATE BREAKUP_RNG tick=4703 installed=0 keyed=0')
+            clock.now += rejoin.STANDS_S
+            w.poll()
+            w.looking.join(5)
+            w.client_line(2, '[X4LAN] NATIVE_GATE BREAKUP_RNG tick=4704 installed=0 keyed=0')
+            for _ in range(rejoin.STANDS_S - 1):
+                clock.now += 1
+                w.poll()
+            self.assertFalse(w.ended or w.over())
+
     def test_a_player_handed_over_asks_the_server_no_more(self):
         with tempfile.TemporaryDirectory() as tmp:
             clock, asked = Clock(), []
@@ -1215,6 +1260,18 @@ class JoinWatchTests(unittest.TestCase):
                 self.assertLess(len(asked), 48 + (rejoin.LOOK_GONE_S - rejoin.LOOK_S) // rejoin.LOOK_LATER_S + 3)
                 said = [rejoin.TEXT[text].format(minutes=20)] + [rejoin.TEXT[text + '_over'].format(minutes=20)] * (not pressed)
                 self.assertEqual(self.page, [{'phase': 'play', 'wait': line} for line in said])
+        for back in (True, False):   # x4ls server --stop: no round follows by itself, but a server that is back soon is found
+            with self.subTest(back=back), tempfile.TemporaryDirectory() as tmp:
+                word = rejoin.marked_word(rejoin.where_word('ABCDEFGH', 47000, ['192.0.2.10']), rejoin.STOPPED_MARK)
+                self.assertRegex(word, r'^2:[0-9a-f]+:b798:c000020a,1$')
+                w, pass_s, lines, asked = self.lost_watch(tmp, [False] * 5 + [True] * back, ticks=(2123, 2160),
+                                                          end=f'[X4LAN] RESYNC_END_SEEN slot=2 where={word[2:]} at=18869')
+                w.client_line(2, self.ENDED.format('server_stop reason=0'))
+                pass_s(20)
+                self.assertFalse(w.over(), lines)
+                pass_s(rejoin.LOOK_GONE_S if not back else 20)
+            self.assertIs(w.over(), back, lines)
+            self.assertEqual(self.page[0], {'phase': 'play', 'wait': rejoin.TEXT['look_left'].format(minutes=20)})
         for end in ('left reason=1', 'over reason=1', 'error reason=0', 'stop reason=155', 'stop reason=161'):
             with self.subTest(end=end), tempfile.TemporaryDirectory() as tmp:   # theirs to leave, or a fault: nothing to wait for
                 w, pass_s, lines, asked = self.lost_watch(tmp, [True], ticks=(2123, 2160), end=self.ENDED.format(end))
@@ -2904,6 +2961,7 @@ class RetagAndStaleRejoinRegressionTests(unittest.TestCase):
         flow = netplay.Flow.__new__(netplay.Flow)
         flow.config = cfg
         flow.job = None
+        flow.mods_stop = threading.Event()
         flow.restarting = False
         flow.handover = None
         flow.handover_before = None

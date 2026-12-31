@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tools/dev'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import gamedata, hoststarts, netkit  # noqa: E402
+from lockstep.launcher import customstarts, gamedata, hoststarts, netjoin, netkit  # noqa: E402
 import native_gate_gamestarts as gamestarts  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 import test_native_gate_session_start as stock  # noqa: E402
@@ -118,6 +118,63 @@ class TableTests(unittest.TestCase):
             self.assertIn(why, refused[start], start)
         # tutorials are refused with the reason (listed greyed, table's docstring), not left out (since c75d14125)
         self.assertIn('not a start for a multiplayer game', refused['x4ep1_gamestart_tutorial1'])
+
+
+class FriendsStarts(unittest.TestCase):
+    """A friend's page offers what the host's game can give (31 Dec: a Terran start picked at a server without DLC packs was
+    dropped there without a word). His launcher reads it from the game's manifest."""
+    MINE = [{'id': 'x4ep1_gamestart_discover', 'label': 'The Untested Explorer', 'story': False},
+            {'id': 'x4ep1_gamestart_fight', 'label': 'The Young Gun', 'story': False},
+            {'id': 'x4ep1_gamestart_terran1', 'label': 'Terran Cadet', 'story': True, 'dlc': 'ego_dlc_terran'},
+            {'id': 'custom_creative', 'label': 'Custom', 'story': False}]
+    NO_PACKS = {'server': True, 'dlcs': {}, 'base_start': 'x4ep1_gamestart_discover'}
+
+    def page(self, manifest, picked):
+        flow = mock.Mock(host_starts=mock.Mock(rows=self.MINE))
+        with mock.patch.dict(os.environ, {customstarts.MY_CARD_ENV: picked}):
+            return netjoin.start_fields({'manifest': manifest}, flow)
+
+    def test_the_hosts_list_is_what_it_takes(self):
+        rows = [row for row in self.MINE if not row.get('dlc')]
+        given = hoststarts.given_starts(rows, 'x4ep1_gamestart_discover')
+        self.assertEqual(given, ['x4ep1_gamestart_discover', 'x4ep1_gamestart_fight'])
+        picks = [{'slot': k, 'card': customstarts.pick_card(row['id'])} for k, row in enumerate(self.MINE, 2)]
+        taken, refused = customstarts.lobby_picks(picks, 1, {row['id']: '' for row in hoststarts.others_rows(rows, rows[0])})
+        self.assertEqual((sorted(taken.values()), len(refused)), (sorted(given), 2))
+        self.assertIsNone(hoststarts.given_starts(None, 'x4ep1_gamestart_discover'))
+        self.assertIsNone(hoststarts.given_starts(rows, 'another'))
+
+    def test_a_list_too_long_for_the_lobby_server_stays_out(self):
+        from lockstep.master import games
+        plain = {'base_start': 'x4ep1_gamestart_discover', 'mods': [{'id': f'mod_{k}', 'files': 'a' * 64} for k in range(80)]}
+        self.assertEqual(hoststarts.with_starts(plain, self.MINE[:2], 'x4ep1_gamestart_discover')['starts'],
+                         ['x4ep1_gamestart_discover', 'x4ep1_gamestart_fight'])
+        many = [*self.MINE[:2], *({'id': f'a_mod_s_own_start_number_{k}', 'label': 'x'} for k in range(400))]
+        with self.assertRaises(Exception):   # the lobby server would refuse the game with it
+            games.parse_manifest({**plain, 'starts': hoststarts.given_starts(many, 'x4ep1_gamestart_discover')})
+        self.assertEqual(hoststarts.with_starts(plain, many, 'x4ep1_gamestart_discover'), plain)
+        self.assertEqual(hoststarts.with_starts(plain, None, 'x4ep1_gamestart_discover'), plain)
+
+    def test_a_pack_the_server_does_not_run_is_named(self):
+        why = {'x4ep1_gamestart_terran1': 'Needs Cradle of Humanity, which this server does not run'}
+        self.assertEqual(hoststarts.not_given(self.MINE, self.NO_PACKS), why)
+        self.assertEqual(hoststarts.not_given(self.MINE, dict(self.NO_PACKS, dlcs={'ego_dlc_terran': '900'})), {})
+        self.assertEqual(hoststarts.not_given(self.MINE, {}), {})   # a host that says nothing: as before
+
+    def test_a_start_not_on_the_hosts_list(self):
+        gone = hoststarts.not_given(self.MINE, {'dlcs': {'ego_dlc_terran': '900'}, 'starts': ['x4ep1_gamestart_discover', 'custom_creative']})
+        self.assertEqual(gone, {sid: "The host's game does not have this start" for sid in ('x4ep1_gamestart_fight', 'x4ep1_gamestart_terran1')})
+
+    def test_his_own_page_says_that_his_pick_is_dropped(self):
+        fields, lines = self.page(self.NO_PACKS, 'start:x4ep1_gamestart_terran1')
+        self.assertEqual(fields['start'], 'x4ep1_gamestart_discover')
+        self.assertEqual([row['id'] for row in fields['no_starts']], ['x4ep1_gamestart_terran1'])
+        self.assertEqual(lines, ['You cannot start as Terran Cadet here. Needs Cradle of Humanity, which this server does not run.',
+                                 'You begin with The Untested Explorer, or where you were if you have played here before. '
+                                 'You may pick another start below.'])
+        self.assertEqual(self.page(self.NO_PACKS, 'start:x4ep1_gamestart_fight')[1], [])
+        self.assertEqual(self.page(self.NO_PACKS, '')[1], [])
+        self.assertEqual(self.page(None, 'start:x4ep1_gamestart_terran1'), ({}, []))
 
 
 class StartsTests(unittest.TestCase):

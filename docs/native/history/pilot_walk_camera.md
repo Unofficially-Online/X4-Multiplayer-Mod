@@ -191,3 +191,21 @@ beside the steps' own `most` in `seat_shake` and `own_shake`. X4MP_SHAKE_BETWEEN
 
 Status (PILOT_INPUTS present row): `walk_cam=on/scopes/other/lost[/other_vtable]` (lost: the chain was not ours at the
 exit; X4's value stays), `seat_cam=on/scopes/whole/shake/long`, `cam_aged=aged/faults`.
+
+## 30 Dec: a shake costs the simulation no number
+
+Two PCs of one game, both worlds alike to the end, had other counts of thrown numbers in due events (EVENT_RNG drawn,
+draws, rows) while one player looked at the other's ship through X4's target view in a fight. The rows of both PCs laid
+side by side: of 2,891 only 14 differ, all ActivateEffectEvent, each missing on the PC that looked, whichever player.
+
+READING: 0xd7a340 throws a shake's angles, places and phases (six numbers a link whose amplitude is random) from the
+thread's word, and only while what the camera hangs on (universe +0x3d0, its +0x770) is the player object (universe
++0x230). In the cockpit and on foot it is; in the outside and in the target view the camera hangs on a ship.
+
+An effect with a delay starts in an event of its own, whose word is put back behind it (event_rng): nothing follows.
+Most of X4's shaking effects have none: collisions, flak, limpet mines, leaving a highway, the explosions of ships. They
+start in the scope of whatever made them, and what that scope throws afterwards was another number on the PC of the
+player who looked from outside.
+
+Now X4's one call of 0xd7a340 (own_shake's hook) runs with the word put back behind it, on every PC. Status (HEAD_OWN
+row): `shake_word=on/asked/held`. X4MP_SHAKE_WORD=0: as X4 has it; the host's value is every PC's.

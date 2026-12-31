@@ -225,9 +225,13 @@ def unfinished_logs(folder):
 
 
 def log_client(name):
-    """clientK of a whole log's name (live/clientK/engine-output.log.xz, runs/<game>/clientK/engine-output.log.xz)."""
+    """clientK of a whole log's name (live/clientK/engine-output.log.xz, runs/<game>/clientK/engine-output.log.xz); clientK-startN
+    for the log of an X4 that ended before the game's own did (runs/<game>-startN/clientK/..., report.log_place)."""
     parts = name.split('/')
-    return parts[-2] if len(parts) >= 2 else ''
+    if len(parts) < 2:
+        return ''
+    earlier = re.search(r'-start\d+\Z', parts[-3]) if len(parts) >= 3 else None
+    return parts[-2] + (earlier.group(0) if earlier else '')
 
 
 def log_ranges(folder, client):
@@ -515,11 +519,15 @@ CENSUS_HEAD = re.compile(r'WORLD_RECORD_[12] tick=(\d+) ')
 
 
 def census_in(folder):
-    """{tick: path} of the census records in a fetched report folder (files/**/x4lan-census-*.txt; the first of a
-    tick, by name)."""
+    """{tick: path} of the census records in a fetched report folder (files/**/x4lan-census-*.txt). A step that more than
+    one round has: the newest round's (live/ first, then the game folders, whose names start with their time)."""
     found = {}
     files = Path(folder) / 'files'
-    for path in sorted(files.rglob('x4lan-census-*.txt')) if files.is_dir() else []:
+    def rank(path):
+        parts = path.relative_to(files).parts
+        return parts[0] == 'live', parts[1] if parts[0] == 'runs' else '', path.name.startswith('x4lan-census-first-')   # (whole ones)
+    records = sorted(files.rglob('x4lan-census-*.txt')) if files.is_dir() else []
+    for path in sorted(records, key=rank, reverse=True):
         try:
             with path.open('r', encoding='ascii', errors='replace') as handle:
                 match = CENSUS_HEAD.match(handle.readline())

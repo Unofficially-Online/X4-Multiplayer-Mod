@@ -75,6 +75,14 @@ WORLD = r'''
 '''
 
 
+# X4's own types, as the menus declare them.
+FFI_TYPES = ('typedef uint64_t UniverseID;',
+             'typedef struct { size_t queueidx; const char* state; const char* statename; const char* orderdef; size_t actualparams; bool enabled; '
+             'bool isinfinite; bool issyncpointreached; bool istemporder; } Order;',
+             'typedef struct { const char* shape; const char* name; uint32_t requiredSkill; float radius; bool rollMembers; bool rollFormation; '
+             'size_t maxShipsPerLine; } UIFormationInfo;')
+
+
 def client(coop=False):
     lua, g = uirep.client()
     lua.execute(WORLD)
@@ -107,20 +115,23 @@ class MirrorTests(unittest.TestCase):
 
     def test_the_claims_are_inventoried_entries_no_family_covers(self):
         rows = claims()
-        self.assertEqual(len(rows), 43)
-        self.assertEqual(rows[-1], dict(rows[-1], name='SetNotificationTypeEnabled', spec='sb'))   # the last claim: the index goes over the wire
+        self.assertEqual(len(rows), 57)
+        self.assertEqual(rows[-1], dict(rows[-1], name='SetFormationShape', spec='HIs'))   # the last claim
         lua, _ = uirep.client()
         self.assertEqual(list(lua.eval('X4LAN_UI_FACTION.CLAIMS').values()), [c['name'] for c in rows])
         table = {m[0]: (m[1], int(m[2])) for m in re.findall(r'\{"(\w+)",0x[0-9a-f]+u,UIGUARD_FFI,UIGUARD_G_(\w+),(\d+)u,', TABLE)}
         for c in rows:
             entry = inv.INVENTORY.get(('ffi', c['name']))
             self.assertIsNotNone(entry, c['name'])
-            self.assertIn(entry[1], ('faction', 'fleet', 'trade', 'conflict'), c['name'])
+            # (Declare war stands in the guard's group of cheats, a ship's allowed weapons and a pad in the flight's)
+            groups = {'SetFactionRelationToPlayerFaction': ('cheat',), 'SetAllowedWeaponSystems': ('flight',),
+                      'SetDockingBayReservation': ('flight',), 'RemoveDockingBayReservation': ('flight',)}.get(c['name'], ('faction', 'fleet', 'trade', 'conflict'))
+            self.assertIn(entry[1], groups, c['name'])
             self.assertEqual(entry[2], 0, c['name'])            # no family hooks below it: the claim is the only capture
             self.assertEqual(table[c['name']], (entry[1].upper(), 0), c['name'])
-            if 'I' in c['spec']:
-                self.assertEqual(c['spec'].count('I'), 1, c['name'])
-                self.assertEqual(c['subject'], c['spec'].index('I'), c['name'])   # the one component is the subject
+            component = [i for i, letter in enumerate(c['spec']) if letter in 'IC']
+            if component:
+                self.assertEqual(component[0], c['subject'], c['name'])           # the first component is the subject
             else:
                 self.assertEqual(c['subject'], -1, c['name'])
             self.assertEqual(c['pred'] == 'TOKEN', c['name'].startswith('Create'), c['name'])
@@ -134,13 +145,19 @@ class MirrorTests(unittest.TestCase):
                      'SetControllableFightRule', 'SetDefaultResponseToSignalForControllable', 'ResetResponseToSignalForControllable',
                      'SetDefensibleLoadoutLevel', 'RemoveCommander2', 'SetSubordinateGroupAssignment', 'SetSubordinateGroupAttackOnSight',
                      'SetSubordinateGroupDockAtCommander', 'SetSubordinateGroupReinforceFleet', 'SetSubordinateGroupRespondToDistressCalls',
-                     'SetSubordinateGroupResupplyAtFleet', 'SetFleetName', 'SetRelationBoostToFaction'):
+                     'SetSubordinateGroupResupplyAtFleet', 'SetFleetName', 'SetRelationBoostToFaction', 'SetFleetManagement', 'RemoveFleetUnit',
+                     'SetFleetUnitCommander', 'AddFleetUnitSubordinate', 'SetFleetUnitSubordinateGroupAssignment', 'ReassignControllableToFleetUnit',
+                     'SetSubordinateGroupProtectedLocation', 'ReleaseDetachedSubordinateGroup', 'SetFleetLogo',
+                     'SetFactionRelationToPlayerFaction', 'SetAllowedWeaponSystems',
+                     'SetDockingBayReservation', 'RemoveDockingBayReservation', 'SetFormationShape'):
             self.assertIn(name, names)
-        # the one claim whose component is somebody else's
-        self.assertEqual(list(lua.eval('X4LAN_UI_FACTION.FOREIGN').keys()), ['SetRelationBoostToFaction'])
+        # the claims whose component may be somebody else's
+        self.assertEqual(set(lua.eval('X4LAN_UI_FACTION.FOREIGN').keys()),
+                         {'SetRelationBoostToFaction', 'SetDockingBayReservation', 'RemoveDockingBayReservation'})
         # What other families own or what stays refused is not claimed here.
         for name in ('SetContainerTradeRule', 'AddPlayerMoney', 'SetBuildTaskTransferredMoney', 'TransferPlayerInventoryTo',
-                     'SetSubordinateGroupProtectedLocation', 'SetFormationShape', 'SetFleetUnitSubordinateGroupAssignment', 'SetShipStance', 'SetEntityToPost'):
+                     'SetFleetUnitLoadout', 'SetShipStance',   # (the build family's, the flight's)
+                     'SetEntityToPost'):
             self.assertNotIn(name, names)
         build = module(ENGINE/'presentation/ui/menus/ui_build.h')
         missions = module(ENGINE/'players/missions/ui_missions.h')
@@ -157,23 +174,30 @@ class MirrorTests(unittest.TestCase):
     @unittest.skipUnless(FFI_H.is_file(), 'x4-re data/x4_ffi.h not at hand')
     def test_every_spec_and_return_matches_the_stock_prototype(self):
         text = FFI_H.read_text(encoding='utf-8', errors='replace')
-        letters = {'UniverseID': 'I', 'BlacklistID': 'r', 'FightRuleID': 'r', 'TradeRuleID': 'r', 'const char*': 'sF', 'bool': 'b', 'float': 'f', 'int': 'i', 'double': 'd',
-                   'BlacklistInfo2': 'B', 'FightRuleInfo': 'G', 'TradeRuleInfo': 'T', 'UILogo': 'L', 'SupplyOverride*': 'O', 'uint32_t': 'n'}
+        letters = {'UniverseID': 'IC', 'FleetUnitID': 'Uu', 'int32_t': 'i', 'BlacklistID': 'r', 'FightRuleID': 'r', 'TradeRuleID': 'r', 'const char*': 'sFXw', 'bool': 'b', 'float': 'fv', 'int': 'i', 'double': 'dh',
+                   'BlacklistInfo2': 'B', 'FightRuleInfo': 'G', 'TradeRuleInfo': 'T', 'UILogo': 'L', 'SupplyOverride*': 'O', 'uint32_t': 'n',
+                   'UIPosRot': 'P', 'size_t': 'q', 'WeaponSystemInfo*': 'W'}
         returns = {'void': 'VOID', 'bool': 'BOOL', 'BlacklistID': 'ID', 'FightRuleID': 'ID', 'TradeRuleID': 'ID'}
         kinds = {'BlacklistID': 'BLACKLIST', 'FightRuleID': 'FIGHT', 'TradeRuleID': 'TRADE', 'BlacklistInfo2': 'BLACKLIST',
                  'FightRuleInfo': 'FIGHT', 'TradeRuleInfo': 'TRADE'}
+        deeds = set(uirep.client()[0].eval('X4LAN_UI_FACTION.DEEDS').keys())
         for c in claims():
             m = re.search(r'^(\w[\w\s\*]*?)\s*\b' + c['name'] + r'\((.*?)\);', text, re.M)
             self.assertIsNotNone(m, c['name'])
-            self.assertEqual(returns[m.group(1).strip()], c['ret'], c['name'])
+            hidden = c['spec'].startswith('H')                       # a struct is answered into the caller's own
+            self.assertEqual(hidden, m.group(1).strip() == 'UIFormationInfo', c['name'])
+            if not hidden:
+                self.assertEqual({'LUA': 'VOID'}.get(c['ret'], c['ret']), returns[m.group(1).strip()], c['name'])
+            self.assertEqual(c['ret'] == 'LUA', c['name'] in deeds, c['name'])
             params = [p.strip() for p in m.group(2).split(',')]
-            self.assertEqual(len(params), len(c['spec']), c['name'])
-            for letter, param in zip(c['spec'], params):
+            spec = c['spec'][hidden:]
+            self.assertEqual(len(params), len(spec), c['name'])
+            for letter, param in zip(spec, params):
                 ptype, pname = param.rsplit(' ', 1)
                 ptype = (ptype + '*' * pname.count('*')).replace(' *', '*').strip()
                 pname = pname.strip('*')
                 self.assertIn(letter, letters[ptype], f"{c['name']} {param}")
-                self.assertEqual(letter == 'F', pname == 'factionid', f"{c['name']} {param}")
+                self.assertEqual(letter in 'FX', pname == 'factionid', f"{c['name']} {param}")
                 if ptype in kinds:
                     self.assertEqual(kinds[ptype], c['kind'], c['name'])
                 if letter == 'f' and c['spec'] != 'IFsffd':              # (the relation boost's shape is the run's third)
@@ -263,6 +287,75 @@ class ApplyTests(unittest.TestCase):
         lua.execute("S=faction_session(1);OWNERS['400']='x4lan_player2';PARTS['aa']={1,'SetControllableBlacklist','400'};"
                     "PARTS['ab']={1,'SetControllableBlacklist','200'};DUE={[50]='1:90:aa'};S.apply(50);r=S.frame(120)")
         self.assertTrue(any(' lua=1/0/0/0/0 given=1 view=' in line for line in values(g.logs)), values(g.logs))
+
+    def test_a_war_is_declared_once_in_the_player_s_scope(self):
+        world = '''relation={argon=5,xenon=-30,khaak=-24};LOCKED={};calls={}
+          extra={C={GetUIRelation=function(own,other) calls[#calls+1]='look '..own..' '..other;return relation[other] end,
+            SetFactionRelationToPlayerFaction=function(other,why,step) calls[#calls+1]='war '..other..' '..why..' '..step;relation[other]=-30 end}}
+          env.GetFactionData=function(other,what) return what=='isrelationlocked' and LOCKED[other]==true end
+          gate.mpp_scope=function(slot) calls[#calls+1]='scope '..slot;return SCOPE or 1 end
+          gate.mpp_unscope=function(slot) calls[#calls+1]='unscope '..slot;return 1 end
+          gate.ui_faction_run=function(slot,faction,refused) if refused then return 0,'X skipped='..refused end;return 1,'SetFactionRelationToPlayerFaction says='..OTHER end
+          PARTS['aa']={1,'SetFactionRelationToPlayerFaction',''}
+          S=faction_session(1,extra)
+          function press(slot,other,tick) OTHER=other;calls={};DUE={[tick]=slot..':90:aa'};S.apply(tick);return table.concat(calls,';') end'''
+        for coop, own in ((False, 'x4lan_player2'), (True, 'player')):
+            lua, g = client(coop)
+            lua.execute(world)
+            press = g.press
+            self.assertEqual(press(2, 'argon', 50), f'scope 2;look {own} argon;war argon wardeclaration -0.32;unscope 2', coop)
+            self.assertEqual(press(2, 'argon', 51), f'scope 2;look {own} argon;unscope 2')        # both pressed: one war
+            self.assertEqual(press(1, 'khaak', 52), 'look player khaak;war khaak wardeclaration -0.32')
+            lua.execute('LOCKED.teladi=true;relation.teladi=0')
+            self.assertEqual(press(1, 'teladi', 53), 'look player teladi')
+            self.assertEqual(press(1, 'x4lan_player2', 54), '')
+            self.assertEqual(press(2, 'player', 55), 'scope 2;unscope 2')
+            lua.execute('SCOPE=0')                                                                # the player has gone
+            self.assertEqual(press(2, 'boron', 56), 'scope 2')
+            self.assertEqual(values(g.results), ['50:1', '51:0', '52:1', '53:0', '54:0', '55:0', '56:0'])
+            logs = [line for line in values(g.logs) if 'UI_REPLAY_APPLIED' in line]
+            self.assertEqual([re.search(r'not_done=(\w+)', line)[1] for line in logs if 'not_done' in line],
+                             ['at_war', 'locked', 'company', 'company', 'no_scope'])
+
+    def test_a_formation_is_given_to_the_whole_wing(self):
+        # X4's page: the shape for the leader, then its numbers for each ship's escort orders; a copy of the page's loop here.
+        world = '''calls={};shape='delta'
+          local ffi=require('ffi')
+          for _,line in ipairs(FTYPES) do pcall(ffi.cdef,line) end
+          KEEP={}
+          local function text(s) local b=ffi.new('char[?]',#s+1,s);KEEP[#KEEP+1]=b;return b end
+          ORDERS={['11']={'Escort'},['12']={'MoveWait','SupplyFleet'},['13']={},['200']={'Escort'}};DEFAULTS={['13']='Escort',['12']='Patrol'}
+          local function key(id) return (tostring(id):gsub('ULL$',''):gsub('^id','')) end
+          extra={C={SetFormationShape=function(ship,want) calls[#calls+1]='shape '..key(ship)..' '..want
+              return ffi.new('UIFormationInfo',{shape=text(want=='none' and '' or want),name=text(''),radius=250,rollMembers=true,rollFormation=false,maxShipsPerLine=4}) end,
+            GetNumOrders=function(ship) return #ORDERS[key(ship)] end,
+            GetOrders=function(buf,n,ship) for i,def in ipairs(ORDERS[key(ship)]) do buf[i-1].orderdef=text(def) end;return n end,
+            GetDefaultOrder=function(buf,ship) local def=DEFAULTS[key(ship)];if not def then return false end;buf.orderdef=text(def);return true end}}
+          env.ConvertStringTo64Bit=function(s) return key(s) end
+          env.ConvertStringToLuaID=function(s) return key(s) end
+          env.ConvertIDTo64Bit=function(s) return s end
+          env.GetSubordinates=function(ship) calls[#calls+1]='wing '..key(ship);return {'11','12','13','200'} end
+          env.SetOrderParam=function(ship,order,param,index,value) assert(index==nil);calls[#calls+1]=key(ship)..'/'..tostring(order)..'/'..param..'='..tostring(value) end
+          gate.ui_trade_scope=function(slot) calls[#calls+1]='open '..slot;return OPEN or 1 end
+          gate.ui_trade_scope_end=function() calls[#calls+1]='close';return 1 end
+          gate.ui_faction_run=function(slot,faction,refused) if refused then return 0,'X skipped='..refused end;return 1,'SetFormationShape says='..SHAPE end
+          PARTS['aa']={1,'SetFormationShape','100'}
+          S=faction_session(1,extra)
+          function press(shape,tick) SHAPE=shape;calls={};DUE={[tick]='1:90:aa'};S.apply(tick);return table.concat(calls,';') end'''
+        lua, g = client()
+        lua.globals().FTYPES = lua.table_from([line for line in FFI_TYPES])
+        lua.execute(world)
+
+        def five(ship, order, at):
+            return [f'{ship}/{order}/{at + k}={v}' for k, v in enumerate(('delta', 250, 'true', 'false', 4))]
+        self.assertEqual(g.press('delta', 50).split(';'), ['open 1', 'shape 100 delta', 'wing 100'] + five(13, 'default', 2)
+                         + five(12, 2, 3) + five(11, 1, 2) + ['close'])          # (200 is player 2's own ship)
+        self.assertEqual(g.press('none', 51), 'open 1;shape 100 none;close')
+        lua.execute('OPEN=0')                                                        # one company: no scope to open
+        self.assertEqual(g.press('delta', 52).split(';')[:2], ['open 1', 'shape 100 delta'])
+        self.assertNotIn('close', g.press('delta', 53))
+        self.assertEqual(values(g.results), ['50:1', '51:0', '52:1', '53:1'])
+        self.assertTrue(any('not_done=shape' in line for line in values(g.logs)))
 
     def test_parts_and_a_dropped_record(self):
         lua, g = client()
@@ -581,7 +674,7 @@ PROBE_FACTION = uirep.PROBE_MOCK + r'''
   gate.ui_replay_local=function() return 0 end
   gate.ui_replay_saved=function() return nil end
   gate.ui_faction_pins=function() ui_calls[#ui_calls+1]='faction_pins';return FPINS or 1,FPINS and 'pins_ui_faction:371370' or nil end
-  gate.ui_faction=function() ui_calls[#ui_calls+1]='faction';if FARM then return 0,FARM end;return 1,43 end
+  gate.ui_faction=function() ui_calls[#ui_calls+1]='faction';if FARM then return 0,FARM end;return 1,57 end
   gate.ui_faction_refusals=function() return nil end
   gate.ui_faction_state=function() return 'UIFAC_1:b1.1,f0.0,t0.0;1.0.0,0.0.0;w111.00000000' end
   gate.ui_faction_status=function() return 'ui_faction=armed' end
@@ -619,7 +712,7 @@ class ProbeTests(unittest.TestCase):
             self.assertLess(calls.index('guard:65535'), calls.index('faction'))
             logs = c.values('logs')
             self.assertTrue(any('UI_FACTION_PINS ok=1' in line for line in logs))
-            self.assertTrue(any(f'UI_FACTION_ARMED slot={c.slot} families={BIT+1} claims=43' in line for line in logs), logs[-5:])
+            self.assertTrue(any(f'UI_FACTION_ARMED slot={c.slot} families={BIT+1} claims=57' in line for line in logs), logs[-5:])
             self.assertTrue(any('UIFAC_1:b1.1,f0.0,t0.0;1.0.0,0.0.0;w111.00000000;h00' in data for data in c.values('hashes')))
 
     def test_refusals(self):

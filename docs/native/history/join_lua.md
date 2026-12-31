@@ -25,7 +25,7 @@ A zone's traffic members are in no save, and a joiner's traffic objects switch o
 probe passes the traffic state (`traffic_active_state`, which objects of every traffic network are on, by zone) as the
 'traffic' provider, and the joiner restores it for its restart at T+2. Every client of the session keeps mass traffic
 off around the join save (`traffic_quiet_at`), and the same call holds area jobs off the simulation thread for the
-save (`areaj_window_at`), so the save holds no area job in flight.
+save (`areaj_save_at`), so the save holds no area job in flight.
 
 ## The status line's buffer
 

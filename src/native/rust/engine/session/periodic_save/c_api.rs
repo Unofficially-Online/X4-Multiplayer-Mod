@@ -85,7 +85,8 @@ x4::c_api! {
         fn level_end_c(site: Opaque) = "save_level_end(site)";
         fn job_run_c(index: usize) = "psave_job_run(&psave_jobs[index])";
         fn hex32_c(raw: *const u8, out: *mut c_char) = "hex32(raw, out)";
-        fn area_window_at(tick: u64, now: u64) = "areaj_window_at(tick, now)";
+        fn area_save_at(tick: u64, now: u64) = "areaj_save_at(tick, now)";
+        fn area_answer(tick: u64, timeout_ms: c_uint) -> c_int = "areaj_answer(tick, timeout_ms)";
         fn note_c(text: *const c_char, n: c_int) = "crash_note_write(text, n)";
     }
     constants {

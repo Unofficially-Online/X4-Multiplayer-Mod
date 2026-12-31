@@ -122,7 +122,7 @@ class WireTests(unittest.TestCase):
                 with self.assertRaises(ref.Refused) as error:
                     ref.decode_part(part)
                 self.assertEqual(str(error.exception), why)
-        for message, why in (('09', 'message_length'), ('0603' + '414243', 'message_kind'), ('0105' + '41', 'message_length'),
+        for message, why in (('09', 'message_length'), ('0703' + '414243', 'message_kind'), ('0603' + '414243', 'message_empty'), ('0105' + '41', 'message_length'),
                              ('0100' + '41', 'message_name'), ('0103' + '414243', 'message_empty'), ('0303' + '414243' + '42', 'message_text'),
                              ('0403' + '414243' + '42', 'message_text'), ('0503' + '414243' + '42', 'message_text')):
             with self.subTest(message=message):
@@ -563,7 +563,7 @@ DebugError = function(s) logs[#logs + 1] = s end
 logs, keystate, clock = {}, {}, 0
 '''
 
-    def __init__(self, testcase, slot=2, cfg=None, clients=3):
+    def __init__(self, testcase, slot=2, cfg=None, clients=3, before=''):
         lua = self.lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute(self.SETUP)
         lua.execute(CORE)
@@ -578,6 +578,7 @@ logs, keystate, clock = {}, {}, 0
           function loadfile(path) if not files[path] then return nil,'cannot open '..path end return loadstring(files[path]) end
         ''')
         lua.execute('cfg=' + lua_value(cfg or {'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}}))
+        lua.execute(before)
         lua.execute(f'section=X4LAN_CHAT.start{{cfg=cfg,gate=gate,slot={slot},clients={clients}}}')
         self.g = lua.globals()
         self.M = self.g.X4LAN_CHAT
@@ -719,6 +720,201 @@ class CompanyNameTests(unittest.TestCase):
     def test_a_short_name_is_three_letters(self):
         x = self.client('factions')
         self.assertEqual([x.M.company_short(n) for n in ('Mara', 'a-b', '..', 'Zoë K')], ['MAR', 'AB', 'PLR', 'ZOK'])
+
+
+class ColorTests(unittest.TestCase):
+    """/color: who gets which colour (K.section's color_ask through the real multiplexer: the same answer on every client),
+    and what a client says and keeps (native_gate_chat.lua)."""
+
+    PALETTE = "{{name='lime'},{name='violet'},{name='rose'},{name='mint'},{name='lavender'},{name='teal'},{name='blue'}," \
+              "{name='raspberry'},{name='bronze'},{name='steel'},{name='sand'},{name='orchid'}}"
+
+    def game(self, clients=3):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(MUX)
+        lua.execute(CORE)
+        lua.execute(f'N={clients};PALETTE={self.PALETTE}')
+        lua.execute('''
+          logs={};lines={};C={};M={};T=0
+          for k=1,N do
+            logs[k]={};lines[k]={}
+            C[k]=X4LAN_CHAT_CORE.section{slot=k,clients=N,tick_hz=30,palette=PALETTE,log=function(t) table.insert(logs[k],t) end,
+              on_entry=function(e) table.insert(lines[k],e.slot..'/'..e.kind..'/'..e.name..'/'..e.text) end}
+            M[k]=X4LAN_INPUT_MUX_CORE.mux(function(t) table.insert(logs[k],t) end)
+            M[k].register('chat','chat',C[k])
+          end
+          function run(n) for _=1,n or 1 do T=T+1
+            local b={} for k=1,N do b[k]=M[k].proposal(T) end
+            local r={} for k=1,N do r[k]=M[k].apply(T+2,b,N,k) end
+            for k=2,N do assert(r[k]==r[1]) end
+            receipt=r[1] end end
+          function ask(k,text) assert(C[k].say('color',text)) end
+          function now(k) local out={} for i,c in ipairs((C[k].colors())) do out[i]=PALETTE[c].name end return table.concat(out,' ') end
+        ''')
+        return lua
+
+    def now(self, lua, expected):
+        for k in range(1, lua.eval('N') + 1):
+            self.assertEqual(lua.eval(f'now({k})'), expected)
+        rows = [[r for r in items(lua.globals().logs[k]) if r.startswith('CHAT_COLOR ')] for k in range(1, lua.eval('N') + 1)]
+        self.assertTrue(all(r == rows[0] for r in rows))   # the same row on every PC
+        return rows[0]
+
+    def test_a_free_colour_is_taken_and_one_somebody_has_is_not(self):
+        lua = self.game()
+        self.now(lua, 'lime violet rose')
+        lua.execute("ask(2,'blue') run(2)")
+        row = self.now(lua, 'lime blue rose')[-1]
+        self.assertEqual(row, 'CHAT_COLOR tick=3 slot=2 ask=blue ok=true why=- by=0 now=lime,blue,rose')
+        self.assertEqual(items(lua.globals().lines[3]), ['2/color/Player 2/blue'])
+        self.assertNotIn('chat', lua.eval('receipt'))   # presentation only
+        lua.execute("ask(3,'blue') run(2)")             # a chosen one
+        self.assertIn('slot=3 ask=blue ok=false why=taken by=2 ', self.now(lua, 'lime blue rose')[-1])
+        lua.execute("ask(3,'lime') run(2)")             # another's own by its place
+        self.assertIn('why=taken by=1 ', self.now(lua, 'lime blue rose')[-1])
+        lua.execute("ask(3,'violet') run(2)")           # player 2 left it: free
+        self.now(lua, 'lime blue violet')
+        lua.execute("ask(2,'reset') run(2)")            # but then not to be had back
+        self.assertIn('ask=reset ok=false why=taken by=3 ', self.now(lua, 'lime blue violet')[-1])
+        lua.execute("ask(3,'reset') run(2) ask(2,'reset') run(2)")
+        self.now(lua, 'lime violet rose')
+        self.assertEqual(len(items(lua.globals().lines[1])), 4)   # a line for each change, none for a refusal
+
+    def test_two_asks_in_one_step_the_lower_place_first(self):
+        lua = self.game()
+        lua.execute("ask(3,'sand') ask(1,'sand') run(2)")
+        rows = self.now(lua, 'sand violet rose')
+        self.assertIn('slot=1 ask=sand ok=true', rows[0])
+        self.assertIn('slot=3 ask=sand ok=false why=taken by=1', rows[1])
+
+    def test_a_word_that_is_no_colour_and_a_game_without_colours(self):
+        lua = self.game()
+        lua.execute("ask(1,'red') run(2) ask(1,'!x') run(2) ask(1,'a blue one') run(2)")   # a changed client's
+        self.assertTrue(all('ok=false why=unknown' in r for r in self.now(lua, 'lime violet rose')))
+        lua.execute("P=X4LAN_CHAT_CORE.section{slot=1,clients=2,log=function(t) last=t end}")
+        self.assertIsNone(lua.eval('P.colors()'))
+        lua.execute("P.apply(5,{X4LAN_CHAT_CORE.parts(1,X4LAN_CHAT_CORE.encode_message('color','A','blue'))[1],''})")
+        self.assertIn('reason=colors_off', lua.eval('last'))
+
+    def test_a_round_that_goes_on_everybody_keeps_theirs_whoever_speaks_first(self):
+        import itertools
+        said = {1: '+violet', 2: '+sand', 3: '+rose', 4: '?rose'}   # player 1 has player 2's own; 4 is new and wants rose
+        for order in itertools.permutations(said):
+            lua = self.game(4)
+            for k in order:
+                lua.execute(f"ask({k},'{said[k]}') run(3)")
+            with self.subTest(order=order):
+                self.now(lua, 'violet sand rose mint')
+                self.assertEqual(items(lua.globals().lines[1]), [])   # nobody typed anything: no line
+
+    def test_a_new_game_a_choice_goes_before_a_place_and_the_first_of_two(self):
+        lua = self.game()
+        lua.execute("ask(1,'?violet') run(3)")
+        self.now(lua, 'violet bronze rose')          # player 2 had it by its place only: the first free of the four
+        lua.execute("ask(3,'?violet') run(3)")
+        self.assertIn('slot=3 ask=%3Fviolet ok=false why=taken by=1 ', self.now(lua, 'violet bronze rose')[-1])
+        lua.execute("ask(1,'reset') run(3)")         # a stand-in never holds a place's own back
+        self.now(lua, 'lime violet rose')
+        lua.execute("ask(1,'?violet') run(3) ask(1,'lime') run(3)")
+        self.now(lua, 'lime violet rose')
+
+    def test_who_comes_into_the_running_game_sees_them_and_takes_nobodys(self):
+        lua = self.game()
+        lua.execute("ask(1,'blue') run(2) ask(2,'orchid') run(2)")
+        text = lua.eval('C[1].state_text()')
+        self.assertEqual({lua.eval(f'C[{k}].state_text()') for k in (1, 2, 3)}, {text})
+        self.assertEqual(text, ref.history_text(
+            [{'tick': 3, 'slot': 1, 'kind': 'color', 'name': 'Player 1', 'text': 'blue'},
+             {'tick': 5, 'slot': 2, 'kind': 'color', 'name': 'Player 2', 'text': 'orchid'}], {}, 3, {1: (7, 2), 2: (12, 2)}))
+        lua.execute(f"C[3].restore_text('{text}') for k=1,2 do C[k].event(T,'joined',3) end")
+        self.now(lua, 'blue orchid rose')
+        lua.execute("ask(3,'?blue') run(3) ask(3,'+orchid') run(3)")
+        self.now(lua, 'blue orchid rose')
+        lua.execute("ask(3,'?violet') run(3)")
+        self.now(lua, 'blue orchid violet')
+
+    def test_twelve_colours_are_enough_for_eight_players(self):
+        lua = self.game(8)
+        for k, word in enumerate(('violet', 'rose', 'mint', 'lavender', 'teal', 'blue', 'raspberry'), 1):
+            lua.execute(f"ask({k},'?{word}') run(3)")
+        self.now(lua, 'violet rose mint lavender teal blue raspberry bronze')
+
+    def color(self, slot, saved='{}', cfg=None):
+        base = {'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}, **(cfg or {})}
+        return FakeX4(self, slot=slot, cfg=base, before=f'X4LAN_CHAT_SAVED={saved}')
+
+    def pending(self, x):
+        return x.lua.eval('''(function() local o={} for _,p in ipairs(section.pending) do
+          local h='' for _,t in ipairs(p.parts) do h=h..X4LAN_CHAT_CORE.decode_part(t).data end
+          local m=X4LAN_CHAT_CORE.decode_message(h) o[#o+1]=m.kind..':'..m.text end return table.concat(o,',') end)()''')
+
+    def test_the_command_lists_takes_refuses_and_keeps(self):
+        x = self.color(2)
+        self.assertEqual(self.pending(x), '')                       # no choice, nothing to say at the start
+        self.assertEqual(x.g.X4LAN_CHAT_SAVED.color_now, 'violet')
+        x.run("X4LAN_CHAT.submit('/color')")
+        x.update()
+        said = ' '.join(r.strip() for r in x.plain())
+        self.assertIn('Free colours: ', said)
+        self.assertIn(' bronze steel sand orchid. Yours: violet. /color <name> takes one', said)
+        self.assertNotIn(' lime ', said)
+        x.run("X4LAN_CHAT.submit('/color red') X4LAN_CHAT.submit('/colour plaid') X4LAN_CHAT.submit('/color lime')")
+        x.update()
+        said = ' '.join(chat_texts(x))
+        self.assertIn('X4 itself uses red for enemies. Free colours:', said)
+        self.assertIn("There is no colour 'plaid'. Free colours:", said)
+        self.assertEqual(self.pending(x), 'color:lime')
+        x.run("section.pending={} X4LAN_CHAT.submit('/colour purple') X4LAN_CHAT.submit('/COLOR Indigo')")
+        self.assertEqual(self.pending(x), 'color:violet,color:blue')   # the other words for a colour
+        x.lines_from(1, 'say', 'Ana', 'hi', tick=8, message_id=1)
+        x.lines_from(2, 'color', 'Bo', 'lime', tick=10, message_id=2)
+        self.assertIn('Ana has lime. Free colours:', chat_texts(x)[-1])
+        self.assertIsNone(x.g.X4LAN_CHAT_SAVED.color)
+        self.assertTrue(any('CHAT_LOCAL' in r and 'player%201%20has%20lime' in r for r in x.logs()))
+        x.lines_from(2, 'color', 'Bo', 'blue', tick=12, message_id=3)
+        self.assertEqual((x.g.X4LAN_CHAT_SAVED.color, x.g.X4LAN_CHAT_SAVED.color_now), ('blue', 'blue'))
+        self.assertEqual(chat_texts(x)[-1], "Player 2's colour is now blue.")
+        x.lines_from(2, 'color', 'Bo', 'blue', tick=14, message_id=4)
+        self.assertEqual(chat_texts(x)[-1], 'You have blue already.')
+        x.lines_from(2, 'color', 'Bo', 'reset', tick=16, message_id=5)
+        self.assertIsNone(x.g.X4LAN_CHAT_SAVED.color)
+        self.assertEqual(x.g.X4LAN_CHAT_SAVED.color_now, 'violet')
+
+    def test_the_lines_that_stand_change_with_it_and_the_palette_does_not(self):
+        x = self.color(2)
+        x.lines_from(1, 'say', 'Ana', 'hi', tick=8, message_id=1)
+        name = 'X4LAN_CHAT.lines[1].segments[1][2]'
+        self.assertEqual([x.lua.eval(f'{name}.{c}') for c in 'rgb'], [190, 245, 0])
+        x.lines_from(1, 'color', 'Ana', 'bronze', tick=10, message_id=2)
+        self.assertEqual([x.lua.eval(f'{name}.{c}') for c in 'rgb'], [190, 110, 40])
+        self.assertEqual([x.lua.eval(f'X4LAN_CHAT.color_of(1).{c}') for c in 'rgb'], [190, 110, 40])
+        self.assertEqual((x.M.color_code(1), x.M.color_code(2), x.M.color_code(9)), (9, 2, None))
+        self.assertEqual(x.lua.eval('X4LAN_CHAT.SLOT_COLORS[1].r'), 190)
+        self.assertEqual(x.lua.eval('X4LAN_CHAT.SLOT_COLORS[1].g'), 245)
+
+    def test_what_a_client_says_at_the_start(self):
+        saved = "{color='blue',color_now='sand'}"
+        self.assertEqual(self.pending(self.color(2, saved)), 'color:?blue')
+        x = self.color(2, saved, {'native_gate_chat_again': True})
+        self.assertEqual(self.pending(x), 'color:+sand')
+        self.assertTrue(any('CHAT_COLOR_TOLD slot=2 ask=%2Bsand ok=true' in r for r in x.logs()))
+        self.assertEqual(self.pending(self.color(2, "{color='indigo'}")), '')   # a word this version does not know
+        x = self.color(2, saved)
+        x.lines_from(1, 'say', 'Ana', 'hi', tick=8, message_id=1)
+        x.lines_from(1, 'color', 'Ana', '+blue', tick=10, message_id=2)
+        x.lines_from(2, 'color', 'Bo', '?blue', tick=12, message_id=3)
+        self.assertEqual(chat_texts(x)[-1], "Your colour blue is Ana's in this game. You have violet.")
+        self.assertEqual((x.g.X4LAN_CHAT_SAVED.color, x.g.X4LAN_CHAT_SAVED.color_now), ('blue', 'violet'))   # the next game asks again
+
+    def test_a_game_with_colours_off(self):
+        x = self.color(2, "{color='blue'}", {'native_gate_chat': {'hint': False, 'colors': False}})
+        self.assertEqual(self.pending(x), '')
+        self.assertIsNone(x.M.color_code(1))
+        self.assertIsNone(x.M.color_of(1))
+        x.run("X4LAN_CHAT.submit('/color blue')")
+        self.assertEqual(chat_texts(x)[-1], 'This game does not change colours.')
+        x.lines_from(1, 'say', 'Ana', 'hi', tick=8, message_id=1)
+        self.assertEqual(x.lua.eval('X4LAN_CHAT.lines[#X4LAN_CHAT.lines].segments[1][2].g'), 245)
 
 
 class HudTests(unittest.TestCase):
@@ -907,11 +1103,35 @@ class HudTests(unittest.TestCase):
         tell("{state='sending'}")
         x.run("X4LAN_CHAT.submit('/report a second one')")                  # the launcher takes one at a time
         self.assertEqual(x.lua.eval('#asked'), 2)
-        self.assertIn('Another report is still being sent', ' '.join(self.said(x)))
+        self.assertIn('Another report is still being sent: type', ' '.join(self.said(x)))
+        count = len(self.said(x))
+        tell("{state='sending', step='sending', sent='4.2', size='10.6'}")
+        self.assertEqual(len(self.said(x)), count)                          # how far it is: no line of its own
+        x.run("X4LAN_CHAT.submit('/report how far')")
+        self.assertIn('still being sent (4.2 of 10.6 MB are out): type', ' '.join(self.said(x)))
         self.assertIn('No report was made. no disk', ' '.join(tell("{state='failed', why='no disk'}")))
         self.assertEqual(x.lua.eval('#section.pending'), 0)
         x.run("X4LAN_CHAT.submit('/help')")
         self.assertIn('/report <what happened>', ' '.join(self.said(x)))
+
+    def test_the_answer_to_a_report_comes_soon_and_without_a_list_of_players(self):
+        """30 Dec: the chat read the launcher's word every 300 pictures (600 through the pipe), 10 to 20 s at 30 a second, and not
+        at all while the launcher's page has no players (a resync, the way back after an end)."""
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        state = './extensions/x4_lan_lab/lobby/state.lua'
+        x.run("X4LAN_REPORT_UI={send=function() return true end}; X4LAN_CHAT.submit('/report it froze')")
+        x.g.files[state] = "return {stamp=2, report={state='sent', code='R-1000'}}"
+        x.update(60)
+        self.assertIn('Report R-1000 sent. Tell the developers this code.', ' '.join(self.said(x)))
+        x.run("reads=0; local poll=X4LAN_CHAT.poll_lobby; X4LAN_CHAT.poll_lobby=function() reads=reads+1 return poll() end")
+        x.update(300)
+        self.assertEqual(x.g.reads, 1)                                      # nothing asked for: as seldom as before
+        x.run("X4LAN_CHAT.REPORT_SOON_FRAMES=600; X4LAN_CHAT.submit('/report again')")
+        x.g.files[state] = None                                             # a launcher that ended
+        x.update(600)
+        x.run('reads=0')
+        x.update(300)
+        self.assertEqual(x.g.reads, 1)
 
     def test_a_commands_bare_name_is_talk_and_says_how_the_command_is_typed(self):
         """A chat opened by F11 has an empty line: 'respawn' is talk, and the player reads what the command is."""
@@ -1733,7 +1953,9 @@ class HudTests(unittest.TestCase):
             return x.lua.eval('presses')
         self.assertEqual([look(1000, 'press=8'), look(1100, 'press=8'), look(1170, 'press=8')], [0, 0, 0])
         self.assertEqual(x.lua.eval('#X4LAN_CHAT.section.pending'), 1)      # said once
-        self.assertEqual(look(1181, 'press=8'), 1)                          # three minutes: as a Resync does it
+        self.assertEqual(look(1300, 'press=8'), 0)                          # the launcher counts, not X4's clock
+        self.assertEqual(look(1310, 'press=8, suit_over=true'), 1)          # long enough: as a Resync does it
+        self.assertIn('ROOM_PRESS ok=true suit=over x4_s=310', x.logs()[-1])
         self.assertEqual([look(2000, 'press=9'), look(2010, 'friends={}'), look(2020, 'friends={}')], [1, 1, 1])   # he gave up
         self.assertEqual(look(3000, 'press=10'), 1)
         x.run('suit = false; running = true')
