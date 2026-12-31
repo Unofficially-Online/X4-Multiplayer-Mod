@@ -12,3 +12,5 @@ mod state;
 mod status_write;
 mod types;
 mod wants_write;
+
+pub(crate) use places_apply::{list_anew, publish, publish_below, write_anew};

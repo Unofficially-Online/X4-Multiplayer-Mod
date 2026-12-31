@@ -9,7 +9,7 @@ static uint64_t noct_pop_with(noct_pop_fn original, void *cache, uint8_t *flag) 
     }
     noct_test_sleep();
     EnterCriticalSection(&noct_lock);
-    uint64_t id = original(cache, flag);
+    uint64_t id = noct_pop_next(original, cache, flag);
     noct_building = 0; /* the one before is built */
     if (id) {
         noct_held = 1;
@@ -24,6 +24,28 @@ static uint64_t noct_pop_with(noct_pop_fn original, void *cache, uint8_t *flag) 
     }
     LeaveCriticalSection(&noct_lock);
     return id;
+}
+/* The builder thread is through with a dropped request: X4's loop takes the next one. Under noct_lock. */
+static uint8_t noct_unwanted_end(void) {
+    noct_busy = noct_held = noct_deferred = 0;
+    noct_building = 0;
+    noct_ctx.valid = 0;
+    noct_tls_unwanted = 0;
+    ++noct_snap_unwanted;
+    return 1;
+}
+/* The octree a build found there is this PC's own, or was one that has been given up since the build began. Under the
+ * lock. */
+static int noct_is_owns(const void *octree) {
+    const int at = octree ? noct_hidden_find(octree) : -1;
+    return octree && ((at >= 0 && noct_hidden[at].due == NOCT_OWN) || noct_tls_given != noct_own_given);
+}
+/* What was just worked out for the request key is of a model's parts no other PC has, or some were given up since. Under
+ * the lock. */
+static int noct_model_of_ones(uint64_t key) {
+    const uint64_t model = noct_model_building(key);
+    const unsigned i = model ? noct_model_find(model) : NOCT_MODELS;
+    return model && ((i < NOCT_MODELS && noct_origins[i].own) || noct_tls_given != noct_own_given);
 }
 /* Builder thread: in 'sync' a build waits while the builds are closed; in
  * 'deadline' it carries its record into the octree hook. */
@@ -47,6 +69,8 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
     if (noct_mode >= NOCT_DEADLINE) {
         noct_record *r = noct_find(key);
         noct_building = r && r->state == NOCT_R_REQUESTED ? key : 0;
+        noct_tls_own = r && noct_is_own(r);
+        noct_tls_given = noct_own_given;
         noct_ctx = (noct_context){.key = key,
                                   .gen = r ? r->gen : 0,
                                   .serial = noct_ctx.pop_serial,
@@ -55,6 +79,11 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
                                   .valid = 1,
                                   .built = 0,
                                   .existing = NULL};
+        if (noct_unwanted(key)) {
+            const uint8_t done = noct_unwanted_end();
+            LeaveCriticalSection(&noct_lock);
+            return done;
+        }
     }
     LeaveCriticalSection(&noct_lock);
     LARGE_INTEGER t0, t1, frequency;
@@ -64,6 +93,11 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
     QueryPerformanceFrequency(&frequency);
     uint64_t us = noct_us(t0, t1, frequency);
     EnterCriticalSection(&noct_lock);
+    if (noct_tls_unwanted) { /* dropped while it was worked out: X4 got no octree and answers 0 */
+        result = noct_unwanted_end();
+        LeaveCriticalSection(&noct_lock);
+        return result;
+    }
     noct_busy = 0;
     if (result) {
         noct_building = 0;
@@ -83,7 +117,11 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
             noct_record *r = noct_find(key);
             if (r && noct_ctx.has && r->gen == noct_ctx.gen) {
                 r->us = us;
-                if (!noct_ctx.built && r->state == NOCT_R_REQUESTED) {
+                if (!noct_ctx.built && r->state == NOCT_R_REQUESTED && !noct_is_own(r) &&
+                    noct_is_owns(noct_ctx.existing)) {
+                    noct_meet(key); /* it is of parts no other PC has: the next join asks again */
+                } else if (!noct_ctx.built &&
+                           (r->state == NOCT_R_REQUESTED || (r->state == NOCT_R_NOOP && noct_is_own(r)))) {
                     r->state = NOCT_R_NOOP;
                     r->octree = noct_ctx.existing;
                 }
@@ -150,15 +188,34 @@ static uint64_t noct_content(const unsigned char *octree, uint64_t *cells) {
  * thread, or a join's inline build. */
 static void *noct_octree_with(noct_octree_fn original, void *builder) {
     void *octree = noct_snap_octree(original, builder);
+    if (noct_tls_unwanted) {
+        return NULL; /* without parts */
+    }
     if (!octree || !noct_ctx.valid || !noct_lock_ready) {
         return octree;
     }
     uint64_t cells = 0, content = noct_content(octree, &cells); /* outside the lock: the cells may be many */
     EnterCriticalSection(&noct_lock);
     uint64_t key = noct_ctx.key, id = key >> 1;
+    if (noct_unwanted(key)) { /* it stays allocated: the store of shapes may hold it */
+        noct_tls_unwanted = 1;
+        LeaveCriticalSection(&noct_lock);
+        return NULL;
+    }
+    noct_record *r = noct_find(key);
+    const int given_up = noct_tls_own && (!r || r->gen != noct_ctx.gen); /* everybody's comes from other parts */
+    const int of_ones = r && noct_is_live(r) && !noct_is_own(r) && noct_model_of_ones(key);
+    if (given_up || of_ones) {
+        ++noct_own_thrown;
+        if (of_ones) {
+            noct_meet(key); /* the next join gives those parts up and asks again */
+        }
+        noct_tls_unwanted = 1;
+        LeaveCriticalSection(&noct_lock);
+        return NULL;
+    }
     noct_ctx.built = 1;
     noct_model_made(key, content, cells);
-    noct_record *r = noct_find(key);
     if (r) {
         r->content = content;
         r->cells = cells;
@@ -180,7 +237,7 @@ static void *noct_octree_with(noct_octree_fn original, void *builder) {
                        NOCT_R_VISIBLE) { /* its record (also one opened while a build begun before it ran) */
         r->state = NOCT_R_BUILT;
         r->octree = octree;
-        noct_hide(octree, r->due, key);
+        noct_hide(octree, noct_is_own(r) && !noct_model_is_own(key) ? NOCT_NEVER : r->due, key);
     } else if (
             !r &&
             noct_join_marked(
@@ -201,26 +258,73 @@ static void *noct_octree_with(noct_octree_fn original, void *builder) {
  * octree its builder thread is working on, or keeps because X4 refused the build: it would build it once more
  * from nothing. */
 static void noct_request_with(noct_request_fn original, void *cache, uint64_t id, uint32_t flag) {
-    int building = 0;
+    int building = 0, met = 0;
     if (noct_installed && noct_lock_ready && (noct_deadline() || noct_snapshot)) {
+        const int own = id && noct_mode == NOCT_AGREED && noct_alone(NULL, id);
         EnterCriticalSection(&noct_lock);
         if (noct_deadline()) {
-            const int later = noct_shape_ask(id * 2 + (flag & 1u)); /* a station: the join sees whether it is another */
-            noct_note_request(id, flag);
+            const noct_record *r = id ? noct_find(id * 2 + (flag & 1u)) : NULL;
+            met = !own && r && noct_is_own(r);
+            const int later = !met && noct_shape_ask(id * 2 + (flag & 1u)); /* a station: the join sees whether it is another */
+            if (met) {
+                noct_meet(r->key);
+            } else {
+                noct_note_request_of(id, flag, own);
+            }
             building = id && noct_building == id * 2 + (flag & 1u);
             noct_asks_held += building && noct_deferred;
             building |= later;
         }
-        noct_snap_note(id, flag);
+        if (!met) {
+            noct_snap_note(id, flag);
+        }
         LeaveCriticalSection(&noct_lock);
     }
-    if (!building) {
+    if (!building && !met) {
         original(cache, id, flag);
     }
+}
+/* What stands for the object in the question whose it is: itself. Another build's invalidation is handed the ID alone, and there
+ * object is only a pair of ours that has it at +8: NULL, and it is looked for by that ID. */
+#ifndef NOCT_STAYS_OBJECT
+#define NOCT_STAYS_OBJECT(object) (object)
+#endif
+/* The object leaves the physics only because another PC works the place out, or its owner has flown on: 1, and it keeps its
+ * octrees, its requests and their numbers, as on the PCs where it stays in the physics (own.h). The same where something of a
+ * station comes or goes while another PC works the place out, or a moment after its sector was opened: here it is not in the
+ * physics, or not yet, and its parts are looked at together with the others when all have it there (shapes.h). Until then the
+ * one who works it out tells what is new, but not from the sector's hand-over on: then he waits, too. Without the lock. */
+static int noct_stays(void *object, unsigned site) {
+    uint64_t id = 0;
+    if (noct_mode != NOCT_AGREED || noct_apart || !noct_installed || !noct_lock_ready || !object ||
+        !created_read((unsigned char *)object + 8, &id, 8) || !id) {
+        return 0;
+    }
+    EnterCriticalSection(&noct_lock);
+    int has = 0;
+    for (uint64_t key = id * 2; noct_bloom_maybe(id) && key <= id * 2 + 1; key++) { /* what is this PC's own goes */
+        const noct_record *r = noct_find(key);
+        has |= r && !noct_is_own(r);
+    }
+    LeaveCriticalSection(&noct_lock);
+    const int whose = has ? noct_whose(NOCT_STAYS_OBJECT(object), id) : 0, leaves = site == NOCT_SITE_LEAVES;
+    if (!(whose & (leaves ? 1 : (2 | NOCT_RESTS)))) {
+        return 0;
+    }
+    EnterCriticalSection(&noct_lock);
+    noct_own_stays += leaves;
+    for (uint64_t key = id * 2; !leaves && key <= id * 2 + 1; key++) {
+        noct_shape_ask(key);
+    }
+    LeaveCriticalSection(&noct_lock);
+    return 1;
 }
 /* The invalidation drops the object's octrees and requests natively; its
  * records go after it, and builds popped before it become stale. */
 static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, void *object) {
+    if ((site == NOCT_SITE_LEAVES || site == NOCT_SITE_TAIL) && noct_stays(object, site)) {
+        return;
+    }
     original(object);
     uint64_t id = 0;
     if (!noct_installed || !noct_lock_ready || !(noct_deadline() || noct_snapshot) || !object ||
@@ -228,6 +332,13 @@ static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, voi
         return;
     }
     EnterCriticalSection(&noct_lock);
+    noct_unmeet(id);
+    if (noct_absent_count) { /* every PC has thrown its octree away, or does so when it hears of the change */
+        unsigned klass = WORLD_KEY_NONE;
+        const uint64_t portable = world_identity_key(id, &klass);
+        (void)noct_was_absent(portable, klass, 0);
+        (void)noct_was_absent(portable, klass, 1);
+    }
     if (!noct_bloom_maybe(id)) {
         ++noct_invalidations;
         LeaveCriticalSection(&noct_lock);
@@ -277,12 +388,28 @@ static uint32_t noct_asks(uint32_t ask) {
     LeaveCriticalSection(&noct_lock);
     return ask & ~0xffu;
 }
+/* The octree that is hidden here at 'at', found for the request key, is one the other PCs find as well: what its station had
+ * before it changed under its owner, while the new one is built (shapes.h noct_shape_renew), or what this PC alone lacked
+ * (told.h noct_told_late). r: the key's record. Under the lock. */
+static int noct_others_have(int at, const noct_record *r, uint64_t key) {
+    const noct_shape *s = noct_shape_find(key);
+    return r && (r->index == NOCT_LATE ||
+                 (s && s->all_had && r->state == NOCT_R_REQUESTED && noct_hidden[at].key == key));
+}
+/* A ship that is flown on through steps it missed (navigation/path_parallel/alone.rs) flies in a phase of the UI, too, and its
+ * ask is taken away with the others; where it found no octree, that is counted (sown_cu_no_octree). */
+#ifdef X4_RUST_BRIDGE
+extern void x4ppar_lacks_octree(void);
+#else
+static void x4ppar_lacks_octree(void) {}
+#endif
 /* A lookup: a hidden octree reads as absent (the reference it took is given
  * back; the request a miss would make is made). Not for the finished octree of a live record: X4's build does
  * not look whether the cache holds it, so every lookup until its due tick would build the same octree again
  * while the requests behind it wait. */
 static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsigned site, void *cache,
                             void **out, void *object, uint32_t flag, uint32_t ask) {
+    const uint32_t asked = ask;
     ask = noct_asks(ask);
     noct_in_lookup = 1;
     void **result = original(cache, out, object, flag, ask);
@@ -291,28 +418,53 @@ static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsig
         return result;
     }
     void *octree = *out;
-    int hidden = 0, finished = 0;
+    int hidden = 0, finished = 0, own = 0;
     uint64_t id = 0;
     if (object) {
         created_read((unsigned char *)object + 8, &id, 8);
     }
+    const int whose = id && noct_mode == NOCT_AGREED ? noct_whose(object, id) : 0, alone = whose & 1;
     EnterCriticalSection(&noct_lock);
+    const noct_record *r = id ? noct_find(id * 2 + (flag & 1u)) : NULL;
     if (octree) {
-        hidden = noct_hidden_find(octree) >= 0;
-        *out = octree = noct_shape_found(id * 2 + (flag & 1u), octree, &hidden);
+        const int at = noct_hidden_find(octree);
+        hidden = at >= 0;
+        own = hidden && alone; /* also one that waits for its number since (told.h) */
+        if (own && (whose & NOCT_FLIES) && !noct_others_have(at, r, id * 2 + (flag & 1u))) {
+            own = 0; /* all work the place out, and each has its own when its builder thread is through (own.h) */
+            ++noct_own_unseen;
+        } else if (own) { /* whoever works the place out sees what it has */
+            hidden = 0;
+            ++noct_own_looks;
+        } else if (!alone) {
+            *out = octree = noct_shape_found(id * 2 + (flag & 1u), octree, &hidden);
+        }
         if (hidden) {
             ++noct_hides;
+            const int is_ones = at >= 0 && noct_hidden[at].due == NOCT_OWN;
+            const int is_shared = !is_ones && !whose && r && noct_is_own(r); /* its own, of parts everybody has (own.h) */
+            if ((is_ones || is_shared) && (ask & 0xffu) && id) {
+                if (!whose) {
+                    noct_meet(id * 2 + (flag & 1u));
+                }
+                noct_own_shared_met += is_shared;
+                finished = 1; /* the next join asks for it, or all do a moment later */
+            }
         }
+    } else if ((whose & NOCT_FLIES) && r && r->index == NOCT_LATE && noct_is_live(r)) {
+        ++noct_own_lacked; /* the others find one */
     }
-    const noct_record *r = id ? noct_find(id * 2 + (flag & 1u)) : NULL;
-    finished = hidden && r && r->state == NOCT_R_BUILT && r->octree == octree;
-    if (hidden || (r && noct_is_live(r))) {
+    finished |= hidden && r && r->state == NOCT_R_BUILT && r->octree == octree;
+    if (hidden || (r && noct_is_live(r) && !own)) {
         noct_look_note(id, site, flag & 1u, ask & 0xffu ? 1u : 0u,
                        hidden   ? NOCT_L_HIDDEN
                        : octree ? NOCT_L_VISIBLE
                                 : NOCT_L_MISS);
     }
     LeaveCriticalSection(&noct_lock);
+    if (ask != asked && id && (hidden || !octree)) {
+        x4ppar_lacks_octree();
+    }
     if (!hidden) {
         return result;
     }

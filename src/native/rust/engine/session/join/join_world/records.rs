@@ -33,7 +33,7 @@ pub const FLIGHT_UNCARRIED: u32 = 4;
 /// The input words of an AGENT record (C's JOIN_AGENT_VALUES).
 pub const AGENT_VALUES: usize = 18;
 /// The limits of its making in an AGENT record (C's JOIN_AGENT_MADE).
-pub const AGENT_MADE: usize = 6;
+pub const AGENT_MADE: usize = 10;
 /// The flag bytes of an AGENT record (C's JOIN_AGENT_FLAGS).
 pub const AGENT_FLAGS: usize = 12;
 /// The flag bytes an AGENT record uses; the rest are 0 (C's JOIN_AGENT_FLAG_COUNT, flight_1.h).
@@ -582,7 +582,7 @@ pub struct AgentRecord {
     pub formation: u16,
     /// The Agent's updates since it waits for a transition (the last flag): above 10 X4 gives up.
     pub waited: u32,
-    /// Its limits when X4 made it (how far it looks for obstacles).
+    /// Its limits when X4 made it (how far it looks for obstacles, how it turns in a dogfight).
     pub made: [u32; AGENT_MADE],
 }
 
@@ -1282,12 +1282,16 @@ pub struct SteerClass {
 
 /// The Agent times an AGTT record carries (C's JOIN_AGTT_FIELDS).
 pub const AGTT_FIELDS: usize = 3;
+/// The flag bytes of an AGTT record (C's JOIN_AGTT_FLAGS).
+pub const AGTT_FLAGS: usize = 12;
+/// The flag bytes an AGTT record uses; the rest are 0 (C's JOIN_AGTT_WAY).
+pub const AGTT_WAY: usize = 5;
 /// The bytes of an Agent's command and probe block (C's JOIN_AGCB_BYTES).
 pub const AGCB_BYTES: usize = 0x400;
 /// The bytes of one Agent result bank (C's JOIN_ARES_BANK).
 pub const ARES_BANK: usize = 0x60;
 
-/// An AGTT record: per AGENT record, the Agent's times its load resets.
+/// An AGTT record: per AGENT record, the Agent's times its load resets, and how a script told it to fly.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AgttRecord {
@@ -1295,6 +1299,10 @@ pub struct AgttRecord {
     pub portable: u64,
     /// Its load time, its last travel mode decision and the last one it posted (0: unread).
     pub v: [u64; AGTT_FIELDS],
+    /// The kind of flight behaviour it falls back to.
+    pub fly: u32,
+    /// How a script told it to fly: flight assist, the final position wanted, a roll or loop under way; the rest 0.
+    pub flag: [u8; AGTT_FLAGS],
 }
 
 /// An AGCB record: a pilot slot ship's Agent command and probe block, raw.

@@ -10,7 +10,6 @@ use super::dispatch::{
     through_timed, through7, verify_checked, verify_diffs,
 };
 use super::mid::{MID_ALL_MASK, MID_SITES, MID_SPECS, build_stub};
-use super::parse_mode;
 use super::sites::{
     ALL_MASK, IDX_ANCESTOR_TRANSFORM_CHECK, IDX_COMP_ANCESTOR_58, IDX_COMP_ANCESTOR_75,
     IDX_COMP_PARENT_CHECK, IDX_ENTITY_CONTROLLED_OR_PARENT, IDX_ENTITY_FORWARD_CONTROLLED,
@@ -20,6 +19,7 @@ use super::sites::{
     IDX_PLAYER_IS_SEATED, IDX_SHOULD_RENDER_FOR_PLAYER, IDX_WALKABLE_ROOM, IDX_WEAPON_AIM_INDICATOR, SET1,
     SET2, SET3, SITES, SPECS, wrapper,
 };
+use super::{is_tried, parse_mode};
 
 /// Build a synthetic Client-2 `PresBinding` distinct from `slot 1` for dispatch unit tests.
 fn sample_client2_binding() -> PresBinding {
@@ -132,6 +132,13 @@ fn switch_parsing_defaults_off_and_rejects_invalid() {
     assert_eq!(parse_mode(1, b'2'), 2);
     assert_eq!(parse_mode(1, b'3'), 0);
     assert_eq!(parse_mode(2, b'2'), 0);
+}
+
+/// A set that was refused once is not tried in every step.
+#[test]
+fn a_refused_set_is_not_tried_again() {
+    assert!(is_tried(0));
+    assert!(!is_tried(1));
 }
 
 /// Lock-free `BindingTable` isolates concurrent TIDs, enforces the 16-thread cap, and fast-paths when empty.

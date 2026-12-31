@@ -3,7 +3,7 @@
  * process hands out differently. Before the sort, a stub gives every constraint a key of what every client
  * holds alike: the bodies' owners by portable ID, the normal, the points.
  * On in every session: native_gate_island_order = true (needs native_gate_world_identities).
- * Limits: a body without a keyed owner adds its BodyID (counted unkeyed).
+ * Limits: a body without a keyed owner (a thing made in this step) adds where it stands (counted unkeyed).
  * History: docs/native/history/island_order.md */
 
 #ifndef X4MP_RUST_ISLAND_ORDER /* the C module; Rust: src/native/rust/engine */
@@ -77,27 +77,30 @@ static int iorder_pointer_like(const unsigned char *p, size_t n) {
     }
     return hits;
 }
-/* A body's part of the key: its owner's portable ID and record (keyed 1), else its BodyID (keyed 0). */
+/* A body's part of the key: its owner's portable ID and record (keyed 1), else its place (keyed 0). */
 static int iorder_body(const unsigned char *body, uint64_t *key, unsigned char *which) {
     unsigned char *record = NULL, *owner = NULL, *records[2] = {NULL, NULL};
     uint64_t runtime = 0;
-    uint32_t id = 0;
     *key = 0;
-    *which = 3;
+    *which = 4; /* nobody's record */
     if (body && read_local(body + 0x50, &record, 8) && record && read_local(record, &owner, 8) && owner &&
         read_local(owner + 8, &runtime, 8) && runtime && read_local(owner + 0x260, records, 16)) {
         const uint64_t k = iorder_owner_key(runtime);
-        if (k && (record == records[0] || record == records[1])) {
-            *key = k;
+        if (record == records[0] || record == records[1]) {
             *which = record == records[0] ? 0u : 1u;
-            return 1;
+            if (k) {
+                *key = k;
+                return 1;
+            }
+            *which += 2u; /* both records' bodies can stand at one place */
         }
     }
     if (body) {
-        read_local(body + 0x70, &id, 4);
+        unsigned char place[0x20]; /* the position's three floats, the turn's four at +0x10 */
+        if (read_local(body, place, sizeof(place))) {
+            *key = iorder_fnv(iorder_fnv(0xcbf29ce484222325ull, place, 12), place + 0x10, 16);
+        }
     }
-    *key = id;
-    *which = 2;
     return 0;
 }
 /* The key of one constraint, the FNV-1a hash of the bodies' parts, the normal through the inertia scales,
@@ -363,6 +366,7 @@ static int iorder_status(char *out, size_t cap) {
     status_int(&row, "restored", iorder_restored);
     status_text(&row, "stage", iorder_stage);
     status_i64(&row, "failures", iorder_failures);
+    status_text(&row, "nameless", "place");
     return status_end(&row);
 }
 #else

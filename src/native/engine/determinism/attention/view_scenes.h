@@ -38,6 +38,8 @@
  * Stop reason 165, the region camera's, through rc_fail. */
 
 /* Parts, in determinism/attention/view_scenes/, in include order (each needs only the ones above it):
+ *   rides.h    the super highways' own scenes: what is asked of perf/sector_owner
+ *   left_out.h who holds a scene: the view points, and the players whose view this PC leaves out
  *   table.h    the table of scenes, kept at every latch
  *   anchor.h   the scenes' anchors, A's pin, the frame and the latch hooks
  *   rows.h     rows of X4's answers in a slot's scope (diagnostic)
@@ -94,6 +96,8 @@ static volatile LONG64 vsc_fpc_moved, vsc_fpc_inner, vsc_fpc_none; /* vsc_fpc_re
 static int vsc_view_entry[VIEW_MAX];
 static uint64_t vsc_view_id[VIEW_MAX];
 
+#include "determinism/attention/view_scenes/rides.h"
+#include "determinism/attention/view_scenes/left_out.h"
 #include "determinism/attention/view_scenes/table.h"
 #include "determinism/attention/view_scenes/anchor.h"
 #include "determinism/attention/view_scenes/rows.h"

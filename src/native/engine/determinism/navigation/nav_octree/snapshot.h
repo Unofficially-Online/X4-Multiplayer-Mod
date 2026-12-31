@@ -163,7 +163,7 @@ static int noct_collect(void *object, unsigned flag, noct_parts *now) {
     unsigned char *b = noct_scratch_builder, *begin = noct_snap_scratch,
                   *cap = noct_snap_scratch + (size_t)NOCT_SNAP_PARTS * NOCT_SNAP_ENTRY;
     memset(b, 0, NOCT_BUILDER_SIZE);
-    memcpy(b + 0x10, &object, 8);
+    memcpy(b + NOCT_B_OBJECT, &object, 8);
     b[0x180] = (unsigned char)flag;
     memcpy(b + 0x188, &begin, 8);
     memcpy(b + 0x190, &begin, 8);
@@ -202,7 +202,7 @@ static int noct_collect(void *object, unsigned flag, noct_parts *now) {
     now->us = noct_us(t0, t1, frequency);
     return 1;
 }
-static int noct_is_own(void *object); /* shapes.h, as the next two */
+static int noct_keeps_own(void *object); /* shapes.h, as the next two */
 static noct_mark noct_parts_mark(const noct_parts *now);
 static void noct_shape_captured(uint64_t key, noct_mark mark);
 /* Join, main thread (MoveWorker parked): the parts of every pending (object, flag). */
@@ -247,7 +247,7 @@ static void noct_snap_capture(uint64_t tick) {
             continue;
         }
         noct_parts now;
-        const int whole = noct_collect(object, (unsigned)(keys[k] & 1u), &now), own = noct_is_own(object);
+        const int whole = noct_collect(object, (unsigned)(keys[k] & 1u), &now), own = noct_keeps_own(object);
         const noct_mark mark = whole && own ? noct_parts_mark(&now) : (noct_mark){0, 0};
         noct_roots[k] = noct_model_of(object);
         noct_object_release(object);
@@ -318,7 +318,7 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
     }
     unsigned char *object = NULL;
     uint64_t id = 0;
-    if (!created_read(builder + X4_OFF_OBJECT_NAV_OCTREE_BUILDER_OBJECT, &object, 8) || !object ||
+    if (!created_read(builder + NOCT_B_OBJECT_READ, &object, 8) || !object ||
         !created_read(object + 8, &id, 8) || !id) {
         ++noct_snap_live;
         noct_live_note(builder);
@@ -328,6 +328,11 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
     uint64_t key = id * 2 + (builder[0x180] & 1u);
     for (;;) {
         EnterCriticalSection(&noct_lock);
+        if (noct_unwanted(key)) { /* its snapshot went with the request: no parts, and no octree */
+            noct_tls_unwanted = 1;
+            LeaveCriticalSection(&noct_lock);
+            return;
+        }
         const noct_snap *e = NULL;
         const int from = noct_model_source(key, noct_snap_find(key), &e);
         int state = e ? e->state : NOCT_S_FREE;
@@ -379,7 +384,7 @@ static void noct_slot1(void *builder) {
 static uint64_t noct_snap_request(const unsigned char *builder) {
     unsigned char *object = NULL;
     uint64_t id = 0;
-    if (!created_read(builder + X4_OFF_OBJECT_NAV_OCTREE_BUILDER_OBJECT, &object, 8) || !object ||
+    if (!created_read(builder + NOCT_B_OBJECT_READ, &object, 8) || !object ||
         !created_read(object + 8, &id, 8) || !id) {
         return 0;
     }

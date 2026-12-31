@@ -237,6 +237,8 @@ static void noct_replay_build(unsigned char *cache, noct_build_fn build, uint64_
                                       .valid = 1,
                                       .built = 0,
                                       .existing = NULL};
+            noct_tls_own = 0; /* asked for by all, and the join that gave its number gave this PC's own up */
+            noct_tls_given = noct_own_given;
         }
         LeaveCriticalSection(&noct_lock);
         if (due) {
@@ -283,7 +285,7 @@ static void noct_publish(noct_record *r, uint64_t tick, uint64_t asked, uint64_t
     if (wait > noct_max_wait) {
         noct_max_wait = wait;
     }
-    if (!noct_apart) {
+    if (!noct_apart && index != NOCT_LATE && !noct_order_told[index & (NOCT_ORDER - 1)]) {
         noct_model_shown(r);
     }
     noct_shape_shown(r->key, r->content);
@@ -292,7 +294,7 @@ static void noct_publish(noct_record *r, uint64_t tick, uint64_t asked, uint64_t
                                                      .id = r->key >> 1,
                                                      .us = r->us,
                                                      .due = asked,
-                                                     .index = index,
+                                                     .index = index == NOCT_LATE ? 0 : index,
                                                      .content = r->content,
                                                      .cells = r->cells,
                                                      .flag = (uint8_t)(r->key & 1),
@@ -320,6 +322,53 @@ static int noct_apart_join(uint64_t tick) {
     return !InterlockedCompareExchange64(&noct_failures, 0, 0);
 }
 /* 'agreed' join of tick D: indices for the frame's new records, then every agreed index shows. */
+/* Is there in it what its owner said? Under the lock. */
+static void noct_told_compare(const noct_record *r) {
+    for (unsigned i = 0; noct_told_all && i < NOCT_NAMED; i++) {
+        noct_told_content *own = &noct_told_was[i];
+        if (own->key == r->key) {
+            noct_told_unlike += own->content && r->content && own->content != r->content;
+            own->key = 0;
+        }
+    }
+}
+/* It shows the octree of its model, which waits for the number of another object: it shows with that one. is_join: one that
+ * has a number and is not worked out yet may turn out to be such an object. Under the lock. */
+static int noct_waits_for_other(const noct_record *r, int is_join) {
+    if (!r->octree || !noct_finished(r) || noct_hidden_find(r->octree) < 0) {
+        return 0;
+    }
+    int is_models = 0; /* a station's is its own */
+    for (unsigned i = 0; is_join && r->content && i < noct_model_count; i++) {
+        is_models |= noct_origins[i].content == r->content;
+    }
+    for (uint64_t i = noct_shown_index; i < noct_next_index; i++) {
+        const noct_order_entry *e = noct_entry(i);
+        const noct_record *own = e->shown ? NULL : noct_find(e->key);
+        if (own && own != r && own->gen == e->gen &&
+            (own->octree == r->octree || (is_models && own->state == NOCT_R_REQUESTED))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* What this PC lacked before a sector was everybody's shows as soon as it is there: the others have theirs. Under the lock. */
+static void noct_late_join(uint64_t tick) {
+    unsigned left = 0;
+    for (unsigned i = 0; i < noct_late_count; i++) {
+        noct_record *r = noct_find(noct_lates[i]);
+        if (!r || r->index != NOCT_LATE || !noct_is_live(r)) {
+            continue; /* its object has changed since, or is gone */
+        }
+        if (noct_finished(r) && !noct_waits_for_other(r, 1)) {
+            ++noct_told_after;
+            noct_publish(r, tick, r->opened, NOCT_LATE);
+        } else {
+            noct_lates[left++] = r->key;
+        }
+    }
+    noct_late_count = left;
+}
 static int noct_agreed_join(unsigned char *cache, uint64_t tick) {
     EnterCriticalSection(&noct_lock);
     int ok = 1;
@@ -338,12 +387,14 @@ static int noct_agreed_join(unsigned char *cache, uint64_t tick) {
         e->shown = 1;
         noct_record *r = noct_find(e->key);
         if (r && r->gen == e->gen && noct_finished(r)) {
+            noct_told_compare(r);
             noct_publish(r, tick, e->assigned, i);
         }
     }
     while (noct_shown_index < noct_next_index && noct_entry(noct_shown_index)->shown) {
         ++noct_shown_index;
     }
+    noct_late_join(tick);
     noct_visible_tick = tick;
     LeaveCriticalSection(&noct_lock);
     return ok && !InterlockedCompareExchange64(&noct_failures, 0, 0);
@@ -358,6 +409,9 @@ static int noct_join_with(unsigned char *cache, noct_build_fn build, uint64_t ti
     }
     LARGE_INTEGER t0, t1, frequency;
     QueryPerformanceCounter(&t0);
+    if (noct_mode == NOCT_AGREED) {
+        noct_own_join(cache);
+    }
     noct_snap_capture(tick); /* first: this frame's requests are collected before any build of them */
     noct_shapes_look(cache, tick); /* before the numbers are given: a station asked for anew gets one now */
     if (noct_join_hold) {

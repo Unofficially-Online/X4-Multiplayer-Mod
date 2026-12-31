@@ -77,7 +77,7 @@ static uint64_t nmesh_release_eff_locked(void) {
  * the module failed, the cache shuts down or the world is torn down. 1 inside its join. */
 static int nmesh_release_wait_locked(const unsigned char *cache) {
     nmesh_tstate = NS_RELEASE_WAIT;
-    if (nmesh_b.snapped && nmesh_b.take > nmesh_ready_take) {
+    if (nmesh_b.snapped && !nmesh_b.owned && nmesh_b.take > nmesh_ready_take) {
         nmesh_ready_take = nmesh_b.take; /* 'agreed': this client's report */
     }
     LARGE_INTEGER w0;
@@ -128,7 +128,7 @@ static int nmesh_release_wait_locked(const unsigned char *cache) {
         ++nmesh_flushed;
     }
     if (nmesh_ag_take &&
-        nmesh_ag_take == nmesh_b.take) { /* 'agreed': released without an agreement (window, cap, escape) */
+        nmesh_ag_take == nmesh_b.from) { /* 'agreed': released without an agreement (window, cap, escape) */
         nmesh_ag_take = 0;
         if (in && nmesh_b.take < nmesh_win_from && nmesh_b.release > nmesh_join_tick) {
             ++nmesh_agree_flushed;

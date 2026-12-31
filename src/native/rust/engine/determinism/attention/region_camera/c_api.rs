@@ -42,11 +42,12 @@ use super::standin_answers_get::SceneAnswer;
 use super::standins_locate::{MANAGERS, PAIRS, SHADOWS};
 pub use super::standins_locate::{k_cameras, k_manager, k_shadow};
 use super::state::{
-    ActivateFn, BoundsFn, CollectFn, EffectFn, GetOffsetFn, GtrFn, HwSetFn, LaneCameraFn,
+    ActivateFn, BayPlaceFn, BoundsFn, CollectFn, EffectFn, GetOffsetFn, GtrFn, HwSetFn, LaneCameraFn,
     MtRbtreeRebalanceFn, MtWpAllocFn, MtWpConstructFn, MtWpEmplaceFn, MtWpFilterFn, PARTS, PICK_RING,
     PoseAtFn, ProbeDistanceFn, ProbeOffsetFn, ProbeVectorFn, ProbeWalkFn, RC_CALLS, RC_JUMPS, RC_PICK_ROWS,
     RC_PLACE_KINDS, RC_PROBE_SITES, RC_SITES, RandFn, RsimAncestorFn, RsimDistanceFn, RsimPositionFn,
-    SHAPE_KEY_TABLE, STATE, TrafficRelFn, XsDistanceFn, XsExternalFn, XsPlayerFn, XsTargetFn, ZoneTestFn,
+    SHAPE_KEY_TABLE, STATE, TradePlaceFn, TrafficRelFn, XsDistanceFn, XsExternalFn, XsPlayerFn, XsTargetFn,
+    ZoneTestFn,
 };
 use super::status;
 use super::stores::cell_generations_filter::Generation;
@@ -76,8 +77,9 @@ use super::{
     ancestors_find, controllable_resolve, effect_camera_resolve, effect_rows_log, load_traffic,
     mining_near_resolve, object_standin_resolve, passes_check, pick_rows_log, policy_thunks_write,
     poses_latch, region_ancestors_resolve, region_position_get, repair_box_resolve, script_place_resolve,
-    slots_locate, stand_ins_resolve, standin_answers_get, standin_camera_write, traffic_activation_log,
-    traffic_camera_resolve, transform_compute, transform_get, world_watch, zone_tests_filter,
+    slots_locate, stand_ins_resolve, standin_answers_get, standin_camera_write, trade_place_resolve,
+    traffic_activation_log, traffic_camera_resolve, transform_compute, transform_get, world_watch,
+    zone_tests_filter,
 };
 
 /// The aligned keys' table length by its C name (an array length).
@@ -180,6 +182,11 @@ pub fn scenes(out: &mut [u8]) {
 /// The load's object register, or none when it does not use a policy thunk.
 pub fn site_object(i: u32) -> u32 {
     u32::from(LOADS.at(i as usize).object)
+}
+
+/// Where that load is in X4.
+pub fn site_rva(i: u32) -> u32 {
+    LOADS.at(i as usize).rva
 }
 
 /// Shadow slot selected by one RIP-relative load.
@@ -436,39 +443,42 @@ pub fn stub_target(i: u32) -> Address {
         101 => entry_tp_near_view(),
         102 => entry_tp_near_task(),
         103 => Address::new(c_functions::rc_repair_box as *const () as usize),
-        104 => Address::new(c_functions::rc_place0 as *const () as usize),
-        105 => Address::new(c_functions::rc_place1 as *const () as usize),
-        106 => Address::new(c_functions::rc_place2 as *const () as usize),
-        107 => Address::new(c_functions::rc_place3 as *const () as usize),
-        108 => Address::new(c_functions::rc_place4 as *const () as usize),
-        109 => Address::new(c_functions::rc_place5 as *const () as usize),
-        110 => Address::new(c_functions::rc_place6 as *const () as usize),
-        111 => Address::new(c_functions::rc_place7 as *const () as usize),
-        112 => Address::new(c_functions::rc_place8 as *const () as usize),
-        113 => Address::new(c_functions::rc_place9 as *const () as usize),
-        114 => Address::new(c_functions::rc_place10 as *const () as usize),
-        115 => Address::new(c_functions::rc_place11 as *const () as usize),
-        116 => Address::new(c_functions::rc_place12 as *const () as usize),
-        117 => Address::new(c_functions::rc_place13 as *const () as usize),
-        118 => Address::new(c_functions::rc_place14 as *const () as usize),
-        119 => Address::new(c_functions::rc_place15 as *const () as usize),
-        120 => Address::new(c_functions::rc_place16 as *const () as usize),
-        121 => Address::new(c_functions::rc_place17 as *const () as usize),
-        122 => Address::new(c_functions::rc_place18 as *const () as usize),
-        123 => Address::new(c_functions::rc_place19 as *const () as usize),
-        124 => Address::new(c_functions::rc_place20 as *const () as usize),
-        125 => Address::new(c_functions::rc_place21 as *const () as usize),
-        126 => Address::new(c_functions::rc_place22 as *const () as usize),
-        127 => Address::new(c_functions::rc_place23 as *const () as usize),
-        128 => Address::new(c_functions::rc_place24 as *const () as usize),
-        129 => Address::new(c_functions::rc_place25 as *const () as usize),
-        130 => Address::new(c_functions::rc_place26 as *const () as usize),
-        131 => Address::new(c_functions::rc_place27 as *const () as usize),
-        132 => Address::new(c_functions::rc_place28 as *const () as usize),
-        133 => Address::new(c_functions::rc_place29 as *const () as usize),
-        134 => Address::new(c_functions::rc_place30 as *const () as usize),
-        135 => Address::new(c_functions::rc_place31 as *const () as usize),
-        136 => Address::new(c_functions::rc_place32 as *const () as usize),
+        107 => Address::new(c_functions::rc_place0 as *const () as usize),
+        108 => Address::new(c_functions::rc_place1 as *const () as usize),
+        109 => Address::new(c_functions::rc_place2 as *const () as usize),
+        110 => Address::new(c_functions::rc_place3 as *const () as usize),
+        111 => Address::new(c_functions::rc_place4 as *const () as usize),
+        112 => Address::new(c_functions::rc_place5 as *const () as usize),
+        113 => Address::new(c_functions::rc_place6 as *const () as usize),
+        114 => Address::new(c_functions::rc_place7 as *const () as usize),
+        115 => Address::new(c_functions::rc_place8 as *const () as usize),
+        116 => Address::new(c_functions::rc_place9 as *const () as usize),
+        117 => Address::new(c_functions::rc_place10 as *const () as usize),
+        118 => Address::new(c_functions::rc_place11 as *const () as usize),
+        119 => Address::new(c_functions::rc_place12 as *const () as usize),
+        120 => Address::new(c_functions::rc_place13 as *const () as usize),
+        121 => Address::new(c_functions::rc_place14 as *const () as usize),
+        122 => Address::new(c_functions::rc_place15 as *const () as usize),
+        123 => Address::new(c_functions::rc_place16 as *const () as usize),
+        124 => Address::new(c_functions::rc_place17 as *const () as usize),
+        125 => Address::new(c_functions::rc_place18 as *const () as usize),
+        126 => Address::new(c_functions::rc_place19 as *const () as usize),
+        127 => Address::new(c_functions::rc_place20 as *const () as usize),
+        128 => Address::new(c_functions::rc_place21 as *const () as usize),
+        129 => Address::new(c_functions::rc_place22 as *const () as usize),
+        130 => Address::new(c_functions::rc_place23 as *const () as usize),
+        131 => Address::new(c_functions::rc_place24 as *const () as usize),
+        132 => Address::new(c_functions::rc_place25 as *const () as usize),
+        133 => Address::new(c_functions::rc_place26 as *const () as usize),
+        134 => Address::new(c_functions::rc_place27 as *const () as usize),
+        135 => Address::new(c_functions::rc_place28 as *const () as usize),
+        136 => Address::new(c_functions::rc_place29 as *const () as usize),
+        137 => Address::new(c_functions::rc_place30 as *const () as usize),
+        138 => Address::new(c_functions::rc_place31 as *const () as usize),
+        139 => Address::new(c_functions::rc_place32 as *const () as usize),
+        104 => Address::new(c_functions::rc_trade_place0 as *const () as usize),
+        105 => Address::new(c_functions::rc_trade_place1 as *const () as usize),
+        106 => Address::new(c_functions::rc_trade_place2 as *const () as usize),
         _ => Address::NULL,
     }
 }
@@ -481,9 +491,9 @@ x4::c_api! {
         rc_k_shadow: [c_uint; VIEW_MAX] = SHADOWS;
         rc_k_cameras: [c_uint; VIEW_MAX] = PAIRS;
         rc_sites: [LoadSite; 26] = LOADS;
-        rc_calls: [CallSite; 137] = CALL_SITES;
+        rc_calls: [CallSite; 140] = CALL_SITES;
         rc_jumps: [JumpSite; 12] = JUMP_SITES;
-        rc_pins: [Pin; 222] = PINS;
+        rc_pins: [Pin; 228] = PINS;
         rc_group_names: [*const c_char; 26] = GROUP_NAMES;
         rc_gone: Volatile<c_long> = STATE.gone;
         rc_universe: Volatile<*mut c_void> = STATE.universe;
@@ -562,6 +572,8 @@ x4::c_api! {
         rc_collect_native: Option<extern "C" fn(Opaque, *mut Opaque) -> Opaque> = STATE.collect_native;
         rc_lane_camera_native: Option<extern "C" fn(Opaque, *mut f32, Opaque) -> Opaque> = STATE.lane_camera_native;
         rc_traffic_rel_native: Option<extern "C" fn(Opaque, *mut f32, Opaque, u8) -> Opaque> = STATE.traffic_rel_native;
+        rc_trade_place_native: Option<extern "C" fn(Opaque, *mut f32, Opaque)> = STATE.trade_place_native;
+        rc_bay_place_native: Option<extern "C" fn(Opaque, *mut f32, Opaque, Opaque, c_char, c_char, f64)> = STATE.bay_place_native;
         rc_mt_wp_filter_native: Option<extern "C" fn(Opaque, *mut Opaque)> = STATE.mt_wp_filter_native;
         rc_mt_wp_emplace_native: Option<extern "C" fn(Opaque, *mut MtEmplaceResult, Opaque, *const c_void) -> *mut MtEmplaceResult> = STATE.mt_wp_emplace_native;
         rc_mt_wp_alloc_native: Option<extern "C" fn(Opaque) -> Opaque> = STATE.mt_wp_alloc_native;
@@ -639,6 +651,10 @@ x4::c_api! {
         rc_place_apart: [Volatile<i64>; RC_PLACE_KINDS] = STATE.place_apart;
         rc_place_x4: Volatile<i64> = STATE.place_x4;
         rc_place_ours: Volatile<i64> = STATE.place_ours;
+        rc_trade_bays: Volatile<i64> = STATE.trade_bays;
+        rc_trade_apart: Volatile<i64> = STATE.trade_apart;
+        rc_trade_x4: Volatile<i64> = STATE.trade_x4;
+        rc_trade_rest: Volatile<i64> = STATE.trade_rest;
         rc_place_none: Volatile<i64> = STATE.place_none;
         rc_place_helper: Volatile<i64> = STATE.place_helper;
         rc_vpl_count: Option<extern "C" fn() -> c_uint> = STATE.vpl_count;
@@ -872,6 +888,12 @@ x4::c_api! {
             place(31, thing, out, space, flag);
         #[hook] fn rc_place32(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
             place(32, thing, out, space, flag);
+        #[hook] fn rc_trade_place0(ship: Opaque, out: *mut f32, space: Opaque) =
+            trade_place_resolve::trade_place(call::TRADE_PLACE, address(ship), Address::new(out as usize), address(space));
+        #[hook] fn rc_trade_place1(ship: Opaque, out: *mut f32, space: Opaque) =
+            trade_place_resolve::trade_place(call::TRADE_PLACE + 1, address(ship), Address::new(out as usize), address(space));
+        #[hook] fn rc_trade_place2(ship: Opaque, out: *mut f32, space: Opaque) =
+            trade_place_resolve::trade_place(call::TRADE_PLACE + 2, address(ship), Address::new(out as usize), address(space));
         #[hook] fn rc_activate_pass(traffic: Opaque) = traffic_activation_log::activate(0, address(traffic));
         #[hook] fn rc_activate_update_a(traffic: Opaque) = traffic_activation_log::activate(1, address(traffic));
         #[hook] fn rc_activate_update_b(traffic: Opaque) = traffic_activation_log::activate(2, address(traffic));
@@ -1193,7 +1215,8 @@ x4::c_api! {
         fn set_hook_only(thread: c_ulong) = "tp_render_state.only = thread";
         fn count_failure() = "InterlockedIncrement64(&rc_failures)";
         fn exchange_effect(at: Address, value: i32) = "InterlockedExchange((volatile LONG *)at, value)";
-        fn restore_highway_c(rva: c_uint, copy: *mut u8, size: c_uint) = "hwp_original_view(rva, copy, size)";
+        fn restore_highway_c(rva: c_uint, copy: *mut u8, size: c_uint) =
+            "hwp_original_view(rva, copy, size), x4te_original_view(rva, copy, size)";
         fn view_cas_bytes(at: c_uint, expected: *const u8, value: *const u8, n: c_uint) -> c_int =
             "view_cas_bytes(at, expected, value, n)";
         fn active() -> c_int = "stats.active != 0";
@@ -1523,6 +1546,8 @@ x4::c_api! {
         #[c_define] RC_PLACE_CALL = call::PLACE;
         #[c_define] RC_PLACE_CALLS = call::PLACES;
         #[c_define] RC_PLACE_KINDS = RC_PLACE_KINDS;
+        #[c_define] RC_TRADE_PLACE_CALL = call::TRADE_PLACE;
+        #[c_define] RC_BAY_PLACE = x4::data::docking_bay::proposed::pin::SHIP_PLACE.rva;
         #[c_define] RC_MT_WP_TREE_ALLOC = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_ALLOC.rva;
         #[c_define] RC_MT_WP_TREE_CONSTRUCT = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT.rva;
         #[c_define] RC_MT_RBTREE_REBALANCE = x4::data::mass_traffic::proposed::pin::RBTREE_REBALANCE.rva;
@@ -1909,6 +1934,27 @@ pub fn call_native_traffic_rel(stub: u32, a: Address, out: Address, b: Address, 
         .unwrap_or_else(|| call_target(stub).as_c_fn().expect("rc_calls[RC_TRAFFIC_REL_CALL..]"));
     let answer = native(Opaque::of_value(a.value()), out.as_c().cast(), Opaque::of_value(b.value()), flag);
     address(answer)
+}
+
+/// X4's place of a docked ship for a trade's traffic behind stub `stub` (the test's stand-in first; calls 103..105).
+pub fn call_native_trade_place(stub: u32, ship: Address, out: Address, space: Address) {
+    let native: TradePlaceFn = STATE
+        .trade_place_native
+        .get()
+        .unwrap_or_else(|| call_target(stub).as_c_fn().expect("rc_calls[RC_TRADE_PLACE_CALL..]"));
+    native(Opaque::of_value(ship.value()), out.as_c().cast(), Opaque::of_value(space.value()));
+}
+
+/// Where `ship` stands in `bay`, in the bay's own frame, by X4 (the test's stand-in first): the platform as it is now
+/// when `animated`, else at rest.
+pub fn call_bay_place(bay: Address, out: &mut [f32; 16], ship: Address, animated: bool, now: f64) {
+    let native: BayPlaceFn = STATE.bay_place_native.get().unwrap_or_else(|| {
+        x4::image::address(x4::data::docking_bay::proposed::pin::SHIP_PLACE.rva)
+            .as_c_fn()
+            .expect("docking_bay.ship_place 0x53f280")
+    });
+    let own = Opaque::of_value(bay.value());
+    native(own, out.as_mut_ptr(), Opaque::of_value(ship.value()), own, c_char::from(animated), 0, now);
 }
 
 /// One of the 33 calls of script_place_resolve.rs, with C's types.

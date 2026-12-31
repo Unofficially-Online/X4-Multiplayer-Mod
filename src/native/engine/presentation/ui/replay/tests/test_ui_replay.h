@@ -156,6 +156,22 @@ static uint64_t test_uirep_call_args[UIREP_ARGS];
 static uint32_t test_uirep_orders;
 static uint64_t test_uirep_queue_answer;
 static int test_uirep_queue_strings;
+/* The names of the orders of a ship by their places, from 1 on; 0 ends them (uirep_order_fn). */
+static uint64_t test_uirep_order_names[8];
+static uint64_t test_uirep_order_name(uint64_t ctl, uint32_t place) {
+    (void)ctl;
+    return place && place < 8 ? test_uirep_order_names[place - 1] : 0;
+}
+static uint32_t test_uirep_order_place(uint64_t ctl, uint64_t name, uint32_t place) {
+    (void)ctl;
+    (void)place;
+    for (uint32_t i = 0; i < 8; i++) {
+        if (test_uirep_order_names[i] == name) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
 static char test_uirep_queue_string[UIREP_STRING_MAX + 1];
 static uint32_t test_uirep_num_orders(uint64_t ctl) {
     assert(ctl == 0x7001);
@@ -387,7 +403,7 @@ static void test_uirep_matching_keys(void) {
     }
     InterlockedExchange(&rid_probe_frame, 0);
     char text[2048];
-    assert(uirep_status(text, sizeof(text)) > 0 && strstr(text, " ui_diff=0/0/0/0 ") &&
+    assert(uirep_status(text, sizeof(text)) > 0 && strstr(text, " ui_diff=0/0/0/0 ") && strstr(text, " cine_view=0/0 ") &&
            strstr(text, " ui_mismatch=0 "));
 #ifdef X4MP_RUST_UI_LAZY
     /* A truncated Lua walk inside Move. Only the re-keyed mode should skip this refresh. */
@@ -578,6 +594,134 @@ static void test_uirep_step_driver(void) {
     boot_phase = old_phase;
 }
 #endif
+#ifndef X4MP_RUST_UI_REPLAY
+/* A section that waits for a shared sector's owner (wait.h). */
+static int32_t test_uirep_waits_on;
+static uint64_t test_uirep_ready; /* the sections up to this number may run */
+static unsigned test_uirep_begun;
+static int32_t test_uirep_waits(uint32_t slot) {
+    return slot == 2 && test_uirep_waits_on;
+}
+static uint64_t test_uirep_begin(uint32_t slot, uint64_t tick, const unsigned char *bytes, size_t length) {
+    assert(slot == 2 && bytes[0] == UIREP_VERSION && length);
+    test_uirep_begun++;
+    return tick * 16u + slot;
+}
+static int32_t test_uirep_take(uint64_t number, uint64_t tick) {
+    assert(number / 16u <= tick);
+    return number <= test_uirep_ready;
+}
+/* One section of slot 2 for `tick`, with the one event `op`. */
+static void test_uirep_put(uint64_t tick, unsigned char op, unsigned char mark) {
+    uirep_staged *e = &uirep_ring[1][tick % UIREP_RING];
+    const unsigned char bytes[UIREP_HEAD + 3] = {UIREP_VERSION, 0, 0, 1, op, 1, mark};
+    memset(e, 0, sizeof(*e));
+    e->tick = tick;
+    e->present = 1;
+    e->length = sizeof(bytes);
+    memcpy(e->bytes, bytes, sizeof(bytes));
+}
+/* What Lua runs of slot 2 in `tick`: the event's byte, 0: nothing. */
+static unsigned test_uirep_lua_mark(uint64_t tick) {
+    char out[256] = "";
+    unsigned slot = 0, op = 0, mark = 0;
+    const int n = uirep_lua_events(tick, out, sizeof(out));
+    assert(n >= 0);
+    return n && sscanf(out, "%u:%u:%x", &slot, &op, &mark) == 3 && slot == 2 ? mark : 0;
+}
+static void test_uirep_line(const unsigned char *section, unsigned length) {
+    const __typeof__(uirep_wait_fn) saved = uirep_wait_fn;
+    const LONG64 applied = uirep_applied_lua;
+    const char *why = "";
+    uirep_wait_fn = (__typeof__(uirep_wait_fn)){test_uirep_waits, test_uirep_begin, test_uirep_take};
+    memset(uirep_ring, 0, sizeof(uirep_ring));
+    uirep_line_reset();
+    test_uirep_ready = test_uirep_begun = 0;
+    /* Nobody waits: the section runs in its own tick. */
+    test_uirep_waits_on = 0;
+    test_uirep_put(210, UIREP_OP_ORDERS_CLEAR, 0x11);
+    assert(uirep_frame(210, &why) && uirep_frame_events == 1 && test_uirep_lua_mark(210) == 0x11 && !test_uirep_begun);
+    /* It waits: its tick's receipt is what it was, and it runs in the tick in which it may, in Lua's frame, once. */
+    test_uirep_put(211, UIREP_OP_ORDERS_CLEAR, 0x11);
+    assert(uirep_frame(211, &why));
+    const uint64_t receipt = uirep_frame_hash;
+    test_uirep_lua_mark(211);
+    test_uirep_waits_on = 1;
+    test_uirep_put(212, UIREP_OP_ORDERS_CLEAR, 0x11);
+    assert(uirep_frame(212, &why) && uirep_frame_events == 1 && uirep_frame_hash == receipt && test_uirep_begun == 1);
+    assert(!test_uirep_lua_mark(212));
+    /* What comes behind it waits too, though the slot's sections need not wait any more, and a native one with it. */
+    test_uirep_waits_on = 0;
+    test_uirep_put(213, UIREP_OP_ORDERS_CLEAR, 0x22);
+    assert(uirep_frame(213, &why) && !test_uirep_lua_mark(213) && test_uirep_begun == 2);
+    uirep_ring[1][214 % UIREP_RING] = (uirep_staged){.tick = 214, .present = 1, .length = length};
+    memcpy(uirep_ring[1][214 % UIREP_RING].bytes, section, length);
+    test_uirep_call_count = 0;
+    assert(uirep_frame(214, &why) && !test_uirep_call_count && test_uirep_begun == 3);
+    test_uirep_lua_mark(214);
+    /* All may run: one a tick, in their order, the native one at its tick's head. */
+    test_uirep_ready = UINT64_MAX;
+    assert(uirep_frame(215, &why) && test_uirep_lua_mark(215) == 0x11);
+    assert(uirep_frame(216, &why) && test_uirep_lua_mark(216) == 0x22 && !test_uirep_call_count);
+    assert(uirep_frame(217, &why) && test_uirep_call_count && !uirep_line[1].count);
+    test_uirep_lua_mark(217);
+    /* The line is full: the next section runs at once, and that is counted. */
+    const LONG64 full = uirep_line_full;
+    test_uirep_ready = 0;
+    test_uirep_waits_on = 1;
+    for (unsigned i = 0; i <= UIREP_LINE; i++) {
+        test_uirep_put(220 + i, UIREP_OP_ORDERS_CLEAR, 0x33);
+        assert(uirep_frame(220 + i, &why));
+        assert(test_uirep_lua_mark(220 + i) == (i < UIREP_LINE ? 0u : 0x33u));
+    }
+    assert(uirep_line_full == full + 1 && uirep_line[1].count == UIREP_LINE);
+    /* Travel mode and the ship's own settings never wait, a launch does. */
+    test_uirep_put(300, UIREP_OP_ACTIVITY_START, 1);
+    assert(!uirep_section_acts(&uirep_ring[1][300 % UIREP_RING]));
+    test_uirep_put(300, UIREP_OP_CALL, UIREP_H_FASSIST);
+    assert(!uirep_section_acts(&uirep_ring[1][300 % UIREP_RING]));
+    test_uirep_put(300, UIREP_OP_CALL, UIREP_H_LAUNCH_SATELLITE);
+    assert(uirep_section_acts(&uirep_ring[1][300 % UIREP_RING]));
+    /* What a PC tells by itself waits only behind what waits already; a mission, a trade that is over do. */
+    for (unsigned kind = 0; kind < 0x100u; kind++) {
+        const int is_state = kind == 0x45u || kind == 0x46u || kind == 0x48u;
+        const int by_itself = is_state || (kind >= 0x40u && kind <= 0x42u);
+        test_uirep_put(300, UIREP_OP_MISSION, (unsigned char)kind);
+        assert(uirep_section_acts(&uirep_ring[1][300 % UIREP_RING]) == !by_itself);
+    }
+    uirep_line_reset();
+    test_uirep_begun = 0;
+    test_uirep_put(301, UIREP_OP_MISSION, 0x48);
+    assert(uirep_frame(301, &why) && !test_uirep_begun && !uirep_line[1].count);
+    test_uirep_lua_mark(301);
+    test_uirep_put(302, UIREP_OP_ORDERS_CLEAR, 0x33);
+    assert(uirep_frame(302, &why) && test_uirep_begun == 1);
+    test_uirep_put(303, UIREP_OP_MISSION, 0x48);
+    assert(uirep_frame(303, &why) && test_uirep_begun == 2 && uirep_line[1].count == 2);
+    uirep_wait_fn = saved;
+    uirep_applied_lua = applied; /* the tests behind this one count from there */
+    uirep_line_reset();
+    memset(uirep_ring, 0, sizeof(uirep_ring));
+}
+#endif
+/* In place of x4sown_compares: one PC works out player 1's place, and player 3's target has another number on each. */
+static int32_t test_uirep_compares(uint32_t slot, uint64_t *target) {
+    if (slot == 3 && *target == 0x9c) {
+        *target = 0x5f00;
+    }
+    return slot != 1;
+}
+static void test_uirep_compared(void) {
+    const char *row = "PUIREP_1:203:0:0:0|1/7a8/0/0.0,0/0,3/9c/1/1.2";
+    const int length = (int)strlen(row);
+    char out[128];
+    assert(!uirep_frame_compared(row, length, out, sizeof(out))); /* without sharing: as it is */
+    uirep_compares = test_uirep_compares;
+    const int n = uirep_frame_compared(row, length, out, sizeof(out));
+    assert(n == (int)strlen(out) && !strcmp(out, "PUIREP_1:203:0:0:0|own,0/0,3/5f00/1/1.2"));
+    assert(!uirep_frame_compared(row, length, out, 30) && !uirep_frame_compared(row, 12, out, sizeof(out)));
+    uirep_compares = x4sown_compares;
+}
 /* Two companies as X4 holds them: player 2's in its tree of factions, player 1's at 0x200, the tree's anchor at 0x400. */
 static unsigned char test_uirep_companies[0x600];
 static unsigned char *test_uirep_owned_by;
@@ -594,6 +738,7 @@ static void test_uirep_company(unsigned char *faction, const char *id) {
     memcpy(faction + FPRES_F_ID + 0x10, words, sizeof(words));
 }
 static void test_ui_replay(void) {
+    test_uirep_compared();
     /* The cinematic camera's target / location: a repeat of the same value is not sent again; an activate starts over. */
     {
         uint64_t a[UIREP_ARGS] = {0};
@@ -611,8 +756,8 @@ static void test_ui_replay(void) {
         assert(!strcmp(uirep_spec_of(UIREP_H_CINE_LIVESTREAM)->spec, "-C") &&
                !strcmp(uirep_spec_of(UIREP_H_CINE_DEACTIVATE)->spec, "-b"));
     }
-    /* A view switch's deactivate outside the UI and outside a replay (X4 moving this client's camera alone) is
-     * not raised; the same call replayed, and the cutscene start's or the key handler's, still run. */
+    /* A view switch's deactivate outside the UI (X4 moving this client's camera alone) is not raised, inside a
+     * replay neither; the replay's own call, the cutscene start's and the key handler's still run. */
     {
         const unsigned long saved_thread = ui_thread;
         const LONG saved_replaying = uirep_replaying;
@@ -623,7 +768,8 @@ static void test_ui_replay(void) {
         assert(!uirep_cine_view_local(0x9fa368u) && !uirep_cine_view_local(0x10f135bu) &&
                !uirep_cine_view_local(0x10f257du) && !uirep_cine_view_local(0x10d2f89u));
         uirep_replaying = 1;
-        assert(!uirep_cine_view_local(0x9fa36du) && !uirep_cine_view_local(0x9fb642u));
+        assert(uirep_cine_view_local(0x9fa36du) && uirep_cine_view_local(0x9fb642u) &&
+               !uirep_cine_view_local(0x10f135bu) && !uirep_cine_view_local(0x7fff0000u));
         uirep_replaying = saved_replaying;
         ui_thread = saved_thread;
     }
@@ -1043,7 +1189,7 @@ static void test_ui_replay(void) {
                 0xaeba54u, 0xaeb510u, 0xad7064u, UIREP_MD_SET_RETURN - 1u, UIREP_MD_CLEAR_RETURN + 1u,
                 0x9fdf8bu, 0xef46b6u};
         unsigned char again[UIREP_SECTION_MAX];
-        char text[768];
+        char text[2048];
         test_uirep_route_set(7, ui);
         test_uirep_call_count = 0;
         uirep_set_hint(0x11);
@@ -1253,6 +1399,17 @@ static void test_ui_replay(void) {
                 uirep_elsewhere_test = 0;
                 assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 7 &&
                        uirep_elsewhere == elsewhere + 2 && test_uirep_call_count == logged + 4);
+                /* a thing only the sender may have (sectors with owners): gone on every PC, the sender's too, by the
+                 * reference's bytes alone; every other thing is found as before */
+                uirep_nameless_test = 0x7001;
+                uirep_put_ref(id, 0x7001);
+                uirep_nameless_test = 0;
+                assert(id[8] == UIREP_NAMELESS && !id[9] && !id[10] && !id[11]);
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 8 &&
+                       test_uirep_call_count == logged + 4);
+                uirep_put_ref(id, 0x7001);
+                assert((id[8] & 1) && uirep_run_section(1, &e, &why) && uirep_stale == stale + 8 &&
+                       test_uirep_call_count == logged + 5);
                 uirep_apart_test = 0;
                 assert(uirep_strangers == strangers); /* with sector loading on a stranger is nothing to count */
                 uirep_elsewhere = elsewhere;
@@ -1277,6 +1434,9 @@ static void test_ui_replay(void) {
         pdeath_armed = 0;
         pdeath_dead = 0;
     }
+#ifndef X4MP_RUST_UI_REPLAY
+    test_uirep_line(section, length);
+#endif
     /* A target gone is the same everywhere, and so is one whose ID is another object's here. */
     {
         unsigned char gone[UIREP_HEAD + 2 + UIREP_REF] = {UIREP_VERSION,         210 & 0xff, 0,   1,
@@ -1489,6 +1649,19 @@ static void test_ui_replay(void) {
                    strstr(text, "RequestDockAt:unmapped") && strstr(text, "SetWeaponMode:string"));
         }
         assert(test_uirep_count('K') == 3 && uirep_queue_count == 2);
+#ifdef X4_RUST_BRIDGE
+        /* Sharing stops another player's autopilot between two steps, while the UI is open (session/own_snap/sums.h): done
+         * here, and nobody's click. */
+        {
+            const unsigned calls = (unsigned)test_uirep_call_count;
+            assert(!own_snap_no_click(1));
+            (void)uirep_call_ap_stop((uint64_t)(uintptr_t)test_uirep_p1, 0, 0, 0, 0, 0, 0, 0);
+            assert(own_snap_no_click(0) == 1 && !uirep_replaying);
+            assert(test_uirep_count('K') == 4 && !test_uirep_call_args[4] && uirep_queue_count == 2);
+            test_uirep_call_count = calls;
+            assert(test_uirep_count('K') == 3);
+        }
+#endif
         /* Ids, bytes, words and strings. */
         assert(uirep_call_wgroup_set(0x7001, 0x7001, 1, 0x01020304, 0, 0, 0, 0) == 1 &&
                uirep_call_wmode(0x7001, (uint64_t)(uintptr_t)"attackenemies", 0, 0, 0, 0, 0, 0) == 1);
@@ -2313,6 +2486,101 @@ static void test_ui_replay(void) {
         memset(uirep_ring, 0, sizeof(uirep_ring));
         test_uirep_call_count = 0;
     }
+    /* Sectors with owners: an index alone is another order on another client. The event carries the name of the order
+     * it means; that order is found where it stands now, and when it is over nothing is done, with the same answer. */
+    {
+        const uint64_t ship = 28673;
+        uirep_queue_head = uirep_queue_count = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        unsigned saved_families = uirep_families, saved_capture = pstk_capture_slot;
+        uirep_families = UIREP_FAMILY_QUEUE;
+        pstk_capture_slot = 2;
+        uirep_queue_reset();
+        uirep_order_fn.name = test_uirep_order_name;
+        uirep_order_fn.place = test_uirep_order_place;
+        const uint64_t mine = UINT64_C(0x0200000000078005);
+        test_uirep_order_names[0] = 71;
+        test_uirep_order_names[1] = mine;
+        test_uirep_order_names[2] = 73;
+        uirep_fn.forward[UIREP_H_ENABLE] = uirep_fn.forward[UIREP_H_ADJUST] = test_uirep_queue_fwd;
+        test_uirep_queue_answer = 1;
+        uirep_ui_depth = 1;
+        assert(uirep_guard_enable(ship, 2, 0, 0, 0, 0, 0, 0) == 1 &&
+               uirep_guard_adjust(ship, 3, 2, 1, 0, 0, 0, 0) == 1 &&
+               uirep_guard_enable(ship, 6, 0, 0, 0, 0, 0, 0) == 1); /* no order stands there */
+        uirep_ui_depth = 0;
+        assert(uirep_queue_count == 3);
+        length = uirep_take(430, UIREP_SECTION_MAX, section);
+        assert(length && section[3] == 3);
+        uint16_t c16 = 0;
+        const char *w = "";
+        assert(uirep_section_ok(2, section, length, &c16, &w));
+        const unsigned char *events[3];
+        unsigned lengths[3], at = UIREP_HEAD;
+        for (unsigned i = 0; i < 3; i++) {
+            events[i] = section + at + 2;
+            lengths[i] = section[at + 1];
+            at += 2u + section[at + 1];
+        }
+        assert(events[0][0] == (UIREP_H_ENABLE | UIREP_Q_NAMED) &&
+               events[1][0] == (UIREP_H_ADJUST | UIREP_Q_NAMED) && events[2][0] == UIREP_H_ENABLE);
+        /* The names count in the length; an event whose arguments have no index has none. */
+        assert(uirep_queue_length(events[0], lengths[0]) == lengths[0] &&
+               lengths[0] == lengths[2] + 8 && !uirep_queue_length(events[0], lengths[0] - 1));
+        {
+            unsigned char bad[64] = {UIREP_H_FAILURE_DEFAULT | UIREP_Q_NAMED};
+            assert(!uirep_queue_length(bad, sizeof(bad)));
+        }
+        char what[96];
+        test_uirep_call_count = 0;
+        assert(uirep_queue_run(2, events[0], lengths[0], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[1] == 2 && !uirep_q_mapped);
+        /* The first one has ended: the others stand one place higher. */
+        test_uirep_order_names[0] = mine;
+        test_uirep_order_names[1] = 73;
+        test_uirep_order_names[2] = 0;
+        assert(uirep_queue_run(2, events[0], lengths[0], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[1] == 1 && !strcmp(what, "EnableOrder=1") && uirep_q_mapped == 1);
+        assert(uirep_queue_run(2, events[1], lengths[1], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[1] == 2 && test_uirep_call_args[2] == 1 && uirep_q_mapped == 3);
+        /* It is over: X4 is not called, and the answer is the one of a client whose copy has it still. */
+        test_uirep_order_names[0] = 73;
+        test_uirep_order_names[1] = 0;
+        const LONG64 calls = uirep_q_calls;
+        assert(uirep_queue_run(2, events[0], lengths[0], what, sizeof(what)) == 1 &&
+               !strcmp(what, "EnableOrder order_over") && uirep_q_calls == calls && uirep_q_over == 1);
+        assert(uirep_queue_run(2, events[1], lengths[1], what, sizeof(what)) == 1 &&
+               !strcmp(what, "AdjustOrder order_over") && uirep_q_calls == calls && uirep_q_over == 2);
+        /* No name: the index as it is. */
+        assert(uirep_queue_run(2, events[2], lengths[2], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[1] == 6);
+        /* An index a create was promised at the click means the order that create made, wherever it stands. */
+        uirep_q_alias *al = &uirep_q_aliases[uirep_q_alias_count++ % UIREP_Q_ALIASES];
+        *al = (uirep_q_alias){.slot = 2, .ctl = ship, .predicted = 6, .real = 4, .seq = 9, .name = 73};
+        assert(uirep_queue_run(2, events[2], lengths[2], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[1] == 1);
+        al->name = 74;
+        assert(uirep_queue_run(2, events[2], lengths[2], what, sizeof(what)) == 1 &&
+               !strcmp(what, "EnableOrder order_over") && uirep_q_over == 3);
+        /* A create of this client is in flight with that index: the order that stands there now is not meant. */
+        test_uirep_order_names[0] = 71;
+        test_uirep_order_names[1] = 72;
+        assert(uirep_q_name(ship, 2) == 72);
+        uirep_q_pending_ctl[1] = ship;
+        uirep_q_pending_seq[1] = uirep_q_own_applied() + 1;
+        uirep_q_pending_index[1] = 2;
+        assert(!uirep_q_name(ship, 2) && uirep_q_name(ship, 1) == 71 && !uirep_q_name(ship, 0));
+        memset(test_uirep_order_names, 0, sizeof(test_uirep_order_names));
+        uirep_order_fn.name = x4sown_order_name;
+        uirep_order_fn.place = x4sown_order_place;
+        uirep_queue_reset();
+        uirep_families = saved_families;
+        pstk_capture_slot = saved_capture;
+        uirep_fn.forward[UIREP_H_ENABLE] = uirep_fn.forward[UIREP_H_ADJUST] = test_uirep_forward;
+        uirep_queue_head = uirep_queue_count = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        test_uirep_call_count = 0;
+    }
     /* The queue editor's failure rows (19 Dec): the X of a failed order (RemoveOrderFailure: its failure's
      * ID, a uint32_t, taken as it is: the register's upper half dropped, no index mapping) and the X of the
      * failed behaviour (RemoveDefaultOrderFailure): captured in the UI, run on every client. The guard
@@ -2439,6 +2707,16 @@ static void test_ui_replay(void) {
             at += 2u + section[at + 1];
         }
         assert(at == length && uirep_q_calls == 6 && uirep_q_skipped == 1);
+#ifndef X4_RUST_BRIDGE
+        /* Sectors with owners: the points are closed for everybody, at the click and where it would run. */
+        test_sown_far = 1;
+        uirep_ui_depth = 1;
+        assert(!uirep_guard_point_release(7, 0, 0, 0, 0, 0, 0, 0) && uirep_q_captured == 7);
+        uirep_ui_depth = 0;
+        assert(!uirep_queue_run(2, section + UIREP_HEAD + 2, section[UIREP_HEAD + 1], what, sizeof(what)) &&
+               !strcmp(what, "SetOrderSyncPointID own_points") && uirep_q_calls == 6 && uirep_q_skipped == 2);
+        test_sown_far = 0;
+#endif
         /* A company each: X4 has one set of points, player 1's company would release player 2's ships. So each has its band in it,
          * and its player's menus go on counting from 1. */
         {
@@ -2731,8 +3009,14 @@ static void test_ui_replay(void) {
     assert(!uirep_installed && uirep_restored && region[uirep_hooks[UIREP_H_START].rva] == 0x48);
     /* A status line a log can carry. */
     {
-        char text[640];
-        assert(uirep_status(text, sizeof(text)) && strstr(text, "ui_replay=") && strstr(text, "families=1"));
+        char text[2048];
+        const LONG64 dropped = uirep_cine_view_dropped, replayed = uirep_cine_view_replayed;
+        uirep_cine_view_dropped = 7;
+        uirep_cine_view_replayed = 3;
+        assert(uirep_status(text, sizeof(text)) && strstr(text, "ui_replay=") && strstr(text, "families=1") &&
+               strstr(text, " cine_view=7/3 "));
+        uirep_cine_view_dropped = dropped;
+        uirep_cine_view_replayed = replayed;
     }
     /* Everything off. */
     test_uirep_reset();

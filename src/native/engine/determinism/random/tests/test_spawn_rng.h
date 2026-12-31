@@ -450,6 +450,22 @@ static void test_spawn_rng(void) {
         assert(test_spawn_seen[0] == 0x6666ULL &&
                test_spawn_tls == test_spawn_step(test_spawn_step(test_spawn_step(0x6666ULL))));
 
+#ifndef X4_RUST_BRIDGE
+        /* A sector that was handed over and is not open yet: Zone::Move gets no ship and X4 is not asked; a script gets
+         * its ship. */
+        uintptr_t no_ship = 1;
+        const LONG64 mt_calls = spawn_rng_mt_calls;
+        spawn_rng_test_none = 1;
+        test_spawn_seen[0] = 0;
+        assert(spawn_rng_mt_execute(test_spawn_mt_orig, SPAWN_RNG_MT_CALL_MOVE + 5, (uintptr_t)net_a,
+                                    (uintptr_t)&no_ship, 0) == (uintptr_t)&no_ship);
+        assert(!no_ship && !test_spawn_seen[0] && spawn_rng_mt_calls == mt_calls);
+        spawn_rng_mt_execute(test_spawn_mt_orig, SPAWN_RNG_MT_CALL_DIRECT + 5, (uintptr_t)net_a,
+                             (uintptr_t)&no_ship, 0);
+        assert(test_spawn_seen[0]);
+        spawn_rng_test_none = 0;
+#endif
+
         /* Unwinding restores caller TLS word and counts a failure. */
         spawn_rng_mode = SPAWN_RNG_KEY;
         test_spawn_mode = 2;

@@ -75,11 +75,43 @@ static int gwide_gather(const unsigned char *groups, unsigned n, uint64_t *out) 
     return 1;
 }
 #endif
+/* Where sectors have owners (perf/sector_owner): where the zone lies, as one number; 0: they have none. */
+#ifdef X4_RUST_BRIDGE
+extern uint64_t x4sown_zone_place(uint64_t runtime);
+#else
+static uint64_t x4sown_zone_place(uint64_t runtime) {
+    (void)runtime;
+    return 0;
+}
+#endif
+static uint64_t (*gwide_place_test)(uint64_t runtime); /* tests */
+
+/* A zone without a name goes by its runtime ID, which keeps the order the zones were made in on every PC; but where
+ * sectors have owners it goes by its place: what is made there has an ID from each PC's own list, and a station's radar
+ * sees only the ships in the zones before its own. */
 static uint64_t gwide_key_of(uint64_t runtime, unsigned *klass) {
     uint64_t key = gwide_key_test ? gwide_key_test(runtime, klass) : world_identity_key(runtime, klass);
     if (!key) {
-        key = runtime;
+        const uint64_t place = gwide_place_test ? gwide_place_test(runtime) : x4sown_zone_place(runtime);
+        key = place ? place : runtime;
         *klass = WORLD_KEY_NONE;
     }
     return key;
+}
+
+/* Of two zones without a name that lie at one place the one with the higher runtime ID comes right behind the other. One
+ * that stands there twice stays a tie. */
+static void gwide_part_equals(unsigned n) {
+    for (int done = 0; !done;) {
+        done = 1;
+        for (unsigned a = 0; a < n; a++) {
+            for (unsigned b = a + 1; gwide_classes[a] == WORLD_KEY_NONE && b < n; b++) {
+                if (gwide_classes[b] == WORLD_KEY_NONE && gwide_keys[a] == gwide_keys[b] &&
+                    gwide_now_runtime[a] != gwide_now_runtime[b]) {
+                    gwide_keys[gwide_now_runtime[a] < gwide_now_runtime[b] ? b : a]++;
+                    done = 0;
+                }
+            }
+        }
+    }
 }

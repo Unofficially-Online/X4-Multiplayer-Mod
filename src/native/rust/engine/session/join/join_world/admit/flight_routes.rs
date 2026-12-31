@@ -76,28 +76,47 @@ pub struct Update {
     pub changed: bool,
 }
 
-/// A vector can be malformed or too small, or its new buffer could not be allocated.
+/// A vector can be malformed, or its new buffer could not be allocated.
 pub enum PutError {
-    /// Unreadable vector or a nonempty allocation with insufficient room.
+    /// Unreadable vector.
     Shape,
     /// The engine declined the new buffer.
     Alloc,
 }
 
+/// Bytes from which X4's vectors hold an aligned block; its own address stands before the first element.
+const ALIGNED_BLOCK: usize = 0x1000;
+
+/// Give a vector's old buffer of `bytes` back to X4, as the vector's own growth does.
+fn release(begin: usize, bytes: usize) {
+    let block = if bytes < ALIGNED_BLOCK {
+        Some(begin)
+    } else {
+        // X4 lets at most 0x27 bytes lie between a block and its first element.
+        pointer(Address::new(begin - size_of::<usize>()))
+            .map(|block| block.value())
+            .filter(|&block| (size_of::<usize>()..0x28).contains(&begin.wrapping_sub(block)))
+    };
+    if let Some(block) = block {
+        c_api::door_free(Address::new(block), bytes);
+    }
+}
+
 impl Update {
-    /// Reuse an existing vector, growing only a null one and setting its capacity to the exact allocation.
+    /// Reuse an existing vector, or put a new buffer of exactly this capacity in the place of one too small.
     pub fn put(&mut self, at: Address, element: usize, data: &[u8]) -> Result<(), PutError> {
         let (mut begin, _, room) = vector(at, element).ok_or(PutError::Shape)?;
         if (data.len() / element) as u64 > room {
-            if begin != 0 {
-                return Err(PutError::Shape);
-            }
+            let old = begin;
             begin = c_api::flight_alloc(data.len()).value();
             if begin == 0 {
                 return Err(PutError::Alloc);
             }
             at.store_plain(begin);
             at.offset(2 * size_of::<usize>()).store_plain(begin.wrapping_add(data.len()));
+            if old != 0 {
+                release(old, room as usize * element);
+            }
             self.allocated = true;
         }
         if !data.is_empty() {

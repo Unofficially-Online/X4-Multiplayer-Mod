@@ -19,6 +19,7 @@ use super::types::{
     PASS_TIME, PairFn, PassFn, VECTOR_STRIDE, run_pass_at,
 };
 use crate::perf::pipe_far::third;
+use crate::perf::pipe_path::early;
 use crate::perf::v3_register;
 
 /// The word at `at`, as an address.
@@ -49,7 +50,7 @@ fn batches(manager: Address) -> u32 {
 /// those the step leaves out (X4MP_PIPE_FAR_THIRD); the ships of all of them, None when no batch is in the pass or
 /// more than its table holds.
 fn record(manager: Address) -> Option<u64> {
-    third::begin(x4::gate::tick(), batches(manager));
+    third::begin(early::tick(), batches(manager));
     let mut n: u32 = 0;
     let mut place: u32 = 0;
     let mut ships: u64 = 0;
@@ -234,8 +235,12 @@ fn own_pass(manager: Address) -> bool {
 
 /// Run's call of RunPass, through the page's jump: the pass here, or X4's (C: ppass_run).
 pub fn run(manager: Address) {
+    let forward = early::begins(manager);
     third::end();
     v3_register::pass_starts();
+    if !forward {
+        return; // the early pass was ahead of a clock that slowed: no time to go through
+    }
     let counts = &STATE.counts;
     if !inside() {
         counts.outside.bump();

@@ -1,8 +1,8 @@
 //! Completed octrees stay hidden until publication. The caller holds the octree lock.
-use x4::Address;
+use x4::{Address, os};
 
-use super::c_api as c;
 use super::types::{Hidden, NOCT_HIDDEN, NOCT_INVALS};
+use super::{c_api as c, records_apply};
 
 /// Find an octree by its cache address, irrespective of the request key.
 pub fn find(octree: Address) -> Option<usize> {
@@ -45,17 +45,33 @@ pub fn hide(octree: Address, due: u64, key: u64) -> bool {
 
 /// Walk backwards to the build's serial. If the ring lost part of that interval, assume stale.
 pub fn invalidated(id: u64, serial: u64) -> bool {
+    dropped(id, serial).unwrap_or(true)
+}
+
+/// The same without the assumption: None when the ring no longer reaches back to `serial`.
+fn dropped(id: u64, serial: u64) -> Option<bool> {
     let count = c::inval_count();
     let capacity = NOCT_INVALS as u64;
     for offset in 0..count.min(capacity) {
         let index = (count - 1 - offset) % capacity;
         let event = c::entry(&c::invalidations_ring, index as usize).get();
         if event.serial <= serial {
-            return false;
+            return Some(false);
         }
         if event.id == id {
-            return true;
+            return Some(true);
         }
     }
-    count > capacity
+    (count <= capacity).then_some(false)
+}
+
+/// The thread took this request, then its object was invalidated and nobody has asked again. Where the invalidation
+/// came first X4 dropped the request, so its octree is not worked out here either: a ship's would stay as its model's,
+/// from the state of an object of another moment. Under the octree lock; the main thread's own builds are never dropped.
+pub fn unwanted(key: u64) -> bool {
+    let ctx = c::context.get();
+    ctx.valid != 0
+        && records_apply::find(key).is_none()
+        && os::thread_id() != c::main_thread()
+        && dropped(key >> 1, ctx.serial) == Some(true)
 }

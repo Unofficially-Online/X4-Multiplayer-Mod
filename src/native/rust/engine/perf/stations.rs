@@ -10,30 +10,37 @@ use x4::net;
 use crate::determinism::attention::{plot_traffic, traffic_tells};
 use crate::determinism::creation::{dead_objects, own_numbers, sign_order};
 use crate::determinism::flight::place_boxes;
+use crate::determinism::navigation::highway_players::tunnel_rider;
 use crate::determinism::navigation::{course_stays, left_leader, observe_speed};
 use crate::determinism::physics::{ray_ties, zone_pending};
-use crate::determinism::random::wake_spot;
+use crate::determinism::random::{noise_word, wake_spot};
 use crate::determinism::scripts::{offer_order, person_size};
 use crate::presentation::ui::scan_long::finds;
 
-use super::{bubble_remerge, fight_guns, fight_move, oos_stride, pipe_events, pipe_path};
+use super::{
+    bubble_remerge, fight_guns, fight_move, oos_stride, pipe_events, pipe_path, safe_place, sector_owner,
+    traffic_early,
+};
 
 /// A combined build's stations, for the environment keys nobody set ("0" there turns one off). Empty: all off.
 const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_PIPE_EVENTS", c"2"),
     (c"X4MP_PIPE_CHECKS", c"2"),
-    (c"X4MP_FIGHT_GUNS", c"6"),
+    (c"X4MP_FIGHT_GUNS", c"70"),
     (c"X4MP_PIPE_FAR", c"2"),
     (c"X4MP_PIPE_FAR_PARTS", c"6"),
     (c"X4MP_FIGHT_MOVE", c"2"),
     (c"X4MP_PIPE_HUD", c"4"),
     (c"X4MP_PIPE_ANIM", c"2"),
+    (c"X4MP_PIPE_SOUND", c"2"),
     (c"X4MP_WAKE_SPOT", c"2"),
+    (c"X4MP_NOISE_WORD", c"1"),
     (c"X4MP_LOOK_NUMBERS", c"1"),
     (c"X4MP_JOIN_NUMBERS", c"1"),
     (c"X4MP_JOIN_VISION", c"1"),
-    (c"X4MP_PLACE_BOXES", c"1"),
+    (c"X4MP_PLACE_BOXES", c"3"),
     (c"X4MP_SECTOR_SPEEDS", c"2"),
+    (c"X4MP_V4_MENU", c"2"),
     (c"X4MP_OBSERVE_SPEED", c"2"),
     (c"X4MP_COPY_COUNTS", c"1"),
     (c"X4MP_LEFT_LEADER", c"2"),
@@ -43,6 +50,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_PATH_SLEEP", c"1"),
     (c"X4MP_PICTURE_STILL", c"2"),
     (c"X4MP_OFFER_ORDER", c"1"),
+    (c"X4MP_PROBE_SCANS", c"0"),
     (c"X4MP_SIGN_ORDER", c"1"),
     (c"X4MP_PERSON_SIZE", c"1"),
     (c"X4MP_TALK_WAITS", c"1"),
@@ -80,8 +88,8 @@ pub(crate) fn begins() {
     zone_pending::session_begins();
 }
 
-/// The longest name and value of a switch, and the 0 behind it.
-const TEXT: usize = 128;
+/// The longest name and value of a switch, and the 0 behind it: a list of 160 sectors (`X4MP_SECTOR_OWNER`) fits.
+const TEXT: usize = 2048;
 /// How the name of a switch begins (hostswitches.py's SIMULATION has both).
 const PREFIXES: [&[u8]; 2] = [b"X4MP_", b"X4LS_"];
 
@@ -134,6 +142,20 @@ pub(crate) fn unprepared() -> Option<&'static CStr> {
         Some(c"apart_ids")
     } else if !own_numbers::prepared() {
         Some(c"look_numbers")
+    } else if sector_owner::unreadable() {
+        Some(c"sector_owner")
+    } else if sector_owner::requested() && !sector_owner::hold::prepared() {
+        Some(c"sector_owner_wake")
+    } else if sector_owner::requested() && !sector_owner::numbers::prepared() {
+        Some(c"sector_owner_numbers")
+    } else if sector_owner::requested() && !sector_owner::events::prepared() {
+        Some(c"sector_owner_events")
+    } else if sector_owner::requested() && !sector_owner::trade::prepared() {
+        Some(c"sector_owner_trade")
+    } else if sector_owner::requested() && !sector_owner::orders::prepared() {
+        Some(c"sector_owner_orders")
+    } else if sector_owner::requested() && !sector_owner::built::prepared() {
+        Some(c"sector_owner_built")
     } else {
         None
     }
@@ -148,6 +170,62 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"station_path")
     } else if pipe_events::refused() {
         Some(c"station_events")
+    } else if sector_owner::numbers::refused() {
+        Some(c"sector_owner")
+    } else if sector_owner::looks::refused() {
+        Some(c"sector_owner_looks")
+    } else if sector_owner::told::refused() {
+        Some(c"sector_owner_told")
+    } else if sector_owner::late::refused() {
+        Some(c"sector_owner_late")
+    } else if sector_owner::climbs::refused() {
+        Some(c"sector_owner_climbs")
+    } else if sector_owner::exits::refused() {
+        Some(c"sector_owner_exits")
+    } else if sector_owner::road_signs::refused() {
+        Some(c"sector_owner_road_signs")
+    } else if sector_owner::beyond::refused() {
+        Some(c"sector_owner_beyond")
+    } else if sector_owner::lead_on::refused() {
+        Some(c"sector_owner_lead_on")
+    } else if sector_owner::facing::refused() {
+        Some(c"sector_owner_facing")
+    } else if sector_owner::goals::refused() {
+        Some(c"sector_owner_goals")
+    } else if sector_owner::cell_rows::refused() {
+        Some(c"sector_owner_cell_rows")
+    } else if sector_owner::bailed::refused() {
+        Some(c"sector_owner_bailed")
+    } else if sector_owner::ends_stay::refused() {
+        Some(c"sector_owner_ends_stay")
+    } else if sector_owner::wrecks::refused() {
+        Some(c"sector_owner_wrecks")
+    } else if sector_owner::last_near::refused() {
+        Some(c"sector_owner_last_near")
+    } else if sector_owner::fallen::refused() {
+        Some(c"sector_owner_fallen")
+    } else if sector_owner::strewn::refused() {
+        Some(c"sector_owner_strewn")
+    } else if sector_owner::rock_ore::refused() {
+        Some(c"sector_owner_rock_ore")
+    } else if sector_owner::claim_marks::refused() {
+        Some(c"sector_owner_claim_marks")
+    } else if sector_owner::crystals::refused() {
+        Some(c"sector_owner_crystals")
+    } else if sector_owner::duties::refused() {
+        Some(c"sector_owner_duties")
+    } else if sector_owner::errands::refused() {
+        Some(c"sector_owner_errands")
+    } else if sector_owner::starts::refused() {
+        Some(c"sector_owner_starts")
+    } else if sector_owner::commands::refused() {
+        Some(c"sector_owner_commands")
+    } else if sector_owner::safe::refused() {
+        Some(c"sector_owner_safe")
+    } else if sector_owner::trade::refused() {
+        Some(c"sector_owner_trade")
+    } else if traffic_early::refused() {
+        Some(c"station_traffic")
     } else if fight_move::refused() {
         Some(c"station_move")
     } else if fight_guns::refused() {
@@ -158,6 +236,8 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"apart_ids")
     } else if wake_spot::refused() {
         Some(c"wake_spot")
+    } else if noise_word::refused() {
+        Some(c"noise_word")
     } else if offer_order::refused() {
         Some(c"offer_order")
     } else if sign_order::refused() {
@@ -168,8 +248,12 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"ray_ties")
     } else if own_numbers::refused() {
         Some(c"look_numbers")
+    } else if safe_place::refused() {
+        Some(c"safe_pos")
     } else if observe_speed::refused() {
         Some(c"observe_speed")
+    } else if tunnel_rider::refused() {
+        Some(c"tunnel_rider")
     } else if left_leader::refused() {
         Some(c"left_leader")
     } else if course_stays::refused() {
@@ -214,6 +298,16 @@ mod tests {
         assert_eq!(host_switch(NAME.to_bytes(), None, &[]), Some(true));
         assert_eq!(here(NAME), b"");
         assert_eq!(host_switch(NAME.to_bytes(), None, &[]), Some(false));
+    }
+
+    /// A list of sectors is long: 149 of them are 1,489 letters.
+    #[test]
+    fn a_long_list_goes_through() {
+        const NAME: &CStr = c"X4MP_test_host_list";
+        let list = b"0x64ab3:1,".repeat(160);
+        assert_eq!(host_switch(NAME.to_bytes(), Some(&list), &[]), Some(true));
+        assert_eq!(here(NAME), list);
+        assert_eq!(host_switch(NAME.to_bytes(), Some(&list), &[]), Some(false));
     }
 
     #[test]

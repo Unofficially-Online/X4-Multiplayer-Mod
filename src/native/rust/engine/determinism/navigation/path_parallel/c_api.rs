@@ -202,6 +202,8 @@ x4::c_api! {
         fn ppar_pipe_radar() -> c_int = flag(crate::perf::pipe_path::radar_late());
         fn ppar_radar_joined() = crate::perf::v3_scripts::radar_joined();
         fn ppar_pipe_stop() = crate::perf::pipe_path::stop();
+        // X4MP_PATH_EARLY (perf/pipe_path/early): this step's pass was made at the end of the last one.
+        fn ppar_early_taken() -> c_int = flag(crate::perf::pipe_path::early::taken());
         // UI helper & own_ui bridge from C ui_replay (modules.txt builds ui_replay from C by default).
         fn ppar_ui_thread_install() = crate::presentation::ui::replay::ui_replay::ui_thread::install();
         fn ppar_ui_thread_restore() = crate::presentation::ui::replay::ui_replay::ui_thread::restore();
@@ -244,6 +246,17 @@ x4::c_api! {
         fn pipe_post(manager: Address) = "path_pipe_post(manager)";
         fn pipe_radar() = "path_pipe_radar()";
         fn radar_joins() -> c_int = "PATH_PIPE_RADAR";
+        fn path_early_step() -> c_int = "path_early_step()";
+        fn path_early_go(manager: Address) -> c_int = "path_early_go(manager)";
+        fn path_early_radar() -> c_int = "path_early_radar()";
+        fn path_early_end(manager: Address) -> c_int = "path_early_end(manager)";
+        // perf/traffic_early (determinism/physics/mass_traffic/early.h).
+        fn traffic_early_due() -> c_int = "mt_early_due()";
+        fn traffic_early_go() -> c_int = "mt_early_go()";
+        fn traffic_early_busy() -> c_int = "mt_early_busy()";
+        fn traffic_early_wait() -> c_int = "mt_early_wait()";
+        fn traffic_early_hold() = "mt_early_hold()";
+        fn traffic_early_block() -> Address = "mt_early_block()";
         fn travel_installed() -> c_int = "travel_installed";
         fn tsnap_installed() -> c_int = "tsnap_installed";
         fn pbud_installed() -> c_int = "pbud_installed";

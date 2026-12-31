@@ -74,6 +74,7 @@ static int uics_arm(void) {
         uics_teleport_index = UINT_MAX;
     }
     uics_goto_captured = uics_goto_refused = uics_goto_applied = uics_goto_stale = uics_goto_suits = 0;
+    memset(uics_arrivals, 0, sizeof(uics_arrivals)); /* no teleport of another session waits */
     /* A station's control panel (header, hack): the question's Yes, with the execute and the query pinned. */
     uics_hack_index = UINT_MAX;
     uics_hack_pinned =

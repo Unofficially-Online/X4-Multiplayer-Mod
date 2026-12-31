@@ -1500,11 +1500,11 @@ class ChainTests(unittest.TestCase):
             return 'pilot' end
           tools.env.GetWareCapacity=function(ship,ware,flag) return 900 end
           tools.env.CreateOrder=function(ship,def,params) made[#made+1]={ship=ship,def=def,params=params};return 3 end
-          tools.env.AddUITriggeredEvent=function(screen,control,value) made[#made+1]=screen..':'..control..':'..tostring(value.ship or value.near)..':'..tostring(value.amount or value.name)..':'..tostring(value.metres) end
+          tools.env.AddUITriggeredEvent=function(screen,control,value) made[#made+1]=screen..':'..control..':'..tostring(value.ship or value.near)..':'..tostring(value.amount or value.name or value.percent)..':'..tostring(value.metres) end
           rows=run({{0,'systems_look','aa'},{1,'turrets_mode','attackfighters','aa'},{2,'turrets_mode','defend'},{3,'turrets_armed',false,'aa'},{4,'tgroup_mode','aa',1,'missiledefence'},
             {5,'tgroup_armed','aa',1,false},{6,'turret_set','aa',1,'mining'},{7,'drone_set','aa','defence',2},{8,'drone_armed','aa','defence',true},
             {9,'weapon_group','aa',2,false,3,true},{10,'pilot_look'},{11,'settings_look'},{12,'store','bb'},{13,'storage_look','bb'},{14,'claim','aa','Wreck'},
-            {15,'claim','aa','Nothing'},{16,'wreck_look','Wreck'},{17,'marines_stock','aa',2},{18,'abandon','aa','Wreck',1500}},19)
+            {15,'claim','aa','Nothing'},{16,'wreck_look','Wreck'},{17,'marines_stock','aa',2},{18,'abandon','aa','Wreck',1500},{19,'rare_box','aa',900},{20,'module_hull','aa',30}},21)
           OUTSIDE=false;inside=run({{0,'store','bb'},{1,'retrieve','bb'}},2)
           MARINES=false;nobody=run({{0,'claim','aa','Wreck'}},1)
           CARGO={ore=5};SPOT={x=10,y=20,z=30,amount=77,d=250000}
@@ -1528,7 +1528,8 @@ class ChainTests(unittest.TestCase):
         for call in ('SetAllTurretModes:idaa:attackfighters', 'SetAllTurretModes:ship2:defend', 'SetAllTurretsArmed:idaa:false', 'SetTurretGroupMode2:idaa:c1:p:g1:missiledefence',
                      'SetTurretGroupArmed:idaa:c1:p:g1:false', 'SetWeaponMode:t1:mining', 'SetDroneMode:idaa:defence:attackenemies', 'SetDroneTypeArmed:idaa:defence:true',
                      'SetWeaponGroup:idaa:w2:false:3:true', 'PutShipIntoStorage:idcarrier:idbb', 'fetch:idbb:false:7', 'claim:idaa:idwreck',
-                     'X4LAN_UiReplay:Marines:luaaa:2:nil', 'X4LAN_UiReplay:Abandoned:luaaa:Wreck:1500'):
+                     'X4LAN_UiReplay:Marines:luaaa:2:nil', 'X4LAN_UiReplay:Abandoned:luaaa:Wreck:1500',
+                     'X4LAN_UiReplay:Lockbox:luaaa:nil:900', 'X4LAN_UiReplay:ModuleHull:luaaa:30:nil'):
             self.assertIn(call, made)
         self.assertEqual(values(g.mining)[:3], ['0 cargo_gain true gain=0 total=5', '1 mine_spot true at=10/20/30 yield=77 away=500', '2 mine true order=3 at=10/20/30 yield=77'])
         # the hold's gain counts from the first asking; without a place that yields the ware nothing is ordered, and
@@ -1537,7 +1538,7 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(lua.eval("(function() for _,m in ipairs(made) do if type(m)=='table' and m.def=='MiningPlayer' then return m.ship..':'..m.params.ware..':'..m.params.destination[1]..':'..table.concat(m.params.destination[2],',') end end end)()"),
                          'luaaa:ore:luas1:10,20,30')
         self.assertEqual(lua.eval("(function() local last;for _,m in ipairs(made) do if type(m)=='table' and m.def=='DeployObjectAtPosition' then last=m end end;return table.concat(last.params.destination[2],',') end)()"), '1,2,3')
-        for op in ('marines_stock', 'abandon'):
+        for op in ('marines_stock', 'abandon', 'rare_box', 'module_hull'):
             self.assertTrue(lua.eval('X4LAN_UI_REPLAY_CORE.CANONICAL.%s' % op))
         # repeat orders and a loop order, as the behaviour page and the trade menu's loop Confirm make them
         lua.execute('''made={}
@@ -1613,7 +1614,7 @@ class ChainTests(unittest.TestCase):
             'SetSubordinateGroupReinforceFleet:idaa:1:true', 'SetSubordinateGroupRespondToDistressCalls:idaa:1:false', 'SetSubordinateGroupResupplyAtFleet:idaa:1:true',
             'SetFleetName:idaa:Home Fleet', 'param:luaaa:planneddefault:1:nil:ore', 'param:luaaa:planneddefault:2:nil:luas1', 'param:luaaa:planneddefault:4:nil:0'])
         cue = (ROOT/'tools/dev/native_gate_ui_replay.xml').read_text(encoding='utf-8')
-        for control in ('Marines', 'Abandoned'):
+        for control in ('Marines', 'Abandoned', 'Lockbox', 'ModuleHull'):
             self.assertIn('control="\'%s\'"' % control, cue)
 
     def test_every_scenario_has_a_plan_for_both_clients_with_the_same_fixtures(self):

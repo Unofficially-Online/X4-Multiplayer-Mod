@@ -569,6 +569,7 @@ typedef struct {
     unsigned gone, how, after;
     uint64_t from;
     int close; /* the changes of the delay come close behind each other */
+    uint64_t again; /* reports sent again while it waited */
 } ad_game;
 enum {
     AD_GONE_DOWN = 1, /* the relay's permits and copies */
@@ -778,6 +779,7 @@ static int ad_game_run(ad_game *g) {
     }
     g->walls = wall;
     g->asked = adapt_lost_asked;
+    g->again = adapt_resends;
     if (reason) {
         printf("lost permit: clients %u window %u round %u lost %llu x%u big %d gone %u from %llu how %u after %u: "
                "stop %u why %s at step %llu final %llu\n",
@@ -803,6 +805,7 @@ static void test_adaptive_lost_permit(void) {
                          rounds[q / 8 % 2],
                          0,
                          clients[q % 4] == 8,
+                         0,
                          0,
                          0,
                          0,
@@ -850,7 +853,7 @@ static void test_adaptive_line_gone(void) {
     }
     for (unsigned q = 0; q < 2 * 2 * 5; q++) {
         ad_game plain = {
-                clients[q % 2], tops[q / 2 % 2], 8, 0, clients[q % 2] == 8, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+                clients[q % 2], tops[q / 2 % 2], 8, 0, clients[q % 2] == 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         const unsigned gone = gones[q / 4];
         red += !ad_game_run(&plain);
         for (unsigned h = 0; h < 4; h++) {
@@ -871,6 +874,10 @@ static void test_adaptive_line_gone(void) {
                            g.walls >= plain.walls + (gone > 32 ? gone - 32 : 0)); /* it did stand still */
                     const uint64_t more = g.walls > plain.walls + gone ? g.walls - plain.walls - gone : 0;
                     longest = more > longest ? more : longest;
+                    if (gone == 50 && froms[f] == 150 && hows[h] == AD_GONE_OTHERS && !after) {
+                        /* a delay of 1 step: one report every 100 ms while the others stand still, not kmax of them */
+                        assert(red || g.again <= plain.again + 50 / 5 * 2);
+                    }
                 }
             }
         }
@@ -889,7 +896,7 @@ static void test_adaptive_close_changes(void) {
     unsigned games = 0, red = 0;
     for (unsigned q = 0; q < 2 * 2 * 2 * 4; q++) {
         for (uint64_t from = 44; from < 62; from++) {
-            ad_game g = {2, tops[q % 2], 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+            ad_game g = {2, tops[q % 2], 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0};
             g.gone = q / 2 % 2 ? 5 : 1;
             g.how = AD_GONE_DOWN | AD_GONE_COPIES | (q / 4 % 2 ? AD_GONE_UP : 0);
             g.after = afters[q / 8];

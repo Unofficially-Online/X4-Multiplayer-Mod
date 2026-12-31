@@ -234,3 +234,15 @@ cone the angle was folded and used for nothing: the guns' point is the pilot's o
 outside the cone stays out of the sum. The path (inside or outside), the point and, inside, the angle are still in
 it, so a copy that changes an aim still parts the step. `no_angle=` in PILOT_AIM_STATUS counts the aims folded so.
 This takes away a false notice; the old copy itself is not cured by it.
+
+## 28 Dec: the first aim behind a change of hands
+
+In a game with shared sectors one step was unlike in `PFIRE_1` alone: the first one after a player's ship had come out of
+a sector with an owner. It had been 44 m apart on the two clients shortly before and was put to one place in that change. The
+aim asks X4's published copy of the places (`0x3dde10`); X4 writes that one anew in the two steps behind the change, so the
+first aim still began at the old place (READING). Five other changes of hands in the same game were alike, and why is open.
+In the four steps behind the last receipt that left a slot's guns out, `ship_place_resolve.rs` takes the ship's and the
+target's place from the simulation, as the scripts get theirs (region_camera's `script_place`). In all other steps nothing
+changed. `hands=` in PILOT_AIM_STATUS: aims asked there, those whose copy was more than a centimetre elsewhere (each client has
+its own), those without a live place (must be 0), then the last eight with step, slot, the copy's place and the live one.
+`X4MP_AIM_PLACE=0` (the host's choice, for all) gives X4's copy again, with the same row. NOT PLAYED.

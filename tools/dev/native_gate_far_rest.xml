@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The switch of the far ships' rest (native_gate_far_rest; native_gate_far_rest_idle.xml, native_gate_far_rest_trader.xml).
+     The probe raises 'Set' at the same tick on every client, only in a session that names the option. The two values are
+     globals: a save, a Resync and a late join carry them, and X4 without our files reads neither. -->
+<mdscript name="X4LAN_FarRest" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Set" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_FarRest'" control="'Set'"/></conditions>
+   <actions>
+    <set_value name="global.$X4LAN_FarRest" exact="event.param3.$idle == 1"/>
+    <set_value name="global.$X4LAN_FarTrade" exact="event.param3.$trade == 1"/>
+    <debug_text text="'[X4LAN] FAR_REST tick=%s idle=%s trade=%s time=%s'.[event.param3.$tick, event.param3.$idle, event.param3.$trade, player.age]"/>
+   </actions>
+  </cue>
+ </cues>
+</mdscript>

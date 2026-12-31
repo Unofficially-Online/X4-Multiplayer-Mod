@@ -3,7 +3,7 @@ use x4::c::flag;
 use x4::{AtomicU32, Cell, Ordering, net, os, thread};
 
 use super::types::{Context, DEADLINE, NOOP, REQUESTED, SHOWN_ROWS, SYNC, Shown};
-use super::{apart_track, c_api as c, records_apply, requests_read};
+use super::{apart_track, c_api as c, records_apply, requests_read, visibility_apply};
 
 /// The requested key the builder thread is building, or holds after X4 refused the build. Zero once its object is
 /// invalidated (under the octree lock).
@@ -17,6 +17,11 @@ const TEST_DELAY: &core::ffi::CStr = c"X4MP_OCTREE_TEST_DELAY";
 const TEST_OLD: &core::ffi::CStr = c"X4MP_OCTREE_TEST_OLD";
 /// A test switch that is not read yet.
 const UNREAD: u32 = u32::MAX;
+/// The thread whose build is of a request that was dropped, zero without one. One thread builds beside the main one,
+/// whose builds are never dropped.
+static UNWANTED_BY: AtomicU32 = AtomicU32::new(0);
+/// Requests dropped after the thread took them: nothing built. Under the octree lock.
+static UNWANTED: Cell<u64> = Cell::new(0);
 /// `TEST_DELAY` as read.
 static DELAY: AtomicU32 = AtomicU32::new(UNREAD);
 /// `TEST_OLD` as read.
@@ -71,6 +76,38 @@ pub fn building_clear() {
     BUILDING.set(0);
 }
 
+/// This thread's build is of a request that was dropped (`visibility_apply::unwanted`): it ends without an octree.
+pub fn drop_build() {
+    UNWANTED_BY.store(os::thread_id(), Ordering::Release);
+}
+
+/// This thread's build was dropped.
+pub fn build_dropped() -> bool {
+    UNWANTED_BY.load(Ordering::Acquire) == os::thread_id()
+}
+
+/// Requests dropped after the thread took them.
+pub fn unwanted() -> u64 {
+    UNWANTED.get()
+}
+
+/// A new session counts from zero.
+pub fn unwanted_clear() {
+    UNWANTED.set(0);
+}
+
+/// The builder thread is through with a dropped request: X4's loop takes the next one. Under the octree lock.
+fn unwanted_end() -> u8 {
+    c::set_busy(0);
+    building_clear();
+    c::set_held(0);
+    c::set_deferred(0);
+    c::context.modify(|ctx| ctx.valid = 0);
+    UNWANTED_BY.store(0, Ordering::Release);
+    UNWANTED.set(UNWANTED.get() + 1);
+    1
+}
+
 /// Take a request under the same lock as the join. A miss never reads the flag.
 pub fn pop(original: impl FnOnce() -> u64, popped_flag: impl FnOnce() -> u8) -> u64 {
     if c::lock_ready() == 0 {
@@ -95,8 +132,9 @@ pub fn pop(original: impl FnOnce() -> u64, popped_flag: impl FnOnce() -> u8) -> 
     })
 }
 
-/// Wait through a closed synchronous join, then remember the record as it stood at build entry.
-fn start(key: u64) -> i32 {
+/// Wait through a closed synchronous join, then remember the record as it stood at build entry. None: nothing to build,
+/// the request was dropped.
+fn start(key: u64) -> Option<i32> {
     if c::mode() == SYNC && c::closed() != 0 {
         c::add_waited();
         while c::closed() != 0 {
@@ -122,8 +160,12 @@ fn start(key: u64) -> i32 {
             valid: 1,
             ..Context::default()
         });
+        if visibility_apply::unwanted(key) {
+            unwanted_end();
+            return None;
+        }
     }
-    joined
+    Some(joined)
 }
 
 /// A successful build that found an existing root can complete without creating an octree.
@@ -188,12 +230,17 @@ pub fn build(id: u64, flag: u32, original: impl FnOnce() -> u8) -> u8 {
         return original();
     }
     let key = id.wrapping_mul(2) | u64::from(flag & 1);
-    let joined = c::locked(|| start(key));
+    let Some(joined) = c::locked(|| start(key)) else {
+        return 1;
+    };
     let from = os::performance_counter();
     let result = original();
     let to = os::performance_counter();
     let micros = requests_read::micros(from, to, os::performance_frequency());
     c::locked(|| {
+        if build_dropped() {
+            return unwanted_end(); // while it was worked out: X4 got no octree and answers 0
+        }
         c::set_busy(0);
         if result != 0 {
             building_clear();
@@ -203,6 +250,6 @@ pub fn build(id: u64, flag: u32, original: impl FnOnce() -> u8) -> u8 {
             c::add_deferral();
         }
         c::context.modify(|ctx| ctx.valid = 0);
-    });
-    result
+        result
+    })
 }

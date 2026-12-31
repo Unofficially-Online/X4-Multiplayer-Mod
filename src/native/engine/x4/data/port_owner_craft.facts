@@ -1,0 +1,8 @@
+# The real ships X4 makes of its mass traffic near a player, in a sector with an owner (perf/sector_owner/craft.rs).
+
+class mass_traffic_spawn_source
+global vtable  0x2b971a0  status=proposed  -- vtable of U::MassTrafficSpawnSource: what a ship made of mass traffic comes from (MakeRealShip sets it, ship +0x3e0)
+
+class remove_temp_component_event
+site dispatch  0x86f810  status=proposed  -- a function without unwind data (event, ship, sender, time), 19 bytes: X4 takes a ship of the mass traffic off its place and keeps it for use again
+site dispatch_slot  0x2b9e8c8  status=proposed  -- the entry of its virtual table (slot 2) that does so, swapped by a data compare-and-swap

@@ -15,6 +15,7 @@ use super::self_time_count::{count_spent, tsc};
 use super::state::STATE;
 use super::tallies_count::{count_ordinal, count_tick_phase};
 use super::types::*;
+use crate::perf::sector_owner;
 
 /// Enter frame `f` (at `at`, the caller's record) for one script entry on the thread whose word is at `rng`:
 /// true when a frame was pushed (leave must run), false for an untouched pass-through.
@@ -95,6 +96,14 @@ pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
     }
     f.seed.set(rng.load_plain::<u64>());
     c_api::set_current_frame(at);
+    if parent.is_none() {
+        sector_owner::script_begins(
+            at.value(),
+            if f.id.kind.get() == KIND_AI { f.id.local.get() } else { 0 },
+        );
+    } else if f.id.kind.get() == KIND_AI && f.id.local.get() != 0 && f.state.get() != STATE_SAME {
+        sector_owner::script_nests(at.value(), f.id.local.get());
+    }
     // A nested scope of the same script (STATE_SAME) is inside what its outer frame decided.
     f.mpp_slot.set(if source >= SOURCE_CUE {
         c_api::mpp_frame_enter(entry.object)

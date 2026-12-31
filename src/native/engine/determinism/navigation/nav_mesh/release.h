@@ -216,9 +216,11 @@ static int nmesh_slots_known(uint64_t id) {
             nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, key), klass), NMESH_K_GENERATE));
     return k >= 0 && nmesh_skip_used[k] == NMESH_SKIP_BUILT;
 }
-/* Sites 11 to 14: the interior tells the scripts that its floor plan is there, and X4's mission script puts people on it.
+/* Sites 11 to 16: the interior tells the scripts that its floor plan is there, and X4's mission script puts people on it.
  * In the session that was long ago and nothing comes now, so a joiner's catch-up sends none either. Only scripts listen:
- * the interior's own update (0x6b8850) follows the posts as before. */
+ * the interior's own update (0x6b8850) follows the posts as before.
+ * Where a sector is everybody's and others play the event is kept back until every PC has the plan, and all let X4 post it in one
+ * step (perf/sector_owner/rooms_ready.rs): the plans are not let out in one step where not every PC has the same ones waiting. */
 static uint64_t nmesh_slots_post(void *object, void *event, double time, unsigned char at_once) {
     uint64_t id = 0;
     if (event && nmesh_nskip && !((unsigned char *)event)[NMESH_SLOTS_AGAIN]) {
@@ -227,6 +229,9 @@ static uint64_t nmesh_slots_post(void *object, void *event, double time, unsigne
     if (id && nmesh_slots_known(id)) {
         ++nmesh_slots_quiet;
         (**(void *(***)(void *, unsigned))event)(event, 1); /* its deleting destructor, as X4 frees one */
+        return 0;
+    }
+    if (nmesh_slots_kept && object && event && nmesh_slots_kept((uintptr_t)object, (uintptr_t)event)) {
         return 0;
     }
     return nmesh_slots_post_call(object, event, time, at_once);

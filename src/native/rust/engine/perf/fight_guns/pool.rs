@@ -189,9 +189,10 @@ fn submit(generation: u32, count: u32, helpers: u32) {
 /// Close the pass and wait for every admitted helper.
 fn join() {
     LIVE.0.fetch_and(u64::from(u32::MAX), AcqRel);
+    let limit = crate::perf::helpers::spin_limit(JOIN_SPINS);
     let mut spins = 0;
     while LIVE.0.load(Acquire) != 0 {
-        if spins < JOIN_SPINS {
+        if spins < limit {
             core::hint::spin_loop();
             spins += 1;
         } else {
@@ -218,7 +219,12 @@ fn open() -> u32 {
 
 /// Frame thread, a little before `run`: wake its helpers now. They touch nothing until the jobs are out.
 pub(super) fn soon(helpers: u32) {
-    if helpers == 0 || AHEAD.get().0 != 0 {
+    if helpers == 0 || AHEAD.get().0 != 0 || !crate::perf::helpers::allow_ahead_spin() {
+        return;
+    }
+    // Determinism: sorted keys, per-object RNG, and serial key-order replay keep k = 0 and k = max equal.
+    let helpers = crate::perf::helpers::borrow_helpers(helpers);
+    if helpers == 0 {
         return;
     }
     let start = os::now_ns();
@@ -237,6 +243,9 @@ pub(super) fn run(count: u32, helpers: u32, body: Body) {
     NEXT.0.store(0, Relaxed);
     let (ahead, called) = AHEAD.get();
     AHEAD.set((0, 0));
+    // Determinism: sorted keys, per-object RNG, and serial key-order replay keep k = 0 and k = max equal.
+    let helpers =
+        if ahead == 0 && count > CHUNK { crate::perf::helpers::borrow_helpers(helpers) } else { helpers };
     if helpers == 0 || count <= CHUNK {
         if ahead != 0 {
             join();
@@ -259,7 +268,9 @@ pub(super) fn run(count: u32, helpers: u32, body: Body) {
             || {
                 let start = os::now_ns();
                 join();
-                WAITS[1].fetch_add(since(start), Relaxed);
+                let wait = since(start);
+                WAITS[1].fetch_add(wait, Relaxed);
+                crate::perf::helpers::record_wait_fg(wait);
             },
         );
     });

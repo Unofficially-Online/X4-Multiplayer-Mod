@@ -199,6 +199,14 @@ class CueReferenceTests(unittest.TestCase):
             lua2.execute("""persons={};gate.ui_missions_run=function(slot,hex,person) persons[#persons+1]=person;return 1,'Ask' end
               DUE={[60]='1:72:0a010000000000002329c0ffee01',[61]='1:72:06020000000000002329c0ffee01'};S.apply(60);S.apply(61)""")
             self.assertEqual(uirep.values(g2.persons), [1, 0])
+        # sectors with owners (X4MP_SECTOR_OWNER=far), sector loading off: the same way; without owners the person travels
+        for row, asks in ((' far=1', 1), ('', 0)):
+            lua3, g3 = session(1)
+            lua3.execute("gate.split_attention_state=function() return 0,0 end;"
+                         f"gate.own_snap=function(op) return op==23 and 'role=whole tick=1 whole=1 joins={row}' or nil end")
+            lua3.execute("""gate.ui_missions_push=function(op,hex,ref) sent=hex;return 1 end
+              LOCAL=1;env.SignalObject(make_id('100'),'accept',make_id('9001'))""")
+            self.assertEqual(g3.gate.ui_replay_ref('100') not in g3.sent, bool(asks))
         # nobody behind this PC's offer: nothing runs, nothing stops, and its answer is no
         lua2.execute(f"env.GetMissionOfferDetails=function() return nil end;DUE={{[51]='1:71:{g.sent}'}};S.apply(51)")
         self.assertEqual(len(uirep.values(g2.stock_calls)), 1)

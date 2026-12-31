@@ -22,6 +22,8 @@ static SATT_WOULD_SPLIT: AtomicU64 = AtomicU64::new(0);
 static ZONE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 /// Portable sector keys of the currently latched players (`0` = unused slot; readable on frame thread).
 static PLAYER_SECTOR_KEYS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
+/// Whose sector stands at the same place in `PLAYER_SECTOR_KEYS` (`0` = unused).
+static PLAYER_SECTOR_SLOTS: [AtomicU32; POINTS_MAX] = [const { AtomicU32::new(0) }; POINTS_MAX];
 /// Raw `U::Sector` runtime IDs of the currently latched players (`0` = unused; fast-path for `runtime_ids`).
 static PLAYER_SECTOR_RIDS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
 /// Live ship/viewpoint addresses indexed by 1-based slot (`slot - 1`; `0` = absent).
@@ -39,6 +41,29 @@ pub(crate) fn is_player_sector_key(sector_key: u64) -> bool {
         return false;
     }
     PLAYER_SECTOR_KEYS.iter().any(|slot| slot.load(Ordering::Relaxed) == sector_key)
+}
+
+/// A latched player other than the one of `slot` is in the sector with the portable key `sector_key`.
+pub(crate) fn other_player_in(sector_key: u64, slot: u32) -> bool {
+    let players = PLAYER_SECTOR_KEYS.iter().zip(&PLAYER_SECTOR_SLOTS);
+    sector_key != 0
+        && players.into_iter().any(|(key, own)| {
+            key.load(Ordering::Relaxed) == sector_key && own.load(Ordering::Relaxed) != slot
+        })
+}
+
+/// The latched players' slots, each with the portable key of the sector that player is in, into `out`; those with one.
+pub(crate) fn player_sectors(out: &mut [(u32, u64); POINTS_MAX]) -> &[(u32, u64)] {
+    let mut count = 0;
+    for (key, slot) in PLAYER_SECTOR_KEYS.iter().zip(&PLAYER_SECTOR_SLOTS) {
+        let seat = (slot.load(Ordering::Relaxed), key.load(Ordering::Relaxed));
+        if seat.0 != 0 && seat.1 != 0 {
+            out[count] = seat;
+            count += 1;
+        }
+    }
+    out.sort_unstable_by_key(|&(slot, _)| if slot == 0 { u32::MAX } else { slot });
+    &out[..count]
 }
 
 /// Return `true` when `sector_rid` matches any latched player's current `U::Sector` runtime ID.
@@ -68,6 +93,15 @@ pub(crate) fn player_ship(slot: u32) -> Option<Component> {
     let index = (slot as usize).checked_sub(1).filter(|&index| index < POINTS_MAX)?;
     let runtime = PLAYER_SHIP_RIDS[index].load(Ordering::Relaxed);
     if runtime == 0 { None } else { x4::registry::find(runtime) }
+}
+
+/// The ship or station of player `slot`, if this PC left their view out at the last latch and it is still there. On any thread.
+pub(crate) fn left_out(slot: u32) -> Option<Address> {
+    let ship = player_ship_addr(slot)?;
+    let runtime = PLAYER_SHIP_RIDS[(slot - 1) as usize].load(Ordering::Relaxed);
+    let is_out = runtime != 0 && STATE.latched.get() != 0 && slot_index_find(slot).is_none();
+    let id = || ship.offset(x4::data::component::RUNTIME_ID.offset).read::<u64>();
+    (is_out && id() == Some(runtime)).then_some(ship)
 }
 
 /// Return the live `Address` of the latched player ship matching runtime ID `rid`, if any.
@@ -309,13 +343,15 @@ fn split_attention_filter(
 fn split_attention_apply(tick: u64, set: &mut LatchSet) {
     let mode = x4::perf_hooks::satt_mode();
     let oos_active = x4::perf_hooks::oos_stride_mode() != 0 || crate::perf::oos_stride::ai_budget_enabled();
-    if (mode == 0 && !oos_active) || set.count == 0 {
+    let owners = crate::perf::sector_owner::requested();
+    if (mode == 0 && !oos_active && !owners) || set.count == 0 {
         return;
     }
     let local_slot = c_api::local_slot();
     LOCAL_SLOT_CACHED.store(local_slot, Ordering::Relaxed);
     let mut local_sector = 0u32;
     let mut remote_sector = 0u32;
+    let mut between = 0u32;
     let total = (set.count as usize).min(POINTS_MAX);
     for idx in 0..POINTS_MAX {
         PLAYER_SHIP_ADDRS[idx].store(0, Ordering::Relaxed);
@@ -330,12 +366,17 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
         let slot = u32::from(set.slots[index]);
         if slot != 0 {
             let (sec_key, sec_rid) = cached_point_sector_info(index, set.points[index], set.ids[index]);
+            PLAYER_SECTOR_SLOTS[index].store(slot, Ordering::Relaxed);
             PLAYER_SECTOR_RIDS[index].store(sec_rid, Ordering::Relaxed);
             if (slot as usize) <= POINTS_MAX {
                 let sidx = (slot - 1) as usize;
                 let addr = set.points[index].map_or(0, |c| Address::of(c).value());
                 PLAYER_SHIP_ADDRS[sidx].store(addr, Ordering::Relaxed);
                 PLAYER_SHIP_RIDS[sidx].store(set.ids[index], Ordering::Relaxed);
+            }
+            // On a super highway a ship lies in no sector: its player's PC tells no place then, and the last one told stays.
+            if sec_key == 0 {
+                between |= 1 << ((slot - 1) % u32::BITS);
             }
             // where the player's own PC says they are: the PCs that are apart have that ship at different places
             let told = pilot_places::told(slot);
@@ -362,12 +403,16 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
         return;
     }
     crate::perf::bubble_remerge::note_live_sectors(local_sector, remote_sector);
+    crate::perf::sector_owner::between_sectors(between);
     // Keep boot/tick-1 census and initial SetAttention settle symmetric across all peers before splitting.
     if tick < SPLIT_SETTLE_TICK {
         return;
     }
-    let (_, would_split) =
-        split_attention_filter(mode, local_slot, set, x4::perf_hooks::satt_in_local_bubble);
+    // By an owners' rule a view counts by who works out what is near it, else by how far the players are apart.
+    let (_, would_split) = split_attention_filter(mode, local_slot, set, |own, slot| {
+        crate::perf::sector_owner::view_counts(slot)
+            .unwrap_or_else(|| x4::perf_hooks::satt_in_local_bubble(own, slot))
+    });
     if would_split != 0 {
         SATT_WOULD_SPLIT.fetch_add(u64::from(would_split), Ordering::Relaxed);
     }

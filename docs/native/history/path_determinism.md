@@ -80,4 +80,16 @@ created-only answer with the full lookup and keeps the refreshes through the hoo
 64-bit word at a time (FNV-1a's step over words, a twentieth of the multiplies, 0.08 ms a step); the values differ from
 the byte-wise ones, so the status says `hash_v=2` (the Linux gate keeps the byte-wise hash).
 
+## 2026-12-26: ships that ride a highway as traffic
+In games with shared sectors a small ship left a highway one step apart on the two clients, always one that was on the
+highway before the player came (hl01-loop at 5,614, hl99-loop at 3,554). While a player rides a highway X4 puts a
+HighwayShipController in front of the controller of every ship on it (0x5f0320; the ship's own stays at `+0x80` and
+goes on following the path). The walk took it for another class and left the ship out (`skipped=`: steps times ships in
+a scene). X4's own refresh asks for a later time and another bank, so a ship left to its readers has two steady
+states: refreshed behind the swap by whoever draws it, or in its Move before the swap, one pass later. Which one is
+settled when the ride begins, by the stamp the ship has then, and a ship asleep in X4MP_V3_REGISTER has an old one. As
+long as every client has the same ships asleep, all choose alike; with shared sectors they do not. Now the walk, the
+pass's own list (`pipe_far`) and the register's wake take the controller behind the highway's. Counted: `riders=` (the
+last walk's, and the sum; must be equal on all clients and not 0 where players ride). `skipped=` stays near 0.
+
 ## 2026-12-06: path_stamp does the walk beside the waits (see path_stamp.md).

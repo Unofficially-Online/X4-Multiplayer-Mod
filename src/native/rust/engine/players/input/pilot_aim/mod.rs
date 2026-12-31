@@ -19,6 +19,7 @@ mod receipt_encode;
 mod record_read;
 mod session_arm;
 mod session_restore;
+pub(crate) mod ship_place_resolve;
 mod state;
 mod status_write;
 mod track_compute;

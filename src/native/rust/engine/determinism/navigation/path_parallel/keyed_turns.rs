@@ -4,11 +4,12 @@
 //! update in the steps where step % P == mix(key) % P, the key its formation leader's when the leader is in
 //! the pass; any other agent every step. No cursor moves; a group's tasks and the command lists go in key
 //! order (C: ppar_rank_cmp, ppar_alt_now, ppar_period, ppar_keyed_cheap, ppar_by_key).
-use x4::{gate, lockstep};
+use x4::lockstep;
 
 use super::state::STATE;
 use super::tables_make::{id, set_task_next, task_next};
 use super::types::Rank;
+use crate::perf::pipe_path::early;
 
 /// The splice's order of two ranks: by key, no key (0) last, then by task.
 pub fn rank_order(x: &Rank, y: &Rank) -> i32 {
@@ -29,7 +30,7 @@ pub fn alt_now() -> u32 {
     if alts == 0 {
         return 0;
     }
-    (gate::tick() / u64::from(STATE.alt_every.get()) % u64::from(alts)) as u32
+    (early::tick() / u64::from(STATE.alt_every.get()) % u64::from(alts)) as u32
 }
 
 /// This step's period: the alternative's, or the armed P.
@@ -62,7 +63,7 @@ pub fn keyed_cheap_fast(id: u64, flag: u8, now: u64, tick_turn: u64) -> u8 {
 /// 1: this step is not the agent's turn (it stays cheap); `flag`: X4 made it cheap.
 pub fn keyed_cheap(id: u64, flag: u8) -> u8 {
     let now = u64::from(STATE.now.get());
-    keyed_cheap_fast(id, flag, now, rem_period(gate::tick(), now))
+    keyed_cheap_fast(id, flag, now, rem_period(early::tick(), now))
 }
 
 /// Task `a`'s key sorts before task `b`'s (no key last): C's `ppar_ids[a] - 1 < ppar_ids[b] - 1`.

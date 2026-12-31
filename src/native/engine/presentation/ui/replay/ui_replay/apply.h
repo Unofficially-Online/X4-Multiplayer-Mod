@@ -16,6 +16,19 @@ static struct {
     uint64_t drop_tick; /* the slots of drop_mask: their Lua-run events of drop_tick are dropped too */
     unsigned drop_mask;
 } uirep_split = {0, 0, 0, 0, 0, "-", 0, 0};
+/* X4 has done the start or the stop of the autopilot the player in `slot` asked for
+ * (perf/sector_owner/comes_out.rs); it said `said` to a press to take off (perf/sector_owner/trade_computer.rs). */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_autopilot_pressed(uint32_t slot);
+extern void x4sown_takes_off(uint32_t said);
+#else
+static void x4sown_autopilot_pressed(uint32_t slot) {
+    (void)slot;
+}
+static void x4sown_takes_off(uint32_t said) {
+    (void)said;
+}
+#endif
 /* A reference differs: 1 refused (the game is known apart), 0 it stops the replay. */
 static __attribute__((unused)) int uirep_ref_refuse(const char *why) {
     if (!why || strcmp(why, "ui_ref_mismatch") || !InterlockedCompareExchange(&uirep_split.apart, 0, 0)) {
@@ -109,6 +122,10 @@ static unsigned char *uirep_by_check(uint32_t check, uint64_t *runtime) {
 static int uirep_resolve(const unsigned char *data, uint64_t *runtime, unsigned char **component) {
     uint32_t check = 0;
     *runtime = uirep_get_ref(data, &check);
+    if (check == UIREP_NAMELESS) {
+        *component = NULL;
+        return 0;
+    }
     *component = *runtime ? uirep_component(*runtime) : NULL;
     if (*component && uirep_ended(*component)) {
         *component = NULL;
@@ -336,7 +353,13 @@ static int uirep_run_native(unsigned slot, unsigned op, const unsigned char *dat
                 InterlockedIncrement64(&uirep_calls_applied);
                 break;
             }
-            uirep_forward(data[0], a);
+            const uint64_t said = uirep_forward(data[0], a);
+            if (data[0] == UIREP_H_AP_START || data[0] == UIREP_H_AP_STOP) {
+                x4sown_autopilot_pressed(slot);
+            }
+            if (data[0] == UIREP_H_UNDOCK) {
+                x4sown_takes_off((uint32_t)said);
+            }
             if (slot == 1 && data[0] == UIREP_H_UNDOCK) {
                 pveh_allow(stats.issued);
             }

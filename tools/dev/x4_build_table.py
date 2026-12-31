@@ -312,15 +312,33 @@ def rust_digests(rust=RUST):
     return found
 
 
+# A fact's name and its number in the generated facts of the Rust crate.
+RUST_FACT = re.compile(r'\bconst ([A-Z][A-Z0-9_]*): \w+ =\s*\w+::new\(\s*0x([0-9a-f_]+)')
+# A constant of a module, and one counted from another (`LEARN + 0x11`).
+RUST_NUMBER = re.compile(r'\bconst ([A-Z][A-Z0-9_]*): u32 = 0x([0-9a-f_]+);')
+RUST_COUNTED = re.compile(r'\b([A-Z][A-Z0-9_]*) \+ 0x([0-9a-f_]+)')
+
+
+def rust_facts(rust=RUST):
+    """{name: [rva]} of the generated facts: a module names one by its name and never writes its number."""
+    found = collections.defaultdict(list)
+    path = rust / 'x4/src/generated.rs'
+    for mm in RUST_FACT.finditer(path.read_text(encoding='utf-8') if path.is_file() else ''):
+        found[mm.group(1)].append(int(mm.group(2).replace('_', ''), 16))
+    return found
+
+
 def rust_pins(old, known, rust=RUST):
     """({digest: (rva, length, [file:line])}, {digest: [file:line]}): the digests a Rust module carries itself (a hook's
     own check of X4's bytes, no fact and in no C source), each at the place of the base image it hashes: from a number
-    its file names, comments too, or that number's 16-byte block, up to 64 bytes or as long as another number says. The
-    second part hashes nothing there: a later build's own digest, a masked copy, a text. Without these rows such a check
+    its file names, comments too, or that number's 16-byte block, up to 64 bytes or as long as another number says; and
+    from a generated fact it names or a number counted from its own (`LEARN + 0x11`), for what is left. The second part
+    hashes nothing there: a later build's own digest, a masked copy, a text. Without these rows such a check
     knew only the builds whose digest the module itself names, and refused on every other one (GOG, 27 Dec)."""
     pins = {}
     todo = collections.defaultdict(list)   # file -> digests to place
     places = {}
+    facts = rust_facts(rust)
     for sha, where in rust_digests(rust).items():
         if sha not in known:
             places[sha] = [f'{f.relative_to(rust).as_posix()}:{i + 1}' for f, i in where]
@@ -332,7 +350,11 @@ def rust_pins(old, known, rust=RUST):
         starts = {v for v in numbers if 0x1000 <= v < old.image_size}
         starts |= {v & ~15 for v in starts}
         lengths = sorted({n for n in numbers if 64 < n <= 0x4000})
-        for a in sorted(starts):
+        own = {mm.group(1): int(mm.group(2).replace('_', ''), 16) for mm in RUST_NUMBER.finditer(text)}
+        named = {own[mm.group(1)] + int(mm.group(2).replace('_', ''), 16)
+                 for mm in RUST_COUNTED.finditer(text) if mm.group(1) in own}
+        named |= {v for name in set(re.findall(r'\b[A-Z][A-Z0-9_]*\b', text)) for v in facts.get(name, ())}
+        for a in [*sorted(starts), *sorted(named - starts)]:
             left = {sha for sha in shas if sha not in pins}
             if not left:
                 break

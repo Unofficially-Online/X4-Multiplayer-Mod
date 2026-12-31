@@ -15,24 +15,39 @@ use super::super::state::{FsNewFn, FsStoreFn, STATE};
 use super::super::types::{FS_RUN_CALL, FS_STORE_BYTES, STANDINS};
 use super::super::world_watch::{standin, world_gone};
 use super::active_lists_write::relist;
+use super::field_stores_find::store_of;
 use super::region_readers_apply::{read, reader_yield};
 use super::store_cells_count::table;
+use crate::perf::sector_owner::{cells, cells_anew};
 
 /// An address as C's `void *`.
 fn opaque(at: Address) -> Opaque {
     Opaque::of_value(at.value())
 }
 
-/// View point `i`'s store unloaded when it holds content (C's rc_fs_unload; X4's 0xeeb530 or the test's).
-fn unload(i: usize) {
+/// Everything out of `store` (C's rc_fs_empty; X4's 0xeeb530 or the test's).
+fn empty(store: Address) {
     let x4_unload: FsStoreFn = STATE.fs_unload_test.get().unwrap_or_else(|| {
         image::address(region_store::proposed::function::UNLOAD.rva).as_c_fn().expect("region_store.unload")
     });
+    x4_unload(opaque(store));
+    STATE.fs_unloads.fetch_add(1, Ordering::SeqCst);
+}
+
+/// View point `i`'s store unloaded when it holds content (C's rc_fs_unload).
+fn unload(i: usize) {
     if i != 0 && i < STANDINS && !STATE.fs_store.at(i).is_null() && !STATE.fs_owner.at(i).is_null() {
-        x4_unload(opaque(STATE.fs_store.at(i)));
+        empty(STATE.fs_store.at(i));
         STATE.fs_owner.set_at(i, Opaque::NULL);
-        STATE.fs_unloads.fetch_add(1, Ordering::SeqCst);
     }
+}
+
+/// X4's store and those of the further view points, null for one not in use (C's rc_fs_stores).
+fn stores() -> impl Iterator<Item = Address> {
+    (0..STANDINS).map(|i| {
+        let is_empty = i != 0 && STATE.fs_owner.at(i).is_null();
+        if is_empty { Address::NULL } else { store_of(i as u32) }
+    })
 }
 
 /// A new extra store (C's rc_fs_new): its memory, X4's constructor (or the test's) on it; NULL without memory.
@@ -70,7 +85,9 @@ pub fn pass(store: Opaque) {
     if reader != 0 {
         read(1);
     }
+    cells_anew::before(stores(), empty);
     table();
+    cells_anew::begins(0, Address::new(store.value()));
     native(store);
     relist();
     for i in 1..STANDINS {
@@ -91,6 +108,7 @@ pub fn pass(store: Opaque) {
         STATE.fs_cluster_id.set(0);
         STATE.rsim_view.set(p);
         quiet_pass_new();
+        cells_anew::begins(i, STATE.fs_store.at(i));
         native(opaque(STATE.fs_store.at(i)));
         STATE.rsim_view.set(Address::NULL);
         STATE.fs_current.set(0);
@@ -101,6 +119,8 @@ pub fn pass(store: Opaque) {
         read(0);
         STATE.fs_reader_passes.fetch_add(1, Ordering::SeqCst);
     }
+    cells::in_order(stores());
+    cells_anew::behind();
 }
 
 /// At the stop, passes idle (C's rc_fs_unload_all): every extra store unloaded, its entries out of the list.

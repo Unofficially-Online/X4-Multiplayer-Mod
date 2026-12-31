@@ -8,8 +8,8 @@ use super::dispatch::{
     reset, sanitize_step_dt, sort_wake_candidates, spike_count, spike_last, spike_max_us,
 };
 use super::sites::{
-    AI_BUDGET_MASK, ALL_MASK, BACK, LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF, OOS_MASK, SITES, SPECS, SPIKE_MASK,
-    STRIDE, WAKE_ERASE_DIGEST, WAKE_ERASE_RVA, build_ltcg_stub, wrapper,
+    AI_BUDGET_MASK, ALL_MASK, BACK, COUNTED_MASK, IDX_PHYS_STEP, LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF,
+    OOS_MASK, SITES, SPECS, SPIKE_MASK, STRIDE, WAKE_ERASE_DIGEST, WAKE_ERASE_RVA, build_ltcg_stub, wrapper,
 };
 use super::{
     DEFAULT_AI_BUDGET, DEFAULT_SPIKE_THRESHOLD_US, desired_mask, parse_ai_budget, parse_spike_threshold_us,
@@ -31,6 +31,8 @@ fn specs_are_aligned_valid_unique_and_fit_single_page() {
     assert_eq!(ALL_MASK, 0x7fff);
     assert_eq!(OOS_MASK | SPIKE_MASK, ALL_MASK);
     assert_eq!(OOS_MASK & SPIKE_MASK, 0);
+    assert_eq!(COUNTED_MASK & (OOS_MASK | AI_BUDGET_MASK), 0);
+    assert_eq!((COUNTED_MASK, SPECS[IDX_PHYS_STEP].name), (1 << IDX_PHYS_STEP, "physics_step"));
     assert_eq!(WAKE_ERASE_RVA & 15, 0);
     assert!(WAKE_ERASE_RVA < 0x1bc_1000);
     assert!(is_sha256_hex(WAKE_ERASE_DIGEST));

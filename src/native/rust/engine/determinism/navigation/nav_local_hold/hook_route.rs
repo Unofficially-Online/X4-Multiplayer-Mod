@@ -1,4 +1,5 @@
-//! Hold local UI refreshes. All other calls run X4's original with the same arguments.
+//! Hold local UI refreshes. All other calls run X4's original with the same arguments, also that of a ship that is flown on
+//! through steps it missed, though that is done in a phase of the UI (path_parallel/alone.rs).
 use core::ffi::c_void;
 
 use x4::data::thread_state;
@@ -9,6 +10,7 @@ use super::calls_hold::hold;
 use super::phases_find::phase;
 use super::state::STATE;
 use super::types::{RefreshFn, Scope, TRAMPOLINE};
+use crate::determinism::navigation::path_parallel::alone;
 
 /// The calling thread's game time (X4's per-thread block once its initialised flag is set); None before.
 fn thread_now() -> Option<f64> {
@@ -40,7 +42,7 @@ pub fn route(nav: *mut c_void, a2: *mut c_void, a3: *mut c_void, a4: *mut c_void
     }
     if ui && STATE.hold.on.load(Ordering::SeqCst) != 0 {
         let scope = phase();
-        if scope != Scope::NONE {
+        if scope != Scope::NONE && !alone::lets_refresh() {
             let now = thread_now();
             let (have_now, now) = (now.is_some(), now.unwrap_or(0.0));
             let caller = image::rva900_of(ret);

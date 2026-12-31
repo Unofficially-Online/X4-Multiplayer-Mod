@@ -183,6 +183,8 @@ pub const CONN_ID: usize = 0x08;
 pub const CONN_PEER: usize = 0x10;
 /// The connection's owner.
 pub const CONN_OWNER: usize = 0x18;
+/// What X4 made the connection of: the record with its name (0x997210 sets it).
+pub const CONN_TEMPLATE: usize = 0x20;
 /// The warp event's class.
 pub const WARP_VTABLE: u32 = 0x2ba_a8c0;
 /// The warp event's destination transform.

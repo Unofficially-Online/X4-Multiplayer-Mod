@@ -165,8 +165,21 @@ static uint32_t uirep_check_of(uint64_t runtime) {
     uint64_t portable = uirep_fn.portable ? uirep_fn.portable(runtime) : 0;
     return portable ? (uint32_t)lockstep_mix(portable) | 1u : 0u;
 }
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_nameless(uint64_t runtime);
+#else
+static __inline int32_t x4sown_nameless(uint64_t runtime) {
+    (void)runtime;
+    return 0;
+}
+#endif
+/* In place of a check, which is odd or 0: another PC may not have the object (perf/sector_owner), so the reference is
+ * gone on every PC, the sender's too. Said by the bytes alone, so that no PC finds otherwise. */
+#define UIREP_NAMELESS 2u
+static uint64_t uirep_nameless_test; /* tests: only this PC has the object with this ID */
 static void uirep_put_ref(unsigned char *out, uint64_t runtime) {
-    uint32_t check = uirep_check_of(runtime);
+    const int nameless = (uirep_nameless_test && uirep_nameless_test == runtime) || x4sown_nameless(runtime);
+    uint32_t check = nameless ? UIREP_NAMELESS : uirep_check_of(runtime);
     for (unsigned i = 0; i < 8; i++) {
         out[i] = (unsigned char)(runtime >> (8 * i));
     }

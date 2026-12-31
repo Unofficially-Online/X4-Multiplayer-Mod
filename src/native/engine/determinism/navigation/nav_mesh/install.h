@@ -18,8 +18,21 @@ static void nmesh_calls_native(void) {
     nmesh_tile_add_call = (nmesh_tile_add_fn)(void *)(X4P(NMESH_TILE_ADD));
     nmesh_free_call = (nmesh_free_fn)(void *)(X4P(NMESH_FREE));
     nmesh_delete_call = (nmesh_delete_fn)(void *)(X4P(NMESH_DELETE));
+    nmesh_ask_call = (nmesh_ask_fn)(void *)(X4P(NMESH_ASK));
+    nmesh_erase_call = (nmesh_erase_fn)(void *)(X4P(NMESH_SET_ERASE));
     nmesh_app_flags = X4P(NMESH_APP_FLAGS);
     nmesh_exists = nmesh_exists_native;
+    nmesh_is_owned = nmesh_is_owned_native;
+    nmesh_is_shared = nmesh_is_shared_native;
+    nmesh_common_waits = nmesh_common_waits_native;
+#ifdef X4_RUST_BRIDGE
+    static const nmesh_plan_doors plans = {nmesh_lane, nmesh_row_told, nmesh_hurry, nmesh_hurried_now,
+                                           nmesh_waiting_now};
+    x4sown_plans_by(&plans);
+    nmesh_has_owner = x4sown_has_owner;
+    nmesh_handed_rests = x4sown_plans_rest;
+    nmesh_slots_kept = x4sown_room_ready;
+#endif
 }
 /* A call site's stub is a jump to our function; the wait site's is the pointer cell its import call reads. */
 static unsigned char *nmesh_stub(unsigned i) {
@@ -136,6 +149,8 @@ static void *nmesh_target(unsigned i) {
         case 12:
         case 13:
         case 14:
+        case 15:
+        case 16:
             return (void *)nmesh_slots_post;
         default:
             return (void *)nmesh_part_pose;
@@ -238,10 +253,19 @@ static void nmesh_reset_counters(void) {
     nmesh_ag_take = nmesh_ready_take = 0;
     memset(nmesh_slot_ready, 0, sizeof(nmesh_slot_ready));
     memset(nmesh_slot_seen, 0, sizeof(nmesh_slot_seen));
+    memset(nmesh_slot_holds, 0, sizeof(nmesh_slot_holds));
     nmesh_agreements = nmesh_agree_wait = nmesh_agree_max_wait = nmesh_agree_capped = nmesh_agree_unheard =
             nmesh_agree_admissions = nmesh_agree_reports = 0;
     nmesh_agree_flushed = 0;
     nmesh_agree_silent = 0;
+    nmesh_owned_builds = nmesh_owned_first = nmesh_shared_builds = nmesh_shared_late = 0;
+    nmesh_asides = nmesh_nhurried = 0;
+    nmesh_common_run = 1; /* what waits as a session begins is everybody's */
+    nmesh_opens = 0;
+    nmesh_shut = nmesh_handed = nmesh_own_in_hand = nmesh_aside_full = 0;
+    nmesh_shuts = nmesh_shut_steps = nmesh_shut_most = nmesh_shut_capped = 0;
+    nmesh_hurried_out = 0;
+    nmesh_set_asides = nmesh_aside_skipped = nmesh_asides_back = nmesh_asides_dropped = 0;
     free(nmesh_b.tiles_held);
     memset(&nmesh_b, 0, sizeof(nmesh_b));
     nmesh_gathers = nmesh_gathers_native = nmesh_pose_links = nmesh_pose_parts = nmesh_pose_failed = 0;
@@ -358,12 +382,12 @@ static int nmesh_set_model(const char *text, size_t length) {
     nmesh_model = m;
     return 1;
 }
-/* native_gate_nav_mesh_release before arming: 1 'agreed', 0 'model' (0 refused: another rule once armed). */
+/* native_gate_nav_mesh_release before arming: 1 'agreed', NMESH_APART, 0 'model' (0 refused: another rule once armed). */
 static int nmesh_set_release(int agreed) {
     if (nmesh_installed) {
-        return nmesh_agreed == (agreed != 0);
+        return nmesh_agreed == agreed;
     }
-    nmesh_agreed = agreed != 0;
+    nmesh_agreed = agreed;
     return 1;
 }
 /* native_gate_nav_mesh_pose before arming: 1 'sim', 0 'stock' (0 refused: another rule once armed). */

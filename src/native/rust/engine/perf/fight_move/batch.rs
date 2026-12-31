@@ -7,11 +7,13 @@ use core::sync::atomic::{
 
 use x4::c::Opaque;
 use x4::data::{component, job_thread_manager, pathing_batch_job, ship, thread_state, universe};
-use x4::{Address, Cell, Row, gate, guard, image, lockstep, os, thread, tls};
+use x4::{Address, Cell, Row, gate, guard, image, lockstep, os, stack, thread, tls};
 
-use super::{bullets, events, later, sites, stations};
+use super::{bullets, events, later, owned, sites, stations};
 use crate::determinism::physics::body_pose::dock_leaving;
 use crate::determinism::random::move_rng::c_api::world_identity_key;
+use crate::diagnostics::crash_note::note_aside;
+use crate::perf::sector_owner::{local::stays_in_walk, walked};
 use crate::perf::{pipe_path, pose_guard, walk_root::Move};
 use crate::players::slots::pilot_slots;
 
@@ -61,10 +63,49 @@ struct Ship {
     what: What,
 }
 
-/// The walk's ships, written by the frame thread before the batch opens.
-static SHIPS: Cell<[Ship; CAP]> = Cell::new([Ship { object: 0, id: 0, what: What::Ship }; CAP]);
-/// How many.
-static COUNT: Cell<u32> = Cell::new(0);
+/// Ships, written by the frame thread before their batch opens.
+struct List {
+    /// They.
+    ships: Cell<[Ship; CAP]>,
+    /// How many.
+    count: Cell<u32>,
+}
+
+/// The common walk's, and those of the owned sector whose Move runs in the middle of it (`owned`).
+static LISTS: [List; 2] = [const {
+    List { ships: Cell::new([Ship { object: 0, id: 0, what: What::Ship }; CAP]), count: Cell::new(0) }
+}; 2];
+
+/// The list of the ships that are listed or moved now.
+fn now() -> &'static List {
+    &LISTS[usize::from(owned::sector() != 0)]
+}
+
+/// A number of the common batches, and the same of the owned sectors' (`owned`), which only this PC has.
+pub(super) struct Both([AtomicU64; 2]);
+
+impl Both {
+    /// Nothing counted.
+    pub(super) const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; 2])
+    }
+
+    /// `n` more, for the ships that are listed or moved now.
+    pub(super) fn add(&self, n: u64) {
+        self.0[usize::from(owned::sector() != 0)].fetch_add(n, Relaxed);
+    }
+
+    /// The common batches'.
+    pub(super) fn common(&self) -> u64 {
+        self.0[0].load(Relaxed)
+    }
+
+    /// The owned sectors'.
+    pub(super) fn own(&self) -> u64 {
+        self.0[1].load(Relaxed)
+    }
+}
+
 /// The frame thread is in the galaxy's walk and lists ships.
 static COLLECT: AtomicBool = AtomicBool::new(false);
 /// A batch runs.
@@ -89,43 +130,43 @@ static ORDER: Order<CAP> = Order::new();
 /// Walks that ran a batch.
 static WALKS: AtomicU64 = AtomicU64::new(0);
 /// Ships run by the frame thread in batches.
-static OWNER: AtomicU64 = AtomicU64::new(0);
+static OWNER: Both = Both::new();
 /// Ships run by helpers.
-static WORKER: AtomicU64 = AtomicU64::new(0);
+static WORKER: Both = Both::new();
 /// Time the helpers spent on them (their waits for an earlier ship's turn included), all helpers added up.
-static WORKER_NS: AtomicU64 = AtomicU64::new(0);
+static WORKER_NS: Both = Both::new();
 /// Ships kept in the walk: a player is aboard.
-static KEPT: AtomicU64 = AtomicU64::new(0);
+static KEPT: Both = Both::new();
 /// Ships kept in the walk: just out of a dock (`list`).
-static LEAVING: AtomicU64 = AtomicU64::new(0);
+static LEAVING: Both = Both::new();
 /// Ships kept in the walk: no portable ID.
-static NO_ID: AtomicU64 = AtomicU64::new(0);
+static NO_ID: Both = Both::new();
 /// Ships kept in the walk: the list was full.
-static OVER: AtomicU64 = AtomicU64::new(0);
+static OVER: Both = Both::new();
 /// Jobs queued.
-static QUEUED: AtomicU64 = AtomicU64::new(0);
+static QUEUED: Both = Both::new();
 /// Jobs or batches refused.
-static REFUSED: AtomicU64 = AtomicU64::new(0);
+static REFUSED: Both = Both::new();
 /// Batches run ship by ship in X4's way: the event sites were not ours.
-static SERIAL: AtomicU64 = AtomicU64::new(0);
+static SERIAL: Both = Both::new();
 /// Calls that waited for earlier ships, and for how long in all.
-static WAITS: AtomicU64 = AtomicU64::new(0);
+static WAITS: Both = Both::new();
 /// Calls out of order: reached inside the event lock before their turn.
-static NESTED: AtomicU64 = AtomicU64::new(0);
+static NESTED: Both = Both::new();
 /// The waits' time.
-static WAIT_NS: AtomicU64 = AtomicU64::new(0);
+static WAIT_NS: Both = Both::new();
 /// Time of the galaxy's walk without the listed ships.
 static WALK_NS: AtomicU64 = AtomicU64::new(0);
 /// Time from the opening of the batch to the last participant's leave.
-static BATCH_NS: AtomicU64 = AtomicU64::new(0);
+static BATCH_NS: Both = Both::new();
 /// Of that, the frame thread out of work and waiting.
-static TAIL_NS: AtomicU64 = AtomicU64::new(0);
+static TAIL_NS: Both = Both::new();
 /// Time of the listing inside the walk (one walk of `later::TIMED_EVERY`, times that number).
 static LIST_NS: AtomicU64 = AtomicU64::new(0);
 /// Time of the listed calls after the batch.
-static LATER_NS: AtomicU64 = AtomicU64::new(0);
+static LATER_NS: Both = Both::new();
 /// Time of the event queues after them.
-static EVENT_NS: AtomicU64 = AtomicU64::new(0);
+static EVENT_NS: Both = Both::new();
 
 /// The upper half names the open batch, the lower half counts the helpers inside.
 struct Work {
@@ -272,10 +313,20 @@ pub(super) fn is_open() -> bool {
     OPEN.load(Relaxed)
 }
 
-/// The frame thread is in a walk that lists its ships.
+/// The frame thread is in a walk that lists its ships, and not in the Move of a sector that one PC owns (but for `owned`).
 #[inline]
 pub(super) fn collecting() -> bool {
-    COLLECT.load(Relaxed) && gate::on_frame_thread()
+    COLLECT.load(Relaxed) && gate::on_frame_thread() && is_listed()
+}
+
+/// What moves now is listed: it is all PCs' work, or that of an owned sector which lists its ships (`owned`).
+fn is_listed() -> bool {
+    owned::is_listing() || !stays_in_walk()
+}
+
+/// The frame thread is in the galaxy's walk, which lists its ships.
+pub(super) fn walks() -> bool {
+    COLLECT.load(Relaxed)
 }
 
 /// This thread's participant slot, None when it takes no part.
@@ -324,10 +375,10 @@ fn pins() -> [usize; PINS] {
 /// The ship hooks' question on the frame thread, for a ship that is no fixture: true when the ship is listed for the
 /// batch and the hook returns.
 pub(crate) fn collect(ship: Opaque, what: What) -> bool {
-    if !COLLECT.load(Relaxed) {
+    if !COLLECT.load(Relaxed) || !is_listed() {
         return false;
     }
-    if !later::timed() {
+    if owned::sector() != 0 || !later::timed() {
         return list(ship.value(), what);
     }
     let start = os::now_ns();
@@ -340,26 +391,27 @@ pub(crate) fn collect(ship: Opaque, what: What) -> bool {
 /// speed limit for it, on the frame thread only) or it has no portable ID.
 fn list(object: usize, what: What) -> bool {
     if PINNED.get().contains(&object) {
-        KEPT.fetch_add(1, Relaxed);
+        KEPT.add(1);
         return false;
     }
     if dock_leaving(object) {
-        LEAVING.fetch_add(1, Relaxed);
+        LEAVING.add(1);
         return false;
     }
     let runtime = Address::new(object).offset(component::RUNTIME_ID.offset).read::<u64>().unwrap_or(0);
     let id = if runtime == 0 { 0 } else { world_identity_key(runtime, &mut 0) };
     if id == 0 {
-        NO_ID.fetch_add(1, Relaxed);
+        NO_ID.add(1);
         return false;
     }
-    let n = COUNT.get();
+    let list = now();
+    let n = list.count.get();
     if n as usize >= CAP {
-        OVER.fetch_add(1, Relaxed);
+        OVER.add(1);
         return false;
     }
-    SHIPS.set_at(n as usize, Ship { object, id, what });
-    COUNT.set(n + 1);
+    list.ships.set_at(n as usize, Ship { object, id, what });
+    list.count.set(n + 1);
     true
 }
 
@@ -369,10 +421,10 @@ pub(super) fn walk(galaxy: Opaque, original: Move) {
         return original(galaxy);
     }
     let Some(at) = block() else {
-        REFUSED.fetch_add(1, Relaxed);
+        REFUSED.add(1);
         return original(galaxy);
     };
-    COUNT.set(0);
+    now().count.set(0);
     bullets::open();
     PINNED.set(pins());
     let start = os::now_ns();
@@ -384,32 +436,72 @@ pub(super) fn walk(galaxy: Opaque, original: Move) {
     let tick = gate::tick();
     let (last, round) = ROUND.get();
     ROUND.set((tick, if last == tick { round + 1 } else { 0 }));
-    let count = COUNT.get();
+    let count = now().count.get();
+    walked::by_all((0..count as usize).map(|i| now().ships.at(i).id));
     if count == 0 {
         return;
     }
-    if !events::open() {
-        SERIAL.fetch_add(1, Relaxed);
-        for i in 0..count as usize {
-            move_ship(SHIPS.at(i));
-        }
+    if !share(count, at) {
         return;
     }
+    WALKS.fetch_add(1, Relaxed);
+}
+
+/// The listed ships one after another on this thread, each on its own random word.
+fn move_all(count: u32) {
+    for i in 0..count as usize {
+        move_ship(now().ships.at(i));
+    }
+}
+
+/// The batch of the listed ships and what they put off; `at`: the frame thread's block. False: the event sites are not ours,
+/// the ships moved one after another.
+fn share(count: u32, at: Address) -> bool {
+    if !events::open() {
+        SERIAL.add(1);
+        move_all(count);
+        return false;
+    }
     CONTEXT.set(Context::read(at));
-    guard::finally(|| run(count), join);
+    guard::finally(|| owned::asked_for(|| run(count)), join);
     sites::forget_turned();
     let joined = os::now_ns();
-    super::super::fight_guns::soon();
+    if owned::sector() == 0 {
+        super::super::fight_guns::soon();
+    }
     let mut done = joined;
     on_own_words(|| {
-        later::run(count as usize, |i| word(SHIPS.at(i).id, CALLS));
+        later::run(count as usize, |i| word(now().ships.at(i).id, CALLS));
         done = os::now_ns();
         tls::set_random_word(word(0, EVENTS));
         events::close();
     });
-    LATER_NS.fetch_add(done.saturating_sub(joined), Relaxed);
-    EVENT_NS.fetch_add(os::now_ns().saturating_sub(done), Relaxed);
-    WALKS.fetch_add(1, Relaxed);
+    LATER_NS.add(done.saturating_sub(joined));
+    EVENT_NS.add(os::now_ns().saturating_sub(done));
+    true
+}
+
+/// The Move of an owned sector begins: its lists are empty.
+pub(super) fn own_open() {
+    now().count.set(0);
+    bullets::open();
+}
+
+/// The ships it listed.
+pub(super) fn own_count() -> u32 {
+    now().count.get()
+}
+
+/// It is over: its ships, shared between threads when `is_shared`, then its bullets.
+pub(super) fn own_run(is_shared: bool) {
+    let count = own_count();
+    match block().filter(|_| is_shared) {
+        Some(at) => {
+            share(count, at);
+        }
+        None => move_all(count),
+    }
+    bullets::run();
 }
 
 /// Open the batch, call the helpers and take part. Nobody is the gate's frame thread until the frame thread's share is
@@ -425,12 +517,14 @@ fn run(count: u32) {
     submit(generation, count);
     let lent = gate::lend_frame_thread();
     let ships = guard::finally(|| drain(count), || gate::return_frame_thread(lent));
-    OWNER.fetch_add(ships, Relaxed);
+    OWNER.add(ships);
     let tail = os::now_ns();
     join();
     let end = os::now_ns();
-    TAIL_NS.fetch_add(end.saturating_sub(tail), Relaxed);
-    BATCH_NS.fetch_add(end.saturating_sub(start), Relaxed);
+    let wait = end.saturating_sub(tail);
+    TAIL_NS.add(wait);
+    crate::perf::helpers::record_wait_fm(wait);
+    BATCH_NS.add(end.saturating_sub(start));
 }
 
 /// Close the door and wait for every helper inside, also when the frame thread's share unwinds. Twice does no harm.
@@ -447,7 +541,7 @@ fn join() {
 fn drain(count: u32) -> u64 {
     let id = os::thread_id();
     let Some(slot) = THREADS.iter().position(|t| t.compare_exchange(0, id, AcqRel, Relaxed).is_ok()) else {
-        REFUSED.fetch_add(1, Relaxed);
+        REFUSED.add(1);
         return 0;
     };
     let mut ships = 0;
@@ -458,7 +552,7 @@ fn drain(count: u32) -> u64 {
                     ITEM[slot].store(i as u32, Relaxed);
                     events::item(i);
                     let start = later::begin(slot);
-                    move_ship(SHIPS.at(i));
+                    move_ship(now().ships.at(i));
                     later::end(slot, i, start);
                     ORDER.finish(i);
                     ships += 1;
@@ -473,8 +567,13 @@ fn drain(count: u32) -> u64 {
     ships
 }
 
-/// The random word of `id` in this step's walk, for one of `DOMAIN`'s ordinals.
+/// The random word of `id` in this step's walk, for one of `DOMAIN`'s ordinals. An owned sector's Move has its own instead of
+/// the walk's number: that one counts the same on every PC, and all common ships draw by it.
 fn word(id: u64, ordinal: u64) -> u64 {
+    let sector = owned::sector();
+    if sector != 0 {
+        return lockstep::seed(DOMAIN, gate::tick(), id, sector, ordinal, owned::turn());
+    }
     let (tick, round) = ROUND.get();
     lockstep::seed(DOMAIN, tick, id, round, ordinal, 0)
 }
@@ -513,15 +612,15 @@ extern "C" fn helper(token: *mut c_void) {
     guard::finally(
         || {
             let Some(at) = block() else {
-                REFUSED.fetch_add(1, Relaxed);
+                REFUSED.add(1);
                 return;
             };
             let saved = Context::read(at);
             CONTEXT.get().write(at);
             let start = os::now_ns();
-            let ships = guard::finally(|| drain(COUNT.get()), || saved.write(at));
-            WORKER.fetch_add(ships, Relaxed);
-            WORKER_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+            let ships = guard::finally(|| drain(now().count.get()), || saved.write(at));
+            WORKER.add(ships);
+            WORKER_NS.add(os::now_ns().saturating_sub(start));
         },
         || WORK.leave(),
     );
@@ -529,7 +628,13 @@ extern "C" fn helper(token: *mut c_void) {
 
 /// Queue the helpers on X4's job threads (the path pass's thunk and payload). A refusal leaves the ships to the others.
 fn submit(generation: u32, count: u32) {
-    let helpers = super::helpers().min(HELPERS).min(count.saturating_sub(1));
+    let want = if owned::sector() == 0 {
+        super::helpers().min(HELPERS).min(count.saturating_sub(1))
+    } else {
+        owned::helpers(count, HELPERS)
+    };
+    // Determinism: per-ship RNG, walk-index side-effects, and walk-order replay keep k = 0 and k = max equal.
+    let helpers = crate::perf::helpers::borrow_helpers(want);
     let manager = image::load_value::<usize>(&job_thread_manager::global::INSTANCE) as *mut c_void;
     if helpers == 0 || manager.is_null() {
         return;
@@ -541,10 +646,10 @@ fn submit(generation: u32, count: u32) {
     payload[1] = helper as *const () as usize;
     for _ in 0..helpers {
         if queue(manager, thunk, payload.as_mut_ptr().cast(), 1, 0) < 0 {
-            REFUSED.fetch_add(1, Relaxed);
+            REFUSED.add(1);
             break;
         }
-        QUEUED.fetch_add(1, Relaxed);
+        QUEUED.add(1);
     }
 }
 
@@ -559,21 +664,8 @@ pub(super) fn in_order<T: Copy + Default>(body: impl FnOnce() -> T) -> T {
     }
     let Some(slot) = slot() else { return body() };
     let item = ITEM[slot].load(Relaxed);
-    if item != u32::MAX && !ORDER.ready(item as usize) && events::lock_held() {
-        NESTED.fetch_add(1, Relaxed);
-    } else if item != u32::MAX && !ORDER.ready(item as usize) {
-        let start = os::now_ns();
-        let mut spins = 0u32;
-        while !ORDER.ready(item as usize) {
-            spins = spins.wrapping_add(1);
-            if spins.is_multiple_of(64) {
-                thread::switch_to_thread();
-            } else {
-                thread::yield_processor();
-            }
-        }
-        WAITS.fetch_add(1, Relaxed);
-        WAIT_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    if item != u32::MAX && wait(item as usize) == Turn::Never {
+        NESTED.add(1);
     }
     if !events::lock_held() {
         pipe_path::before_lock();
@@ -581,37 +673,160 @@ pub(super) fn in_order<T: Copy + Default>(body: impl FnOnce() -> T) -> T {
     events::locked(body)
 }
 
+/// The participants inside X4's lock of a list of numbers (`under_lock`).
+static UNDER: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+
+/// `ask` inside X4's lock of a list of numbers: a participant that asks for its turn there does not wait for it.
+pub(super) fn under_lock<R>(ask: impl FnOnce() -> R) -> R {
+    let Some(slot) = slot() else { return ask() };
+    let before = UNDER[slot].swap(true, Relaxed);
+    let answer = ask();
+    UNDER[slot].store(before, Relaxed);
+    answer
+}
+
+/// Whether a participant has its ship's turn: every ship before it has finished.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Turn {
+    /// This thread moves no ship.
+    NoShip,
+    /// It has it.
+    Had,
+    /// It waited and has it now, to the end of its ship.
+    Waited,
+    /// It stands in the event lock, where it cannot wait for an earlier ship.
+    Never,
+    /// It stands in X4's lock of a list of numbers, where it cannot either.
+    Locked,
+}
+
+/// The turn of the ship this thread moves, waited for.
+pub(super) fn take_turn() -> Turn {
+    let Some(slot) = slot() else { return Turn::NoShip };
+    match ITEM[slot].load(Relaxed) {
+        u32::MAX => Turn::NoShip,
+        item if UNDER[slot].load(Relaxed) && !ORDER.ready(item as usize) => Turn::Locked,
+        item => wait(item as usize),
+    }
+}
+
+/// Wait until every ship before `item` has finished, unless this thread is inside the event lock.
+fn wait(item: usize) -> Turn {
+    if ORDER.ready(item) {
+        return Turn::Had;
+    }
+    if events::lock_held() {
+        return Turn::Never;
+    }
+    {
+        let start = os::now_ns();
+        let limit = crate::perf::helpers::spin_limit(64);
+        let mut spins = 0u32;
+        let mut is_told = false;
+        while !ORDER.ready(item) {
+            spins = spins.wrapping_add(1);
+            if !is_told && spins.is_multiple_of(LOOK) && os::now_ns().saturating_sub(start) > LONG_NS {
+                is_told = true;
+                tell_long(item);
+            }
+            if limit == 0 || spins.is_multiple_of(limit) {
+                thread::switch_to_thread();
+            } else {
+                thread::yield_processor();
+            }
+        }
+        WAITS.add(1);
+        WAIT_NS.add(os::now_ns().saturating_sub(start));
+    }
+    Turn::Waited
+}
+
+/// Rounds of a wait between two looks at the clock,
+const LOOK: u32 = 4096;
+/// and the wait that is told: 2 s.
+const LONG_NS: u64 = 2_000_000_000;
+
+/// Crash note SHIP_WAITS: a ship has waited so long that the ships before it may never finish. It waits on: the row only
+/// says which ship, for which, in whose sector, and X4's callers.
+#[cold]
+fn tell_long(item: usize) {
+    let mut frames = [0u32; 16];
+    let count = stack::capture_rvas(1, &mut frames);
+    let mut buffer = [0u8; 384];
+    let mut row = Row::begin(&mut buffer);
+    row.append_text("[X4LAN] NATIVE_GATE SHIP_WAITS tick=").append_u64(gate::tick());
+    row.append_text(" item=").append_u64(item as u64);
+    row.append_text(" for=").append_uint(ORDER.advance());
+    row.append_text(" sector=").append_hex_u64(owned::sector());
+    row.append_text(" frames=");
+    for (i, frame) in frames.iter().take(count).enumerate() {
+        row.append_text(if i == 0 { "" } else { "," }).append_hex(*frame);
+    }
+    row.append_text("\r\n");
+    let length = row.len();
+    if length < buffer.len() {
+        note_aside::write(&buffer[..length]);
+    }
+}
+
+/// The numbers that both kinds of batches have, by their fields' names behind `fm_` and `sown_oh_`.
+static NUMBERS: [(&str, &str, &Both); 17] = [
+    ("fm_owner", "sown_oh_owner", &OWNER),
+    ("fm_worker", "sown_oh_worker", &WORKER),
+    ("fm_worker_ns", "sown_oh_worker_ns", &WORKER_NS),
+    ("fm_kept", "sown_oh_kept", &KEPT),
+    ("fm_leaving", "sown_oh_leaving", &LEAVING),
+    ("fm_no_id", "sown_oh_no_id", &NO_ID),
+    ("fm_over", "sown_oh_over", &OVER),
+    ("fm_jobs", "sown_oh_jobs", &QUEUED),
+    ("fm_refused", "sown_oh_refused", &REFUSED),
+    ("fm_serial", "sown_oh_serial", &SERIAL),
+    ("fm_waits", "sown_oh_waits", &WAITS),
+    ("fm_nested", "sown_oh_nested", &NESTED),
+    ("fm_wait_ns", "sown_oh_wait_ns", &WAIT_NS),
+    ("fm_batch_ns", "sown_oh_batch_ns", &BATCH_NS),
+    ("fm_tail_ns", "sown_oh_tail_ns", &TAIL_NS),
+    ("fm_later_ns", "sown_oh_later_ns", &LATER_NS),
+    ("fm_event_ns", "sown_oh_event_ns", &EVENT_NS),
+];
+
 /// Fields fm_*.
 pub(super) fn fields(row: &mut Row<'_>) {
-    for (name, count) in [
-        ("fm_walks", &WALKS),
-        ("fm_owner", &OWNER),
-        ("fm_worker", &WORKER),
-        ("fm_worker_ns", &WORKER_NS),
-        ("fm_kept", &KEPT),
-        ("fm_leaving", &LEAVING),
-        ("fm_no_id", &NO_ID),
-        ("fm_over", &OVER),
-        ("fm_jobs", &QUEUED),
-        ("fm_refused", &REFUSED),
-        ("fm_serial", &SERIAL),
-        ("fm_waits", &WAITS),
-        ("fm_nested", &NESTED),
-        ("fm_wait_ns", &WAIT_NS),
-        ("fm_walk_ns", &WALK_NS),
-        ("fm_list_ns", &LIST_NS),
-        ("fm_batch_ns", &BATCH_NS),
-        ("fm_tail_ns", &TAIL_NS),
-        ("fm_later_ns", &LATER_NS),
-        ("fm_event_ns", &EVENT_NS),
-    ] {
-        row.u64(name, count.load(Relaxed));
+    row.u64("fm_walks", WALKS.load(Relaxed));
+    row.u64("fm_walk_ns", WALK_NS.load(Relaxed));
+    row.u64("fm_list_ns", LIST_NS.load(Relaxed));
+    for (name, _, number) in &NUMBERS {
+        row.u64(name, number.common());
     }
+}
+
+/// Fields sown_oh_*.
+pub(super) fn own_fields(row: &mut Row<'_>) {
+    for (_, name, number) in &NUMBERS {
+        row.u64(name, number.own());
+    }
+    later::own_fields(row);
+    bullets::own_fields(row);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ship that is asked inside X4's lock of a list does not wait: an earlier ship may stand before that lock.
+    #[test]
+    fn inside_the_lock_of_a_list_nobody_waits() {
+        THREADS[0].store(os::thread_id(), Relaxed);
+        ITEM[0].store(1, Relaxed);
+        ORDER.open(9, 2);
+        assert_eq!(under_lock(take_turn), Turn::Locked);
+        ORDER.finish(0);
+        assert_eq!([under_lock(take_turn), take_turn()], [Turn::Had; 2]);
+        assert!(!UNDER[0].load(Relaxed));
+        ITEM[0].store(u32::MAX, Relaxed);
+        THREADS[0].store(0, Relaxed);
+        assert_eq!(under_lock(take_turn), Turn::NoShip);
+    }
 
     /// A ship's Move, its listed calls, a bullet and the queues never share a word, nor do two ships or two walks.
     #[test]

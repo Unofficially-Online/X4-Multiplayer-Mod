@@ -5,7 +5,7 @@
 use x4::Address;
 use x4::data::component::RUNTIME_ID;
 use x4::data::destructible::PHYSICS_RECORDS;
-use x4::data::jolt_body::proposed::{ID, USER_DATA};
+use x4::data::jolt_body::proposed::{POSITION, ROTATION, USER_DATA};
 use x4::data::jolt_contact_constraint::proposed::{
     FNV1A_OFFSET_BASIS, FNV1A_PRIME, HEAD, POINT_COUNT, POINTS as POINTS_AT, SORT_KEY,
 };
@@ -13,7 +13,8 @@ use x4::data::physics_body_record::proposed::OWNER;
 
 use super::state::STATE;
 use super::types::{
-    ARRAY, HEAD_HASHED, POINT, POINT_HASHED, POINTS, STRIDE, WHICH_BODY_ID, WHICH_FIRST, WHICH_SECOND,
+    ARRAY, HEAD_HASHED, POINT, POINT_HASHED, POINTS, STRIDE, WHICH_FIRST, WHICH_PLACE, WHICH_PLACE_ALONE,
+    WHICH_PLACE_SECOND, WHICH_SECOND,
 };
 
 /// FNV-1a of `bytes` from `hash` (C's iorder_fnv).
@@ -38,8 +39,17 @@ fn bump(cell: &x4::Cell<u64>, by: u64) {
     cell.set(cell.get().wrapping_add(by));
 }
 
+/// The hash of a body's place and turn, the bytes of three and four floats; None when unreadable.
+fn place_of(body: Address) -> Option<u64> {
+    let at = body.offset(POSITION).read::<[u8; 12]>()?;
+    let turn = body.offset(ROTATION).read::<[u8; 16]>()?;
+    Some(fnv(fnv(FNV1A_OFFSET_BASIS, &at), &turn))
+}
+
 /// A body's part of the key: its owner's portable ID and which of the owner's two records it is, keyed true; else
-/// its BodyID and WHICH_BODY_ID, false (C's iorder_body).
+/// the hash of where it stands and which of the owner's records it is, false: a thing made in this step has no portable ID
+/// before the next one begins, and its BodyID is another on every PC. Both records' bodies can stand at one place and touch
+/// the same thing; without the record's number their contacts would be ties (C's iorder_body).
 fn body_part(body: Address) -> (u64, u8, bool) {
     let owned = (!body.is_null())
         .then(|| body.offset(USER_DATA).read::<usize>())
@@ -52,15 +62,19 @@ fn body_part(body: Address) -> (u64, u8, bool) {
             let records = owner.offset(PHYSICS_RECORDS).read::<[usize; 2]>()?;
             Some((record, runtime, records))
         });
-    if let Some((record, runtime, records)) = owned {
+    let mut unnamed = WHICH_PLACE_ALONE;
+    if let Some((record, runtime, records)) = owned
+        && (record == records[0] || record == records[1])
+    {
+        let is_first = record == records[0];
         let key = STATE.owner_key.get().map_or(0, |owner_key| owner_key(runtime));
-        if key != 0 && (record == records[0] || record == records[1]) {
-            let which = if record == records[0] { WHICH_FIRST } else { WHICH_SECOND };
-            return (key, which, true);
+        if key != 0 {
+            return (key, if is_first { WHICH_FIRST } else { WHICH_SECOND }, true);
         }
+        unnamed = if is_first { WHICH_PLACE } else { WHICH_PLACE_SECOND };
     }
-    let id = if body.is_null() { 0 } else { body.offset(ID).read::<u32>().unwrap_or(0) };
-    (u64::from(id), WHICH_BODY_ID, false)
+    let place = if body.is_null() { None } else { place_of(body) };
+    (place.unwrap_or(0), unnamed, false)
 }
 
 /// The key of the constraint at `c`: the bodies' parts, the head, the point count and each point's first 24 bytes;

@@ -16,6 +16,7 @@ mod state;
 pub(crate) use c_api::picture_is_ours;
 pub(crate) use picture_watch::{picture_watch, picture_watched};
 pub(crate) use state::on_slot_thread;
+pub(crate) use steps_count::distance;
 mod status_write;
 mod steps_count;
 mod types;

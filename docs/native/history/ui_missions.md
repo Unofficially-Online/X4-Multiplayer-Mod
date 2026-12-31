@@ -148,6 +148,25 @@ PC all the same. The signal now travels without the person (`K.offer_signal` in 
 of its own offer. The question before an accept is a kind of its own (10), asked every time: a PC that has the offer
 without its person says no, and the click goes nowhere on any PC.
 
+## 24 Dec 2026: a click when sectors have owners
+
+With X4MP_SECTOR_OWNER one PC works out a sector and tells the others; sector loading is off then, so everything above
+was off as well. Two saves of one step, each from another PC, showed two kinds of difference in the offers after eleven
+minutes apart: an offer on one PC only, and the same offer with something else in it (another level or another number of
+objectives), which nothing refused: each PC then played a mission of its own. So, whenever a sector has an owner:
+
+1. Missions and offers go by their lasting names and are asked for first, as above. People and talks are not: every PC
+   has the people near a player.
+2. The question before an accept carries what the offer holds on the clicking PC (`names_find.rs` `content`: type, main
+   type, level, reward, each objective's type; no text, for the language differs). Another content is a no, and the
+   accept is dropped on every PC (`other content` in the row).
+3. Any other click names its objects by runtime ID and identity. An object with an ID of this PC's own list, in a sector
+   that has an owner, goes out as nameless (`refs_encode.rs` `NAMELESS`): the click is stale on every PC, the sender's
+   too. Every PC knows it from the event's bytes alone. The count is `sown_ck_own` in the step driver's row.
+
+Not covered: an object with a shared ID that the owner has just lost and not told yet; an offer that changes in the few
+steps between the answer and the accept.
+
 Wares and people handed over for a mission (`ware_mission_delivery`, `npc_mission_delivery`) signal an object, not an
 offer's person. Their question (kind 11) carries the mission and every object the signal names; a PC that lacks one of
 them says no. Each PC finds the object by its identity (`uirep_resolve`), so another runtime ID there is no reason.

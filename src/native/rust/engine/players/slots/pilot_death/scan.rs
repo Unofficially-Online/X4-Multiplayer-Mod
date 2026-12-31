@@ -1,5 +1,5 @@
 //! Run a seated player's scan in that player's scope and forward the five shared posts before X4.
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use x4::data::event_source;
 use x4::float::to_i64_c;
@@ -9,6 +9,7 @@ use super::c_api;
 use super::entry_sites::SCAN;
 use super::scan_log;
 use super::types::{PLAYER_SLOTS, SCAN_POSTS};
+use crate::perf::sector_owner::scans;
 
 /// No nested scope, no first player and no unseated match.
 pub fn slot(player: Address) -> u32 {
@@ -18,8 +19,12 @@ pub fn slot(player: Address) -> u32 {
     (2..=PLAYER_SLOTS).find(|&k| c_api::seated(k) != 0 && c_api::slot_player(k) == player).unwrap_or(0)
 }
 
-/// A failed entry still runs X4's routine and counts as a plain scan.
+/// A failed entry still runs X4's routine and counts as a plain scan. Where another PC works out that player's place, what
+/// comes of the scan is told.
 pub fn run(player: Address, flag: u8) {
+    if scans::skips(player) {
+        return;
+    }
     let target = SCAN.target(c_api::scan_test());
     let native: extern "C" fn(Address, u8) = target.as_c_fn().expect("scan");
     let before = scan_log::take(player);
@@ -145,9 +150,25 @@ fn remove(i: u32) {
     }
 }
 
+/// The routine's body was X4's own at an arm, before the first tick.
+static BODY_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// At the arm: is the routine's body X4's own? The sectors' owners put calls of their own into it at the first step's begin
+/// (`sector_owner::scans`), in front of this module's first pass, and they stay there for later sessions.
+pub fn body_look() {
+    if c_api::scan_body_pinned() != 0 {
+        BODY_SEEN.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The body is X4's own, or was at an arm: each post's own bytes are looked at when it goes in.
+fn body_known() -> bool {
+    BODY_SEEN.load(Ordering::Relaxed) || c_api::scan_body_pinned() != 0
+}
+
 /// On a failed installation, undo the prefix in reverse order.
 pub fn install_posts() {
-    if c_api::scan_posts_installed() != 0 || c_api::scan_installed() == 0 || c_api::scan_body_pinned() == 0 {
+    if c_api::scan_posts_installed() != 0 || c_api::scan_installed() == 0 || !body_known() {
         return;
     }
     for i in 0..SCAN_POSTS {

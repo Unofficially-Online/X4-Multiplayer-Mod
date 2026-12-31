@@ -8,6 +8,7 @@ use super::session_arm;
 use super::state::STATE;
 use super::status_write;
 use super::types::{BASE_MAX, CALLERS};
+use crate::determinism::creation::own_numbers;
 
 /// The largest integer a double holds exactly (2^53): row indexes stay below it.
 const EXACT_INDEX_LIMIT: f64 = 9_007_199_254_740_992.0;
@@ -121,11 +122,14 @@ pub fn runtime_ids_status(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.runtime_ids_word(): the next ID as 16 hex; nil while runtime IDs are off.
+/// gate.runtime_ids_word(): the next ID as 16 hex, and what `own_numbers::step_word` has to say; nil while runtime IDs are off.
 pub fn runtime_ids_word(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 32];
+    let mut out = [0u8; 48];
     let n = if c_api::accept_ui() != 0 && STATE.mode.get() != 0 {
-        hex16(STATE.next_id.get(), &mut out)
+        let mut row = Row::continue_at(&mut out);
+        row.append_hex_u64_digits(STATE.next_id.get(), ID_HEX_DIGITS);
+        own_numbers::step_word(&mut row);
+        row.length()
     } else {
         0
     };

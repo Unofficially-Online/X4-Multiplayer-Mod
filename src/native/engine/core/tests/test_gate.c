@@ -183,6 +183,10 @@
 #include "session/join/tests/test_join.h"
 #include "determinism/scripts/npc/tests/test_speak_order.h"
 #include "session/join/tests/test_deflate.h"
+#include "session/own_snap/tests/test_own_snap_scope.h"
+#ifdef X4_RUST_BRIDGE
+#include "session/own_snap/tests/test_own_snap_parts.h"
+#endif
 #include "x4/save_lanes/test_line.h"
 #include "session/tests/test_periodic_save.h"
 #include "players/factions/tests/test_research_owner.h"
@@ -260,6 +264,14 @@ static float test_flight_random(uint64_t *state, float limit) {
     *state = *state * 6364136223846793005ULL + 1442695040888963407ULL;
     return (float)(*state & 65535) / 65536.0f * limit;
 }
+#ifndef X4_RUST_BRIDGE
+/* A constructor that draws twice. */
+static void *test_flight_make(void *self, void *agent) {
+    (void)agent;
+    test_flight_word = lockstep_mix(lockstep_mix(test_flight_word));
+    return self;
+}
+#endif
 static void test_flight_original(void *self, void *slot, float dt, double time, unsigned char cheap,
                                  unsigned char player) {
     assert(self == test_flight_self && dt == 1.0f / 60.0f && time == 7.0 && player == 0);
@@ -1323,6 +1335,7 @@ static void test_actor_registry_roles(void) {
 #include "x4/tests/graphics/test_ui_half.h"
 #include "core/net/tests/test_adaptive.h"
 #include "core/net/tests/test_bulk_lane.h"
+#include "session/own_snap/tests/test_piece_lane.h"
 #include "core/tests/test_tick_rate.h" /* the dynamic step rate (core/tick_rate.h) */
 #include "core/net/tests/test_wire_crypto_gate.h"
 #include "presentation/render/tests/test_render_display.h"
@@ -1380,6 +1393,7 @@ static void test_actor_registry_roles(void) {
 #include "determinism/random/tests/test_load_steer.h"
 #include "determinism/random/tests/test_load_keys.h"
 #include "determinism/physics/tests/test_body_look.h"
+#include "determinism/physics/tests/test_body_parts.h"
 #include "presentation/render/tests/test_anim_clock.h"
 #include "presentation/render/tests/test_anim_load.h"
 #include "determinism/random/tests/test_present_rng.h"
@@ -1505,6 +1519,8 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof(step_cuts) / sizeof(step_cuts[0]); i++) {
         assert(SetEnvironmentVariableA(step_cuts[i], "0"));
     }
+    /* Off unless a host asks for it (area_jobs/probe_scans.rs); test_area_jobs_probe is about the scans on the job threads. */
+    assert(SetEnvironmentVariableA("X4MP_PROBE_SCANS", "1"));
     if (argc == 2) {
         x4_select_file(argv[1]); /* the build of the image the native checks read (x4/builds.h) */
     }
@@ -1607,6 +1623,9 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         test_present_rng_image(argv[1]);
         test_player_gone_image(argv[1]);
         test_id_maps_image(argv[1]);
+#ifdef X4_RUST_BRIDGE
+        test_own_snap_parks_image(argv[1]);
+#endif
     }
     if (argc == 2) {
         test_path_stamp_image(argv[1]);
@@ -1917,6 +1936,10 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_deflate();
     test_save_lanes();
     test_join();
+    test_own_snap_scope();
+#ifdef X4_RUST_BRIDGE
+    test_own_snap_parts();
+#endif
     test_speak_order();
     test_periodic_save();
     test_research_owner();
@@ -2020,6 +2043,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_leave();
     test_step_watch();
     test_mass_traffic_pose();
+    test_mass_traffic_early();
     test_gravidar_digest();
     test_attention_all();
     test_region_camera();
@@ -2043,6 +2067,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_nav_refresh_predicate();
     test_nav_local_hold();
     test_body_look();
+    test_body_parts();
     test_anim_clock();
     test_anim_clock_contexts();
     test_anim_clock_catch_up();
@@ -2261,6 +2286,9 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_ui_half();
     test_adaptive();
     test_bulk_lane();
+#ifdef X4_RUST_BRIDGE
+    test_piece_lane();
+#endif
     test_tick_rate();
     test_wire_crypto_gate();
     test_render_display();
@@ -3929,6 +3957,11 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         stats.active = kept_active;
         boot_phase = kept_phase;
     }
+#ifndef X4_RUST_BRIDGE /* the word behind a constructor that draws is the one in front of it */
+    test_flight_word = 0x597e;
+    assert(flight_make(test_flight_make, init_model, other_model) == init_model);
+    assert(test_flight_word == 0x597e && test_flight_words_back == 1);
+#endif
     {
         /* reg-big2/3, reason 55 on client 2 only: a new ship's Agent at the address of a dead fixture's. */
         static unsigned char reused_agent[0x1000], old_component[0x20], new_component[0x20], new_model[0x3a0],

@@ -4,15 +4,12 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::component;
 use x4::lockstep::mix;
-use x4::{Address, Row, float, gate, image, math};
+use x4::{Address, Row, float, gate, math};
 
 use super::kept::{self, Kept, put_on, speed_on};
-use super::{FRAME, ON, in_step};
+use super::{ON, armed, in_step};
 use crate::determinism::creation::world_identity;
 use crate::determinism::navigation::path_transforms::{IDENTITY, Matrix, STANDS, Speed, carried_by};
-
-/// X4's question: the object, where its place and its speed go, the space, and two flags.
-pub(super) type FrameOf = extern "C" fn(usize, usize, usize, usize, u8, u8);
 
 /// A place and a speed.
 type Moving = (Matrix, Speed);
@@ -118,25 +115,24 @@ fn told(tick: u64, leader: u64, (place, speed): &Moving) -> u64 {
     floats.fold(mix(tick) ^ leader, |word, (_, value)| mix(word ^ u64::from(value.to_bits())))
 }
 
-/// In the place of X4's question for the place and speed of a reference that is taken away.
-pub(super) extern "C" fn left_place(
-    object: usize,
-    place: usize,
-    speed: usize,
-    space: usize,
-    whole: u8,
-    motion: u8,
+/// X4 has written the `place` and the `speed` of the reference `object` that is taken away, in `space`: the simulation's
+/// go in their place.
+pub(in crate::determinism::navigation) fn left_place(
+    object: Address,
+    place: Address,
+    speed: Address,
+    space: Address,
 ) {
-    let Some(own) = image::address(FRAME).as_c_fn::<FrameOf>() else { return };
-    own(object, place, speed, space, whole, motion);
+    if !armed() {
+        return;
+    }
     if !in_step() {
         bump(OTHER);
         return;
     }
-    let (place, speed) = (Address::new(place), Address::new(speed));
     let x4s = (place.load_plain::<Matrix>(), speed.load_plain::<Speed>());
-    let leader = world_identity::portable_key(id_of(Address::new(object)));
-    let ours = ours(Address::new(object), Address::new(space));
+    let leader = world_identity::portable_key(id_of(object));
+    let ours = ours(object, space);
     if let Some((answer, _)) = &ours
         && super::mode() == ON
     {

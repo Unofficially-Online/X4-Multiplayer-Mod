@@ -42,9 +42,9 @@ fn status(lua: &mut Lua, name: CText, out: &mut [u8], write: impl FnOnce(&mut x4
     1
 }
 
-/// Give the probe the display counters with its original buffer limit.
+/// Give the probe the display counters; the widest row is just over 2 KB.
 pub fn display_status(lua: &mut Lua) -> i32 {
-    status(lua, CText::of(c"render_display_status"), &mut [0; 2048], status_write::status)
+    status(lua, CText::of(c"render_display_status"), &mut [0; 2560], status_write::status)
 }
 
 /// Preserve the conversion of an integral Lua cursor, including values outside the unsigned range.

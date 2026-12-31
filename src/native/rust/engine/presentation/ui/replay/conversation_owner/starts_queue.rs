@@ -44,14 +44,35 @@ pub fn execute(action: Opaque, state: Opaque, frame: Opaque) -> u64 {
     let slot = c_api::show_slot();
     waiting_talks::queue(&line, manager, slot);
     if c_api::queue_end(manager) != end {
-        let valid = (2..=c_api::player_slots()).contains(&slot);
-        STATE.pending.set(if valid { slot } else { 0 });
-        STATE.pending_tick.set(c_api::issued());
-        if valid {
-            bump(&STATE.md_queued);
-        }
+        mark(slot);
     }
     result
+}
+
+/// A request that a script made has gone into the queue: it is the player's in `slot`.
+fn mark(slot: u32) {
+    let valid = (2..=c_api::player_slots()).contains(&slot);
+    STATE.pending.set(if valid { slot } else { 0 });
+    STATE.pending_tick.set(c_api::issued());
+    if valid {
+        bump(&STATE.md_queued);
+    }
+}
+
+/// Shared sectors put a talk that was told to every PC into X4's line by themselves (perf::sector_owner::talks): they have
+/// the line noted before it.
+pub fn told() {
+    let manager = if STATE.armed.get() != 0 { waiting_talks::manager() } else { Address::NULL };
+    waiting_talks::note(manager);
+}
+
+/// The told talk has gone into the queue: it is the player's in `slot`.
+pub fn queued(slot: u32) {
+    if STATE.armed.get() == 0 {
+        return;
+    }
+    waiting_talks::queue_noted(waiting_talks::manager(), slot);
+    mark(slot);
 }
 
 /// Install only if the Execute slot still holds the pinned function. Frame attribution works independently.

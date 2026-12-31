@@ -487,9 +487,15 @@ static void join_admit_engr(const join_tables *s, const join_tables *mine) {
 
 /* A ship's update sets a weapon's next weapon-mode update to now + 1 + a draw once it is due. The save keeps
  * no such time, so a joiner's weapons fell due on other ticks (determinism/random/turret_boot.h holds the
- * boot's). The capture takes it from every weapon of SHOOT's classes; the admission writes the session's
- * where it differs. Counted in the JOIN status row (turt=). */
+ * boot's). The capture takes it from every turret; the admission writes the session's where it differs.
+ * Only the two turret classes have it (0x370 bytes): a U::Weapon, a missile launcher and a bomb launcher end
+ * at 0x360, and what lies there is the unwritten rest of their block, another value on each PC.
+ * Counted in the JOIN status row (turt=). */
 #define JOIN_TURT_NEXT 0x360u
+/* U::Turret or U::MissileTurret: the second and the third of the weapon classes. */
+static int join_turt_is(unsigned char *o) {
+    return o && join_shoot_rva(o, join_shoot_weapon_vt + 1, 2u);
+}
 /* in Rust: session/join/join_world/state.rs */
 static uint64_t join_turt_written, join_turt_equal, join_turt_missing;
 /* in Rust: session/join/join_world/objects_reset.rs */
@@ -505,7 +511,7 @@ static void join_capture_turt(join_tables *t) {
         }
         unsigned char *o = join_object(t->ids[i].runtime);
         join_turt_rec r;
-        if (!o || !join_shoot_rva(o, join_shoot_weapon_vt, 5u)) {
+        if (!join_turt_is(o)) {
             continue;
         }
         memset(&r, 0, sizeof(r));
@@ -536,7 +542,7 @@ static void join_admit_turt(const join_tables *s, const join_tables *mine) {
     for (uint32_t i = 0; i < s->nturt; i++) {
         const join_turt_rec *r = &s->turt[i];
         unsigned char *o = join_object(join_runtime_of(mine, r->portable));
-        if (!o || !join_shoot_rva(o, join_shoot_weapon_vt, 5u)) {
+        if (!join_turt_is(o)) {
             ++join_turt_missing;
             continue;
         }

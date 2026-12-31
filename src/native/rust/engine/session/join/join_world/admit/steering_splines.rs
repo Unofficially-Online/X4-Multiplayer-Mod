@@ -1,4 +1,6 @@
 //! Restore steering, solver blocks and spline models, then replace timed events by source and type.
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 use x4::c::{c_int, slice, slice_mut};
 use x4::data::{composite_spline, event_queue, event_queue_node, event_source};
 use x4::global::Global;
@@ -16,7 +18,10 @@ use super::super::health_read::read_in_place;
 use super::super::poses_restore::KEEP_LIVE_PARENT;
 use super::super::records::*;
 use super::super::shapes_flight::STEER_VTABLE;
-use super::super::solver_capture::{PCSV_AT, SOLVER_ACTIVE, SOLVER_HEAP, pcsv_controller};
+use super::super::solver_capture::{
+    FLIGHT_IMAGE, PCSV_AT, SOLVER_ACTIVE, SOLVER_HEAP, is_a_number, pcsv_controller,
+};
+use super::super::state;
 use super::super::steer_capture::{
     AUTOPILOT, AUTOPILOT_TARGET, STEER_BEHAVIOURS, STEER_IDS_AT0, STEER_IDS_AT1, STEER_JOB, STEER_PATH,
     UNDK_DOCK, UNDK_VTABLE, note_class, steer_write, undk_write,
@@ -203,6 +208,46 @@ fn steering_model(object: Address, r: &SteerRecord, rows: &mut u32) -> Option<Ad
     Some(model)
 }
 
+/// Models that steered at somebody without a name and steer at nobody since, put while the game runs (`names`).
+pub static NOBODY: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the target and its container in a record with these `flags` go in by their names. `is_put`: the record is of a ship that is
+/// told while the game runs, and the PC that told it takes it in, too.
+///
+/// A target that is gone, or that only the teller has, has no name. The others left what stood there, so they never became alike: at
+/// the teller the model steered at the one that was gone, on the others at nobody, after every put (MEASURED, walk50f-meet-b: ship
+/// 8de52, seven puts, both flags at one PC and none at the other, and the sector opened as it was in 1,520). That is no difference
+/// of our books alone: X4 compares the target it is given next with the one that stands there and begins its way anew where they
+/// differ (READING, 0xec5170). So then the model steers at nobody, on every PC. In a join nobody's model is touched: the host does
+/// not take in what it told.
+const fn names(flags: u32, is_put: bool) -> [bool; 2] {
+    [!is_put || flags & 1 == 0, !is_put || flags & 3 == 0]
+}
+
+#[test]
+fn a_target_without_a_name_is_nobody_once_it_is_put() {
+    assert!([0, 1, 2, 3].iter().all(|&flags| names(flags, false) == [true; 2]), "a join leaves it");
+    assert_eq!(
+        [0, 1, 2, 3].map(|flags| names(flags, true)),
+        [[true; 2], [false; 2], [true, false], [false; 2]]
+    );
+    assert_eq!(names(STEER_JOB, true), [true; 2]);
+}
+
+/// The two IDs of `r` by this PC's numbers, 0: nobody. None: one is not here, and both stay as they are.
+fn steer_ids(mine: Tables, r: &SteerRecord) -> Option<[u64; 2]> {
+    let names = names(r.flags, state::JOIN_WORLD_NARROW.get() != 0);
+    if names != [true; 2] {
+        NOBODY.fetch_add(1, Relaxed);
+    }
+    let mut ok = 1;
+    let mut id = |slot: usize| {
+        if names[slot] { route_runtime(mine, r.refs[slot], r.flags, slot as u32, &mut ok) } else { 0 }
+    };
+    let ids = [id(0), id(1)];
+    (ok != 0).then_some(ids)
+}
+
 /// A missing point reference rejects the model. A missing model ID leaves both IDs local.
 pub fn admit_steer(s: Tables, mine: Tables) -> c_int {
     c_api::steer_class_reset_c();
@@ -221,11 +266,7 @@ pub fn admit_steer(s: Tables, mine: Tables) -> c_int {
         let Some(model) = steering_model(object, r, &mut rows) else {
             continue;
         };
-        let mut id_ok = 1;
-        let ids = [
-            route_runtime(mine, r.refs[0], r.flags, 0, &mut id_ok),
-            route_runtime(mine, r.refs[1], r.flags, 1, &mut id_ok),
-        ];
+        let ids = steer_ids(mine, r);
         let points = &rest[..n];
         let mut ok = 1;
         map_points(mine, points, &mut refs, &mut ok);
@@ -237,7 +278,7 @@ pub fn admit_steer(s: Tables, mine: Tables) -> c_int {
             continue;
         }
         match steer_path(model, r, points, &refs) {
-            Ok(other) => steer_state(model, r, (id_ok != 0).then_some(ids), other, &mut rows),
+            Ok(other) => steer_state(model, r, ids, other, &mut rows),
             Err(check) => steer_shape(&mut rows, r, check),
         }
     }
@@ -258,28 +299,45 @@ fn places_known(r: &SolverRecord) -> bool {
     is_known
 }
 
+/// Whether the record names X4's tables as `own` does, the joiner's own block: the same table at every place, and no place
+/// more or less. X4 sets them when it makes a solver and never again, the same in each. That the map knows a number is not
+/// enough: it knows every place in X4's code, so another program's may lie in it. Where X4 keeps numbers there is no table.
+fn tables_alike(r: &SolverRecord, own: &[u8]) -> bool {
+    let x4s = image::base() as u64..image::p(FLIGHT_IMAGE) as u64;
+    let told = r.pointer[..r.pointers as usize].iter().filter(|&&entry| entry & 1 != 0).map(|&entry| {
+        let at = (entry >> 1) as usize * 8;
+        (at, image::address(listed(r, at) as u32).value() as u64)
+    });
+    let here = own.chunks_exact(8).enumerate().map(|(word, bytes)| {
+        (word * 8, u64::from_le_bytes(bytes.try_into().expect("solver word")))
+    });
+    told.eq(here.filter(|(at, q)| x4s.contains(q) && !is_a_number(at / 8)))
+}
+
 /// The listed word of a record at `at`.
 fn listed(r: &SolverRecord, at: usize) -> u64 {
     u64::from_le_bytes(r.data[at..at + 8].try_into().expect("solver pointer"))
 }
 
-/// Keep this process's heap words when readable, then relocate listed words from the original snapshot, X4's by their
-/// 9.00 RVAs.
-fn write_solver(r: &SolverRecord, solver: Address, version: u32) -> bool {
+/// Keep this process's heap words, then relocate listed words from the original snapshot, X4's by their 9.00 RVAs. Whether
+/// anything was written; None: refused whole and counted, the tables are not the joiner's own (`tables_alike`).
+fn write_solver(r: &SolverRecord, solver: Address, version: u32) -> Option<bool> {
     let (bytes, own) = c_api::solver_buffers();
+    if !c_api::reader().read_into(solver, own) || !tables_alike(r, own) {
+        c_api::solver_unknown_c();
+        return None;
+    }
     bytes.copy_from_slice(&r.data);
-    if c_api::reader().read_into(solver, own) {
-        for (word, local) in bytes.chunks_exact_mut(8).zip(own.chunks_exact(8)) {
-            let q = u64::from_le_bytes(word[..].try_into().expect("solver word"));
-            let heap = if version >= 12 {
-                q == SOLVER_HEAP
-            } else {
-                (0x1_0000_0000..0x8000_0000_0000).contains(&q) && q & 7 == 0
-            };
-            if heap {
-                word.copy_from_slice(local);
-                c_api::solver_heap_c();
-            }
+    for (word, local) in bytes.chunks_exact_mut(8).zip(own.chunks_exact(8)) {
+        let q = u64::from_le_bytes(word[..].try_into().expect("solver word"));
+        let heap = if version >= 12 {
+            q == SOLVER_HEAP
+        } else {
+            (0x1_0000_0000..0x8000_0000_0000).contains(&q) && q & 7 == 0
+        };
+        if heap {
+            word.copy_from_slice(local);
+            c_api::solver_heap_c();
         }
     }
     for &entry in &r.pointer[..r.pointers as usize] {
@@ -292,7 +350,7 @@ fn write_solver(r: &SolverRecord, solver: Address, version: u32) -> bool {
         };
         bytes[at..at + 8].copy_from_slice(&pointer.to_le_bytes());
     }
-    poke(solver, bytes) != 0
+    Some(poke(solver, bytes) != 0)
 }
 
 /// Prepare a missing solver through the engine and reread its pointer from the Agent.
@@ -330,8 +388,10 @@ pub fn admit_solver(s: Tables, mine: Tables) -> c_int {
             continue;
         };
         let agent = nav_agent(object);
-        let solver = match prepare_solver(agent, r) {
-            Ok(solver) => solver,
+        let written = prepare_solver(agent, r)
+            .and_then(|solver| write_solver(r, solver, s.version()).ok_or("table"));
+        let is_written = match written {
+            Ok(is_written) => is_written,
             Err(check) => {
                 c_api::solver_shape_c();
                 sample(&mut rows, local, r.portable, |row| {
@@ -355,7 +415,7 @@ pub fn admit_solver(s: Tables, mine: Tables) -> c_int {
                     .append_hex_u64(model_kind(vt));
             });
         }
-        if write_solver(r, solver, s.version()) {
+        if is_written {
             c_api::solver_fixed_c();
         }
         c_api::solver_applied_c();
@@ -384,10 +444,17 @@ pub fn admit_pcsv(s: Tables, mine: Tables) {
             sample(&mut rows, "pcsv side=joiner id=", r.portable, |row| {
                 row.append_text(" why=shape check=place");
             });
-        } else if write_solver(r, controller.offset(PCSV_AT), s.version()) {
-            c_api::pcsv_written_c();
         } else {
-            c_api::pcsv_equal_c();
+            match write_solver(r, controller.offset(PCSV_AT), s.version()) {
+                Some(true) => c_api::pcsv_written_c(),
+                Some(false) => c_api::pcsv_equal_c(),
+                None => {
+                    c_api::pcsv_shape_c();
+                    sample(&mut rows, "pcsv side=joiner id=", r.portable, |row| {
+                        row.append_text(" why=shape check=table");
+                    });
+                }
+            }
         }
     }
 }

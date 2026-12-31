@@ -15,7 +15,8 @@
 //!    the pass changes, and ends the zone with the registry's lock held, which the pass takes. So this wait comes
 //!    before the lock; one under it would never end.
 //!
-//! 6. Beside the scripts alone (X4MP_V3_SCRIPTS): a player's scope opened, the simulation's or the picture's. It puts
+//! 6. Beside the scripts (X4MP_V3_SCRIPTS) or the menus (X4MP_PATH_EARLY): a player's scope opened, the simulation's or,
+//!    beside the scripts, the picture's (early_player.rs has what a pass beside the menus needs instead). It puts
 //!    that player's inputs and flight words where X4 has its one player's, and that player into the universe. The pass
 //!    reads them: the autopilot's speed and roll level (its behaviour's slots 17 and 5) and, for a pose or a velocity of
 //!    player 1's ship, the flight words (PlayerController's slots 6, 7 and 10). What a script changes of player 1's
@@ -54,9 +55,9 @@ use x4::{Address, Cell, Row, gate, image, os};
 use crate::determinism::navigation::path_parallel::{c_api, posts_keep};
 use crate::determinism::navigation::path_transforms;
 
-use super::super::v3_scripts::{scope_test, words};
-use super::{place_writes, stand, state_writes, weapon_writes};
-use crate::perf::v3_scripts::radar;
+use super::super::pose_guard;
+use super::super::v3_scripts::{radar, scope_test, words};
+use super::{early, place_writes, stand, state_writes, weapon_writes};
 
 /// ConnectTo's `call [rax+0x1390]` (CanConnectParent), before its first write.
 static CALL: facts::Site = facts::Site::new(
@@ -180,6 +181,9 @@ static MOVED: AtomicU64 = AtomicU64::new(0);
 static WAITS: AtomicU64 = AtomicU64::new(0);
 /// The time in those waits, ns.
 static WAIT_NS: AtomicU64 = AtomicU64::new(0);
+/// Waits by a thread that holds the lock on a player's two lists: the pass's helpers want it too, so nobody would go on
+/// (`STOP_WAIT` behind the limit). Must stay 0.
+static WAIT_HELD: AtomicU64 = AtomicU64::new(0);
 /// Steps whose scripts found the pass at work, and the time they waited, ns.
 static SCRIPT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Temp zones asked whether they may end while the pass was due.
@@ -209,9 +213,11 @@ static WHO: [[AtomicU64; 2]; CLASSES] = [const { [const { AtomicU64::new(0) }; 2
 /// that stands is sent on first.
 fn wait_over() -> Option<u64> {
     stand::go_early();
+    early::radar_home(); // (its search asks for places and parents, too)
     if super::over() {
         return None;
     }
+    WAIT_HELD.fetch_add(u64::from(pose_guard::held_here()), Relaxed);
     let start = os::now_ns();
     let mut spins = 0u32;
     while !super::over() && gate::active() {
@@ -355,33 +361,48 @@ pub(super) fn in_the_pass() -> bool {
     posts_keep::inside()
 }
 
-/// Before the frame thread swaps a player's state in (pilot_slots' scope, pilot_present's): the pass beside the scripts
-/// waited for, so that every client's pass has read X4's own words. Not beside Move, where the players' own updates open
-/// their scopes in every step.
+/// Before the frame thread swaps a player's state in for the simulation (pilot_slots' scope, the UI replay's autopilot):
+/// the pass beside the scripts or the menus waited for, so that every client's pass has read X4's own words. Not beside
+/// Move, where the players' own updates open their scopes in every step.
 pub(crate) fn before_scope() {
-    if super::beside_scripts() && !posts_keep::inside() && !scope_test::races() {
+    early::scope();
+    super::super::traffic_early::before_scope();
+    before_words();
+}
+
+/// Before the picture's scope of a later player (pilot_present): the same beside the scripts. A pass beside the menus
+/// goes on: it has the answers it needs of player 1's ship from before the release (`early_player`).
+pub(crate) fn before_picture_scope() {
+    early::scope();
+    if super::beside_scripts() {
+        before_words();
+    }
+}
+
+/// A player's words change: a pass beside the scripts or the menus is waited for.
+fn before_words() {
+    if (super::beside_scripts() || early::out()) && !posts_keep::inside() && !scope_test::races() {
         hold(Cause::Scope);
     }
 }
 
 /// Before X4 changes player words for `ship` outside every scope: as `before_scope`, when a player flies it.
 pub(crate) fn before_player_write(ship: Address) {
-    if super::beside_scripts() && path_transforms::has_player_controller(ship) {
-        before_scope();
+    if (super::beside_scripts() || early::out()) && path_transforms::has_player_controller(ship) {
+        before_words();
     }
 }
 
 /// In X4's place, a player's ship set to a pose: the pass waited for, then X4's own reset.
 extern "C" fn player_warp(controller: usize) -> usize {
-    before_scope();
+    before_words();
     image::address(RESET_WORDS).as_c_fn::<ResetWords>().map_or(0, |own| own(controller))
 }
 
-/// C's `x4ppath_scope_begins` (core/gate/hud_thread.h).
+/// C's `x4ppath_scope_begins` and `x4ppath_picture_scope_begins` (core/gate/hud_thread.h).
 mod to_c {
-    x4::c_api_function! {
-        [] x4ppath scope_begins() = super::before_scope()
-    }
+    x4::c_api_function! { [] x4ppath scope_begins() = super::before_scope() }
+    x4::c_api_function! { [] x4ppath picture_scope_begins() = super::before_picture_scope() }
 }
 
 /// A vtable's RVA in the running build.
@@ -456,7 +477,7 @@ pub(super) fn arm(agents: bool, stands: bool) -> bool {
     let weapons = agents && !stands;
     WEAPONS_OURS.store(u64::from(weapons), Relaxed);
     let counts =
-        [&MOVED, &WAITS, &WAIT_NS, &NEW, &LIGHT, &ZONES, &AGENTS, &WEAPONS, &SCOPES, &STATES, &PLACES];
+        [&MOVED, &WAITS, &WAIT_NS, &WAIT_HELD, &NEW, &LIGHT, &ZONES, &AGENTS, &WEAPONS, &SCOPES, &STATES, &PLACES];
     let by = BY.iter().flatten();
     for counter in counts.into_iter().chain(&SET).chain(&SCRIPT).chain(WHO.iter().flatten()).chain(by) {
         counter.store(0, Relaxed);
@@ -523,6 +544,7 @@ pub(super) fn status(row: &mut Row<'_>) {
         ("pipe_moved", &MOVED),
         ("pipe_moved_waits", &WAITS),
         ("pipe_moved_ns", &WAIT_NS),
+        ("pipe_wait_held", &WAIT_HELD),
         ("pipe_moved_new", &NEW),
         ("pipe_moved_light", &LIGHT),
         ("pipe_set_pose", &SET[0]),

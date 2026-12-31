@@ -143,6 +143,8 @@ static void join_pord_drain(uint64_t completed) {
     join_pord_text(classes, sizeof(classes), v, n);
     int64_t left = pending;
     unsigned passes = 0;
+    LARGE_INTEGER from, to, each;
+    QueryPerformanceCounter(&from);
     while (left > 0 && passes < JOIN_PORD_PASSES) { /* an applied order may queue more: again, bounded */
         if (join_pord_apply_test) {
             join_pord_apply_test(m);
@@ -152,14 +154,17 @@ static void join_pord_drain(uint64_t completed) {
         ++passes;
         left = join_pord_walk(0, v, n);
     }
+    QueryPerformanceCounter(&to);
+    QueryPerformanceFrequency(&each);
     ++join_pord_drains;
     join_pord_drained += (uint64_t)pending;
     char row[240];
     const int k =
             snprintf(row, sizeof(row),
                      "[X4LAN] NATIVE_GATE JOIN_PORD_DRAIN tick=%llu applied=%lld left=%lld passes=%u "
-                     "classes=%s\r\n",
-                     (unsigned long long)completed, (long long)pending, (long long)left, passes, classes);
+                     "classes=%s us=%lld\r\n",
+                     (unsigned long long)completed, (long long)pending, (long long)left, passes, classes,
+                     (long long)(each.QuadPart ? (to.QuadPart - from.QuadPart) * 1000000 / each.QuadPart : 0));
     if (k > 0) {
         crash_note_write(row, k < (int)sizeof(row) ? k : (int)sizeof(row) - 1);
     }

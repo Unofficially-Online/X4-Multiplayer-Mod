@@ -18,6 +18,10 @@
 #define NOCT_DELAY_DEFAULT 30u
 #define NOCT_DELAY_MAX 3600u
 #define NOCT_NEVER UINT64_MAX
+#define NOCT_OWN (UINT64_MAX - 1u) /* the due tick of what is this PC's own (own.h) */
+#define NOCT_LATE UINT64_MAX /* the number of what shows when it is there and never gets one (told.h) */
+#define NOCT_MEETS 1024u /* own ones everybody asks for between two joins */
+#define NOCT_LEFT 1024u /* requests given up while X4's queue has them still */
 #define NOCT_ORDER 65536u /* indices assigned and not yet shown everywhere; power of two */
 #define NOCT_FRESH 8192u /* records opened between two joins */
 #define NOCT_REPORT_BYTES 20u
@@ -186,6 +190,8 @@ static uint64_t noct_joins, noct_join_passes, noct_join_us, noct_max_join_us, no
         noct_max_pending, noct_held_deferred, noct_asks_held;
 static _Thread_local noct_context noct_ctx;
 static _Thread_local int noct_tls_snapshot; /* the last slot 1 on this thread was filled from a snapshot */
+static _Thread_local int noct_tls_unwanted; /* this thread's build is of a request that was dropped */
+static uint64_t noct_snap_unwanted;         /* requests dropped after the thread took them: nothing built; under the lock */
 /* The rows' ring, written under the lock at an interlocked index; failures counted interlocked. */
 static noct_row noct_ring[NOCT_RING];
 static volatile LONG64 noct_rows, noct_failures;
@@ -226,6 +232,52 @@ static int noct_apart;
 static uint64_t noct_ready[NOCT_READY];
 static unsigned noct_ready_count;
 static noct_slot_report noct_slot_reports[GATE_CLIENTS_MAX];
+/* Under noct_lock: the own ones everybody asked for since the last join (own.h). Counters: records opened as own, looks
+ * that showed one, those given up for everybody's, builds thrown away. */
+static uint64_t noct_meets[NOCT_MEETS];
+static unsigned noct_meet_count;
+static uint64_t noct_own_opened, noct_own_looks, noct_own_given, noct_own_thrown;
+static uint64_t noct_own_spared; /* builds that went on when the object's other octree was given up (own.h) */
+/* Under noct_lock: the last requests given up while they waited in X4's queue (own.h), how many there were, and how many the
+ * builder thread has dropped since. */
+static uint64_t noct_left[NOCT_LEFT];
+static uint64_t noct_left_count, noct_left_dropped;
+static uint64_t noct_own_stays; /* objects whose octrees stayed when they left the physics (hooks.h noct_stays) */
+/* Looks in a sector that flies: those that found none, for the one there is is this PC's own; and those that found none
+ * though the other PCs have one: must stay 0, or their ships go another way. */
+static uint64_t noct_own_unseen, noct_own_lacked;
+static uint64_t noct_own_shared_met; /* looks of everybody's for an own one of parts everybody has (own.h) */
+/* Under noct_lock: the keys of the own ones there are; some of them may be gone since (told.h). */
+static uint64_t noct_own_keys[NOCT_MEETS];
+static unsigned noct_own_count;
+/* What an owner told since the last join (told.h): these get a number whether their object is here or not. */
+typedef struct {
+    uint64_t key, portable, gen;
+    unsigned klass;
+    uint8_t told;
+} noct_fresh_entry;
+#define NOCT_NAMED 256u /* told between two joins, and told ones that wait to be shown */
+static noct_fresh_entry noct_named[NOCT_NAMED];
+static unsigned noct_named_count;
+/* Told ones whose object was not here: when it comes, the others have asked for its octree already (told.h). */
+#define NOCT_ABSENTS 64u
+static noct_fresh_entry noct_absents[NOCT_ABSENTS];
+static unsigned noct_absent_count;
+/* By their number: these were told. Not every PC has them when they show, so they stay out of trees= on all. */
+static uint8_t noct_order_told[NOCT_ORDER];
+/* Everybody's that show here when they are built, without a number: their keys. */
+static uint64_t noct_lates[NOCT_NAMED];
+static unsigned noct_late_count;
+/* What was in the last ones on their owner's PC. */
+typedef struct {
+    uint64_t key, content;
+} noct_told_content;
+static noct_told_content noct_told_was[NOCT_NAMED];
+/* Counters: told, of these kept here, not here at all, whose model's first object is not here, shown with something else in
+ * them than their owner's, built only when the sector was about to be everybody's. */
+static uint64_t noct_told_all, noct_told_kept, noct_told_absent, noct_told_missing, noct_told_unlike, noct_told_after;
+static _Thread_local int noct_tls_own;        /* this thread's build is of an own record */
+static _Thread_local uint64_t noct_tls_given; /* noct_own_given when it began */
 /* The frame's rows (under the lock), the ring (interlocked index), the sites' and results' names. */
 static noct_look noct_look_frame[NOCT_LOOK_FRAME], noct_look_ring[NOCT_LOOK_RING];
 static unsigned noct_look_frame_count;
@@ -233,6 +285,8 @@ static volatile LONG64 noct_looks;
 static uint64_t noct_look_overflow;
 static const char *const noct_look_sites[10] = {"446a8b", "53f129", "53fcfa", "75b0db", "7450d3",
                                                 "745255", "753510", "784691", "tail",   "other"};
+#define NOCT_SITE_LEAVES 6u /* of these: X4 takes the object out of the physics */
+#define NOCT_SITE_TAIL 8u   /* something of it came or went, and it is not in the physics */
 static const char *const noct_look_results[4] = {"miss", "hidden", "visible", "invalidated"};
 /* Snapshots, under noct_lock: by key, and those to capture at the next join. The scratch builder and
  * main_view: the join (main thread); builder_view: the builder thread's bank view, interlocked. */

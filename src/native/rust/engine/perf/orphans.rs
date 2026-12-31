@@ -72,7 +72,7 @@ fn tally(kinds: &mut [Kind; KINDS], vtable: usize, ended: bool) -> bool {
 }
 
 /// The node after `node` in key order; the header when `node` is the last.
-fn next(node: usize) -> usize {
+pub(super) fn next(node: usize) -> usize {
     let link = |at: usize, offset: usize| Address::new(at + offset).load_plain::<usize>();
     let mut at = link(node, NODE_RIGHT);
     if at != 0 {

@@ -77,6 +77,18 @@ The map draws inside the picture's phase: its two drawing functions (0xdb8580, a
 the way from GameRender::Move (map_specs.md), and 0xde21b0, which copies an inspected trader's trades, is called from
 those alone.
 
+### Beside owned sectors
+
+Where sectors have owners the same three doors ask first whether an owned sector's work wants the number
+(`perf/sector_owner/numbers.rs`). It takes from the same bank 7, so the bank stays in the list at the end while an order of
+such a sector has a number of it. A shared number given back is laid aside there until every PC has told it.
+
+The next free number of both lists is in the check of every step there (`step_word`, behind the runtime ID in its part):
+a list that is unlike on one PC parts all orders, offers and building tasks made behind it. hl12-loop (0512) parted at 12,197
+and heard of it 28 steps later, by a record another PC refused; near11-calloff was 29 numbers apart at 4,220 and heard nothing
+before its Resync at 4,274. (The message of 69812fdeea names docks12-guest2 and near10-meet as well: wrong, their step checks
+had parted long before, at 2,530 and 2,277.) Without owned sectors it stays out: with sector loading alone the lists are each PC's own from the first hundreds of steps on (ss-load-10).
+
 ## A player who joins a running session has the others' numbers (26 Dec, X4MP_JOIN_NUMBERS)
 
 Read in seven games with a late join on 0.29.3 and 0.29.4: in all seven the next number of an order (`next=` of the

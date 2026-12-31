@@ -120,3 +120,12 @@ the hierarchy transform at 0xec13db and 0xec1ebd on its own thread, that is from
 no module routed those calls. They are sites 5 and 6 now: a chain holding an object without an Agent (a drifting
 wreck or fragment) is composed from live transforms at the pass's game time, every other call stays X4's (ships keep
 their bits). The calculator runs at the spline phase's points, where every client has the same pass.
+
+## 2026-12-24: the part a region's wave runs from
+A region whose strength is a wave (a component's sequence with a wave speed and a part it runs out from) works out
+`(time since the start) - (distance from the part) / speed` at 0xeddf00, and damage, push and radar cover of regions ask
+it. The part's place came from 0x74ccb0 at 0xede103: the picture's table of moving parts where this PC draws the
+component, the part's own place where it does not. So a part that moves would hurt other ships on one PC than on the
+other. Found by reading every caller of 0x74ccb0 (nine: three draw, one is a screen position, one a sound, the path
+mesh and the nav octree have their own cure, 0x74c545 is site 23); no game has shown it. It is site 29, `wave_part`,
+by the rule of site 23: the simulation gets the part at rest, the picture keeps X4's answer.

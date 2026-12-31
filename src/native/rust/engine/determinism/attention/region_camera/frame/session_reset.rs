@@ -52,6 +52,10 @@ fn diagnostics() {
     }
     STATE.place_x4.store(0, Ordering::Relaxed);
     STATE.place_ours.store(0, Ordering::Relaxed);
+    STATE.trade_bays.store(0, Ordering::Relaxed);
+    STATE.trade_apart.store(0, Ordering::Relaxed);
+    STATE.trade_x4.store(0, Ordering::Relaxed);
+    STATE.trade_rest.store(0, Ordering::Relaxed);
     STATE.place_none.store(0, Ordering::Relaxed);
     STATE.place_helper.store(0, Ordering::Relaxed);
     STATE.xs_players.store(0, Ordering::Relaxed);

@@ -85,8 +85,8 @@ extern "C" fn snapshot_stop_due() -> i32 {
     )
 }
 
-/// The joiner's admission, as the MoveWorker, which waits: X4's destructors take a listener or a source out of the
-/// lists for that thread alone. On the main thread the dead one stayed, and the object's next event called it.
+/// The joiner's admission, with the MoveWorker's thread identity (that thread waits): X4's destructors take a listener
+/// or a source out of the lists for that thread alone; on the main thread the dead one stayed and was called.
 extern "C" fn join_admit_refused() -> i32 {
     as_move_worker(|| c_api::join_admit_refused_c())
 }

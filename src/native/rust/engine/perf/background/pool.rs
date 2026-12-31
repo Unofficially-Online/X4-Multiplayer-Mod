@@ -4,7 +4,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use x4::thread::{self, Handle, WAIT_FOREVER, WAIT_SIGNALLED};
-use x4::{Address, Cell, os};
+use x4::{Address, Cell, guard, os};
 
 use super::{Batch, KINDS};
 
@@ -74,6 +74,8 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Worker-0 thread ID once pinned to the presentation lane (`0` before start or after stop).
 static PRES_PINNED_TID: AtomicU32 = AtomicU32::new(0);
+/// Metrics for chunks drained inline by the frame thread (`X4MP_HELPER_POOL` bit 8).
+static OWNER_COSTS: Cell<[Cost; KINDS]> = Cell::new([Cost { cpu: 0, missed: 0, end: 0, chunks: 0 }; KINDS]);
 /// One generation at a time: a second submit before the join is refused.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -138,10 +140,16 @@ extern "system" fn worker(argument: Address) -> u32 {
         }
         let batch = INPUT.get();
         let mut costs = [Cost::default(); KINDS];
-        for offset in 0..KINDS {
-            let kind = (i + offset) % KINDS;
-            costs[kind] = drain(&batch, kind);
-        }
+        crate::perf::helpers::flight_add(1);
+        guard::finally(
+            || {
+                for offset in 0..KINDS {
+                    let kind = (i + offset) % KINDS;
+                    costs[kind] = drain(&batch, kind);
+                }
+            },
+            || crate::perf::helpers::flight_sub(1),
+        );
         slot.costs.set(costs);
         slot.state.store(IDLE, Ordering::Release);
         if !done.set() {
@@ -185,6 +193,7 @@ pub(super) fn submit(batch: Batch) -> bool {
         return false;
     }
     let active = active_workers_for(batch.total_chunks(), total_workers);
+    OWNER_COSTS.set([Cost::default(); KINDS]);
     INPUT.set(batch);
     for cursor in &NEXT {
         cursor.store(0, Ordering::Relaxed);
@@ -217,18 +226,40 @@ fn wait(slot: &Worker) -> bool {
 
 /// Complete every woken worker for the active batch even after a fault. A failed join never permits apply.
 pub(super) fn join() -> bool {
+    join_helping(false)
+}
+
+/// Complete every woken worker; when `can_help` and `X4MP_HELPER_POOL` bit 8 are on, the frame thread first
+/// drains unclaimed value-only chunks inline. Always releases `pipe_events::LOCK` around the wait.
+pub(super) fn join_helping(can_help: bool) -> bool {
+    if can_help && crate::perf::helpers::inline_take_on() {
+        let batch = INPUT.get();
+        let mut mine = [Cost::default(); KINDS];
+        let mut taken = 0u64;
+        for (kind, slot) in mine.iter_mut().enumerate() {
+            *slot = drain(&batch, kind);
+            taken += slot.chunks;
+        }
+        OWNER_COSTS.set(mine);
+        crate::perf::helpers::record_taken_bg(taken);
+    }
     let active = ACTIVE.load(Ordering::Acquire).min(size());
     let mut ok = true;
-    for slot in &WORKERS[..active] {
-        ok &= wait(slot);
-    }
+    let wait_start = os::now_ns();
+    crate::perf::pipe_events::unlocked(|| {
+        for slot in &WORKERS[..active] {
+            ok &= wait(slot);
+        }
+    });
+    crate::perf::helpers::record_wait_bg(os::now_ns().saturating_sub(wait_start));
     ok
 }
 
 /// Reduce after the wait timer has stopped, off the measured wait path.
 pub(super) fn costs() -> [Cost; KINDS] {
     let active = ACTIVE.load(Ordering::Acquire).min(size());
-    let mut total = [Cost::default(); KINDS];
+    let mut total = OWNER_COSTS.get();
+    OWNER_COSTS.set([Cost::default(); KINDS]);
     for slot in &WORKERS[..active] {
         for (dst, src) in total.iter_mut().zip(slot.costs.get()) {
             dst.add(src);

@@ -164,3 +164,23 @@ static void pstk_space_edge(unsigned slot, unsigned char active, double now, int
 static void pstk_space_replay(unsigned char active, double now) {
     pstk_space_replay_slot(1, active, now);
 }
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_keeps_flight(void); /* perf/sector_owner/moors.rs counts it */
+#endif
+/* Slot 1 has new controls on the ship it sits in, and X4 made them with the flight control off. Every client got them in the
+ * same step: it is off on all then, and comes back with the next edge. Where one PC alone moves slot 1 (`apart`) the others
+ * get them some steps later (perf/sector_owner/moors.rs), maybe behind that edge. There what was replayed last stays, on
+ * every client, and the new controls get it. */
+static void pstk_adopts(int apart) {
+    double now = 0;
+    if (apart && pstk_flight && pnat_fn.time && pnat_fn.time(&now)) {
+        pstk_space_edge(1, 1, now, 0);
+#ifdef X4_RUST_BRIDGE
+        x4sown_keeps_flight();
+#endif
+        return;
+    }
+    *PNAT_U8(PNAT_FLIGHT) = 0;
+    pstk_flight = 0;
+    pstk_flight_known = 1;
+}

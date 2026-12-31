@@ -103,6 +103,30 @@ X4 at every Continue and Resync, and a late guest at its join. One save in 512 o
 job that does not end within 30 s stops the gate (reason 259). Off in mixed Windows/Linux sessions (no Linux twin of
 the deferral).
 
+## 2026-12-26: a probe's scans off the step
+
+A resource probe has one scan for each resource area of its sector, and the three jobs of 16 November ran at once on the
+simulation thread. Only the area job left it on 6 December. In two sessions of the busy save the one probe that a faction's
+ship laid out made a step of 55 to 80 ms longer on both PCs, where a satellite, a mine or a laser tower costs 0.4 to 1 ms;
+in seven of seven launches of three other sessions the 200 steps with the launch had the longest step of the three
+stretches around it (77 to 164 ms against 75 to 159). `inlined=` counted eleven scans a launch, 5 to 7 ms each.
+
+Now a scan in play goes the area job's way: X4's job thread runs it, its one post (`0x76af2d` in the body `0x76ae40`) is kept
+and made 10 steps after the request, in the order of the requests; with a full table or outside an admitted frame it runs
+at once as before, and one in flight at a save is answered behind the save's step (30 Dec, below; at once until then). X4's call of the post lies across a 16-byte border: its displacement, inside one line of the
+cache, is swapped in one go (`probe_scans::post_set`).
+
+What the scan reads (9.00, read in its maker `0x76aaf0`): its own copy of the area's shape (`0x973290`), the two places worked
+out at the request, the area's name, and the probe, held by a reference; nothing a step changes. X4's deferred post
+(`0x99a720`) drops an event whose source is gone.
+
+What is later: until the event comes the probe says it found nothing, a fifth to half a second of the game. X4 has that wait
+too, of no fixed length. Scripts ask a probe for its yields in two places: the mission to find resources, 3 s after the
+launch, and the miners' choice of a place to go to.
+
+The switch is `X4MP_PROBE_SCANS` (`1`: on the job threads; off: at once), the host's for every PC, off until the owner of the project says yes. Rows: `probes=at once:on the job threads` in
+AREA_JOBS, and an AREA_JOB_ROW with `of=probe` for every scan in play, both ways. Not yet played.
+
 ## 2026-12-28: the probes' scans beside the load
 
 The time before the first step of a busy save was measured by call chains (one machine, three loads): X4 builds the

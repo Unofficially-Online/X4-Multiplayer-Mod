@@ -36,4 +36,6 @@ mod update;
 mod wrapped_calls;
 mod x4_needs;
 
-pub(crate) use scope::{enter as scope_enter, leave as scope_leave};
+pub(crate) use lifecycle::{at_controls, set_aside, slot_player};
+pub(crate) use scope::{canonical_answers, enter as scope_enter, leave as scope_leave};
+pub(crate) use scope_store::{Stored, Throttle, pilot_words, put_throttle, sim_regions, throttle_now};

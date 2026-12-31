@@ -22,6 +22,8 @@ static SEEN_IDS: [AtomicU64; SEEN_SLOTS] = [const { AtomicU64::new(0) }; SEEN_SL
 /// Per seen object and company: the tick it was last seen plus one, 0 never.
 static SEEN_TICKS: [AtomicU32; SEEN_SLOTS * COMPANIES] =
     [const { AtomicU32::new(0) }; SEEN_SLOTS * COMPANIES];
+/// Per seen object a bit for each company that takes it for a new one when it sees it next (`look_anew`).
+static SEEN_ANEW: [AtomicU8; SEEN_SLOTS] = [const { AtomicU8::new(0) }; SEEN_SLOTS];
 /// The assets that are a company's radar source: runtime IDs, 0 an empty place (the owner update writes).
 static SOURCE_IDS: [AtomicU64; SOURCE_SLOTS] = [const { AtomicU64::new(0) }; SOURCE_SLOTS];
 /// The company of each source, 0 none (no longer a source).
@@ -276,11 +278,40 @@ pub(super) fn stamp_at(observer: u64, contacts: Address, count: usize, now: u32)
         if id == 0 {
             continue;
         }
-        if let Some(j) = place(&SEEN_IDS, id, true)
-            && SEEN_TICKS[j * COMPANIES + company - 1].swap(now, Ordering::AcqRel) == 0
-        {
+        let Some(j) = place(&SEEN_IDS, id, true) else {
+            continue;
+        };
+        let is_first = SEEN_TICKS[j * COMPANIES + company - 1].swap(now, Ordering::AcqRel) == 0;
+        if is_first {
             SEEN[company - 1].fetch_add(1, Ordering::SeqCst);
+        }
+        if is_anew(j, company) || is_first {
             enqueue_known(id, company as u8);
+        }
+    }
+}
+
+/// Company `company` sees the object at place `j` for the first time since `look_anew`.
+fn is_anew(j: usize, company: usize) -> bool {
+    let bit = 1u8 << (company - 1);
+    SEEN_ANEW[j].load(Ordering::Acquire) & bit != 0
+        && SEEN_ANEW[j].fetch_and(!bit, Ordering::AcqRel) & bit != 0
+}
+
+/// Whoever sees the object `id` next sees it for the first time: it becomes known to them again, which changes nothing
+/// where it is. Every PC in the same step, for what lay in a sector only one of them worked out (perf/sector_owner/known).
+pub fn look_anew_at(id: u64) {
+    if let Some(j) = place(&SEEN_IDS, id, false) {
+        SEEN_ANEW[j].store(u8::MAX, Ordering::Release);
+    }
+}
+
+/// The same for all seen objects that `is_one` names by their runtime IDs.
+pub fn look_anew(is_one: impl Fn(u64) -> bool) {
+    for (seen, anew) in SEEN_IDS.iter().zip(&SEEN_ANEW) {
+        let id = seen.load(Ordering::Acquire);
+        if id != 0 && is_one(id) {
+            anew.store(u8::MAX, Ordering::Release);
         }
     }
 }
@@ -718,7 +749,7 @@ pub fn clear() {
     for t in &SEEN_TICKS {
         t.store(0, Ordering::SeqCst);
     }
-    for t in &SOURCE_COMPANY {
+    for t in SOURCE_COMPANY.iter().chain(SEEN_ANEW.iter()) {
         t.store(0, Ordering::SeqCst);
     }
     for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()).chain(OWN_KNOWN.iter()) {
@@ -740,9 +771,9 @@ mod tests {
     use x4::{Address, Cell, Ordering};
 
     use super::{
-        COMPANY_FACTION, CREDITED, PENDING_LEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
-        credit_covered_sim_with, drain_known_with, either_allowed, live, on, pending, place, stamp_at, sum,
-        view_company,
+        COMPANY_FACTION, CREDITED, PENDING_LEN, SEEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
+        credit_covered_sim_with, drain_known_with, either_allowed, live, look_anew, look_anew_at, on,
+        pending, place, stamp_at, sum, view_company,
     };
     use crate::players::factions::faction_present::state::STATE;
 
@@ -970,6 +1001,18 @@ mod tests {
             // Second drain is a no-op.
             drain_known_with(player1);
             assert_eq!(KNOWN_LEN.get(), 4);
+
+            // What is to be looked at anew is new to each company once more, and only once.
+            look_anew_at(100);
+            look_anew(|id| id == 300);
+            look_anew_at(777); // nobody has seen it
+            for now in [103, 104] {
+                stamp_at(20, Address::new(c2_contacts.as_ptr() as usize), c2_contacts.len(), now);
+                stamp_at(10, Address::new(c1_contacts.as_ptr() as usize), c1_contacts.len(), now);
+                assert_eq!(PENDING_LEN.load(Ordering::SeqCst), 3);
+            }
+            assert_eq!(SEEN[1].load(Ordering::SeqCst), 3, "they are counted as seen once");
+            clear_pending();
 
             // clear_pending drops queued items without touching counters.
             let more: [u64; 1] = [400];

@@ -57,6 +57,15 @@ static DWORD WINAPI test_mt_teardown_wait(LPVOID task) {
 }
 /* In place of the region thread after the join's wake: the pass is done at once (the byte under the lock, parked again),
  * with the draws of one pass on its word; the wake event must have been set. */
+#ifndef X4MP_RUST_MASS_TRAFFIC
+/* A region is new and X4 rests: who ends that (perf/sector_owner/region_rests.rs) lets a pass run again. */
+static unsigned test_mt_dues;
+static void test_mt_due(void *manager) {
+    const LONG one = 1;
+    memcpy((unsigned char *)manager + MT_REGION_WORK, &one, sizeof(one));
+    ++test_mt_dues;
+}
+#endif
 static unsigned test_mt_own_runs, test_mt_own_unwoken;
 static uint64_t *test_mt_own_slot;
 static void test_mt_own_pass(unsigned char *task) {
@@ -606,6 +615,19 @@ static void test_mass_traffic(void) {
             /* stride 1 (reset): a pass at every join */
             mt_stride = 1;
             assert(mt_join(69, 1000) && mt_join(70, 1000) && mt_region_starts == 7 && mt_region.held);
+#ifndef X4MP_RUST_MASS_TRAFFIC
+            /* X4 rests, for a region is new: a pass that is due ends that and runs, one of a suspended manager does not */
+            memcpy(own_region + MT_REGION_WORK, &zero, sizeof(zero));
+            memcpy(own_region + MT_REGION_REMOVALS, &zero, sizeof(zero));
+            assert(mt_join(71, 1000) && mt_region_starts == 7 && mt_region.held);
+            test_mt_dues = 0;
+            mt_region_due_test = test_mt_due;
+            assert(mt_join(72, 1000) && test_mt_dues == 1 && mt_region_starts == 8 && mt_region.held);
+            memcpy(own_region + MT_REGION_SUSPENDED, &one, sizeof(one));
+            assert(mt_join(73, 1000) && test_mt_dues == 1 && mt_region_starts == 8 && mt_region.held);
+            memcpy(own_region + MT_REGION_SUSPENDED, &zero, sizeof(zero));
+            mt_region_due_test = NULL;
+#endif
             /* the stop gives the byte back */
             mt_restore();
             assert(own_region[MT_REGION_READY] == 1 && !mt_region.held);
@@ -953,6 +975,57 @@ static void test_closed_window(void) {
 }
 /* The pose site (0xef4771): X4's ReleaseSemaphore(g_semSimDone) call, ours through the page slot by CAS, the latch on
  * g_semSimDone only while active, then the semaphore released; restore, a foreign value stays. */
+/* X4MP_TRAFFIC_EARLY: a pass begins inside the step only when X4's own start at the frame's end would begin one; begun, the
+ * byte is the thread's; waited for, it is held for X4's start and given back by the next join. */
+static void test_mass_traffic_early(void) {
+    static __declspec(align(16)) unsigned char task[0x100];
+    static uint64_t slot[0x400 / 8];
+    void *saved_task = *(void **)(X4P(MT_TASK));
+    const uint32_t active = stats.active;
+    const int saved_mode = boot_mode;
+    const unsigned saved_nowait = mt_nowait;
+    const int32_t one = 1, none = 0;
+    const HANDLE wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    test_mt_reset();
+    memset(task, 0, sizeof(task));
+    InitializeCriticalSection((CRITICAL_SECTION *)(task + MT_TASK_LOCK));
+    memcpy(task + MT_WAKE, &wake, sizeof(wake));
+    memcpy(task + MT_PARKED, &one, sizeof(one));
+    task[MT_READY] = 1;
+    *(void **)(X4P(MT_TASK)) = task;
+    stats.active = 1;
+    boot_mode = 0;
+    mt_nowait = 0;
+    mt_active = 1;
+    mt_traffic.mode = MT_SYNC;
+    mt_traffic.slot = NULL; /* an earlier test's thread */
+    assert(!mt_early_due()); /* the pass's thread not known yet */
+    mt_traffic.slot = (unsigned char *)slot;
+    assert(mt_early_due() && mt_early_block() == (unsigned char *)slot && !mt_early_busy());
+    memcpy(task + MT_SUSPENDED, &one, sizeof(one));
+    assert(!mt_early_due());
+    memcpy(task + MT_GARBAGE, &one, sizeof(one));
+    assert(mt_early_due());
+    memcpy(task + MT_SUSPENDED, &none, sizeof(none));
+    memcpy(task + MT_GARBAGE, &none, sizeof(none));
+    mt_hold(&mt_traffic);
+    assert(!mt_early_due() && !mt_early_go() && WaitForSingleObject(wake, 0) == WAIT_TIMEOUT); /* off the stride */
+    assert(mt_unhold(&mt_traffic) && mt_early_go() && !task[MT_READY] && mt_early_busy());
+    assert(WaitForSingleObject(wake, 0) == WAIT_OBJECT_0 && !mt_early_due() && !mt_early_go());
+    task[MT_READY] = 1; /* the pass parks */
+    assert(!mt_early_busy() && mt_early_wait());
+    mt_early_hold();
+    assert(mt_traffic.held && !task[MT_READY] && !mt_early_due());
+    assert(mt_unhold(&mt_traffic) && task[MT_READY] == 1);
+    DeleteCriticalSection((CRITICAL_SECTION *)(task + MT_TASK_LOCK));
+    CloseHandle(wake);
+    *(void **)(X4P(MT_TASK)) = saved_task;
+    stats.active = active;
+    boot_mode = saved_mode;
+    mt_nowait = saved_nowait;
+    test_mt_reset();
+    puts("mass traffic begun inside the step: due as X4's own start, byte held after it PASS");
+}
 static void test_mass_traffic_pose(void) {
     unsigned char *site = X4P(MT_POSE_SITE - 14u);
     memcpy(site, "\x45\x33\xc0\x41\x8d\x50\x01\x48\x8b\x0d", 10);

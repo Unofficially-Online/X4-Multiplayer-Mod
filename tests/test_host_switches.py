@@ -63,6 +63,12 @@ class Sorting(unittest.TestCase):
         for name, pattern in switches.SIMULATION.items():
             self.assertIsNotNone(re.compile(pattern), name)
 
+    def test_every_rule_for_the_sector_owners_reaches_the_other_pcs(self):
+        for value in ('all','all@600','far','far@900','near','near@600','494953:1@600','1:1,2:2'):
+            self.assertTrue(switches.allowed('X4MP_SECTOR_OWNER', value), value)
+        for value in ('fa','far@','far,1:1','nea','near@'):
+            self.assertFalse(switches.allowed('X4MP_SECTOR_OWNER', value), value)
+
     def test_no_allowed_value_can_leave_its_place(self):
         """Not one simulation switch takes a path, a command or the end of a Lua string."""
         for name in switches.SIMULATION:
@@ -133,6 +139,16 @@ class Lists(unittest.TestCase):
         for value in ('2', '3'):
             self.assertFalse(switches.allowed('X4MP_PIPE_PATH', value))
         self.assertTrue(switches.allowed('X4MP_PIPE_PATH', '1'))
+
+    def test_the_early_pass_is_one_value_or_its_two_forms_by_client(self):
+        """The forms 1 and 2 of X4MP_PATH_EARLY and X4MP_TRAFFIC_EARLY are the same simulation (the first has a 3, too), 0 is another: never side by side."""
+        for name in ('X4MP_PATH_EARLY', 'X4MP_TRAFFIC_EARLY'):
+            for value in ('0', '1', '2', '1/2', '2/1/2'):
+                self.assertTrue(switches.allowed(name, value))
+            for value in ('4', '0/2', '1/0', '1/', ''):
+                self.assertFalse(switches.allowed(name, value))
+        self.assertTrue(switches.allowed('X4MP_PATH_EARLY', '3') and switches.allowed('X4MP_PATH_EARLY', '1/3'))
+        self.assertFalse(switches.allowed('X4MP_TRAFFIC_EARLY', '3'))
 
     def test_a_long_or_strange_name_does_not_fill_the_log(self):
         self.take({'x' * 5000 + '\n' + str(k): '1' for k in range(50)})
@@ -271,30 +287,41 @@ class Defaults(unittest.TestCase):
         self.assertIn('X4MP_PIPE_HUD="4"', switches.config_lines(joiner))
         self.assertIn('X4MP_PIPE_HUD="1"', switches.config_lines({'X4MP_PIPE_HUD': '1'}))
 
-    def test_the_scripts_run_beside_the_radar_on_every_pc(self):
+    def test_the_scripts_run_beside_the_radar_where_no_sector_is_shared(self):
         """Another simulation than with 0 (a script is told what the radar knew one step before), so the host's list says it."""
-        joiner = {self.RADAR: '0'}
-        sent = switches.host_list(self.rows.append, {})
-        self.assertEqual((sent[self.SCRIPTS], sent[self.RADAR]), ('2', '2'))
-        self.assertIn(self.RADAR + '="2"', switches.config_lines({}))   # the host's own X4
-        switches.take(sent, self.rows.append, joiner)
-        self.assertIn(self.RADAR + '="2"', switches.config_lines(joiner))
-
-    def test_the_radars_default_goes_with_the_scripts_default(self):
-        for rows, env in (({name: value for name, value in switches.DEFAULTS.items() if name != self.SCRIPTS}, {}),
-                          (switches.DEFAULTS, {self.SCRIPTS: '0'})):
-            with mock.patch.object(switches, 'DEFAULTS', {**rows, self.RADAR: '2'}):
-                sent = switches.host_list(self.rows.append, env)
-                self.assertNotIn(self.RADAR, sent)
-                self.assertIn(self.RADAR + '=false', switches.config_lines(env))
+        for host, value in (({}, '0'), ({switches.LOADING: '0'}, '2'), ({'X4MP_SECTOR_OWNER': '0'}, '2'),
+                            ({switches.LOADING: '0', self.RADAR: '0'}, '0'), ({self.RADAR: '2'}, '2')):
+            with self.subTest(host=host):
+                joiner = {self.RADAR: '0' if value == '2' else '2'}
+                sent = switches.host_list(self.rows.append, dict(host))
+                self.assertEqual((sent[self.SCRIPTS], sent[self.RADAR]), ('2', value))
+                self.assertIn(f'{self.RADAR}="{value}"', switches.config_lines(dict(host)))   # the host's own X4
+                switches.take(sent, self.rows.append, joiner)
+                self.assertIn(f'{self.RADAR}="{value}"', switches.config_lines(joiner))
             self.clean()
-        self.assertEqual(switches.host_list(self.rows.append, {self.SCRIPTS: '0', self.RADAR: '2'})[self.RADAR], '2')   # asked for
+        sent = switches.host_list(self.rows.append, {switches.LOADING: '0', self.SCRIPTS: '0'})   # not without the scripts' own
+        self.assertNotIn(self.RADAR, sent)
+
+    def test_a_hit_is_told_by_its_shots_touch_where_no_sector_is_shared(self):
+        name = 'X4MP_HIT_NAMES'   # its short name counts touches that only an owner's PC sees
+        self.assertEqual(switches.host_list(self.rows.append, {})[name], '0')
+        self.assertNotIn(name, switches.host_list(self.rows.append, {switches.LOADING: '0'}))   # the library's own: on
+
+    def test_over_an_old_relay_the_host_and_who_joined_play_with_the_same(self):
+        host, joiner = {}, {}
+        switches.take(json.loads(json.dumps(switches.host_list(self.rows.append, host))), self.rows.append, joiner)
+        self.assertTrue(switches.share_none(joiner))
+        joined = switches.config_lines(joiner)
+        self.clean()
+        self.assertTrue(switches.share_none(host))
+        self.assertEqual(switches.config_lines(host), joined)
+        self.assertIn(self.RADAR + '="2"', joined)
 
     # What this speed version turns on, each part by its own switch: (its name, on, X4's own way or the way before).
     PARTS = (('X4MP_V3_CUTS', '2', '0'), ('X4MP_V3_PROBE', '2', '0'), ('X4MP_OWN_TRIM', '2', '0'),
              ('X4MP_V3_REGISTER', '2', '0'), ('X4MP_FIGHT_GUNS', '70', '6'), ('X4MP_FIGHT_MOVE', '2', '0'),
              ('X4MP_FIGHT_MOVE_STATIONS', '1', '0'), ('X4MP_V3_SCRIPTS', '2', '0'),
-             ('X4MP_REGIONS_DUE', '2', '0'), ('X4MP_V4_RADAR', '2', '0'), ('X4MP_PATH_TIDY', '2', '0'))
+             ('X4MP_LANE_WAYS', '2', '0'), ('X4MP_REGIONS_DUE', '2', '0'), ('X4MP_PATH_TIDY', '2', '0'))
 
     def test_each_speed_part_is_on_and_the_host_alone_turns_it_off_for_everybody(self):
         for name, on, off in self.PARTS:
@@ -319,10 +346,20 @@ class Defaults(unittest.TestCase):
         self.assertNotIn('X4MP_V3_CARRY', switches.host_list(self.rows.append, {}))   # unset: off in the library
 
     def test_a_pcs_own_speed_parts_are_on_and_each_pc_turns_its_own_off(self):
-        name = 'X4MP_V4_MENU'
-        self.assertNotIn(name, switches.host_list(self.rows.append, {name: '0'}))
-        self.assertIn(name + '="2"', switches.config_lines({}))
-        self.assertIn(name + '="0"', switches.config_lines({name: '0'}))
+        """The menus' still parts and the wake of a job thread: what a player sets on his own PC counts there, whatever the host has."""
+        text = (ROOT / 'src/native/rust/engine/perf/stations.rs').read_text(encoding='utf-8')
+        library = dict(re.findall(r'\(c"(X4MP_\w+)", c"(\w+)"\)', re.search(r'(?s)const VALUES: .*?\];', text)[0]))
+        for name, default, other, own in (('X4MP_V4_MENU', '2', '0', '2'), ('X4MP_JOB_WAKE', '0', '1', None)):   # own: the library's
+            with self.subTest(part=name):
+                self.assertEqual(library.get(name), own)
+                sent = switches.host_list(self.rows.append, {name: other})
+                self.assertNotIn(name, sent)
+                self.assertIn(f'{name}="{default}"', switches.config_lines({}))
+                self.assertIn(f'{name}="{other}"', switches.config_lines({name: other}))
+                joiner = {name: other}
+                switches.take(sent, self.rows.append, joiner)
+                self.assertEqual(joiner[name], other)
+            self.clean()
 
     def test_the_hosts_own_value_wins_on_every_pc(self):
         for value in '01':
@@ -337,6 +374,75 @@ class Defaults(unittest.TestCase):
         host = {self.PLACES: '7'}
         self.assertEqual(switches.host_list(self.rows.append, host)[self.PLACES], '2')
         self.assertEqual(host, {})
+
+    # Wave 4's parts and the ship register: how a row of DEFAULTS turns each on and off (None: no row, the library's own
+    # default), and what the library plays with when nobody set anything.
+    ROWS = {
+        'X4MP_FIGHT_GUNS': (None, '6', '70'),    # guns at rest
+        'X4MP_V4_RADAR': ('2', None, None),      # radar one step later
+        'X4MP_V3_SCRIPTS': ('2', None, None),    # AI scripts beside the pass
+        'X4MP_V3_EVENTS': ('2', None, None),     # due events counted and cut
+        'X4MP_V3_CONTACTS': ('1', None, None),   # more questions about radar contacts answered there
+        'X4MP_V3_EVENTS_AHEAD': ('1', None, None),   # the next due events' objects into the cache (off until measured)
+        'X4MP_V3_REGISTER': ('2', None, None),   # far ships only when due
+        'X4MP_SECTOR_OWNER': ('near@600', None, None),   # sector sharing
+        'X4MP_SECTOR_LACKS': ('1', None, None),  # what a PC lacks of a turn it says
+        'X4MP_SECTOR_LESS': ('46', None, None),  # the owners' own work the shorter way
+        'X4MP_SECTOR_HELPERS': ('3', None, None),   # an owned sector's ships on helper threads
+    }
+
+    def test_each_part_is_turned_on_and_off_by_the_launcher_alone_and_the_same_on_every_pc(self):
+        text = (ROOT / 'src/native/rust/engine/perf/stations.rs').read_text(encoding='utf-8')
+        library = dict(re.findall(r'\(c"(X4MP_\w+)", c"(\w+)"\)', re.search(r'(?s)const VALUES: .*?\];', text)[0]))
+        for name, (on, off, own) in self.ROWS.items():
+            self.assertEqual(library.get(name), own, name)
+            for row in (on, off):
+                rows = {other: value for other, value in switches.DEFAULTS.items() if other != name}
+                rows.update({name: row} if row is not None else {})
+                word = f'{name}="{row}"' if row is not None else f'{name}=false'   # false: the library's own default
+                host, joiner = {}, {name: 'another value'}
+                with self.subTest(part=name, row=row), mock.patch.object(switches, 'DEFAULTS', rows):
+                    sent = json.loads(json.dumps(switches.host_list(self.rows.append, host)))
+                    self.assertEqual(sent.get(name), row)
+                    self.assertRegex(switches.config_lines(host), rf'[{{,]{re.escape(word)}[,}}]')
+                    switches.take(sent, self.rows.append, joiner)
+                    self.assertRegex(switches.config_lines(joiner), rf'[{{,]{re.escape(word)}[,}}]')
+                    self.assertEqual(joiner.get(name), row)
+                self.clean()
+
+    def test_the_radars_default_goes_with_the_scripts_default(self):
+        self.assertEqual(switches.DEFAULTS[self.RADAR], '0')   # off with shared sectors until the radar's results are compared there
+        both = {**switches.DEFAULTS, self.RADAR: '2'}
+        for rows, env in (({name: value for name, value in both.items() if name != self.SCRIPTS}, {}),
+                          (both, {self.SCRIPTS: '0'})):
+            with mock.patch.object(switches, 'DEFAULTS', rows):
+                sent = switches.host_list(self.rows.append, env)
+                self.assertNotIn(self.RADAR, sent)
+                self.assertIn(self.RADAR + '=false', switches.config_lines(env))
+            self.clean()
+        self.assertEqual(switches.host_list(self.rows.append, {self.SCRIPTS: '0', self.RADAR: '2'})[self.RADAR], '2')   # asked for
+
+    def test_the_sectors_are_shared_out_with_the_pages_loading_and_the_same_on_every_pc(self):
+        self.assertTrue(switches.SHARING <= set(switches.DEFAULTS))
+        joiner = {}
+        sent = switches.host_list(self.rows.append, {})
+        self.assertEqual({name: sent.get(name) for name in switches.SHARING},
+                         {name: switches.DEFAULTS[name] for name in switches.SHARING})
+        switches.take(sent, self.rows.append, joiner)
+        self.assertIn('X4MP_SECTOR_OWNER="near@600"', switches.config_lines(joiner))
+        self.clean()
+        for host in ({switches.LOADING: '0'}, {'X4MP_SECTOR_OWNER': '0'}):   # the page's switch, and the host's own word
+            joiner = {'X4MP_SECTOR_OWNER': 'near@600'}
+            with self.subTest(host=host):
+                sent = switches.host_list(self.rows.append, dict(host))
+                self.assertEqual({name: sent[name] for name in switches.SHARING if name in sent},
+                                 {**switches.UNSHARED, **{name: value for name, value in host.items() if name in switches.SHARING}})
+                switches.take(sent, self.rows.append, joiner)
+                self.assertNotIn('near@600', switches.config_lines(joiner))
+                self.assertIn('X4MP_OWN_SNAP_WALK=false', switches.config_lines(joiner))
+            self.clean()
+        by_hand = switches.host_list(self.rows.append, {switches.LOADING: '0', 'X4MP_SECTOR_OWNER': 'far@900'})
+        self.assertEqual((by_hand['X4MP_SECTOR_OWNER'], by_hand['X4MP_SECTOR_PARTS']), ('far@900', '128'))
 
     def test_a_joiner_plays_without_it_when_the_host_does(self):
         """A host whose list has no such name plays with the library's default: this PC's own must not differ."""

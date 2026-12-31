@@ -8,8 +8,9 @@ use x4::data::physics_scene;
 
 use super::c_api;
 use super::state::STATE;
-use super::table_latch::{self, entry_assign, point_read, points_count};
+use super::table_latch::{self, entry_assign, holders, point_read, points_count};
 use super::types::*;
+use crate::perf::sector_owner::{left_out, rides};
 
 /// The scene's anchor zone, read as C's volatile load of scene+0x40.
 fn anchor_of(scene: Address) -> Address {
@@ -40,8 +41,9 @@ pub fn anchor_set(entry: &Entry) {
     STATE.rebases.set(STATE.rebases.get().wrapping_add(u64::from(rebase)));
 }
 
-/// A is about to go to sector `next`: when another latched view point is still in A's anchor sector (which the
-/// table does not hold), A is pinned to it instead (C's vsc_a_pin_from).
+/// A is about to go to sector `next`: when another who holds a scene is still in A's anchor sector (which the
+/// table does not hold), A is pinned to it instead (C's vsc_a_pin_from). With nobody there it is pinned, too, while the sector is
+/// another PC's and something stands in A (`left_out::home_rests`): held by nobody, until it is empty.
 pub fn a_pin_from(scene: Address, next: Address) -> bool {
     let now = anchor_of(scene);
     let was = if now.is_null() { Address::NULL } else { c_api::ancestor(now, SECTOR) };
@@ -52,12 +54,18 @@ pub fn a_pin_from(scene: Address, next: Address) -> bool {
     if next.is_null() || was == next || tabled {
         return false;
     }
-    for i in 1..points_count() {
-        let Some(point) = point_read(i) else { continue };
+    let holders = holders();
+    for i in 1..holders.count {
+        let Some(point) = holders.read(i) else { continue };
         if c_api::ancestor(point, SECTOR) != was {
             continue;
         }
         entry_assign(&STATE.a, point, i as u32, was);
+        STATE.pins.bump();
+        return true;
+    }
+    if left_out::home_rests(was, table_latch::scene_empty(scene)) {
+        entry_assign(&STATE.a, Address::NULL, 0, was);
         STATE.pins.bump();
         return true;
     }
@@ -66,7 +74,8 @@ pub fn a_pin_from(scene: Address, next: Address) -> bool {
 
 /// A pinned by the sector of `zone` (C's vsc_a_pin).
 fn a_pin(scene: Address, zone: Address) -> bool {
-    let next = if zone.is_null() { Address::NULL } else { c_api::ancestor(zone, SECTOR) };
+    let sector = if zone.is_null() { Address::NULL } else { c_api::ancestor(zone, SECTOR) };
+    let next = if zone.is_null() || !sector.is_null() { sector } else { rides::place_of(zone) };
     a_pin_from(scene, next)
 }
 
@@ -110,14 +119,33 @@ pub fn refresh_hold() -> bool {
     STATE.armed.is_set() && !STATE.installed.is_set() && c_api::join_tick_base() == 0
 }
 
+/// The super highways' scenes, for the view points just latched (C's vsc_rides_latch). Not once the world is going: the view
+/// points go with it, so a highway with a scene seems left, and its ships would be walked while X4 frees them.
+pub fn rides_latch(joins: bool) {
+    if c_api::world_gone() != 0 {
+        return;
+    }
+    let points: [Address; rides::RIDES] = core::array::from_fn(|i| {
+        if i < points_count() { point_read(i).unwrap_or(Address::NULL) } else { Address::NULL }
+    });
+    let anchor = |scene, point| {
+        let own = Entry::empty();
+        own.scene.set(scene);
+        own.point.set(point);
+        anchor_set(&own);
+    };
+    rides::latch(&points, joins, anchor);
+}
+
 /// view_points' latch, before its attention refresh: the table and the anchors for the view points just latched
 /// (C's vsc_before_refresh).
 pub fn before_refresh(tick: u64) {
-    if !STATE.armed.is_set()
-        || !STATE.created.is_set()
-        || STATE.active.load(Ordering::SeqCst) == 0
-        || c_api::view_count() == 0
-    {
+    if !STATE.armed.is_set() || !STATE.created.is_set() || STATE.active.load(Ordering::SeqCst) == 0 {
+        return;
+    }
+    // Before all else: who flies on a super highway is seen on every PC, whatever this PC's own player does.
+    rides_latch(false);
+    if c_api::view_count() == 0 {
         return;
     }
     let first = c_api::view_point(0);

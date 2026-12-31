@@ -1,6 +1,6 @@
 //! One dedicated thread, one outstanding Move. The caller publishes a job before waking the
 //! helper and never reuses either slot before the matching acknowledgement.
-use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicBool, AtomicU32};
 
 use x4::thread::{self, Handle, WAIT_FOREVER, WAIT_SIGNALLED};
@@ -68,9 +68,14 @@ fn serve_loop(run: impl Fn() -> Option<Span>) -> u32 {
             return 1;
         }
         if !READY.swap(false, Acquire) {
-            return u32::from(!STOP.load(Acquire));
+            if STOP.load(Acquire) {
+                return 0;
+            }
+            continue; // claimed inline by the main thread before this worker woke
         }
-        let Some(span) = run() else { return 1 };
+        crate::perf::helpers::flight_add(1);
+        let span = x4::guard::finally(&run, || crate::perf::helpers::flight_sub(1));
+        let Some(span) = span else { return 1 };
         OUTPUT.set(Some(span));
         DONE.store(true, Release);
         if !events.reply.set() {
@@ -150,6 +155,11 @@ fn signal() -> bool {
     }
     READY.store(false, Release);
     false
+}
+
+/// Claim an unstarted UI move back for inline execution on the main thread (`X4MP_HELPER_POOL` bit 8).
+pub(super) fn take() -> Option<(Context, Address, bool)> {
+    if READY.compare_exchange(true, false, AcqRel, Relaxed).is_ok() { INPUT.get() } else { None }
 }
 
 /// Do not repeat an accepted Move even if the worker died in X4.

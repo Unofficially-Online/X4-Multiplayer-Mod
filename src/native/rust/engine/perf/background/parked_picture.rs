@@ -45,6 +45,7 @@ pub(super) fn window_join(tick: u64, run: fn(usize, usize)) -> Option<(u64, u64)
 
 /// Only the ordinary joined path may borrow, with no generation in flight.
 pub(crate) fn before_wait() {
+    crate::perf::particles_early::in_the_wait();
     if picture::wait::enabled()
         && super::active()
         && super::healthy()

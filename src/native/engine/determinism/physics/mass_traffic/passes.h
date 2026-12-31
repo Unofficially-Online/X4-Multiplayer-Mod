@@ -66,6 +66,17 @@ static int mt_worker_parked(void) {
     return InterlockedCompareExchange64(&mt_worker_waits, 0, 0) >
            InterlockedCompareExchange64(&mt_worker_wakes, 0, 0);
 }
+/* perf/sector_owner/pictures.rs: with sector owners each zone of the traffic pass draws from a word of its
+ * own, made of the step's seed (0: none). How often they drew; UINT64_MAX: they had none. */
+#ifdef X4_RUST_BRIDGE
+extern uint64_t x4sown_pictures_next(uint64_t seed, uint64_t word);
+#else
+static uint64_t x4sown_pictures_next(uint64_t seed, uint64_t word) {
+    (void)seed;
+    (void)word;
+    return UINT64_MAX;
+}
+#endif
 /* The pass thread is idle: the pass's draws and, in sync, the next pass's seed. */
 static int mt_rng_point(mt_pass *p, uint64_t tick) {
     int sync = p->mode == MT_SYNC;
@@ -79,9 +90,11 @@ static int mt_rng_point(mt_pass *p, uint64_t tick) {
     if (!read_local(p->slot + X4_OFF_THREAD_STATE_RNG_STATE, &word, 8)) {
         return sync ? mt_fail(p == &mt_region ? "region_thread_word" : "thread_word") : 1;
     }
-    uint64_t from = sync ? p->seed : p->word;
+    const uint64_t from = sync ? p->seed : p->word;
+    const uint64_t seed = sync ? lockstep_seed(p->domain, tick, 0, 0, 0, 0) : 0;
+    const uint64_t zones = p == &mt_region ? UINT64_MAX : x4sown_pictures_next(seed, word);
     if (sync ? p->seeded : p->sampled) {
-        uint64_t d = render_rng_distance(from, word);
+        uint64_t d = zones == UINT64_MAX ? render_rng_distance(from, word) : zones;
         if (d == UINT64_MAX) {
             ++p->draws_unknown;
         } else {
@@ -92,7 +105,7 @@ static int mt_rng_point(mt_pass *p, uint64_t tick) {
     p->word = word;
     p->sampled = 1;
     if (sync) {
-        p->seed = lockstep_seed(p->domain, tick, 0, 0, 0, 0);
+        p->seed = seed;
         memcpy(p->slot + 0x318, &p->seed, 8);
         p->seeded = 1;
         ++p->seeds;

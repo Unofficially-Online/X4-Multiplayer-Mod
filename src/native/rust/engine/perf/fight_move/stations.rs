@@ -22,8 +22,9 @@ use x4::data::{
 };
 use x4::{Address, Row, image, mem, os, patch};
 
-use super::batch::{self, What};
+use super::batch::{self, Both, What};
 use super::later::{self, Kind, later};
+use super::owned;
 use crate::determinism::physics::body_pose::dock_leaving;
 use crate::perf::walk_root::Move;
 use crate::perf::{ab, switches};
@@ -75,17 +76,17 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 /// This step's walk lists stations.
 static ON: AtomicBool = AtomicBool::new(false);
 /// Stations run in batches.
-static RUN: AtomicU64 = AtomicU64::new(0);
+static RUN: Both = Both::new();
 /// Their time, all threads added up (one walk of `later::TIMED_EVERY`, times that number).
 static TIME: AtomicU64 = AtomicU64::new(0);
 /// The longest of the timed ones: a batch takes at least that long.
 static LONGEST: AtomicU64 = AtomicU64::new(0);
 /// Docks listed for after the batch.
-static BAYS: AtomicU64 = AtomicU64::new(0);
+static BAYS: Both = Both::new();
 /// Ships in docks listed for after the batch.
-static LEAVING: AtomicU64 = AtomicU64::new(0);
+static LEAVING: Both = Both::new();
 /// Stations a player is near: they stayed in the walk.
-static CLOSE: AtomicU64 = AtomicU64::new(0);
+static CLOSE: Both = Both::new();
 
 /// The switch, from the environment on first use.
 fn mode() -> u32 {
@@ -175,8 +176,8 @@ pub(super) fn restore() -> bool {
 
 /// A station's item, on whatever thread took it.
 pub(super) fn run(this: Opaque) {
-    RUN.fetch_add(1, Relaxed);
-    if !later::timed() {
+    RUN.add(1);
+    if owned::sector() != 0 || !later::timed() {
         return x4_move(CONTAINER_MOVE)(this);
     }
     let start = os::now_ns();
@@ -193,9 +194,9 @@ fn attention(object: usize) -> i32 {
 
 /// A station's or a building storage's Move: listed, or X4's.
 extern "C" fn station_move(this: Opaque) {
-    if ON.load(Acquire) && batch::collecting() {
+    if ON.load(Acquire) && batch::collecting() && (owned::sector() == 0 || owned::stations()) {
         if attention(this.value()) > NEAR {
-            CLOSE.fetch_add(1, Relaxed);
+            CLOSE.add(1);
         } else if batch::collect(this, What::Station) {
             return;
         }
@@ -241,7 +242,7 @@ extern "C" fn bay_move(this: Opaque) {
         && (dock.offset(docking_bay::STATE).load_plain::<u32>() == AWAITS || ship_outside(dock))
         && later(Kind::Bay, this.value(), 0)
     {
-        BAYS.fetch_add(1, Relaxed);
+        BAYS.add(1);
         return;
     }
     x4_move(BAY_MOVE)(this);
@@ -284,7 +285,7 @@ pub(crate) fn leaving(ship: Opaque) -> bool {
         return false;
     }
     let listed = later(Kind::Ship, ship.value(), 0);
-    LEAVING.fetch_add(u64::from(listed), Relaxed);
+    LEAVING.add(listed.into());
     listed
 }
 
@@ -295,12 +296,20 @@ pub(super) fn fields(row: &mut Row<'_>) {
     }
     row.u64("fm_st_in", u64::from(ARMED.load(Relaxed)));
     row.u64("fm_st_failed", u64::from(FAILED.load(Relaxed)));
-    row.u64("fm_st_n", RUN.load(Relaxed));
+    row.u64("fm_st_n", RUN.common());
     row.u64("fm_st_ns", TIME.load(Relaxed));
     row.u64("fm_st_long_ns", LONGEST.load(Relaxed));
-    row.u64("fm_st_near", CLOSE.load(Relaxed));
-    row.u64("fm_st_bays", BAYS.load(Relaxed));
-    row.u64("fm_st_leaving", LEAVING.load(Relaxed));
+    row.u64("fm_st_near", CLOSE.common());
+    row.u64("fm_st_bays", BAYS.common());
+    row.u64("fm_st_leaving", LEAVING.common());
+}
+
+/// Fields sown_oh_st_*.
+pub(super) fn own_fields(row: &mut Row<'_>) {
+    row.u64("sown_oh_st_n", RUN.own());
+    row.u64("sown_oh_st_near", CLOSE.own());
+    row.u64("sown_oh_st_bays", BAYS.own());
+    row.u64("sown_oh_st_leaving", LEAVING.own());
 }
 
 #[cfg(test)]

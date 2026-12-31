@@ -885,6 +885,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_fence_ticks_on), int
 _Static_assert(_Generic(&(join_fence_ticks_on), volatile int *: 1, default: 0) == 0, "c_api.rs state join_fence_ticks_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_storage_ticks_on), int), "c_api.rs state join_storage_ticks_on: not the C type");
 _Static_assert(_Generic(&(join_storage_ticks_on), volatile int *: 1, default: 0) == 0, "c_api.rs state join_storage_ticks_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_world_walk_only), int), "c_api.rs state join_world_walk_only: not the C type");
+_Static_assert(_Generic(&(join_world_walk_only), volatile int *: 1, default: 0) == 0, "c_api.rs state join_world_walk_only: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_world_skip_path), int), "c_api.rs state join_world_skip_path: not the C type");
+_Static_assert(_Generic(&(join_world_skip_path), volatile int *: 1, default: 0) == 0, "c_api.rs state join_world_skip_path: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_world_narrow), int), "c_api.rs state join_world_narrow: not the C type");
+_Static_assert(_Generic(&(join_world_narrow), volatile int *: 1, default: 0) == 0, "c_api.rs state join_world_narrow: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_undk_equal), uint64_t), "c_api.rs state join_undk_equal: not the C type");
 _Static_assert(_Generic(&(join_undk_equal), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_undk_equal: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_undk_missing), uint64_t), "c_api.rs state join_undk_missing: not the C type");
@@ -1347,6 +1353,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_engr_type), int (uns
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_engr_cmp), int (const void *a, const void *b)), "c_api.rs function join_engr_cmp: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_capture_engr), void (join_tables *t)), "c_api.rs function join_capture_engr: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_admit_engr), void (const join_tables *s, const join_tables *mine)), "c_api.rs function join_admit_engr: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_turt_is), int (unsigned char *o)), "c_api.rs function join_turt_is: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_turt_cmp), int (const void *a, const void *b)), "c_api.rs function join_turt_cmp: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_capture_turt), void (join_tables *t)), "c_api.rs function join_capture_turt: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_admit_turt), void (const join_tables *s, const join_tables *mine)), "c_api.rs function join_admit_turt: not the C prototype");

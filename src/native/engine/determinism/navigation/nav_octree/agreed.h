@@ -22,7 +22,7 @@ static int noct_enumerate(unsigned char *cache) {
     int ok = 1;
     EnterCriticalSection(sets);
     for (unsigned flag = 0; flag < 2 && ok; flag++) {
-        unsigned char *set = cache + (flag ? 0x350u : 0x310u), *node = NULL;
+        unsigned char *set = noct_requests(cache, flag), *node = NULL;
         uint64_t count = 0;
         if (!created_read(set + X4_OFF_X4_POOLED_TREE_COUNT, &count, 8) ||
             !created_read(set + X4_OFF_X4_POOLED_TREE_FIRST, &node, 8) || count > NOCT_RECORDS) {
@@ -77,10 +77,6 @@ static int noct_enumerate(unsigned char *cache) {
     }
     return ok ? 1 : noct_fail("request_sets");
 }
-typedef struct {
-    uint64_t key, portable, gen;
-    unsigned klass;
-} noct_fresh_entry;
 static int noct_fresh_order(const void *a, const void *b) {
     const noct_fresh_entry *x = a, *y = b;
     if (x->klass != y->klass) {
@@ -132,16 +128,40 @@ static int noct_assign(uint64_t tick) {
             }
             continue;
         }
-        list[n++] = (noct_fresh_entry){r->key, portable, r->gen, klass};
+        if (noct_was_absent(portable, klass, r->key & 1u)) { /* all others have its number and do not ask */
+            --noct_requested;
+            noct_told_late(r->key);
+            continue;
+        }
+        list[n++] = (noct_fresh_entry){r->key, portable, r->gen, klass, 0};
     }
     noct_fresh_count = 0;
+    for (unsigned i = 0; i < noct_named_count; i++) { /* told by an owner: a number on every PC, also without the object */
+        const noct_fresh_entry *own = &noct_named[i];
+        const noct_record *r = noct_find(own->key);
+        unsigned at = 0;
+        while (at < n && (list[at].klass != own->klass || list[at].portable != own->portable ||
+                          ((list[at].key ^ own->key) & 1u))) {
+            ++at;
+        }
+        if (at == n && n < NOCT_FRESH) {
+            list[n++] = (noct_fresh_entry){own->key, own->portable, r ? r->gen : 0, own->klass, 0};
+        }
+        if (at < n) {
+            list[at].told = 1;
+        }
+    }
+    noct_named_count = 0;
     qsort(list, n, sizeof(*list), noct_fresh_order);
     for (unsigned i = 0; i < n; i++) {
         if (noct_next_index - noct_shown_index >= NOCT_ORDER) {
             return noct_fail("order_full");
         }
         noct_record *r = noct_find(list[i].key);
-        r->index = noct_next_index + 1;
+        if (r) {
+            r->index = noct_next_index + 1;
+        }
+        noct_order_told[noct_next_index & (NOCT_ORDER - 1)] = list[i].told;
         *noct_entry(noct_next_index) = (noct_order_entry){
                 .key = list[i].key, .gen = list[i].gen, .assigned = tick, .agreed = 0, .shown = 0};
         noct_keys_hash =
@@ -167,6 +187,7 @@ static int noct_report_text(char *out, size_t cap) {
         while (noct_local_w < noct_next_index && noct_index_done(noct_local_w)) {
             ++noct_local_w;
         }
+        noct_reports_short += noct_is_short(noct_local_w);
         uint32_t w = (uint32_t)noct_local_w;
         memcpy(bytes, &w, 4);
         for (unsigned b = 0; b < NOCT_REPORT_BITS && noct_local_w + 1 + b < noct_next_index; b++) {

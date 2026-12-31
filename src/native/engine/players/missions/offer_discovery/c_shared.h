@@ -15,6 +15,11 @@ static DWORD ofd_thread;
 static volatile LONG64 ofd_asked, ofd_own, ofd_passes, ofd_listed_count, ofd_refused;
 /* Tests' stand-ins: in place of the trampoline and X4's two predicates. */
 static ofd_fn ofd_original_test, ofd_ancestor_test, ofd_seen_test;
+static ofd_add_fn ofd_add_test;
+/* In place of perf/sector_owner/come_near: who tells of a new offer (0 every PC, 1 this one, 2 another; -1: ask
+ * it), and who hears of those this PC tells of. */
+static int ofd_teller_test = -1;
+static void (*ofd_tell_test)(unsigned k, const uint64_t *ids, unsigned n);
 static int ofd_frame_test = -1; /* >= 0: pslot_frame_thread()'s answer */
 static int (*ofd_scope_test)(unsigned k, int enter); /* in place of pslot_enter / pslot_leave */
 /* Whose offer this is, answered by a test in place of mission_owners' rule. */

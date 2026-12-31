@@ -118,7 +118,7 @@ fn slots_known(id: u64) -> bool {
     c::skip_built(model_read::fold(hash, u64::from(GENERATE)))
 }
 
-/// Sites 11 to 14 tell the scripts of a new floor plan. The session heard of a known one long ago.
+/// Sites 11 to 16 tell the scripts of a new floor plan. The session heard of a known one long ago.
 pub fn slots_post(object: Opaque, event: Opaque, time: f64, at_once: u8) -> u64 {
     if !event.is_null() && c::skip_count.get() != 0 {
         let at = Address::new(event.value());

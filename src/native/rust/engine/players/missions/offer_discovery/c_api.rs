@@ -12,7 +12,7 @@ use x4::hook::Code;
 use x4::mem::Plain;
 use x4::{Address, CText};
 
-use super::discovery_pass::pass;
+use super::discovery_pass::{find_out, pass};
 use super::entry_install::{install, intact, pins, restore};
 use super::lua_export;
 use super::offer_listed::{dispatch, map_mission, player};
@@ -163,6 +163,21 @@ pub fn probe_frame() -> bool {
     probe_frame_c() != 0
 }
 
+/// X4 puts the offer `id` into `player`'s memory and says so: whether it was new (or a test's stand-in).
+pub fn add(player: Address, id: &u64) -> u8 {
+    add_c(player, id)
+}
+
+/// A test takes the offers `ids` that are new to slot `k`'s player; false: there is no test.
+pub fn tell_test(k: u32, ids: &[u64]) -> bool {
+    tell_test_c(k, ids.as_ptr(), ids.len() as c_uint) != 0
+}
+
+/// ofd_find_out for C: 1 it was new, 0 it was not, -1 nobody was there to find it.
+fn find_out_c(k: c_uint, id: u64) -> c_int {
+    find_out(k, id).map_or(-1, flag)
+}
+
 /// ofd_entry for C: the entry as an address.
 fn entry_c(entry: *mut c_void) -> u8 {
     dispatch(Address::new(entry as usize))
@@ -182,6 +197,7 @@ x4::c_api! {
         fn ofd_restore() = restore();
         fn ofd_intact() -> c_int = flag(intact());
         fn ofd_pass(tick: u64) = pass(tick);
+        fn ofd_find_out(k: c_uint, id: u64) -> c_int = find_out_c(k, id);
         fn ofd_pins() -> c_int = flag(pins());
         fn ofd_player() -> *mut u8 = player().as_c();
         fn ofd_status(out: *mut c_char, cap: usize) -> c_int = row_part(out, cap, status);
@@ -221,6 +237,11 @@ x4::c_api! {
         fn ancestor(entry: Address) -> u8 =
             "(ofd_ancestor_test ? ofd_ancestor_test : (ofd_fn)(void *)(X4P(OFD_ANCESTOR)))(entry)";
         fn seen(entry: Address) -> u8 = "(ofd_seen_test ? ofd_seen_test : (ofd_fn)(void *)(X4P(OFD_SEEN)))(entry)";
+        fn add_c(player: Address, id: *const u64) -> u8 =
+            "(ofd_add_test ? ofd_add_test : (ofd_add_fn)(void *)(X4P(OFD_ADD)))(player, id, 1)";
+        fn teller_test() -> c_int = "ofd_teller_test";
+        fn tell_test_c(k: c_uint, ids: *const u64, n: c_uint) -> c_int =
+            "ofd_tell_test ? (ofd_tell_test(k, ids, n), 1) : 0";
         fn call_is_class(is_class: Address, place: Address, klass: c_uint) -> u8 =
             "((ofd_class_fn)(void *)is_class)(place, klass)";
         fn call_has(has: Address, memory: Address, id: u64) -> u8 = "((ofd_has_fn)(void *)has)(memory, id)";

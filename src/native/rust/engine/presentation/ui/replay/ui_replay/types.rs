@@ -230,14 +230,16 @@ pub struct QueueAlias {
     pub real: u32,
     /// The slot's applied creates when it was numbered.
     pub seq: u32,
-    /// C's tail padding, zeroed explicitly.
+    /// C's padding before `name`, zeroed explicitly.
     pub tail: u32,
+    /// The name of the order X4 made, where sectors have owners (C's x4sown_order_name); this twin has none yet: 0.
+    pub name: u64,
 }
 
 impl QueueAlias {
     /// A cleared alias.
     pub const EMPTY: QueueAlias =
-        QueueAlias { slot: 0, pad: 0, ctl: 0, predicted: 0, real: 0, seq: 0, tail: 0 };
+        QueueAlias { slot: 0, pad: 0, ctl: 0, predicted: 0, real: 0, seq: 0, tail: 0, name: 0 };
 }
 
 /// One captured event of this client's queue (C's uirep_event).

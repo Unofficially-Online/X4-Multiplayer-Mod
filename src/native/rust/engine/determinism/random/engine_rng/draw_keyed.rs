@@ -8,6 +8,7 @@ use x4::{Address, gate, lockstep};
 use super::c_api::{self, DrawFn};
 use super::state::{STATE, bump};
 use super::types::{DOMAIN, KEY_NONE, LOAD_STREAM, PHASE_ADMITTED, PHASE_LOADING};
+use crate::perf::sector_owner::able;
 
 /// The frame of a keyed draw as (tick, stream): an admitted frame (its tick, stream 0) or the snapshot's load
 /// (tick 0, the load's stream, counted); None for any other frame.
@@ -96,7 +97,10 @@ fn keyed(draw: DrawFn, word: Option<Word<u64>>, range: f32, ship: Address, tick:
     draw(&mut state, range)
 }
 
-/// The trampoline's target: X4's Random::FloatRange, keyed.
+/// The trampoline's target: X4's Random::FloatRange, keyed. X4 has just worked out what `ship` can do, and draws for when it
+/// does so next.
 pub fn draw(word: Option<Word<u64>>, range: f32, ship: Address) -> f32 {
-    run(random::function::FLOAT_RANGE.as_c_fn(), word, range, ship)
+    let drawn = run(random::function::FLOAT_RANGE.as_c_fn(), word, range, ship);
+    able::worked_out(ship);
+    drawn
 }

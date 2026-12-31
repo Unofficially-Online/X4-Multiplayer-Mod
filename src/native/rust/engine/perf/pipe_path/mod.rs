@@ -19,6 +19,7 @@
 //! ships meanwhile are kept too, and stand behind the pass's own in X4's list (orders_keep.rs).
 //! Mode 4 is not a value of the switch: X4MP_V3_SCRIPTS (perf/v3_scripts) uses all of this with X4's AI scripts beside the
 //! pass instead of Move; the join comes right behind them, still in path_release. The two switches exclude each other.
+//! Mode 5 neither: X4MP_PATH_EARLY (early.rs) uses it for the next step's pass, beside this step's menus and picture.
 //! X4MP_AB=n X4MP_AB_OF=pipe_path (perf/ab, not staggered) turns 2 into 1 for whole halves of the game, at the same
 //! steps on every client: 2 and 1 are not the same simulation, so no client may change alone.
 //! X4MP_TEST_JOIN_JITTER=1 (jitter.rs): that client's pass is late by up to 2 ms twice a pass: the late helper's test.
@@ -30,9 +31,9 @@
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use x4::data::thread_state;
+use x4::data::{pathing_manager, thread_state};
 use x4::thread::Handle;
-use x4::{Address, Cell, Row, gate, os, tls};
+use x4::{Address, Cell, Row, gate, image, os, tls};
 
 use super::ab::{self, Change};
 use super::{switches, v3_scripts};
@@ -42,16 +43,21 @@ use crate::determinism::navigation::path_parallel::{
 use crate::determinism::navigation::path_stamp::publication::{self, Layout};
 use crate::determinism::navigation::path_transforms;
 
+pub(crate) mod drawn;
+pub(crate) mod early;
+pub(crate) mod early_player;
 pub(crate) mod inputs_probe;
 pub(crate) mod jitter;
 mod orders_keep;
 pub(crate) mod place_writes;
+mod radar_beside;
 pub(crate) mod reads_probe;
 pub(crate) mod stand;
 mod state_writes;
 mod weapon_writes;
 pub(crate) mod writers;
 
+pub(crate) use early::parse as one_or_two;
 pub(crate) use writers::{before_lock, before_player_write, before_scope};
 
 /// Off.
@@ -65,6 +71,8 @@ const ON: u32 = 2;
 const STAND: u32 = 3;
 /// Kept, joined at the release behind the AI scripts (X4MP_V3_SCRIPTS).
 const SCRIPTS: u32 = 4;
+/// Kept, the next step's pass beside this step's menus and picture (X4MP_PATH_EARLY, `early`).
+const EARLY: u32 = 5;
 /// The gate's stop for a refused walk (path_determinism's).
 const STOP_WALK: u32 = 79;
 /// The gate's stop for a refused hand-over (path_parallel's).
@@ -174,6 +182,17 @@ fn asked(own: Option<u32>, scripts: Option<bool>) -> Result<u32, &'static str> {
     }
 }
 
+/// X4MP_PATH_EARLY with the two others: it takes the machinery only while they are off.
+fn with_early(other: Result<u32, &'static str>, early: Option<u32>) -> Result<u32, &'static str> {
+    match (other, early) {
+        (_, None) => Err("early_value"),
+        (other, Some(OFF)) => other,
+        (Ok(OFF), Some(_)) => Ok(EARLY),
+        (Ok(_), Some(_)) => Err("early_other"),
+        (Err(why), Some(_)) => Err(why),
+    }
+}
+
 /// `name` is set to 1.
 fn one(name: &core::ffi::CStr) -> bool {
     let mut value = [0; 4];
@@ -203,17 +222,20 @@ pub(crate) fn arm(boundary: bool) {
     writes_probe::arm();
     let mut value = [0; 4];
     let length = switches::setting(c"X4MP_PIPE_PATH", &mut value);
-    let asked = asked(parse(length, value[0]), v3_scripts::asked());
+    let early = early::asked();
+    let asked = with_early(asked(parse(length, value[0]), v3_scripts::asked()), early);
+    early::reset();
     let refused = match asked {
         Err(why) => why,
         Ok(OFF) => "",
         Ok(_) if DUE.load(Acquire) => "due",
-        Ok(ON..) if !boundary => "boundary",
+        Ok(ON..=SCRIPTS) if !boundary => "boundary",
         Ok(_) if !publication::check() || !clock_check() => "check",
         Ok(_) if !late_commands::arm(true) => "commands",
         Ok(_) if !posts_keep::arm() => "posts",
         Ok(ON..) if !orders_keep::arm() => "orders",
         Ok(mode @ ON..) if !writers::arm(mode >= STAND, mode == STAND) => "writers",
+        Ok(EARLY) if !early::arm(early.unwrap_or(OFF)) => "entries",
         Ok(mode) => v3_scripts::arm_radar(mode == SCRIPTS),
     };
     let mode = if refused.is_empty() { asked.unwrap_or(OFF) } else { OFF };
@@ -260,7 +282,7 @@ fn over() -> bool {
 
 /// Move's writers and the taking of orders are ours or X4's (the tick check).
 pub(crate) fn owned() -> bool {
-    writers::owned() && orders_keep::owned() && v3_scripts::owned()
+    writers::owned() && orders_keep::owned() && v3_scripts::owned() && early::owned()
 }
 
 /// The layout is announced only when the pass can no longer fall back to X4's inline one: with the switch on the
@@ -269,16 +291,16 @@ pub(crate) fn late_layout() -> bool {
     KEEP.load(Acquire)
 }
 
-/// X4's Move of the ships runs beside this step's pass. Not so when only the scripts do (X4MP_V3_SCRIPTS): what they
-/// change and the pass reads waits for it, and their orders are kept to the join.
+/// X4's Move of the ships runs beside this step's pass. Not so when only the scripts do (X4MP_V3_SCRIPTS), or the
+/// menus (X4MP_PATH_EARLY): what they change and the pass reads waits for it, and their orders are kept to the join.
 pub(crate) fn move_beside() -> bool {
-    late_layout() && MODE.load(Acquire) != SCRIPTS
+    late_layout() && MODE.load(Acquire) < SCRIPTS
 }
 
 /// path_release, right before the release of an admitted step's pass.
 pub(crate) fn before_release() {
     let mode = MODE.load(Acquire);
-    if mode == OFF {
+    if mode == OFF || (mode == EARLY && !early::out()) {
         return;
     }
     if mode == SCRIPTS && v3_scripts::no_place() {
@@ -292,7 +314,7 @@ pub(crate) fn before_release() {
         return;
     }
     // The scripts' place follows their own switch alone: a comparison of this station never moves them.
-    let swap = mode == SCRIPTS || (mode >= ON && ab::on(Change::PipePath));
+    let swap = mode == SCRIPTS || (mode >= ON && mode != EARLY && ab::on(Change::PipePath));
     SWAP.store(swap, Relaxed);
     END_NS.store(0, Relaxed);
     reads_probe::before_release();
@@ -301,6 +323,9 @@ pub(crate) fn before_release() {
     }
     leavers_alone::step_begins();
     KEEP.store(true, Release);
+    if mode == EARLY {
+        early_begins();
+    }
 }
 
 /// path_release, the pass released: true when it is joined at the swap; the join is due from now on.
@@ -315,6 +340,25 @@ pub(crate) fn begin(manager: Address) -> bool {
     PENDING.set(Some(Pending { manager, tick: gate::tick(), clock: ReleaseClock::read(block) }));
     DUE.store(true, Release);
     true
+}
+
+/// An early pass is about to be released (`early`): its join is due from here on, for the writers' waits and a stop.
+fn early_begins() {
+    let manager = image::load_global(&pathing_manager::global::INSTANCE);
+    let clock = ReleaseClock::read(tls::x4_block());
+    early::before_release();
+    PENDING.set(Some(Pending { manager, tick: gate::tick(), clock }));
+    GO_NS.store(os::now_ns(), Relaxed);
+    DUE.store(true, Release);
+}
+
+/// The early pass's join is this caller's to make.
+fn early_claimed() -> bool {
+    let mine = DUE.swap(false, AcqRel);
+    if mine {
+        PENDING.set(None);
+    }
+    mine
 }
 
 /// path_release after `begin`: the stamps' list and the plain ones once the pass has laid out its batches.
@@ -427,7 +471,7 @@ fn beside(go: u64, end: u64, join: u64) -> (u64, bool) {
 
 /// The pinned call before X4's swap (frame thread): the join that is due, and what waited for it.
 pub(crate) fn finish() {
-    if !DUE.load(Acquire) || !gate::on_frame_thread() || !DUE.swap(false, AcqRel) {
+    if early::out() || !DUE.load(Acquire) || !gate::on_frame_thread() || !DUE.swap(false, AcqRel) {
         return;
     }
     super::step_breakdown::end_move();
@@ -477,6 +521,7 @@ pub(crate) fn stop() {
     leavers_alone::go();
     v3_scripts::radar::stop();
     if MODE.load(Acquire) == OFF || !DUE.swap(false, AcqRel) {
+        early::stopped();
         return;
     }
     let Some(job) = PENDING.get() else { return };
@@ -488,6 +533,7 @@ pub(crate) fn stop() {
         let _ = late_commands::joined(false);
     }
     KEEP.store(false, Release);
+    early::stopped();
 }
 
 /// The switch asks for the station and arming refused it.
@@ -501,7 +547,8 @@ pub(crate) fn restore() -> bool {
     MODE.store(OFF, Release);
     KEEP.store(false, Release);
     jitter::arm(false);
-    let back = writers::restore();
+    let back = early::restore();
+    let back = writers::restore() && back;
     let back = orders_keep::restore() && back;
     let back = v3_scripts::restore() && back;
     let back = posts_keep::restore() && back;
@@ -532,6 +579,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     ] {
         row.u64(key, value.load(Relaxed));
     }
+    early::fields(row);
     v3_scripts::fields(row);
 }
 
@@ -599,6 +647,20 @@ mod tests {
             (Err("scopes"), Err("scopes"))
         );
         assert_eq!(asked(Some(ON), Some(true)), Err("v3_scripts"));
+    }
+
+    /// The early pass takes the machinery only while both others are off, and keeps their refusals.
+    #[test]
+    fn the_early_pass_excludes_the_others() {
+        assert_eq!((with_early(Ok(OFF), Some(2)), with_early(Ok(OFF), Some(OFF))), (Ok(EARLY), Ok(OFF)));
+        assert_eq!(
+            (with_early(Ok(VERIFY), Some(OFF)), with_early(Ok(SCRIPTS), Some(1))),
+            (Ok(VERIFY), Err("early_other"))
+        );
+        assert_eq!(
+            (with_early(Err("scopes"), Some(1)), with_early(Ok(OFF), None)),
+            (Err("scopes"), Err("early_value"))
+        );
     }
 
     /// The overlap ends with the pass or, for a late pass, with the join; a pass over before Move has none.

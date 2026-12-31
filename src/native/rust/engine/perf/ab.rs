@@ -87,28 +87,63 @@ pub(crate) enum Change {
     V3Cuts = 0x100_0000,
     /// `X4MP_V3_PROBE`: two calls of the probe made cheaper (`perf::v3_probe`).
     V3Probe = 1 << 21,
-    /// `X4MP_PATH_SLEEP`: who waits long in a pathing pass sleeps (`path_parallel/sleep.rs`).
-    PathSleep = 1 << 22,
-    /// `X4MP_SHAPE_DUE`: a body's shape is looked at when its time has come (`perf::shape_due`).
-    ShapeDue = 1 << 42,
     /// `X4MP_NAMES_KEPT`: a material found by its name once is not searched for again (`perf::names_kept`).
-    NamesKept = 1 << 43,
-    /// `X4MP_PATH_TIDY`: the ends of a path search taken out of X4's map directly (`perf::path_tidy`).
-    PathTidy = 1 << 45,
-    /// `X4MP_HEAP_SEARCH`: X4's walks over its free graphics memory, four places at a time (`perf::heap_search`).
-    HeapSearch = 1 << 48,
-    /// `X4MP_PARTICLES_BESIDE`: X4's particle step on a helper (`perf::particles_beside`).
-    ParticlesBeside = 1 << 51,
+    NamesKept = 1 << 44,
     /// `X4MP_JOB_WAKE`: one wake for one job (`perf::job_wake`).
     JobWake = 1 << 25,
+    /// `X4MP_V3_EVENTS`: script questions about radar contacts answered from a look over them (`perf::v3_events`).
+    V3Events = 1 << 23,
+    /// `X4MP_HELPER_POOL`: all live-toggleable helper-pool bits (`1 | 2 | 8 | 32`).
+    HelperPool = 1 << 32,
+    /// `X4MP_HELPER_POOL` bit 1: affinity-aware budget and dynamic `IN_FLIGHT` borrow caps.
+    HelperBudget = 1 << 33,
+    /// `X4MP_HELPER_POOL` bit 2: spin limits (`0` on `<= 8` logical CPUs, `<= 256` on `>= 9`).
+    HelperSpins = 1 << 34,
+    /// `X4MP_HELPER_POOL` bit 8: main thread takes unclaimed work inline.
+    HelperTake = 1 << 35,
+    /// `X4MP_PATH_EARLY`: the next step's path pass beside this step's menus (a part of the simulation: solo only).
+    PathEarly = 1 << 36,
+    /// `X4MP_PART_LISTS`: X4's walk over the parts goes along lists of those that work (`perf::part_lists`).
+    PartLists = 1 << 38,
+    /// `X4MP_TRAFFIC_EARLY`: X4's traffic pass beside this step's menus (a part of the simulation: solo only).
+    TrafficEarly = 1 << 37,
+    /// `X4MP_BATTLE_AVOID`: pass-wide 3D spatial grid battle collision avoidance double.
+    BattleAvoid = 1 << 41,
+    /// `X4MP_PARTICLES_EARLY`: X4's particle step in the wait for the paths (`perf::particles_early`).
+    ParticlesEarly = 1 << 40,
+    /// `X4MP_SHAPE_DUE`: a body's shape is looked at when its time has come (`perf::shape_due`).
+    ShapeDue = 1 << 42,
+    /// `X4MP_SAFE_POS`: one list a step and zone for the safe places scripts ask for (`perf::safe_place`; a part of the
+    /// simulation: never staggered).
+    SafePlace = 1 << 43,
+    /// `X4MP_PATH_TIDY`: the ends of a path search taken out of X4's map directly (`perf::path_tidy`).
+    PathTidy = 1 << 45,
+    /// `X4MP_UI_RENDER_FAST`: Anark UI render fast paths (`perf::ui_render_fast`).
+    UiRenderFast = 1 << 46,
+    /// `X4MP_CAM_CULL`: cached per-parent camera visibility lists (`perf::cam_cull`).
+    CamCull = 1 << 47,
+    /// `X4MP_HEAP_SEARCH`: X4's walks over its free graphics memory, four places at a time (`perf::heap_search`).
+    HeapSearch = 1 << 48,
+    /// `X4MP_SECTOR_LESS`: the owners' own work with shorter ways to the same answers (`perf::sector_owner::less`).
+    SectorLess = 1 << 49,
+    /// `X4MP_SECTOR_FAR_TURNS`: far ships of another PC's sectors have one of so many of their turns in the pathing pass
+    /// (`perf::sector_owner::paused`).
+    SectorFar = 1 << 50,
+    /// Bit 64 of `X4MP_FIGHT_GUNS` on the helpers of an owned sector's batch: turrets at rest are not listed for the frame
+    /// thread (`perf::fight_guns::guns`).
+    GunsEarly = 1 << 51,
+    /// `X4MP_PATH_SLEEP`: who waits long in a pathing pass sleeps (`path_parallel/sleep.rs`).
+    PathSleep = 1 << 22,
+    /// `X4MP_PARTICLES_BESIDE`: X4's particle step on a helper (`perf::particles_beside`).
+    ParticlesBeside = 1 << 52,
     /// `X4MP_SCRIPT_CUTS`: what our own code does around every script, but the guns' part (`perf::script_cuts`).
-    ScriptCuts = 1 << 23,
+    ScriptCuts = 1 << 53,
     /// The guns' part of `X4MP_SCRIPT_CUTS`.
-    GunsEmpty = 1 << 32,
+    GunsEmpty = 1 << 54,
     /// `X4MP_V3_CARRY`: a ship's time carried on in the steps in which one came or went (`perf::v3_register::carry`).
-    V3Carry = 1 << 33,
+    V3Carry = 1 << 55,
     /// `X4MP_REGIONS_DUE`: regions of space only when something is due for them (`perf::regions_due`).
-    RegionsDue = 1 << 34,
+    RegionsDue = 1 << 56,
 }
 
 impl Change {
@@ -144,17 +179,33 @@ impl Change {
         (b"v3_register", Change::V3Register),
         (b"v3_cuts", Change::V3Cuts),
         (b"v3_probe", Change::V3Probe),
-        (b"path_sleep", Change::PathSleep),
-        (b"shape_due", Change::ShapeDue),
         (b"names_kept", Change::NamesKept),
-        (b"particles_beside", Change::ParticlesBeside),
         (b"job_wake", Change::JobWake),
+        (b"v3_events", Change::V3Events),
+        (b"safe_pos", Change::SafePlace),
+        (b"path_tidy", Change::PathTidy),
+        (b"helper_pool", Change::HelperPool),
+        (b"helper_budget", Change::HelperBudget),
+        (b"helper_spins", Change::HelperSpins),
+        (b"helper_take", Change::HelperTake),
+        (b"path_early", Change::PathEarly),
+        (b"part_lists", Change::PartLists),
+        (b"traffic_early", Change::TrafficEarly),
+        (b"battle_avoid", Change::BattleAvoid),
+        (b"particles_early", Change::ParticlesEarly),
+        (b"shape_due", Change::ShapeDue),
+        (b"ui_render_fast", Change::UiRenderFast),
+        (b"cam_cull", Change::CamCull),
+        (b"heap_search", Change::HeapSearch),
+        (b"sector_less", Change::SectorLess),
+        (b"sector_far", Change::SectorFar),
+        (b"guns_early", Change::GunsEarly),
+        (b"path_sleep", Change::PathSleep),
+        (b"particles_beside", Change::ParticlesBeside),
         (b"script_cuts", Change::ScriptCuts),
         (b"guns_empty", Change::GunsEmpty),
         (b"v3_carry", Change::V3Carry),
         (b"regions_due", Change::RegionsDue),
-        (b"path_tidy", Change::PathTidy),
-        (b"heap_search", Change::HeapSearch),
     ];
 }
 

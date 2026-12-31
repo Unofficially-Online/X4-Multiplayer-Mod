@@ -317,7 +317,7 @@ static void join_admit_ares(const join_tables *s, const join_tables *mine) {
         }
     }
 }
-/* AGTT: the Agents' times the loader resets. */
+/* AGTT: the Agents' times the loader resets, and how a script told each to fly. */
 static void join_admit_agtt(const join_tables *s, const join_tables *mine) {
     for (uint32_t i = 0; i < s->nagtt; i++) {
         unsigned char *object = join_object(join_runtime_of(mine, s->agtt[i].portable)),
@@ -335,6 +335,10 @@ static void join_admit_agtt(const join_tables *s, const join_tables *mine) {
                 changed |= join_poke((uintptr_t)(agent + join_agtt_at[k]), &s->agtt[i].v[k], 8);
 #endif
             }
+        }
+        changed |= join_poke((uintptr_t)(agent + JOIN_AGTT_FLY_AT), &s->agtt[i].fly, 4);
+        for (unsigned k = 0; k < JOIN_AGTT_WAY; k++) {
+            changed |= join_poke((uintptr_t)(agent + join_agtt_flag_at[k]), &s->agtt[i].flag[k], 1);
         }
         if (changed) {
             ++join_agtt_written;

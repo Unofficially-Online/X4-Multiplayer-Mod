@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sharing games' carriers that send their groups to the gates (plan op 'guard', tools/dev/native_gate_bot_op_guard.lua;
+     canonical: every client signals the galaxy at the same tick). Each carrier named by its code gets the game's own patrol
+     order (order.fight.patrol) in its own sector with 'organize subordinates' on (lib.fleet.organize.defences). One that
+     follows another ship, or has no groups, is left out: that script does nothing for it. A code two carriers have is left
+     out too, for which one comes first is not the same everywhere. Test only.
+     event.param3: [how many codes, code, code, ...].
+     Rows: MT_GUARD sent= codes= groups= ; five minutes later MT_GUARD_END there= (carriers that are left) guards= (their
+     groups with that task) bare= (those of them that were told no sector: must be 0 on every PC). -->
+<mdscript name="X4LAN_BotGuard" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Guard" instantiate="true" namespace="this">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_guard'"/>
+   </conditions>
+   <actions>
+    <set_value name="$Named" exact="@event.param3.{1}"/>
+    <set_value name="$Groups" exact="0"/>
+    <create_list name="$Ships"/>
+    <create_list name="$Sent"/>
+    <do_if value="$Named">
+     <find_ship name="$Ships" class="class.ship_xl" space="player.galaxy" hascontrolentity="controlpost.aipilot" multiple="true"/>
+     <do_all exact="$Named" counter="$c">
+      <set_value name="$Code" exact="event.param3.{$c + 1}"/>
+      <set_value name="$One" exact="null"/>
+      <set_value name="$Alike" exact="0"/>
+      <do_all exact="$Ships.count" counter="$i">
+       <do_if value="$Ships.{$i}.idcode == $Code">
+        <set_value name="$One" exact="$Ships.{$i}"/>
+        <set_value name="$Alike" operation="add"/>
+       </do_if>
+      </do_all>
+      <do_if value="$Alike == 1 and @$One.sector and $One.type == shiptype.carrier and not $One.commander and $One.activesubordinategroupids.count">
+       <create_order id="'Patrol'" object="$One" immediate="true" override="true">
+        <param name="space" value="$One.sector"/>
+        <param name="organizesubordinates" value="true"/>
+        <param name="defences_maxgatedistance" value="1"/>
+       </create_order>
+       <append_to_list name="$Sent" exact="$One"/>
+       <set_value name="$Groups" operation="add" exact="$One.activesubordinategroupids.count"/>
+      </do_if>
+     </do_all>
+    </do_if>
+    <debug_text text="'[X4LAN] MT_GUARD sent=%s codes=%s groups=%s time=%s'.[$Sent.count, $Named, $Groups, player.age]"/>
+   </actions>
+   <cues>
+    <cue name="Guard_End">
+     <delay exact="300s"/>
+     <actions>
+      <set_value name="$There" exact="0"/>
+      <set_value name="$Guards" exact="0"/>
+      <set_value name="$Bare" exact="0"/>
+      <do_all exact="$Sent.count" counter="$i">
+       <do_if value="@$Sent.{$i}.isoperational">
+        <set_value name="$There" operation="add"/>
+        <set_value name="$Own" exact="$Sent.{$i}.activesubordinategroupids"/>
+        <do_all exact="$Own.count" counter="$g">
+         <do_if value="@$Sent.{$i}.subordinategroupassignment.{$Own.{$g}} == assignment.positiondefence">
+          <set_value name="$Guards" operation="add"/>
+          <do_if value="not @$Sent.{$i}.subordinatesingroup.{$Own.{$g}}.{1}.subordinategroupprotectedsector">
+           <set_value name="$Bare" operation="add"/>
+          </do_if>
+         </do_if>
+        </do_all>
+        <remove_value name="$Own"/>
+       </do_if>
+      </do_all>
+      <debug_text text="'[X4LAN] MT_GUARD_END there=%s guards=%s bare=%s time=%s'.[$There, $Guards, $Bare, player.age]"/>
+      <cancel_cue cue="Guard"/>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+ </cues>
+</mdscript>

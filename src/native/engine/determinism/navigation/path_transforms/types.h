@@ -52,7 +52,7 @@ typedef void (*ptf_walk_fn)(float *, void *, void **, void **);
 /* ---- Sites, modes and limits ---- */
 
 #define PTF_DEPTH 32u
-#define PTF_SITES 29u
+#define PTF_SITES 31u
 /* 5, 6: the route calculator's two calls (its thread, outside any pass): walked through the pathing walk
  * (read banks for Agent ships, live transforms at the pass time for non-Agent spans and sibling zones) */
 #define PTF_SITE_ROUTE 5u
@@ -75,6 +75,11 @@ typedef void (*ptf_walk_fn)(float *, void *, void **, void **);
 #define PTF_SITE_WALK_OBJ 24u
 /* 26..28: Pathing FindCommonAncestor_ViewCache calls (0xe8a520, 0xe8a94b, 0xe9487f -> 0x3d8f90). */
 #define PTF_SITE_COMMON_ANCESTOR 26u
+/* 29: a region's strength where a wave runs out from a part (0xede103 -> 0x74ccb0): as 23. */
+#define PTF_SITE_WAVE_PART 29u
+/* 30: a ship lets go of the one it followed (0xe94cc2 -> 0x3df3f0, in the setter of its reference): X4's own answer,
+ * to a helper of an early pass without a drawn place (perf/pipe_path/drawn.rs); then left_leader's (Rust alone). */
+#define PTF_SITE_LET_GO 30u
 #define PTF_SITE_FORMATION 4u
 /* Call target kinds in ptf_sites[]. */
 enum {
@@ -135,7 +140,7 @@ enum {
     PTF_ALL,
     PTF_ALL_OUTSIDE /* 'all+outside': as 'all', and calls outside a pass at the thread's game time */
 };
-/* The twenty-nine redirected view-cache calls in pathing, steering, avoidance, TargetPoint, and part poses. */
+/* The thirty redirected view-cache calls in pathing, steering, avoidance, TargetPoint, and part poses. */
 static const struct {
     uint32_t site;
     const char *name;
@@ -168,13 +173,15 @@ static const struct {
                           {0xe8a365u, "walk_next_obj_2", PTF_KIND_WALK_OBJ},
                           {0xe8a520u, "fca_between", PTF_KIND_COMMON_ANCESTOR},
                           {0xe8a94bu, "fca_transform", PTF_KIND_COMMON_ANCESTOR},
-                          {0xe9487fu, "fca_space", PTF_KIND_COMMON_ANCESTOR}};
+                          {0xe9487fu, "fca_space", PTF_KIND_COMMON_ANCESTOR},
+                          {0xede103u, "wave_part", PTF_KIND_PART_POSE},
+                          {0xe94cc2u, "let_go", PTF_KIND_FRAME}};
 /* Pinned: the calls' argument setup outside the walk (pinned whole), the pass time's store and read,
  * Space::ContainsPoint_ViewCache, and convert_path_point (route job & AvoidanceCacheRefresh pinned whole). */
 static const struct {
     uint32_t rva, size;
     const char *sha;
-} ptf_pins[22] = {{0xec7cecu, 0x17u, "91dd7f0f0ee28de47dab983b64ffdbafb0085cfd4822d01b0ce5888de99d23c8"},
+} ptf_pins[24] = {{0xec7cecu, 0x17u, "91dd7f0f0ee28de47dab983b64ffdbafb0085cfd4822d01b0ce5888de99d23c8"},
                   {0xec7e09u, 0x17u, "782801d67c931ef7d5976d0135282bd91004f06f7a8731d9ad607f913b5cf93f"},
                   {0xe8d5dcu, 0x18u, "75692118a89a6db8b99b2dde7b3e44499d4fb01baac1fec01485a98156f982c7"},
                   {0xe94835u, 0x12u, "2334ab86dcfba3ce89d82a2440c24251b4d80934b58ad03e252e19db98235df2"},
@@ -194,8 +201,10 @@ static const struct {
                   {0xe8a505u, 0x20u, "00a2e0f03195e22bd19f944d0932bf50fc8cb533ac505abcb26875e5dcc470df"},
                   {0xe8a936u, 0x1au, "aa487cd016024555ec76d5135e15bda5d9498733df2ea02fd45d66b0f5fc4003"},
                   {0xe94866u, 0x1eu, "933742e53b11ddb5fb4eb697c0471dbe56e6740950e5f3befd8a10df5d033fd1"},
+                  {0xe94caau, 0x18u, "fe59252b108e13ef7db9730a10802530efc32eb3da72adaa8fbed84b7330f269"},
                   {0x83b850u, 0x200u, "2d3a74414b9656916a246aa240c36abbe9f941c618fe0dfc5e670fba1d918fe1"},
-                  {0xe8be60u, 0x520u, "4c0e585c1be84586d171aa40f14ccdc0724bcf3167dc0be62eac7150fc95300e"}};
+                  {0xe8be60u, 0x520u, "4c0e585c1be84586d171aa40f14ccdc0724bcf3167dc0be62eac7150fc95300e"},
+                  {0xede0f8u, 0x14u, "8db23f347ed59dba02b19f783f8928ead9fb5186789c8c47465e073179046f70"}};
 
 /* ---- Records ---- */
 

@@ -905,6 +905,8 @@ x4::c_api! {
     }
     imports {
         fn command_note(slot: u32, id: u64) = "mpp_cmd_note(slot, id)";
+        fn cine_view_dropped() -> i64 = "InterlockedCompareExchange64(&uirep_cine_view_dropped, 0, 0)";
+        fn cine_view_replayed() -> i64 = "InterlockedCompareExchange64(&uirep_cine_view_replayed, 0, 0)";
         fn hook_rva(i: c_uint) -> c_uint = "uirep_hooks[i].rva";
         fn hook_prefix(i: c_uint) -> c_uint = "uirep_hooks[i].prefix";
         fn hook_bytes_c(i: c_uint, out: *mut u8) = "memcpy(out, UIREP_HOOK_BYTES(i), uirep_hooks[i].prefix)";
@@ -1212,7 +1214,7 @@ x4::c_api! {
         type uirep_event = Event { op: op, length: length, data: data };
         type uirep_staged = Staged { tick: tick, present: present, length: length, bytes: bytes };
         type uirep_refusal = Refusal { tick: tick, what: what, why: why, detail: detail };
-        type uirep_q_alias = QueueAlias { slot: slot, ctl: ctl, predicted: predicted, real: real, seq: seq };
+        type uirep_q_alias = QueueAlias { slot: slot, ctl: ctl, predicted: predicted, real: real, seq: seq, name: name };
         type uirep_act_row = ActRow { tick: tick, what: what, scope: scope, count: count, kind: kind, frames: frames };
     }
     opaque {

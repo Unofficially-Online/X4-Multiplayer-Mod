@@ -22,3 +22,4 @@ mod site_verify;
 mod state;
 mod status_write;
 mod types;
+mod ways;

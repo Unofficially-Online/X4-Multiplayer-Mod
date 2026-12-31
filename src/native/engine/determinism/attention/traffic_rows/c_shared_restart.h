@@ -12,6 +12,20 @@ static volatile LONG64 tp_rebuild_tick, tp_rebuilt, tp_rebuild_networks;
 #define TP_NETWORK_OFF 0x82f110u
 static tp_network_off_fn tp_network_off_native; /* tests only */
 static volatile LONG64 tp_quiet_checks, tp_quiet_offs;
+/* The zone's sector has had an owner until some steps ago, and its traffic is off now (perf/sector_owner/craft.rs). */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_craft_quiet(const void *zone);
+/* The traffic pass goes on with the zone: it draws from a word of its own (perf/sector_owner/pictures.rs). */
+extern void x4sown_pictures_begins(const void *zone);
+#else
+static int32_t x4sown_craft_quiet(const void *zone) {
+    (void)zone;
+    return 0;
+}
+static void x4sown_pictures_begins(const void *zone) {
+    (void)zone;
+}
+#endif
 /* Behind the pass's question X4 takes away the traffic that is over: who is in it hears it first
  * (rust determinism/attention/traffic_tells). goes_off: no player is near, X4 switches the zone's traffic off. */
 #ifdef X4_RUST_BRIDGE

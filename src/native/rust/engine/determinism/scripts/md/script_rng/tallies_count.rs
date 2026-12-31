@@ -8,6 +8,7 @@ use super::keys_compute::steps;
 use super::owners_resolve::fill_ai_name;
 use super::state::STATE;
 use super::types::*;
+use crate::perf::sector_owner::dice;
 
 /// The per-tick ordinal of (owner, stream, detail): 1 for the first scope this tick; 0 when the bounded table is
 /// exhausted. A slot of an older epoch is empty, so a new tick clears the table with one increment.
@@ -183,9 +184,15 @@ fn draw_ring_keeps_outer_runs_and_handlers_that_drew() {
     assert!(!draw_entry(2, SOURCE_RANGE, STATE_OUTER, KIND_MD));
 }
 
+/// How often X4 drew in the scope `f`, whose word is `exit` at its end. None are counted where the word is laid anew behind
+/// every action (`dice`): no steps lead from its first word to its last one, and all `STEP_LIMIT` would be tried in vain.
+pub fn draws_of(f: &Frame, exit: u64) -> u32 {
+    if dice::are_laid() { 0 } else { steps(f.seed.get(), exit) }
+}
+
 /// Tally a keyed scope that owned its stream: its kind, its draws and its key; a row when rows are on.
 pub fn count_keyed(f: &Frame, exit: u64) {
-    let draws = steps(f.seed.get(), exit);
+    let draws = draws_of(f, exit);
     let state = f.state.get();
     if state == STATE_OUTER {
         STATE.now.outer.bump();
@@ -228,5 +235,5 @@ pub fn count_unkeyed(f: &Frame, exit: u64) {
         return;
     }
     STATE.unkeyed_rows.bump();
-    count_row(f, exit, steps(f.seed.get(), exit));
+    count_row(f, exit, draws_of(f, exit));
 }

@@ -360,6 +360,26 @@ static void test_created_connected(void) {
     created_armed = 0;
     puts("created identity frames: siblings of one macro keep their IDs by parent connection in any order");
 }
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_read(void);
+extern int32_t x4sown_object_left_out(uintptr_t object);
+static DWORD WINAPI test_created_ask(void *object) {
+    return (DWORD)x4sown_object_left_out((uintptr_t)object);
+}
+/* The question each row asks, asked while the table is locked as it is when the rows are taken: its answer,
+ * 2 when it waits for that lock (in the game: for ever, the thread that asks holds it itself). */
+static DWORD test_created_asked(void *object) {
+    DWORD answer = 2;
+    AcquireSRWLockExclusive(&created_lock);
+    HANDLE thread = CreateThread(NULL, 0, test_created_ask, object, 0, NULL);
+    assert(thread);
+    const int in_time = WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0;
+    ReleaseSRWLockExclusive(&created_lock);
+    assert(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0 && GetExitCodeThread(thread, &answer));
+    CloseHandle(thread);
+    return in_time ? answer : 2;
+}
+#endif
 static void test_created_frames(void) {
     const unsigned zone[] = {22, 77, 109}, ship[] = {22, 35, 36, 73, 77, 91, 112, 117},
                    weapon[] = {22, 36, 77, 107}, effect[] = {22, 42, 77};
@@ -442,6 +462,23 @@ static void test_created_frames(void) {
     static world_hash_item items[16];
     memset(items, -1, sizeof(items));
     unsigned count = 0;
+#ifdef X4_RUST_BRIDGE
+    /* A sector one PC decides for (X4MP_SECTOR_OWNER) has no rows; asking for an object's sector takes no lock
+     * of the table, also when the save has no key for that sector and the created ones count, as in a
+     * session. */
+    const LONG portable = world_portable_created;
+    world_portable_created = 1;
+    assert(SetEnvironmentVariableA("X4MP_SECTOR_OWNER", "1021:1") && x4sown_read());
+    *(void **)first.sector.object = X4P(X4_RVA_SECTOR_VTABLE);
+    assert(created_capture_rows(test_created_find, test_created_map, items, &count, 16) && !count);
+    assert(test_created_asked(first.a.object) == 1);
+    *(uint64_t *)(first.sector.object + 8) = 0x1fff;
+    assert(!world_identity_portable(0x1fff) && test_created_asked(first.a.object) == 0);
+    assert(SetEnvironmentVariableA("X4MP_SECTOR_OWNER", NULL) && !x4sown_read());
+    world_portable_created = portable;
+    *(void **)first.sector.object = X4P(TEST_CREATED_VT_ZONE);
+    *(uint64_t *)(first.sector.object + 8) = 0x1000;
+#endif
     assert(created_capture_rows(test_created_find, test_created_map, items, &count, 16) && count == 8);
     for (unsigned i = 0; i < count; ++i) {
         assert(!items[i].raw && !items[i].raw_hull && !items[i].raw_shield && !items[i].raw_shield_changed);

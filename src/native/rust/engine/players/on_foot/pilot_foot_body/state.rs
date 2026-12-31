@@ -72,6 +72,10 @@ pub struct State {
     pub camera_guarded: AtomicI64,
     /// Fallback `Universe+0x3c8/+0x3d0` camera restores after a slot player's parent change.
     pub camera_reverted: AtomicI64,
+    /// Caller's canonical 9.00 RVA (or raw address if outside image) of the first guarded `Player::ChangeParent`.
+    pub camera_caller: AtomicI64,
+    /// Count of failed `pfbody_parent_install(1)` attempts (first failure writes a crash-note row).
+    pub camera_install_fails: AtomicI64,
     /// X4's 'in the universe' setter (set at arming; C tests set a fake).
     pub mark: Cell<Option<MarkFn>>,
     /// Marks set by us.
@@ -164,6 +168,8 @@ pub static STATE: State = State {
     parent_installed: Flag::new(false),
     camera_guarded: AtomicI64::new(0),
     camera_reverted: AtomicI64::new(0),
+    camera_caller: AtomicI64::new(0),
+    camera_install_fails: AtomicI64::new(0),
     mark: Cell::new(None),
     marks: AtomicI64::new(0),
     unmarks: AtomicI64::new(0),

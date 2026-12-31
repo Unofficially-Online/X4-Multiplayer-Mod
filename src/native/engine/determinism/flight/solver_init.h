@@ -3,8 +3,9 @@
  * residue that differed per PC and a fighter parted by a millimetre. Each of the 2,299 pinned allocations
  * (solver_init_sites.h) goes through a stub that fills the block at the allocation, before X4 writes in it;
  * the player controller's three in-place solvers are filled at their constructor call. Stop reason 254.
- * With it, by the same switch: a towed ship's state does not depend on who asked for it last (tow_state.h). And a
- * count: the questions for a ship's place that end its bond to another object, by who asked (nav_set.h).
+ * With it, by the same switch: a towed ship's state does not depend on who asked for it last (tow_state.h), nor
+ * the place of a thing that a ship picks up on who drew that ship (pickup_state.h). And a count: the questions
+ * for a ship's place that end its bond to another object, by who asked (nav_set.h).
  * On in every session: native_gate_solver_init (diagnostic modes: 'measure', 'cross', 'verify').
  * History: docs/native/history/solver_init.md */
 
@@ -86,6 +87,7 @@ static sinit_row_t sinit_rows[SINIT_MEASURE_ROWS];
 static unsigned sinit_rows_n, sinit_measured;
 
 #include "determinism/flight/solver_init/tow_state.h"
+#include "determinism/flight/solver_init/pickup_state.h"
 #include "determinism/flight/solver_init/nav_set.h"
 
 /* ---- Sites ---- */
@@ -434,6 +436,7 @@ static int sinit_swap_at(uint32_t at, const void *from, const void *to) {
     return view_cas_bytes(at + 1, e, v, 4);
 }
 static void sinit_restore(void) {
+    pickup_restore();
     nset_restore();
     tow_restore();
     for (unsigned i = 0; i < SINIT_SITES; i++) {
@@ -568,6 +571,11 @@ static int sinit_arm(int mode, unsigned slot, unsigned cats, unsigned skip, unsi
         sinit_stage = "tow";
         return 0;
     }
+    if (!pickup_arm()) {
+        sinit_restore();
+        sinit_stage = "pickup";
+        return 0;
+    }
     if (!nset_arm(slot)) {
         sinit_restore();
         sinit_stage = "nset";
@@ -587,7 +595,7 @@ static int sinit_owned(void) {
             return 0;
         }
     }
-    return sinit_page_owned() && tow_owned() && nset_owned();
+    return sinit_page_owned() && tow_owned() && pickup_owned() && nset_owned();
 }
 /* Main-thread tick check; any failure stops the gate with reason 254. */
 static int sinit_check(void) {
@@ -765,6 +773,17 @@ static int sinit_status(char *out, size_t cap) {
     status_i64(&row, "tow_kept", tow_kept);
     status_i64(&row, "tow_early", tow_early);
     status_i64(&row, "tow_clock", tow_clock);
+    status_i64(&row, "tow_read", tow_read);
+    status_i64(&row, "tow_idle", tow_idle);
+    status_int(&row, "pickup", pickup_on);
+    status_i64(&row, "pickup_asked", pickup_asked);
+    status_i64(&row, "pickup_path", pickup_path);
+    status_i64(&row, "pickup_sum", pickup_sum);
+    status_i64(&row, "pickup_apart", pickup_apart);
+    status_i64(&row, "pickup_apart_mm", pickup_apart_mm);
+    status_i64(&row, "pickup_gone", pickup_gone);
+    status_i64(&row, "pickup_failed", pickup_failed);
+    status_i64(&row, "pickup_other", pickup_other);
     return status_end(&row);
 }
 /* A site's counts, for SOLVER_INIT_SITE rows: "" for a site nothing called yet; -1 past the last site. */

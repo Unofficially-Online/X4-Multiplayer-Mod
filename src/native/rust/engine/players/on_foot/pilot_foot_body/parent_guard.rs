@@ -7,15 +7,59 @@
 use x4::c::void;
 use x4::data::{player, universe};
 use x4::guard::{self, Filter};
-use x4::{Address, Ordering, image};
+use x4::{Address, Ordering, Row, image};
 
 use super::c_api;
 use super::state::STATE;
 use super::types::{LAST_SLOT, PARENT_SLOT_OFFSET};
 
+/// X4 9.00 image span (`VPL_IMAGE_SPAN`).
+const IMAGE_SPAN: usize = 0x6fa_9000;
+
 /// The RVA of `U::Player`'s vtable word for `Player::ChangeParent` (`+0x1380`, slot 624).
 fn parent_entry_rva() -> u32 {
     player::global::VTABLE.rva + PARENT_SLOT_OFFSET
+}
+
+/// Pure helper: resolve `ret` against `base` (returning canonical RVA via `to_rva` when in `[base, base + IMAGE_SPAN)`).
+fn caller_address(ret: Address, base: Address, to_rva: impl FnOnce(Address) -> u64) -> u64 {
+    if ret.is_null() {
+        return 0;
+    }
+    if !base.is_null() && ret.value() >= base.value() && ret.value() - base.value() < IMAGE_SPAN {
+        to_rva(ret)
+    } else {
+        ret.value() as u64
+    }
+}
+
+/// Record the first guarded `Player::ChangeParent` caller's canonical 9.00 RVA (or raw address if outside image).
+fn note_camera_caller(ret: Address) {
+    if ret.is_null() || STATE.camera_caller.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    let caller = caller_address(ret, c_api::image_base(), |p| c_api::rva_at_base(p));
+    if caller != 0 {
+        let _ = STATE.camera_caller.compare_exchange(0, caller as i64, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// Count and log the first `install(true)` failure so a missed hook is never silent.
+fn install_fail(why: &str) {
+    let fails = STATE.camera_install_fails.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    if fails != 1 {
+        return;
+    }
+    let mut line = [0u8; 160];
+    let mut row = Row::begin(&mut line);
+    row.append_text("[X4LAN] NATIVE_GATE PFBODY_CAMERA_GUARD install_failed why=").append_text(why);
+    row.append_text(" entry=").append_hex(parent_entry_rva());
+    row.append_text(" fails=").append_i64(fails);
+    row.append_text("\r\n");
+    if row.fits() {
+        let len = row.len();
+        c_api::note_write(&line[..len]);
+    }
 }
 
 /// Whether `player` is one of slots `2..=LAST_SLOT`'s synthetic `U::Player` objects (never slot 1).
@@ -61,6 +105,7 @@ pub fn parent_change(
     new_parent: *mut void,
     new_conn: *mut void,
     flag: u8,
+    ret: Address,
 ) {
     let Some(native) = STATE.parent_native.get() else { return };
     if !is_slot_player(object) {
@@ -80,6 +125,7 @@ pub fn parent_change(
     let placed_standin = if object.offset(player::CAMERA).read::<Address>() == Some(Address::NULL) {
         object.offset(player::CAMERA).store_plain(standin);
         STATE.camera_guarded.fetch_add(1, Ordering::SeqCst);
+        note_camera_caller(ret);
         true
     } else {
         false
@@ -107,9 +153,11 @@ pub fn install(on: bool) {
     let handler_fact = &player::proposed::function::CHANGE_PARENT;
     if on && !STATE.parent_installed.is_set() {
         if x4::image::base().is_null() || c_api::image_base().is_null() {
+            install_fail("image");
             return;
         }
         if !c_api::pin_holds(handler_fact) {
+            install_fail("pin");
             return;
         }
         let x4_handler = image::address(handler_fact.rva);
@@ -120,6 +168,8 @@ pub fn install(on: bool) {
         }
         if c_api::slot_swap(parent_entry_rva(), x4_handler, c_api::parent_hook()) != 0 {
             STATE.parent_installed.set(true);
+        } else {
+            install_fail("swap");
         }
     } else if !on && STATE.parent_installed.is_set() {
         let Some(native) = STATE.parent_native.get() else { return };
@@ -133,11 +183,22 @@ pub fn install(on: bool) {
 mod tests {
     use x4::{Address, data};
 
-    use super::{cameras_changed, parent_entry_rva};
+    use super::{caller_address, cameras_changed, parent_entry_rva};
 
     #[test]
     fn vtable_slot_offset_matches_player_change_parent() {
         assert_eq!(parent_entry_rva(), data::player::global::VTABLE.rva + 0x1380);
+    }
+
+    #[test]
+    fn caller_address_maps_in_image_and_preserves_external() {
+        let base = Address::new(0x1_4000_0000);
+        let in_image = Address::new(0x1_403d_844a);
+        let external = Address::new(0x7ff0_1234_5678);
+        assert_eq!(caller_address(Address::NULL, base, |_| 0x999), 0);
+        assert_eq!(caller_address(in_image, base, |p| (p.value() - base.value()) as u64), 0x3d_844a);
+        assert_eq!(caller_address(external, base, |_| 0x999), external.value() as u64);
+        assert_eq!(caller_address(in_image, Address::NULL, |_| 0x999), in_image.value() as u64);
     }
 
     #[test]

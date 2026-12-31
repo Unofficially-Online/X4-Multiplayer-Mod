@@ -1,5 +1,6 @@
 //! The player's combat-music check: it draws from a private counter's word, never the simulation's; a check
-//! the gate's own player has no pick for yet is left out (this client's music).
+//! the gate's own player has no pick for yet is left out (this client's music). X4 makes it in the middle of whatever
+//! script hit something of the player's, and only on a PC whose music is not combat music yet: no look of that script's.
 use x4::c::Opaque;
 use x4::data::{music_system, player};
 use x4::guard::{self, Flow};
@@ -9,6 +10,7 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{CombatFn, which};
 use super::words_set::{word_enter, word_leave};
+use crate::perf::sector_owner;
 
 /// The music modes (4 and 5) whose combat check reads the player's last pick without a check.
 const UNCHECKED_MODES: core::ops::RangeInclusive<i32> = 4..=5;
@@ -47,17 +49,18 @@ pub fn combat_apply(player_object: Opaque) {
         STATE.unpicked.fetch_add(1, Ordering::SeqCst);
         return;
     }
+    let check = || sector_owner::beside_scripts(|| original(player_object));
     let mut saved = 0;
     let mut seed = 0;
     let word =
         if STATE.swap.get() & 2 != 0 { word_enter(which::COMBAT, &mut saved, &mut seed) } else { None };
     let Some(word) = word else {
-        original(player_object);
+        check();
         return;
     };
     guard::finally_flow(
         || {
-            original(player_object);
+            check();
             Flow::Done(())
         },
         |abnormal| {

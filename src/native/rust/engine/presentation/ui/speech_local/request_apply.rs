@@ -6,14 +6,30 @@ use core::sync::atomic::Ordering;
 use x4::c::Opaque;
 use x4::data::component;
 use x4::guard::{self, Filter};
-use x4::{Address, CText};
+use x4::{Address, CText, Cell};
 
 use super::c_api;
-use super::rows_write::{row, row_answer};
+use super::rows_write::{data_speaker, row, row_answer};
 use super::speakers_find::{request_slot, speaker_owner};
 use super::speakers_write::{queue_note, speaker_note};
 use super::state::STATE;
 use super::types::{KIND_READOUT, ROW_REQUEST};
+use crate::perf::sector_owner::spoken;
+
+/// While a request is given to X4 that was told to every PC (perf::sector_owner::spoken): whose it is, and whose fleet's, on the PC
+/// whose script asked for it. 0: nobody's.
+static TOLD: Cell<Option<[u32; 2]>> = Cell::new(None);
+
+/// See `TOLD`.
+pub(super) fn told_slots() -> Option<[u32; 2]> {
+    TOLD.get()
+}
+
+/// `say` gives X4 a request that was told, with these `slots`.
+pub(crate) fn as_told(slots: [u32; 2], say: impl FnOnce()) {
+    TOLD.set(Some(slots));
+    guard::finally(say, || TOLD.set(None));
+}
 
 /// The request's arguments as X4 passes them (data, lines, priority, interrupt, recipient, source, flags, text).
 #[derive(Clone, Copy)]
@@ -36,18 +52,41 @@ pub struct Request {
     pub text: Opaque,
 }
 
+/// What goes to every PC of `request`.
+fn speech(request: &Request) -> spoken::Speech {
+    let at = |own: Opaque| Address::new(own.value());
+    spoken::Speech {
+        speaker: data_speaker(at(request.data)),
+        lines: at(request.lines),
+        priority: request.priority,
+        cuts: request.interrupt != 0,
+        to: at(request.recipient),
+        about: at(request.source),
+        marks: request.flags,
+        text: at(request.text),
+        slots: [request_slot(), c_api::present_slot()],
+        scope: c_api::scope_slot(),
+    }
+}
+
 /// The request's entry: the row, the note, the request's owner for its cut, then X4's own request (C: spl_queue).
 pub fn queue(request: Request) -> u8 {
     let lines = &STATE.lines;
     let original = lines.queue_original.get().unwrap_or_else(c_api::queue_trampoline);
     let data = Address::new(request.data.value());
     let here = STATE.answer.armed.get() != 0 && x4::gate::active() && x4::gate::on_frame_thread();
+    if here && spoken::tells(|| speech(&request)) {
+        return 1; // no script's action looks at it
+    }
     let at = if here {
         row(ROW_REQUEST, data, Address::new(request.lines.value()), request_slot(), -1)
     } else {
         0
     };
     queue_note(data);
+    if here {
+        spoken::asked(data_speaker(data), Address::new(request.lines.value()));
+    }
     // whose this request is, for its cut of another line: its speaker's owner as noted, else the scope's slot
     let outer_data = lines.request_data.get();
     let outer_owner = lines.request_owner.get();

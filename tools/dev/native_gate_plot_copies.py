@@ -123,6 +123,11 @@ PLOTS = {
              # md.Cover.RegisterCoverAbility on the player's entity), for the cover's tests (players/slots/cover_slots.h;
              # script ops cover_look, cover_ui, cover_button, cover_key, cover_blow)
              'debug': ('Activate_Story', 'DEBUG_Setup_Wingmate', 'DEBUG_New_Cover_Ability')},
+    # "The Envoy" (ego_dlc_mini_02): the whole story of the start x4ep1_gamestart_dlc_mini_02, whose own start script
+    # only sets it up. Its step GS_Case begins the story for that start alone (module=, copy_text). A friend who took the
+    # start got the start script's copy and no mission (22 Dec: missions=0 -> 0). --omit K=envoy leaves it out.
+    'envoy': {'extension': 'ego_dlc_mini_02', 'file': 'story_unbihexium.xml', 'script': 'Story_Unbihexium', 'cue': 'Start',
+              'what': "the Envoy Pack's story, which its own start begins with", 'follows': 'x4ep1_gamestart_dlc_mini_02'},
     # The Terran way to the headquarters (ego_dlc_terran), begun by the last step of a Terran start's story: X4 runs it only
     # when the GAME's start is one its first cue names ('asks_start', starts_asked: read from the script, no list of ours).
     # In own companies each player whose start it names has it as its own copy, one set with that start's story and the
@@ -291,6 +296,12 @@ def stock_tree(root, plot):
 
 
 FACTION = re.compile(r'x4lan_player[0-9]+')
+# What a story's end gives the player's company in a script of its own that runs once for the game and names player 1's
+# company: {script: (the cue the story signals there, ((the faction that grants it, the licence), ...))}. A copy for a
+# company of its own gives them itself, behind the signal (The Envoy: without them its player finished the story and could
+# not buy the ship's blueprints).
+END_LICENCES = {'Story_Unbihexium': ('md.Setup_DLC_Mini_02.Activate_Envoy',
+                                     (('ministry', 'envoy_access'), ('argon', 'envoy_access')))}
 
 
 def outside_strings(value, change):
@@ -990,6 +1001,16 @@ def share_way(tree, script, cue, slot, wakes=True, carried=False):
 </cue>'''))
 
 
+def end_licences(tree, faction, signal, licences):
+    """END_LICENCES: behind every signal to that cue the company of the copy's slot gets the licences too."""
+    for parent in tree.iter():
+        for at, action in reversed(list(enumerate(parent))):
+            if action.tag == 'signal_cue' and action.get('cue') == signal:
+                for grantor, licence in reversed(licences):
+                    parent.insert(at + 1, ET.Element('add_licence', {'faction': 'faction.' + faction,
+                                                                     'licencefaction': 'faction.' + grantor, 'type': licence}))
+
+
 def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, links=None, watch=None, keep=None, given=None,
               apart=None, shares=None, carried=None, turn=None):
     """The copy of a stock script (its patched tree; changed in place) for one slot, as text; refuses another shape.
@@ -1083,6 +1104,11 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
     for other in cues.findall('cue'):
         if other is not roots[0] and 'module' in other.attrib:
             cues.remove(other)
+    # A step further in that X4 runs for the slot's start alone (Story_Unbihexium's GS_Case) is this copy's to run: the
+    # game's start, which X4 compares with, is the session base start.
+    for inner in roots[0].iter('cue'):
+        if module and inner.get('module') == module:
+            del inner.attrib['module']
     # The script's other root cues (its patches at a game load, its listeners) take for granted that the root cue has run,
     # as it has in the stock script from the game's first frame: here they wait until the copy has begun (hq1, 16 Nov: the
     # copy's Patch_Userdata ran at the load, before its begin, and read a table the root cue had not made yet).
@@ -1097,6 +1123,8 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
         share_way_end(tree, script, cue, slot, carried, turn)
     elif shares:
         share_way(tree, script, cue, slot, shares != SHARES_WAY, carried)
+    if faction and script in END_LICENCES:
+        end_licences(tree, faction, *END_LICENCES[script])
     # The steps it waits in are looked after (step_watch; under the root cue, so its frames are the slot's). Nothing to
     # watch: the copy is as before.
     steps = library_steps(tree)[0] if watch else []

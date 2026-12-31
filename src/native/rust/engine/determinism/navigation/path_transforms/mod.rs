@@ -24,4 +24,5 @@ pub(crate) use calls_resolve::read_again;
 pub use chains_read::{has_agent_controller, has_player_controller, is_class};
 pub(crate) use speed_read::{STANDS, Speed, asking_ship, carried, carried_by, speed_read};
 pub use state::STATE;
+pub(super) use transforms_compose::is_on;
 pub(crate) use types::{IDENTITY, Matrix};

@@ -31,7 +31,7 @@
 #ifndef RID_FRAMES
 #define RID_FRAMES 8u
 #endif
-#define RID_STACK 62u
+#define RID_STACK 126u /* x4::stack::WINDOW_WHOLE */
 #define RID_BUCKETS 48u
 #define RID_BLOCK_BYTES 0xaaaac0u  /* EnsureFreeSlots' block */
 #define RID_BLOCK_LIMIT 29u        /* the head entering this block stops the gate */

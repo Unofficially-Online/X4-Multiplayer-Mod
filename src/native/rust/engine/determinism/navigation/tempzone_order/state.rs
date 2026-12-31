@@ -193,6 +193,8 @@ pub struct RecordTable {
     pub named: AtomicI64,
     /// Zones that joined their sector without one.
     pub nameless: AtomicI64,
+    /// Zones left without one, their sector had an owner.
+    pub owned: AtomicI64,
     /// The zones of one sweep that joined their sector (the MoveWorker's own).
     pub joined: Cell<[Record; RECORD_CAP]>,
     /// The last such request's tick.
@@ -298,6 +300,7 @@ pub static STATE: State = State {
         timeout: AtomicI64::new(0),
         named: AtomicI64::new(0),
         nameless: AtomicI64::new(0),
+        owned: AtomicI64::new(0),
         joined: Cell::new([Record::EMPTY; RECORD_CAP]),
         timeout_tick: Cell::new(0),
         unsynced_stack: Cell::new([0; UNSYNCED_FRAMES]),

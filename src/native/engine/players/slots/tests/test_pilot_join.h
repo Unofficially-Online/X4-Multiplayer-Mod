@@ -526,6 +526,7 @@ static void test_walker_early(const char *text, const unsigned char *session, un
 }
 #include "x4/tests/input/walker_floor.h"
 #include "x4/tests/input/walker_over.h"
+#include "x4/tests/input/walker_anew.h"
 static void test_pilot_join_hands(char *text, size_t capacity) {
     static _Alignas(16) unsigned char walker[2][PJOIN_WALK_END + 8u];
     static _Alignas(16) unsigned char ship[0x40], player[2][0x7000], universe[0x400], frame[0x80];
@@ -593,6 +594,7 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
     assert(pjoin_tables_state(text, capacity, 40) > 0 && strstr(text, "|b1=2800000000000000ab2d09"));
     test_walker_floor(player[0], walker[0], sizeof(walker[0]));
     test_walker_over(walker[0], sizeof(walker[0]));
+    test_walker_anew(player[0], walker[0], sizeof(walker[0]));
     /* the joiner: the load left every one of them otherwise */
     for (unsigned other = 0; other < 2; other++) {
         const uint64_t id = ship_id + other;
@@ -611,6 +613,9 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
         pjoin_resume_why = "-";
         assert(pjoin_tables_parse(text) && pjoin_fr_check());
 #ifndef X4MP_RUST_JOIN_WORLD /* the solver, as PCSV carries it */
+        uint64_t listed[JOIN_SOLVER_BLOCKS] = {0};
+        join_solver_listed(listed);
+        join_solver_curved(listed, join_solver_scratch.kind);
         assert(join_solver_fill(&join_solver_scratch, (const unsigned char *)session + JOIN_PCSV_AT));
         join_solver_absolute(&join_solver_scratch, (unsigned char *)joiner + JOIN_PCSV_AT, JOIN_PACKAGE_VERSION);
         memcpy((unsigned char *)joiner + JOIN_PCSV_AT, join_solver_buffer, JOIN_SOLVER_BYTES);
@@ -623,8 +628,9 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
                                                           : 0xa000000000000000ull | w;
             if (w >= JOIN_PCSV_AT && w < JOIN_PCSV_AT + JOIN_SOLVER_BYTES) {
 #ifndef X4MP_RUST_JOIN_WORLD
-                /* an axis list is each PC's own */
-                assert(joiner[w / 8] == (join_solver_list_word(w - JOIN_PCSV_AT) ? was : session[w / 8]));
+                /* an axis list, and what it keeps of a curve, are each PC's own */
+                const uint32_t word = (w - JOIN_PCSV_AT) / 8u;
+                assert(joiner[w / 8] == (listed[word / 64u] >> (word % 64u) & 1u ? was : session[w / 8]));
 #endif
             } else if (test_hands_left(w) || w == 0x19390 || w == 0x19400 || other) {
                 assert(joiner[w / 8] == was); /* named, an address on one of the sides, or another ship */
@@ -699,7 +705,7 @@ static void test_pilot_join_modules(void) {
     uirep_ring[1][40 % UIREP_RING].tick = 40;
     uirep_ring[1][40 % UIREP_RING].present = 1; /* applied at T: does not travel */
     uirep_q_alias_count = 1;
-    uirep_q_aliases[0] = (uirep_q_alias){2, 0x99, 3, 4, 1};
+    uirep_q_aliases[0] = (uirep_q_alias){2, 0x99, 3, 4, 1, 71};
     uirep_q_applied[1] = 1;
     pdeath_slots[1].deaths = 2;
     pdeath_slots[1].respawns = 2;
@@ -749,7 +755,8 @@ static void test_pilot_join_modules(void) {
     assert(uirep_ring[1][45 % UIREP_RING].tick == 45 && uirep_ring[1][45 % UIREP_RING].length == 3 &&
            uirep_ring[1][45 % UIREP_RING].bytes[2] == 9 && !uirep_ring[1][40 % UIREP_RING].present);
     assert(uirep_q_alias_count == 1 && uirep_q_aliases[0].ctl == 0x99 && uirep_q_aliases[0].real == 4 &&
-           uirep_q_aliases[0].seq == 1 && uirep_q_applied[1] == 1);
+           uirep_q_aliases[0].seq == 1 && uirep_q_aliases[0].name == 71 &&
+           uirep_q_applied[1] == 1);
     assert(pdeath_slots[1].deaths == 2 && pdeath_slots[1].respawns == 2 && pdeath_held[0][5] == 1 &&
            pdeath_released == 1 && pveh_allow_until == 1840 && pveh_aboard_until == 77 && pveh_in_suit == 1);
     assert(pilot_dropped == (4u | 16u) && pilot_drop_from[2] == 12 && pilot_drop_from[4] == 41 - pilot_delay);

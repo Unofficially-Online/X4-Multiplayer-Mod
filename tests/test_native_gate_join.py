@@ -309,11 +309,11 @@ def golden_v5():
 
 def golden_v6():
     """Version 6's records (j1-20's shapes, session/join/tests/test_join.h join_golden): the ship's Agent (18 values 1.0 .. 18.0, the limits
-    of its making 19.0 .. 24.0, the formation speed mode +0x4d2 and the re-target flag +0xf33 set, one waypoint, a group of three it leads), the turret's
+    of its making 19.0 .. 28.0, the formation speed mode +0x4d2 and the re-target flag +0xf33 set, one waypoint, a group of three it leads), the turret's
     (following a formation)."""
     flags = bytes([0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0])
-    return {join.SEC_AGENT: [(0x2001, *(f32(1.0+i) for i in range(18)), flags, 1, 0, 3, 0, 0, *(f32(19.0+i) for i in range(6))),
-                             (0x2004, *(0 for _ in range(18)), bytes(12), 0, 0, 0, 1, 0, *(0 for _ in range(6)))]}
+    return {join.SEC_AGENT: [(0x2001, *(f32(1.0+i) for i in range(18)), flags, 1, 0, 3, 0, 0, *(f32(19.0+i) for i in range(10))),
+                             (0x2004, *(0 for _ in range(18)), bytes(12), 0, 0, 0, 1, 0, *(0 for _ in range(10)))]}
 
 
 def golden_v7():
@@ -438,7 +438,8 @@ def golden_v13():
             join.SEC_NMESH: [(0xa5ec412f2588ab8d,), (16,), (0x1234,), (0x5678,)],
             join.SEC_NOCT: [(3, 1, 0, 0x67a818fdb1644740, 0, 0, 0, 0, 0), (1, 0x2001, 12, 1, 2, 1, 1, 0, 0),
                             (2, 0x2003, 12, 0, 2, 0, 1, 1, 0), (0xffffffffffffffff, 0x2001, 0, 0, 2, 1, 2, 0, 0)],
-            join.SEC_AGTT: [(0x2001, 0x401c54fdf3b645a2, 0, 0x4028a1f671529a3e), (0x2004, 0xbff0000000000000, 0, 0)],
+            join.SEC_AGTT: [(0x2001, 0x401c54fdf3b645a2, 0, 0x4028a1f671529a3e, 0x1b, bytes((1, 1)+(0,)*10)),
+                            (0x2004, 0xbff0000000000000, 0, 0, 1, bytes((0, 1, 0, 1)+(0,)*8))],
             join.SEC_AGCB: [(0x2001, bytes(range(256))*4)],
             join.SEC_PBNK: [(0x2001, 0, 0, *[0x3f800000+i for i in range(18)], 0x2003, 0, 0x4000000000000000, 0, 1, 3, 1, 0, 2, 1, *[0x3f800000+i for i in range(18)], 0x2003, 0, 0x4000000000000000, 0, 1, 3, 1, 0, 2, 1, *[0x40000000+i for i in range(30)])],
             join.SEC_PEND: [(0x2001, 0x19, 0), (0x2004, 0x8, 0)],
@@ -487,15 +488,16 @@ def golden_v13():
             join.SEC_HWCF: [(0x2001, 0, 2, 0x3f2f68c8), (0x2001, 1, 2, 0x3f800000), (0x2005, 0, 0, 0)]}
 
 
-GOLDEN_SHA = '8cd42c1fd2604bc46a651df06572763b096f667f98013a873a923586e7b1646c'   # 25 Dec: AGENT with its limits when X4 made it
-GOLDEN_SHA_BEFORE_MADE = '106900b9b1f80248fca6514f40b51f0726bc62c99a92ff8e153e91f352bc6a88'   # the same package of a build before them
-GOLDEN_SHA_V12 = 'ff118507d25190f6e265310e2c9be2263748e3aeac392d754f7a21ede8319565'   # a version 12 package (before JOBE)
-GOLDEN_SHA_V11 = '02114ac0e827d194c946f6e3402c8b062cd7bd310e198c7c6a556c616cea581f'   # a version 11 package (before SPLM..GRAVP)
-GOLDEN_SHA_V10 = '36f8ac4f8b113dc325c44717d1780446cfae658e47a16a2b93e0e4134a9689f9'   # a version 10 package (before GRAV, GRAVC, GRAVS)
-GOLDEN_SHA_V9 = '0904a610c965cb1cc926c4cd7f4452659c5548664992e85fc33927e59096f0fa'   # a version 9 package (before SOLVER, BULLET)
-GOLDEN_SHA_V8 = 'a362a4b5f5d93075e183726826665541957655d97a9d35ce52444b36fe478697'   # a version 8 package (before STEER, STEERPT)
-GOLDEN_SHA_V7 = 'aaf1d9adfe3920e0af878ff326a28e06db99542274fe856e221d194c5ca0f0f7'   # a version 7 package (before PARAM, DOCK)
-GOLDEN_SHA_V6 = '0e2c6886a6cbc9b458c1e586e931f1d04bf0a43f8f5fb7b9ad8ec293670cee99'   # a version 6 package (before ROUTE)
+GOLDEN_SHA = '011bd84e60b21a8c0f2e66571525d2cf280cad1619a29c8fcb7571178a29c9d7'   # 31 Dec: AGENT with how it turns, too
+GOLDEN_SHA_BEFORE_TURNS = '15066a1b3a0363f872a85a210f7be68c172e63d48a8e15d98b130efa89b12cb6'   # the same package of a build before that
+GOLDEN_SHA_BEFORE_MADE = 'ec497e7e4b5b2425bc14d072f88a475fdf2663106462b6424404ffbf588e254b'   # the same package of a build before them
+GOLDEN_SHA_V12 = '6cf1ffc7bb518c402367a742af111be054ce542d3052a7b239fb2a93d8ac773a'   # a version 12 package (before JOBE)
+GOLDEN_SHA_V11 = '08147244a12c5b1014e2677e35d4ae6d0ec2278565189bb564ba79cecc461dcd'   # a version 11 package (before SPLM..GRAVP)
+GOLDEN_SHA_V10 = 'd4000ff106a8a43421eb5d8e7b3eea49e7907d09ef1f68ba147d3253c7f15a67'   # a version 10 package (before GRAV, GRAVC, GRAVS)
+GOLDEN_SHA_V9 = 'd6ebc6c78d71c9ad78ee406a1992e73f3310876b7c61ef3b057e9c48435209a2'   # a version 9 package (before SOLVER, BULLET)
+GOLDEN_SHA_V8 = 'c0aa5418c997005c5b9e973351245a9a1f4a40fbc63089baaaeb0bb1a6c8a141'   # a version 8 package (before STEER, STEERPT)
+GOLDEN_SHA_V7 = '7684ad6fbccfe9c0bded6c594369320e75fd2402b4e23eca2542b7cd38a0703c'   # a version 7 package (before PARAM, DOCK)
+GOLDEN_SHA_V6 = '857611aa762e3425daa20564a81769672b5e57f84f026b682f2cd9e546e331fc'   # a version 6 package (before ROUTE)
 GOLDEN_SHA_V5 = '7f1c09b678e4e021c3e76459d2a859cd9f8c46719ec8c6764ef4f45bb38ffc97'   # a version 5 package (before AGENT)
 GOLDEN_SHA_V4 = '0e53a9faa55a29f183753bfe1a6653ae8063428f53da4d4ecf61c72d0646c216'   # a version 4 package (before FLIGHT, SPLINE)
 GOLDEN_SHA_V3 = '8b34a0256082303b4c4472a727a247a1d25bfbad72857914c890029cbc7c6285'   # a version 3 package (before PATH, REGION)
@@ -1359,16 +1361,44 @@ class Package(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(join.JoinError, reason):
                 join.read_package(resealed(mutate))
 
+    def test_an_older_hosts_shorter_records_are_read(self):
+        """A server of this build reads the package of a host of 0.29.1: its AGTT records are 32 bytes long."""
+        data = golden()
+        at = join.HEADER.size
+        while True:
+            kind, count, size, _ = join.SECTION.unpack_from(data, at)
+            if kind == join.SEC_AGTT:
+                break
+            at += join.SECTION.size+size
+        payload = data[at+join.SECTION.size:at+join.SECTION.size+size]
+        new = join.read_package(data)['sections']['agtt']
+        self.assertEqual((count, size), (len(new), len(new)*48))
+
+        def with_size(n):
+            body = b''.join(payload[i*48:i*48+n] for i in range(count))
+            head = join.SECTION.pack(kind, count, len(body), hashlib.sha256(body).digest())
+            whole = data[:at]+head+body+data[at+join.SECTION.size+size:-32]
+            return join.read_package(whole+hashlib.sha256(whole).digest())['sections']
+
+        old = with_size(32)
+        self.assertEqual(old['agtt'], [r[:4]+(0, bytes(12)) for r in new])
+        self.assertEqual({k: v for k, v in old.items() if k != 'agtt'},
+                         {k: v for k, v in join.read_package(data)['sections'].items() if k != 'agtt'})
+        for n in (24, 40):
+            with self.subTest(size=n), self.assertRaisesRegex(join.JoinError, 'agtt_shape'):
+                with_size(n)
+
     def test_a_host_without_the_limits_of_an_agents_making_is_read(self):
-        """A server of this build reads the package of a host of 0.29.2 and older: its AGENT records are 104 bytes long, and its
-        digest is over those."""
+        """A server of this build reads the package of a host of 0.29.2 and older: its AGENT records are 104 bytes long; and that of
+        a host before 0593, which has the first 6 limits alone: 128 bytes. The digest is over those."""
         agents = golden_v6()[join.SEC_AGENT]
-        older = {join.SEC_AGENT: [r[:25] for r in agents]}
-        with mock.patch.dict(join.RECORDS, {join.SEC_AGENT: join.AGENT_OLDER}), \
-                mock.patch.dict(globals(), {'golden_v6': lambda: older}):
-            data = golden()
-        self.assertEqual(hashlib.sha256(data).hexdigest(), GOLDEN_SHA_BEFORE_MADE)
-        self.assertEqual(join.read_package(data)['sections']['agent'], older[join.SEC_AGENT])
+        for shape, words, sha in zip(join.AGENT_OLDER, (25, 31), (GOLDEN_SHA_BEFORE_MADE, GOLDEN_SHA_BEFORE_TURNS)):
+            older = {join.SEC_AGENT: [r[:words] for r in agents]}
+            with self.subTest(words=words), mock.patch.dict(join.RECORDS, {join.SEC_AGENT: shape}), \
+                    mock.patch.dict(globals(), {'golden_v6': lambda older=older: older}):
+                data = golden()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), sha)
+                self.assertEqual(join.read_package(data)['sections']['agent'], older[join.SEC_AGENT])
 
     def test_hwcf_shape(self):
         # HWCF: by highway, each once; count records of index 0.., a highway with none as one record of count 0

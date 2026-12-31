@@ -37,6 +37,7 @@ static struct {
     uint64_t steps, ui_moves, nested, outside, unseeded, reseeds, held, refill_moved;
     uint64_t digest[FW_BOUNDS], last[FW_BOUNDS];
     uint64_t draws[FW_SEGS], lost[FW_SEGS], top[FW_SEGS];
+    ww_watch watch; /* x4/random/word_watch.h: who throws so that it stays (X4MP_WORD_WATCH=1) */
 } fw;
 
 static uint64_t *fw_tls_word(void) {
@@ -45,10 +46,8 @@ static uint64_t *fw_tls_word(void) {
 }
 static uint64_t *(*fw_word)(void) = fw_tls_word; /* tests: a word of their own */
 
-/* X4's generator step (Random::*State; tools/dev/rng_steps.c). */
 static uint64_t fw_step(uint64_t v) {
-    v = v * 0x5851f42d4c957f2dULL + 0x14057b7ef767814fULL;
-    return (v >> 30) | (v << 34);
+    return ww_step(v);
 }
 /* The word the guard writes at a boundary: a pure function of (step, slot). */
 static uint64_t fw_key(uint64_t tick, unsigned slot) {
@@ -86,6 +85,24 @@ static void fw_mark(unsigned bound, unsigned seg, uint64_t word) {
     fw.digest[bound] = lockstep_mix(fw.digest[bound] ^ lockstep_mix(word ^ fw.tick));
 }
 
+static LONG CALLBACK fw_watch_stop(EXCEPTION_POINTERS *e) {
+    return ww_exception(&fw.watch, e);
+}
+/* The step's seed is in the word: the watch of its throws begins; the first time it arms this thread. */
+static void fw_watch_begins(uint64_t *rng) {
+    const int is_on = ww_on(&fw.watch, fw.tick);
+    if (is_on && !fw.watch.word) {
+        ww_arm(&fw.watch, rng, fw_watch_stop);
+    }
+    ww_set(&fw.watch, is_on);
+    if (!is_on) {
+        return;
+    }
+    if (fw.watch.word == rng) {
+        ww_step_begins(&fw.watch, *rng);
+    }
+}
+
 /* frame.h, before the step's seed is written: the word the last step ended with. */
 __attribute__((unused)) static void fw_step_word(void) {
     if (!fw_active() || !fw.open || GetCurrentThreadId() != fw.thread) {
@@ -94,6 +111,7 @@ __attribute__((unused)) static void fw_step_word(void) {
     uint64_t *rng = fw_word();
     if (rng) {
         fw_mark(FW_END, FW_POST, *rng);
+        ww_step_ends(&fw.watch, fw.tick, *rng);
     }
     fw.open = 0;
 }
@@ -114,6 +132,7 @@ __attribute__((unused)) static void fw_step_seeded(uint64_t tick) {
     fw.from = *rng;
     fw.last[FW_SEED] = *rng;
     fw.digest[FW_SEED] = lockstep_mix(fw.digest[FW_SEED] ^ lockstep_mix(*rng ^ tick));
+    fw_watch_begins(rng);
 }
 
 /* pres_ui_move: around X4's UI move. 1 = this call is the step's UI boundary (pass it to fw_ui_leave). */
@@ -208,5 +227,8 @@ static int fw_draws_status(char *out, size_t cap) {
                      (unsigned long long)fw.lost[FW_UI], (unsigned long long)fw.lost[FW_POST],
                      (unsigned long long)fw.reseeds, (unsigned long long)fw.held, (unsigned long long)fw.refill_moved,
                      (unsigned long long)fw.nested, (unsigned long long)fw.outside, (unsigned long long)fw.unseeded);
-    return n > 0 && (size_t)n < cap ? n : 0;
+    if (n <= 0 || (size_t)n >= cap) {
+        return 0;
+    }
+    return fw.watch.mode == 2 ? n + ww_text(&fw.watch, out + n, cap - (size_t)n) : n;
 }

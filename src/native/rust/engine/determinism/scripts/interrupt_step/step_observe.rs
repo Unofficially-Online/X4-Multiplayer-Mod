@@ -10,12 +10,14 @@ use super::c_api;
 use super::state::STATE;
 use super::step_read::step_read;
 use super::types::{LIMIT, STEP_THUNK, StepFn, StepSample};
+use crate::perf::sector_owner::{deeds, dice};
 
 /// X4's step of `exec` (C's interrupt_step_run: X4's own function through the slot's copied prologue, the
 /// thread's RNG word).
 pub fn step_run(exec: Opaque) {
+    deeds::step_begins(exec);
     let original = STEP_THUNK.original::<StepFn>().expect("interrupt step thunk slot 896");
-    step_observe(original, exec, tls::random_word_address());
+    dice::one_action(|| step_observe(original, exec, tls::random_word_address()));
 }
 
 /// One instruction observed (C's interrupt_step_observe): without a row X4's step only.

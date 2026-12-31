@@ -1,0 +1,19 @@
+# What all targets of X4's events share (perf/v3_events/touches.rs): the last value of each of the script values' lists. X4 hangs a new
+# value behind the last one, so the end moves with it; the heads are in x4/scripts/value_lists.h. Each end is written by the
+# same functions as its head (the atlas's accesses). A script context's list has its end in inventory/scripts.facts.
+
+area script_value_lists
+global text_last  0x6cf2868  status=proposed  -- texts (type 0x54, head 0x6cf2878)
+global list_last  0x6cf2870  status=proposed  -- lists (0x56, head 0x6cf2850)
+global group_last  0x6cf2838  status=proposed  -- groups (0x57, head 0x6cf2820)
+global table_last  0x6cf2848  status=proposed  -- tables (0x58, head 0x6cf2860)
+global v59_last  0x6cf2858  status=proposed  -- type 0x59 (head 0x6cf28a8)
+global room_last  0x6cf28a0  status=proposed  -- room definitions (0x5a, head 0x6cf28b8)
+global v5b_last  0x6cf28c0  status=proposed  -- type 0x5b (head 0x6cf28c8)
+global cue_last  0x6cf2e98  status=proposed  -- cues (0x5c, head 0x6cf2810)
+global v5e_last  0x6cf2880  status=proposed  -- type 0x5e (head 0x6cf2898)
+global plan_last  0x6cf2890  status=proposed  -- construction plans (0x5f, head 0x6cf2830)
+global loadout_last  0x6cf2828  status=proposed  -- loadouts (0x60, head 0x6cf2840)
+global v61_last  0x6cf2ea0  status=proposed  -- type 0x61 (head 0x6cf2800)
+global position_last  0x6cf19c0  status=proposed  -- positions (0x64, head 0x6cf19c8)
+global rotation_last  0x6cf28b0  status=proposed  -- rotations (0x65, head 0x6cf2888)

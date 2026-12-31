@@ -63,6 +63,7 @@ typedef void (*pfoot_context_fn)(int, unsigned char);
 #define PFOOT_TIME_LOCK 0x6b60e10u /* TimerBase's lock (e9f90: EnterCriticalSection, LeaveCriticalSection) */
 #define PFOOT_REAL_TIME 0x6b60e40u /* TimerBase's real time (REAL_RVA) */
 #define PFOOT_TAP_TIME 0x38f4e70u /* the bank's last forward press (d7d4cb), -1.0 after a reset */
+#define PFOOT_RUNS 0x38f4e79u /* the bank's run flag: the input sets it, the walking update (d7f8d0) takes it off */
 
 /* ---- K1: this client's input contexts follow its own slot ---- */
 

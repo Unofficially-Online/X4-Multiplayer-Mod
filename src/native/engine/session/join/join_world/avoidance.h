@@ -16,6 +16,11 @@ typedef struct {
 static int join_avdc_on = 1;
 static uint64_t join_avdc_at; /* A session client's T, zero when idle. */
 static uint64_t join_avdc_t2; /* A session client's T+2 for the last rows, zero when idle. */
+/* A joiner's save is taken at the end of this step (every session client answers alike): the next step's pathing pass
+ * may not run before it (X4MP_PATH_EARLY), the joiner makes that pass itself. */
+static int join_saves_after(uint64_t step) {
+    return join_avdc_at && step == join_avdc_at;
+}
 static uint64_t join_avdc_forgot, join_avdc_models_seen, join_avdc_rows;
 static join_avdc_item join_avdc_items[JOIN_AVDC_ITEMS];
 /* Diagnostic beside the rows: every sampled steering model whose active behaviour is a DockPathBehaviour, raw:

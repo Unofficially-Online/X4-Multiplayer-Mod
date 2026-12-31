@@ -26,7 +26,7 @@ fn run(i: usize, node: *mut c_void, execution: *mut c_void, frame: *mut c_void) 
         raise_marks::around(|| original(node, execution, frame));
         return;
     }
-    if owner_filter::keep(i, Address::new(node as usize)) {
+    if owner_filter::keep(i, Address::new(node as usize), frame as usize) {
         let original = STATE.original.at(i).expect("mdp_original");
         original(node, execution, frame);
     }

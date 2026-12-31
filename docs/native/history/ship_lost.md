@@ -92,3 +92,23 @@ waited until the trigger was let go, and everything behind them too, the player'
 - No fact has more than 128 bytes now (`FACT_FIT`): 13 values in a look's message instead of 17, and five messages a look
   instead of four; 14 wares in a part instead of 18; 112 bytes of fittings instead of 144.
 - Open: another event of 138 to 160 bytes (a long menu call) still waits for the trigger, with everything behind it.
+
+## 29 December: X4's enemies let go of a player's ship
+
+Read in X4's scripts and in two PCs' saves of a sharing game: a faction's list of what can not be destroyed held a player's ship,
+on the PC alone that had worked out the shot. X4's function `0x3521a0` says that a thing can not be destroyed when its macro is
+so or when it has a least hull, whatever the number. Ours of 1.0009765625 points made every player's flown ship such a thing,
+from the first step with two players on. X4's fight scripts ask it in five places: an attacker breaks off at his first hit and
+writes the ship into his side's list (`interrupt.disengage`, `fight.attack.object.bigtarget`), nobody of that side picks it again
+(`lib.target.selection`), an escort does not go for it at all (`order.fight.escort`), and who is on an attack order does not turn
+on it (`order.fight.attack.object`). Turrets and missiles do not ask.
+
+- `asked.rs` stands in front of the one function that reads the number for others, `0x352030`: exactly our number is none. X4's
+  damage (`0x51d570`) reads the field itself, so the floor holds as before. A story's own least hull (20 per cent and more) stays.
+- The second one that asks, `0x524140`, writes the number down and gives it back seconds later: ours would have come back to a
+  ship its player may have left by then.
+- The list in an old save needs nothing: `lib.target.selection` looks into it only behind a yes to the question.
+- `X4MP_LEAST_HULL=0` leaves X4's answer (the red game). `3` is for our tests: their word `god` gives a player's ship a least hull of
+  100 per cent and their word `hostile` one of 40, so enemies let go of it in nearly all battles we ever played, with sector
+  loading on or off. With 3 nothing has any for X4. It needs sector loading, as the floor does.
+- Row: `least_hull=mode/door/asked/none`; the last above 0: X4 asked about a player's ship, and was told that it can be destroyed.

@@ -154,6 +154,18 @@ void x4pfslot_pfslot_chair_seat(unsigned k);
 static inline void pfslot_chair_seat(unsigned k) {
     x4pfslot_pfslot_chair_seat(k);
 }
+uint64_t x4pfslot_pfslot_chair_stands(uint8_t *player);
+static inline uint64_t pfslot_chair_stands(uint8_t *player) {
+    return x4pfslot_pfslot_chair_stands(player);
+}
+int x4pfslot_pfslot_chair_kind(uint8_t *config);
+static inline int pfslot_chair_kind(uint8_t *config) {
+    return x4pfslot_pfslot_chair_kind(config);
+}
+int x4pfslot_pfslot_chair_turns(uint8_t *on, uint8_t *name, int kind, int is_active);
+static inline int pfslot_chair_turns(uint8_t *on, uint8_t *name, int kind, int is_active) {
+    return x4pfslot_pfslot_chair_turns(on, name, kind, is_active);
+}
 int x4pfslot_pfslot_ship_inside(const uint8_t *ship);
 static inline int pfslot_ship_inside(const uint8_t *ship) {
     return x4pfslot_pfslot_ship_inside(ship);

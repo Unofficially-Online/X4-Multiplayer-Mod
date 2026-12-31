@@ -152,24 +152,61 @@ static void mdg_nav_motion(unsigned char *controller, mdg_row *r) {
 }
 
 /* A towed ship: pose +0x20, velocity +0x80, spin +0x90, when it flew in the step (its clock +0x60 is the time
- * determinism/flight/solver_init/tow_state.h noted). Else its state is only what X4 will not use: a marker. */
+ * determinism/flight/solver_init/tow_state.h noted, and that is the step's own). Else its state is only what X4 will not
+ * use: a marker. The noted time alone does not say so: while no ship in tow is near a player it stays that of the last one
+ * that was, and the ship with that clock holds what each PC left in it. MEASURED in try50f-mods at 5,393 and in
+ * s1-0550h-19-mods at 5,329: in a highway far from both players, 58 and 30 steps behind the opening of its sector, such a
+ * ship was the only one of the step that was not alike, and no ship in tow had flown on either PC (tow_starts 0). */
 #define MDG_TOW_VTABLE 0x2b96cc8u
 static volatile LONG64 tow_step_time;
+/* Since the start: ships in tow read, and those passed over that have the noted time and did not fly in the step. */
+static volatile LONG64 tow_read, tow_idle;
 static void mdg_tow_motion(unsigned char *controller, mdg_row *r) {
     uint32_t words[16 + 8];
-    LONG64 clock = 0;
+    LONG64 clock = 0, now = 0;
     const LONG64 step = InterlockedCompareExchange64(&tow_step_time, 0, 0);
     if (!mdg_read(controller + 0x60, &clock, 8) || !mdg_read(controller + 0x20, words, 4 * 16) ||
-        !mdg_read(controller + 0x80, words + 16, 2 * 16)) {
+        !mdg_read(controller + 0x80, words + 16, 2 * 16) || !mdg_read(X4P(GAME_RVA), &now, 8)) {
         r->flags |= MDG_FLAG_UNREAD;
         return;
     }
-    if (!step || clock != step) {
+    if (!step || clock != step || step != now) {
+        if (step && clock == step) {
+            InterlockedIncrement64(&tow_idle);
+        }
         r->flags |= MDG_FLAG_UNKNOWN;
+        return;
+    }
+    InterlockedIncrement64(&tow_read);
+    for (unsigned i = 0; i < 6; i++) {
+        memcpy(r->words + 3 * i, words + 4 * i, 12);
+    }
+}
+
+/* A ship nobody steers flies by a formula: start pose +0x20, start time +0x60, velocity +0x80, spin +0x90, for the
+ * accelerating kind two more vectors from +0xa0. X4's getters only read them (their bytes are pinned in
+ * session/join/join/pins.h), so they are the ship's state in every step, bit for bit. The clock and the acceleration go
+ * into the row's aux. */
+#define MDG_STEADY_VTABLE 0x2c3f7c0u
+#define MDG_ACCEL_VTABLE 0x2c3eb28u
+static int mdg_by_formula(uint32_t ctl) {
+    return ctl == MDG_STEADY_VTABLE || ctl == MDG_ACCEL_VTABLE;
+}
+static void mdg_formula_motion(unsigned char *controller, mdg_row *r) {
+    uint32_t words[16 + 8 + 8] = {0};
+    uint64_t clock = 0;
+    const unsigned rest = r->ctl == MDG_ACCEL_VTABLE ? 4u : 2u;
+    if (!mdg_read(controller + 0x60, &clock, 8) || !mdg_read(controller + 0x20, words, 4 * 16) ||
+        !mdg_read(controller + 0x80, words + 16, rest * 16)) {
+        r->flags |= MDG_FLAG_UNREAD;
         return;
     }
     for (unsigned i = 0; i < 6; i++) {
         memcpy(r->words + 3 * i, words + 4 * i, 12);
+    }
+    r->aux = mdg_mix(r->aux, clock);
+    for (unsigned v = 24; v < 32 && rest == 4; v += 4) {
+        r->aux = mdg_mix(mdg_mix(r->aux, (uint64_t)words[v] | (uint64_t)words[v + 1] << 32), words[v + 2]);
     }
 }
 
@@ -201,6 +238,10 @@ static void mdg_motion(unsigned char *object, mdg_row *r) {
     }
     if (r->ctl == MDG_TOW_VTABLE) {
         mdg_tow_motion(controller, r);
+        return;
+    }
+    if (mdg_by_formula(r->ctl)) {
+        mdg_formula_motion(controller, r);
         return;
     }
     if (r->ctl == DOCK_CONTROLLER_VTABLE || r->ctl == UNDOCK_CONTROLLER_VTABLE) {

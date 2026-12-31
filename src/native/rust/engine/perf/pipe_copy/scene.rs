@@ -149,8 +149,10 @@ pub(super) fn player_parent() -> Address {
 
 /// `first` and its parents.
 pub(super) fn parents(first: Address) -> impl Iterator<Item = Address> {
-    let next = |at: &Address| Some(at.offset(component::PARENT.offset).load_plain::<Address>());
-    core::iter::successors(Some(first), next).take_while(|at| !at.is_null()).take(DEPTH)
+    // the successor is asked for before the parent is handed out: nothing may be read behind the last one
+    let alive = |at: Address| Some(at).filter(|at| !at.is_null());
+    let next = move |at: &Address| alive(at.offset(component::PARENT.offset).load_plain::<Address>());
+    core::iter::successors(alive(first), next).take(DEPTH)
 }
 
 /// The global X4's 7-byte instruction at `load` (REX, opcode, ModRM as given) refers to.

@@ -228,7 +228,7 @@ pub const CHILDREN: u32 = 1024;
 /// Maximum contact points per side.
 pub const POINTS: usize = 64;
 /// Additional scenes follow the three native scenes and the unknown slot.
-pub const EXTRA: u32 = 15;
+pub const EXTRA: u32 = 23;
 
 /// Body snapshot used by both sides of the original update call.
 #[derive(Clone, Copy, Default)]

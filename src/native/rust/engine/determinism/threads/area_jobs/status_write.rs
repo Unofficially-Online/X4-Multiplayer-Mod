@@ -6,7 +6,7 @@ use x4::c::c_int;
 
 use super::state::STATE;
 use super::types::SITES;
-use super::{c_api, posts_apply, sites_arm};
+use super::{c_api, posts_apply, probe_scans, sites_arm};
 
 /// The row; its length (C's status_length).
 pub fn status_write(row: &mut Row<'_>) -> c_int {
@@ -42,5 +42,6 @@ pub fn status_write(row: &mut Row<'_>) -> c_int {
     row.u64("full", STATE.full.get());
     row.i64("kept", STATE.posts_kept.load(Ordering::Relaxed));
     row.i64("bg_failed", STATE.bg_failed.load(Ordering::Relaxed));
+    probe_scans::fields(row);
     row.length()
 }

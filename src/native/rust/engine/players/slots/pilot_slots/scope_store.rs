@@ -7,15 +7,20 @@ use core::ffi::c_void;
 
 use x4::Address;
 use x4::call::vtable_entry_of_live;
-use x4::data::{component, player, player_controller, player_input, x_lib_object::proposed as reference};
+use x4::data::{
+    component, options, player, player_controller, player_input, x_lib_object::proposed as reference,
+};
 use x4::facts::Global;
-use x4::image;
+use x4::{image, math};
 
 use super::c_api::{self, PslotSlot};
 use super::types::{PLAYER_SLOTS, RETIRED};
+use crate::perf::pipe_hud;
 
 /// The input bank's floats from the input rotation on: 20 floats (C's literal bounds).
 const BANK_FLOATS: u32 = 20 * 4;
+/// A roll input below this is none (X4's own bound).
+const NO_INPUT: f32 = 0.0001;
 /// FNV-1a 32's start (the bank's diagnostics hash, comparable between clients).
 const FNV32_START: u32 = 2_166_136_261;
 /// FNV-1a 32's prime.
@@ -158,6 +163,48 @@ pub fn bank_u8(slot: u32, rva: u32) -> Option<u8> {
     Some(stored(seated(slot)?, rva, 1)?.load_plain::<u8>())
 }
 
+/// Every player's words are where they belong, slot 1's in X4's place and the others' in their stores: no scope is open, and no other
+/// player's picture is being made. A UI move on the helper has such a picture's scope open over the same bytes, which this thread
+/// does not see (`presentation_open` is each thread's own): it is over after this, as it is for `scope::enter`.
+fn all_are_home() -> bool {
+    if c_api::presentation_open() == 0 {
+        pipe_hud::join_now();
+    }
+    c_api::scope_slot() == 0 && c_api::presentation_open() == 0
+}
+
+/// What a slot's store has in one region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stored {
+    /// A number of its bytes,
+    Number(u64),
+    /// or the component it points to, null: none.
+    Component(Address),
+}
+
+/// Outside every scope: the regions that the simulation has of slot `slot`, in the table's order, to `note`. Slot 1's are X4's own,
+/// which are live there. Nothing: slot k has no seat, or not `all_are_home`.
+pub(crate) fn sim_regions(slot: u32, mut note: impl FnMut(Stored)) {
+    let s = seated(slot);
+    if slot != 1 && s.is_none() || !all_are_home() {
+        return;
+    }
+    let mut n = 0;
+    for r in regions() {
+        let at = match s {
+            Some(s) if n + r.size > c_api::record_length(s) => return,
+            Some(s) => c_api::record_store(s).offset(n as usize),
+            None => image::address_in(c_api::native_base(), r.offset),
+        };
+        if r.sim && r.pointer {
+            note(Stored::Component(at.load_plain::<Address>()));
+        } else if r.sim {
+            note(Stored::Number(c_api::fnv(at.as_c(), r.size as usize, FNV64_START)));
+        }
+        n += r.size;
+    }
+}
+
 /// How far slot k's throttle is open (its setpoint), None when no controller of its flies a ship (C's
 /// pslot_throttle).
 pub fn throttle(slot: u32) -> Option<f32> {
@@ -178,6 +225,70 @@ pub fn throttle_open(slot: u32, setpoint: f32) -> bool {
     at.store_plain(setpoint);
     bound.store_plain(0u8);
     true
+}
+
+/// How far a player has the throttle open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Throttle {
+    /// As the player wants it, from -1 to 1,
+    pub(crate) wanted: f32,
+    /// how far their ship has followed (X4 opens it bit by bit),
+    pub(crate) followed: f32,
+    /// and whether X4 has it for a full stop.
+    pub(crate) stops: bool,
+}
+
+/// Where slot k's throttle stands, outside every scope: as it is wanted, as it was followed, and the full stop. Slot 1's are X4's
+/// own, which are live there. None: slot k has no seat or flies nothing, or not `all_are_home`.
+fn throttle_words(slot: u32) -> Option<[Address; 3]> {
+    let words = [
+        &player_input::global::THROTTLE_SETPOINT,
+        &player_controller::global::CONTROLS_THROTTLE_SMOOTHED,
+        &player_controller::global::INPUT_FULL_STOP,
+    ];
+    if !all_are_home() {
+        return None;
+    }
+    if slot == 1 {
+        return Some(words.map(global_at));
+    }
+    let s = seated(slot).filter(|&s| !c_api::record_controller(s).is_null())?;
+    let [wanted, followed, stops] = [(0, 4), (1, 4), (2, 1)].map(|(at, size)| stored(s, words[at].rva, size));
+    Some([wanted?, followed?, stops?])
+}
+
+/// Slot k's throttle, see `throttle_words`.
+pub(crate) fn throttle_now(slot: u32) -> Option<Throttle> {
+    let [wanted, followed, stops] = throttle_words(slot)?;
+    let [wanted, followed] = [wanted, followed].map(|at| at.load_plain::<f32>());
+    Some(Throttle { wanted, followed, stops: stops.load_plain::<u8>() != 0 })
+}
+
+/// What X4 has written down of slot k's player, outside every scope: the ship that flies on its autopilot (a runtime ID; 0: none),
+/// and how far the throttle is open, bit by bit. A seat that flies nothing has them, too. Else None as `throttle_words`.
+pub(crate) fn pilot_words(slot: u32) -> Option<(u64, u32)> {
+    if !all_are_home() {
+        return None;
+    }
+    let (ship, throttle) = (&player::global::AUTOPILOT_SHIP_ID, &player_input::global::THROTTLE_SETPOINT);
+    let [ship, throttle] = if slot == 1 {
+        [ship, throttle].map(global_at)
+    } else {
+        let s = seated(slot)?;
+        [stored(s, ship.rva, 8)?, stored(s, throttle.rva, 4)?]
+    };
+    Some((ship.load_plain::<u64>(), throttle.load_plain::<u32>()))
+}
+
+/// It becomes `own`, for the readers outside the slot's scope as well (`take_answers`).
+pub(crate) fn put_throttle(slot: u32, own: Throttle) {
+    let Some([wanted, followed, stops]) = throttle_words(slot) else { return };
+    wanted.store_plain(own.wanted);
+    followed.store_plain(own.followed);
+    stops.store_plain(u8::from(own.stops));
+    if let Some(s) = seated(slot) {
+        c_api::record_throttle_set(s, own.followed);
+    }
 }
 
 /// Slot k's own player P_k, NULL outside 2..N (C's pslot_own_player).
@@ -319,6 +430,14 @@ pub fn global_part(controller: *mut c_void) -> bool {
     global_at(&player_controller::global::INPUT_FLIGHT_CONTROL).load_plain::<u8>() == 0
         && assist(controller, 0) != 0
         && global_at(&player::global::ON_HIGHWAY).load_plain::<u8>() == 0
+}
+
+/// Whether X4's autopilot of its own player rolls level (0xed09f0): the option, no roll input, the roll assist; read in
+/// the scope that owns the globals.
+pub fn rolls_level(controller: *mut c_void) -> bool {
+    global_at(&options::global::OPTION_AUTOROLL).load_plain::<u8>() != 0
+        && math::fabsf(global_at(&player_input::global::ROLL).load_plain::<f32>()) < NO_INPUT
+        && assist(controller, 1) != 0
 }
 
 /// The same parts as bits (status s<k>=): a slot whose answer differs between clients names its part (C's

@@ -473,6 +473,9 @@ x4::c_api! {
         fn pfslot_seat_lookup_at(parent: *mut u8, position: c_int, out: *mut *mut void, ship_out: *mut *mut void) -> *mut u8 = seat_lookup_at_c(parent, position, out, ship_out);
         fn pfslot_chair(k: c_uint, instant: u8) -> c_int = flag(chair_apply::post(k, instant));
         fn pfslot_chair_seat(k: c_uint) = chair_apply::seat(k);
+        fn pfslot_chair_stands(player: *mut u8) -> u64 = chair_apply::stands(at(player)).unwrap_or(0);
+        fn pfslot_chair_kind(config: *mut u8) -> c_int = chair_apply::kind(at(config)).unwrap_or(0);
+        fn pfslot_chair_turns(on: *mut u8, name: *mut u8, kind: c_int, is_active: c_int) -> c_int = flag(chair_apply::turns(at(on), at(name), kind, is_active != 0));
         fn pfslot_ship_inside(ship: *const u8) -> c_int = flag(docks_resolve::ship_inside(at(ship)));
         fn pfslot_ship_docked(ship: *mut u8) -> c_int = docks_resolve::ship_docked(at(ship));
         fn pfslot_seat_docked(ship: *mut u8) -> c_int = docks_resolve::seat_docked(at(ship));
@@ -539,6 +542,7 @@ x4::c_api! {
         fn foot_ship_docks(ship: Address) -> c_int = "pfoot_ship_docks(ship)";
         fn foot_ship_undocks(ship: Address) -> c_int = "pfoot_ship_undocks(ship)";
         fn chair_failed() -> c_int = "pchair_failed";
+        fn chair_clock() -> Address = "(unsigned char *)pchair_clock()";
         fn set_chair_failed(on: c_int) = "(void)(pchair_failed = on)";
         fn arm_refuse(why: CText) -> c_int = "pstk_arm_refuse(why)";
         fn arm_why() -> CText = "pstk_arm_why";

@@ -130,3 +130,9 @@ a piloted occupied ship parted in position alone. The PlayerController is now re
   (real traffic: police, ships that left their lane), one of which flew apart on one client.
 - 22 Nov: the Steering model's raw bytes, its two behaviours, and the first path point's reference agent (through the
   PathingManager's agent tree `0x6cf21c8` `+0x130`), on both gates, for a mixed Windows and Linux split at 1203.
+
+## 2026-12-24: ships nobody steers
+A ship on a LinearVelocityController or a LinearAccelerationController was a marker row (flag 16) until now: its place
+and speed were in no step's sum. A late join that gave such a ship another speed looked clean for 95 steps, until the
+ship was steered again. Its row now has the start place, velocity and spin in `w` and its start time (with the
+acceleration) in `aux`. A wreck's LinearDecelerationController stays a marker. Not played yet.

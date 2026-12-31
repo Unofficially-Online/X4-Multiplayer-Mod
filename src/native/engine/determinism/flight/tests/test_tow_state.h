@@ -2,12 +2,15 @@
  * Synthetic: two clients fly the same load; one is asked for its place and speed at other times. X4 as it was:
  * their states part when the tug comes to attention 7. With the cure: the same bytes, the tug's state of that
  * step with that step's clock, and nothing is set at the later steps. Also the change of space and the box.
- * Native image (X4.exe mapped): the five slots and pins; X4's own two getters on a stand-in tug give, bit for
+ * The tug answers each client with another spin, as one does that has just changed space: the load has none.
+ * A gate or highway of X4's own: loads that hung on their tugs with other spins from before (ttow_is_put).
+ * Native image (X4.exe mapped): the six slots and pins; X4's own two getters on a stand-in tug give, bit for
  * bit, the state ours makes of it, in a zone and on a highway. */
 static void *ttow_vtable[0x1d10 / 8];
 static unsigned char ttow_tug[0x400], ttow_zone[0x400], ttow_load[0x100], ttow_space[0x100], ttow_tls[0x1000];
 static int ttow_highway, ttow_steps;
 static double ttow_step_time; /* the time the hook handed X4's step */
+static float ttow_left_over;  /* a spin the tug's controller kept, each client's own */
 static const void *ttow_seen_space;
 static char ttow_is_active(void *self, int32_t attention, uint8_t published) {
     (void)self;
@@ -44,7 +47,8 @@ static void ttow_transform(void *self, float *pose, double time, void *space, ui
 static void ttow_velocity(void *self, float *speed, double time, void *space, uint8_t a, uint8_t b, void *c) {
     const float t = (float)(time - 100.0);
     assert(self == ttow_tug && space == ttow_seen_space && !a && b == 1 && !c);
-    const float made[8] = {551.0f + t, 31.5f, -7.25f, 0, 0.1f + t, 0.61f - t * 0.25f, 0.0625f, 0};
+    const float kept = 0.0625f + ttow_left_over;
+    const float made[8] = {551.0f + t, 31.5f, -7.25f, 0, 0.1f + t, 0.61f - t * 0.25f, kept, 0};
     memcpy(speed, made, sizeof(made));
 }
 /* X4's getters as they are: with the tug below attention 7 the answer goes into the controller. */
@@ -128,6 +132,10 @@ static void ttow_world(void) {
     memcpy(ttow_tug + TOW_PARENT, &zone, 8);
     memcpy(ttow_load + TOW_PARENT, &space, 8);
 }
+static int ttow_is_still(const unsigned char *self) {
+    static const unsigned char none[TOW_SPIN_BYTES];
+    return !memcmp(self + TOW_SPIN, none, sizeof(none));
+}
 static void ttow_attention(int32_t level) {
     memcpy(ttow_tug + TOW_ATTENTION, &level, 4);
 }
@@ -192,6 +200,122 @@ static void ttow_early_questions(unsigned char *self) {
     }
     ttow_at_time(100.45);
 }
+/* THE FAULT of s5-0562-13-walk: at the first client the load flew on for some steps, at the second one it was put on
+ * the rope in the very crossing of its tug. X4 sets its place there with this moment's clock (0x4700c0), so each flew
+ * on with a turn, speed and spin of its own. When every PC delivers the crossing (`is_told`), it begins from the tug. */
+static void ttow_crosses(int is_told) {
+    _Alignas(16) unsigned char client[2][TOW_BYTES];
+    float out[16];
+    const LONG64 starts = tow_starts;
+    for (unsigned c = 0; c < 2; c++) {
+        ttow_make(client[c]);
+        ttow_at_time(100.40);
+        ttow_attention(c ? 6 : 7);
+        TTOW_RUN((void)tow_step_hook(client[c], TTOW_NOW));
+        ttow_at_time(100.45);
+        TTOW_RUN((void)tow_step_hook(client[c], TTOW_NOW)); /* the first one's flies on, the other hangs there */
+        const float turn = c ? 0.25f : 0.5f;
+        memcpy(client[c] + TOW_SPIN, &turn, 4);
+        const float aside = c ? 0.0f : 3.0f; /* it swings 3 m aside where it flies */
+        ((float *)(client[c] + TOW_POSE))[0] += aside;
+#ifndef X4_RUST_BRIDGE
+        test_tow_jump = 0.0f;
+#endif
+        const int32_t before = is_told ? tow_begins_anew(client[c]) : -1;
+        assert(before == (is_told ? (int32_t)!c : -1));
+#ifndef X4_RUST_BRIDGE
+        assert(!is_told || c || (test_tow_jump > 2.0f && test_tow_jump < 4.0f)); /* what a player would see */
+        assert(!is_told || !c || test_tow_jump == 0.0f);
+#endif
+        TTOW_RUN((void)tow_pose_hook(client[c], out, 100.45, 1));
+        ttow_attention(7); /* X4 puts it into the other sector */
+        memcpy(client[c] + TOW_POSE, out, TOW_POSE_BYTES);
+        memcpy(client[c] + TOW_CLOCK, ttow_tls + TOW_TLS_TIME, 8);
+        assert(!is_told || (tow_begins_anew(client[c]) == 1 && tow_begins_anew(client[c]) == 0));
+        ttow_at_time(100.50);
+        TTOW_RUN((void)tow_step_hook(client[c], TTOW_NOW));
+    }
+    assert((memcmp(client[0], client[1], TOW_BYTES) == 0) == is_told);
+    assert(tow_starts == starts + 1 + 2 * is_told);
+    if (is_told) {
+        memset(client[0] + TOW_TUG, 0, 8);
+        assert(tow_begins_anew(client[0]) == -1); /* the rope is gone */
+        ttow_make(client[0]);
+        tow_on = 0;
+        assert(tow_begins_anew(client[0]) == -1);
+        tow_on = 1;
+        ttow_make(client[1]);
+        assert(!memcmp(client[0], client[1], TOW_BYTES)); /* X4 as it was: nothing is written */
+    }
+    ttow_attention(6);
+}
+/* X4 takes a place: it writes that and the clock (0x4700c0). */
+static uintptr_t ttow_place(void *place, const float *pose, double time) {
+    memcpy((unsigned char *)place - TOW_PLACE + TOW_POSE, pose, TOW_POSE_BYTES);
+    memcpy((unsigned char *)place - TOW_PLACE + TOW_CLOCK, &time, 8);
+    return 15;
+}
+static uintptr_t ttow_place_moved(void *place, const float *pose, double time) {
+    return place && pose && time > 0.0 ? 16 : 0;
+}
+/* THE FAULT of ring12-0582 (step 9,757): a tug far from every player comes onto a highway, and X4 puts its load there with
+ * this moment's clock. The load had flown last on one PC long before the other, so each kept a spin of its own, and flew on
+ * with it. With `rule` 2 it begins from the tug; 1 is without that. */
+static void ttow_is_put(int rule) {
+    _Alignas(16) unsigned char client[2][TOW_BYTES];
+    const float there[16] = {40.0f, 0, -9.0f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    const LONG64 starts = tow_starts;
+    uintptr_t answer = 0;
+#ifndef X4_RUST_BRIDGE
+    test_tow_put = test_tow_put_spin = 0;
+#endif
+    tow_on = rule;
+    for (unsigned c = 0; c < 2; c++) {
+        const float spin[3] = {c ? 2.96f : 1.97f, -0.5f, c ? -2.45f : -2.28f};
+        ttow_make(client[c]);
+        memcpy(client[c] + TOW_SPIN, spin, sizeof(spin));
+        ttow_at_time(100.45);
+        ttow_attention(6);
+        TTOW_RUN(answer = tow_place_hook(client[c] + TOW_PLACE, there, 100.45));
+        assert(answer == 15 && !memcmp(client[c] + TOW_POSE, there, sizeof(there))); /* X4's place all the same */
+        ttow_attention(7);
+        ttow_at_time(100.50);
+        TTOW_RUN((void)tow_step_hook(client[c], TTOW_NOW));
+#ifndef X4_RUST_BRIDGE
+        assert(test_tow_put == (rule > 1 ? c + 1 : 0) && test_tow_put_spin == (rule > 1 ? (c ? 2960u : 2280u) : 0));
+#endif
+    }
+    assert((memcmp(client[0], client[1], TOW_BYTES) == 0) == (rule > 1));
+    assert(tow_starts == starts + (rule > 1 ? 2 : 0) && ttow_is_still(client[0]) == (rule > 1));
+    /* One that flies goes on from the place it is put at, and so does one whose rope was just made. */
+    for (unsigned fresh = 0; fresh < 2; fresh++) {
+        const double clock = fresh ? 0.0 : TTOW_NOW;
+        double now;
+        ttow_make(client[0]);
+        memcpy(client[0] + TOW_CLOCK, &clock, 8);
+        ttow_attention(fresh ? 6 : 7);
+        TTOW_RUN((void)tow_place_hook(client[0] + TOW_PLACE, there, TTOW_NOW));
+        memcpy(&now, client[0] + TOW_CLOCK, 8);
+        assert(now == TTOW_NOW);
+    }
+#ifndef X4_RUST_BRIDGE
+    assert(test_tow_put == (rule > 1 ? 2u : 0u));
+#endif
+    /* The controller is found from the place X4 has moved within it. */
+    _Alignas(16) unsigned char moved[TOW_BYTES + 32];
+    const int32_t by = 16;
+    memset(moved, 0, sizeof(moved));
+    ttow_make(moved);
+    memcpy(moved + TOW_PLACE + by - 4, &by, 4);
+    tow_x4.place = ttow_place_moved;
+    ttow_attention(6);
+    TTOW_RUN((void)tow_place_hook(moved + TOW_PLACE + by, there, 100.45));
+    double left;
+    memcpy(&left, moved + TOW_CLOCK, 8);
+    assert(left == (rule > 1 ? TOW_BEGINS : 90.0));
+    tow_x4.place = ttow_place;
+    tow_starts = starts;
+}
 static void test_tow_state(void) {
     _Alignas(16) unsigned char client[2][TOW_BYTES], fresh[TOW_BYTES];
     float out[16];
@@ -203,6 +327,7 @@ static void test_tow_state(void) {
     tow_x4.box = ttow_box;
     tow_x4.step = ttow_step;
     tow_x4.space = ttow_change;
+    tow_x4.place = ttow_place;
     tow_x4.tug = ttow_get_tug;
     tow_x4.transform = ttow_transform;
     tow_x4.velocity = ttow_velocity;
@@ -212,6 +337,7 @@ static void test_tow_state(void) {
         ttow_highway = 0;
         for (unsigned c = 0; c < 2; c++) {
             ttow_make(client[c]);
+            ttow_left_over = 4.75f + 0.01f * (float)c;
             ttow_attention(6);
             ttow_at_time(100.40);
             memcpy(fresh, client[c], TOW_BYTES);
@@ -237,7 +363,7 @@ static void test_tow_state(void) {
         }
     }
     tow_on = 1;
-    /* The state set is the tug's at the step's own time: the pose a rope's length behind it. */
+    /* The state set is the tug's at the step's own time: the pose a rope's length behind it, and no spin. */
     ttow_make(client[0]);
     ttow_make(fresh);
     ttow_at_time(100.45);
@@ -249,6 +375,9 @@ static void test_tow_state(void) {
         float at[4];
         memcpy(at, client[0] + TOW_POSE, 16);
         assert(at[0] == -250.0f * out[12] + out[0] && at[2] == -250.0f * out[14] + out[2]);
+        memcpy(at, client[0] + TOW_SPEED, 16);
+        assert(at[0] > 551.0f && at[1] == 31.5f); /* the tug's speed stays */
+        assert(ttow_is_still(client[0]));
     }
     /* A change of space with the tug below attention 7: from the tug, in the old space, X4's getters agree. */
     ttow_attention(6);
@@ -257,7 +386,23 @@ static void test_tow_state(void) {
         memcpy(ttow_load + TOW_PARENT, &space, 8);
     }
     TTOW_RUN(answer = tow_space_hook(client[0], ttow_zone, ttow_space));
-    assert(answer == 14 && tow_spaces == 1 && ttow_seen_space != NULL);
+    assert(answer == 14 && tow_spaces == 1 && ttow_seen_space != NULL && ttow_is_still(client[0]));
+    ttow_left_over = 0.0f;
+    {
+        const void *const space = ttow_space, *const zone = ttow_zone;
+        const LONG64 set = tow_starts;
+        memcpy(ttow_load + TOW_PARENT, &space, 8);
+        ttow_crosses(0);
+        ttow_crosses(1);
+        ttow_is_put(1);
+        ttow_is_put(2);
+        tow_on = 1;
+        ttow_attention(6);
+        memcpy(ttow_load + TOW_PARENT, &zone, 8);
+        tow_starts = set;
+        ttow_at_time(100.45);
+        ttow_at_time(100.45); /* the last step's time, too */
+    }
     /* The box: a copy at the asked time, or now; the controller stays. */
     memcpy(fresh, client[0], TOW_BYTES);
     TTOW_RUN(left = tow_box_hook(client[0], ttow_zone, 101.0));
@@ -278,7 +423,8 @@ static void test_tow_state(void) {
     tow_asked = tow_kept = tow_starts = tow_spaces = tow_boxes = tow_differ = 0;
     tow_last_time = tow_step_time = tow_early = tow_clock = 0;
     printf("tow state: two clients whose pictures ask at other times part as X4 is and are byte-equal with the cure; the "
-           "state comes from the tug at the step that brings it to attention 7, once; change of space and box alike\n");
+           "state comes from the tug at the step that brings it to attention 7, once, and without the spin a tug kept "
+           "from its last space; change of space and box alike\n");
 }
 /* `image` is X4's file, laid out and executable, its pointers those of the preferred base. */
 static void ttow_jump(uint32_t at, void *to) {
@@ -289,10 +435,10 @@ static void ttow_jump(uint32_t at, void *to) {
 static void test_tow_state_native(void) {
     for (unsigned i = 0; i < TOW_SLOTS; i++) {
         uint64_t at;
-        memcpy(&at, X4P(TOW_VTABLE) + tow_slots[i].slot, 8);
+        memcpy(&at, tow_table(i) + tow_slots[i].slot, 8);
         assert(at == 0x140000000ULL + (uint64_t)(X4P(tow_slots[i].function) - image));
         void *const rebased = X4P(tow_slots[i].function);
-        memcpy(X4P(TOW_VTABLE) + tow_slots[i].slot, &rebased, 8);
+        memcpy(tow_table(i) + tow_slots[i].slot, &rebased, 8);
     }
     assert(tow_pins_ok());
     for (unsigned i = 0; i < TOW_SLOTS; i++) {
@@ -351,6 +497,6 @@ static void test_tow_state_native(void) {
     memset(&tow_x4, 0, sizeof(tow_x4));
     tow_asked = tow_kept = tow_differ = 0;
     ttow_highway = 0;
-    printf("tow state native: five slots and pins; X4's two getters on a stand-in tug write what ours makes, bit for bit, "
+    printf("tow state native: six slots and pins; X4's two getters on a stand-in tug write what ours makes, bit for bit, "
            "in a zone and on a highway, and write nothing through the hooks\n");
 }

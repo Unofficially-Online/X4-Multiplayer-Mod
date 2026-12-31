@@ -1,3 +1,31 @@
+/* A request that a script made has gone into the queue: it is the player's in slot k. */
+static void cvo_start_mark(unsigned k) {
+    cvo_md_pending = k >= 2 && k <= PILOT_SLOTS ? k : 0;
+    cvo_md_pending_tick = stats.issued;
+    if (cvo_md_pending) {
+        InterlockedIncrement64(&cvo_md_queued);
+    }
+}
+
+/* Shared sectors put a talk that was told to every PC into X4's line by themselves (perf/sector_owner/talks.rs): they
+ * have the line noted before it (cvo_start_told) and say behind it whose the talk is, that of slot k. */
+static cvo_line cvo_told_line;
+static int cvo_told_read;
+static __attribute__((unused)) void cvo_start_told(void) {
+    const unsigned char *manager = cvo_armed && cvo_manager ? cvo_manager() : NULL;
+    cvo_told_read = manager && cvo_waits.on && cvo_line_read(manager, &cvo_told_line);
+}
+static __attribute__((unused)) void cvo_start_queued(unsigned k) {
+    if (!cvo_armed) {
+        return;
+    }
+    if (cvo_told_read) {
+        cvo_waits_queue(&cvo_told_line, cvo_manager(), k);
+        cvo_told_read = 0;
+    }
+    cvo_start_mark(k);
+}
+
 /* MD's action only queues a request. Observe the change and remember the frame that made it. */
 static uint64_t cvo_start_execute(void *action, void *state, void *frame) {
     unsigned char *manager = cvo_manager ? cvo_manager() : NULL;
@@ -13,11 +41,7 @@ static uint64_t cvo_start_execute(void *action, void *state, void *frame) {
         cvo_waits_queue(&line, manager, k);
     }
     if (cvo_queue_end(manager) != end) {
-        cvo_md_pending = k >= 2 && k <= PILOT_SLOTS ? k : 0;
-        cvo_md_pending_tick = stats.issued;
-        if (cvo_md_pending) {
-            InterlockedIncrement64(&cvo_md_queued);
-        }
+        cvo_start_mark(k);
     }
     return result;
 }

@@ -914,7 +914,7 @@ D.DIAGNOSTIC={
  {'native_gate_join_gravn_extra','hot join: GRAVN keeps the joiner zone groups the session adds later in the neighbour lists (GRAVN extra)'},
  {'native_gate_join_shgr','hot join: a joiner takes the session shield recharge groups of docked ships its load restamps (SHGR)'},
  {'native_gate_join_ecos','hot join: a joiner takes the session economy schedules of stations and ships (ECOS)'},
- {'native_gate_join_rcnt','hot join experiment: a joiner lowers created ships and bays reference counts to the session (RCNT)'},
+ {'native_gate_join_rcnt','hot join: a joiner compares the created objects reference counts with the session (RCNT); report only'},
  {'native_gate_join_pend','hot join: a joiner takes the session pending view cache flags (PEND)'},
  {'native_gate_join_pctl','hot join: a joiner takes the session X4 PlayerController values at T (diagnostic)'},
  {'native_gate_join_viewf_bits','hot join VIEWF flag bits a joiner takes from the session (diagnostic; 0 off)'},
@@ -1011,6 +1011,8 @@ D.DIAGNOSTIC={
 }
 -- Neither a feature default nor a diagnostic: fixtures, experiments, alternatives and cross-platform keys. {'key','why'}.
 D.EXCLUDED={
+ {'native_gate_far_rest','prototype, for its games: 1 a ship that idles in a sector no player is in stands still until its time is up, 2 a trader there that found no trade looks again half as often, 3 both, 0 takes a save setting back; not named: nothing is raised and X4 scripts act as before'},
+ {'native_gate_far_rest_turns','native_gate_far_rest on and off in turns of N steps (600 or more; measurement)'},
  {'native_gate_frame_word','the step word keyed by (step, 7) when the UI move leaves, the camera refill held, + per-boundary digests (FRAME_WORD rows): off until proven live (18 Dec: the live splits of 0.27.2 suspected from per-PC draws of the UI on the simulation word); observe = the digests only; Windows only'},
  {'native_gate_move_samples','weapon Move scans only the occupied fixture slots (cut 5a): the Rust weapon module only; the release builds determinism/physics/weapon as C (modules.txt), whose gate.weapon has no move_samples command: off until that module is Rust'},
  {'native_gate_transfer_more','crew to another players ship: off until proven live (its MD does not find the chosen person); native_gate_transfer gives credits and ships, native_gate_transfer_stations stations'},
@@ -1080,6 +1082,9 @@ D.EXCLUDED={
  {'native_gate_fork_save','non-blocking save (Linux gate only)'},
  {'native_gate_plot_debug','signals the debug cue of a plot at a tick, in the stock script or in the copy of a slot (plot copies tests)'},
  {'native_gate_save_every','every client saves the world every N ticks and plays on (Windows gate; set by build_play_overlay.py --save-every)'},
+ {'native_gate_sector_saves','false: with owned sectors no save waits until they are handed over (test games; the save then has old orders in them); "home": an autosave has them handed over first, as a resync has (default: they stay, and their owners tell what the save lacks); "round": they stay for a resync, too'},
+ {'native_gate_sector_open_saves','test games: every client saves 3 steps behind the opening of a sector, for the 1st step that opens one, the N+1st and so on, 12 at most; the saves (RUN/saves/openings) are for comparing alone, nobody can go on from them'},
+ {'native_gate_sector_saves_quick','test games: so many steps after its press the first resync of a session is called off when no sector was handed over by then, else saved as it is (default 1200)'},
  {'native_gate_save_p1_foot','false: no save while player 1 is on foot (the rule before 7 Dec); default: such a save starts its session with player 1 walking'},
  {'native_gate_save_keep','periodic save: how many saves a client keeps in its profile (probe: 3)'},
  {'native_gate_save_gzip','opt-in: saves written by X4 without its compression and gzipped by the gate on several threads off the step into the same .xml.gz, only on a volume without a seek penalty with 8 GB free; on the second test PC (two clients on one disk) the hold grew from 3.07 to 3.46 s and a 4.3 s stall followed, so level 1 stays the default'},
@@ -1172,7 +1177,7 @@ D.TUNING={
 D.SESSION={'native_gate_test','native_gate_clients','native_gate_player_identity_plan','native_gate_relay_host','native_gate_arm_timeout_ms','native_gate_first_wait_ms',
  'native_gate_arm_at','native_gate_story','native_gate_plot_first','native_gate_plot_ready','native_gate_milestones','native_gate_continue','native_gate_plot_owned',
  'native_gate_left_out','native_gate_input_priority','native_gate_defaults','native_gate_seta_skip','native_gate_server_slot','native_gate_late_slots',
- 'native_gate_play_resync','native_gate_play_restart','native_gate_webmap_log','native_gate_start_catalog'}
+ 'native_gate_play_resync','native_gate_play_restart','native_gate_webmap_log','native_gate_start_catalog','native_gate_sector_owner'}
 -- Stop reasons the probe names in its info line (docs/LOCKSTEP-REGISTRY.txt, section 4; tests check them).
 D.STOP_REASONS={[1]='the relay stopped the session',[2]='not the main thread or loading at start',[3]='load or state mismatch',
  [4]='dt or report tick error',[5]='clock drift',[6]='window closed',[7]='relay timeout',[8]='socket error',[10]='start refused',
@@ -1499,9 +1504,9 @@ D.WATCH_SUFFIX={'_failures','_unmapped','_refused','_unknown'}
 -- the radar's zone lists (the region thread's cell zones around a player in a field), added again at every step. In the user's
 -- 60 Hz game it made an ERROR row a second (+6,600) from the moment the player flew into a field. Newer gates call it 'unnamed'
 -- (the sum) and 'unnamed_now' (the level); the status row keeps both for a comparison between the clients.
--- PERF_ENGINE's octs_refused: shapes our octree store did not take (2 of 291 in a 28-minute game, on both PCs alike); X4 builds
+-- PERF_ENGINE's octs_refused (PERF_MODULES' in a game whose sectors have owners, PERF_REST's until 0556): shapes our octree store did not take (2 of 291 in a 28-minute game, on both PCs alike); X4 builds
 -- those itself at the agreed step, as it always did. octs_apart, a wrong one, is no such count.
-D.WATCH_NOT={['GRAVIDAR_WIDE unmapped']=true,['PERF_ENGINE octs_refused']=true}
+D.WATCH_NOT={['GRAVIDAR_WIDE unmapped']=true,['PERF_ENGINE octs_refused']=true,['PERF_REST octs_refused']=true,['PERF_MODULES octs_refused']=true}
 -- 'lua=a/b/c/d' composites of the UI families (native_gate_ui_replay_core.lua): the names of their parts.
 D.WATCH_LUA={UI_TRADE_STATUS={'captured','applied','skipped','refused'},UI_FACTION_STATUS={'applied','skipped','parts','dropped','refused'}}
 D.WATCH_LUA_ON={skipped=true,dropped=true,refused=true}

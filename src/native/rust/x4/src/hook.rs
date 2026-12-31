@@ -81,8 +81,8 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A function X4's code can call: an `extern "C" fn` (or `unsafe extern "C" fn`) pointer type of up to twelve
-/// arguments. Sealed: only those types.
+/// A function X4's code can call: an `extern "C" fn` (or `unsafe extern "C" fn`) pointer type of up to 18
+/// arguments, or 21. Sealed: only those types.
 pub trait Target: Copy + sealed::Sealed {
     /// The function's address (a function pointer is never null).
     #[doc(hidden)]
@@ -148,6 +148,7 @@ targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q);
+targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, S);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, S, T, U, V);
 
 /// Change memory protection on the page-aligned span covering `[address, address + size)` via Linux `mprotect(2)`.

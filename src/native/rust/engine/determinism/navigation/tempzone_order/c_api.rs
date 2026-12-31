@@ -38,6 +38,11 @@ pub fn release_ref(reference: &mut i64) {
     release_c(reference);
 }
 
+/// The zone at `zone`, in the sector with this runtime ID, gets no name, for that has an owner (C's tz_record_owned).
+pub fn record_owned(sector: u64, zone: i64) -> bool {
+    record_owned_c(sector, zone) != 0
+}
+
 /// Notes a zone in its sector for a created identity; false when nothing is recorded (C's created_note_zone).
 pub fn note_zone(zone: Address) -> bool {
     note_zone_c(zone.as_c()) != 0
@@ -223,6 +228,7 @@ x4::c_api! {
         tz_rec_timeout: Volatile<i64> = STATE.record.timeout;
         tz_rec_named: Volatile<i64> = STATE.record.named;
         tz_rec_nameless: Volatile<i64> = STATE.record.nameless;
+        tz_rec_owned: Volatile<i64> = STATE.record.owned;
         tz_timeout_tick: u64 = STATE.record.timeout_tick;
         tz_unsynced_stack: [u32; 10] = STATE.record.unsynced_stack;
         tz_unsynced_depth: c_uint = STATE.record.unsynced_depth;
@@ -309,6 +315,7 @@ x4::c_api! {
         fn is_class_c(component: *mut u8, klass: c_uint) -> c_int = "tz_is_class(component, klass)";
         fn release_c(reference: *mut i64) = "tz_release_ref(reference)";
         fn note_zone_c(zone: *mut u8) -> c_int = "created_note_zone(zone)";
+        fn record_owned_c(sector: u64, zone: i64) -> c_int = "tz_record_owned(sector, zone)";
         fn key_c(runtime: u64, klass: *mut c_uint) -> u64 = "world_identity_key(runtime, klass)";
         fn thread_name_c(thread: c_uint) -> *const c_char = "path_thread_name(thread)";
         fn waits_c(waits: *mut i64, max_us: *mut i64) = "tz_record_platform_waits(waits, max_us)";
@@ -361,7 +368,7 @@ x4::c_api! {
             draws: draws, kind: kind, thread: thread, klass: klass, active: active,
         };
         type tz_pending_t = Pending { sector: sector, tick: tick, position: position, zone: zone };
-        type tz_record_t = Record { sector: sector, position: position, pad: pad, zone: zone };
+        type tz_record_t = Record { sector: sector, position: position, owned: owned, zone: zone };
     }
     c_includes {
         "determinism/navigation/tempzone_order/c_kept_sites.h";

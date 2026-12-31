@@ -129,6 +129,32 @@ fn add_formation(hash: &mut Hash, formation: Address) -> bool {
     true
 }
 
+/// The shape of `formation` as one number, the same on every PC for the same shape; 0: there is none. Of a round one it does not
+/// say where the middle is, and of one that moves with the time only the kind.
+pub(crate) fn number_of(formation: Address) -> u64 {
+    let shape = formation.offset(formation::proposed::SHAPE).load_plain::<Address>();
+    if shape.is_null() {
+        return 0;
+    }
+    let vtable = shape.load_plain::<Address>();
+    let Some(type_of) = vtable.offset(SHAPE_TYPE_SLOT).load_plain::<Address>().as_c_fn::<TypeFn>() else {
+        return 0;
+    };
+    let own = type_of(shape.as_c().cast());
+    let mut hash = Hash(u64::from(own.unsigned_abs()));
+    hash.add(shape.offset(SHAPE_LINE).load_plain::<u64>());
+    hash.add(u64::from(shape.offset(SHAPE_FLAGS).load_plain::<u16>()));
+    match kind(own) {
+        Kind::Distance => hash.add(u64::from(shape.offset(SHAPE_DISTANCE).load_plain::<u32>())),
+        Kind::Round => {
+            hash.add(u64::from(shape.offset(SHAPE_RADIUS).load_plain::<u32>()));
+            hash.add(u64::from(shape.offset(SHAPE_RADIUS + 4).load_plain::<u8>()));
+        }
+        Kind::Still | Kind::Moving => {}
+    }
+    hash.0
+}
+
 /// The bits of `agent` that choose its slot (the upper 16) and name it in its word (the next 16).
 #[inline]
 fn mixed(agent: Address) -> u64 {

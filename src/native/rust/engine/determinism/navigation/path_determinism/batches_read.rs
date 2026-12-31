@@ -2,7 +2,8 @@
 //! (or a player's) with the world_nav link shape, keyed by portable ID (C: path_det_admits, path_det_walk).
 use x4::Address;
 use x4::data::{
-    component, navigation_agent, navigation_controller, pathing_manager, player_controller, positional,
+    component, highway_ship_controller, navigation_agent, navigation_controller, pathing_manager,
+    player_controller, positional,
 };
 use x4::guard::{Filter, Scope, catch_scope};
 
@@ -25,17 +26,58 @@ const VECTORS: [(usize, usize); 2] = [
     (pathing_manager::BATCHES_SECOND, pathing_manager::proposed::BATCHES_SECOND_END),
 ];
 
+/// Where a highway's controller keeps the ship's own (U::NestableMovementController: 0x7c9400 sets it, 0x675f50 gives
+/// it back to the ship).
+const INNER: usize = 0x80;
+
+/// The vtable at 9.00 address `rva` of the image `nav_vtable` is from: a build moves each on its own.
+fn beside(nav_vtable: Address, rva: u32) -> usize {
+    nav_vtable
+        .value()
+        .wrapping_sub(x4::image::rva(navigation_controller::global::VTABLE.rva))
+        .wrapping_add(x4::image::rva(rva))
+}
+
 /// Whether a controller's vtable is the NavigationController's, or a player's controller's (a slot's private
 /// copy reads as the PlayerController's).
 pub fn admits(vtable: Address, nav_vtable: Address) -> bool {
     if vtable == nav_vtable {
         return true;
     }
-    let player = nav_vtable
-        .value()
-        .wrapping_sub(x4::image::rva(navigation_controller::global::VTABLE.rva))
-        .wrapping_add(x4::image::rva(player_controller::global::VTABLE.rva));
-    !vtable.is_null() && c_api::pslot_canonical_vtable(vtable.value()) == player
+    !vtable.is_null()
+        && c_api::pslot_canonical_vtable(vtable.value())
+            == beside(nav_vtable, player_controller::global::VTABLE.rva)
+}
+
+/// The controller that follows the path of a ship whose movement controller is `first`, and whether the ship rides:
+/// while it is traffic in a highway's scene X4 puts a HighwayShipController in front of the ship's own, which goes on
+/// following the path and is refreshed by whoever asks where the ship is. NULL: none. `read`: a word of X4's.
+#[inline]
+pub(crate) fn path_of(
+    first: Address,
+    nav_vtable: Address,
+    read: impl Fn(Address) -> Address,
+) -> (Address, bool) {
+    let highways = || beside(nav_vtable, highway_ship_controller::global::VTABLE_2C3F090.rva);
+    path_behind(first, nav_vtable, highways, read)
+}
+
+/// See `path_of`; `highways`: the vtable of a highway's controller.
+#[inline]
+fn path_behind(
+    first: Address,
+    nav_vtable: Address,
+    highways: impl FnOnce() -> usize,
+    read: impl Fn(Address) -> Address,
+) -> (Address, bool) {
+    if first.is_null() {
+        return (first, false);
+    }
+    let vtable = read(first);
+    if vtable == nav_vtable || vtable.value() != highways() {
+        return (first, false);
+    }
+    (read(first.offset(INNER)), true)
 }
 
 /// What a walk found beyond the members.
@@ -65,6 +107,8 @@ struct Running {
     k: u32,
     /// Players' controllers admitted.
     players: u32,
+    /// Ships admitted while they ride as a highway's traffic.
+    riders: u32,
     /// Members skipped.
     skip: u64,
     /// Admitted members without a key.
@@ -122,6 +166,7 @@ fn member_record(
     let mut object = Address::NULL;
     let mut controller = Address::NULL;
     let vtable;
+    let mut rides = false;
     let mut id = 0u64;
     let mut admitted = 0u32;
     if !agent.is_null()
@@ -130,7 +175,8 @@ fn member_record(
             !object.is_null()
         }
         && {
-            controller = scope.read::<Address>(object.offset(positional::MOVEMENT_CONTROLLER));
+            let first = scope.read::<Address>(object.offset(positional::MOVEMENT_CONTROLLER));
+            (controller, rides) = path_of(first, nav_vtable, |at| scope.read::<Address>(at));
             !controller.is_null()
         }
         && {
@@ -150,6 +196,7 @@ fn member_record(
         if vtable != nav_vtable {
             r.players += 1;
         }
+        r.riders += u32::from(rides);
     }
     let idx = r.k as usize;
     let e = &seq[idx];
@@ -325,6 +372,7 @@ fn members_walk(manager: Address, nav_vtable: Address, previous: u32) -> Option<
         retained: 0,
         k: 0,
         players: 0,
+        riders: 0,
         skip: 0,
         missing: 0,
         made: 0,
@@ -349,5 +397,41 @@ fn members_walk(manager: Address, nav_vtable: Address, previous: u32) -> Option<
     STATE.walk.manager.set(manager);
     STATE.walk.hash.set(r.walk);
     STATE.walk.players.set(if r.ok { r.players } else { 0 });
+    STATE.walk.riders.set(if r.ok { r.riders } else { 0 });
     r.ok.then_some(Walked { skipped: r.skip, unmapped: r.missing, created: r.made, same: r.unchanged })
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Address;
+
+    use super::{INNER, path_behind};
+
+    /// A ship's own controller is taken as it is, one behind a highway's controller from behind it, and another class
+    /// that may keep one, too, is not looked into.
+    #[test]
+    fn a_riding_ships_own_controller_is_behind_the_highways() {
+        // Three vtables: a path's own controller, a highway's and a player's.
+        const NAV: usize = 0x10_0000;
+        const HIGHWAYS: usize = 0x20_0000;
+        const PLAYERS: usize = 0x30_0000;
+        let read = |at: Address| at.load_plain::<Address>();
+        let path = |first: Address| path_behind(first, Address::new(NAV), || HIGHWAYS, read);
+        let own = [NAV; 1];
+        let own = Address::new(own.as_ptr().expose_provenance());
+        assert!(path(own) == (own, false));
+        assert!(path(Address::NULL) == (Address::NULL, false));
+        let front = |vtable: usize, inner: usize| {
+            let mut words = [0usize; INNER / 8 + 1];
+            (words[0], words[INNER / 8]) = (vtable, inner);
+            words
+        };
+        for (vtable, rides) in [(HIGHWAYS, true), (PLAYERS, false)] {
+            let words = front(vtable, own.value());
+            let at = Address::new(words.as_ptr().expose_provenance());
+            assert!(path(at) == if rides { (own, true) } else { (at, false) });
+        }
+        let empty = front(HIGHWAYS, 0);
+        assert!(path(Address::new(empty.as_ptr().expose_provenance())) == (Address::NULL, true));
+    }
 }

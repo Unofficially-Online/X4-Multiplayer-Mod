@@ -1,10 +1,10 @@
 //! Gate methods for arming a pilot window, transferring slots and exchanging pilot records.
 use core::ffi::CStr;
 
-use x4::Row;
 use x4::float::{to_u32_c, to_u64_c};
 use x4::lua::Lua;
 use x4::math::{floor, isfinite};
+use x4::{Address, Row, registry};
 
 use super::c_api as c;
 use super::types::{BYTES, DELAY_MAX, LOCAL_RING, Packet, Record, SCRIPT, SLOTS, TICK_MAX, WIRE};
@@ -13,6 +13,7 @@ use super::{
     handover_apply, presence_write, proposal_read, record_decode, record_encode, records_latch, status_write,
     why_write,
 };
+use crate::perf::sector_owner;
 
 /// Only finite whole numbers can name ticks, masks or slots.
 fn whole(value: f64) -> bool {
@@ -215,7 +216,9 @@ pub fn apply(lua: &mut Lua) -> i32 {
     1
 }
 
-/// A valid slot always returns the saved ID, even without an exactly representable runtime ID.
+/// A valid slot always returns the saved ID, even without an exactly representable runtime ID. Behind them: 1 while one PC
+/// works out the place the ship is in for all (sector sharing), else 0. Then where that player's PC told the ship is, six numbers
+/// (`sector_owner::told_place`), if it did.
 pub fn ship(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
     if c::accept_ui() == 0
@@ -237,7 +240,11 @@ pub fn ship(lua: &mut Lua) -> i32 {
         lua.push_nil();
     }
     lua.push_text(&saved[..16]);
-    2
+    let has_owner = || registry::find(runtime).is_some_and(|ship| sector_owner::has_owner(Address::of(ship)));
+    lua.push_flag(sector_owner::requested() && has_owner());
+    let Some(place) = sector_owner::told_place(i + 1, runtime) else { return 3 };
+    place.into_iter().for_each(|own| lua.push_number(own.into()));
+    9
 }
 
 /// Report the compile-time slot limit without binding the UI thread.

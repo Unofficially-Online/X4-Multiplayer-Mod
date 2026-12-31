@@ -17,12 +17,15 @@
 //!
 //! And when somebody joins a running session, the list of orders is made the same on every PC (`evened`, `filed`).
 //!
+//! The same doors ask whether an owned sector's work wants the number (`perf::sector_owner::numbers`): it takes from the
+//! same bank, and what is given back while sectors have owners is laid aside there until every PC has told it.
+//!
 //! What stays shared and is still taken or given back by a look is counted and named (`watch`): nobody should. The value
 //! `0` leaves X4's way and counts all the same. The same value on every PC; one that cannot put it in ends the session
 //! (`stations::refused`).
 //! History: docs/native/history/own_numbers.md
-mod bank;
-mod doors;
+pub(crate) mod bank;
+pub(crate) mod doors;
 mod evened;
 mod exchange;
 mod filed;
@@ -38,7 +41,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use x4::Row;
 use x4::lua::Lua;
 
-use crate::perf::switches;
+use crate::perf::{sector_owner, switches};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_LOOK_NUMBERS";
@@ -65,9 +68,14 @@ fn is_on() -> bool {
     on
 }
 
+/// Without the doors this PC would part from the others: looks take own numbers, or owned sectors do.
+fn is_wanted() -> bool {
+    is_on() || sector_owner::requested()
+}
+
 /// X4's code is as known and our page is there: asked at the session's arm.
 pub(crate) fn prepared() -> bool {
-    !is_on() || doors::prepared()
+    !is_wanted() || doors::prepared()
 }
 
 /// A step begins (frame thread): before the first one X4's doors become ours.
@@ -82,7 +90,7 @@ pub(crate) fn step_begin() {
 
 /// This PC could not take the doors: its pages would part it from the others without a word.
 pub(crate) fn refused() -> bool {
-    is_on() && ARMED.load(Relaxed) == 2
+    is_wanted() && ARMED.load(Relaxed) == 2
 }
 
 /// At the gate's stop: X4's code as it was, and nothing of ours in its lists.
@@ -93,6 +101,19 @@ pub(crate) fn restore() -> bool {
     }
     doors::leave();
     doors::put_in(false) && ok
+}
+
+/// What the check of every step has of the shared lists while sectors have owners: `/` and the next free number, for each. One
+/// number more on one PC parts all that is made behind it, and nothing said so before a record about it was refused. MEASURED in
+/// the games of kits 0495 to 0512, by the row IDMAPS every 60 steps: hl12-loop parted at 12,197 and heard of it at 12,225;
+/// near11-calloff had 29 numbers more on one PC at 4,220 and heard nothing before its Resync at 4,274. In the games in step the
+/// two were alike in every row, behind late joins too. With sector loading alone they are not (ss-load-10: from step 500 on), so there it has no say.
+pub(crate) fn step_word(row: &mut Row<'_>) {
+    if sector_owner::requested() {
+        for head in watch::heads() {
+            row.append_text("/").append_hex(head);
+        }
+    }
 }
 
 /// The row NUMBER_STORE (`gate.created_identities_status(1)`).

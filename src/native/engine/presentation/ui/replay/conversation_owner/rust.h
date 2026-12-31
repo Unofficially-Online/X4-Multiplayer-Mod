@@ -218,6 +218,14 @@ int x4cvo_cvo_foreign(void);
 static inline int cvo_foreign(void) {
     return x4cvo_cvo_foreign();
 }
+void x4cvo_cvo_start_told(void);
+static inline void cvo_start_told(void) {
+    x4cvo_cvo_start_told();
+}
+void x4cvo_cvo_start_queued(unsigned slot);
+static inline void cvo_start_queued(unsigned slot) {
+    x4cvo_cvo_start_queued(slot);
+}
 uint64_t x4cvo_cvo_start_execute(void *action, void *state, void *frame);
 #define cvo_start_execute x4cvo_cvo_start_execute
 int x4cvo_cvo_start_install_at(uint8_t *at);

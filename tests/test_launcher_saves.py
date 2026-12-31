@@ -75,6 +75,18 @@ class CollectorTests(unittest.TestCase):
                 out.append(data['tick'])
         return out
 
+    def test_a_tests_saves_behind_opened_sectors_all_stay_and_are_in_no_list(self):
+        for tick in range(1000, 1600, 100):
+            for client in (1, 2):
+                self.assertTrue(self.keeper.line(client, f'[X4LAN] NATIVE_GATE PERIODIC_SAVE armed tick={tick} at={tick - 2} for=opening opened=1a/1 nth=1',
+                                                 self.profiles[client]))
+                self.save(client, tick)
+        self.save(1, 1700)   # an autosave beside them
+        self.keeper.poll()
+        self.assertEqual(sorted(p.name for p in (self.keeper.folder / 'openings').iterdir()),
+                         sorted(f'c{k}-t{t}.xml.gz' for k in (1, 2) for t in range(1000, 1600, 100)))
+        self.assertEqual(self.listed(), [1700])
+
     def test_a_full_disk_at_the_record_the_game_goes_on_and_the_save_is_listed_once_there_is_room(self):
         said = self.told()
         self.save(1, 18000)

@@ -17,6 +17,12 @@ use crate::os::{self, FlushInstructionCache, GetCurrentProcess};
 pub const ABSOLUTE_JUMP: usize = 14;
 /// The opcode bytes of `jmp [rip+0]`.
 const JUMP_HEAD: [u8; 6] = [0xff, 0x25, 0, 0, 0, 0];
+/// `sub rsp, 8; call [rip+2]; jmp +8`, then the thunk's address.
+const CALL_HEAD: [u8; 12] = [0x48, 0x83, 0xec, 0x08, 0xff, 0x15, 2, 0, 0, 0, 0xeb, 0x08];
+/// `add rsp, 8` behind it.
+const CALL_TAIL: [u8; 4] = [0x48, 0x83, 0xc4, 0x08];
+/// The bytes of `CodeWriter::call_first` before X4's own.
+pub const CALL_FIRST: usize = CALL_HEAD.len() + 8 + CALL_TAIL.len();
 /// `lock inc qword [rip+d32]; ret` (C's pres_warn_stub): 8 bytes of the increment, then `ret`.
 const COUNT_AND_RETURN: usize = 9;
 /// The bytes of the increment before its displacement.
@@ -236,6 +242,22 @@ impl<const SIZE: usize> CodeWriter<SIZE> {
         true
     }
 
+    /// At `offset`, for an entry of X4's aimed at it: `thunk` (`register_thunk!`) is called with the stack as the ABI
+    /// wants it, then X4's `stolen` bytes and the jump back to `resume`. Every register reaches X4's code as its caller
+    /// left it. Checked whole before anything is written.
+    pub fn call_first(&mut self, offset: u32, thunk: Code, stolen: &[u8], resume: Address) -> bool {
+        let Some(room) = self.room(offset, CALL_FIRST + stolen.len() + ABSOLUTE_JUMP) else {
+            return false;
+        };
+        let (head, rest) = room.split_at_mut(CALL_FIRST);
+        head[..CALL_HEAD.len()].copy_from_slice(&CALL_HEAD);
+        head[CALL_HEAD.len()..CALL_HEAD.len() + 8].copy_from_slice(&(thunk.as_c() as u64).to_le_bytes());
+        head[CALL_HEAD.len() + 8..].copy_from_slice(&CALL_TAIL);
+        rest[..stolen.len()].copy_from_slice(stolen);
+        rest[stolen.len()..].copy_from_slice(&absolute_jump(resume.value()));
+        true
+    }
+
     /// `lock inc qword [counter]; ret` at `offset` (C's pres_warn_stub): false when the counter is not within a
     /// rel32 of the increment's end (C's `d < INT32_MIN || d > INT32_MAX`), nothing written.
     pub fn count_and_return(&mut self, offset: u32, counter: Word) -> bool {
@@ -252,4 +274,25 @@ impl<const SIZE: usize> CodeWriter<SIZE> {
         room[8] = RET;
         true
     }
+}
+
+/// x4/tests/test_x4_rust.c: `call_first` on 64 bytes the test may write and run.
+///
+/// # Safety
+/// `page` is 64 writable bytes, `stolen` is `length` readable ones.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn x4_patch_selftest_call_first(
+    page: *mut u8,
+    thunk: unsafe extern "C" fn(),
+    stolen: *const u8,
+    length: usize,
+    resume: *const u8,
+) -> core::ffi::c_int {
+    let Some(page) = NonNull::new(page) else { return 0 };
+    // SAFETY: the caller's contract.
+    let stolen = unsafe { core::slice::from_raw_parts(stolen, length) };
+    let mut writer = CodeWriter::<64> { page };
+    let thunk = Code::of::<unsafe extern "C" fn()>(thunk);
+    let resume = Address::new(resume as usize);
+    (writer.call_first(0, thunk, stolen, resume) && !writer.call_first(48, thunk, stolen, resume)).into()
 }

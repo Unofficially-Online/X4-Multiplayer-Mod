@@ -13,6 +13,9 @@
 //! distance once the target is in another sector. Only a ship with a player at the controls is meant (any player's,
 //! on every client): a pilot of X4's has a new way from its script in the next moment.
 //!
+//! Not where sectors have owners: there the owners' own rule stands at this place, for every ship
+//! (`perf::sector_owner::lead_on`). Which of the two is decided by the session's settings alone, never by the step.
+//!
 //! 0: X4's own; 1: X4's own, and what it did is counted; 2: ours. The same value on every client. A client that
 //! cannot put it in ends the session (`stations::refused`).
 //! History: docs/native/history/course_stays.md
@@ -27,7 +30,7 @@ use x4::hook::Code;
 use x4::patch::{self, CodePage, Site};
 use x4::{Cell, Row, gate, image};
 
-use crate::perf::switches;
+use crate::perf::{sector_owner, switches};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_COURSE_STAYS";
@@ -69,8 +72,18 @@ fn read(text: &[u8]) -> u32 {
     }
 }
 
-/// The switch.
+/// What stands here: the switch's value, or nothing of ours where the owners' rule stands.
+fn stands(switch: u32, are_owned: bool) -> u32 {
+    if are_owned { 0 } else { switch }
+}
+
+/// What stands here in this session.
 fn mode() -> u32 {
+    stands(switched(), sector_owner::requested())
+}
+
+/// The switch.
+fn switched() -> u32 {
     let known = SWITCHED.load(Relaxed);
     if known != UNREAD {
         return known;
@@ -162,5 +175,12 @@ mod tests {
     #[test]
     fn the_switch_has_three_values() {
         assert_eq!([&b""[..], b"0", b"1", b"2", b"3", b"22"].map(read), [0, 0, COUNT, ON, 0, 0]);
+    }
+
+    /// One place in X4, two rules: never both.
+    #[test]
+    fn the_owners_rule_and_this_one_are_never_both_in() {
+        assert_eq!([0, COUNT, ON].map(|switch| stands(switch, false)), [0, COUNT, ON]);
+        assert_eq!([0, COUNT, ON].map(|switch| stands(switch, true)), [0, 0, 0]);
     }
 }

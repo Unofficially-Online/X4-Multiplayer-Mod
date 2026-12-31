@@ -5,7 +5,7 @@
 //! History: docs/native/history/pilot_foot_doors.md
 mod c_api;
 mod cylinder_resolve;
-mod door_locks;
+pub(crate) mod door_locks;
 mod doors_install;
 mod presence_resolve;
 mod state;

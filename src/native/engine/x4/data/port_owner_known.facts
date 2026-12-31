@@ -1,0 +1,23 @@
+# What a player learns of an owned sector (perf/sector_owner/known.rs, player_news.rs): X4's action that makes an object
+# known, its logbook, and its action that shows a message.
+
+class set_known_action
+function execute  0xbdd330  status=proposed  -- (action, script state, frame): makes an object known to all, or not; without an object nothing
+field object  0x28  status=proposed  -- the expression of the object; each expression here is a value of 16 bytes, of type 0 when the script gives none
+field known  0x38  status=proposed  -- the expression of whether it is known from now on; none: no
+field read  0x48  status=proposed  -- the expression of whether a station's offers count as seen now; none: no
+
+class script_ask
+function component  0xcc8550  status=proposed  -- (expression, where the answer goes, frame, 1, 0): whatever thing of the universe the expression names, 0 for none; the answer's place
+
+class logbook
+function add_entry  0xe31d20  status=proposed  -- (logbook, category, title, what a click does, the object by runtime ID, 0, a place, text, who, whose, ...): one more entry, returned
+global instance  0x6cf18b8  status=proposed  -- the one logbook of the game, for all players
+
+class show_notification_action
+const interactive  0x951  status=proposed  -- the action's kind when the script waits for an answer
+field kind  0x8  status=proposed  -- the action's keyword
+field text  0x28  status=proposed  -- the expression of the text, or of a list of texts, two to a line
+field timeout  0x38  status=proposed  -- the expression of how long it stays
+field priority  0x48  status=proposed  -- the expression of its priority
+field sound  0xa8  status=proposed  -- the expression of its sound

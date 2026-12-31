@@ -758,6 +758,7 @@ g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.re
                               200, self.SAVES % joiner_every, join_base=str(J), text=_lua_string(text))
         joiner.execute(f'state.report_tick={J}')
         run(joiner, J+1, last)
+        self.joined = joiner
         after = [a for a in session.globals().arms.values() if int(a.split('@')[1]) > J]
         self.assertEqual(list(joiner.globals().arms.values()), after)
         return after, session, text
@@ -804,6 +805,52 @@ g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.re
         self.assertEqual(after, ['600@570'])
         self.assertEqual(list(session.globals().arms.values()), ['300@270', '600@570'])
 
+    # Sectors have owners, and nobody owns one since the join was asked for (JOIN_WAITS): `whole` is 1, but for the steps
+    # behind the join's save until everybody has said it anew (settled.rs), here up to `again`.
+    OWNED = '''
+      X4LAN_CONFIG.native_gate_sector_owner={every=600,spread=true,lane=true}
+      shut={}
+      package.loadlib('gate')().own_snap=function(op,tick,text)
+       if op==19 then return 'role=share sectors=149 owned=0 far=1' end
+       if op==22 then if text:match('^save:') then shut[#shut+1]=text..'@'..state.issued end;return 'role=joins' end
+       if op==23 and text:match('^words:') then return '' end
+       if op==23 then
+        local whole=(state.issued>=%d and state.issued<=%d or state.issued>=%d) and 1 or 0
+        return 'role=whole whole='..whole..' left=0 joins=4.4.77.0120 far=1'
+       end
+       return op==8 and 'role=scope sectors=0 found=1' or op==20 and 'role=pieces' or op==15 and 'done=0' or ''
+      end
+      X4LAN_CONFIG.native_gate_sector_saves=%s
+    '''
+
+    def owned(self, J, last, every, again, way, acts=None, whole=0):
+        """`saves` with owners: the armings behind J. What the owners' part hears of saves is the same on both, too, but for the
+        joiner's first step, in which it takes up what it loaded."""
+        every = f'{every};' + self.OWNED % (whole, J, again, way)
+        after, session, _ = self.saves(J, last, every=every, joiner_every=every, acts=acts)
+        shut, own = ([a for a in lua.globals().shut.values() if int(a.split('@')[1]) > J+1] for lua in (session, self.joined))
+        self.assertEqual(own, shut)
+        return after, shut, list(self.joined.globals().shut.values())[:1]
+
+    def test_an_autosave_that_waits_for_the_owners_when_somebody_joins_is_the_joiners_too(self):
+        # Due at 300, asked for at 270; the last sector is nobody's at 285, so the join's save is 320, and the autosave is made
+        # behind it, at 352. Whoever joins has to know that all is told.
+        for way in ('nil', "'round'"):
+            for again in (321, 360):
+                with self.subTest(way=way, again=again):
+                    after, shut, first = self.owned(320, 560, 300, again, way, whole=285)
+                    self.assertEqual((after[0], first), ('352@322', ['save:3@321']))
+                    self.assertEqual(shut[0], 'save:0@354')              # over right behind the save
+
+    def test_sectors_that_are_shut_for_a_save_are_shut_on_a_joiner_too(self):
+        # The old way: made at 301, and nobody gets a sector back for 900 steps. A joiner without it would own some alone.
+        self.assertEqual(self.owned(320, 1200, 300, 0, "'home'")[2], ['save:1@321'])
+
+    def test_a_persons_save_the_owners_have_yet_to_tell_for_is_the_joiners_too(self):
+        # Asked at 100, due at 241: the owners tell from 216 on, behind the join's save (200).
+        after, shut, first = self.owned(200, 400, 'nil', 0, 'nil', acts={100: self.asks('save', 'Mine', 100)})
+        self.assertEqual((len(after), first, shut[0]), (1, ['save:3@216'], 'save:3@216'))
+
     def test_a_persons_save_on_its_way_is_made_by_a_joiner_too(self):
         # asked at 100, its time names step 61: 2 s and 60 steps later T = 241, prepared from 216 on
         for J, made in ((140, '241@216'), (200, '241@216'), (214, '241@216'), (215, '242@217'), (230, '257@232'), (243, '270@245')):
@@ -839,6 +886,55 @@ g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.re
                 after, session, _ = self.saves(220, 360, acts={heard: "if JOIN_BASE==nil then "+self.asks('save', 'Mine', 182)+" end"})
                 self.assertEqual(after, [])
                 self.assertEqual(list(session.globals().arms.values()), [])
+
+    OWNERS = '''
+      X4LAN_CONFIG.native_gate_sector_owner={every=600,spread=true,lane=true}
+      local gate=package.loadlib('gate')()
+      joins,whole=0,0
+      gate.own_snap=function(op,tick,text)
+       if op==19 then return 'role=share sectors=149 owned=0 far=1' end
+       if op==22 then
+        if text:match('^at:') then saved=text;return 'role=joins' end
+        if text:match('^words:') then words=text;return 'role=joins same=1' end
+        local slot,on=text:match('^(%d):([01])$')
+        joins=slot and joins-joins%2^slot+joins%2^(slot-1)+on*2^(slot-1) or tonumber(text:match('^=(%d+)%.'))
+        told=not slot and text or told
+        return 'role=joins joins='..joins
+       end
+       local from=op==23 and tonumber(text:match('^words:(%d+)$'))
+       if from then return ({[0]='1f.0.',[2]='38001.'})[from] or '' end
+       if op==23 then return string.format('role=whole whole=%d joins=%d.%d.77.0120 far=1',whole,joins,joins) end
+       return op==8 and 'role=scope sectors=0 found=1' or op==20 and 'role=pieces' or op==15 and 'done=0' or ''
+      end
+    '''
+
+    def test_nobody_owns_a_sector_while_somebody_joins_nor_on_the_joiner(self):
+        # engine/perf/sector_owner/travel.rs: the session's clients hear at the SAVE_AT that slot 3 joins, and save nothing
+        # while a sector has an owner; the joiner takes it from the package; an ABORT ends it.
+        ask = {5: self.record(join.OP_SAVE_AT, 9, mask=1, nonce=7)}
+        session, text = self.session(extra=self.OWNERS, inputs=ask)
+        lines = self.lines(session)
+        self.assertTrue([l for l in lines if 'JOIN_WAITS tick=5 k=3 save_tick=9' in l], lines[-20:])
+        self.assertIn('\nsector_joins=v2|4.4.77.0120\n', '\n' + text + '\n')
+        joined = self.joiner(text, extra=self.OWNERS)
+        self.assertEqual((joined.eval('joins'), joined.eval('reports')), (4, 1))
+        self.assertEqual(joined.eval('told'), '=4.4.77.0120')         # which sectors the step's check leaves out goes with it, unread
+        ask[8] = self.record(join.OP_ABORT, 7, reason=join.REASON_CODES['timeout'])
+        given_up, text = self.session(extra=self.OWNERS, inputs=ask)
+        self.assertIn('\nsector_joins=v2|0.0.77.0120\n', '\n' + text + '\n')
+
+    def test_what_the_owners_need_alike_goes_along_with_a_join(self):
+        # engine/perf/sector_owner/joiners.rs: every client hears which step the save stands behind, as soon as one is made;
+        # the words of the saving client go into the package in parts, and the joiner gives them to its gate in one.
+        ask = {5: self.record(join.OP_SAVE_AT, 9, mask=1, nonce=7)}
+        waits, _ = self.session(extra=self.OWNERS, inputs=ask)
+        self.assertIsNone(waits.eval('saved'))                        # some sector still has an owner: no save
+        session, text = self.session(extra=self.OWNERS + 'whole=1;', inputs=ask)
+        self.assertEqual(session.eval('saved'), 'at:9')
+        self.assertIn('\nsector_words=v1|1f.0.38001.\n', '\n' + text + '\n')
+        joined = self.joiner(text, extra=self.OWNERS)
+        self.assertEqual(joined.eval('words'), 'words:1f.0.38001.')
+        self.assertTrue([l for l in self.lines(joined) if 'SECTOR_WORDS letters=11 role=joins same=1' in l])
 
     def test_adapters_without_a_provider_are_refused(self):
         stub = 'X4LAN_NATIVE_PLAYER_ORDERS={bind=function() end,apply=function() end,proposal=function() end};'

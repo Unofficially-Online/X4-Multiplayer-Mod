@@ -8,7 +8,7 @@ use x4::{Address, CText, Ordering};
 use super::c_api;
 use super::state::{CURRENT, STATE};
 use super::types::{JOB_FAILED, JOB_FREE, JOB_QUEUED, JOIN_MS, Job, JobRow};
-use super::{rows_write, saves_note};
+use super::{jobs_apply, probe_scans, rows_write, saves_note};
 use crate::perf::probe_helpers;
 
 /// The post source's reference state while handed out (component reference_state; 1 -> 2 when handed out).
@@ -35,6 +35,9 @@ pub fn post_keep(sector: Address, event: Address, time: f64) {
     job.event.set(event);
     job.time.set(time);
     job.posted.set(1);
+    if jobs_apply::is_probe(job) {
+        probe_scans::result_keep(job, event);
+    }
     STATE.posts_kept.fetch_add(1, Ordering::SeqCst);
 }
 
@@ -188,6 +191,7 @@ fn job_end(job: &Job, tick: u64, waited_us: u64, behind: bool) {
         posted: job.posted.get() as u8,
         failed: u8::from(failed),
         result: job.result.get(),
+        is_probe: jobs_apply::is_probe(job),
     };
     rows_write::row_add(row);
     STATE.released.set(STATE.released.get() + 1);

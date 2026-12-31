@@ -75,6 +75,15 @@ fn controller_key(controller: Address, klass: &mut u32) -> u64 {
     }
 }
 
+/// Every PC in the same step: somebody set when the probe of the ship that `controller` steers looks next, so its first call is
+/// over (`set_probe`), on a PC that never had this ship near as well. Else that one makes it due at once when it comes near.
+pub fn probe_is_set(controller: Address) {
+    let key = controller_key(controller, &mut 0);
+    if key != 0 {
+        probe_first_call(key);
+    }
+}
+
 /// The creation tick a created ID carries (0: created while loading). C's nav_created_tick.
 pub fn created_tick(key: u64) -> u64 {
     (key >> CREATED_TICK_SHIFT) & CREATED_TICK_LIMIT

@@ -1,6 +1,7 @@
 /* A single copy of the hook state, including the test maps and the two last load results. */
 static struct {
     idm_result_t result[IDM_MAPS];
+    idm_outlived_t outlived[IDM_MAPS];
     unsigned char *map_test[IDM_MAPS];
     idm_reset_fn original;
     unsigned char *page;
@@ -10,6 +11,7 @@ static struct {
     const char *stage;
 } idm_state = {.stage = "idle"};
 #define idm_result idm_state.result
+#define idm_outlived idm_state.outlived
 #define idm_map_test idm_state.map_test
 #define idm_original idm_state.original
 #define idm_page idm_state.page

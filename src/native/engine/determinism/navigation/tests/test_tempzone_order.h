@@ -463,6 +463,157 @@ static void test_tz_live(unsigned char *sectors[3], const float positions[3][4],
     *test_tz_flag() = 0;
     *test_tz_slot() = 0;
 }
+/* Sectors one PC works out for all (perf/sector_owner), two clients in one: sector c (the smallest key) is client 1's
+ * own, b is another's. Client 1's pass has a request there and one of client 2's, both PCs have the one in a: both grant
+ * a's and write the same row, and X4's one waiting place holds a's zone on both. Client 1's own zone is kept by the
+ * pending table (by the record with the record on) until it is in its sector; b's is not made. */
+static uintptr_t test_tz_owned_here, test_tz_owned_there;
+static int32_t test_tz_whose(uintptr_t sector) {
+    return sector == test_tz_owned_here ? 1 : sector == test_tz_owned_there ? 2 : 0;
+}
+static test_tz_zone_t test_tz_own;
+static int64_t *test_tz_owners_original(void *sector, int64_t *out, const void *position, unsigned char create) {
+    test_tz_result_create = (int64_t)((uintptr_t)sector == test_tz_owned_here ? &test_tz_own : &test_tz_made);
+    return test_tz_original(sector, out, position, create);
+}
+/* A ship that comes through a gate asks outside the pass, and X4 puts what it gets into its waiting place. In a sector
+ * with an owner the numbers are this PC's own while it is made, and before the next pass the place is free again, the
+ * zone in the record (or the pending table). In everybody's sector all is as X4 has it: the pass finds the place taken, and
+ * so it does when another ship's zone waits there. */
+static unsigned test_tz_outside_now, test_tz_outside_seen;
+static int32_t test_tz_outside_ask(uintptr_t sector) {
+    test_tz_outside_now = sector && sector == test_tz_owned_here;
+    return (int32_t)test_tz_outside_now;
+}
+static int64_t *test_tz_outside_original(void *sector, int64_t *out, const void *position, unsigned char create) {
+    test_tz_outside_seen = test_tz_outside_now;
+    return test_tz_original(sector, out, position, create);
+}
+static void test_tz_outside(unsigned char *sectors[3], const float positions[3][4]) {
+    const LONG saved_pass = path_pass_open;
+    test_tz_owned_here = (uintptr_t)sectors[2];
+    for (unsigned at = 0; at < 4; at++) {
+        const unsigned which = at & 1 ? 2 : 0;
+        test_tz_reset();
+        tz_record_clear();
+        tz_record_reset();
+        tz_release_override = test_tz_release;
+        tz_outside_override = test_tz_outside_ask;
+        tz_mode = TZ_ORDER;
+        tz_installed = 1;
+        tz_active = 1;
+        tz_record = at >= 2;
+        *test_tz_flag() = 0;
+        *test_tz_slot() = 0;
+        ui_thread = GetCurrentThreadId() + 1; /* a ship's own thread, no pass */
+        main_thread = GetCurrentThreadId() + 2;
+        path_pass_open = 0;
+        test_tz_tls = NULL;
+        test_tz_zone(&test_tz_made, 0x88301, 0);
+        test_tz_result_create = (int64_t)&test_tz_made;
+        int64_t out = 0;
+        assert(tz_find_run(test_tz_outside_original, (uintptr_t)X4P(TZ_SWITCH_CREATE), sectors[which], &out,
+                           positions[which], 1) == &out);
+        assert(test_tz_outside_seen == (which == 2) && !test_tz_outside_now && tz_outside == 1);
+        if (which == 2) { /* another ship's zone, in everybody's sector, waits: it stays, whatever else was asked */
+            static test_tz_zone_t another;
+            test_tz_zone(&another, 0x88302, 0);
+            *test_tz_slot() = (int64_t)&another;
+            *test_tz_flag() = 1;
+            assert(tz_before_release() && !tz_open && tz_unpark());
+            assert(*test_tz_slot() == (int64_t)&another && *test_tz_flag());
+            *test_tz_flag() = 0;
+            *test_tz_slot() = 0;
+            test_tz_release(&out); /* what the first request had */
+            assert(tz_find_run(test_tz_outside_original, (uintptr_t)X4P(TZ_SWITCH_CREATE), sectors[which], &out,
+                               positions[which], 1) == &out);
+        }
+        *test_tz_slot() = out; /* X4 keeps its reference there */
+        *test_tz_flag() = 1;
+        assert(tz_before_release() && tz_open == (which == 2) && tz_unpark());
+        assert(*test_tz_slot() == (which == 2 ? 0 : out) && *test_tz_flag() == (which != 2));
+        assert(test_tz_count(&test_tz_made) == 1);
+        if (which == 2) {
+            tz_pending_clear();
+            tz_record_clear();
+            assert(!test_tz_count(&test_tz_made)); /* it was kept there, and nowhere else */
+        }
+    }
+    tz_outside_override = NULL;
+    test_tz_reset();
+    tz_record_reset();
+    *test_tz_flag() = 0;
+    *test_tz_slot() = 0;
+    path_pass_open = saved_pass;
+}
+static void test_tz_owners(unsigned char *sectors[3], const float positions[3][4], unsigned char *tls) {
+    char client1[384], client2[384], one[384], two[384];
+    test_tz_owned_here = (uintptr_t)sectors[2];
+    test_tz_owned_there = (uintptr_t)sectors[1];
+    for (int record = 0; record < 2; record++) {
+        const unsigned order[3] = {2, 0, 1};
+        test_tz_reset();
+        tz_record_clear();
+        tz_record_reset();
+        tz_release_override = test_tz_release;
+        tz_original_override = test_tz_owners_original;
+        tz_whose_override = test_tz_whose;
+        tz_mode = TZ_ORDER;
+        tz_installed = 1;
+        tz_active = 1;
+        tz_record = record;
+        *test_tz_flag() = 0;
+        *test_tz_slot() = 0;
+        ui_thread = GetCurrentThreadId() + 1; /* the requests come from pass jobs */
+        main_thread = GetCurrentThreadId() + 2;
+        path_pass_open = 1;
+        test_tz_tls = NULL;
+        test_tz_result_find = 0;
+        stats.issued = 2600;
+        /* client 1 */
+        test_tz_zone(&test_tz_made, 0x88201, 0);
+        test_tz_zone(&test_tz_own, 0x88202, 0);
+        test_tz_pass(sectors, positions, order);
+        unsigned calls = test_tz_calls;
+        assert(tz_after_join_with(tls) && test_tz_calls == calls + 2 && tz_granted == 1 && !tz_waits);
+        assert(*test_tz_slot() == (int64_t)&test_tz_made && *test_tz_flag() == 1);
+        assert(test_tz_count(&test_tz_own) == 1 && test_tz_count(&test_tz_made) == 1);
+        snprintf(client1, sizeof(client1), "%s", test_tz_last_row(one, sizeof(one)));
+        assert(tz_rows == 1 && strstr(client1, " kind=grant ") && strstr(client1, " n=1 "));
+        /* a pass with requests of owned sectors only: nothing for all, no row, the place stays as it is */
+        *test_tz_slot() = 0;
+        *test_tz_flag() = 0;
+        assert(tz_before_release());
+        test_tz_request(TZ_PATH_FIND, sectors[1], positions[1], 0);
+        calls = test_tz_calls;
+        assert(tz_after_join_with(tls) && test_tz_calls == calls && tz_rows == 1 && !tz_waits && tz_open);
+        assert(!*test_tz_slot() && !*test_tz_flag());
+        if (record) {
+            tz_record_clear();
+        } else {
+            tz_pending_clear();
+        }
+        assert(!test_tz_count(&test_tz_own));
+        /* client 2: the sectors stand still there, so the one request */
+        test_tz_reset();
+        tz_release_override = test_tz_release;
+        tz_original_override = test_tz_owners_original;
+        tz_mode = TZ_ORDER;
+        tz_installed = 1;
+        tz_active = 1;
+        test_tz_zone(&test_tz_made, 0x88201, 0);
+        assert(tz_before_release());
+        test_tz_request(TZ_PATH_FIND, sectors[0], positions[0], 0);
+        assert(tz_after_join_with(tls) && tz_granted == 1 && *test_tz_slot() == (int64_t)&test_tz_made);
+        snprintf(client2, sizeof(client2), "%s", test_tz_last_row(two, sizeof(two)));
+        assert(!strcmp(client1, client2));
+    }
+    tz_whose_override = NULL;
+    test_tz_reset();
+    tz_record_reset();
+    *test_tz_flag() = 0;
+    *test_tz_slot() = 0;
+}
 /* native_gate_tempzone_record, synthetic: two clients' region passes over the same steps, the only
  * difference the moment each client's main thread publishes the view banks (client A right after a zone
  * joins its sector, client B one step later). A world of one sector: zones with a centre and a radius
@@ -487,6 +638,18 @@ static int test_tzr_synced, test_tzr_create_none;
 static int test_tzr_synced_now(void) {
     return test_tzr_synced;
 }
+static uint64_t test_tz_record_owned; /* the sector that has an owner now, 0 none */
+static uint64_t test_tz_record_asked; /* the zone that was asked about last */
+static int32_t test_tz_record_whose(uint64_t sector, uint64_t zone) {
+    test_tz_record_asked = zone;
+    return sector == test_tz_record_owned;
+}
+static unsigned test_tzr_owner, test_tzr_beside, test_tzr_own; /* it has an owner; numbers are own now; zones with them */
+static int32_t test_tzr_beside_ask(uintptr_t sector) {
+    assert((sector ? 0u : 1u) == test_tzr_beside);
+    test_tzr_beside = sector && test_tzr_owner;
+    return (int32_t)test_tzr_beside;
+}
 static float test_tzr_d2(const float *a, const float *b) {
     float d = 0;
     for (unsigned i = 0; i < 3; i++) {
@@ -501,6 +664,7 @@ static int64_t *test_tzr_create(void *sector, int64_t *out, const void *transfor
     assert(t[4] == 1 && t[5] == 0 && t[9] == 1 && t[14] == 1 && t[15] == 0 &&
            t[7] == 0); /* the identity rotation */
     ++test_tzr_creates;
+    test_tzr_own += test_tzr_beside;
     if (test_tzr_create_none) {
         *out = 0;
         return out;
@@ -743,12 +907,65 @@ static void test_tz_record(unsigned char *sector) {
         }
         assert(by_order[0][0] == 0 && by_order[0][1] == 40000 && by_order[0][2] == 90000 &&
                !memcmp(by_order[0], by_order[1], sizeof(by_order[0])));
+        /* A zone whose sector has an owner while it waits stays without a name on both PCs: on the owner's, where it
+         * joins at once, and on the other, where it joins when the sector has none any more. */
+        tz_owned_override = test_tz_record_whose;
+        for (unsigned other = 0; other < 2; other++) {
+            test_tzr_client_reset(1);
+            created_pending_count = 0;
+            memcpy(&test_tz_record_owned, test_tzr_sector + 8, 8);
+            assert(test_tzr_ask(0, 0, 0));
+            if (other) {
+                assert(tz_before_release() && tz_unpark() && tz_rec_held == 1);
+                test_tz_record_owned = 0;
+            }
+            test_tzr_attach(0);
+            assert(tz_before_release() && tz_unpark() && !created_pending_count && !tz_rec_held);
+            assert(tz_rec_owned == 1 && !tz_rec_named && !tz_rec_nameless);
+            assert(!memcmp(&test_tz_record_asked, test_tzr_pool[0].z.bytes + 8, 8));
+            /* the next one, made when the sector has no owner, is named */
+            test_tz_record_owned = 0;
+            assert(test_tzr_ask(90000, 0, 0));
+            test_tzr_attach(0);
+            assert(tz_before_release() && tz_unpark() && created_pending_count == 1 && tz_rec_named == 1);
+        }
+        /* A region's request takes the zone out before the sweep: counted by the same rule, with an owner and without. Only
+         * a kind the lookup skips comes to that: any other the lookup itself finds, and the sweep takes it out. */
+        for (unsigned owner = 0; owner < 2; owner++) {
+            test_tzr_client_reset(1);
+            test_tz_record_owned = 0;
+            if (owner) {
+                memcpy(&test_tz_record_owned, test_tzr_sector + 8, 8);
+            }
+            test_tzr_skip = 1;
+            assert(test_tzr_ask(0, 0, 0));
+            test_tzr_skip = 0;
+            test_tzr_attach(0);
+            (void)test_tzr_ask(0, 0, 0);
+            assert(tz_rec_dropped == 1 && tz_rec_owned == (LONG64)owner && tz_rec_nameless == (LONG64)!owner);
+        }
+        test_tz_record_owned = 0;
+        tz_owned_override = NULL;
         created_pending = saved_pending;
         created_pending_count = saved_count;
         created_pending_room = saved_room;
         created_recording = saved_recording;
         tz_record_clear();
     }
+    /* In a sector with an owner a zone made here has numbers of this PC's own, in the region pass and outside it, and
+     * nothing else has: a zone the record gives back is not made. In everybody's sector the numbers are the shared ones. */
+    tz_beside_override = test_tzr_beside_ask;
+    for (test_tzr_owner = 0; test_tzr_owner < 2; test_tzr_owner++) {
+        test_tzr_client_reset(1);
+        test_tzr_own = 0;
+        assert(test_tzr_ask(0, 0, 0) && test_tzr_own == test_tzr_owner && !test_tzr_beside);
+        assert(test_tzr_ask(0, 0, 0) && test_tzr_creates == 1 && !test_tzr_beside);
+        test_tzr_synced = 0;
+        assert(test_tzr_ask(30000, 0, 0) && test_tzr_natives == 1 && !test_tzr_beside);
+        assert(test_tzr_creates == 2 && test_tzr_own == 2 * test_tzr_owner);
+        tz_record_clear();
+    }
+    tz_beside_override = NULL;
     /* A destroyed zone leaves the record at the next request and the cell gets a new one. */
     test_tzr_client_reset(1);
     const uint64_t gone = test_tzr_ask(0, 0, 0);
@@ -1336,7 +1553,7 @@ static void test_tempzone_order(void) {
                    "kind=create site=e890a6 thread=pass sector=s:0000000000000020 "
                    "pos=c0a00000,40e00000,3f800000 zone=0000000000088003 active=0 n=0 set=0000000000000000 draws=0"));
     assert(tz_after_join_with(tls));
-    /* Status and rows at the widest values, in the size gate.tempzone_order_status() gives them; eviction. */
+    /* Status and rows at the widest values, in the room the Lua reader gives them; eviction. */
     char status[1536];
     int n = tz_status(status, sizeof(status));
     assert(n > 0 && strstr(status, "mode=observe installed=1 "));
@@ -1387,6 +1604,8 @@ static void test_tempzone_order(void) {
         tz_noted = noted_was;
     }
     test_tz_live(sectors, positions, tls);
+    test_tz_owners(sectors, positions, tls);
+    test_tz_outside(sectors, positions);
     test_tz_record(sector_c);
     ui_thread = GetCurrentThreadId() + 1;
     main_thread = GetCurrentThreadId() + 2;

@@ -16,6 +16,7 @@ mod pictures_find;
 mod pins_verify;
 mod questions_find;
 mod questions_name;
+pub(crate) mod questions_told;
 mod session_arm;
 mod session_restore;
 mod state;

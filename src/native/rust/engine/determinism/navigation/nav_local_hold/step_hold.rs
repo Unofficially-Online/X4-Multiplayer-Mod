@@ -1,7 +1,8 @@
 //! The preview hold: the Linear flight model's step consumes a pending move and stamps its start with the time
 //! its caller supplies, so a local preview of it would take the move's start before the pathing pass. Its
 //! vtable entry holds our step, which keeps such a call on the UI thread from running at all (C: nlh_step,
-//! nlh_step_owned, nlh_step_arm, nlh_step_restore).
+//! nlh_step_owned, nlh_step_arm, nlh_step_restore). A ship that is flown on through steps it missed is no preview: the
+//! work between two steps runs in a phase of the UI, and says so (path_parallel/alone.rs).
 use core::ffi::c_void;
 
 use x4::data::linear_flight_control_model as linear;
@@ -12,6 +13,7 @@ use super::c_api;
 use super::phases_find::phase;
 use super::state::STATE;
 use super::types::{Scope, StepFn};
+use crate::determinism::navigation::path_parallel::alone;
 
 /// X4's Linear step, pinned whole (C's NLH_STEP / NLH_STEP_SIZE / NLH_STEP_SHA).
 pub const STEP: &Function = &linear::proposed::function::STEP;
@@ -38,10 +40,10 @@ fn local_preview() -> bool {
 }
 
 /// X4's Linear step of `model` (our entry): a local preview is held and counted; every other call runs X4's
-/// step with the same arguments.
+/// step with the same arguments, also one of a ship that is flown on.
 pub fn step(model: *mut c_void, pose: *const c_void, dt: f32, time: f64) {
     let hold = &STATE.step;
-    if local_preview() {
+    if local_preview() && !alone::lets_step() {
         hold.held.set(hold.held.get() + 1);
         hold.tick.set(gate::tick());
         return;

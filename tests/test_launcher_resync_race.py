@@ -200,6 +200,41 @@ class PressSaveTests(unittest.TestCase):
         self.assertEqual(self.words[-1][:1], '2', self.lines)
         self.assertEqual(w.saved['tick'], 12001)
 
+    def test_a_press_holds_while_the_owners_hand_their_sectors_over(self):
+        """25 Dec, live: with sectors shared the save came 1,690 steps after the press, and this launcher had called the
+        restart off after 30 s."""
+        desync_save(self.run, tick=189)                                     # an earlier save: not offered, it costs play
+        w = self.watch()
+        for line in (PRESS_1, ASKED_1, PUT_OFF.replace('player1_in_suit', 'sectors')):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        self.wait(w, 240)                                                   # 1,690 steps on a slow PC
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        self.assertTrue([line for line in self.lines if 'parts of the world' in line], self.lines)
+        self.assertFalse(w.offer, self.lines)
+        w.client_line(1, ARMED)
+        w.client_line(1, SAVED)
+        desync_save(self.run, tick=12001)
+        w.poll()
+        self.assertEqual((self.words[-1][:1], w.saved['tick']), ('2', 12001), self.lines)
+
+    def test_a_press_whose_sectors_do_not_come_together_is_let_go_at_once(self):
+        """The game itself calls it off after a minute, on every PC (its save's row says so), and goes on as it was."""
+        w = self.watch()
+        for line in (PRESS_1, ASKED_1, PUT_OFF.replace('player1_in_suit', 'sectors')):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        self.wait(w, 58)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        w.client_line(1, ROW + 'ERROR PLAYER_SAVE_FAILED name=desync-t12001 tick=12001 state=off why=sectors retry=0 tries=0 at=13200')
+        w.poll()
+        self.assertEqual((w.phase, self.words), ('failed', ['1', '0']), self.lines)
+        self.assertIn('did not come together within a minute', self.shown[-1]['text'])
+        self.assertIn('Press Resync', self.shown[-1]['text'])
+        self.assertNotIn('refused', self.shown[-1]['text'])
+
     def slow_press(self, manual=True):
         w = self.watch()
         for line in (PRESS_2, ASKED_2) if manual else (ASKED_2,):
@@ -261,6 +296,14 @@ class PressSaveTests(unittest.TestCase):
         w.client_line(1, ROW + 'CENSUS tick=1948 rows=2')                   # there: now it has the time of any save
         self.wait(w, rejoin.SAVE_WORD_S + 4)
         self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
+
+    def test_a_slow_game_with_shared_sectors_has_the_sectors_word_on_the_page(self):
+        """The players' sectors are put together on the way there: Cancel is refused by then, so the page does not name it."""
+        w = self.slow_press()
+        w.client_line(1, ROW + 'SECTOR_SAVES shut at=1853 at_once=1 check=short')
+        self.wait(w, 60)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        self.assertFalse([s for s in self.shown if s.get('text') == rejoin.TEXT['save_slow']])
 
     def test_a_game_at_full_speed_is_told_nothing_of_it(self):
         w = self.slow_press()

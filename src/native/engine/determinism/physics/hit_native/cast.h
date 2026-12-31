@@ -1,13 +1,14 @@
 /* Hit native, part: the cast wrapper, inside X4's UpdateFlight.
  * The original cast runs exactly once. A keyed projectile's hit on a slot ship is then blanked, and the
  * owner casts again from its player's view to find its claims. X4MP_HIT_THROUGH: behind a blanked hit the ray looks on
- * (through.h). A shot that touched a player's ship meets nothing else (kept.h). */
+ * (through.h). In a sector one PC works out X4's hit stands (own_place.h). A shot that touched a player's
+ * ship meets nothing else (kept.h). */
 
 static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *system, unsigned char *result,
                             const float *origin, const float *ray, const hitn_cast_tail *tail) {
     uint64_t tick = stats.issued;
     hitn_projectile *e = hitn_identify(bullet, tick);
-    if (!e || !(e->flags & HITN_KEYED)) {
+    if (!e || !(e->flags & HITN_KEYED) || hitn_place_hit(result)) {
         return;
     }
     /* The result block lives in UpdateFlight's frame (our caller's stack). */

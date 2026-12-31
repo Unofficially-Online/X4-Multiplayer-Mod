@@ -9,6 +9,12 @@
 //! (`X4MP_PIPE_WALK_HELPERS`, 1..=4, default 2). 3 and 4 are 2 and 1 with the lock further down: an object's own draw
 //! runs beside others, the functions it calls that write shared things take the turns. Comparison name `pipe_walk`.
 //! For every player's view: a helper gets the drawing thread's own binding (`pres_hooks`).
+//!
+//! Test-only `X4MP_PIPE_WALK_SHRINK` (0/unset off): in modes 3 and 4, 1 shrinks the lock on particles (`0x74a000`,
+//! highway views only) and meshes (`0xfb36d0`, `0xfb3840`) down to first-time trail ID allocation (`0xf9a2d0`) and the
+//! render-queue push (`0xfb2c70`), and counts draw packets pushed out of X4's walk-item order split by opaque vs
+//! transparent pass. 2 adds `0xd79d40` (`EffectObject::Draw`, pure read-only wrapper around `0x751770`) while keeping
+//! inner `0xd79e60` (`EffectObject::DrawInner`) under the lock.
 mod list;
 mod sites;
 mod turn;
@@ -30,6 +36,8 @@ const UNREAD: u32 = u32::MAX;
 static MODE: AtomicU32 = AtomicU32::new(UNREAD);
 /// The helpers of a list.
 static HELPERS: AtomicU32 = AtomicU32::new(0);
+/// Test-only shrink level (`X4MP_PIPE_WALK_SHRINK`, 0 off).
+static SHRINK: AtomicU32 = AtomicU32::new(0);
 /// Steps of this session before X4's entries are ours. The parts that check some of the same functions' bytes once must
 /// have done so: `pilot_aim` while the game loads, `foot_figure` about 130 steps in.
 const FIRST_STEPS: u64 = 600;
@@ -61,6 +69,8 @@ fn mode() -> u32 {
     let mut text = [0; 4];
     let n = switches::setting(c"X4MP_PIPE_WALK_HELPERS", &mut text) as usize;
     HELPERS.store(digit(text.get(..n).unwrap_or(&[]), b'1', b'4', 2), Relaxed);
+    let n = switches::setting(c"X4MP_PIPE_WALK_SHRINK", &mut text) as usize;
+    SHRINK.store(digit(text.get(..n).unwrap_or(&[]), b'0', b'2', 0), Relaxed);
     let n = switches::setting(c"X4MP_PIPE_WALK", &mut text) as usize;
     let read = digit(text.get(..n).unwrap_or(&[]), b'0', b'4', 0);
     MODE.store(read, Relaxed);
@@ -75,6 +85,22 @@ fn helped() -> bool {
 /// The lock is further down (`sites::Set::Fine`).
 fn fine() -> bool {
     matches!(mode(), 3 | 4)
+}
+
+/// Test-only shrink level (`X4MP_PIPE_WALK_SHRINK`, 0 off).
+fn shrink() -> u32 {
+    let _ = mode();
+    SHRINK.load(Relaxed)
+}
+
+/// Fine lock with the test-only particle/mesh shrink active.
+fn shrink_active() -> bool {
+    fine() && shrink() != 0
+}
+
+/// Fine lock with `0xd79d40` (`EffectObject::Draw`) also dropped while `0xd79e60` stays held.
+fn shrink_effects() -> bool {
+    fine() && shrink() >= 2
 }
 
 /// The switch is on.
@@ -121,6 +147,10 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("plw_steps", STEPS.load(Relaxed));
     list::fields(row);
     turn::fields(row);
+    if shrink() != 0 {
+        row.u64("plw_shrink", u64::from(shrink()));
+        sites::shrink_fields(row);
+    }
 }
 
 /// Where the time under the lock went, a part of the row that may be left out.
@@ -142,6 +172,10 @@ mod tests {
         assert_eq!(
             (digit(b"0", b'1', b'4', 2), digit(b"4", b'1', b'4', 2), digit(b"12", b'1', b'4', 2)),
             (2, 4, 2)
+        );
+        assert_eq!(
+            (digit(b"", b'0', b'2', 0), digit(b"1", b'0', b'2', 0), digit(b"2", b'0', b'2', 0)),
+            (0, 1, 2)
         );
     }
 }

@@ -405,6 +405,14 @@ int x4join_join_package_parse(const uint8_t *data, size_t size, join_tables *t, 
 static inline int join_package_parse(const uint8_t *data, size_t size, join_tables *t, const char **why) {
     return x4join_join_package_parse(data, size, t, why);
 }
+int x4join_join_package_build_own(join_tables *t, join_buf *b);
+static inline int join_package_build_own(join_tables *t, join_buf *b) {
+    return x4join_join_package_build_own(t, b);
+}
+int x4join_join_package_parse_own(const uint8_t *data, size_t size, join_tables *t, const char **why);
+static inline int join_package_parse_own(const uint8_t *data, size_t size, join_tables *t, const char **why) {
+    return x4join_join_package_parse_own(data, size, t, why);
+}
 int x4join_join_admit_ai(const join_engine *e);
 static inline int join_admit_ai(const join_engine *e) {
     return x4join_join_admit_ai(e);

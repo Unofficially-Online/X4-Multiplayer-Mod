@@ -42,6 +42,8 @@ use x4::patch::{self, CodePage};
 use x4::thread::{self, CONTROL};
 use x4::{Address, Cell, Row, gate, image, os};
 
+use super::pipe_path::early_player;
+
 /// GetTransform and GetVelocity: controller, out, time (third, float register), flag; no result (every return path
 /// leaves a store's rax).
 type Ask = extern "C" fn(usize, *mut u32, f64, usize);
@@ -131,8 +133,12 @@ pub(crate) enum User {
     FightMove = 3,
     /// X4's UI move on its helper (X4MP_PIPE_HUD), beside slots 7..9 or the walk of the player's camera.
     UiMove = 4,
+    /// The next step's path pass and radar, beside the menus and the picture (X4MP_PATH_EARLY).
+    Paths = 5,
+    /// X4's traffic pass, beside the menus and the picture (X4MP_TRAFFIC_EARLY).
+    Traffic = 6,
     /// A save's helpers, which write the sectors' text (X4MP_SAVE_LANES, x4/save_lanes).
-    SaveLanes = 5,
+    SaveLanes = 7,
 }
 
 /// Live and saved bytes of an entry.
@@ -498,6 +504,9 @@ pub(crate) fn call_original(controller: usize, out: *mut u32, time: f64, flag: u
 
 /// The pose's entry (player 1's controller, and every slot's while its scope is live).
 extern "C" fn pose_hook(controller: usize, out: *mut u32, time: f64, flag: usize) {
+    if let Some(kept) = early_player::answer(early_player::Ask::Pose, controller) {
+        return ask(POSE, kept, controller, out, time, flag);
+    }
     if crate::perf::own_ui::try_serve(controller, out, time, flag) {
         return;
     }
@@ -505,6 +514,16 @@ extern "C" fn pose_hook(controller: usize, out: *mut u32, time: f64, flag: usize
     let call = behind(POSE).as_c_fn::<Ask>().expect("pose_guard pose");
     ask(POSE, call, controller, out, time, flag);
     crate::perf::own_ui::observe_frame(controller, out, time, flag, start);
+}
+
+/// This thread holds the lock now. Whoever does must not wait for a thread that may ask, too.
+pub(crate) fn held_here() -> bool {
+    HELD_BY.load(Relaxed) == os::thread_id()
+}
+
+/// The speed an early pass is told of player 1's ship (`early_player`, not through the entry): the same list.
+pub(crate) fn kept_speed(kept: Ask, controller: usize, out: *mut u32, time: f64, flag: usize) {
+    ask(SPEED, kept, controller, out, time, flag);
 }
 
 /// The speed's entry, likewise.

@@ -20,6 +20,12 @@
 //! presentation scope open (`players/slots/pilot_present`), so there the open scope says nothing about who asks. MEASURED: with the
 //! view asked first, a call made by hand on player 2's PC with that scope open went through, and the games were out of step.
 //!
+//! NOBODY WHO IS DEAD IS PUT ANYWHERE, whoever asks, a step too (row 187). X4 puts a dead person like a living one (READING), and then
+//! the list of all who are in the ship or station names somebody whose memory is given back later. MEASURED (r187m-aboard-2, both
+//! PCs): a script put a dead person into a room of a station in 770, and X4 fell in 892 when another counted its people. What
+//! lets a script do that is ours to end (`perf/sector_owner/script_ends`); this is the net behind it: `pd_dead` counts, `pd_dead_at`
+//! is the step of the last one's. Goal 0: above it a way is left, but X4 lives.
+//!
 //! Which function the page called is not known: what called the door is told by module and place (`pd_by`), for the first one refused.
 //!
 //! In the `BACKGROUND` row, EACH PC'S OWN: `pd_on` 1 it stands, 2 it could not be taken; `pd_refused`; `pd_own`, persons of this PC
@@ -34,7 +40,7 @@ use x4::data::{component, npc};
 use x4::facts::{Site, SiteKind};
 use x4::hook::Code;
 use x4::patch::{Door, Doors};
-use x4::{Address, Cell, Row, os, stack};
+use x4::{Address, Cell, Row, gate, os, registry, stack};
 
 use crate::determinism::attention::view_points::c_api as view;
 use crate::determinism::creation::runtime_ids::{
@@ -63,6 +69,10 @@ static OWN: AtomicU64 = AtomicU64::new(0);
 static BARE: AtomicU64 = AtomicU64::new(0);
 /// See the head of the file.
 static VIEW: AtomicU64 = AtomicU64::new(0);
+/// The dead somebody was to put on a place,
+static DEAD: AtomicU64 = AtomicU64::new(0);
+/// and the step of the last one.
+static DEAD_AT: AtomicU64 = AtomicU64::new(0);
 /// What called the first one refused, the nearest first.
 static BY: Cell<[usize; CALLERS]> = Cell::new([0; CALLERS]);
 
@@ -161,6 +171,11 @@ extern "C" fn on_put(
     at: usize,
     how: usize,
 ) -> usize {
+    if person != 0 && registry::is_dead(Address::new(person)) {
+        DEAD.fetch_add(1, Relaxed);
+        DEAD_AT.store(gate::tick(), Relaxed);
+        return 0;
+    }
     let x4 = || DOOR.x4::<PutFn>(0).map_or(0, |x4| x4(person, place, a, b, c, at, how));
     let asker = asker();
     if asker == Asker::All {
@@ -209,7 +224,7 @@ pub(crate) fn step_begin() {
 
 /// X4's function back, at the gate's stop; the counts begin anew with the next session.
 pub(crate) fn restore() -> bool {
-    [&REFUSED, &OWN, &BARE, &VIEW].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&REFUSED, &OWN, &BARE, &VIEW, &DEAD, &DEAD_AT].into_iter().for_each(|own| own.store(0, Relaxed));
     BY.set([0; CALLERS]);
     DOOR.give_back(door)
 }
@@ -221,6 +236,8 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("pd_own", OWN.load(Relaxed));
     row.u64("pd_bare", BARE.load(Relaxed));
     row.u64("pd_view", VIEW.load(Relaxed));
+    row.u64("pd_dead", DEAD.load(Relaxed));
+    row.u64("pd_dead_at", DEAD_AT.load(Relaxed));
     if REFUSED.load(Relaxed) != 0 {
         row.key("pd_by");
         BY.get().into_iter().filter(|&own| own != 0).for_each(|own| caller(row, Address::new(own)));

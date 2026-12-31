@@ -67,7 +67,11 @@ pub fn nav_runtime(mine: Tables, portable: u64) -> Option<u64> {
     if portable == 0 {
         return Some(0);
     }
-    let runtime = runtime_of(mine, portable);
+    let mut runtime = runtime_of(mine, portable);
+    if runtime == 0 {
+        // A part of the world was admitted: the reference may lead out of it.
+        runtime = c_api::ref_outside_c(portable);
+    }
     (runtime != 0).then_some(runtime)
 }
 

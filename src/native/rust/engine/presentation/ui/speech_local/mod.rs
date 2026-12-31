@@ -20,3 +20,5 @@ mod state;
 mod status_write;
 mod subtitles_filter;
 mod types;
+
+pub(crate) use request_apply::as_told;

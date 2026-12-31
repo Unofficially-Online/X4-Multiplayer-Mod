@@ -1152,6 +1152,20 @@ class SnapshotProbeTests(unittest.TestCase):
         self.lua.execute("dead[41728]=true;ships[1]=nil;state.issued=2;update()")
         self.assertIn('PILOT_SHIPS_1:1/0000000000176a13/unresolved,2/0000000000176ad5/dead',self.lua.globals().hashed_data)
         self.assertFalse(any('ERROR' in line for line in self.lua.globals().logs.values()))
+        # One PC works out the place slot 2's ship is in (sector sharing): the others have an older state of it, so it is not
+        # compared. The log keeps it and names the slot.
+        self.lua.execute("""dead={};ships[1]={41472,'00000000000ae79c'}
+          local gate=package.loadlib('gate')()
+          gate.pilot_ship=function(slot) return ships[slot][1],ships[slot][2],slot==2 and 1 or 0 end
+          state.issued=3;update()""")
+        data=self.lua.globals().hashed_data
+        self.assertIn('PILOT_SHIPS_1:1/00000000000ae79c/41472/0.5/-1/1/2/3/100/25,2/0000000000176ad5/owned',data)
+        self.assertNotIn('41728',data)
+        rows=[line for line in self.lua.globals().logs.values() if 'PILOT_SHIPS tick=3 ' in line]
+        self.assertTrue(all(row.endswith('2/0000000000176ad5/41728/0.5/-1/1/2/3/50/25 owned=2') for row in rows),rows)
+        # A ship that is lost there stays compared: it goes in one step on every PC.
+        self.lua.execute('dead[41728]=true;state.issued=4;update()')
+        self.assertIn(',2/0000000000176ad5/dead',self.lua.globals().hashed_data)
         # Without the option the declared state is unchanged.
         self.setUp()
         self.lua.execute(self.PILOT_SANDBOX)
@@ -4393,6 +4407,57 @@ class SnapshotProbeTests(unittest.TestCase):
             again, count = self.lua.eval('providers.periodic_save.save()').split('|')[4:6]
             self.assertEqual((again, count), ('-', '5'), code)
 
+    def _opened(self, lists, own=(), every=1, more='', to=700):
+        """A sharing game whose list of owners is lists ({tick: words}): the rows about its saves, and what the gate was asked to arm."""
+        self.setUp()
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_sector_open_saves=%d;X4LAN_CONFIG.native_gate_sector_owner={every=600,spread=true,lane=true}
+          X4LAN_CONFIG.native_gate_clients=2
+          %s
+          local gate=package.loadlib('gate')();calls={};own={};lists={};at=0;last='idle|0|0|-|0|-'
+          gate.save_arm=function(tick,folder,drop) calls[#calls+1]=tick;last=own[tick] or 'saved|'..tick..'|0|-|200|-';return 1 end
+          gate.save_result=function(T) if T then return 'done|'..T..'|5|'..string.rep('ab',32)..'|200|-' end return last end
+          gate.own_snap=function(op) return op==19 and 'sectors=0  far=1' or op==20 and '1' or '' end
+          gate.path_parallel_status=function(what) return what=='owners' and lists[state.issued] or what=='young' and 'py=1 sown_vs_sum=7 sown_dw_state=ab' or '' end
+          gate.wire=function(version,clients) return (version==3 and clients==2) and 1 or 0 end
+          gate.propose=function() return 1 end
+          gate.report=function(tick) reports=reports+1;state.report_tick=tick;return 1 end
+          providers={};X4LAN_JOIN_CORE={provide=function(name,save,restore) providers[name]={save=save,restore=restore} end}
+        ''' % (every, more))
+        for tick, words in lists.items():
+            self.lua.execute(f"lists[{tick}]='known=9 owned={len(words.split())}{' ' + words if words else ''}'")
+        for tick, words in own:
+            self.lua.execute(f"own[{tick}]='failed|{tick}|0|-|0|{words}'")
+        self.lua.execute(MUX);self.lua.execute(SOURCE);self.lua.execute('update();update();update()')
+        self.lua.execute("state.boot_phase=3;state.issued=1;is_menu=false;state.wire_version=3;state.clients=2;state.inputs={'',''}")
+        self.lua.execute(f'for t=1,{to} do state.issued=t;update() end')
+        rows = [line.split('NATIVE_GATE ')[1] for line in self.lua.globals().logs.values() if 'OPEN_SAVE' in line or 'PERIODIC_SAVE' in line]
+        return list(self.lua.globals().calls.values()), rows
+
+    def test_a_save_behind_an_opened_sector(self):
+        """native_gate_sector_open_saves (a test's switch): X4 saves 3 ticks behind a step in which somebody's sector became
+        everybody's, by the list of owners that is the same on every client, and nothing is prepared for it or tried again."""
+        lists = {100: '1a/1 2b/2 3c/1', 200: '1a/1 2b/2 3c/2', 300: '1a/1', 400: '1a/1 2b/2', 500: ''}
+        calls, rows = self._opened(lists)
+        self.assertEqual(calls, [303, 503])   # not where one got another owner (200) or an owner (100, 400)
+        self.assertIn('for=opening opened=2b/2,3c/2 nth=1', rows[0])
+        self.assertTrue(rows[1].startswith('PERIODIC_SAVE saved tick=303 file=mpsave/s303.xml.gz '), rows)
+        sums = [line.split('NATIVE_GATE ')[1] for line in self.lua.globals().logs.values() if 'OPEN_SUMS' in line]
+        self.assertEqual(sums, [f'SECTOR_OPEN_SUMS tick={t} po_shapes=? pb_places=? ie_sum=? ma_sum=? ox_opened_sum=? vs_sum=7 dw_state=ab'
+                                for t in (300, 301, 302, 303, 500, 501, 502, 503)])
+        self.assertEqual(self._opened(lists, every=2)[0], [303])
+        # X4's no: a row, no second try, no error.
+        calls, rows = self._opened(lists, own=[(303, 'is_saving_possible_9')])
+        self.assertEqual(calls, [303, 503])
+        self.assertTrue(any(row.startswith('SECTOR_OPEN_SAVE none tick=303 why=is_saving_possible_9') for row in rows), rows)
+        self.assertFalse([row for row in rows if 'FAILED' in row or 'RETRY' in row])
+        # An autosave armed already goes before it; twelve at most.
+        calls, rows = self._opened({100: '1a/1', 290: ''}, more='X4LAN_CONFIG.native_gate_save_every=300;X4LAN_CONFIG.native_gate_sector_saves=false', to=310)
+        self.assertEqual(calls, [300])
+        self.assertTrue(any('none tick=293 why=another_save' in row for row in rows), rows)
+        many = {t: '1a/1' if t % 40 else '' for t in range(20, 700, 20)}
+        self.assertEqual(len(self._opened(many)[0]), 12)
+
     def test_periodic_save_passes_the_deflate_level(self):
         """native_gate_save_level (a session default, 1): gate.save_arm's fifth argument, X4's deflate level for that save;
         absent or not 1-9: 0, X4's own level; raw stays the fourth argument (synthetic: a stand-in gate)."""
@@ -7228,7 +7293,7 @@ class SplitAttentionIssue34Tests(unittest.TestCase):
     desyncs, keep UI_REF_SPLIT=in_sync while unsplit, and surface mission/UI refusals when split."""
     setUp = SnapshotProbeTests.setUp
 
-    def test_nav_octree_stays_agreed_and_nav_mesh_keeps_async_model_under_satt_2(self):
+    def test_nav_octree_stays_agreed_and_nav_mesh_is_agreed_for_players_apart_under_satt_2(self):
         self.arm_navigation()
         oct_armed = dict(self.lua.globals().oct_armed.items())
         mesh_armed = dict(self.lua.globals().mesh_armed.items())
@@ -7236,13 +7301,14 @@ class SplitAttentionIssue34Tests(unittest.TestCase):
         self.assertEqual(oct_armed, {'mode': 'agreed', 'delay': 0, 'snap': 1})
         self.assertEqual(mesh_armed['mode'], 'async')
         self.assertEqual(mesh_armed['pose'], 'sim')
-        self.assertEqual(mesh_armed['release'], 'model')
+        self.assertEqual(mesh_armed['release'], 'apart')   # 'model' let a step stand until the slowest PC had its plan
         self.lua.execute('save_at(2, 500, 1)')
         self.assertEqual(self.lua.globals().mesh_win, 500)
         logs = list(self.lua.globals().logs.values())
         self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=octree from=agreed to=agreed until the players part' in l for l in logs))
         self.assertTrue(any('INPUT_SECTION ARMED section=octree' in l for l in logs))
-        self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/model' in l for l in logs))
+        self.assertTrue(any('INPUT_SECTION ARMED section=navmesh' in l for l in logs))
+        self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/apart' in l for l in logs))
 
     def test_a_nav_octree_delay_set_by_hand_still_counts_under_satt_2(self):
         self.arm_navigation('X4LAN_CONFIG.native_gate_nav_octree_delay=300')
@@ -7274,6 +7340,8 @@ class SplitAttentionIssue34Tests(unittest.TestCase):
           gate.nav_mesh_row=function() return nil end
           gate.nav_mesh_frame=function() return 'NMESH_A1:ok' end
           gate.nav_mesh_window=function(t) mesh_win=t;return 1 end
+          gate.nav_mesh_report=function() return nil end
+          gate.nav_mesh_agree=function() return 'NMA_1' end
           gate.join_arm=true;gate.join_result=true;gate.join_load=true;gate.join_handover=true;gate.join_lua=true
           X4LAN_JOIN_CORE={provide=function() end,client=function(j)
             save_at=j.save_at
@@ -7290,7 +7358,7 @@ class SplitAttentionIssue34Tests(unittest.TestCase):
           X4LAN_CONFIG.native_gate_world_hash_stride=1
           X4LAN_CONFIG.native_gate_nav_mesh='async'
           X4LAN_CONFIG.native_gate_nav_mesh_pose='sim'
-          X4LAN_CONFIG.native_gate_nav_mesh_release='agreed'
+          X4LAN_CONFIG.native_gate_nav_mesh_release='model'   -- no protocol 3 wire in this session: 'agreed' has nothing to ride on
           X4LAN_CONFIG.native_gate_motion_digest=true
           local gate=package.loadlib('gate')()
           satt_split=0;satt_bubbles=1;rid_word='0000000000010000';split_calls={}
@@ -7332,6 +7400,24 @@ class SplitAttentionIssue34Tests(unittest.TestCase):
         self.assertTrue(any('SPLIT_ATTENTION_DIGEST_ACTIVE tick=2 split=1 bubbles=2' in l for l in logs))
         self.assertTrue(any('UI_REF_SPLIT state=apart satt=2' in l for l in logs))
         self.assertTrue(hashed[-1].startswith('SPLIT_ATTENTION_1|'))
+
+    def test_the_row_of_the_first_parting_is_written_on_a_step_whose_rows_are_held(self):
+        """24 Dec: five games whose players parted at step 268 did not say so. The step's rows are held and dropped unless it
+        is a status step, and every reader took these games for games with the players together."""
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_status_stride=1
+          satt_split=0
+          package.loadlib('gate')().split_attention_state=function() return 2,satt_split,satt_split+1 end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        source = SOURCE.replace('local status=asked or ticklog.due(tick,ticklog.stride)', 'local status=tick==1')
+        self.assertNotEqual(source, SOURCE)
+        self.lua.execute(source)
+        self.lua.execute('update()')
+        self.lua.execute('satt_split=1;state.issued=2;update()')
+        logs = list(self.lua.globals().logs.values())
+        self.assertFalse(any('NATIVE_GATE RNG tick=2 ' in l for l in logs))
+        self.assertEqual(sum('SPLIT_ATTENTION_DIGEST_ACTIVE tick=2 split=1 bubbles=2' in l for l in logs), 1)
 
     def test_split_digest_holds_the_calls_every_pc_was_given_not_what_x4_answered(self):
         """A menu call on a thing one PC alone has (an offer, a person, a crate) is done there and 'gone' on the others: that

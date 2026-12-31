@@ -62,6 +62,13 @@ pub fn rank_body(body: Address) -> (u32, u64, u8) {
     (RANK_BODY_ID, u64::from(id), WHICH_NONE)
 }
 
+/// Why `rank_body` finds no owner for the live `body`: 1 it has no record, 2 its record names none, 4 the owner has no number.
+pub fn why_ownerless(body: Address) -> i64 {
+    let named = |from: Address, at: usize| from.offset(at).read::<usize>().filter(|value| *value != 0);
+    let Some(record) = named(body, USER_DATA) else { return 1 };
+    if named(Address::new(record), OWNER.offset).is_none() { 2 } else { 4 }
+}
+
 /// The carry X4's compare at `site` would leave for x.ID < y.ID: in the portable order when ON, reversed when
 /// REVERSE, else X4's; an unreadable pair is counted as a failure and answered as X4's (C's corient_cf).
 pub fn carry(x: Address, y: Address, site: u32) -> bool {
@@ -96,6 +103,10 @@ pub fn carry(x: Address, y: Address, site: u32) -> bool {
     }
     if rx == RANK_BODY_ID || ry == RANK_BODY_ID {
         STATE.bodyid.fetch_add(1, Ordering::SeqCst);
+        if rx == ry {
+            STATE.nobodys.fetch_add(1, Ordering::SeqCst);
+            STATE.nobodys_why.fetch_or(why_ownerless(x) | why_ownerless(y), Ordering::SeqCst);
+        }
     } else if site == CACHE_SITE {
         let tick = c_api::stats_issued();
         let (k1, k2) = if less { (kx, ky) } else { (ky, kx) };

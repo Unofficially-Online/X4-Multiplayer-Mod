@@ -18,6 +18,9 @@
 //! lists of X4's own from which an entry goes when its ship is found no more: the wares a container keeps aside, after
 //! which it makes its trade offers anew, and the places a zone keeps free.
 //!
+//! WHOEVER DIES BY A RECORD (`sector_owner::remains`) is held on every PC from the record's step on, one step before X4
+//! kills it, and let go on all of them in one step: so long the scripts find it on every PC, and it is gone after that.
+//!
 //! X4's register, and everybody else who asks it, stay X4's. The first form of this (0296s3 to 0296s5) took the number
 //! itself out of the register for all, and ended X4: some of X4's events do not ask whether they found whom they name.
 //!
@@ -43,7 +46,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::data::component;
 use x4::data::universe_id;
-use x4::{Address, Row, gate, image};
+use x4::{Address, Row, gate, image, registry};
 
 use crate::perf::switches;
 
@@ -109,7 +112,7 @@ fn is_gone(object: Address) -> bool {
     }
     let (id, now) = (shells::id_of(object), NOW.load(Relaxed));
     trial::asked(id, now);
-    !DEAD.is_fresh(id, now, found_for())
+    !DEAD.is_fresh(id, now, found_for()) && !registry::is_kept(id)
 }
 
 /// For how many steps this PC holds a dead object: as long as everybody does, or longer in a test.

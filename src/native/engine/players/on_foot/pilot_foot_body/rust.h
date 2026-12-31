@@ -77,6 +77,10 @@ volatile int64_t *x4pfbody_state_pfbody_camera_guarded(void);
 #define pfbody_camera_guarded (*x4pfbody_state_pfbody_camera_guarded())
 volatile int64_t *x4pfbody_state_pfbody_camera_reverted(void);
 #define pfbody_camera_reverted (*x4pfbody_state_pfbody_camera_reverted())
+volatile int64_t *x4pfbody_state_pfbody_camera_caller(void);
+#define pfbody_camera_caller (*x4pfbody_state_pfbody_camera_caller())
+volatile int64_t *x4pfbody_state_pfbody_camera_install_fails(void);
+#define pfbody_camera_install_fails (*x4pfbody_state_pfbody_camera_install_fails())
 void (*(*x4pfbody_state_pfbody_mark(void)))(void *, uint8_t);
 #define pfbody_mark (*x4pfbody_state_pfbody_mark())
 void (*(*x4pfbody_state_pfbody_attention(void)))(void *, int);

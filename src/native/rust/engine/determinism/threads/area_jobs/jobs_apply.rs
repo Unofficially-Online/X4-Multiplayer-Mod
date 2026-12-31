@@ -8,7 +8,8 @@ use x4::{Address, Ordering};
 use super::c_api;
 use super::state::{CURRENT, STATE};
 use super::types::{
-    JOB_DONE, JOB_FAILED, Job, PAYLOAD_BYTES, RESULT_BYTES, RESULT_FLAG_BYTES, RESULT_TRANSFORM_AT,
+    JOB_DONE, JOB_FAILED, Job, PAYLOAD_BYTES, PROBE_SITE, RESULT_BYTES, RESULT_FLAG_BYTES,
+    RESULT_TRANSFORM_AT,
 };
 use crate::perf::pipe_events::as_move_worker;
 
@@ -76,7 +77,7 @@ pub fn job_run_inline(callback: Address, payload: Address, tls: Address, key: u6
 }
 
 /// `run` on the main thread behind a step, as X4's step itself would do it: at its game time, on the thread that
-/// X4's lists of listeners want, its dice from `key` (C's x4_post_now).
+/// X4's lists of listeners want, its dice from `key`.
 pub fn at_step(tls: Address, now: f64, key: u64, run: impl FnOnce()) {
     if tls.is_null() {
         return run();
@@ -111,6 +112,18 @@ pub fn result_hash(query: Address) -> u64 {
     hash
 }
 
+/// The job is a probe's scan: X4's callback of it says so.
+pub fn is_probe(job: &Job) -> bool {
+    job.callback.get() == c_api::site_thunk(PROBE_SITE)
+}
+
+/// Microseconds since the performance counter read `started`.
+pub fn us_since(started: i64) -> u32 {
+    let ended = x4::os::performance_counter();
+    let frequency = x4::os::performance_frequency();
+    if frequency != 0 { (ended.wrapping_sub(started).wrapping_mul(1_000_000) / frequency) as u32 } else { 0 }
+}
+
 /// A word of a payload copy (C's memcpy of 8 bytes at `at`).
 fn payload_word(payload: &[u8; PAYLOAD_BYTES], at: usize) -> Address {
     let mut word = [0u8; 8];
@@ -134,13 +147,16 @@ pub fn job_run(job: &'static Job, tls: Address) -> bool {
                 context_set(tls, job.key.get());
                 CURRENT.set(c_api::job_address(job));
                 c_api::body_call(body, query);
-                job.hash.set(result_hash(query));
-                let result = if query.is_null() {
-                    None
-                } else {
-                    query.offset(spatial_query::proposed::RESULT).read::<[u8; RESULT_BYTES]>()
-                };
-                job.result.set(result.unwrap_or([0; RESULT_BYTES]));
+                // A probe's scan leaves nothing in its query: the rows have the event's word (probe_scans::result_keep).
+                if !is_probe(job) {
+                    job.hash.set(result_hash(query));
+                    let result = if query.is_null() {
+                        None
+                    } else {
+                        query.offset(spatial_query::proposed::RESULT).read::<[u8; RESULT_BYTES]>()
+                    };
+                    job.result.set(result.unwrap_or([0; RESULT_BYTES]));
+                }
                 CURRENT.set(Address::NULL);
                 let mut cleanup = job.payload.get();
                 let noop = c_api::noop_body().value().to_le_bytes();
@@ -171,14 +187,7 @@ pub fn job_run_queued(payload: Address) {
         x4::thread::sleep(slow_ms);
     }
     let ok = job_run(job, tls);
-    let ended = x4::os::performance_counter();
-    let frequency = x4::os::performance_frequency();
-    let us = if frequency != 0 {
-        (ended.wrapping_sub(started).wrapping_mul(1_000_000) / frequency) as u32
-    } else {
-        0
-    };
-    job.us.set(us);
+    job.us.set(us_since(started));
     if !ok {
         STATE.bg_failed.fetch_add(1, Ordering::SeqCst);
     }

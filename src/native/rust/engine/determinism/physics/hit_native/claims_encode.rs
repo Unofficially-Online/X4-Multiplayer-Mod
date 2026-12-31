@@ -58,12 +58,14 @@ pub fn proposal(tick: u64, out: c_api::Output) -> bool {
         return true;
     }
     let count = compact(tick);
+    // What this PC tells about its sectors goes behind the hits, in the room they leave.
+    let room = out.capacity.saturating_sub(crate::perf::sector_owner::records::room_wanted(tick));
     let most = count.min(CLAIMS_MAX);
     let mut claims = [Claim::default(); CLAIMS_MAX];
     for (i, claim) in claims[..most].iter_mut().enumerate() {
         *claim = c_api::candidate(i as u32).claim.get();
     }
-    let n = payload_fit(&claims[..most], out.capacity);
+    let n = payload_fit(&claims[..most], room);
     if n == 0 {
         return true;
     }

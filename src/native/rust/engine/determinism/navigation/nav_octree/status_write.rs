@@ -1,8 +1,8 @@
 //! Navigation octree diagnostics in the same sections and order as the gate's status row.
 use x4::Row;
 
-use super::c_api;
 use super::types::{AGREED, DEADLINE, OBSERVE, SYNC};
+use super::{builds_track, c_api};
 
 /// The name used for mode, including the fallback for an unknown value.
 fn mode_name() -> &'static str {
@@ -81,6 +81,7 @@ fn snapshots(row: &mut Row<'_>) {
     row.u64("snap_gone", c_api::snap_gone());
     row.u64("snap_used", c_api::snap_used());
     row.u64("snap_live", c_api::snap_live());
+    row.u64("snap_unwanted", builds_track::unwanted());
     row.u64("snap_waits", c_api::snap_waits());
     row.u64("snap_dropped", c_api::snap_dropped());
     row.u64("snap_parts", c_api::snap_max_parts());

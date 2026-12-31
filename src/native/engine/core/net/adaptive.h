@@ -144,16 +144,25 @@ static uint64_t adapt_brought_by(const adapt_run *ran) {
     return ran->gap ? ran->source - 1 : ran->source;
 }
 static int adapt_quiet(uint64_t c);
+static uint64_t adapt_next_source(uint64_t c);
+static unsigned adapt_lag(uint64_t c);
 /* Forwarding: the oldest report still needed. It brings the permit of F+1 (again, when that one was lost), and this
  * client checks it against that report. The quiet ticks before it free no permit, so none tells that the relay has
  * their reports, and it takes no later one without them. An F+1 that has not run: any delay reaches back kmax at most
- * (the newest two entries say less: a third may be known while steps of the first delay still wait). */
+ * (the newest two entries say less: a third may be known while steps of the first delay still wait), and the first
+ * report from there on that frees it is the one: every report sent again goes to all the others too. */
 static uint64_t adapt_oldest_needed(void) {
     const adapt_run *ran = &adapt_runs[(adapt_final + 1) % LOOKAHEAD_RING];
-    if (!ran->used || ran->tick != adapt_final + 1) {
-        return adapt_final > adapt_kmax ? adapt_final - adapt_kmax : 0;
+    uint64_t t = adapt_final > adapt_kmax ? adapt_final - adapt_kmax : 0;
+    if (ran->used && ran->tick == adapt_final + 1) {
+        t = adapt_brought_by(ran);
+    } else {
+        /* a report frees the steps before its next source's own */
+        for (uint64_t next = adapt_next_source(t);
+             t < adapt_final && next + adapt_lag(next) <= adapt_final + 1; next = adapt_next_source(t)) {
+            ++t;
+        }
     }
-    uint64_t t = adapt_brought_by(ran);
     while (t && adapt_quiet(t - 1)) {
         --t;
     }
@@ -167,7 +176,6 @@ static int adapt_in_ring(uint64_t tick) {
     ++adapt_ring_waits;
     return 0;
 }
-static unsigned adapt_lag(uint64_t c);
 /* Whether tick want can run on copies now (1; 2: a gap of the schedule, no inputs); out (when given): its
  * inputs in slot order. An entry not heard yet governs none of these ticks: the relay announces one beyond
  * the window. */
@@ -840,6 +848,10 @@ static unsigned adapt_parts_receive(const char *reply, size_t length) {
 /* One datagram read held_us after it may have arrived: 0 to go on, otherwise the stop reason. */
 static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
     uint64_t value = 0;
+    if (count > 0 && blane_is_raw(reply, (size_t)count)) { /* bytes as they are: no text, a 0 may stand in it */
+        blane_receive(reply, (size_t)count);
+        return 0;
+    }
     reply[count] = 0;
     if ((size_t)count != strlen(reply)) {
         return 0;

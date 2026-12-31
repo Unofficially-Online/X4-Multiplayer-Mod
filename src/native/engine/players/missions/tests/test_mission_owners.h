@@ -474,10 +474,16 @@ static void test_mission_owners(void) {
                 pslots[3].seated = 0;
                 assert(!mpp_ai_slot_of((uintptr_t)ctx[2]));
                 pslots[3].seated = 1;
+                { /* and the frame that is opened for the order finds the same slot */
+                    pstk_scope_slot = 3;
+                    const unsigned c = mpp_ai_frame_enter((uintptr_t)ctx[2]);
+                    assert(c == (MPP_FRAME_AI_SHOW | (3u << MPP_FRAME_AI_SHOW_SHIFT)) && mpp_ai_scrapped == 4);
+                    mpp_frame_leave(c);
+                    pstk_scope_slot = 0;
+                }
                 v = (uintptr_t)scripts[1];
                 memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
-                assert(!mpp_ai_slot_of((uintptr_t)ctx[2]) &&
-                       mpp_ai_scrapped == 3); /* another script of that ship */
+                assert(!mpp_ai_slot_of((uintptr_t)ctx[2]) && mpp_ai_scrapped == 4); /* another script of that ship */
                 v = 0;
                 memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
                 for (unsigned i = 0; i < 3; i++) {

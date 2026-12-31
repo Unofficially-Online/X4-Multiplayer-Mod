@@ -14,6 +14,7 @@ use x4::{Address, Row, image, os, tls};
 
 use super::wanted::{Kinds, Wanted};
 use super::{COUNTED, CUT, add, both, half, now};
+use crate::perf::sector_owner::safe::on_one_side;
 
 /// X4's collection: the sector, the vector of offers' numbers it fills, the offer filter, the station filter.
 pub(super) type Collect = extern "C" fn(usize, usize, usize, usize);
@@ -55,6 +56,9 @@ static ASKED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Searches whose wants could not be read, containers X4 took offers of and ours would not have, containers ours
 /// would have passed over and X4 drew a number for, places of our table that X4 must not ask.
 static WRONG: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Searches left to X4, for the script and the sector are on two sides of an owned sector's border.
+static BORDER: AtomicU64 = AtomicU64::new(0);
 
 /// Our table and filter made ready (once, before X4 can see them).
 pub(super) fn prepare() {
@@ -144,7 +148,12 @@ pub(super) fn search(native: Collect, kinds: &Kinds, asked: [usize; 4]) {
         return native(space, answer, offers, stations); // a search inside a search: X4's
     }
     let (before, began) = (length(answer), os::now_ns());
-    if now() == COUNTED || !with_ours(native, kinds, asked) {
+    let is_x4s = now() == COUNTED || {
+        let is_across = !on_one_side(space);
+        add(&BORDER, u64::from(is_across));
+        is_across
+    };
+    if is_x4s || !with_ours(native, kinds, asked) {
         native(space, answer, offers, stations);
     }
     let took = os::now_ns().saturating_sub(began);
@@ -168,6 +177,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
     for (name, number) in ["tsr_left", "tsr_differ", "tsr_dice", "tsr_strange"].into_iter().zip(&WRONG) {
         row.u64(name, number.load(Relaxed));
     }
+    row.u64("tsr_border", BORDER.load(Relaxed));
 }
 
 const _: () = assert!(ANSWERS < PLACES);

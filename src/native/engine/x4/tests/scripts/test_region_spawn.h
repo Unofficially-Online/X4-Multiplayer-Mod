@@ -143,6 +143,15 @@ static void test_region_spawn(void) {
     trs_reset();
     trs_search(trs_store, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     assert(trs_made_count == 4 && trs_made[0] == 4.0f && trs_made[1] == 2.0f && trs_made[2] == 3.0f);
+#ifndef X4_RUST_BRIDGE /* a script from outside a sector with an owner: nothing is made, nothing found */
+    trs_build(1);
+    trs_reset();
+    assert(test_rso_asked == 2);
+    test_rso_silent = 1;
+    rso_search(trs_store, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(test_rso_asked == 3 && trs_made_count == 0 && trs_pushed == 0 && rso_thread == 0);
+    test_rso_asked = test_rso_silent = 0;
+#endif
     char row[200];
     assert(rso_status(row, sizeof(row)) > 0 && strstr(row, "/2/8/8/0/0/0"));
     memset(&rso_x4, 0, sizeof(rso_x4));

@@ -45,6 +45,11 @@ static DUE: AtomicU64 = AtomicU64::new(0);
 /// Full UI Moves saved.
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 
+/// Live bound UI `lua_State *` when the hold and sentinel are valid, else `None`.
+pub(crate) fn live_state() -> Option<*mut lua_State> {
+    callback::live_state()
+}
+
 /// The replay owns the lifetime. A reload with the switch off must see no stale request.
 pub(super) fn reset() {
     callback::clear();

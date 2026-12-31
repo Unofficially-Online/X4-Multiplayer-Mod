@@ -116,6 +116,9 @@ static void ppar_radar_joined(void) {
 }
 static void ppar_pipe_stop(void) {
 }
+static int ppar_early_taken(void) {
+    return 0;
+}
 static void ppar_ui_thread_install(void) {
 }
 static void ppar_ui_thread_restore(void) {

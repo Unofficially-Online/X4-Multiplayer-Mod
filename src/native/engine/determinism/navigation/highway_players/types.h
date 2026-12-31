@@ -20,6 +20,9 @@
 #define HWP_TRAMP 32u /* bytes per trampoline */
 #define HWP_DEPTH 12u
 #define HWP_RECORDS 16u
+/* The site at which HighwayScene slot 684 asks who rides, and X4's level of a highway from which on it has a scene. */
+#define HWP_SITE_IN_SCENE 1u
+#define HWP_SCENE_LEVEL 8
 enum {
     HWP_KIND_CAMERA = 0,
     HWP_KIND_SHIP = 1,

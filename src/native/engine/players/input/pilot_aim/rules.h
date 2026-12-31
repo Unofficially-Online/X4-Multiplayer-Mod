@@ -59,7 +59,7 @@ static int paim_in_range(unsigned char *target, unsigned char *gun) {
         !read_local(scale + 0x190, &factor, 4) || !pfire_now(&now)) {
         return 0;
     }
-    const float distance2 = paim_fn.distance(target, gun, NULL, now, 1);
+    const float distance2 = paim_fn.distance(target, gun, NULL, now, 1, 0);
     const float reach = range(gun, 0) * factor;
     if (!paim_quiet) {
         paim_last_distance2 = distance2;
@@ -190,5 +190,5 @@ static int paim_lock_ok(unsigned char *target, void *gun, float min_distance) {
     if (!paim_fn.distance || !pfire_now(&now)) {
         return 0;
     }
-    return paim_fn.distance(target, gun, NULL, now, 2) >= min_distance * min_distance;
+    return paim_fn.distance(target, gun, NULL, now, 2, 0) >= min_distance * min_distance;
 }

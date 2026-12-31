@@ -4,6 +4,23 @@
 
 /* ---- Version 9: STEER ---- */
 
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_steer_nobody(void); /* perf/sector_owner/equal.rs: a target without a name is nobody since a put */
+#else
+static void x4sown_steer_nobody(void) {}
+#endif
+/* The target (`slot` 0) or its container (1) of a steering model goes in by its name. In a join always: one without a name
+ * leaves both as they are here, for the host does not take in what it told. A ship that is told while the game runs
+ * (join_world_narrow) is put at its owner, too: a target without a name, which is gone or only there, is nobody then, on
+ * every PC. Left alone, the owner steered at the one that was gone and the others at nobody after every put (MEASURED,
+ * walk50f-meet-b: ship 8de52, seven puts, and its sector opened as it was in 1,520), and X4 begins the way anew when the
+ * next target is another one than that which stands there (READING, 0xec5170). In Rust: `names` in
+ * session/join/join_world/admit/steering_splines.rs. */
+static int join_world_narrow; /* admit/world.h */
+static int join_steer_by_name(uint32_t flags, unsigned slot) {
+    return !join_world_narrow || !(flags & (slot ? JOIN_STEER_UNMAPPED : 1u));
+}
+
 /* in Rust: session/join/join_world/admit/steering_splines.rs */
 static void join_steer_other_note(uint32_t vtable) {
     if (!vtable || vtable == JOIN_UNDK_VTABLE || vtable == JOIN_DOCKP_VTABLE) {
@@ -96,9 +113,12 @@ static int join_admit_steer(const join_tables *s, const join_tables *mine) {
         }
         int ok = 1, id_ok = 1;
         uint64_t ids[2];
+        if (!join_steer_by_name(r->flags, 1)) {
+            x4sown_steer_nobody();
+        }
         for (unsigned k = 0; k < 2; k++) {
             int one = 1;
-            ids[k] = join_route_runtime(mine, r->ref[k], r->flags, k, &one);
+            ids[k] = join_steer_by_name(r->flags, k) ? join_route_runtime(mine, r->ref[k], r->flags, k, &one) : 0;
             if (!one) {
                 id_ok = 0;
             }
@@ -270,6 +290,38 @@ static int join_solver_places(const join_solver_rec *r, const char *section, uns
     }
     return known;
 }
+/* Whether the record names X4's tables as the joiner's own block at `solver` does: the same table at every place, and
+ * no place more or less. X4 sets them when it makes a solver and never again, the same in each. The map alone
+ * does not tell a table: it knows every place in X4's code, so another program's number may lie in it. Any other
+ * record is refused whole: counted, with its row of `section`. A number (join_solver_numbers) names no table. */
+static int join_solver_tables(const join_solver_rec *r, const unsigned char *solver, const char *section,
+                              unsigned *rows) {
+    static unsigned char own[JOIN_SOLVER_BYTES];
+    const uint64_t *const numbers = join_solver_numbers();
+    int alike = join_read(solver, own, JOIN_SOLVER_BYTES);
+    uint32_t k = 0;
+    for (uint32_t at = 0; alike && at + 8u <= JOIN_SOLVER_BYTES; at += 8) {
+        uint64_t here, told;
+        memcpy(&here, own + at, 8);
+        while (k < r->pointers && !(r->pointer[k] & 1u)) {
+            ++k;
+        }
+        const int is_told = k < r->pointers && (r->pointer[k] >> 1) * 8u == at;
+        const int is_number = (int)(numbers[at / 512u] >> (at / 8u % 64u) & 1u);
+        alike = is_told == (!is_number && here >= (uintptr_t)image && here < (uintptr_t)X4P(JOIN_FLIGHT_IMAGE));
+        if (is_told) {
+            memcpy(&told, r->data + at, 8);
+            alike = alike && here == X4B((uint64_t)(uintptr_t)image, told);
+            ++k;
+        }
+    }
+    if (!alike) {
+        ++join_rx.solver_unknown;
+        join_world_row(rows, "%s side=joiner id=%016llx why=shape check=table", section,
+                       (unsigned long long)r->portable);
+    }
+    return alike;
+}
 /* A record's bytes for the joiner's solver block at `solver` into join_solver_buffer. A session heap pointer
  * is never copied: from version 12 the joiner keeps its own value where the saver marked one
  * (JOIN_SOLVER_HEAP), before it wherever a qword looks like a user address (solver_heap). Then the listed
@@ -339,6 +391,10 @@ static int join_admit_solver(const join_tables *s, const join_tables *mine) {
             ++join_rx.solver_created;
 #endif
         }
+        if (!join_solver_tables(r, solver, "solver", &rows)) {
+            ++join_rx.solver_shape;
+            continue;
+        }
         /* no flight model on either side (a docked ship) is the same kind */
         if (!join_read(agent + JOIN_AGENT_MODEL, &model, 8) ||
             (model && !join_read(model, &vtable, 8)) ||
@@ -365,7 +421,7 @@ static int join_admit_solver(const join_tables *s, const join_tables *mine) {
 /* PCSV into the joiner's PlayerControllers (native_gate_join_pcsv, a join default): each record's solver
  * block into the controller of the same ship, as SOLVER writes an Agent's. Counted: written, equal, missing
  * (no object or no PlayerController: a slot the resume builds later), shape (a record not carried, of
- * another kind or with a place of X4 this PC's map does not know). */
+ * another kind, with a place of X4 this PC's map does not know or with other tables than the block here). */
 static void join_admit_pcsv(const join_tables *s, const join_tables *mine) {
     unsigned rows = 0;
     join_pcsv_written = join_pcsv_equal = join_pcsv_missing = join_pcsv_shape = 0;
@@ -383,7 +439,8 @@ static void join_admit_pcsv(const join_tables *s, const join_tables *mine) {
             ++join_pcsv_shape;
             continue;
         }
-        if (!join_solver_places(r, "pcsv", &rows)) {
+        if (!join_solver_places(r, "pcsv", &rows) ||
+            !join_solver_tables(r, controller + JOIN_PCSV_AT, "pcsv", &rows)) {
             ++join_pcsv_shape;
             continue;
         }

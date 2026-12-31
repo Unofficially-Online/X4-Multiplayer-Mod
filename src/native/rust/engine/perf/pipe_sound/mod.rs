@@ -1,7 +1,10 @@
-//! Station "SOUND" of the assembly line (`X4MP_PIPE_SOUND`, default `0`): X4's sound update (VBI slot 9: every voice is
+//! Station "SOUND" of the assembly line (`X4MP_PIPE_SOUND`, default `2`): X4's sound update (VBI slot 9: every voice is
 //! placed, faded, started and stopped) leaves the MoveWorker. Slot 9 only keeps it; the UI's helper runs it right behind
 //! X4's UI move, beside the walk of the player's camera in slot 10 (`pipe_hud::cameras`, `X4MP_PIPE_HUD` 3 or 4).
-//! `1` = the same new place on the MoveWorker, one after the other, with checks; `2` = on the helper.
+//! `1` = the same new place on the MoveWorker, one after the other, with checks; `2` = on the helper; `3` = on the helper
+//! where the walk is long enough for both, else on the MoveWorker right behind the walk, while the helper finishes the UI
+//! move: where the UI is the longer one (a battle, an open menu) the MoveWorker only waited there, and the update behind
+//! the UI saved nothing. X4's voices then change hands by `turn`.
 //!
 //! Why there and not on a thread of its own:
 //! - The world stands still in slot 10, so the update asks the emitters themselves, as X4 does; nothing is copied.
@@ -14,10 +17,11 @@
 //!
 //! A step whose picture goes to the picture window has the update at slot 9, as before. The update writes voices, the
 //! music's state and OpenAL's, nothing of the simulation: whether it ran here, there or not at all is no part of a result.
+pub(crate) mod turn;
 mod voices;
 
 use core::sync::atomic::{
-    AtomicU32, AtomicU64, AtomicUsize,
+    AtomicBool, AtomicU32, AtomicU64, AtomicUsize,
     Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 
@@ -41,6 +45,8 @@ const UNREAD: u32 = u32::MAX;
 const VERIFY: u32 = 1;
 /// On the UI's helper.
 const HELPER: u32 = 2;
+/// There, or on the MoveWorker behind the walk, beside the rest of the UI move.
+const EITHER: u32 = 3;
 /// The sound manager's byte "start the device over": such an update stays in slot 9.
 const DEVICE_AGAIN: usize = 0x60;
 /// The switch's value.
@@ -52,6 +58,8 @@ static KEPT: AtomicUsize = AtomicUsize::new(0);
 static KEPT_TICK: AtomicU64 = AtomicU64::new(0);
 /// The listener's room is this client's slot's (`listen`).
 static LISTENING: Global<bool> = Global::new(false);
+/// This step's update is the MoveWorker's, behind the walk (`place`). Read by the helper.
+static BEHIND_WALK: AtomicBool = AtomicBool::new(false);
 
 /// The update's time, on whichever thread.
 static TYPICAL: Typical = Typical::new();
@@ -65,6 +73,10 @@ static BESIDE_NS: AtomicU64 = AtomicU64::new(0);
 static HERE: AtomicU64 = AtomicU64::new(0);
 /// Their time, nanoseconds.
 static HERE_NS: AtomicU64 = AtomicU64::new(0);
+/// Updates on the MoveWorker behind the walk, beside the UI move.
+static AFTER: AtomicU64 = AtomicU64::new(0);
+/// Their time, nanoseconds.
+static AFTER_NS: AtomicU64 = AtomicU64::new(0);
 /// Updates that stayed in slot 9.
 static STAYED: AtomicU64 = AtomicU64::new(0);
 /// Updates left out: the step's picture never came.
@@ -82,11 +94,12 @@ static TOUCHED: AtomicU64 = AtomicU64::new(0);
 /// Voices in the last comparison.
 static VOICES: AtomicU64 = AtomicU64::new(0);
 
-/// `X4MP_PIPE_SOUND`'s value: `1` or `2`; anything else is off.
+/// `X4MP_PIPE_SOUND`'s value: `1` to `3`; anything else is off.
 fn parse(length: u32, first: u8) -> u32 {
     match (length, first) {
         (1, b'1') => VERIFY,
         (1, b'2') => HELPER,
+        (1, b'3') => EITHER,
         _ => 0,
     }
 }
@@ -158,10 +171,45 @@ pub(crate) fn listen() {
     }
 }
 
-/// X4's sound update, when this step's slot 9 kept it: behind the UI move, on the thread that ran that one. One of an
-/// earlier step, whose picture never came, is left for `keep` to count.
+/// The walk is long enough for the UI move and the update behind it.
+fn fits(ui: u64, sound: u64, walk: u64) -> bool {
+    ui + sound <= walk
+}
+
+/// The two sides of a step beside the camera, the helper's and the MoveWorker's, by their typical times: the shorter one
+/// is what the step saves. The update goes along with one of them.
+pub(crate) fn sides(ui: u64, walk: u64) -> (u64, u64) {
+    let sound = if mode() >= HELPER && ab::on(ab::Change::PipeSound) { TYPICAL.get() } else { 0 };
+    split(mode() == EITHER && !turn::refused(), ui, sound, walk)
+}
+
+/// `sides` for these times; `either`: the update may follow the walk.
+fn split(either: bool, ui: u64, sound: u64, walk: u64) -> (u64, u64) {
+    if either && !fits(ui, sound, walk) { (ui, walk + sound) } else { (ui + sound, walk) }
+}
+
+/// MoveWorker, before the hand-over of a UI move of typically `ui` beside a walk of `walk` nanoseconds: whose the kept
+/// update is. Only the thread is chosen, never what the update does.
+pub(crate) fn place(ui: u64, walk: u64) {
+    let behind_walk = mode() == EITHER && waits() && !fits(ui, TYPICAL.get(), walk) && turn::ready();
+    if behind_walk {
+        turn::open();
+    }
+    BEHIND_WALK.store(behind_walk, Release);
+}
+
+/// MoveWorker, behind the walk, the UI move still out: the update of a step `place` left here. When the UI has touched a
+/// voice it runs after the join (`settle`).
+pub(crate) fn after_walk() {
+    if BEHIND_WALK.load(Relaxed) && waits() {
+        turn::update(run);
+    }
+}
+
+/// X4's sound update, when this step's slot 9 kept it: behind the UI move, on the thread that ran that one, or where
+/// `place` put it. One of an earlier step, whose picture never came, is left for `keep` to count.
 pub(crate) fn run() {
-    if !waits() {
+    if !waits() || (BEHIND_WALK.load(Acquire) && ui_thread::on_helper()) {
         return;
     }
     let manager = KEPT.swap(0, AcqRel);
@@ -178,7 +226,11 @@ pub(crate) fn run() {
     EVENTS.fetch_add(pipe_events::waiting().saturating_sub(queued) as u64, Relaxed);
     DRAWS.fetch_add(u64::from(tls::random_word() != word), Relaxed);
     TYPICAL.took(took);
-    let (count, time) = if helper { (&BESIDE, &BESIDE_NS) } else { (&HERE, &HERE_NS) };
+    let (count, time) = match (helper, turn::updating()) {
+        (true, _) => (&BESIDE, &BESIDE_NS),
+        (false, true) => (&AFTER, &AFTER_NS),
+        (false, false) => (&HERE, &HERE_NS),
+    };
     count.fetch_add(1, Relaxed);
     time.fetch_add(took, Relaxed);
     if helper {
@@ -189,11 +241,6 @@ pub(crate) fn run() {
 /// X4's sound update ran in slot 9 in `ns` (client 1).
 pub(crate) fn stayed(ns: u64) {
     TYPICAL.took(ns);
-}
-
-/// The time of an update, for `pipe_hud::choice`: it goes along with the UI move. 0 while the station is off.
-pub(crate) fn typical() -> u64 {
-    if mode() == HELPER && ab::on(ab::Change::PipeSound) { TYPICAL.get() } else { 0 }
 }
 
 /// The time of the helper's last update, once.
@@ -220,8 +267,12 @@ pub(crate) fn settle(before: Option<voices::Seen>) {
         TOUCHED.fetch_add(u64::from(after != before), Relaxed);
         VOICES.store(after.count(), Relaxed);
     }
+    let behind_walk = BEHIND_WALK.swap(false, AcqRel);
+    if behind_walk {
+        turn::close();
+    }
     if waits() {
-        LEFT.fetch_add(1, Relaxed);
+        LEFT.fetch_add(u64::from(!behind_walk), Relaxed);
         run();
     }
     if LISTENING.get() {
@@ -230,9 +281,11 @@ pub(crate) fn settle(before: Option<voices::Seen>) {
     }
 }
 
-/// The gate's stop: nothing is kept (`sound_entry` gives X4's table entry back).
-pub(crate) fn restore() {
+/// The gate's stop: nothing is kept (`sound_entry` gives X4's table entry back), X4's entries are X4's; false when one
+/// is not ours any more.
+pub(crate) fn restore() -> bool {
     KEPT.store(0, Release);
+    turn::restore()
 }
 
 /// The station's fields of the `PERF_ENGINE` row (cumulative).
@@ -246,6 +299,8 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         ("psnd_beside_ns", &BESIDE_NS),
         ("psnd_here", &HERE),
         ("psnd_here_ns", &HERE_NS),
+        ("psnd_after", &AFTER),
+        ("psnd_after_ns", &AFTER_NS),
         ("psnd_slot9", &STAYED),
         ("psnd_undrawn", &UNDRAWN),
         ("psnd_left", &LEFT),
@@ -258,6 +313,9 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         row.u64(name, value.load(Relaxed));
     }
     row.u64("psnd_typ", TYPICAL.get());
+    if mode() == EITHER {
+        turn::fields(row);
+    }
 }
 
 #[cfg(test)]
@@ -271,8 +329,19 @@ mod tests {
         assert_eq!(parse(1, b'0'), 0);
         assert_eq!(parse(1, b'1'), VERIFY);
         assert_eq!(parse(1, b'2'), HELPER);
-        assert_eq!(parse(1, b'3'), 0);
+        assert_eq!(parse(1, b'3'), EITHER);
+        assert_eq!(parse(1, b'4'), 0);
         assert_eq!(parse(2, b'2'), 0);
+    }
+
+    /// The update goes along with the shorter side, and the step saves the shorter side's time.
+    #[test]
+    fn the_update_goes_with_the_shorter_side() {
+        assert_eq!(split(true, 2_500, 1_100, 4_400), (3_600, 4_400)); // a long walk: behind the UI
+        assert_eq!(split(true, 7_200, 1_100, 7_000), (7_200, 8_100)); // a long UI: behind the walk
+        assert_eq!(split(false, 7_200, 1_100, 7_000), (8_300, 7_000)); // value 2 has no choice
+        assert_eq!(split(true, 3_000, 0, 2_400), (3_000, 2_400)); // off: nothing goes along
+        assert!(fits(3_000, 1_000, 4_000) && !fits(3_000, 1_001, 4_000));
     }
 
     /// Off, slot 9 keeps its update, the choice counts no sound and slot 10 has nothing to do; and a kept one belongs to
@@ -280,14 +349,17 @@ mod tests {
     #[test]
     fn off_changes_nothing_and_a_kept_one_has_its_step() {
         assert!(!requested() && !keep(Opaque::of_value(0x1000)) && !alone());
-        assert_eq!(typical(), 0);
+        assert_eq!(sides(3_000, 2_000), (3_000, 2_000));
+        place(3_000, 2_000);
+        after_walk();
+        assert!(!BEHIND_WALK.load(Relaxed));
         assert!(look().is_none());
         run();
         assert_eq!((BESIDE.load(Relaxed), HERE.load(Relaxed), STAYED.load(Relaxed)), (0, 0, 0));
         KEPT_TICK.store(7, Relaxed);
         KEPT.store(0x1000, Release);
         assert!(kept_in(|| 7) && !kept_in(|| 8));
-        restore();
+        assert!(restore());
         assert!(!kept_in(|| 7));
     }
 

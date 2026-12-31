@@ -6,6 +6,8 @@
 use x4::data::cue;
 use x4::lockstep::mix;
 
+use super::types::REF;
+
 /// Our bound on the parents from a cue up to its root instance (the join's CUE_DEPTH).
 const PARENTS: u32 = 64;
 /// Our bound on the creators from a root instance up to a static cue (the join's CUE_CREATORS).
@@ -51,6 +53,17 @@ pub struct Name {
     pub key: u64,
     /// Which one of the entries with this key, by the order they were made, and (from bit 16) how many there are.
     pub alike: u32,
+}
+
+impl Name {
+    /// The name in a reference's bytes.
+    pub fn from_reference(bytes: &[u8; REF]) -> Self {
+        let (key, alike) = bytes.split_at(size_of::<u64>());
+        Self {
+            key: u64::from_le_bytes(key.try_into().unwrap_or_default()),
+            alike: u32::from_le_bytes(alike.try_into().unwrap_or_default()),
+        }
+    }
 }
 
 /// The index of `item` in the pointer vector (begin, end) at `at`.

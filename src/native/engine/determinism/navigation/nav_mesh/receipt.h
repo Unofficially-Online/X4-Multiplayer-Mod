@@ -3,8 +3,17 @@
 /* ---- The receipt and the hot join ---- */
 
 static unsigned char *join_object(uint64_t runtime); /* session/join/join_world.h */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_object_left_out(uintptr_t object);
+#endif
+/* The object is there, and in no sector one PC decides for (perf/sector_owner): its builds are that PC's own. */
 static int nmesh_exists_native(uint64_t id) {
-    return join_object(id) != NULL;
+    const void *object = join_object(id);
+#ifdef X4_RUST_BRIDGE
+    return object && !x4sown_object_left_out((uintptr_t)object);
+#else
+    return object != NULL;
+#endif
 }
 /* Index of v in the sorted terms, or -1. */
 static int64_t nmesh_term_find(const uint64_t *a, uint32_t n, uint64_t v) {

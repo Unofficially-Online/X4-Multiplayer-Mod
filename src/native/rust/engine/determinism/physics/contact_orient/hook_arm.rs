@@ -89,6 +89,7 @@ fn zero_counters() {
     {
         count.store(0, Ordering::SeqCst);
     }
+    [&STATE.nobodys, &STATE.nobodys_why].into_iter().for_each(|count| count.store(0, Ordering::SeqCst));
 }
 
 /// Arm `mode` (OBSERVE, ON or REVERSE); an armed module answers whether it runs in that mode.

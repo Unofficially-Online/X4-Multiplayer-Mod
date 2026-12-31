@@ -13,7 +13,8 @@ use core::sync::atomic::{
 
 use x4::{Row, gate, net};
 
-use sites::{AI_BUDGET_MASK, OOS_MASK, SPIKE_MASK};
+use super::sector_owner;
+use sites::{AI_BUDGET_MASK, COUNTED_MASK, OOS_MASK, SPIKE_MASK};
 
 /// Environment switch for the 14-bucket spike logger (`0` off default, `1` = 25 ms, `5..=10000` = custom ms).
 const SPIKE_SWITCH_KEY: &CStr = c"X4MP_SPIKE_LOG";
@@ -147,14 +148,27 @@ pub(super) const fn desired_mask(oos_mode: u32, spike_us: u64, ai_mode: u32) -> 
         | (if ai_mode != 0 { AI_BUDGET_MASK } else { 0 })
 }
 
+/// The sites that decide which sectors and scripts run in a step: the far sectors' pace, the scripts' budget and the
+/// sectors that have an owner.
+fn pace_mask(ai_mode: u32) -> u32 {
+    let owners = if sector_owner::requested() { OOS_MASK | AI_BUDGET_MASK } else { 0 };
+    desired_mask(x4::perf_hooks::oos_stride_mode(), 0, ai_mode) | owners
+}
+
 /// Return `true` when any of `X4MP_OOS_STRIDE`, `X4MP_OOS_SHARD`, `X4MP_AI_BUDGET`, or `X4MP_SPIKE_LOG` is enabled.
 pub(crate) fn requested() -> bool {
-    x4::perf_hooks::oos_stride_mode() != 0 || spike_threshold_us() != 0 || ai_budget_enabled()
+    x4::perf_hooks::oos_stride_mode() != 0
+        || spike_threshold_us() != 0
+        || ai_budget_enabled()
+        || sector_owner::requested()
+        || sector_owner::by_sector::is_on()
 }
 
 /// Single-branch fast check called on admitted ticks to arm lazily once `boot_phase == 3`.
 pub(crate) fn ensure_installed() -> bool {
-    let want = desired_mask(x4::perf_hooks::oos_stride_mode(), spike_threshold_us(), ai_budget_config().0);
+    let pace = pace_mask(ai_budget_config().0); // reads the owners' switches, the counter's among them
+    let counted = if sector_owner::by_sector::is_on() { COUNTED_MASK } else { 0 };
+    let want = pace | desired_mask(0, spike_threshold_us(), 0) | counted;
     if want == 0 || sites::mask_installed(want) {
         return true;
     }
@@ -167,13 +181,13 @@ pub(crate) fn ensure_installed() -> bool {
 /// At the session's arm, before the load: the hooks can go in at the first step, or nobody asked for them. A PC where
 /// they cannot does not start, as with every other hook of the session, instead of stopping everyone in the game.
 pub(crate) fn prepared() -> bool {
-    desired_mask(x4::perf_hooks::oos_stride_mode(), 0, ai_budget_config().0) == 0 || sites::prepared()
+    pace_mask(ai_budget_config().0) == 0 || sites::prepared()
 }
 
 /// A hook that decides which sectors and scripts run in a step was asked for and refused in this session, even if a
 /// later step got it in: the steps between ran in another way than on the other PCs.
 pub(crate) fn refused() -> bool {
-    desired_mask(x4::perf_hooks::oos_stride_mode(), 0, ai_budget_now().0) != 0 && sites::refused_count() != 0
+    pace_mask(ai_budget_now().0) != 0 && sites::refused_count() != 0
 }
 
 /// Advance the per-step spike boundary on the frame thread (zero work when `X4MP_SPIKE_LOG` is off).

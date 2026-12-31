@@ -10,3 +10,6 @@ mod records_verify;
 mod records_write;
 mod state;
 mod types;
+
+pub(crate) use bodies_find::{body_at, find_body};
+pub(crate) use types::BODIES_PER_OBJECT;

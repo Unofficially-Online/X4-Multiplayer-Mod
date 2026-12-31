@@ -660,3 +660,63 @@ fn linux_cpu_list_parsing_and_multi_ccd_topology() {
     assert_eq!(plan.presentation_mask & !ccd1, 0);
     assert_eq!(plan.sim_workers_mask & plan.presentation_mask, 0);
 }
+
+/// `X4MP_HELPER_POOL` bit 4 (`plan_few_cores`) widens `<= 8`-CPU masks without narrowing any role mask.
+#[test]
+fn plan_few_cores_widens_masks_and_never_narrows_job_threads() {
+    // 4C/8T homogeneous: old SIM_MASK was 2 cores; wide gives 7 logical CPUs (all except core 0).
+    let mut topo_4c8t = CpuTopology::new();
+    for phys in 0u8..4 {
+        for smt in 0u8..2 {
+            assert!(topo_4c8t.push(CoreInfo {
+                logical_id: phys * 2 + smt,
+                physical_core: phys,
+                l3_group: 0,
+                efficiency_class: 0,
+            }));
+        }
+    }
+    let mask8 = 0xffu64;
+    let old8 = topo_4c8t.plan(mask8);
+    let wide8 = topo_4c8t.plan_few_cores(mask8);
+    assert!(wide8.is_subset_of(mask8));
+    assert_eq!(old8.sim_workers_mask.count_ones(), 2);
+    assert_eq!(wide8.sim_workers_mask.count_ones(), 7);
+    assert_eq!(old8.sim_workers_mask & !wide8.sim_workers_mask, 0);
+    assert_eq!(old8.presentation_mask & !wide8.presentation_mask, 0);
+    assert_eq!(old8.background_mask & !wide8.background_mask, 0);
+    assert_eq!(wide8.sim_lane_mask(), mask8);
+
+    // 7T hidden (e.g. rented 9950X masked to 7 CPUs): old SIM_MASK was 5; wide gives 6 CPUs.
+    let mut topo_7t = CpuTopology::new();
+    for id in 0u8..7 {
+        assert!(topo_7t.push(CoreInfo {
+            logical_id: id,
+            physical_core: id,
+            l3_group: id,
+            efficiency_class: 0,
+        }));
+    }
+    let mask7 = 0x7fu64;
+    let old7 = topo_7t.plan(mask7);
+    let wide7 = topo_7t.plan_few_cores(mask7);
+    assert!(wide7.is_subset_of(mask7));
+    assert_eq!(old7.sim_workers_mask.count_ones(), 5);
+    assert_eq!(wide7.sim_workers_mask.count_ones(), 6);
+    assert_eq!(old7.sim_workers_mask & !wide7.sim_workers_mask, 0);
+    assert_eq!(old7.presentation_mask & !wide7.presentation_mask, 0);
+    assert_eq!(old7.background_mask & !wide7.background_mask, 0);
+
+    // 4C/4T: wide gives all 4 logical CPUs to every helper mask.
+    let mask4 = 0x0fu64;
+    let old4 = topo_7t.plan(mask4);
+    let wide4 = topo_7t.plan_few_cores(mask4);
+    assert_eq!(wide4.sim_workers_mask, mask4);
+    assert_eq!(wide4.presentation_mask, mask4);
+    assert_eq!(wide4.background_mask, mask4);
+    assert_eq!(old4.sim_workers_mask & !wide4.sim_workers_mask, 0);
+
+    // 16T (> 8 logical CPUs): plan_few_cores leaves the 16T plan completely untouched.
+    let topo_16 = make_homogeneous_8c();
+    assert_eq!(topo_16.plan_few_cores(0xffff), topo_16.plan(0xffff));
+}

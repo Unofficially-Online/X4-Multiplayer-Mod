@@ -8,14 +8,19 @@ use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use crate::thread::{self, Handle, WAIT_FOREVER};
 use crate::{Address, float, os};
 
-/// The lanes: the motion digest (C), the census's part of a step (Rust), and a second one of the motion digest.
-pub const LANES: usize = 3;
+/// The lanes: the motion digest (C), the census's part of a step (Rust), a second one of the motion digest, and what the
+/// bulk lane sends (C).
+pub const LANES: usize = 4;
 /// The motion digest's lane.
 pub const MOTION: usize = 0;
 /// The census's lane.
 pub const CENSUS: usize = 1;
 /// The motion digest's second lane, when its spaces are walked in pieces (X4MP_V3_PROBE part 16).
 pub const MOTION_TWO: usize = 2;
+/// The bulk lane's datagrams, a portion a job (X4MP_V3_PROBE part 32).
+pub const SENDS: usize = 3;
+/// Milliseconds `settle` waits at most: a process that ends may have ended the lane's thread inside a job.
+const SETTLE_MS: i64 = 200;
 
 /// No job.
 const IDLE: u32 = 0;
@@ -71,10 +76,17 @@ static LANE: [Lane; LANES] = [const {
 }; LANES];
 /// A bit per lane that may start.
 static ON: AtomicU32 = AtomicU32::new(0);
+/// Spin iterations before yielding in `join` (`SPINS` by default; `0` yields immediately).
+static SPIN_LIMIT: AtomicU32 = AtomicU32::new(SPINS);
 
 /// The lanes that may start from now on (a bit each); set between two steps. A job under way is still joined.
 pub fn allow(lanes: u32) {
     ON.store(lanes, Ordering::Relaxed);
+}
+
+/// Set the spin-loop bound before `SwitchToThread` inside `join` (`0` yields immediately).
+pub fn set_spin_limit(limit: u32) {
+    SPIN_LIMIT.store(limit, Ordering::Relaxed);
 }
 
 /// The job behind `lane`'s address.
@@ -92,7 +104,7 @@ extern "system" fn run(argument: Address) -> u32 {
     };
     loop {
         wake.wait(WAIT_FOREVER);
-        if lane.state.compare_exchange(QUEUED, RUNNING, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        if lane.state.compare_exchange(QUEUED, RUNNING, Ordering::SeqCst, Ordering::Relaxed).is_err() {
             continue; // the frame thread took it
         }
         float::set_mxcsr(lane.csr.load(Ordering::Relaxed));
@@ -152,10 +164,11 @@ pub fn join(at: usize) -> bool {
     }
     if lane.state.load(Ordering::Acquire) != DONE {
         let from = os::performance_counter();
+        let limit = SPIN_LIMIT.load(Ordering::Relaxed);
         let mut looks = 0u32;
         while lane.state.load(Ordering::Acquire) != DONE {
             looks += 1;
-            if looks > SPINS {
+            if limit == 0 || looks > limit {
                 thread::switch_to_thread();
             } else {
                 core::hint::spin_loop();
@@ -165,6 +178,16 @@ pub fn join(at: usize) -> bool {
     }
     lane.state.store(IDLE, Ordering::Relaxed);
     true
+}
+
+/// No job of the lane is under way when this returns, unless it takes longer than `SETTLE_MS` (any thread). One handed over
+/// and not begun stays so: whoever takes away what the jobs use does that first, and the job looks for it once it has begun.
+pub fn settle(at: usize) {
+    let lane = &LANE[at];
+    let until = os::performance_counter() + os::performance_frequency() * SETTLE_MS / 1_000;
+    while lane.state.load(Ordering::SeqCst) == RUNNING && os::performance_counter() < until {
+        thread::switch_to_thread();
+    }
 }
 
 /// A lane's counts: jobs run beside the frame thread, jobs it took back, microseconds worked and waited, results
@@ -189,6 +212,14 @@ pub extern "C" fn x4_ahead_join(lane: u32) -> c_int {
     c_int::from((lane as usize) < LANES && join(lane as usize))
 }
 
+/// `settle` for the C gate.
+#[unsafe(no_mangle)]
+pub extern "C" fn x4_ahead_settle(lane: u32) {
+    if (lane as usize) < LANES {
+        settle(lane as usize);
+    }
+}
+
 /// A compared lane's result differed (the C gate).
 #[unsafe(no_mangle)]
 pub extern "C" fn x4_ahead_differs(lane: u32) {
@@ -201,7 +232,7 @@ pub extern "C" fn x4_ahead_differs(lane: u32) {
 mod tests {
     use core::sync::atomic::{AtomicU32, Ordering};
 
-    use super::{CENSUS, allow, counts, join, start};
+    use super::{CENSUS, allow, counts, join, settle, start};
 
     static RAN: AtomicU32 = AtomicU32::new(0);
 
@@ -218,6 +249,9 @@ mod tests {
             assert!(start(CENSUS, job));
             if i % 3 == 0 {
                 core::hint::spin_loop();
+            }
+            if i % 5 == 0 {
+                settle(CENSUS); // not under way behind it: begun and done, or not begun
             }
             assert!(join(CENSUS) && !join(CENSUS));
             assert_eq!(RAN.load(Ordering::Relaxed), i);

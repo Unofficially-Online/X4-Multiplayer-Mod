@@ -130,3 +130,37 @@ site current_value_write_branch  0x855bb1  kind=branch  bytes=771d  -- ja past t
 
 class physics_body_record
 function write_back  0xbfb00  -- (record, time, seconds, all): tells the owner's controller a changed speed, then puts the body where its owner is
+
+# What hurts behind a big ship's engines (perf/sector_owner/exhaust.rs). Read in the 9.00 image.
+class destructible
+function make_sensors  0x5230d0  pin=0  status=proposed  -- (thing): one sensor for each area its macro has, into the list of the zone it is in; its slot 701 calls it when the thing gets near
+
+class destructible_defaults
+field harm  0x608  type=f64  status=proposed  -- in what a macro says of its things (get_destructible_defaults): what such an area takes in a second
+field areas  0x6c8  status=proposed  -- in what a macro says of its things (get_destructible_defaults): a vector of areas that hurt
+
+class area_damage_sensor
+field source  0x80  status=proposed  -- the runtime ID of what it belongs to, 0: nothing; its owner is another field
+field began  0x98  type=f64  status=proposed  -- the game time it was switched on
+field last  0xa0  type=f64  status=proposed  -- the game time of its zone's last step; -1: it is switched off
+field lasts  0xa8  type=f64  status=proposed  -- so long until it is over; -1: as long as its source is near
+
+class zone
+field sensors  0x528  status=proposed  -- the vector of its sensors
+function drop_sensors  0x841720  pin=0  status=proposed  -- (zone): each sensor goes along with its source; those that are over, or whose source is gone or far, are taken out and deleted; a zone's step calls it
+
+# What a ship weighs (perf/sector_owner/inert.rs). Read in the 9.00 image.
+class object
+slot weight  919  status=proposed  -- () -> f32: what its macro weighs, times its chassis mod (slot 1021), and on top what its cargo weighs (slot 1022); a body is made with it (0x51b730)
+
+class container
+field cargo_weight  0xa14  type=f32  status=proposed  -- what its wares weigh, kept by slot 1022; below 0: to be worked out anew (each change of its wares sets that)
+
+class destructible_defaults
+field weight  0x4b8  type=f32  status=proposed  -- in what a macro says of its things (get_destructible_defaults): a body is made with slot 919 times this
+
+class physics_body_record
+field weight  0x80  type=f32  status=proposed  -- the mass its body was made with, at least 0.01
+
+class jolt_shape
+field weight  0x28  type=f32  status=proposed  -- of X4's defined-mass shape: the mass its body gets by it (+0x2c: how much harder it is to turn)

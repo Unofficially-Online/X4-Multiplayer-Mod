@@ -156,6 +156,10 @@ ul_wait_us the pathing thread's wait for the radar's join, ul_limit waits that e
 X4MP_TEST_UNDOCK_TORN=1 on one PC (test only) makes the moment between the two writes 3 ms long, behind the updates of
 all such ships: with 2 the games part, with 3 nobody may be there to see it. ul_torn counts the places held so.
 
+With X4MP_PATH_EARLY no script runs beside the pass; those ships wait there for its radar's search alone. In a game whose
+sectors have owners a client may see another client's ship leave a dock in another step: ul_alone and ul_ships need not be
+alike there, the scripts' place in the step is no part of the simulation.
+
 ## 2026-12-26: the longest job has a row of its own
 
 MEASURED in test games: now and then one pass stands for 0.5 to 1.8 seconds on one PC. The sums said that its threads were

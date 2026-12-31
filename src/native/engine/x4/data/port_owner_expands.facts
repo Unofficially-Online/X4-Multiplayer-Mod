@@ -1,0 +1,22 @@
+# What a station's engineer has built anew (perf/sector_owner/expands.rs): X4's action, what stands in it, the plan of a
+# station's modules.
+
+class add_build_to_expand_station_action
+function execute  0xb959c0  status=proposed  -- (action, script state, frame): the build storage, the station, the plan, then the task; without a storage nothing
+site station_call  0xb95a05  in=execute  kind=call  target=script_ask.station  status=proposed  -- call rel32: whose task it is to be
+const size  0x100  status=proposed  -- bytes of the action, and more than X4 reads of it
+field station  0x28  status=proposed  -- the expression of the build storage; each expression here is a value of 16 bytes, of type 0 when the script gives none
+field object  0x38  status=proposed  -- the expression of the station
+field plan  0x48  status=proposed  -- the expression of the plan
+field bookmark  0x60  status=proposed  -- the type of the expression of how far in the plan
+field price  0xc0  status=proposed  -- the expression of the price
+
+class value
+const type_construction_sequence  0x5f  status=proposed  -- a value's type: a counted plan of modules, by address
+
+class construction_sequence
+function is_same  0xd57ce0  status=proposed  -- (plan, plan): a byte, the same modules in the same places
+const in_value  0x18  status=proposed  -- where the plan begins in what a value of its type holds; the count of holders is at 0
+
+class build_task
+field plan  0x48  status=proposed  -- the plan of a task for a station

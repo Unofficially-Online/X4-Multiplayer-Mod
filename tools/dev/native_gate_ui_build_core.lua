@@ -13,6 +13,8 @@ K.OP_PART=0x50                      -- presentation/ui/replay/ui_replay.h UIBUIL
 -- Lua records by their wire number (presentation/ui/menus/ui_build.h uibuild_lua_family) and the family each belongs to.
 K.LUA={'TransferPlayerMoneyTo','TransferMoneyToPlayer','SetComponentName','SignalObject'}
 K.LUA_FAMILY={'build','build','assets','build'}
+-- The argument of each that names a ship or a station: X4's menus pass it as this PC's number, it travels as an object.
+K.LUA_OBJECT={2,2,1,1}
 K.REPAIR_SIGNAL='repairs_initiate'   -- SignalObject(shipyard, 'repairs_initiate', ship, ...): md build.shiptrader repairs
 -- Commit scopes: inside these stock menu functions money moves (and the repair signal goes) as part of the batch the
 -- function's build calls make. Outside them the money calls are left to whatever else handles them (the trade family,
@@ -1070,7 +1072,8 @@ function K.session(p)
  -- A Lua record into this client's open batch (the native half orders it with the claimed calls); inside a construction
  -- or ship-config scope it is marked as such (factions mode: the slot's own faction pays or signals hull repairs at apply).
  local function add(id,...)
-  local args,selection={...}
+  local args,at,selection={...},K.LUA_OBJECT[id]
+  args[at]=core.object(args[at],R.ctx)
   if id==2 and select(3,...)=='sellship' and not native_linux() then
    local valid,bytes,station=pcall(sale_selection,S,env,...)
    if not valid then return refuse(K.LUA[id],'incomplete_sale',S.tick) end

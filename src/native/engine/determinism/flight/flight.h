@@ -229,8 +229,29 @@ static void flight_construct_observe(flight_random_fn random, void *result, void
         }
     }
 }
+#ifdef X4_RUST_BRIDGE
+/* perf/sector_owner/dice.rs: where a sector has an owner that PC alone makes the model. X4's two draws for it, the angles
+ * set to 0 below, are taken back from the step's word: what draws behind them draws the same on every PC. */
+extern uint64_t x4sown_model_begins(void); /* the word to put back; 0: none */
+extern void x4sown_model_made(uint64_t before);
+#else
+static uint64_t test_flight_word, test_flight_words_back; /* tests */
+static uint64_t x4sown_model_begins(void) {
+    return test_flight_word;
+}
+static void x4sown_model_made(uint64_t before) {
+    test_flight_words_back += test_flight_word != before;
+    test_flight_word = before;
+}
+#endif
+static void *flight_make(flight_ctor_fn make, void *self, void *agent) {
+    const uint64_t before = x4sown_model_begins();
+    void *result = make(self, agent);
+    x4sown_model_made(before);
+    return result;
+}
 static void *flight_construct(void *self, void *agent) {
-    void *result = ((flight_ctor_fn)(thunk + 640))(self, agent);
+    void *result = flight_make((flight_ctor_fn)(thunk + 640), self, agent);
     flight_wander_start((unsigned char *)result);
     flight_construct_observe((flight_random_fn)(X4P(X4_RVA_RANDOM_FLOAT_RANGE)), result, self, agent);
     return result;

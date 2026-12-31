@@ -780,6 +780,35 @@ applied at its step on every client from bytes every client acknowledged; other 
 waits, build events stay behind it. A client without the bytes at the apply stops (164, bulk_lane_missing): never a
 guess. The relay keeps every record (64 MB, then the oldest everybody holds go) and sends a slot what it lacks every
 0.5 s. Without NGBLON (an older relay or gate in the session) nothing changes: batches go as in-input parts.
+Bytes and burst (24 December 2026), between a gate and a relay that both know them; any other pair stays as above:
+  NGBLRW|1|<token>|<slot>                  client, beside each NGBLHI and at most 5 times after NGBLON: this gate reads
+                                           bytes; relay, the same words back: so does this relay. A hello of a new gate
+                                           (nonce) takes it back until that one says it
+  NGBR|1|<token>|<slot>|<id>|<length>|<index>|<stamp>|<bytes>   one or two chunks of an own record as they are (behind the
+                                           eighth '|', 0 and '|' among them); stamp: the client's milliseconds, 0 = no
+                                           answer wanted
+  NGBRF|1|<token>|<to>|<from>|<id>|<length>|<index>|<bytes>     relay: another client's, to a client that reads bytes;
+                                           the others get the same chunks as NGBLF
+  NGBLGO|1|<token>|<slot>|<queue>|<late>|<most>|<answer>   relay, to every stamp. queue: the ms a player's input had to wait, the
+                                           larger of (the datagram's way against the shortest of the last 15 to 30 s) and
+                                           (what the round trip to another player grew over its shortest), each without
+                                           twice what it changes from one to the next anyway; late: how many
+                                           records of this client were not answered in time so far; most: the datagrams a
+                                           step it may send (32 for all who sent in the last second, at least 8); answer:
+                                           the ms an NGBLOK takes now (this round trip and the longest of the others)
+  NGBLGP|1|<token>|<slot>|<id>|<index>|<count>   both ways: these chunks of a record are missing here. Asked when nothing more of
+                                           it came for 0.1 s, then after 0.2, 0.4 s ...; at most 4 gaps at once, 16 chunks are
+                                           sent for each (a client asked for more goes on with its round from there)
+A client begins with 8 datagrams a step (8 KB as bytes, 4 KB as hex). The first of each step, right behind the player's input,
+has the stamp. After an answer with queue up to 10 ms and more to send than it might, one more a step, up to `most`; when the
+best of 4 answers is above 10 ms, a quarter less, 2 at least, and from then on one more only after 8 good
+answers; at most 8 after a late answer, half as many when no answer comes for 1 s. A step's datagrams go in portions of 8
+(half of the burst when that is more), 2 ms apart.
+Repeats: the client sends a record again after a wait without NGBLOK, then after twice and four times that; the relay
+forwards what is new to it and sends what a client lacks from its own copy: a sector owner's piece after the wait, then
+twice, four and eight times that, a player's record at four sweeps of 0.5 s first, as soon as an answer could be here; at most
+32 datagrams at once and one every 2 ms. Between two that read bytes a repeat is the record's last datagram alone: who has it
+all answers, who has not asks for the rest. The wait is 0.7 s, or 0.1 s and one and a half times what an answer takes now.
 
 LANE SESSION
 The released lane runner (x4lane.py session) accepts --clients 2 or 3 and

@@ -21,9 +21,18 @@ extern void x4panim_door(void);
 /* perf/pipe_path (X4MP_V3_SCRIPTS): a player's scope is about to swap words the pathing pass reads; a pass that runs
  * beside the scripts is over after it. */
 extern void x4ppath_scope_begins(void);
+/* The same before the picture's scope of a later player: beside the menus (X4MP_PATH_EARLY) the pass goes on, it has
+ * what it needs of player 1's ship from before its release. */
+extern void x4ppath_picture_scope_begins(void);
 /* A story's teleport and the pass beside the scripts both take leave_control_position's entry: what the first has for it
  * (NULL: nothing more). 1: the entry is the pass's, which asks it; 0: the caller changes the entry itself. */
 extern int x4ppath_leave_over(void *over);
+/* A display layer's change of a pointer in X4's view bank, `from` to `to`: what stood there. Never while a helper of an
+ * early pathing pass reads the bank (perf/pipe_path/drawn.rs). */
+extern void *x4ppath_place_change(void *row, void *from, void *to);
+/* The same for a layer whose list only C can read: X4's block `own` out, `ours` in (0: not done), and back. */
+extern int x4ppath_place_put(void *row, void *own, void *ours);
+extern void x4ppath_place_take(void *row, void *ours, void *own);
 #else
 static void x4phud_join_now(void) {
 }
@@ -31,9 +40,20 @@ static __inline void x4panim_door(void) {
 }
 static __inline void x4ppath_scope_begins(void) {
 }
+static __inline void x4ppath_picture_scope_begins(void) {
+}
 static __inline int x4ppath_leave_over(void *over) {
     (void)over;
     return 0;
+}
+static __inline void *x4ppath_place_change(void *row, void *from, void *to) {
+    return InterlockedCompareExchangePointer((void *volatile *)row, to, from);
+}
+static __inline int x4ppath_place_put(void *row, void *own, void *ours) {
+    return InterlockedCompareExchangePointer((void *volatile *)row, ours, own) == own;
+}
+static __inline void x4ppath_place_take(void *row, void *ours, void *own) {
+    InterlockedCompareExchangePointer((void *volatile *)row, own, ours);
 }
 #endif
 /* On the MoveWorker: the UI move that may still run on the helper is finished after this. */

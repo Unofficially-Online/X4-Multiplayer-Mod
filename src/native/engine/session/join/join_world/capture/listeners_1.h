@@ -20,6 +20,7 @@
 #define JOIN_CONN_ID 0x08u
 #define JOIN_CONN_PEER 0x10u
 #define JOIN_CONN_OWNER 0x18u
+#define JOIN_CONN_TEMPLATE 0x20u /* the record with its name */
 /* in Rust: session/join/join_world/state.rs */
 static int join_conn_on;
 static uint64_t join_conn_written, join_conn_equal, join_conn_missing, join_conn_conflict, join_conn_left;
@@ -32,8 +33,10 @@ static int join_conn_npc(const unsigned char *o) {
     uintptr_t vt = 0;
     return o && join_read(o, &vt, 8) && vt == (uintptr_t)X4P(JOIN_CONN_NPC_VTABLE);
 }
-/* Each U::Connection of a component; visit returns 0 to stop. The count, or -1 on a broken container. */
-static long join_conn_walk(const unsigned char *component, int (*visit)(unsigned char *, void *), void *ctx) {
+/* Each U::Connection of a component with its place, the bucket above bit 32, then the number in the ring from
+ * 1 on; visit returns 0 to stop. The count, or -1 on a broken container. */
+static long join_conn_walk_places(const unsigned char *component,
+                                  int (*visit)(unsigned char *, uint64_t, void *), void *ctx) {
     unsigned char *c = NULL, *b = NULL, *e = NULL;
     long seen = 0;
     if (!component || !join_read(component + JOIN_CONN_CONTAINER, &c, 8)) {
@@ -64,7 +67,7 @@ static long join_conn_walk(const unsigned char *component, int (*visit)(unsigned
                 return -1;
             }
             ++seen;
-            if (visit && !visit(conn, ctx)) {
+            if (!visit(conn, (uint64_t)((size_t)(k - b) / JOIN_CONN_BUCKET) << 32 | n, ctx)) {
                 return seen;
             }
             if (!join_read(node, &node, 8)) {
@@ -77,7 +80,76 @@ static long join_conn_walk(const unsigned char *component, int (*visit)(unsigned
     }
     return seen;
 }
-/* A connection's owner as a portable ID (0: none) and its ID. */
+typedef struct {
+    int (*visit)(unsigned char *, void *);
+    void *ctx;
+} join_conn_plain_ctx;
+static int join_conn_plain_visit(unsigned char *conn, uint64_t place, void *p) {
+    const join_conn_plain_ctx *c = (const join_conn_plain_ctx *)p;
+    (void)place;
+    return !c->visit || c->visit(conn, c->ctx);
+}
+/* Each U::Connection of a component; visit returns 0 to stop. The count, or -1 on a broken container. */
+static long join_conn_walk(const unsigned char *component, int (*visit)(unsigned char *, void *), void *ctx) {
+    join_conn_plain_ctx c = {visit, ctx};
+    return join_conn_walk_places(component, join_conn_plain_visit, &c);
+}
+/* The name hash of the record X4 made a connection of (0x997210 sets it); 0 without one, or when its name is not
+ * 1..95 bytes of [a-z0-9_]. */
+static uint64_t join_conn_made_of(const unsigned char *conn) {
+    unsigned char *record = NULL, *data = NULL;
+    uint64_t length = 0, capacity = 0;
+    char name[96];
+    if (!join_read(conn + JOIN_CONN_TEMPLATE, &record, 8) || !record) {
+        return 0;
+    }
+    data = record + X4_OFF_CONNECTION_NAME;
+    if (!join_read(data + X4_OFF_STD_STRING_SIZE, &length, 8) || !length || length >= sizeof(name) ||
+        !join_read(data + X4_OFF_STD_STRING_CAPACITY, &capacity, 8) || capacity < length ||
+        (capacity >= 16 && (!join_read(data, &data, 8) || !data)) || !join_read(data, name, (size_t)length)) {
+        return 0;
+    }
+    name[length] = 0;
+    for (uint64_t i = 0; i < length; i++) {
+        const char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return 0;
+        }
+    }
+    return created_text_hash(name);
+}
+/* A connection's name by its place. No ID has the top bit. What X4 made it of is in it, too: when a save has one
+ * tie less than the ring had, the next one is not taken for it. */
+#define JOIN_CONN_BY_PLACE (1ull << 63)
+static uint64_t join_conn_place_name(const unsigned char *conn, uint64_t place) {
+    const uint64_t made_of = join_conn_made_of(conn);
+    return JOIN_CONN_BY_PLACE | ((made_of ^ made_of >> 32) << 39) >> 1 | place;
+}
+typedef struct {
+    const unsigned char *conn;
+    uint64_t name;
+} join_conn_name_ctx;
+static int join_conn_name_visit(unsigned char *conn, uint64_t place, void *p) {
+    join_conn_name_ctx *c = (join_conn_name_ctx *)p;
+    if (conn != c->conn) {
+        return 1;
+    }
+    c->name = join_conn_place_name(conn, place);
+    return 0;
+}
+/* The name a connection goes by in a record: its ID, where every PC gave it that one. With sectors that have owners
+ * each PC gives ties numbers of its own lists, and the joiner's load gives them others again: then it is its place at
+ * its owner, which is the same everywhere; 0 when it is not there. */
+static uint64_t join_conn_name(const unsigned char *conn, const unsigned char *owner, uint64_t id) {
+    const uint32_t slot = (uint32_t)id & 0x1ffffffu, block = slot ? (slot - 1u) >> 20 : 0u;
+    join_conn_name_ctx c = {conn, 0};
+    if (block != RID_LOCAL_UI_BLOCK && block != RID_LOCAL_VIEW_BLOCK) {
+        return id;
+    }
+    (void)join_conn_walk_places(owner, join_conn_name_visit, &c);
+    return c.name;
+}
+/* A connection's owner as a portable ID (0: none) and its ID (join_conn_name). */
 static uint64_t join_conn_key(const unsigned char *conn, uint64_t *id) {
     unsigned char *owner = NULL;
     uint64_t runtime = 0;
@@ -88,6 +160,7 @@ static uint64_t join_conn_key(const unsigned char *conn, uint64_t *id) {
         !runtime) {
         return 0;
     }
+    *id = join_conn_name(conn, owner, *id);
     return join_key(runtime, &klass);
 }
 typedef struct {
@@ -165,10 +238,11 @@ typedef struct {
     uint64_t id;
     unsigned char *hit;
 } join_conn_find_ctx;
-static int join_conn_find_visit(unsigned char *conn, void *p) {
+static int join_conn_find_visit(unsigned char *conn, uint64_t place, void *p) {
     join_conn_find_ctx *c = (join_conn_find_ctx *)p;
     uint64_t id = 0;
-    if (join_read(conn + JOIN_CONN_ID, &id, 8) && id == c->id) {
+    if (c->id & JOIN_CONN_BY_PLACE ? join_conn_place_name(conn, place) == c->id
+                                   : join_read(conn + JOIN_CONN_ID, &id, 8) && id == c->id) {
         c->hit = conn;
         return 0;
     }
@@ -179,7 +253,7 @@ static unsigned char *join_conn_find(const join_tables *mine, uint64_t owner, ui
     const uint64_t runtime = join_runtime_of(mine, owner);
     unsigned char *o = runtime ? join_object(runtime) : NULL;
     if (o) {
-        (void)join_conn_walk(o, join_conn_find_visit, &c);
+        (void)join_conn_walk_places(o, join_conn_find_visit, &c);
     }
     return c.hit;
 }

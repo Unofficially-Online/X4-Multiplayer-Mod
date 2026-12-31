@@ -11,8 +11,8 @@ use core::ffi::{CStr, c_void};
 use x4::{Address, CText, Ordering};
 
 use super::c_api::{
-    issued, lockstep_mix, note_zone, pass_thread, record_active, record_create, record_ready, record_stack,
-    record_synced, release_ref, site_of, zone_at,
+    issued, lockstep_mix, note_zone, pass_thread, record_active, record_create, record_owned, record_ready,
+    record_stack, record_synced, release_ref, site_of, zone_at,
 };
 use super::rows_write::observe_row;
 use super::state::STATE;
@@ -21,6 +21,7 @@ use super::types::{
     UNSYNCED_FRAMES,
 };
 use super::zones_check::{active_view, addref, bump, destroyed, live_sector, zone_kind_ok};
+use crate::perf::sector_owner::safe::own_zone;
 
 /// The zones one sweep round takes out under the lock (their references released after it).
 const SWEEP_ROUND: usize = 64;
@@ -115,7 +116,8 @@ fn take(sector: u64, position: &[u32; 3], sector_object: Address, synced: bool) 
             let z = Address::new(entries[i].zone as usize);
             if destroyed(z) || (synced && live_sector(z) == sector_object) {
                 if !destroyed(z) {
-                    bump(&STATE.record.nameless);
+                    let owned = entries[i].owned != 0 || record_owned(sector, entries[i].zone);
+                    bump(if owned { &STATE.record.owned } else { &STATE.record.nameless });
                 }
                 gone = remove_at(entries, i);
                 bump(&STATE.record.dropped);
@@ -152,6 +154,7 @@ pub fn add(sector: u64, position: &[u32; 3], zone: i64) -> bool {
         addref(Address::new(zone as usize));
         entries[i].sector = sector;
         entries[i].position = *position;
+        entries[i].owned = 0;
         entries[i].zone = zone;
         if !found {
             let held = STATE.record.held.get() + 1;
@@ -174,9 +177,27 @@ pub fn add(sector: u64, position: &[u32; 3], zone: i64) -> bool {
 fn name(joined: &mut [Record]) {
     joined.sort_unstable_by_key(|r| (r.sector, r.position));
     for r in joined {
-        let named = note_zone(Address::new(r.zone as usize));
-        bump(if named { &STATE.record.named } else { &STATE.record.nameless });
+        if r.owned != 0 {
+            bump(&STATE.record.owned);
+        } else if note_zone(Address::new(r.zone as usize)) {
+            bump(&STATE.record.named);
+        } else {
+            bump(&STATE.record.nameless);
+        }
     }
+}
+
+/// A zone whose sector has an owner while it is in the record gets no name, on any PC. Its owner finds it in its
+/// sector a step after its making, the others only when the sector no longer stands still: two steps would be two
+/// names. But one the owner alone has made, near its player, has a name: else nobody is told of it, nor of who flies into it.
+fn mark() {
+    enter();
+    STATE.record.entries.with_mut(|entries| {
+        for r in entries.iter_mut().filter(|r| r.zone != 0 && r.owned == 0) {
+            r.owned = u32::from(record_owned(r.sector, r.zone));
+        }
+    });
+    leave();
 }
 
 /// MoveWorker before every pathing pass, and at the stop with all: the zones in their sector (the live index
@@ -187,6 +208,9 @@ pub fn sweep(all: bool) {
         return;
     }
     bump(&STATE.record.sweeps);
+    if !all {
+        mark();
+    }
     let mut joined = 0;
     loop {
         let mut gone = [0i64; SWEEP_ROUND];
@@ -241,6 +265,7 @@ pub fn reset() {
     record.timeout.store(0, Ordering::SeqCst);
     record.named.store(0, Ordering::SeqCst);
     record.nameless.store(0, Ordering::SeqCst);
+    record.owned.store(0, Ordering::SeqCst);
     record.unsynced_depth.set(0);
     record.unsynced_tick.set(0);
     record.timeout_tick.set(0);
@@ -268,14 +293,17 @@ fn live_zone(sector: Address, position: Address) -> i64 {
     found
 }
 
-/// Step 3: FUN_140785db0's create: the position with the identity rotation; the creator's zone.
+/// Step 3: FUN_140785db0's create: the position with the identity rotation; the creator's zone. In a sector with an owner
+/// the zone is this PC's alone (`own_zone`): X4's creator here is not the one that function hooks (tempzone_local).
 fn make(sector: Address, position: Address) -> i64 {
     let one = 1.0f32.to_bits();
     let mut transform = Aligned([0, 0, 0, 0, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, 0]);
     position.read_slice(&mut transform.0[..4]);
     let mut made = 0i64;
     if let Some(create) = STATE.tests.create.get().or_else(record_create) {
-        create(sector.as_c().cast(), &mut made, transform.0.as_ptr().cast());
+        own_zone(sector.value(), || {
+            create(sector.as_c().cast(), &mut made, transform.0.as_ptr().cast());
+        });
     }
     made
 }
@@ -299,7 +327,10 @@ fn run_unsynced(ask: &Ask, original: Original, timeout: bool) -> *mut i64 {
         observe_row(kind, ask.sector, ask.position, ask.site, held, ask.thread);
         return ask.out.as_c().cast();
     }
-    let result = original(ask.sector.as_c().cast(), ask.out.as_c().cast(), ask.position.as_c().cast(), 1);
+    let result = core::ptr::with_exposed_provenance_mut(own_zone(ask.sector.value(), || {
+        original(ask.sector.as_c().cast(), ask.out.as_c().cast(), ask.position.as_c().cast(), 1)
+            .expose_provenance()
+    }));
     let zone = ask.out.read::<i64>().unwrap_or(0);
     if zone != 0 && !active_view(Address::new(zone as usize)) {
         bump(&STATE.asks.other_made);

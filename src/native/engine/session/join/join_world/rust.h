@@ -2029,6 +2029,9 @@ extern _Alignas(16) int join_undk_on;
 extern _Alignas(16) int join_forced_ref_on;
 extern _Alignas(16) int join_fence_ticks_on;
 extern _Alignas(16) int join_storage_ticks_on;
+extern _Alignas(16) int join_world_walk_only;
+extern _Alignas(16) int join_world_skip_path;
+extern _Alignas(16) int join_world_narrow;
 extern _Alignas(16) uint64_t join_undk_equal;
 extern _Alignas(16) uint64_t join_undk_missing;
 extern _Alignas(16) uint64_t join_undk_unmapped;
@@ -3261,6 +3264,10 @@ static inline void join_capture_engr(join_tables *t) {
 void x4jwd_join_admit_engr(const join_tables *s, const join_tables *mine);
 static inline void join_admit_engr(const join_tables *s, const join_tables *mine) {
     x4jwd_join_admit_engr(s, mine);
+}
+int x4jwd_join_turt_is(unsigned char *o);
+static inline int join_turt_is(unsigned char *o) {
+    return x4jwd_join_turt_is(o);
 }
 int x4jwd_join_turt_cmp(const void *a, const void *b);
 static inline int join_turt_cmp(const void *a, const void *b) {

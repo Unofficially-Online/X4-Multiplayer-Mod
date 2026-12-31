@@ -118,6 +118,15 @@ static void rc_status_shape_refresh(status_row *row) {
     status_append_text(row, ",helper:");
     status_append_u64(row, rc_place_helper);
     status_append_text(row, rc_place_on ? ",on" : ",off");
+    /* Docked ships' places for a trade's traffic: asked, X4's elsewhere, the sums over X4's answers and over ours. */
+    status_key(row, "trade_place");
+    status_append_u64(row, rc_trade_bays);
+    status_append_text(row, "/");
+    status_append_u64(row, rc_trade_apart);
+    status_append_text(row, ",x4:");
+    status_append_hex64(row, (uint64_t)rc_trade_x4);
+    status_append_text(row, ",rest:");
+    status_append_hex64(row, (uint64_t)rc_trade_rest);
     status_key(row, "probe");
     status_append_text(row, "walk:");
 }

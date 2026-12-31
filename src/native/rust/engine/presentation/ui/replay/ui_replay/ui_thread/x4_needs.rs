@@ -43,12 +43,22 @@ impl Context {
 
     /// Keep the Lua state and the controller together for the whole call, sequenced via Mode 6 SCOPE.
     pub(super) fn run(self, block: Address, object: Address, hud: bool) {
+        self.run_with_depth(block, object, hud, gate::on_hud_thread());
+    }
+
+    /// Run an unclaimed UI move inline on the MoveWorker with explicit `enter_depth` balance.
+    pub(super) fn run_inline(self, block: Address, object: Address, hud: bool, enter_depth: bool) {
+        self.run_with_depth(block, object, hud, enter_depth);
+    }
+
+    /// Shared body for helper and inline-taken execution.
+    fn run_with_depth(self, block: Address, object: Address, hud: bool, enter_depth: bool) {
         let old = Self::read(block);
         self.write(block);
         let held = window::ui_helper_scope_take();
         guard::finally(
             || {
-                if gate::on_hud_thread() {
+                if enter_depth {
                     super::super::c_api::ui_depth_enter(); // this thread's own depth; move_body gives it back
                 }
                 if crate::perf::pipe_hud::requested() {

@@ -11,8 +11,13 @@ mod dispatch_run;
 mod frame_note;
 mod lua_export;
 mod ordinal_count;
+mod passage_note;
+#[cfg(test)]
+mod passage_note_tests;
 mod poster_note;
 mod rows_write;
 mod state;
 mod types;
 mod watch_note;
+
+pub(crate) use types::CTOR;

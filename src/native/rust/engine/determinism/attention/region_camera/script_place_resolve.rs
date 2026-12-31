@@ -1,4 +1,4 @@
-//! Where a place or a thing that a script asks about lies in another space (C's rc_place0..32, stubs 104..136 in place of
+//! Where a place or a thing that a script asks about lies in another space (C's rc_place0..32, stubs 107..139 in place of
 //! 0x3dde10): the search for a free place, a place reserved, a line of sight, a point on a surface, the flight orders,
 //! places to dock and to park, the rest, and the things a drop's place keeps clear of. X4 answered from the picture's
 //! copy: it holds a new zone, or a far ship's turn, on the PC that has drawn since and not yet on the other, and one ship
@@ -57,8 +57,8 @@ fn common_parent(a: Address, b: Address) -> Address {
     Address::NULL
 }
 
-/// Latch X4MP_SCRIPT_PLACE (=0 gives the scripts X4's own answers, counted; else the simulation's places) when the policy
-/// group arms, before the load (C's rc_place_prepare).
+/// Latch X4MP_SCRIPT_PLACE (on; =0 gives the scripts X4's own answers, still counted) when the policy group arms, before
+/// the load (C's rc_place_prepare).
 pub fn prepare() {
     let mut value = [0u8; 4];
     let length = x4::net::environment_variable(c"X4MP_SCRIPT_PLACE", &mut value);
@@ -73,7 +73,7 @@ fn on_a_helper() -> bool {
 }
 
 /// 0x3dde10(thing, out, space, flag) for call `index` of the 33: the place in `out` from `thing`'s frame into
-/// `space`'s. Counts, for each kind, how often X4's own answer was elsewhere, and sums X4's and ours in any order.
+/// `space`'s. Counts, for each kind, how often X4's own answer was elsewhere, and sums ours in any order.
 pub fn script_place(index: u32, thing: Address, out: Address, space: Address, flag: u8) -> Address {
     let stub = call::PLACE + index;
     stub_count(stub);

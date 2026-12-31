@@ -20,11 +20,18 @@
  * whether a body and a floor ended (0:0 in a ship's seat), how many bodies of players 2..8, the posture, and
  * apart=, on the PC that made the package: its bytes that are not the controller's by then (0; -1: none made).
  * Row JOIN_FEET, the joiner at its admission: the bytes that differed, the load's place, the session's.
+ * A third use: a player on foot whom one PC alone moved is everybody's again (pilot_foot_body/told_place.h). There every PC
+ * begins with the same controller, at the place that PC told (pjoin_walk_anew).
  * History: docs/native/history/pilot_join.md, 24, 25 and 27 Dec */
 
+#define PJOIN_WALK_READY 0x80u    /* its first update ran */
 #define PJOIN_WALK_MADE 0x81u     /* the body was made */
+#define PJOIN_WALK_BUSY 0x82u     /* its update is under way */
 #define PJOIN_WALK_CROUCHED 0xf0u /* read when a body is made; X4's save asks the body first */
+#define PJOIN_WALK_GROUND 0x220u  /* it stands on the ground */
 #define PJOIN_WALK_BODY 0x270u    /* the body: its object +0, crouched +0x14 */
+#define PJOIN_WALK_EYES 0x290u    /* the eyes' height over X4's own, a float: the update moves it on, bit by bit */
+#define PJOIN_WALK_SEATED 0x2e0u  /* it sits: X4 lets the pose glide into the seat */
 #define PJOIN_WALK_FLOOR 0x380u   /* the component it stands on, counted; its part; what it stood on last: 0x20 bytes */
 #define PJOIN_WALK_POSTURE 0x3a0u /* the posture the player was told of, 0 none yet */
 #define PJOIN_WALK_FREE 0x14dbee0u /* X4's free, as the destructor calls it (session/join/join/pins.h) */
@@ -134,6 +141,51 @@ static void pjoin_walk_posture_over(unsigned char *c, unsigned char *player, uin
         }
     }
     memset(c + PJOIN_WALK_POSTURE, 0, 4);
+}
+/* As X4 puts a walker down (0xd7ddf0): no floor, the pose three times (now, and the two it draws between), no speed. And what
+ * that leaves as it was and the next update (0xd7f8d0) goes on from: the body, which it makes anew, the wish to walk
+ * (+0x280), the eyes' height and whether the player crouches (`stance`, pjoin_walk_stance), and the two frames it works out
+ * before it looks at them, but for the making of a body. So whatever each PC had before, X4 goes on from the same numbers on
+ * all of them. In the player's scope. */
+static void pjoin_walk_anew(unsigned char *player, unsigned char *c, const float *pose, uint64_t stance, double now) {
+    static const float middle[16] = {[4] = 1, [9] = 1, [14] = 1};
+    static const uint32_t zeros[][2] = {{0x90u, 0xa8u}, {0xb0u, 0xe4u}, {0x180u, 0x1a0u}, {0x280u, 0x290u}};
+    static const uint32_t poses[] = {0x20u, 0x1a0u, 0x1e0u}, frames[] = {0x100u, 0x140u};
+    static const uint32_t times[] = {0x60u, 0x88u}; /* when this movement began, and the last update */
+    const uint32_t eyes = (uint32_t)(stance >> 32);
+    uint32_t posture = 0;
+    (void)pjoin_walk_body_over(c);
+    if (read_local(c + PJOIN_WALK_POSTURE, &posture, 4) && posture) {
+        pjoin_walk_posture_over(c, player, posture);
+    }
+    (void)pjoin_walk_floor_over(c);
+    for (unsigned i = 0; i < sizeof(zeros) / sizeof(*zeros); i++) {
+        memset(c + zeros[i][0], 0, zeros[i][1] - zeros[i][0]);
+    }
+    for (unsigned i = 0; i < sizeof(poses) / sizeof(*poses); i++) {
+        memcpy(c + poses[i], pose, 64);
+    }
+    for (unsigned i = 0; i < sizeof(frames) / sizeof(*frames); i++) {
+        memcpy(c + frames[i], middle, 64);
+        memcpy(c + times[i], &now, 8);
+    }
+    memcpy(c + PJOIN_WALK_EYES, &eyes, 4);
+    c[PJOIN_WALK_CROUCHED] = (unsigned char)(stance >> 8 & 1u);
+    c[PJOIN_WALK_GROUND] = 0; /* as 0xd7df10 leaves it */
+    c[PJOIN_WALK_SEATED] = 0;
+    c[PJOIN_WALK_READY] = 1; /* else the next pose asked would lay the camera's place over this one (0xd7cdb0) */
+    c[PJOIN_WALK_BUSY] = 0;
+}
+/* How this controller's player stands: the eyes' height (a float) in the upper half, 0x100: crouched. */
+static uint64_t pjoin_walk_stance(const unsigned char *c) {
+    const unsigned char *body = NULL;
+    unsigned char crouched = 0;
+    uint32_t eyes = 0;
+    if (!read_local(c + PJOIN_WALK_EYES, &eyes, 4) || !read_local(c + PJOIN_WALK_BODY, &body, 8) ||
+        !read_local(body ? body + 0x14 : c + PJOIN_WALK_CROUCHED, &crouched, 1)) {
+        return 0;
+    }
+    return (uint64_t)eyes << 32 | (crouched ? 0x100u : 0u);
 }
 /* Players 2..8 in their seats: their controller stays, with a body once they have walked. While one of them
  * walks there is no save. */

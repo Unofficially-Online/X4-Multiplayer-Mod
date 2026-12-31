@@ -72,6 +72,21 @@ static struct {
     uint64_t ship;
     unsigned char flags[3];
 } teleport_test;
+/* In place of x4sown_arrives, and of the scope of a slot whose teleport waits. */
+static int32_t test_uics_arrival;
+static int32_t test_uics_arrives(uint32_t slot, uint64_t ship) {
+    assert(slot && ship);
+    return test_uics_arrival;
+}
+static int test_uics_arrival_enter(unsigned slot) {
+    pstk_scope_slot = slot;
+    return 1;
+}
+static int test_uics_arrival_leave(unsigned slot) {
+    assert(pstk_scope_slot == slot);
+    pstk_scope_slot = 0;
+    return 1;
+}
 static unsigned char test_uics_teleport(uint64_t ship, unsigned char allow, unsigned char instant,
                                         unsigned char force) {
     ++teleport_test.calls;
@@ -401,6 +416,54 @@ static void test_ui_compslot_goto(void) {
         pfslots[k].walking = 0;
         assert(uics_goto_run(k, 0x88, 0, &why) && teleport_test.calls == before + 1 &&
                uics_goto_stale == st + 3);
+    }
+    /* A sector one PC works out for all: the teleport waits, is done once in the step it opens, and is over after a minute,
+     * with a ship that is gone, or for a player who sits by then. Slot 3 in its scope, slot 1 as X4's player. */
+    {
+        const uirep_fns fns_was = uirep_fn;
+        const uint64_t issued = stats.issued;
+        const int armed_was = pdeath_armed;
+        pdeath_armed = 0;
+        uirep_fn.enter = test_uics_arrival_enter;
+        uirep_fn.leave = test_uics_arrival_leave;
+        uics_arrival_test = test_uics_arrives;
+        pfslots[3].walking = 1;
+        for (unsigned k = 1; k <= 3; k += 2) {
+            const unsigned before = teleport_test.calls;
+            const LONG64 st = uics_goto_stale, ap = uics_goto_applied;
+            stats.issued = 500;
+            test_uics_arrival = 0;
+            pstk_scope_slot = k == 1 ? 0 : k;
+            assert(uics_goto_run(k, 0x88, 1, &why) && teleport_test.calls == before);
+            pstk_scope_slot = 0;
+            stats.issued++;
+            assert(uics_arrivals_go(&why) && teleport_test.calls == before && uics_goto_stale == st);
+            test_uics_arrival = 1;
+            stats.issued++;
+            assert(uics_arrivals_go(&why) && teleport_test.calls == before + 1 && teleport_test.ship == 0x88 &&
+                   teleport_test.scope == (k == 1 ? 0 : k) && teleport_test.flags[2] == 1 &&
+                   uics_goto_applied == ap + 1 && !pstk_scope_slot);
+            assert(uics_arrivals_go(&why) && teleport_test.calls == before + 1); /* once */
+            for (unsigned end = 0; end < 3; end++) {
+                test_uics_arrival = 0;
+                pstk_scope_slot = k == 1 ? 0 : k;
+                assert(uics_goto_run(k, 0x88, 0, &why) && uics_arrivals[k].ship == 0x88);
+                pstk_scope_slot = 0;
+                stats.issued += end == 0 ? UICS_ARRIVAL_STEPS : 1;
+                test_uics_arrival = end == 1 ? -1 : 0;
+                uics_test.seated_answer = end == 2;
+                pfslots[3].walking = end != 2;
+                assert(uics_arrivals_go(&why) && teleport_test.calls == before + 1 && !uics_arrivals[k].ship &&
+                       uics_goto_stale == st + 1 + end);
+                uics_test.seated_answer = 0;
+                pfslots[3].walking = 1;
+            }
+        }
+        pfslots[3].walking = 0;
+        uics_arrival_test = NULL;
+        uirep_fn = fns_was;
+        stats.issued = issued;
+        pdeath_armed = armed_was;
     }
     /* no export (the entry not claimed): stale */
     uics_teleport_test = NULL;

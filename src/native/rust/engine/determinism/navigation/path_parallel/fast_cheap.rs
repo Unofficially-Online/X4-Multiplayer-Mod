@@ -187,7 +187,7 @@ const FORMATION_BANK_SIZE: usize = 0x60;
 const TRANSITION_BANK_SIZE: usize = 0x10;
 
 /// Agent field checked zero before entering the fast path (`+0x6a0`).
-const AGENT_FIELD_6A0: usize = 0x6a0;
+pub(crate) const AGENT_FIELD_6A0: usize = 0x6a0;
 /// Agent active path vector end pointer (`+0x6b0`).
 const AGENT_PATH_FIRST_END: usize = navigation_agent::PATH_FIRST + size_of::<usize>();
 /// Agent pending path vector end pointer (`+0x6c8`).

@@ -3,7 +3,7 @@
 //! sites, 46.8% of total hits, 100% of Set 2 and Set 3) across X4 9.00 (`611726`) and hotfix `634655`.
 use core::ffi::CStr;
 use core::sync::atomic::{
-    AtomicU32, AtomicU64,
+    AtomicBool, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
 
@@ -13,6 +13,7 @@ use x4::patch::{self, CodePage};
 use x4::{Address, Cell, image, mem};
 
 use super::dispatch;
+use crate::perf::sector_owner::told;
 
 /// Standard four-integer-register x64 calling convention (`rcx`, `rdx`, `r8`, `r9`).
 pub(super) type Raw4 = extern "C" fn(usize, usize, usize, usize) -> usize;
@@ -344,6 +345,9 @@ static HOOKS: Cell<Option<Hooks>> = Cell::new(None);
 static INSTALLED: AtomicU32 = AtomicU32::new(0);
 /// Cumulative refused installation attempts (unmapped RVA, digest mismatch, or CAS contention).
 static REFUSED: AtomicU64 = AtomicU64::new(0);
+/// With owners of sectors one of the places has a jump already, for the scripts (`told`): our hook there stands behind it
+/// (`told::hands_on`) and not in X4's code.
+static IS_BEHIND: AtomicBool = AtomicBool::new(false);
 
 /// Build site `i`'s 5-byte relative jump padded with `int3` up to `len`, if displacement fits `i32`.
 fn build_jump(at: Address, page: Page, i: usize, len: usize, original: &Head) -> Option<Head> {
@@ -371,7 +375,10 @@ fn prepare() -> Option<Hooks> {
             return None;
         }
         let entry = image::address(spec.rva);
-        let bytes = entry.read::<[u8; 16]>()?;
+        let mut bytes = entry.read::<[u8; 16]>()?;
+        if let Some(stood) = told::stood(spec.rva) {
+            bytes[..stood.len()].copy_from_slice(&stood);
+        }
         if entry.value() & 15 != 0 || !entry_digest_ok(&bytes, spec) {
             return None;
         }
@@ -405,6 +412,16 @@ fn prepare() -> Option<Hooks> {
     Some(Hooks { page, sites })
 }
 
+/// Our hook at `site` stands behind the one of `told`.
+fn is_behind(site: Site) -> bool {
+    IS_BEHIND.load(Relaxed) && site.rva == SPECS[IDX_GET_LOCAL_TRANSFORM].rva
+}
+
+/// It does so in this session: how many hooks of ours stand so.
+pub(super) fn behind() -> u64 {
+    (IS_BEHIND.load(Relaxed) && all_installed()).into()
+}
+
 /// Atomically CAS one site between X4's original bytes and our near-page jump.
 fn exchange(site: Site, bit: u32, install: bool) -> bool {
     let mask = INSTALLED.load(Acquire);
@@ -412,8 +429,13 @@ fn exchange(site: Site, bit: u32, install: bool) -> bool {
         return true;
     }
     let (old, new) = if install { (site.original, site.jump) } else { (site.jump, site.original) };
-    if !patch::swap_block(Address::new(image::base() as usize), site.rva, &old[..site.len], &new[..site.len])
-    {
+    let is_done = if is_behind(site) {
+        let hook = wrapper(bit.trailing_zeros() as usize).map(|code| code.address());
+        (hook.is_some() || !install) && told::hands_on(hook.filter(|_| install))
+    } else {
+        patch::swap_block(Address::new(image::base() as usize), site.rva, &old[..site.len], &new[..site.len])
+    };
+    if !is_done {
         return false;
     }
     INSTALLED.store(mask ^ bit, Release);
@@ -445,11 +467,14 @@ pub(super) fn install() -> bool {
         REFUSED.fetch_add(1, Relaxed);
         return false;
     };
+    if INSTALLED.load(Acquire) == 0 {
+        IS_BEHIND.store(told::stood(SPECS[IDX_GET_LOCAL_TRANSFORM].rva).is_some(), Relaxed);
+    }
+    let stands = |site: &Site| {
+        is_behind(*site) || site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len])
+    };
     let ok = hooks.sites.iter().enumerate().all(|(i, site)| exchange(*site, 1 << i, true))
-        && hooks
-            .sites
-            .iter()
-            .all(|site| site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len]));
+        && hooks.sites.iter().all(stands);
     if !ok {
         remove_all(hooks);
         REFUSED.fetch_add(1, Relaxed);

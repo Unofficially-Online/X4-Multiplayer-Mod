@@ -543,9 +543,23 @@ fn seated(k: u32) -> Option<*const PslotSlot> {
     (others().contains(&k) && c_api::slot_seated(k) != 0).then(|| c_api::slot_record(k).cast_const())
 }
 
+/// The player of slot k of 2..N and the ship at whose controls that player sits, docked or not; None on foot. The same on
+/// every PC. A ship's own list of its posts names that player inside slot k's scope alone (`pilot_post`).
+pub fn at_controls(k: u32) -> Option<(Address, Address)> {
+    let own = seated(k).filter(|&own| c_api::record_walking(own) == 0)?;
+    Some((c_api::record_player(own), c_api::record_ship(own)))
+}
+
 /// Slot k's player while seated, NULL otherwise (C's vpl_slot_player; slot 1's is the singleton).
 pub fn slot_player(k: u32) -> Address {
     seated(k).map_or(Address::NULL, |s| c_api::record_player(s))
+}
+
+/// Slot 1's player while the scope of another slot or the picture's is open: X4 has another one as its own then. None: X4's
+/// own is slot 1's.
+pub fn set_aside() -> Option<Address> {
+    let is_open = c_api::scope_slot() != 0 || c_api::presentation_open() != 0;
+    is_open.then(|| c_api::canonical_player()).filter(|own| !own.is_null())
 }
 
 /// Slot k's ship while seated, NULL otherwise (C's vpl_slot_ship).

@@ -120,6 +120,11 @@ pub fn walk_camera_status(rest: &mut [u8]) -> c_int {
     walk_camera_status_c(rest.as_mut_ptr().cast(), rest.len())
 }
 
+/// The presentation scope is open on the calling thread's side (C's pres_open).
+pub fn is_open() -> bool {
+    scope_open() != 0
+}
+
 /// Opens the presentation scope (pres_enter, the scope part); false when it did not open.
 pub fn scope_enter() -> bool {
     scope_enter_c() != 0
@@ -244,6 +249,7 @@ x4::c_api! {
         fn native_base() -> Address = "pnat_base";
         fn p1() -> Address = "pslot_p1";
         fn anchor_placed(universe: Address, k: c_uint) -> c_int = "pres_anchor_placed(universe, &pslots[k])";
+        fn scope_open() -> c_int = "(int)pres_open";
         fn scope_enter_c() -> c_int = "pres_enter()";
         fn scope_leave() = "pres_leave()";
         fn stop_presenting(why: CText) = "pres_stop_presenting(why)";

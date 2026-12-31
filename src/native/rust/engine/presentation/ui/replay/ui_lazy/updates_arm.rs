@@ -88,6 +88,7 @@ fn clear_counters() {
     STATE.map_blocked.set(0);
     STATE.map_passed.set(0);
     c_api::clear_needs();
+    c_api::clear_notes();
     c_api::clear_money();
     c_api::clear_reserved();
     STATE.display_blocked.set(0);

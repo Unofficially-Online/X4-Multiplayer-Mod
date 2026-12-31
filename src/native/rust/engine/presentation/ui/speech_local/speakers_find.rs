@@ -3,6 +3,7 @@ use x4::Address;
 use x4::data::entity_speak_data as speak;
 
 use super::c_api;
+use super::request_apply::told_slots;
 use super::state::STATE;
 
 /// The owner noted for a speak data's entity; 0 for every other one (C: spl_speaker_owner).
@@ -32,6 +33,9 @@ fn speaker_slot(data: Address, audible: bool) -> u32 {
 /// Whose a request to speak is: the player whose own cue's frame runs, else the player whose input feedback runs,
 /// else the player 2..N whose scope is open (in slot k's scope X4's player is player k) (C: spl_request_slot).
 pub fn request_slot() -> u32 {
+    if let Some([owner, _]) = told_slots() {
+        return owner;
+    }
     let cue = c_api::cue_slot();
     if cue != 0 {
         return cue;

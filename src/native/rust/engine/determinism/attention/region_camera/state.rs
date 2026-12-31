@@ -34,6 +34,10 @@ pub type CollectFn = extern "C" fn(Opaque, *mut Opaque) -> Opaque;
 pub type LaneCameraFn = extern "C" fn(Opaque, *mut f32, Opaque) -> Opaque;
 /// X4's published-cache relative transform 0x3dde10(component, out, target_space, flag) (C's rc_traffic_rel_fn).
 pub type TrafficRelFn = extern "C" fn(Opaque, *mut f32, Opaque, u8) -> Opaque;
+/// X4's place of a docked ship for a trade's traffic 0x7d3030(ship, out, space) (C's rc_trade_place_fn).
+pub type TradePlaceFn = extern "C" fn(Opaque, *mut f32, Opaque);
+/// X4's place of a ship in a bay 0x53f280(bay, out, ship, space, animated, turned, time) (C's rc_bay_place_fn).
+pub type BayPlaceFn = extern "C" fn(Opaque, *mut f32, Opaque, Opaque, c_char, c_char, f64);
 /// X4's BuildLanes waypoint filter 0x8b04f0(traffic, wp_vec) (C's rc_mt_wp_filter_fn).
 pub type MtWpFilterFn = extern "C" fn(Opaque, *mut Opaque);
 /// X4's BuildLanes 0x8b38b0 waypoint RB-tree emplace 0x966d90(tree, out, hint, wp) (C's rc_mt_wp_emplace_fn).
@@ -176,6 +180,18 @@ pub struct State {
     pub place_x4: AtomicI64,
     /// The sum over ours (C's rc_place_ours).
     pub place_ours: AtomicI64,
+    /// Tests only: 0x7d3030 in place of X4's (C's rc_trade_place_native).
+    pub trade_place_native: Cell<Option<TradePlaceFn>>,
+    /// Tests only: 0x53f280 in place of X4's (C's rc_bay_place_native).
+    pub bay_place_native: Cell<Option<BayPlaceFn>>,
+    /// Docked ships' places asked for a trade's traffic (Interlocked; C's rc_trade_bays).
+    pub trade_bays: AtomicI64,
+    /// Of these, X4's answer more than 1 cm from the bay's place at rest (Interlocked; C's rc_trade_apart).
+    pub trade_apart: AtomicI64,
+    /// The sum over X4's answers (C's rc_trade_x4).
+    pub trade_x4: AtomicI64,
+    /// The sum over ours, the same on every PC (C's rc_trade_rest).
+    pub trade_rest: AtomicI64,
     /// Questions without a parent both share: X4's own answer went out, and into both sums (C's rc_place_none).
     pub place_none: AtomicI64,
     /// Questions of another thread than the steps': X4's own answer, in no sum (C's rc_place_helper).
@@ -483,6 +499,12 @@ pub static STATE: State = State {
     place_apart: [const { AtomicI64::new(0) }; RC_PLACE_KINDS],
     place_x4: AtomicI64::new(0),
     place_ours: AtomicI64::new(0),
+    trade_place_native: Cell::new(None),
+    bay_place_native: Cell::new(None),
+    trade_bays: AtomicI64::new(0),
+    trade_apart: AtomicI64::new(0),
+    trade_x4: AtomicI64::new(0),
+    trade_rest: AtomicI64::new(0),
     place_none: AtomicI64::new(0),
     place_helper: AtomicI64::new(0),
     mt_wp_filter_native: Cell::new(None),
@@ -816,7 +838,7 @@ pub static PARTS: Parts = Parts {
     context_native: Cell::new(None),
     failures: AtomicI64::new(0),
     stage: Cell::new(CText::of(c"idle")),
-    place_on: Cell::new(0),
+    place_on: Cell::new(1),
     lt_prepared: Cell::new(0),
     lt_patched: Cell::new(0),
     lt_patches: Cell::new(0),

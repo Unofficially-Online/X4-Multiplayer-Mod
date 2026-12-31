@@ -3,6 +3,17 @@
 
 /* ---- Parking and granting ---- */
 
+/* The zones that requests outside the pass got in sectors with an owner since the last pass (tz_ask_apart, below): one of
+ * them may stand in X4's one waiting place, and only it leaves that. */
+#define TZ_APART_MOST 16
+typedef struct {
+    tz_candidate_t asked;
+    int64_t zone;
+} tz_apart_t;
+static tz_apart_t tz_apart[TZ_APART_MOST];
+static volatile LONG tz_apart_count;
+static int tz_apart_leaves(volatile int64_t *zone);
+
 /* MoveWorker, the pathing thread idle, right before the pass is released. */
 static int tz_before_release(void) {
     if (!tz_installed || !InterlockedCompareExchange(&tz_active, 0, 0)) {
@@ -37,6 +48,10 @@ static int tz_before_release(void) {
         InterlockedExchange(flag, 0);
         pending = 0;
         ++tz_cleared;
+    }
+    if (tz_apart_leaves(pending ? zone : 0)) {
+        InterlockedExchange(flag, 0);
+        pending = 0;
     }
     tz_open = !pending;
     if (tz_open) {
@@ -216,6 +231,181 @@ static void tz_append_covered(LONG64 noted) {
     row.n = (uint32_t)(noted > UINT32_MAX ? UINT32_MAX : noted);
     tz_append(&row);
 }
+/* ---- Sectors one PC works out for all (perf/sector_owner) ---- */
+
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_zone_whose(uintptr_t sector); /* 0: every PC's, 1: this PC's alone, 2: another's */
+extern void x4sown_zone_making(int32_t on);         /* what X4 makes now has numbers of this PC's own */
+extern int32_t x4sown_zone_unnamed(uint64_t sector, uint64_t zone); /* by their runtime IDs: such a zone gets no name */
+/* What X4 makes now, outside the pass, has numbers of this PC's own: not 0 if the sector has an owner, and then the
+ * second ends it. The third: such a zone has left X4's waiting place. */
+extern int32_t x4sown_zone_outside(uintptr_t sector);
+extern void x4sown_zone_outside_ends(int32_t way);
+extern void x4sown_zone_outside_left(void);
+#else
+static int32_t x4sown_zone_whose(uintptr_t sector) {
+    (void)sector;
+    return 0;
+}
+static void x4sown_zone_making(int32_t on) {
+    (void)on;
+}
+static int32_t x4sown_zone_unnamed(uint64_t sector, uint64_t zone) {
+    (void)sector;
+    (void)zone;
+    return 0;
+}
+static int32_t x4sown_zone_outside(uintptr_t sector) {
+    (void)sector;
+    return 0;
+}
+static void x4sown_zone_outside_ends(int32_t way) {
+    (void)way;
+}
+static void x4sown_zone_outside_left(void) {
+}
+#endif
+static int32_t (*tz_whose_override)(uintptr_t sector); /* tests */
+static int32_t (*tz_owned_override)(uint64_t sector, uint64_t zone); /* tests */
+static int32_t (*tz_outside_override)(uintptr_t sector); /* tests; 0: it ends */
+
+/* The record's question about a zone in the sector with this runtime ID: it gets no name, for that has an owner. */
+static int tz_record_owned(uint64_t sector, int64_t zone) {
+    uint64_t runtime = 0;
+    read_local((unsigned char *)zone + 8, &runtime, 8);
+    return tz_owned_override ? tz_owned_override(sector, runtime) : x4sown_zone_unnamed(sector, runtime);
+}
+
+/* A request that may make a zone (create=1) from no job of the pass: a ship that comes through a gate begins its flight
+ * anew there, in its own Move, and X4's waiting place is free then. In a sector with an owner each PC has the zones it
+ * was told of: one finds a zone at that place and the other makes one. MEASURED (row 405, ten-0571-10-gate-away): both
+ * asked in 12,678, one PC made a zone, with a number all PCs share, and the game parted for good. So its numbers are
+ * this PC's own, as those of the region's (tz_record_make) and of the pass's (tz_make_own). */
+static int64_t *tz_ask_apart(tz_find_fn original, void *sector, int64_t *out, const void *position) {
+    int64_t *result = 0;
+    const int32_t way = tz_outside_override ? tz_outside_override((uintptr_t)sector)
+                                            : x4sown_zone_outside((uintptr_t)sector);
+    if (!way) {
+        return original(sector, out, position, 1);
+    }
+    DWORD error = 0;
+    __try {
+        result = original(sector, out, position, 1);
+        error = GetLastError();
+    } __finally {
+        if (tz_outside_override) {
+            tz_outside_override(0);
+        } else {
+            x4sown_zone_outside_ends(way);
+        }
+    }
+    tz_apart_t own = {0};
+    own.asked.sector = sector;
+    if (read_local((unsigned char *)sector + 8, &own.asked.runtime, 8) &&
+        read_local(position, own.asked.position, sizeof(own.asked.position)) &&
+        read_local(out, &own.zone, sizeof(own.zone)) && own.zone) {
+        const LONG at = InterlockedIncrement(&tz_apart_count) - 1;
+        if (at >= 0 && at < TZ_APART_MOST) {
+            tz_apart[at] = own;
+        }
+    }
+    SetLastError(error);
+    return result;
+}
+/* If the zone that waits in X4's place (0: none) is one of those, it leaves it before the next pass, as in tz_make_own: a
+ * request all PCs have would wait for it on this PC alone. Another ship's, in everybody's sector, stays: it waits there on
+ * every PC. The record or the pending table keeps it; with no room there our reference stays with it. 1: it left. Under
+ * X4's lock of that place, the pass idle; the notes end here. */
+static int tz_apart_leaves(volatile int64_t *zone) {
+    LONG count = InterlockedExchange(&tz_apart_count, 0);
+    count = count > TZ_APART_MOST ? TZ_APART_MOST : count;
+    for (LONG at = 0; zone && *zone && at < count; at++) {
+        if (tz_apart[at].zone != *zone) {
+            continue;
+        }
+        const tz_candidate_t *const asked = &tz_apart[at].asked;
+        int64_t held = *zone;
+        int is_kept = 1;
+        *zone = 0;
+        if (tz_record) {
+            is_kept = tz_record_add(asked->runtime, asked->position, held);
+        } else {
+            tz_pending_add(asked->sector, asked->position, held);
+        }
+        if (is_kept) {
+            tz_release_ref(&held);
+        }
+        x4sown_zone_outside_left();
+        return 1;
+    }
+    return 0;
+}
+
+/* As tz_grant for a request only this PC has: X4's one waiting place is left to the others, so the record or the
+ * pending table keeps the zone until it is in its sector. */
+static void tz_make_own(unsigned char *tls, const tz_candidate_t *c, uint64_t key, unsigned klass) {
+    tz_context_t context;
+    int64_t made = 0;
+    uint64_t position_bits = ((uint64_t)c->position[0] << 32) | c->position[1];
+    tz_context_enter(&context, tls,
+                     lockstep_seed(TZ_DOMAIN, stats.issued, key, position_bits, c->position[2], klass));
+    x4sown_zone_making(1);
+    __try {
+        tz_original()(c->sector, &made, c->position, 1);
+    } __finally {
+        x4sown_zone_making(0);
+        tz_context_leave(&context);
+    }
+    if (!made) {
+        return;
+    }
+    if (!tz_is_active((unsigned char *)made)) {
+        if (!tz_record) {
+            tz_pending_add(c->sector, c->position, made);
+        } else if (!tz_record_add(c->runtime, c->position, made)) {
+            return; /* no room: our reference stays with the zone */
+        }
+    }
+    tz_release_ref(&made);
+}
+/* The requests of sectors that have an owner leave the pass's list: no other PC has them, so they may neither be
+ * chosen for all nor fill X4's one waiting place. The owner makes the smallest of its own, one a pass as X4 does.
+ * How many requests that every PC has are left. */
+static LONG64 tz_owners_apart(unsigned char *tls, LONG64 noted) {
+    if (noted > (LONG64)TZ_CANDIDATES) {
+        return noted; /* some are not known: the pass waits */
+    }
+    unsigned left = 0;
+    int some = 0;
+    tz_candidate_t own;
+    uint64_t own_key = 0;
+    unsigned own_klass = WORLD_KEY_NONE;
+    memset(&own, 0, sizeof(own));
+    for (unsigned i = 0; i < (unsigned)noted; i++) {
+        const tz_candidate_t candidate = tz_candidates[i];
+        const uintptr_t sector = (uintptr_t)candidate.sector;
+        const int32_t whose = tz_whose_override ? tz_whose_override(sector) : x4sown_zone_whose(sector);
+        if (whose == 0) {
+            tz_candidates[left++] = candidate;
+            continue;
+        }
+        if (whose != 1) {
+            continue; /* its zones come from its owner */
+        }
+        unsigned klass = WORLD_KEY_NONE;
+        const uint64_t key = tz_candidate_key(&candidate, &klass);
+        if (!some || tz_before(key, &candidate, own_key, &own)) {
+            some = 1;
+            own = candidate;
+            own_key = key;
+            own_klass = klass;
+        }
+    }
+    if (some) {
+        tz_make_own(tls, &own, own_key, own_klass);
+    }
+    return (LONG64)left;
+}
 /* MoveWorker after the join and the drained late splices: the slot back, then at most one grant. */
 static int tz_after_join_with(unsigned char *tls) {
     if (!tz_blocked) {
@@ -226,6 +416,9 @@ static int tz_after_join_with(unsigned char *tls) {
         return 0;
     }
     LONG64 noted = InterlockedCompareExchange64(&tz_noted, 0, 0);
+    if (noted > 0) {
+        noted = tz_owners_apart(tls, noted);
+    }
     if (noted <= 0) {
         return 1;
     }

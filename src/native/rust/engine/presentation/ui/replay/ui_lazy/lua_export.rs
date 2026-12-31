@@ -11,8 +11,8 @@ use super::types::{MODE_BLOCK, MODE_KEY, MODE_OBSERVE};
 use super::updates_arm::arm;
 use super::window_set::set_window;
 
-/// gate.ui_lazy_status's buffer (C's `char out[1536]`).
-const STATUS_BYTES: usize = 1536;
+/// gate.ui_lazy_status's buffer (C's `char out[2048]`).
+const STATUS_BYTES: usize = 2048;
 /// gate.ui_lazy_row's buffer (C's `char out[288]`).
 const ROW_BYTES: usize = 288;
 /// 2^53: the first double past which a whole number is no longer exact (C's 9007199254740992.0).

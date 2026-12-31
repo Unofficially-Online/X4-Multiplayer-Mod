@@ -291,6 +291,7 @@ typedef struct {
     unsigned slot;
     uint64_t ctl;
     uint32_t predicted, real, seq;
+    uint64_t name; /* of the order X4 made: x4sown_order_name; 0: it goes by its place */
 } uirep_q_alias;
 
 /* ---- The receipt: the soft target trace ---- */

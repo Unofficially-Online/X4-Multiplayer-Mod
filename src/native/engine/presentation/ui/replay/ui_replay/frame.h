@@ -30,13 +30,15 @@ static int uirep_frame_run(uint64_t tick, const char **why) {
     uirep_frame_events = 0;
     uirep_frame_hash = 0;
     for (unsigned k = 1; k <= PILOT_SLOTS; k++) {
-        const uirep_staged *e = &uirep_ring[k - 1][tick % UIREP_RING];
-        if (!e->present || e->tick != tick) {
-            continue;
+        const uirep_staged *e = uirep_arrived(k, tick);
+        if (e) {
+            uirep_frame_events += e->bytes[3];
+            uirep_frame_hash = pstk_fnv(e->bytes, e->length, uirep_frame_hash ^ (UIREP_DOMAIN + k));
         }
-        uirep_frame_events += e->bytes[3];
-        uirep_frame_hash = pstk_fnv(e->bytes, e->length, uirep_frame_hash ^ (UIREP_DOMAIN + k));
-        if (!uirep_has_native(e)) {
+        uirep_line_in(k, tick);
+        uirep_line_out(k, tick, 1);
+        e = uirep_section_now(k, tick);
+        if (!e || !uirep_has_native(e)) {
             continue;
         }
         if (pdeath_armed && (pdeath_dead >> (k - 1) & 1u)) {
@@ -87,8 +89,9 @@ static int uirep_frame(uint64_t tick, const char **why) {
 static int uirep_lua_events(uint64_t tick, char *out, size_t capacity) {
     int n = 0;
     for (unsigned k = 1; k <= PILOT_SLOTS; k++) {
-        uirep_staged *e = &uirep_ring[k - 1][tick % UIREP_RING];
-        if (!e->present || e->tick != tick) {
+        uirep_line_out(k, tick, 0); /* the owner's records of this tick are done (wait.h) */
+        uirep_staged *e = uirep_section_now(k, tick);
+        if (!e) {
             continue;
         }
         unsigned count = e->bytes[3], at = UIREP_HEAD;

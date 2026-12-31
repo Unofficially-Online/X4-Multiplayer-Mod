@@ -1201,6 +1201,7 @@ global vtable  0x2b45548  status=verified  -- U::ControlPositionAction vtable (U
 class control_position_names
 field begin  0x40  status=proposed  -- begin of the names vector (+0x48 its end)
 field end  0x48  status=proposed  -- end of the names vector
+function number_of  0x124d00  status=proposed  -- (table, out number, {letters, length}): the number of a name, which the table gets if it has it not; no letters: X4's number for none
 
 class control_post
 field vector_index  0x1b0  status=proposed  -- a post definition's index into the controlled-object vector
@@ -2333,6 +2334,8 @@ function queue_scan_job  0x76af50  pin=0  status=verified  -- the probe scan req
 function on_touch  0x76b3e0  pin=0  status=proposed  -- U::ResourceProbe vtable slot 539; pinned 0x33e bytes
 function scan_job_thunk  0x7bb5d0  pin=0  status=proposed  -- the job callback thunk
 site queue_scan_job_call  0x76b288  in=queue_scan_job  kind=call  target=0x14bc2d0  status=proposed  -- the QueueJob call of the resource probe scan
+site scan_job_post_call  0x76af2d  kind=call  target=0x99a720  status=proposed  -- the scan body only post, on the probe
+const scan_event_fraction  0x20  status=proposed  -- SetDetectedResourceAreaOverlapFractionEvent: how much of the area the probe covers (f32)
 site on_touch_sound_call  0x76b5d0  kind=call  target=0x14e8ec0  status=proposed  -- its "collect_drop" call
 global vtable  0x2b288b0  status=verified  -- vtable of U::ResourceProbe
 site vtable_touch_slot  0x2b29988  status=proposed  -- U::ResourceProbe vtable slot 539 entry
@@ -2611,11 +2614,18 @@ site exact_reciprocal_window_c54d7_site  0xc54d7  status=proposed  -- rsqrtss->s
 site exact_reciprocal_window_c55da_site  0xc55da  status=proposed  -- rsqrtss + copy in XPhys::SplineFlowForceEffect::vfunc4 +0xea
 
 class spline_request
+field points  0x0  status=proposed  -- the route's points: the head node of an MSVC std::list (0xeb55a0 makes it, 0xec0cb0 changes it)
+field owner  0x20  status=proposed  -- the runtime ID of the ship that asked (0xec0cb0 leaves it out of the obstacles)
+field pose  0x30  status=proposed  -- the space of the points: four rows of four floats
+field limits  0x74  status=proposed  -- what the route has to keep to: 0x30 bytes up to the two switches at +0xa4
 field obstacles  0x10  status=proposed  -- pointer to MSVC std::vector<U::Component *> of route obstacles (0xeb55a0 -> 0xec0cb0)
 field runtime_id  0x28  status=proposed  -- the runtime ID of the request's component
 field index  0x70  status=proposed  -- the route request's index, uint32
 field done  0xa8  status=audited  -- 1 when the calculator thread has computed the route (0 before)
 field flags  0xac  status=proposed  -- flags +0xac..+0xaf
+
+class spline_point
+field place  0x10  status=proposed  -- a route point's list node: its place, then three rows of its direction (four floats each)
 
 class spline_segment
 field length  0x18  status=proposed  -- a composite segment record's length (written here)
@@ -2874,6 +2884,9 @@ class update_trade_offers_event
 const type  0x215  status=proposed  -- its event type ID (vtable slot 1), as the fake answers it
 global vtable  0x2ac17b8  status=audited  -- U::UpdateTradeOffersEvent vftable (9.00 RVA as compared)
 
+class update_zone_event
+const type  0x216  status=proposed  -- its event type ID: what drifts leaves its zone then (0x6d2a60 takes the old one back and plans it)
+
 class upgrade_plan
 function free  0xf03c0  pin=0  status=proposed  -- destroy an upgrade plan (UICONS_UPGRADE_FREE); pinned, 0xc6 bytes
 rva init  0xf16d0  status=proposed  -- construct an empty upgrade plan (UICONS_UPGRADE_INIT); pinned, 0x138 bytes
@@ -3059,6 +3072,7 @@ site physics_record_update_shape  0xbff80  in=body.update_shape  status=proposed
 
 class x_phys_child_shape
 field physics_child_shape_part  0x28  status=proposed  -- the X4 part (component ID) a child shape stands for
+function take_out  0xc2660  pin=0  status=proposed  -- (shape holder, thing): takes every part of that thing out of the shape; slot 879 of Destructible calls it for its first two bodies
 
 class x_sfx
 pin place  0x14f1120  len=0x3d1  status=proposed  -- pin, whole

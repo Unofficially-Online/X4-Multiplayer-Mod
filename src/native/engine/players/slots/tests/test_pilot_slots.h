@@ -4335,7 +4335,8 @@ static void test_pilot_slots(void) {
         {
             pfbody_parent_change_fn const was_native = pfbody_parent_native;
             pfbody_set_camera_fn const was_setter = pfbody_set_camera;
-            const LONG64 was_guarded = pfbody_camera_guarded, was_reverted = pfbody_camera_reverted;
+            const LONG64 was_guarded = pfbody_camera_guarded, was_reverted = pfbody_camera_reverted,
+                         was_caller = pfbody_camera_caller, was_fails = pfbody_camera_install_fails;
             void *saved_u_cams[2] = {NULL, NULL}, *saved_p2_parent = NULL, *saved_p2_cam = NULL,
                  *saved_p1_parent = NULL, *saved_p1_cam = NULL;
             void *own_cam = test_pview_camera;
@@ -4349,13 +4350,19 @@ static void test_pilot_slots(void) {
             memset(p2 + PFBODY_CAMERA, 0, 8);
             pfbody_parent_native = test_pfbody_parent_fake;
             pfbody_set_camera = test_pfbody_set_camera_fake;
+            InterlockedExchange64(&pfbody_camera_caller, 0);
             test_pfbody_parent_calls = test_pfbody_parent_saw_standin = test_pfbody_parent_made_cam = 0;
             test_pfbody_parent_force_hijack = 0;
             test_pfbody_set_camera_calls = 0;
             test_pfbody_set_camera_last = NULL;
+            {
+                char row[512];
+                assert(pfbody_status(row, sizeof(row)) && strstr(row, " camera_caller=-"));
+            }
             /* 1. P_2 parent change outside pfbody_guarded(): stand-in held during 0x702f40, cleared after,
-             *    Universe+0x3c8/+0x3d0 untouched, P_2+0x4e8 empty, and ptele_x4_took(2) == NULL (no stop 222). */
+             *    Universe+0x3c8/+0x3d0 untouched, P_2+0x4e8 empty, first caller recorded, and ptele_x4_took(2) == NULL. */
             pfbody_parent_change(p2, room, NULL, test_pfbody_elsewhere, NULL, 1);
+            const LONG64 first_caller = pfbody_camera_caller;
             {
                 void *after_cam = (void *)1, *after_parent = NULL, *u_cams[2] = {NULL, NULL};
                 memcpy(&after_cam, p2 + PFBODY_CAMERA, 8);
@@ -4365,7 +4372,7 @@ static void test_pilot_slots(void) {
                        test_pfbody_parent_made_cam == 0 && after_parent == (void *)test_pfbody_elsewhere &&
                        after_cam == NULL && u_cams[0] == own_cam && u_cams[1] == own_cam &&
                        pfbody_camera_guarded == was_guarded + 1 && pfbody_camera_reverted == was_reverted &&
-                       ptele_x4_took(2) == NULL);
+                       first_caller != 0 && ptele_x4_took(2) == NULL);
             }
             /* 2. Nested inside pfbody_guarded(): stand-in already present -> preserved for outer caller. */
             {
@@ -4377,7 +4384,8 @@ static void test_pilot_slots(void) {
                        after_cam == standin && pfbody_camera_guarded == was_guarded + 1);
                 memset(p2 + PFBODY_CAMERA, 0, 8);
             }
-            /* 3. Fallback if X4 overwrote Universe+0x3c8/+0x3d0 anyway: +0x3c8 via 0x97df60, +0x3d0 plain write. */
+            /* 3. Fallback if X4 overwrote Universe+0x3c8/+0x3d0 anyway: +0x3c8 via 0x97df60, +0x3d0 plain write.
+             *    Also confirms pfbody_camera_caller stays pinned to the FIRST guarded caller. */
             test_pfbody_parent_force_hijack = 1;
             pfbody_parent_change(p2, room, NULL, test_pfbody_elsewhere, NULL, 1);
             test_pfbody_parent_force_hijack = 0;
@@ -4387,7 +4395,8 @@ static void test_pilot_slots(void) {
                 memcpy(u_cams, test_pnat_universe + PFBODY_CAMERAS, sizeof(u_cams));
                 assert(test_pfbody_parent_calls == 3 && test_pfbody_set_camera_calls == 1 &&
                        test_pfbody_set_camera_last == own_cam && u_cams[0] == own_cam && u_cams[1] == own_cam &&
-                       after_cam == NULL && pfbody_camera_reverted == was_reverted + 1);
+                       after_cam == NULL && pfbody_camera_reverted == was_reverted + 1 &&
+                       pfbody_camera_caller == first_caller);
             }
             /* 4. Slot 1 (P_1) passes straight through untouched (no stand-in, X4 makes P_1's camera normally). */
             memset(p1 + PFBODY_CAMERA, 0, 8);
@@ -4398,9 +4407,21 @@ static void test_pilot_slots(void) {
                 assert(test_pfbody_parent_calls == 4 && test_pfbody_parent_saw_standin == 3 &&
                        p1_cam == (void *)test_pfbody_x4_camera);
             }
+            /* 5. Failed pfbody_parent_install(1) counts failures and emits one crash_note row (not silent). */
             {
-                char row[512];
-                assert(pfbody_status(row, sizeof(row)) && strstr(row, " camera="));
+                const int was_inst = pfbody_parent_installed;
+                pfbody_parent_installed = 0;
+                InterlockedExchange64(&pfbody_camera_install_fails, 0);
+                pfbody_parent_install(1);
+                assert(!pfbody_parent_installed && pfbody_camera_install_fails == 1);
+                pfbody_parent_install(1);
+                assert(!pfbody_parent_installed && pfbody_camera_install_fails == 2);
+                pfbody_parent_installed = was_inst;
+            }
+            {
+                char row[512], expect[64];
+                snprintf(expect, sizeof(expect), " camera_caller=%llx", (unsigned long long)first_caller);
+                assert(pfbody_status(row, sizeof(row)) && strstr(row, " camera=") && strstr(row, expect));
             }
             memcpy(p1 + 0x70, &saved_p1_parent, 8);
             memcpy(p1 + PFBODY_CAMERA, &saved_p1_cam, 8);
@@ -4411,6 +4432,8 @@ static void test_pilot_slots(void) {
             pfbody_set_camera = was_setter;
             InterlockedExchange64(&pfbody_camera_guarded, was_guarded);
             InterlockedExchange64(&pfbody_camera_reverted, was_reverted);
+            InterlockedExchange64(&pfbody_camera_caller, was_caller);
+            InterlockedExchange64(&pfbody_camera_install_fails, was_fails);
         }
         /* stop+1: off before the release, the upward pointer back; the release then finds the seat as it left it. */
         assert(pfbody_pass(41, 0) && !pfbody_mask && test_pfbody_calls == 2 && !test_pfbody_target &&

@@ -736,6 +736,11 @@ static uint64_t test_rid_assign_stub(void *object) {
     ++rid_mock.assign_calls;
     return id;
 }
+/* As X4's own: the ID stands in the object, and the answer is none. */
+static uint64_t test_rid_assign_silent(void *object) {
+    (void)test_rid_assign_stub(object);
+    return 0;
+}
 static void *test_rid_allocate(size_t size) {
     return VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 }
@@ -1110,6 +1115,10 @@ static void test_runtime_ids_local(void) {
             }
             assert(seen == 1);
         }
+        const uint32_t silent = *(uint32_t *)(a.map + RID_F_HEAD);
+        rid_assign_native = test_rid_assign_silent;
+        assert(rid_assign(object, X4P(0x3d2431)) == silent && rid_row_open.last == silent);
+        rid_assign_native = test_rid_assign_stub;
         rid_rows_on = 0;
         memset(&rid_row_open, 0, sizeof(rid_row_open));
         rid_sealed = 0;

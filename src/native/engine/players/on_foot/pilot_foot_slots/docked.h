@@ -71,6 +71,39 @@ static int pfslot_dock_held(unsigned char *ship) {
     InterlockedIncrement64(&pfslot_dock_leftovers);
     return 0;
 }
+/* A docking bay above the ship. X4 lets an undocking ship go by connecting it to its zone, but its dock
+ * connection stays: the parents decide. Unreadable: docked. */
+static int pfslot_bay_above(const unsigned char *ship) {
+    unsigned char *c = (unsigned char *)ship;
+    for (unsigned depth = 0; depth < 16; depth++) {
+        void **vt = NULL;
+        unsigned char is = 0;
+        int fault = 0;
+        if (!read_local(c + 0x70, &c, 8) || !c || !read_local(c, &vt, 8) || !vt) {
+            return 0;
+        }
+        __try {
+            is = ((unsigned char (*)(void *, int))vt[0x11e8 / 8])(c, 0x28);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                     : EXCEPTION_CONTINUE_SEARCH) {
+            fault = 1;
+        }
+        if (fault || is) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* X4's docking controller holds the ship: a docking bay or a container is above it. X4 hangs a ship on its bay
+ * first and gives it that controller then (0x540530). On a ship out in its zone it is left over (dock_left): X4
+ * let the ship go at once (0x5423c0), which replaces the controller of its own player's ship alone. */
+static int pfslot_docks_held(const unsigned char *ship) {
+    if (pfslot_bay_above(ship) || pfslot_ship_inside(ship)) {
+        return 1;
+    }
+    InterlockedIncrement64(&pfslot_dock_leftovers);
+    return 0;
+}
 static int pfslot_ship_docked(unsigned char *ship) {
     if (pfslot_ship_docked_test) {
         return pfslot_ship_docked_test(ship);
@@ -78,36 +111,13 @@ static int pfslot_ship_docked(unsigned char *ship) {
     if (!ship || !pnat_base) {
         return 0;
     }
-    /* Its docking controller: docked or on the way in. Its undocking controller says nothing by itself: the
-     * ship keeps it after X4 has let it go. */
-    if (pfoot_ship_docks(ship) && !pfoot_ship_undocks(ship)) {
-        return 1;
-    }
+    /* Its undocking controller says nothing by itself: the ship keeps it after X4 has let it go. Its docking
+     * controller: docked or on the way in, unless it is left over. */
     if (pfoot_ship_undocks(ship)) {
-        /* X4 lets an undocking ship go by connecting it to its zone, but its dock connection stays: the
-         * parents decide (a docking bay above it). */
-        unsigned char *c = ship;
-        for (unsigned depth = 0; depth < 16; depth++) {
-            void **vt = NULL;
-            unsigned char is = 0;
-            int fault = 0;
-            if (!read_local(c + 0x70, &c, 8) || !c || !read_local(c, &vt, 8) || !vt) {
-                return 0;
-            }
-            __try {
-                is = ((unsigned char (*)(void *, int))vt[0x11e8 / 8])(c, 0x28);
-            } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                         : EXCEPTION_CONTINUE_SEARCH) {
-                fault = 1;
-            }
-            if (fault) {
-                return 1;
-            }
-            if (is) {
-                return 1;
-            }
-        }
-        return 0;
+        return pfslot_bay_above(ship);
+    }
+    if (pfoot_ship_docks(ship)) {
+        return pfslot_docks_held(ship);
     }
     if (pfslot_ship_inside(ship)) {
         InterlockedIncrement64(&pfslot_dock_inside);
@@ -128,10 +138,10 @@ static int pfslot_seat_docked(unsigned char *ship) {
     if (!ship || !pnat_base) {
         return 0;
     }
-    if (pfoot_ship_undocks(ship)) {
-        return pfslot_ship_docked(ship); /* on its way out: X4's answer as the walking seat has it */
+    if (pfoot_ship_undocks(ship) || pfoot_ship_docks(ship)) {
+        return pfslot_ship_docked(ship); /* on its way out or in: X4's answer as the walking seat has it */
     }
-    if (pfoot_ship_docks(ship) || pfslot_ship_inside(ship)) {
+    if (pfslot_ship_inside(ship)) {
         return 1;
     }
     if (!pfslot_dock_test && !pvehk_poll_on &&

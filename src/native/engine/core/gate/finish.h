@@ -1,6 +1,13 @@
 /* Gate, part: the stop: finish(reason), X4's bytes back module by module in a fixed order. */
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (stops_finish) */
 static int psave_quit(int held, uint64_t completed); /* session/periodic_save.h */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_world_ends(void); /* perf/sector_owner: what it holds of X4's world goes while that stands */
+extern void x4sown_behind_the_end(void); /* perf/sector_owner: X4's scripts rest from the end on */
+#else
+static void x4sown_world_ends(void) {}
+static void x4sown_behind_the_end(void) {}
+#endif
 /* X4's bytes back, module by module in a fixed order; stats.restored is 0 when any did not come back.
  * With the portable wire or the GetUp transport a second stop returns at once: the first owns the restore. */
 static void finish(unsigned reason) {
@@ -13,6 +20,8 @@ static void finish(unsigned reason) {
         /* X4's window closed in a gate wait (the MoveWorker parked): an armed save is made now, its jobs
          * waited for */
         psave_quit(1, stats.completed);
+    } else if (reason != 6u && reason != 2u) { /* 2: X4 loads another world already */
+        x4sown_world_ends();
     }
     timer_resolution_restore();
     chome_restore();
@@ -450,6 +459,9 @@ static void finish(unsigned reason) {
         stats.restored = 0; /* interrupt_restore owns the shared deadline word */
     }
     restore_dt();
+    if (reason != 6u && reason != 2u) {
+        x4sown_behind_the_end(); /* last: all else of X4's is X4's again */
+    }
     if (!portable_wire_draining) {
         close_connection();
     }

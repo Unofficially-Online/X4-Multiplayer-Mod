@@ -232,7 +232,8 @@ class HostJoins:
         except Exception as error:   # noqa: BLE001 - whatever is wrong with them, the joiner waits for them and is told
             self.failed[key] = str(error)
             self.service.refuse_join(tick, joinfiles.refusal_word(error))
-            self.log(f'join slot {slot}: the saver\'s files are not served, the joiner is told ({error})')
+            self.log(f'join slot {slot}: the saver\'s files are not served, the joiner is told ({error})'
+                     + (f': {error.detail}' if getattr(error, 'detail', '') else ''))
             return
         self.offered[key] = (package, save)
         self.log(f'join slot {slot}: serving j{tick} from saver {saver} ({(package.stat().st_size + size) >> 20} MB) '

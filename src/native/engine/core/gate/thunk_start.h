@@ -124,6 +124,10 @@ static int start_gate(unsigned slot, unsigned port, const char *token, unsigned 
         finish(77);
         return 77;
     }
+    /* It is read once a step, and what the other players tell comes in one go (core/net/bulk_lane.h): Windows has room for 64 KB
+     * unless it is asked for more. A smaller one than asked for does no harm: what is lost is asked for again. */
+    const int receive_bytes = 1 << 20;
+    setsockopt(connection, SOL_SOCKET, SO_RCVBUF, (const char *)&receive_bytes, sizeof(receive_bytes));
     if (connect(connection, (struct sockaddr *)&remote, sizeof(remote))) {
         finish(18);
         return 18;

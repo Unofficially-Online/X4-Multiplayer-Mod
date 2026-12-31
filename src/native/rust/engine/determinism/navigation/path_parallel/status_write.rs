@@ -138,6 +138,7 @@ pub fn write_status(row: &mut Row<'_>) {
     crate::determinism::scripts::person_size::fields(row);
     crate::determinism::physics::ray_ties::fields(row);
     crate::determinism::navigation::observe_speed::fields(row);
+    crate::determinism::navigation::highway_players::tunnel_rider::fields(row);
     crate::determinism::navigation::copy_counts::fields(row);
     crate::determinism::navigation::course_stays::fields(row);
     crate::determinism::navigation::left_leader::fields(row);

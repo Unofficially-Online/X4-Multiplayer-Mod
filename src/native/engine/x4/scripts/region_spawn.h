@@ -229,23 +229,56 @@ static void rso_flush(unsigned char *store, void *result) {
     }
     rso_count = 0;
 }
-/* The action's call of the search: X4's search with its makes held, then the held records made. */
-static void rso_search(void *store, void *result, float *position, void *frame, float a, float b, float c,
-                       char d, char e, char f, int32_t g, int64_t h, char i) {
+/* What the action asks the search. */
+typedef struct {
+    void *store, *result;
+    float *position;
+    void *frame;
+    float a, b, c;
+    char d, e, f, i;
+    int32_t g;
+    int64_t h;
+} rso_ask_t;
+typedef void (*rso_look_fn)(const rso_ask_t *ask);
+/* A script that asks from outside about a sector one PC works out for all gets nothing of what this PC has
+ * there: perf/sector_owner/offered.rs has this PC look and takes the result back, or does not look at all.
+ * It stands around the search AND the makes, for only behind them is all in the result. X4's call belongs to
+ * this file alone: with two owners the second finds no X4 bytes there, and region_camera takes all back. */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_store_search(rso_look_fn look, const rso_ask_t *ask, void *result);
+#else
+static unsigned test_rso_asked, test_rso_silent; /* tests: how often it was asked; nobody looks */
+static void x4sown_store_search(rso_look_fn look, const rso_ask_t *ask, void *result) {
+    (void)result;
+    ++test_rso_asked;
+    if (!test_rso_silent) {
+        look(ask);
+    }
+}
+#endif
+/* X4's search with its makes held, then the held records made. */
+static void rso_look(const rso_ask_t *q) {
     const rso_search_fn search = rso_x4.search ? rso_x4.search : (rso_search_fn)(void *)X4P(RSO_SEARCH);
     const DWORD self = GetCurrentThreadId();
     if (rso_thread) { /* another search holds: X4's own order for this one (not seen in play) */
-        search(store, result, position, frame, a, b, c, d, e, f, g, h, i);
+        search(q->store, q->result, q->position, q->frame, q->a, q->b, q->c, q->d, q->e, q->f, q->g, q->h,
+               q->i);
         return;
     }
     ++rso_searches;
     rso_count = 0;
     rso_thread = self;
-    search(store, result, position, frame, a, b, c, d, e, f, g, h, i);
+    search(q->store, q->result, q->position, q->frame, q->a, q->b, q->c, q->d, q->e, q->f, q->g, q->h, q->i);
     rso_thread = 0;
     if (rso_count) {
-        rso_flush((unsigned char *)store, result);
+        rso_flush((unsigned char *)q->store, q->result);
     }
+}
+/* The action's call of the search. */
+static void rso_search(void *store, void *result, float *position, void *frame, float a, float b, float c,
+                       char d, char e, char f, int32_t g, int64_t h, char i) {
+    const rso_ask_t ask = {store, result, position, frame, a, b, c, d, e, f, i, g, h};
+    x4sown_store_search(rso_look, &ask, result);
 }
 
 /* ---- Install, check, remove (main thread, the MoveWorker parked: region_camera's group install) ---- */

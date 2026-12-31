@@ -24,23 +24,30 @@
 //! `dq_last`: the last of the told, with the step and the count. `dq_other`: how often one that was over was left to X4 because a
 //! group of it is in another traffic, each PC's own number: in a game that parted by such an event it says that this was the way.
 //! 0: X4 tells them, as before, and `dq_held` counts passes; the same value on every client.
+//! `dq_where` in the row `PERF_NOW`: the last three told, `step:who:zone:kind:age`, all but the first in hexadecimal: the zone whose
+//! traffic it was, X4's class of what it is for (the 9.00 address of that class's table) and how many seconds ago it began.
+//! MEASURED (lays84-ways, kit 0592, shared sectors): a big ship came by a record out of a sector of PC 1 into one of everybody's in
+//! 5,665, and in 5,668 PC 1 alone told it, so `dq_sum` was unlike from then on; in its twin 5,432 and 5,436. Nothing parted by it.
+//! Which traffic that was no row said.
 //! X4MP_TEST_PICTURE_STAYS=1 (test only, on one PC): the count of such a traffic is one higher here for `STAYS` steps, as if an
 //! effect were left. With the switch at 0 the worlds part as soon as a big ship waits for one.
+//! Where a sector has an owner its ships' scripts run on that PC alone, and X4 tells them there as ever (`has_owner`). What is
+//! over when a sector is handed over is let go of there (`sector_owner::traffic`).
 //! NOT COVERED: one that is off and still in the list when a player comes back to its zone takes one turn of X4's switching on.
 mod who;
 
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use x4::data::mass_traffic_object::proposed::{ENDS, MEMBERS, MEMBERS_END};
+use x4::data::mass_traffic_object::proposed::{BEGINS, ENDS, MEMBERS, MEMBERS_END};
 use x4::data::{thread_state, zone, zone_traffic_container};
 use x4::sync::X4Lock;
-use x4::{Address, Cell, Row, gate, lockstep, net, registry, tls};
+use x4::{Address, Cell, Row, gate, image, lockstep, net, registry, tls};
 
 use super::traffic_rows;
 use crate::determinism::creation::world_identity;
 use crate::determinism::navigation::path_parallel::{readers_enter, readers_leave};
-use crate::perf::switches;
+use crate::perf::{sector_owner, switches};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_TRAFFIC_TELLS";
@@ -52,6 +59,8 @@ const NUMBER: usize = 0x8;
 const AROUND: usize = 0x108;
 /// and how many things that are drawn move along with a ship of it.
 const DRAWN: usize = 0x288;
+/// What works it out: a thing of a class for each kind of traffic.
+const WORKER: usize = 0x280;
 /// At or below this a time is none (X4's own comparison, 0x831440).
 const NEVER: f64 = -0.9999;
 /// X4's event comes so many seconds after the traffic went (0x831440).
@@ -82,6 +91,8 @@ static SUM: AtomicU64 = AtomicU64::new(0);
 static HELD: AtomicU64 = AtomicU64::new(0);
 /// and `dq_last`: key, step, count.
 static LAST: Cell<(u64, u64, i32)> = Cell::new((0, 0, 0));
+/// `dq_where`: the last told, in a ring that goes on with `TOLD`: step, who, zone, kind, seconds since it began.
+static WHERE: [Cell<[u64; 5]>; 3] = [const { Cell::new([0; 5]) }; 3];
 
 /// The switch `name` is on.
 fn is_on(name: &CStr) -> bool {
@@ -99,6 +110,7 @@ pub(crate) fn step_begin() {
     TESTS.store((net::environment_variable(TEST, &mut text) == 1 && text[0] == b'1').into(), Relaxed);
     KEPT.set((0, 0));
     LAST.set((0, 0, 0));
+    WHERE.iter().for_each(|one| one.set([0; 5]));
     [&KEPT_LAST, &OVER, &TOLD, &SUM, &HELD, &who::OTHERS].into_iter().for_each(|own| own.store(0, Relaxed));
     ARMED.store(if who::are_known() { 1 } else { 2 }, Relaxed);
 }
@@ -153,8 +165,8 @@ pub(super) fn look(zone: Address, goes_off: bool) {
     traffic_rows::each_object(network, |own| {
         if own != first && is_over(own, now) {
             gives_back(own, gate::tick());
-            if is_through(own, now, goes_off) {
-                ends(network, first, own, now);
+            if is_through(own, now, goes_off) && !sector_owner::has_owner(zone) {
+                ends(zone, network, first, own, now);
             }
         }
     });
@@ -168,7 +180,7 @@ mod to_c {
 
 /// The live `traffic` is through: whoever is in it hears it. X4's two locks for that, in its order: the pictures' copies stay
 /// as they are, and nobody else is at who is in it.
-fn ends(network: Address, first: Address, traffic: Address, now: f64) {
+fn ends(zone: Address, network: Address, first: Address, traffic: Address, now: f64) {
     readers_enter();
     X4Lock::at(traffic.offset(who::LOCK)).plain(|| {
         if who::is_nobodys(traffic) {
@@ -188,8 +200,8 @@ fn ends(network: Address, first: Address, traffic: Address, now: f64) {
                 let counts = own == first || own != traffic && around(own) != runtime;
                 elsewhere = elsewhere || counts && who::is_in(own, runtime);
             });
-            if !elsewhere {
-                tells(runtime, now, drawn);
+            if !elsewhere && tells(runtime, now, drawn) {
+                notes(zone, traffic, now);
             }
         }
         who::let_go(traffic);
@@ -197,15 +209,35 @@ fn ends(network: Address, first: Address, traffic: Address, now: f64) {
     readers_leave();
 }
 
-/// The thing with this runtime ID, if it lives, hears that it is in no traffic any longer.
-fn tells(runtime: u64, now: f64, drawn: i32) {
-    let Some(own) = registry::find(runtime).map(Address::of) else { return };
-    if who::post(own, now + LATER) {
+/// The thing with this runtime ID, if it lives, hears that it is in no traffic any longer. False: it does not.
+fn tells(runtime: u64, now: f64, drawn: i32) -> bool {
+    let is_told = registry::find(runtime).map(Address::of).is_some_and(|own| who::post(own, now + LATER));
+    if is_told {
         let key = world_identity::portable_key(runtime);
         TOLD.fetch_add(1, Relaxed);
         SUM.fetch_add(mark(key, now), Relaxed);
         LAST.set((key, gate::tick(), drawn));
     }
+    is_told
+}
+
+/// For the log: where the live `traffic` of the live `zone` was whose hearer was the last told, and what it was for.
+fn notes(zone: Address, traffic: Address, now: f64) {
+    let (key, tick, _) = LAST.get();
+    let zone = world_identity::portable_key(who::runtime_of(zone));
+    let one = [tick, key, zone, kind_of(traffic), age_of(traffic, now)];
+    WHERE[(TOLD.load(Relaxed) % WHERE.len() as u64) as usize].set(one);
+}
+
+/// X4's class of what the live `traffic` is for, as the 9.00 address of its table; 0: nothing works it out.
+fn kind_of(traffic: Address) -> u64 {
+    let worker = traffic.offset(WORKER).load_plain::<Address>();
+    if worker.is_null() { 0 } else { image::rva900_of(worker.load_plain()) as u64 }
+}
+
+/// How many whole seconds ago the live `traffic` began.
+fn age_of(traffic: Address, now: f64) -> u64 {
+    (now - traffic.offset(BEGINS).load_plain::<f64>()).max(0.0) as u64
 }
 
 /// The live `traffic` has a picture more from step `tick` on, once: see `TEST`.
@@ -238,6 +270,26 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     let (key, tick, drawn) = LAST.get();
     row.append_hex_u64(key).append_text("@").append_u64(tick);
     row.append_text(":").append_u64(drawn.max(0) as u64);
+}
+
+/// The part of the `PERF_NOW` row: `dq_where`, the oldest first.
+pub(crate) fn now_fields(row: &mut Row<'_>) {
+    if ARMED.load(Relaxed) == 0 {
+        return;
+    }
+    let told = TOLD.load(Relaxed);
+    let rings = WHERE.len() as u64;
+    row.key("dq_where");
+    for (i, number) in (told.saturating_sub(rings) + 1..=told).enumerate() {
+        let [tick, rest @ ..] = WHERE[(number % rings) as usize].get();
+        if i > 0 {
+            row.append_text("+");
+        }
+        row.append_u64(tick);
+        rest.into_iter().for_each(|one| {
+            row.append_text(":").append_hex_u64(one);
+        });
+    }
 }
 
 #[cfg(test)]

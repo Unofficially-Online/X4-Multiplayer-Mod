@@ -10,6 +10,7 @@ use super::state::{STATE, count};
 use super::types::{
     ABORT, ACTIVE, BRIEFING_START, BRIEFING_STOP, C_BACK, C_CANCEL, C_SELECT, C_UNSUSPEND, INTERACT,
 };
+use crate::perf::sector_owner::compared;
 use crate::players::factions::{company_books, players_property};
 use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};
 
@@ -24,7 +25,8 @@ fn offers(manager: x4::Address) -> i32 {
 }
 
 /// The receipt part: "UIMIS_1:", with missions the offers "o<n>", with conversation "/c<state>.<current>"; 0 when
-/// any part does not fit (uimis_frame_text).
+/// any part does not fit (uimis_frame_text). X4's one conversation is player 1's: where one PC works out that player's place
+/// (`compared`) somebody may speak on that PC alone, and "/cown" stands there.
 pub fn write_frame_text(out: &mut [u8]) -> i32 {
     let mut n = {
         let mut part = Row::begin(out);
@@ -53,7 +55,11 @@ pub fn write_frame_text(out: &mut [u8]) -> i32 {
         let room = out.len() - n as usize;
         let more = {
             let mut part = Row::begin(&mut out[n as usize..]);
-            part.append_text("/c").append_int(state).append_text(".").append_int(current);
+            if compared::is_apart(1) {
+                part.append_text("/cown");
+            } else {
+                part.append_text("/c").append_int(state).append_text(".").append_int(current);
+            }
             part.length()
         };
         if more < 0 || more as usize >= room {

@@ -8,6 +8,7 @@ use x4::{Address, Ordering, gate, lockstep, tls};
 
 use super::c_api;
 use super::ordinal_count::ordinal;
+use super::passage_note;
 use super::poster_note::take_poster;
 use super::state::STATE;
 use super::types::{
@@ -15,6 +16,7 @@ use super::types::{
     WarpRow,
 };
 use super::watch_note::{self, Watched};
+use crate::perf::sector_owner;
 
 /// One more of a UI-thread counter (C's plain `++`).
 fn bump(counter: &x4::Cell<u64>) {
@@ -61,6 +63,7 @@ pub fn run(
         bump(&STATE.attributed);
     }
     bump(&STATE.admitted);
+    passage_note::comes(event, listener, &poster, false);
     let event_at = Address::new(event.value());
     let mut key = 0;
     let mut klass = KEY_NONE;
@@ -173,6 +176,11 @@ pub fn run(
 /// WarpEvent's Dispatch slot: X4's dispatch through the scope, on this thread's word (C's wr_dispatch; the
 /// thread block is read here, before the scope).
 pub fn dispatch(event: Opaque, listener: Opaque, arg: Opaque, time: f64) {
+    if sector_owner::leave::hold(Address::new(event.value()), Address::new(listener.value()), time) {
+        let poster = take_poster(event.value()); // X4 frees the event now; its note would name another one
+        passage_note::comes(event, listener, &poster, true);
+        return;
+    }
     let block = tls::x4_block();
     let rng = if block.is_null() { None } else { Word::<u64>::at(block.offset(thread_state::RNG_STATE)) };
     run(original(), rng, block, event, listener, arg, time);

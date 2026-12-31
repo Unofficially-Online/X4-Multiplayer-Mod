@@ -210,6 +210,24 @@ class ClaimTests(unittest.TestCase):
         self.assertIn('Coord3D', why)
 
 
+class NumberTests(unittest.TestCase):
+    def test_money_a_name_and_a_repair_travel_with_the_things_key(self):
+        # X4's menus pass a station or a ship as a plain number, each PC's own when sectors have owners.
+        lua, g = lua_client()
+        lua.execute('''
+          B=new_build()
+          B.with_scope('StationConfigurationMenu.buttonConfirmMoney',function()
+            env.TransferPlayerMoneyTo(5000,300);env.TransferMoneyToPlayer(300,300);env.SignalObject(300,'repairs_initiate',make_id('100'),{100,{}}) end)
+          env.SetComponentName(300,'Mine')''')
+        added = dict(row.split(':') for row in uirep.values(g.build_added))
+        self.assertEqual(set(added), {'1', '2', '3', '4'}, uirep.values(g.logs))
+        for number, sent in added.items():
+            with self.subTest(call=number):
+                self.assertEqual(sent.count(g.gate.ui_replay_ref('300')), 1)
+        lua.execute(f"money=X4LAN_UI_REPLAY_CORE.decode_call('{added['2']}',R.ctx)")
+        self.assertEqual((lua.eval('money[1]'), lua.eval('tostring(money[2])')), (300, '300ULL'))   # the amount stays a number
+
+
 class CoreTests(unittest.TestCase):
     def test_a_rename_is_a_record_of_the_batch_and_runs_nowhere_before_the_apply(self):
         lua, g = lua_client()

@@ -443,7 +443,7 @@ pub fn target(i: u32) -> Address {
         7 => Code::of::<Tile>(c_functions::nmesh_tile_rebuild),
         8 => Code::of::<Post>(c_functions::nmesh_post),
         9 => Code::of::<Link>(c_functions::nmesh_hier),
-        11..=14 => Code::of::<SlotsPost>(c_functions::nmesh_slots_post),
+        11..=16 => Code::of::<SlotsPost>(c_functions::nmesh_slots_post),
         _ => Code::of::<PartPose>(c_functions::nmesh_part_pose),
     }
     .address()
@@ -575,7 +575,7 @@ x4::c_api! {
         fn nmesh_estimate(list: *const u8, bounds: *const u8, config: *const u8) =
             estimate(list, bounds, config);
         fn nmesh_k_locked() -> u64 = cost_estimate::delay();
-        fn nmesh_exists_native(id: u64) -> c_int = object_exists(id);
+        fn nmesh_exists_native(id: u64) -> c_int = receipt_update::exists(object_at(id));
         fn nmesh_term_find(data: *const u64, count: u32, term: u64) -> i64 =
             receipt_update::find(terms_in(data, count), term).map_or(-1, |i| i as i64);
         fn nmesh_known_add(term: u64) = receipt_update::remember(term);
@@ -659,6 +659,7 @@ x4::c_api! {
         fn join_key(i: c_uint) -> u64 = "nmesh_join_keys[i]";
         fn join_class(i: c_uint) -> u8 = "nmesh_join_classes[i]";
         fn join_here(i: c_uint) -> u8 = "nmesh_join_here[i]";
+        fn join_owned(i: c_uint) -> c_int = "nmesh_is_owned && nmesh_is_owned(nmesh_join_ids[i])";
         fn exists_now(id: u64) -> c_int = "!nmesh_exists || nmesh_exists(id)";
         fn set_busy(callback: Option<extern "C" fn(Opaque, u64) -> u8>) = "nmesh_held_busy = callback";
         fn set_low(m: c_uint, axis: c_uint, value: f32) = "nmesh_b.lo[m][axis] = value";
@@ -771,7 +772,7 @@ x4::c_api! {
         fn tick_hz() -> c_uint = "gate_tick_hz";
         fn high(m: c_uint, axis: c_uint) -> f32 = "nmesh_b.hi[m][axis]";
         fn low(m: c_uint, axis: c_uint) -> f32 = "nmesh_b.lo[m][axis]";
-        fn object_exists(id: u64) -> c_int = "join_object(id) != NULL";
+        fn object_at(id: u64) -> usize = "(uintptr_t)join_object(id)";
         fn resize_terms(bytes: usize) -> *mut u64 = "realloc(nmesh_known, bytes)";
         fn allocate_terms(bytes: usize) -> *mut u64 = "malloc(bytes)";
         fn allocate_flags(count: usize) -> *mut u8 = "calloc(count, 1)";

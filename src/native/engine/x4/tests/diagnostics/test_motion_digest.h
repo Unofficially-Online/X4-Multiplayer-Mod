@@ -432,26 +432,30 @@ static void tmd_towed(double flew, float heading, float spin) {
     memcpy(c + 0x94, &spin, 4);
 }
 /* A towed ship's heading and spin are state in the steps it flies; what a tug below attention 7 leaves in
- * the controller is not. */
+ * the controller is not, also when no other ship in tow has flown since. */
 static void test_motion_digest_towed(const unsigned *slots, const unsigned *ships) {
-    /* flew at, heading, spin; seen: another digest than the first line's */
+    /* the step's time, flew at, heading, spin; seen: another digest than the first line's */
     static const struct {
-        double flew;
+        double time, flew;
         float heading, spin;
         int seen;
-    } line[] = {{20.0, 0.5f, 0.1f, 0},  {20.0, 0.5f, 0.1f, 0},  {20.0, 0.5013f, 0.1f, 1},
-                {20.0, 0.5f, 0.1f, 0},  {20.0, 0.5f, 0.101f, 1}, {19.0, 0.5f, 0.1f, 1},
-                {19.0, 0.7f, 0.9f, 1}};
+    } line[] = {{20.0, 20.0, 0.5f, 0.1f, 0},   {20.0, 20.0, 0.5f, 0.1f, 0}, {20.0, 20.0, 0.5013f, 0.1f, 1},
+                {20.0, 20.0, 0.5f, 0.1f, 0},   {20.0, 20.0, 0.5f, 0.101f, 1}, {20.0, 19.0, 0.5f, 0.1f, 1},
+                {20.0, 19.0, 0.7f, 0.9f, 1},   {23.0, 20.0, 0.5f, 0.1f, 1}, {23.0, 20.0, 0.7f, 0.9f, 1}};
     char first[96] = "", now[sizeof(line) / sizeof(*line)][96];
     const double step = 20.0;
     const LONG64 before = tow_step_time;
+    double game;
     LONG64 bits;
     memcpy(&bits, &step, 8);
+    memcpy(&game, X4P(GAME_RVA), 8);
     tow_step_time = bits;
+    tow_read = tow_idle = 0;
     for (unsigned i = 0; i < sizeof(line) / sizeof(*line); i++) {
         tmd_slots_only(slots, ships, 2);
         tmd_reset();
         tmd_world(0);
+        memcpy(X4P(GAME_RVA), &line[i].time, 8);
         tmd_towed(line[i].flew, line[i].heading, line[i].spin);
         tmd_part(70, now[i]);
         if (!i) {
@@ -460,7 +464,42 @@ static void test_motion_digest_towed(const unsigned *slots, const unsigned *ship
         assert((strcmp(first, now[i]) != 0) == line[i].seen);
     }
     assert(!strcmp(now[5], now[6])); /* not flown: a marker, whatever the controller holds */
+    assert(!strcmp(now[5], now[7]) && !strcmp(now[5], now[8])); /* nor in this step, but it was the last to fly */
+    assert(tow_read > 0 && tow_idle * 5 == tow_read * 2); /* five lines read, two passed over */
     tow_step_time = before;
+    tow_read = tow_idle = 0;
+    memcpy(X4P(GAME_RVA), &game, 8);
+}
+/* A ship nobody steers flies by a formula: the smallest bit of its start time, its place, its velocity and (the
+ * accelerating kind) its acceleration is state; what lies behind the steady kind's spin is not the controller's. */
+static void test_motion_digest_formula(const unsigned *slots, const unsigned *ships) {
+    static const struct {
+        uint32_t vtable;
+        unsigned at; /* the changed float, 0: none */
+        int seen;
+    } line[] = {{MDG_STEADY_VTABLE, 0, 0},    {MDG_STEADY_VTABLE, 0, 0},    {MDG_STEADY_VTABLE, 0x58, 1},
+                {MDG_STEADY_VTABLE, 0x60, 1}, {MDG_STEADY_VTABLE, 0x88, 1}, {MDG_STEADY_VTABLE, 0x94, 1},
+                {MDG_STEADY_VTABLE, 0xa0, 0}, {MDG_ACCEL_VTABLE, 0, 0},     {MDG_ACCEL_VTABLE, 0xa8, 1},
+                {MDG_ACCEL_VTABLE, 0xb0, 1},  {MDG_ACCEL_VTABLE, 0xc0, 0}};
+    char first[96] = "", now[96];
+    for (unsigned i = 0; i < sizeof(line) / sizeof(*line); i++) {
+        unsigned char *c = tmd_ctrl[TMD_A];
+        void *vt = X4P(line[i].vtable);
+        const float tiny = 0.0000325f;
+        tmd_slots_only(slots, ships, 2);
+        tmd_reset();
+        tmd_world(0);
+        memset(c, 0, sizeof(tmd_ctrl[TMD_A]));
+        memcpy(c, &vt, 8);
+        if (line[i].at) {
+            memcpy(c + line[i].at, &tiny, 4);
+        }
+        tmd_part(70, now);
+        if (!i || line[i].vtable != line[i - 1].vtable) {
+            memcpy(first, now, sizeof(first));
+        }
+        assert((strcmp(first, now) != 0) == line[i].seen);
+    }
 }
 /* Exact order in the ring, including distinct payloads tied by (key,hash), and wrap in mid-block. */
 static void tmd_index_rows(void) {
@@ -689,6 +728,30 @@ static void tmd_test_slices(void) {
     assert(!strcmp(a, b));
 }
 
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_read(void);
+/* A sector one PC decides for (X4MP_SECTOR_OWNER) is in no PC's step hash: a ship of S1 moved on one PC only gives
+ * the same hash at S1's step, where it gave another one before; S2's step is as before. */
+static void tmd_test_sector_owner(void) {
+    char plan[64], a[96], b[96];
+    const unsigned slot = 2, ship = TMD_P2;
+    tmd_slots_only(&slot, &ship, 1);
+    snprintf(plan, sizeof(plan), "%llu:1", (unsigned long long)tmd_key(0x7000u + TMD_S1));
+    assert(SetEnvironmentVariableA("X4MP_SECTOR_OWNER", plan) && x4sown_read());
+    for (unsigned tick = 128; tick <= 129; tick++) {
+        tmd_reset();
+        tmd_world(0);
+        tmd_part(tick, a);
+        tmd_reset();
+        tmd_world(0);
+        tmd_pos(tick == 128 ? TMD_E : TMD_D, -3.0f, 0, 0, 0);
+        tmd_part(tick, b);
+        assert((strcmp(a, b) == 0) == (tick == 128));
+    }
+    assert(SetEnvironmentVariableA("X4MP_SECTOR_OWNER", NULL) && !x4sown_read());
+}
+#endif
+
 static void tmd_test_join(const unsigned *s12, const unsigned *p12) {
     char a[96], b[96];
     /* A hot joiner's first step: a fresh module at 130 gives what the session, whose list was built
@@ -810,12 +873,16 @@ static void test_motion_digest(void) {
     tmd_test_report();
     tmd_test_bank();
     tmd_test_slices();
+#ifdef X4_RUST_BRIDGE
+    tmd_test_sector_owner();
+#endif
     tmd_test_join(s12, p12);
 
     test_motion_digest_docked(s12, p12);
     tmd_test_late_bays(s12, p12);
     tmd_test_pieces(s12, p12);
     test_motion_digest_towed(s12, p12);
+    test_motion_digest_formula(s12, p12);
     tmd_test_watch();
     tmd_slots_only(s12, p12, 2);
 

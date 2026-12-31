@@ -1,0 +1,20 @@
+# What is told of a ship a player flies by hand (perf/sector_owner/level.rs): the heat of its guns, and what a gun that
+# aims at something keeps. Read in the 9.00 image.
+
+class weapon
+function heat_set  0x816800  pin=0  status=proposed  -- (gun): its heat was changed: works out how long it is too hot, if it is, and has the gun told when it is cool, in place of what waited for that; draws nothing, makes nothing with a runtime ID
+# its heat (+0x300, heat_source): weapon.heat of port_tail_join.facts
+
+class heat_source
+field value  0x20  type=i32  status=proposed  -- how hot, in X4's own units
+field since  0x28  type=f64  status=proposed  -- the game time `value` is of
+field too_hot_until  0x48  type=f64  status=proposed  -- the game time from which on the gun may shoot again; -1: it may
+
+class gun_controller
+field aimed  0x30  type=f32  status=proposed  -- how well it has its target
+field aimed_since  0x38  type=f64  status=proposed  -- the game time `aimed` is of
+field charging_since  0x88  type=f64  status=proposed  -- the game time it charges since; -1: it does not
+field is_charged  0x90  type=u8  status=proposed  -- it is
+
+class player_controller
+function fly_against  0xd9b3a0  status=proposed  -- (controller, object or null): its ship is flown in the frame of that object from now on, null: of its zone; turns place, axes, speed and spin over, out of the old frame as the controller keeps it, and queues the agent's order for it; tells no script

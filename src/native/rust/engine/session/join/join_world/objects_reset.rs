@@ -347,7 +347,7 @@ pub const CODE_COUNTER: u32 = 0x38f_0ae8;
 pub const CODE_SEED: u32 = 0x3d1_9860;
 /// The engine class U::Engine (C's JOIN_ENGR_VTABLE).
 pub const ENGR_VTABLE: u32 = 0x2ad_58f8;
-/// A weapon's next weapon-mode update (C's JOIN_TURT_NEXT).
+/// A turret's next weapon-mode update (C's JOIN_TURT_NEXT).
 pub const TURT_NEXT: usize = 0x360;
 /// A docking bay's undock flag (C's JOIN_BAYF_FLAG).
 pub const BAYF_FLAG: usize = 0x36c;
@@ -509,15 +509,14 @@ pub fn turt_order(a: &TurtRecord, b: &TurtRecord) -> i32 {
     by_portable(a.portable, b.portable)
 }
 
-/// A weapon of SHOOT's classes.
-fn turt_type(o: Address, classes: &[u32]) -> bool {
-    !o.is_null() && views_weapons::shoot_rva(o, classes) != 0
+/// A turret or missile turret, the only weapons with that time; the others end before it (C's join_turt_is).
+pub fn turt_type(o: Address) -> bool {
+    !o.is_null() && views_weapons::shoot_rva(o, &c_api::turret_vt()) != 0
 }
 
-/// TURT: every keyed weapon's next weapon-mode update, sorted, once per key; a table that cannot grow ends
+/// TURT: every keyed turret's next weapon-mode update, sorted, once per key; a table that cannot grow ends
 /// the capture unsorted (C's join_capture_turt).
 pub fn capture_turt(t: Tables) {
-    let classes = c_api::shoot_weapon_vt();
     let mut cap = 0u32;
     for i in 0..t.id_count() {
         let (runtime, portable) = t.id(i);
@@ -525,7 +524,7 @@ pub fn capture_turt(t: Tables) {
             continue;
         }
         let o = c_api::object(runtime);
-        if !turt_type(o, &classes) {
+        if !turt_type(o) {
             continue;
         }
         let Some(next) = c_api::reader().read::<u64>(o.offset(TURT_NEXT)) else {
@@ -547,10 +546,9 @@ pub fn admit_turt(s: Tables, mine: Tables) {
     for counter in [&c_api::turt_written, &c_api::turt_equal, &c_api::turt_missing] {
         counter.set(0);
     }
-    let classes = c_api::shoot_weapon_vt();
     for r in s.turt() {
         let o = c_api::object(c_api::runtime_of(mine, r.portable));
-        if !turt_type(o, &classes) {
+        if !turt_type(o) {
             add(&c_api::turt_missing);
             continue;
         }

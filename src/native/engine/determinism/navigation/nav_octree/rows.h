@@ -152,6 +152,7 @@ static void noct_status_snapshots(status_row *row) {
     status_u64(row, "snap_gone", noct_snap_gone);
     status_u64(row, "snap_used", noct_snap_used);
     status_u64(row, "snap_live", noct_snap_live);
+    status_u64(row, "snap_unwanted", noct_snap_unwanted);
     status_u64(row, "snap_waits", noct_snap_waits);
     status_u64(row, "snap_dropped", noct_snap_dropped);
     status_u64(row, "snap_parts", noct_snap_max_parts);
@@ -191,6 +192,47 @@ static int noct_status(char *out, size_t cap) {
         status_keep_whole(&row, mark, 0);
     }
     noct_models_status(&row);
+    if ((noct_own_opened || noct_own_stays) && status_fits(&row)) {
+        /* this PC's own: opened, looks that showed one, given up, thrown away; objects that kept theirs without physics;
+         * looks in a sector that flies: for its own one, and for one it lacks; builds that went on when the object's other
+         * octree was given up; looks of everybody's for its own one of parts everybody has */
+        const status_mark mark = status_mark_here(&row);
+        status_key(&row, "own");
+        status_append_u64(&row, noct_own_opened);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_looks);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_given);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_thrown);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_stays);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_unseen);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_lacked);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_spared);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_own_shared_met);
+        status_keep_whole(&row, mark, 0);
+    }
+    if (noct_told_all && status_fits(&row)) { /* told by an owner: all, kept here, not here, first object not here, otherwise, late */
+        const status_mark mark = status_mark_here(&row);
+        status_key(&row, "told");
+        status_append_u64(&row, noct_told_all);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_told_kept);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_told_absent);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_told_missing);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_told_unlike);
+        status_append_text(&row, ":");
+        status_append_u64(&row, noct_told_after);
+        status_keep_whole(&row, mark, 0);
+    }
     noct_shapes_status(&row);
     if (noct_apart && status_fits(&row)) { /* the players apart: the probe asks for it at a hot join */
         const status_mark mark = status_mark_here(&row);

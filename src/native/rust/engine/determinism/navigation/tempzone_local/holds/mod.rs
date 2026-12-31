@@ -204,16 +204,22 @@ fn told_by_all(id: u64, tick: u64, is_record: bool, is_hold: bool) {
     sum.fetch_add(mixed(id, tick, u64::from(is_hold)), Relaxed);
 }
 
+/// Code of ours calls, not X4's: a zone that another PC told of, or the cells of one who joins. It writes X4's list as that
+/// PC has it.
+fn is_ours_calling(back: Address) -> bool {
+    !image::contains(back.as_c())
+}
+
 /// X4's list is to hear that a zone is held.
 extern "C" fn hold(zone: Address, second: u8, back: Address) {
-    if second != 0 || !is_kept_here(zone, back, true) {
+    if second != 0 || is_ours_calling(back) || !is_kept_here(zone, back, true) {
         x4_holds(zone, second);
     }
 }
 
 /// X4's list is to hear that a zone was let go.
 extern "C" fn let_go(zone: Address, back: Address) {
-    if !is_kept_here(zone, back, false) {
+    if is_ours_calling(back) || !is_kept_here(zone, back, false) {
         x4_lets_go(zone);
     }
 }

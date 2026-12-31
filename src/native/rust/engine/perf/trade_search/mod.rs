@@ -13,10 +13,14 @@
 //! that has run out off its list. A station passed over does not do that, so it can go later, at the next question.
 //! The answer is the same before and after, and X4's own menus ask in the same way, on each PC in their own time.
 //!
-//! Where the sectors are shared among the PCs (not on this line) a station's filter feeds sums that are compared
-//! between the PCs, and offers differ in a sector with an owner: a station there has to be left to X4's filter.
+//! Where the sectors are shared among the PCs a station's filter feeds sums that are compared between the PCs, and the
+//! offers in a sector with an owner differ: a search across such a sector's border is X4's (`tsr_border`), and so is one
+//! in a space around several sectors (`sector_owner::safe::on_one_side`). That covers all who ask: X4 collects offers
+//! for an action of a script, which runs in its step and is never put off, and for the player's trade menu, which every
+//! PC opens for itself: those sums count the questions of scripts alone.
 //!
-//! X4MP_AB with X4MP_AB_OF=trade_search turns it off and on between two steps; the clock stays on, in two columns.
+//! X4MP_AB with X4MP_AB_OF=trade_search turns it off and on between two steps; the clock stays on, in two columns. With
+//! owners only on all PCs alike (`t23`, never `t23s`): those sums count the questions, and there are fewer with ours.
 mod asked;
 mod sites;
 mod wanted;

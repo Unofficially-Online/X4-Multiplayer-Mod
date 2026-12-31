@@ -138,6 +138,17 @@ pub(super) fn joined(span: Span, start: u64, sent: u64, join: u64, early: bool, 
     MOVES.fetch_add(1, Relaxed);
 }
 
+/// Record a UI move claimed and run inline by MoveWorker (`X4MP_HELPER_POOL` bit 8): 0 wait, 0 overlap.
+pub(super) fn taken(span: Span, start: u64, sent: u64, early: bool, missed: bool) {
+    let work = span.end.saturating_sub(span.start);
+    crate::perf::pipe_hud::moved(false, work);
+    LAUNCH.fetch_add(sent.saturating_sub(start), Relaxed);
+    WORK.fetch_add(work, Relaxed);
+    EARLY.fetch_add(u64::from(early), Relaxed);
+    MISSED.fetch_add(u64::from(missed), Relaxed);
+    MOVES.fetch_add(1, Relaxed);
+}
+
 /// Append compact `uit_*` fields to the status row once the UI helper is enabled or ran.
 pub(crate) fn fields(row: &mut Row<'_>) {
     if !super::enabled() && WORK.load(Relaxed) == 0 && FALLBACK.load(Relaxed) == 0 {

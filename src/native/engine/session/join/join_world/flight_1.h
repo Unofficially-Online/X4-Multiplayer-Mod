@@ -28,6 +28,8 @@ static const struct {
 } join_flight_ranges[] = {{0x20, 0x40}, {0x68, 0x78}, {0xe8, 4}, {0x120, 0xc}, {0x130, 4}};
 #endif
 _Static_assert(0x40 + 0x78 + 4 + 0xc + 4 == JOIN_FLIGHT_STATE, "FLIGHT state ranges");
+/* So many numbers of legs were a zero with a minus and were carried as 0 (join_flight_fourths), in this process. */
+static uint64_t join_flight_zeros;
 #ifndef X4MP_RUST_JOIN_WORLD
 /* in Rust: session/join/join_world/shapes_flight.rs */
 /* The records a FLIGHT section names in SPLINE, in order; 0 when they differ in any way. */
@@ -130,6 +132,7 @@ static int join_flight_state_read(const unsigned char *model, unsigned char stat
             static const unsigned char minus_zero[4] = {0, 0, 0, 0x80};
             if (own >= lo && own + 4u <= lo + join_flight_ranges[i].len && !memcmp(state + at + own - lo, minus_zero, 4)) {
                 memset(state + at + own - lo, 0, 4);
+                join_flight_zeros++;
             }
         }
         at += join_flight_ranges[i].len;
@@ -161,8 +164,12 @@ static const uint16_t join_agent_flag_at[JOIN_AGENT_FLAG_COUNT] = {0x4d0, 0x4d1,
 /* in Rust: x4 facts (port_tail_join.facts), read by c_api.rs agent_made_at */
 /* Accelerations and side speeds in the Agent's fourth copy of its flight limits. X4 fills that copy once, from the
  * hold's load when it makes the Agent, and never again; each time a ship's avoiding is switched on it works out from
- * it how far the ship looks for obstacles. An Agent made at another moment has others: the joiner writes them. */
-static const uint16_t join_agent_made_at[JOIN_AGENT_MADE] = {0x4e0, 0x4e4, 0x4e8, 0x4ec, 0x510, 0x514};
+ * it how far the ship looks for obstacles. An Agent made at another moment has others: the joiner writes them.
+ * The last four are how fast it can turn faster (three axes; the load is in them, too) and its speed backwards. READING: each time
+ * a ship begins to fight another way, X4 works out from the first of them how long and how wide it turns (0xed1560, what the
+ * dogfight, the chase and the big fight begin with). They were carried by nobody, and compared by nobody. */
+static const uint16_t join_agent_made_at[JOIN_AGENT_MADE] = {0x4e0, 0x4e4, 0x4e8, 0x4ec, 0x510, 0x514,
+                                                             0x4f8, 0x4fc, 0x500, 0x50c};
 #define JOIN_AGENT_FIELDS (JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 5u + JOIN_AGENT_MADE)
 #endif
 #define JOIN_AGENT_MADE_FIELD (JOIN_AGENT_FIELDS - JOIN_AGENT_MADE)
@@ -173,7 +180,8 @@ static const char *const join_agent_field_names[JOIN_AGENT_FIELDS] = {
         "a340", "a344", "a348", "a34c", "a358", "a35c", "a360",      "a364",    "a36c",    "a38c",     "a390",
         "a4c8", "a4d8", "a504", "a518", "a51c", "a520", "af34",      "b4d0",    "b4d1",    "b4d2",     "b4d3",
         "bf33", "bf5e", "bf5f", "bf77", "bf79", "bf7a", "waypoints", "pending", "members", "formation",
-        "af6c", "a4e0", "a4e4", "a4e8", "a4ec", "a510", "a514"};
+        "af6c", "a4e0", "a4e4", "a4e8", "a4ec", "a510", "a514",
+        "a4f8", "a4fc", "a500", "a50c"};
 #endif /* X4MP_RUST_JOIN_WORLD */
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/flight_read.rs */
 /* A vector {begin, end} of element-sized entries: *n its length (at most 0xffff). 0 malformed. */

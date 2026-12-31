@@ -173,7 +173,9 @@ static int join_load(const char *path, const char *sha_hex, int mode) {
     join_load_hold(); /* no region steps and no highway puts up signs in the load */
     join_sref_load_begin(
             &join_rx.t); /* the load's script positions and rotations take the session's bits (SREF) */
-    x4own_join_arm(join_rx.t.gate.flags); /* what it loads keeps the save's numbers */
+    /* What it loads keeps the save's numbers: the first where no sector has an owner, else orders, trades and build tasks. */
+    x4own_join_arm(join_rx.t.gate.flags);
+    x4sown_filed_arm();
     join_rx.loaded = 1;
     return 1;
 }

@@ -3,11 +3,23 @@
 /* ---- The portable digest ---- */
 
 #ifndef X4MP_RUST_JOIN /* the portable digest; Rust: src/native/rust/engine */
+/* `line` goes into the digest `c`, and what it is of into join_kinds: its first word, how many records there are
+ * and the begin of their own digest. */
+static void join_portable_kind(lockstep_sha256_ctx *c, const char *line, int n) {
+    const char *const count = strchr(line, '|'), *const digest = strrchr(line, '|');
+    const size_t used = strlen(join_kinds);
+    lockstep_sha256_update(c, line, (size_t)n);
+    if (count) {
+        snprintf(join_kinds + used, sizeof(join_kinds) - used, "%s%.*s=%lu:%.8s", used ? "," : "",
+                 (int)(count - line), line, strtoul(count + 1, NULL, 10), digest + 1);
+    }
+}
 /* The client-independent text (native_gate_join.py portable_text) and its digest: every saver must announce
  * the same one. */
 static int join_portable(join_tables *t, unsigned char out[16]) {
     lockstep_sha256_ctx c;
     lockstep_sha256_init(&c);
+    join_kinds[0] = 0;
     char line[192];
     for (uint32_t i = 0; i < t->nctx; i++) {
         const join_ctx_rec *r = &t->ctx[i];
@@ -55,6 +67,15 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         line[n++] = '\n';
         lockstep_sha256_update(&c, line, (size_t)n);
     }
+    { /* join_kinds: all lines up to here are one kind */
+        lockstep_sha256_ctx scripts = c;
+        unsigned char sha[32];
+        char hex[65];
+        lockstep_sha256_final(&scripts, sha);
+        hex32(sha, hex);
+        snprintf(join_kinds, sizeof(join_kinds), "SCRIPTS=%u:%.8s", t->nctx + t->nwake + t->nvec + t->nmd,
+                 hex);
+    }
     /* Version 2: the world side table, one line per section (its count and the SHA-256 of its records). */
     if (t->version >= 2) {
         unsigned char sha[32];
@@ -63,11 +84,11 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
                         sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "HEALTH|%u|%s\n", t->nhealth, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         lockstep_sha256(t->pose ? (const void *)t->pose : "", (size_t)t->npose * sizeof(*t->pose), sha);
         hex32(sha, hex);
         n = snprintf(line, sizeof(line), "POSE|%u|%s\n", t->npose, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 3: SHIELD, NAV, ATTN, KEYS, the same way. */
     if (t->version >= 3) {
@@ -86,7 +107,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
             lockstep_sha256(v3[i].records ? v3[i].records : "", v3[i].bytes, sha);
             hex32(sha, hex);
             int n = snprintf(line, sizeof(line), "%s|%u|%s\n", v3[i].name, v3[i].count, hex);
-            lockstep_sha256_update(&c, line, (size_t)n);
+            join_portable_kind(&c, line, n);
         }
     }
     /* Version 4: PATH and REGION, the same way. */
@@ -104,7 +125,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
             lockstep_sha256(v4[i].records ? v4[i].records : "", v4[i].bytes, sha);
             hex32(sha, hex);
             int n = snprintf(line, sizeof(line), "%s|%u|%s\n", v4[i].name, v4[i].count, hex);
-            lockstep_sha256_update(&c, line, (size_t)n);
+            join_portable_kind(&c, line, n);
         }
     }
     /* Version 5: FLIGHT and SPLINE, the same way. */
@@ -122,7 +143,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
             lockstep_sha256(v5[i].records ? v5[i].records : "", v5[i].bytes, sha);
             hex32(sha, hex);
             int n = snprintf(line, sizeof(line), "%s|%u|%s\n", v5[i].name, v5[i].count, hex);
-            lockstep_sha256_update(&c, line, (size_t)n);
+            join_portable_kind(&c, line, n);
         }
     }
     /* Version 6: AGENT, the same way. */
@@ -132,7 +153,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256(t->agent ? (const void *)t->agent : "", (size_t)t->nagent * sizeof(*t->agent), sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "AGENT|%u|%s\n", t->nagent, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 7: ROUTE, the same way. */
     if (t->version >= 7) {
@@ -141,7 +162,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256(t->route ? (const void *)t->route : "", (size_t)t->nroute * sizeof(*t->route), sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "ROUTE|%u|%s\n", t->nroute, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 8: PARAM and DOCK, the same way. */
     if (t->version >= 8) {
@@ -150,11 +171,11 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256(t->param ? (const void *)t->param : "", (size_t)t->nparam * sizeof(*t->param), sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "PARAM|%u|%s\n", t->nparam, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         lockstep_sha256(t->dock ? (const void *)t->dock : "", (size_t)t->ndock * sizeof(*t->dock), sha);
         hex32(sha, hex);
         n = snprintf(line, sizeof(line), "DOCK|%u|%s\n", t->ndock, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 9: STEER and STEERPT, the same way. */
     if (t->version >= 9) {
@@ -163,12 +184,12 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256(t->steer ? (const void *)t->steer : "", (size_t)t->nsteer * sizeof(*t->steer), sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "STEER|%u|%s\n", t->nsteer, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         lockstep_sha256(t->steerpt ? (const void *)t->steerpt : "", (size_t)t->nsteerpt * sizeof(*t->steerpt),
                         sha);
         hex32(sha, hex);
         n = snprintf(line, sizeof(line), "STEERPT|%u|%s\n", t->nsteerpt, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 10: which Agents hold a solver and under which model, not its bytes. BULLET not at all. */
     if (t->version >= 10) {
@@ -183,7 +204,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256_final(&ids, sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "SOLVER|%u|%s\n", t->nsolver, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 11: which units, of which kind, with how many contacts per list. Their bytes, contacts and
      * GRAVS stay out until two savers are seen to agree on them ('native_gate_join.py compare'). */
@@ -200,7 +221,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256_final(&ids, sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "GRAV|%u|%u|%u|%s\n", t->ngrav, t->ngravc, t->ngravs, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
     }
     /* Version 12: which spline models, how many entries, requests, segments and pairs; their bytes stay out,
      * as GRAV's. */
@@ -220,11 +241,11 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
         lockstep_sha256_final(&ids, sha);
         hex32(sha, hex);
         int n = snprintf(line, sizeof(line), "SPLM|%u|%u|%u|%s\n", t->nsplm, t->nsplme, t->nsplmseg, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         lockstep_sha256(t->gravn ? (const void *)t->gravn : "", (size_t)t->ngravn * sizeof(*t->gravn), sha);
         hex32(sha, hex); /* deterministic: keys only */
         n = snprintf(line, sizeof(line), "GRAVN|%u|%s\n", t->ngravn, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         { /* GRAVP: which objects and views hold a pose; its bytes stay out */
             lockstep_sha256_ctx pc;
             lockstep_sha256_init(&pc);
@@ -236,7 +257,7 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
             hex32(sha, hex);
         }
         n = snprintf(line, sizeof(line), "GRAVP|%u|%s\n", t->ngravp, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         { /* GRAVQ: which sources, kinds, flags and events, in which order; times and qwords stay out */
             lockstep_sha256_ctx qc;
             lockstep_sha256_init(&qc);
@@ -247,12 +268,12 @@ static int join_portable(join_tables *t, unsigned char out[16]) {
             hex32(sha, hex);
         }
         n = snprintf(line, sizeof(line), "GRAVQ|%u|%s\n", t->ngravq, hex);
-        lockstep_sha256_update(&c, line, (size_t)n);
+        join_portable_kind(&c, line, n);
         if (t->version >= 13) { /* version 13: the job engine's schedule, all of it */
             lockstep_sha256(t->jobe ? (const void *)t->jobe : "", (size_t)t->njobe * sizeof(*t->jobe), sha);
             hex32(sha, hex);
             n = snprintf(line, sizeof(line), "JOBE|%u|%s\n", t->njobe, hex);
-            lockstep_sha256_update(&c, line, (size_t)n);
+            join_portable_kind(&c, line, n);
             /* EVQT stays out: two savers' pending events differ, each client has its own player objects. */
         }
     }
@@ -289,9 +310,22 @@ static void join_put(join_buf *b, const void *p, size_t n) {
     memcpy(b->data + b->size, p, n);
     b->size += n;
 }
+#ifdef X4_RUST_BRIDGE /* perf/sector_owner/one_sum.rs: 16 bytes behind a package of a running game */
+extern int32_t x4sown_one_sum_on(void);
+extern void x4sown_one_sum_made(const unsigned char *data, size_t length, unsigned char *out);
+#else
+static int32_t x4sown_one_sum_on(void) {
+    return 0;
+}
+static void x4sown_one_sum_made(const unsigned char *data, size_t length, unsigned char *out) {
+    (void)data, (void)length, (void)out;
+}
+#endif
 static void join_section(join_buf *b, uint32_t kind, uint32_t count, const void *payload, uint64_t bytes) {
-    unsigned char head[48], sha[32];
-    lockstep_sha256(payload ? payload : "", (size_t)bytes, sha);
+    unsigned char head[48], sha[32] = {0};
+    if (!b->one_sum) {
+        lockstep_sha256(payload ? payload : "", (size_t)bytes, sha);
+    }
     memcpy(head, &kind, 4);
     memcpy(head + 4, &count, 4);
     memcpy(head + 8, &bytes, 8);
@@ -362,7 +396,9 @@ static void join_attk_section(join_buf *b, const join_tables *t) {
 }
 /* Byte for byte native_gate_join.py write_package; the portable digest goes into the GATE record first. */
 static int join_package_build(join_tables *t, join_buf *b) {
-    if (!join_portable(t, t->gate.portable)) {
+    if (b->one_sum) {
+        memset(t->gate.portable, 0, sizeof(t->gate.portable));
+    } else if (!join_portable(t, t->gate.portable)) {
         return 0;
     }
     unsigned char header[96];
@@ -373,7 +409,7 @@ static int join_package_build(join_tables *t, join_buf *b) {
     if (t->version != JOIN_PACKAGE_VERSION) {
         return 0; /* the world side table is part of every package this build writes */
     }
-    memcpy(header, "X4MPJN01", 8);
+    memcpy(header, b->one_sum ? "X4MPOS01" : "X4MPJN01", 8);
     memcpy(header + 8, &version, 4);
     memcpy(header + 12, &count, 4);
     memcpy(header + 16, &t->gate.tick, 8);
@@ -497,10 +533,20 @@ static int join_package_build(join_tables *t, join_buf *b) {
         join_section(b, JOIN_SEC_ADAPT, t->nadapt, t->adapt, (uint64_t)t->nadapt * sizeof(*t->adapt));
     }
     unsigned char sha[32];
-    if (!b->failed) {
+    if (b->one_sum && !b->failed) {
+        x4sown_one_sum_made(b->data, b->size, sha);
+        join_put(b, sha, 16);
+    } else if (!b->failed) {
         lockstep_sha256(b->data, b->size, sha);
         join_put(b, sha, 32);
     }
     return !b->failed;
+}
+/* The same for a package that only the other PCs of this game read, in these steps: with one sum when that is on. */
+static int join_package_build_own(join_tables *t, join_buf *b) {
+    b->one_sum = x4sown_one_sum_on();
+    const int built = join_package_build(t, b);
+    b->one_sum = 0;
+    return built;
 }
 #endif /* X4MP_RUST_JOIN */

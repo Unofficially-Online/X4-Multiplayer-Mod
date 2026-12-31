@@ -1,5 +1,5 @@
 /* UI lazy, kept C part of status.h (the Rust build includes it too): UI_LAZY_ROW i from the ring. */
-/* Row index of the ring as text, or "index= evicted=1"; 0 not yet. */
+/* Row index of the ring as text, or "index= evicted=1 next=" with the oldest that is still there; 0 not yet. */
 static int ul_row(uint64_t index, char *out, size_t cap) {
     LONG64 count = InterlockedCompareExchange64(&ul_rows, 0, 0);
     status_row row = status_begin(out, cap);
@@ -9,6 +9,7 @@ static int ul_row(uint64_t index, char *out, size_t cap) {
     if (count > (LONG64)UL_RING && index < (uint64_t)(count - (LONG64)UL_RING)) {
         status_u64(&row, "index", index);
         status_text(&row, "evicted", "1");
+        status_u64(&row, "next", (uint64_t)(count - (LONG64)UL_RING));
         return status_end(&row);
     }
     const ul_row_t *r = &ul_ring[index % UL_RING];

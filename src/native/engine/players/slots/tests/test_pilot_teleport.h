@@ -192,8 +192,8 @@ static void test_ptele_story_stands(void) {
     pfslot_fn.may_stand = may;
     ptele_story_leave_original = NULL;
 }
-/* A story moves a player 2..N on foot: nobody else's move is touched; theirs is noted in the scope and done by the next pass,
- * the last one of a step, by X4's own connect, no teleport; a room that is gone or refuses ends nothing. */
+/* A story moves a player 2..N on foot: nobody else's move is touched; theirs is done at once in their scope, else by the next
+ * pass, the last one of a step, by X4's own connect, no teleport; a room that is gone or refuses ends nothing. */
 static void test_ptele_story_moves(unsigned char *p1, unsigned char *P2, unsigned char *here, unsigned char *there,
                                    float *place) {
     const uint64_t issued = stats.issued, digest = ptele_digest;
@@ -207,10 +207,9 @@ static void test_ptele_story_moves(unsigned char *p1, unsigned char *P2, unsigne
     assert(ptele_story_connect(p1, there, place) == 7 && test_ptele_story.actor == p1 &&
            test_ptele_story.room == there && test_ptele_story.place == place && !ptele_story_asked);
     assert(ptele_story_pass() && test_ptele_story.calls == 1);
-    assert(pslot_enter(2));
     assert(ptele_story_connect(P2, here, NULL) == 1 && !memcmp(ptele_story[2].place, identity, sizeof(identity)));
     assert(ptele_story_connect(P2, there, place) == 1);
-    assert(pslot_leave(2) && ptele_story_asked == 2 && test_ptele_story.calls == 1 && *(void **)(P2 + 0x70) == here &&
+    assert(ptele_story_asked == 2 && test_ptele_story.calls == 1 && *(void **)(P2 + 0x70) == here &&
            !pfslot_story_due[2]);
     test_ptele_entry.phase = 0;
     assert(ptele_story_pass() && test_ptele_story.calls == 2 && test_ptele_entry.phase == 5 && ptele_story_moved == 1);
@@ -220,6 +219,19 @@ static void test_ptele_story_moves(unsigned char *p1, unsigned char *P2, unsigne
            test_ptele_post_count == posts); /* once, and no teleport event */
     rows = ptele_take_rows();
     assert(rows && strstr(rows, "slot=2 ") && strstr(rows, " story:done"));
+    /* In their own scope, where a script's action runs: there and back before the action ends. The second one as inside
+     * another move, whose word stays as it was. */
+    assert(pslot_enter(2));
+    for (unsigned i = 0; i < 2; i++) {
+        test_ptele_entry.phase = 0;
+        ptele_connect_only = (int)i;
+        assert(ptele_story_connect(P2, i ? there : here, place) == 1 && !ptele_story[2].due && pstk_scope_slot == 2);
+        assert(ptele_connect_only == (int)i);
+        assert(test_ptele_entry.phase == 5 && *(void **)(P2 + 0x70) == (i ? there : here) && !pslot_listed(P2));
+    }
+    ptele_connect_only = 0;
+    assert(pslot_leave(2) && ptele_story_asked == 4 && ptele_story_moved == 3 && test_ptele_story.calls == 4);
+    (void)ptele_take_rows();
     /* X4 does not take them: where they were, asked again until the wait is over, and the game goes on. */
     assert(ptele_story_connect(P2, here, place) == 1);
     test_ptele_entry.refuse = 1;
@@ -235,7 +247,7 @@ static void test_ptele_story_moves(unsigned char *p1, unsigned char *P2, unsigne
     /* The room ended before the step did. */
     assert(ptele_story_connect(P2, here, place) == 1);
     ++*(uint64_t *)(here + 8);
-    assert(ptele_story_pass() && !ptele_story[2].due && ptele_story_left == 2 && test_ptele_story.calls == 4);
+    assert(ptele_story_pass() && !ptele_story[2].due && ptele_story_left == 2 && test_ptele_story.calls == 6);
     --*(uint64_t *)(here + 8);
     rows = ptele_take_rows();
     assert(rows && strstr(rows, " story:gone"));
@@ -247,11 +259,11 @@ static void test_ptele_story_moves(unsigned char *p1, unsigned char *P2, unsigne
     pfslot_story_due[2] = NULL;
     pslots[2].walking = 1;
     pilot_slots[1].dead = 1;
-    assert(ptele_story_pass() && ptele_story[2].due && test_ptele_story.calls == 4);
+    assert(ptele_story_pass() && ptele_story[2].due && test_ptele_story.calls == 6);
     pilot_slots[1].dead = 0;
     test_ptele_entry.phase = 0;
-    assert(ptele_story_pass() && !ptele_story[2].due && *(void **)(P2 + 0x70) == here && ptele_story_moved == 2);
-    assert(ptele_status(row, sizeof(row)) && strstr(row, " story=0/5/2/0/2 "));
+    assert(ptele_story_pass() && !ptele_story[2].due && *(void **)(P2 + 0x70) == here && ptele_story_moved == 4);
+    assert(ptele_status(row, sizeof(row)) && strstr(row, " story=0/7/4/0/2 "));
     (void)ptele_take_rows();
     (void)ptele_take_arrival();
     ptele_story_asked = ptele_story_moved = ptele_story_left = 0;

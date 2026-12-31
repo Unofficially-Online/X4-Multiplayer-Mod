@@ -1,0 +1,435 @@
+//! The real ships X4 makes of its mass traffic. Where a player is near a lane X4 makes a ship of what is only a picture
+//! elsewhere, and ends it when it is far from the player again, or at the end of its lane. In a sector with an owner only
+//! its owner has a player near, so X4 makes and ends these ships on the owner's PC alone.
+//! X4 ends such a ship in one of two ways (READING). It kills it, and the owner tells that as any death (`leave`). Or it takes
+//! it off its place and keeps it: the next ship of that kind anywhere is this one again, and one is built only when there is
+//! none. Of the second way no PC but the one it happened on heard. A ship all PCs had was gone on one of them; and as each
+//! PC keeps its own, the next one near two players together was an old one here and a new one there.
+//! So what is kept is the same on every PC now: only what came from a sector that is everybody's is in it.
+//! - In an owner's sector the ship is killed instead, so the others hear of it (`stays`). On the others X4 wants the same as
+//!   soon as no player is near any longer: there it does nothing, the ship is there until its owner says so.
+//! - A ship X4 makes in such a sector is always a new one (`hides`).
+//! When another player comes near, or its owner has left the game, the sector is everybody's (`travel`), and from then on
+//! every PC makes these ships itself.
+//! But the owner's had some already, and its pictures were somewhere on their lanes. A late join has the same to do
+//! (session/join/join/spare_ships.h, determinism/physics/mass_traffic.h), and here it is done alike, for one sector
+//! (`opens`): in that step every PC kills all such ships in it, for the next steps its traffic is switched off
+//! (`is_quiet`), and then X4 begins it anew, on every PC in the same step.
+//! BETWEEN THE HAND-OVER AND THE OPENING there is no such ship on any PC (`handed`, `gives_none`). The sector has its owner
+//! still, but where it flies (`flies`) each PC with a player in it made its own there. MEASURED (near03-meet): 12 small police
+//! ships on player 2's PC alone and six on the owner's, among 133 ships that were otherwise in the first look (`equal`). Such
+//! a ship can not be put, for the others have none, so the looks would find it until they give up, and other ships fly around
+//! it on one PC only. X4 asks for the ship again in each step and does without one meanwhile (0x8be450); its pictures fly on.
+//! What X4 makes the new pictures of is made the same on every PC in those steps (`quotas`). The tunnel of a highway there gets
+//! no ships either (`is_unfilled`, highway_players/tunnel_fills).
+//! A SHIP THAT ENDS HERE IS NOT LOST (`lets_go`). X4's traffic asks after each ship it made, in every step. One that is dead was
+//! shot down: X4 takes it off what the traffic has of its kind, and the drone from the station that sent it (READING, 0x8be450
+//! and 0x89f9f0). Where X4 takes a ship away itself it has the traffic forget it first, and so do we now. MEASURED
+//! (near13-meet, 1,693 to 1,857): 13 police ships ended on both PCs at a hand-over; the traffic was on at the owner's PC
+//! alone, which then had none left to send, the other one still 13; two steps behind the opening it made 13 ships alone. And
+//! (READING) where two players met the stations had lost all their police that was out, for good. The same goes for a ship that
+//! was gone before, on a PC whose traffic slept there: its owner has told of that loss, and X4 would take it off once more.
+//! `sown_cf_let_go`: ships a traffic asked after until then, each PC's own number.
+//! WHAT IS SEEN: a player who stands at a station when another one comes near sees its small ships go at once, and all of its
+//! traffic come back anew when the sector opens, as when somebody joins. Traffic that brings goods or builds goes on: only
+//! its ships are made anew.
+//! `sown_cf_opened`, `sown_cf_ended` and `sown_cf_sum` are the same on every PC, all others each PC's own. `sown_cf_rested`:
+//! ships that ended at a hand-over, `sown_cf_refused`: how often X4 got none until the opening. `sown_cf_seen_go`: those of them
+//! that were within 10 km of a player's ship, `sown_cf_seen_end`: the same of the ships that end when a sector opens.
+//! What its owner alone has made meanwhile ends there alone (`sown_cf_alone`): the others never had it.
+//! Not covered: X4 begins a zone's traffic only
+//! when it has the octrees of all large objects there. Where a PC has to build them first (seconds) it begins there later
+//! than on the others: determinism/navigation/nav_octree agrees on them only while all PCs ask for the same.
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+
+use x4::data::mass_traffic::global::SHIP_CACHE;
+use x4::data::remove_temp_component_event::proposed::site::{DISPATCH, DISPATCH_SLOT};
+use x4::data::{component, mass_traffic_network, mass_traffic_object, mass_traffic_spawn_source};
+use x4::hook::Code;
+use x4::sync::X4Lock;
+use x4::{Address, Cell, Row, gate, image, lockstep, patch, registry};
+
+use super::events::count;
+use super::plan::NAMED_MAX;
+use super::{Decides, PLAN, built, decides, equal, gives, leave, local, pilot, quotas, share, traffic};
+use crate::determinism::navigation::highway_players::tunnel_fills;
+
+/// X4 delivers the event that takes a ship off its place: the event, the ship, who sent it, when.
+type DeliverFn = extern "C" fn(Address, Address, Address, f64);
+
+/// What a ship comes from.
+const SOURCE: usize = 0x3e0;
+/// In a traffic: X4's lock on what is to have a real ship there,
+const LOCK: usize = 0x18;
+/// and in each of these the runtime ID of the ship it has, 0: it has none yet (0x8be450),
+const HAS: usize = 0x48;
+/// and that X4 has taken the ship for one that was lost: it wants no other one.
+const IS_LOST: usize = 0x38;
+/// In X4's tree of what it keeps: the first word of a search (0x8bfb40). 0: there is nothing.
+const ROOT: usize = 8;
+/// X4's reason when it takes something away: no wreck, no killer.
+const REMOVED: u32 = 0xd;
+/// So many steps the traffic of a sector is off when it is everybody's again, as before a late join.
+const QUIET: u64 = 6;
+/// So many ships of one sector at most.
+const MOST: usize = 512;
+/// So near to a player a ship of the traffic can be seen, in metres.
+const SIGHT: f64 = 10_000.0;
+/// The domain of `SUM`, "X4CRAFTS".
+const DOMAIN: u64 = 0x5834_4352_4146_5453;
+
+/// X4's entry is ours: 'I stand'.
+static IS_OURS: AtomicBool = AtomicBool::new(false);
+/// Until which step the traffic of the sector at each place is off,
+static UNTIL: [AtomicU64; NAMED_MAX] = [const { AtomicU64::new(0) }; NAMED_MAX];
+/// and the last of them.
+static LAST: AtomicU64 = AtomicU64::new(0);
+/// The sector at each place was handed over and is not open yet: it has none of these ships. The same on every PC.
+static RESTS: [AtomicBool; NAMED_MAX] = [const { AtomicBool::new(false) }; NAMED_MAX];
+/// What X4 keeps, while a ship is made that may not be one of them.
+static HIDDEN: AtomicUsize = AtomicUsize::new(0);
+/// Sectors that were opened,
+static OPENED: AtomicU64 = AtomicU64::new(0);
+/// the ships of the traffic that ended in that step,
+static ENDED: AtomicU64 = AtomicU64::new(0);
+/// and made of their keys: the same on every PC.
+static SUM: AtomicU64 = AtomicU64::new(0);
+/// Those this PC alone had: all it has made since the sector had an owner.
+static ALONE: AtomicU64 = AtomicU64::new(0);
+/// Those that ended here as their sector was handed over,
+static RESTED: AtomicU64 = AtomicU64::new(0);
+/// and times X4 wanted one there before it was open.
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+/// The same for a highway's tunnel.
+static UNFILLED: AtomicU64 = AtomicU64::new(0);
+/// Those that ended in a player's sight as their sector was handed over,
+static SEEN_GO: AtomicU64 = AtomicU64::new(0);
+/// and as it opened.
+static SEEN_END: AtomicU64 = AtomicU64::new(0);
+/// Ships X4's traffic asked after that ended so, or were gone.
+static LET_GO: AtomicU64 = AtomicU64::new(0);
+/// There was no room for so many. Must be none.
+static FULL: AtomicU64 = AtomicU64::new(0);
+/// Times X4 wanted to take a ship off its place: in this PC's own sector, so it is killed;
+static TOLD: AtomicU64 = AtomicU64::new(0);
+/// in another PC's, so it stays;
+static KEPT: AtomicU64 = AtomicU64::new(0);
+/// or it was dead already, or as good as that.
+static DEAD: AtomicU64 = AtomicU64::new(0);
+/// Times one was to be made while another one was. Must be none: X4 has one thread for it.
+static TWICE: AtomicU64 = AtomicU64::new(0);
+/// Ships made anew though X4 kept some.
+static FRESH: AtomicU64 = AtomicU64::new(0);
+
+/// Another session begins.
+pub(super) fn forget() {
+    UNTIL.iter().chain([&LAST, &SUM]).for_each(|own| own.store(0, Relaxed));
+    RESTS.iter().for_each(|own| own.store(false, Relaxed));
+}
+
+/// X4's entry is ours from the first step on in which sectors may have owners.
+pub(crate) fn step_begin() {
+    if super::requested() && !IS_OURS.load(Relaxed) && image::mapped(DISPATCH_SLOT.rva) {
+        IS_OURS.store(patch::swap_entry(entry(), x4s(), code()), Relaxed);
+    }
+}
+
+/// It is X4's again.
+pub(crate) fn restore() -> bool {
+    !IS_OURS.swap(false, Relaxed) || patch::swap_entry(entry(), code(), x4s())
+}
+
+/// Where it stands.
+fn entry() -> Address {
+    image::address(DISPATCH_SLOT.rva)
+}
+
+/// What X4 has there.
+fn x4s() -> Address {
+    image::address(DISPATCH.rva)
+}
+
+/// What we have.
+fn code() -> Address {
+    Code::of::<DeliverFn>(deliver).address()
+}
+
+/// See `DeliverFn`.
+extern "C" fn deliver(event: Address, ship: Address, sender: Address, time: f64) {
+    if !stays(ship, sender)
+        && let Some(x4s) = x4s().as_c_fn::<DeliverFn>()
+    {
+        x4s(event, ship, sender, time);
+    }
+}
+
+/// X4 is about to take the live `ship` off its place, for use again. True: it must not.
+fn stays(ship: Address, sender: Address) -> bool {
+    if !super::requested()
+        || gate::boot_phase() != 3
+        || ship.is_null()
+        || ship != sender
+        || !is_traffics(ship)
+    {
+        return false;
+    }
+    if ship.offset(component::LIFECYCLE).load_plain::<u8>() != 0 {
+        count(&DEAD);
+        return true;
+    }
+    match decides(local::sector_key(ship.value())) {
+        // Asked for before the sector was opened: it is about to die (`opens`), and X4 would keep a dead one.
+        Decides::Everyone if is_quiet(ship) => count(&DEAD),
+        Decides::Everyone => return false,
+        Decides::Elsewhere => count(&KEPT),
+        Decides::Here => {
+            count(&TOLD);
+            leave::ends(ship, REMOVED); // should no word get through, it stays on every PC until `opens`
+        }
+    }
+    true
+}
+
+/// X4 makes a real ship of the traffic at `traffic` now, on the one thread it does that on (its tree has no lock). True: it may not take one it keeps, and `shows` has to follow.
+fn hides(traffic: Address) -> bool {
+    if !super::requested() || traffic.is_null() {
+        return false;
+    }
+    let zone = traffic.offset(mass_traffic_network::proposed::ZONE).load_plain::<Address>();
+    if zone.is_null() || decides(local::sector_key(zone.value())) == Decides::Everyone {
+        return false;
+    }
+    if HIDDEN.load(Relaxed) != 0 {
+        count(&TWICE);
+    }
+    let first = kept().load_plain::<usize>();
+    if first != 0 {
+        HIDDEN.store(first, Relaxed);
+        kept().store_plain(0_usize);
+        count(&FRESH);
+    }
+    first != 0
+}
+
+/// It is made.
+fn shows() {
+    kept().store_plain(HIDDEN.swap(0, Relaxed));
+}
+
+/// Where X4 begins to look for one it keeps.
+fn kept() -> Address {
+    image::address(SHIP_CACHE.rva).offset(ROOT)
+}
+
+/// The live `object` is a ship of the mass traffic.
+fn is_traffics(object: Address) -> bool {
+    let source = object.offset(SOURCE).load_plain::<Address>();
+    let its = image::address(mass_traffic_spawn_source::proposed::global::VTABLE.rva);
+    !source.is_null() && source.load_plain::<Address>() == its
+}
+
+/// The live `object` is a ship of the traffic. In the step its sector is handed over or opens it ends, and until then its owner
+/// alone may have it: what is counted there and is to be the same on every PC goes without it. MEASURED (near17-meet, 1,564 and
+/// test-meets-0517, second world, 1,084): the ships counted there were 132 | 128 and 137 | 135, more by just the owner's own
+/// police, in worlds that stayed in step.
+pub(super) fn ends_here(object: Address) -> bool {
+    pilot::is_ship(object) && is_traffics(object)
+}
+
+/// X4 wants a real ship of the traffic at `traffic` for its next step. True: it gets none yet, for the sector there was handed
+/// over and is not open.
+fn gives_none(traffic: Address) -> bool {
+    if !super::requested() || traffic.is_null() {
+        return false;
+    }
+    let zone = traffic.offset(mass_traffic_network::proposed::ZONE).load_plain::<Address>();
+    let is_so = !zone.is_null() && stands_at(zone);
+    REFUSED.fetch_add(is_so.into(), Relaxed);
+    is_so
+}
+
+/// The sector of the live `space` was handed over, and is not open.
+fn stands_at(space: Address) -> bool {
+    let place = PLAN.place_of(local::sector_key(space.value()));
+    place.is_some_and(|place| rests(place) && equal::is_standing(place))
+}
+
+/// X4 wants a ship for the tunnel of the live `highway` (highway_players/tunnel_fills). True: it gets none, for the sector
+/// there was handed over and is not open.
+pub(crate) fn is_unfilled(highway: Address) -> bool {
+    let is_so = super::requested() && stands_at(highway);
+    UNFILLED.fetch_add(is_so.into(), Relaxed);
+    is_so
+}
+
+/// The sector at `place` was handed over and is not open yet.
+pub(super) fn rests(place: usize) -> bool {
+    RESTS[place].load(Relaxed)
+}
+
+/// The live `ship` is one of the traffic's in a sector that has none for now: it ends, and nobody compares it.
+pub(super) fn is_over(ship: Address) -> bool {
+    let is_off = |place: usize| rests(place) || gate::tick() <= UNTIL[place].load(Relaxed);
+    is_traffics(ship) && PLAN.place_of(local::sector_key(ship.value())).is_some_and(is_off)
+}
+
+/// Every PC, in the step the sector at `place` is handed over and does not open yet, while it is everybody's, with the
+/// `objects` in it.
+pub(super) fn handed(place: usize, objects: &[Cell<u64>]) {
+    RESTS[place].store(true, Relaxed);
+    // Nobody has looked yet whether all have the same ones.
+    end_all(place, objects, &SEEN_GO, |_| {
+        count(&RESTED);
+        true
+    });
+}
+
+/// Every PC, in the step the sector at `place` is everybody's again, with the `objects` in it.
+pub(super) fn opens(place: usize, objects: &[Cell<u64>]) {
+    count(&OPENED);
+    end_all(place, objects, &SEEN_END, |key| {
+        if key == 0 {
+            count(&ALONE);
+        } else {
+            count(&ENDED);
+            SUM.store(lockstep::seed(SUM.load(Relaxed) ^ DOMAIN, gate::tick(), key, 0, 0, 0), Relaxed);
+        }
+        key == 0
+    });
+    RESTS[place].store(false, Relaxed);
+    let until = gate::tick() + QUIET;
+    UNTIL[place].store(until, Relaxed);
+    LAST.store(until, Relaxed);
+    quotas::opens(objects);
+}
+
+/// All ships of the traffic among the `objects` of a sector that is everybody's end now. `is_by_some` gets the key of each, 0:
+/// this PC alone has it, and says whether not every PC may do the same. `seen` counts those in a player's sight.
+fn end_all(place: usize, objects: &[Cell<u64>], seen: &AtomicU64, is_by_some: impl Fn(u64) -> bool) {
+    let mut all = [(0_u64, 0_u64); MOST];
+    let mut used = 0;
+    for runtime in objects.iter().map(Cell::get) {
+        let ship = registry::find(runtime).map(Address::of).filter(|&own| pilot::is_ship(own));
+        if ship.is_some_and(is_traffics) {
+            match all.get_mut(used) {
+                Some(free) => *free = (leave::key_of(runtime).unwrap_or(0), runtime),
+                None => count(&FULL),
+            }
+            used += 1;
+        }
+    }
+    // X4 lists them in another order on every PC.
+    let all = &mut all[..used.min(MOST)];
+    all.sort_unstable();
+    lets_go(place, |runtime| all.iter().any(|&(_, own)| own == runtime));
+    for &(key, runtime) in &*all {
+        let Some(ship) = registry::find(runtime).map(Address::of) else { continue };
+        seen.fetch_add(is_in_sight(ship).into(), Relaxed);
+        if is_by_some(key) {
+            local::by_some(|| leave::ends(ship, REMOVED));
+        } else {
+            leave::ends(ship, REMOVED);
+        }
+    }
+}
+
+/// X4's traffic in the sector at `place` asks no longer after the ships that end now (`ends`, by runtime ID), nor after those that
+/// are gone: one that is dead was shot down for it.
+fn lets_go(place: usize, ends: impl Fn(u64) -> bool) {
+    let Some(sector) = PLAN.named(place).and_then(|(key, _)| leave::here(key)) else { return };
+    let is_dead = |runtime: u64| registry::find(runtime).map(Address::of).is_none_or(is_lost);
+    let is_gone = |runtime: u64| ends(runtime) || is_dead(runtime);
+    for own in traffic::all_under(sector) {
+        let many = X4Lock::at(own.offset(LOCK)).plain(|| forgets(own, is_gone));
+        LET_GO.fetch_add(many, Relaxed);
+    }
+}
+
+/// X4's own words for a `ship` that is lost, as it stands in 0x8be450.
+fn is_lost(ship: Address) -> bool {
+    ship.offset(component::PARENT.offset).load_plain::<usize>() == 0 || !built::stands(ship)
+}
+
+/// The `traffic` has none of the ships any longer that are gone (`is_gone`, by runtime ID), and wants one in the place of each. So
+/// many it had.
+pub(super) fn forgets(traffic: Address, is_gone: impl Fn(u64) -> bool) -> u64 {
+    let mut many = 0;
+    for own in gives::nodes_of(traffic.offset(mass_traffic_object::proposed::PENDING)) {
+        let has = own.offset(HAS);
+        let runtime = has.load_plain::<u64>();
+        if runtime != 0 && own.offset(IS_LOST).load_plain::<u8>() == 0 && is_gone(runtime) {
+            has.store_plain(0_u64);
+            many += 1;
+        }
+    }
+    many
+}
+
+/// A player's ship is so near to the live `ship`.
+fn is_in_sight(ship: Address) -> bool {
+    let Some(sector) = local::sector_of(ship.value()) else { return false };
+    let Some(here) = share::place_in(ship, sector) else { return false };
+    let is_near = |there| share::distance(here, there) < SIGHT * SIGHT;
+    equal::with_players()
+        .filter(|own| local::sector_of(own.value()) == Some(sector))
+        .any(|own| share::place_in(own, sector).is_some_and(is_near))
+}
+
+/// Any thread of a step: the traffic is off in it where the live `object`, a zone or what is in one, is. The same on every PC.
+pub(crate) fn is_quiet(object: Address) -> bool {
+    let (last, tick) = (LAST.load(Relaxed), gate::tick());
+    if last == 0 || object.is_null() || tick > last {
+        return false;
+    }
+    let place = PLAN.place_of(local::sector_key(object.value()));
+    place.is_some_and(|place| tick <= UNTIL[place].load(Relaxed))
+}
+
+/// The places of the sectors whose traffic is off in this step and no longer in the next one.
+pub(super) fn last_off() -> impl Iterator<Item = usize> {
+    let tick = gate::tick();
+    let some = if (1..=LAST.load(Relaxed)).contains(&tick) { NAMED_MAX } else { 0 };
+    (0..some).filter(move |&place| UNTIL[place].load(Relaxed) == tick)
+}
+
+/// The part of the `PERF_MORE` row.
+pub(super) fn fields(row: &mut Row<'_>) {
+    row.u64("sown_cf_ours", IS_OURS.load(Relaxed).into());
+    for (name, value) in [
+        ("sown_cf_opened", &OPENED),
+        ("sown_cf_ended", &ENDED),
+        ("sown_cf_alone", &ALONE),
+        ("sown_cf_rested", &RESTED),
+        ("sown_cf_refused", &REFUSED),
+        ("sown_cf_seen_go", &SEEN_GO),
+        ("sown_cf_seen_end", &SEEN_END),
+        ("sown_cf_full", &FULL),
+        ("sown_cf_told", &TOLD),
+        ("sown_cf_kept", &KEPT),
+        ("sown_cf_dead", &DEAD),
+        ("sown_cf_twice", &TWICE),
+        ("sown_cf_fresh", &FRESH),
+    ] {
+        row.u64(name, value.load(Relaxed));
+    }
+    row.hex64("sown_cf_sum", SUM.load(Relaxed));
+}
+
+/// Into the row of the players' hands, for its own is full.
+pub(super) fn hands_fields(row: &mut Row<'_>) {
+    row.u64("sown_cf_let_go", LET_GO.load(Relaxed));
+    row.u64("sown_cf_fills", tunnel_fills::armed());
+    row.u64("sown_cf_unfilled", UNFILLED.load(Relaxed));
+}
+
+/// What C asks: the traffic's own checks (determinism/attention/traffic_rows) and where X4 makes a real ship
+/// (determinism/random/spawn_rng).
+mod to_c {
+    use x4::Address;
+
+    x4::c_api_function! { [] x4sown craft_quiet(zone: Address) -> i32 = i32::from(super::is_quiet(zone)) }
+    x4::c_api_function! { [] x4sown craft_gives_none(traffic: Address) -> i32 =
+    i32::from(super::gives_none(traffic)) }
+    x4::c_api_function! { [] x4sown craft_hides(traffic: Address) -> i32 = i32::from(super::hides(traffic)) }
+    x4::c_api_function! { [] x4sown craft_shows() = super::shows() }
+}

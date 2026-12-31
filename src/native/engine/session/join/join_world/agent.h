@@ -70,10 +70,14 @@ static unsigned char *join_nav_agent(const unsigned char *object) {
 }
 /* the Agent's motion solver (0: it never stepped a steering or spline model) */
 #define JOIN_AGENT_SOLVER 0xf80u
-/* AGTT: the Agent's times its load resets and AGENT does not carry: its load time, its last travel mode
- * decision and the last one it posted. A loaded Agent decided at once. Status agtt=written:equal:missing. */
+/* AGTT: what AGENT does not carry. The Agent's times its load resets: its load time, its last travel mode
+ * decision and the last one it posted; a loaded Agent decided at once. And how a script told the ship to fly:
+ * a ship of another PC's sector has its orders there alone. Status agtt=written:equal:missing. */
 /* in Rust: x4 facts (port_tail_join.facts), read by c_api.rs agtt_at */
 static const unsigned join_agtt_at[JOIN_AGTT_FIELDS] = {0x658u, 0xf40u, 0xf38u};
+/* in Rust: x4 facts (port_tail_join.facts), read by c_api.rs agtt_fly_at and agtt_flag_at */
+#define JOIN_AGTT_FLY_AT 0xf68u
+static const unsigned join_agtt_flag_at[JOIN_AGTT_WAY] = {0xf32u, 0xf78u, 0xf59u, 0xf5au, 0xf5bu};
 /* in Rust: session/join/join_world/state.rs */
 static uint64_t join_agtt_written, join_agtt_equal, join_agtt_missing;
 static uint32_t join_agtt_capn;
@@ -320,6 +324,14 @@ static int join_agtt_push(join_tables *t, const unsigned char *agent, uint64_t p
     for (unsigned k = 0; k < JOIN_AGTT_FIELDS; k++) {
         if (join_agtt_at[k] && !join_read(agent + join_agtt_at[k], &r.v[k], 8)) {
             r.v[k] = 0;
+        }
+    }
+    if (!join_read(agent + JOIN_AGTT_FLY_AT, &r.fly, 4)) {
+        r.fly = 0;
+    }
+    for (unsigned k = 0; k < JOIN_AGTT_WAY; k++) {
+        if (!join_read(agent + join_agtt_flag_at[k], &r.flag[k], 1)) {
+            r.flag[k] = 0;
         }
     }
     return JOIN_PUSH(t->agtt, t->nagtt, join_agtt_capn, r) &&

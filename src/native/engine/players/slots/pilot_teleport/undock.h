@@ -60,6 +60,18 @@ static int ptele_below(const unsigned char *c, const unsigned char *above) {
     }
     return 0;
 }
+/* In a sector one PC works out the way aboard waits for the word of the slot's own PC
+ * (perf/sector_owner/key_aboard.rs). 1: now; 0: every PC does it in the step of a record. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_key_now(uint32_t slot, void *player, void *ship);
+#else
+static int32_t x4sown_key_now(uint32_t slot, void *player, void *ship) {
+    (void)slot;
+    (void)player;
+    (void)ship;
+    return 1;
+}
+#endif
 /* Slot k's UNDOCK on foot, from its replayed record (pilot_death.h pvehk_home_key, in slot k's scope or
  * none): 1 always (the key is this module's). */
 static int ptele_undock_key(unsigned k) {
@@ -97,7 +109,9 @@ static int ptele_undock_key(unsigned k) {
                 ptele_notice(*(void **)(X4B(pnat_base, PTELE_NOTICE_OWNER)), 0xd3u, 8u, 0x4du,
                              X4B(pnat_base, PTELE_NOTICE_DATA));
             }
-            (void)ptele_teleport_to(s->player, ship, 0, 1, 0, 1, now, NULL, NULL, 0);
+            if (x4sown_key_now(k, s->player, ship)) {
+                (void)ptele_teleport_to(s->player, ship, 0, 1, 0, 1, now, NULL, NULL, 0);
+            }
         }
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
                                                                  : EXCEPTION_CONTINUE_SEARCH) {

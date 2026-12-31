@@ -8,6 +8,7 @@ use super::events_verify::verify_event;
 use super::managers_read::read_raw_offers;
 use super::missions_apply::apply_mission;
 use super::missions_arm;
+use super::offers_log;
 use super::references_encode::{encode_own, encode_reference};
 use super::references_resolve::{Resolved, resolve_reference};
 use super::rows_write::write_rows_text;
@@ -18,8 +19,8 @@ use super::types::{C_START, RAW_OFFERS_MAX, REF};
 
 /// gate.ui_missions_frame's buffer (C's `char out[96]`).
 const FRAME_BYTES: usize = 96;
-/// gate.ui_missions_state's buffer (C's `char out[128]`).
-const STATE_BYTES: usize = 128;
+/// gate.ui_missions_state's buffer (C's `char out[128]`, and room for `offers_log`).
+const STATE_BYTES: usize = 128 + 768;
 /// gate.ui_missions_status's buffer (C's `char out[512]`).
 const STATUS_BYTES: usize = 768;
 /// gate.ui_missions_rows's buffer (C's `char out[2048]`).
@@ -232,11 +233,12 @@ pub fn ui_missions_frame(lua: &mut Lua) -> i32 {
     push_text_or_nil(lua, &out, n)
 }
 
-/// gate.ui_missions_state(): the managers' counts, a row only (not in the receipt).
+/// gate.ui_missions_state(): the managers' counts and which offers they are, a row only (not in the receipt).
 pub fn ui_missions_state(lua: &mut Lua) -> i32 {
     let mut out = [0u8; STATE_BYTES];
     let n = if c_api::accept_ui() != 0 && STATE.armed.is_set() {
-        write_state(&mut Row::begin(&mut out))
+        let n = write_state(&mut Row::begin(&mut out));
+        offers_log::append(&mut out, n)
     } else {
         0
     };

@@ -178,7 +178,10 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {0x7e5404u, 0x3e1d00u, RC_XS, {0, 0, 0} RC_PAD_ZERO}, /* and the ship he steers from elsewhere */
         {0x82f207u, 0x83ef20u, RC_TRAFFIC_PASS, {0, 0, 0} RC_PAD_ZERO}, /* a zone's traffic: is a player near */
         {0x8c0b0bu, 0x83ef20u, RC_TRAFFIC_PASS, {0, 0, 0} RC_PAD_ZERO}, /* the same in the traffic task */
-        {0x8987a0u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* a repair begins: the part's box -> its ship */
+        {0x8987a0u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* a repair: the part's box -> its ship */
+        {0x83cef7u, 0x7d3030u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* a trade's traffic: the seller's place */
+        {0x83cf71u, 0x7d3030u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* and the buyer */
+        {0x11ef548u, 0x7d3030u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* a docked ship's place put right */
         {0x7870f3u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place: tried, sector -> zone */
         {0x78721cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place: found, zone -> sector */
         {0xc7304du, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place: reserved, sector -> zone */
@@ -676,7 +679,20 @@ static const rc_pin_t rc_pins[RC_PINS] = {
         /* The repair drones' behaviour: the call, and what is done with its answer. */
         {0x89878bu, 0x45u, RC_POLICY RC_PADS_ZERO,
          "3097e5390840e340390a0d1b12ee334b93b5391eb3bd83e55dbb1a55f8ba692e"},
-        /* The places scripts ask about: each call with the loading of its arguments (calls 104..136). */
+        /* A docked ship's place for a trade's traffic: the two calls, the third, 0x7d3030's own way, the bay's place. */
+        {0x83cec2u, 0x62u, RC_POLICY RC_PADS_ZERO,
+         "049a5eb810c4145b3f49c6be1d75fbe9fc6088142e4281ed6c3e1e8e8f6cbc4c"},
+        {0x83cf26u, 0x66u, RC_POLICY RC_PADS_ZERO,
+         "26876410e3b1da4bbb1e90490496e12ba533bc3d778e89a051ec311b90663cd0"},
+        {0x11ef538u, 0x23u, RC_POLICY RC_PADS_ZERO,
+         "3650ee5f7b3edc798940eca06b3bfd36c28d9a99868446123f7c8694c23bcc39"},
+        {0x7d3030u, 0x9eu, RC_POLICY RC_PADS_ZERO,
+         "67ced62c3b28e5883be6b6260cdcbb068a47093cf942197dc65c2aa44ccaa040"},
+        {0x53f280u, 0x4cu, RC_POLICY RC_PADS_ZERO,
+         "f2939f6bbf7e937e9202d1064b21939aac755005716565f87234eec19058d416"},
+        {0x53f627u, 0x109u, RC_POLICY RC_PADS_ZERO,
+         "a8e443475f474be870cd4ad6fd3e1063d8acdccee8b3057860874127f3050c10"},
+        /* The places scripts ask about: each call with the loading of its arguments (calls 107..139). */
         {0x7870e6u, 0x12u, RC_POLICY RC_PADS_ZERO,
          "6670126044850734b29c7557ade793650b22de7d51607a4730f2cc1a2a991c41"},
         {0x78720fu, 0x1du, RC_POLICY RC_PADS_ZERO,

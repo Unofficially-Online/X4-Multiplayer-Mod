@@ -37,10 +37,20 @@ static join_bullet_rec join_bullet_scratch;
  * of another shop lays the same table at another place, so the sender's own RVA is one of its own only.
  * list: their (offset/8)<<1 | image, in offset order. Returns the count, cap+1 when they do not fit,
  * cap+2 at a place the map does not know (the data past that point stays raw). Without a list: only
- * normalized, an unknown place as X4_NO_RVA. */
-static uint32_t join_relative(unsigned char *data, size_t n, uintptr_t self, uint32_t *list, uint32_t cap) {
+ * normalized, an unknown place as X4_NO_RVA. words: a bit for each qword that is to be looked at
+ * (join_solver_addresses); NULL: all. */
+static uint32_t join_relative(unsigned char *data, size_t n, uintptr_t self, uint32_t *list, uint32_t cap,
+                              const uint64_t *words) {
     uint32_t count = 0;
     for (size_t at = 0; at + 8u <= n; at += 8) {
+        if (words) {
+            const uint64_t left = words[at / 512u] >> (at / 8u % 64u);
+            if (!left) {
+                at |= 504u; /* none in the rest of its block */
+                continue;
+            }
+            at += 8u * (size_t)__builtin_ctzll(left);
+        }
         uint64_t q;
         memcpy(&q, data + at, 8);
         uint32_t in_image = 0;
@@ -216,25 +226,104 @@ static int join_low_heapish(uint64_t q) {
     }
     return 0;
 }
-/* The solver block's only addresses of other memory: the lists {begin, end, capacity} of its switched controllers, two
- * an axis. X4 builds the same motion of three axes at +0x6a00, +0xb800 and +0x12cd0, and four of one axis at +0x3e0,
- * +0x42e8, +0x105e0 and +0x17ad0: 26 lists. X4 keeps the roots of a curve there, and empties the list before each search:
- * no state, and each PC's own, there or not (the Rust twin says what was measured). So all their words are marked,
- * whatever they are. */
-static int join_solver_list_word(unsigned at) {
+/* The solver block's addresses of other memory: the lists {begin, end, capacity} of its axes, two an axis. X4 builds
+ * motions of three axes at +0x6a00, +0xb800 and +0x12cd0 and of one axis at +0x3e0, +0x42e8, +0x105e0 and +0x17ad0, and
+ * more axes in the first six: 94 lists (the Rust twin says by what they are known). X4 keeps the roots of a curve there,
+ * and empties the list before each search: no state, and each PC's own, there or not. So all their words are marked,
+ * whatever they are. A bit for each of these words. */
+#define JOIN_SOLVER_BLOCKS ((JOIN_SOLVER_BYTES + 511u) / 512u)
+static void join_solver_listed(uint64_t words[JOIN_SOLVER_BLOCKS]) {
     static const struct {
-        uint32_t list, axes;
-    } first[7] = {{0x81c8u, 3u},  {0xcfc8u, 3u},  {0x14498u, 3u}, {0xe28u, 1u},
-                  {0x4d30u, 1u}, {0x11028u, 1u}, {0x18518u, 1u}};
-    for (unsigned k = 0; k < 7u; k++) {
+        uint32_t axis, axes, apart;
+    } first[21] = {{0x420u, 1u, 0x4f0u},   {0xb30u, 1u, 0x4f0u},   {0x1bd8u, 3u, 0x4f0u},  {0x3050u, 3u, 0x4f0u},
+                   {0x4328u, 1u, 0x4f0u},  {0x4a38u, 1u, 0x4f0u},  {0x5890u, 3u, 0x4f0u},  {0x6a50u, 3u, 0x4f0u},
+                   {0x7ed0u, 3u, 0x4f0u},  {0xa2f0u, 3u, 0x708u},  {0xb850u, 3u, 0x4f0u},  {0xccd0u, 3u, 0x4f0u},
+                   {0xf0f0u, 3u, 0x708u},  {0x10620u, 1u, 0x4f0u}, {0x10d30u, 1u, 0x4f0u}, {0x11b60u, 3u, 0x4f0u},
+                   {0x12d20u, 3u, 0x4f0u}, {0x141a0u, 3u, 0x4f0u}, {0x165c0u, 3u, 0x708u}, {0x17b10u, 1u, 0x4f0u},
+                   {0x18220u, 1u, 0x4f0u}};
+    for (unsigned k = 0; k < 21u; k++) {
         for (unsigned axis = 0; axis < first[k].axes; axis++) {
-            const uint32_t behind = at - (first[k].list + axis * 0x4f0u);
-            if (behind < 24u || behind - 0x1b0u < 24u) {
-                return 1;
+            for (unsigned n = 0; n < 6u; n++) { /* {begin, end, capacity} of both */
+                const uint32_t word =
+                        (first[k].axis + axis * first[k].apart + 0x2f8u + n / 3u * 0x1b0u) / 8u + n % 3u;
+                words[word / 64u] |= 1ull << (word % 64u);
             }
         }
     }
-    return 0;
+}
+/* What the first controller keeps of the curve a ship flew along last: where X4's model has that curve and the next one, two
+ * addresses; the path it made of them, a list; and what it knows of that path, another. Why they are no state, and when the path
+ * is one: the Rust twin. A bit for each of these words, those of the path only where the model, `kind`, flies no curve. */
+#define JOIN_SOLVER_CURVE 0x1750u
+#define JOIN_SOLVER_PATH 0x1770u
+#define JOIN_SOLVER_KNOWN 0x17a8u
+static void join_solver_curved(uint64_t words[JOIN_SOLVER_BLOCKS], uint32_t kind) {
+    static const uint32_t own[8] = {JOIN_SOLVER_CURVE,      JOIN_SOLVER_CURVE + 8u, JOIN_SOLVER_KNOWN,
+                                    JOIN_SOLVER_KNOWN + 8u, JOIN_SOLVER_KNOWN + 16u, JOIN_SOLVER_PATH,
+                                    JOIN_SOLVER_PATH + 8u,  JOIN_SOLVER_PATH + 16u};
+    for (unsigned n = 0; n < (kind == JOIN_SPLINE_VTABLE ? 5u : 8u); n++) {
+        words[own[n] / 512u] |= 1ull << (own[n] / 8u % 64u);
+    }
+}
+static void join_solver_span(uint64_t words[JOIN_SOLVER_BLOCKS], uint32_t from, uint32_t to) {
+    for (; from < to; from += 8u) {
+        words[from / 512u] |= 1ull << (from / 8u % 64u);
+    }
+}
+/* The places where X4 keeps numbers and nothing else: its motions, but for their classes, their pointers to themselves and the
+ * lists. What stands there is told as the number it is, whatever it looks like. Why, and how it is known: the Rust twin. A bit
+ * for each of these words. */
+static const uint64_t *join_solver_numbers(void) {
+    static const uint32_t one[4] = {0x3e0u, 0x42e8u, 0x105e0u, 0x17ad0u}, three[3] = {0x6a00u, 0xb800u, 0x12cd0u},
+                          more[4] = {0x1b98u, 0x3010u, 0x5850u, 0x11b20u},
+                          of_one[3][2] = {{0x10u, 0x710u}, {0x718u, 0x12c0u}, {0x12c8u, 0x1370u}},
+                          of_three[6][2] = {{0x10u, 0x1480u},   {0x1488u, 0x36c8u}, {0x36d0u, 0x3848u},
+                                            {0x38c0u, 0x3fc0u}, {0x3fc8u, 0x46c8u}, {0x46d0u, 0x4dd0u}};
+    static uint64_t words[JOIN_SOLVER_BLOCKS];
+    static int is_made;
+    if (!is_made) {
+        uint64_t listed[JOIN_SOLVER_BLOCKS] = {0};
+        for (unsigned n = 0; n < 12u; n++) {
+            join_solver_span(words, one[n / 3u] + of_one[n % 3u][0], one[n / 3u] + of_one[n % 3u][1]);
+        }
+        for (unsigned n = 0; n < 18u; n++) {
+            join_solver_span(words, three[n / 6u] + of_three[n % 6u][0], three[n / 6u] + of_three[n % 6u][1]);
+        }
+        for (unsigned n = 0; n < 4u; n++) {
+            join_solver_span(words, more[n], more[n] + 0x1008u);
+        }
+        join_solver_listed(listed);
+        for (unsigned block = 0; block < JOIN_SOLVER_BLOCKS; block++) {
+            words[block] &= ~listed[block];
+        }
+        is_made = 1;
+    }
+    return words;
+}
+/* Since the start, as the Rust twin counts them: words in no list that are marked, and where the last one stood; solvers with the
+ * address of a curve, and those where this process has no memory there any more; numbers that look like an address of ours. */
+static struct {
+    uint64_t strays, stray_at, curves, gone, numbers;
+} join_solver_met;
+static void join_solver_meet(uint32_t at, uint64_t q, int own, int is_listed) {
+    if (own && !is_listed && at - JOIN_SOLVER_PATH >= 24u) {
+        join_solver_met.strays++;
+        join_solver_met.stray_at = at;
+    }
+    if (at == JOIN_SOLVER_CURVE && q) {
+        join_solver_met.curves++;
+        join_solver_met.gone += !own;
+    }
+}
+/* A bit for each qword of a solver that can be an address: above 0 and in the process's own half, where X4's image
+ * and every heap lie. Most of a solver are zeros and double floats, which are neither. Each of its 12,780 qwords was
+ * asked for its place in the 94 lists before. */
+static void join_solver_addresses(const unsigned char *data, uint64_t words[JOIN_SOLVER_BLOCKS]) {
+    for (size_t at = 0; at + 8u <= JOIN_SOLVER_BYTES; at += 8) {
+        uint64_t q;
+        memcpy(&q, data + at, 8);
+        words[at / 512u] |= (uint64_t)(q - 1u < 0x7fffffffffffull) << (at / 8u % 64u);
+    }
 }
 /* Two small numbers (each below 64 Ki: a pair of turn counters) or packed flags (every byte 0 or 1) that read
  * as an address above 4 GiB: (0, 1) is 0x100000000, and memory may lie there. Such a word outside the lists is
@@ -242,17 +331,39 @@ static int join_solver_list_word(unsigned at) {
 static int join_solver_number(uint64_t q) {
     return (!(q & 0xffff0000u) && !(q >> 48)) || !(q & 0xfefefefefefefefeull);
 }
+/* This process has memory at q; below 4 GiB only where `low`. */
+static int join_solver_ours(uint64_t q, int low) {
+    return (JOIN_HEAPISH(q) && join_mapped(q)) || (low && join_low_heapish(q) && join_mapped_low(q));
+}
+/* No number (join_solver_numbers) stays in `words`; those that would have been marked are counted. */
+static void join_solver_leave_numbers(const unsigned char *data, uint64_t words[JOIN_SOLVER_BLOCKS], int low) {
+    const uint64_t *const numbers = join_solver_numbers();
+    for (unsigned block = 0; block < JOIN_SOLVER_BLOCKS; block++) {
+        for (uint64_t left = words[block] & numbers[block]; left; left &= left - 1u) {
+            uint64_t q;
+            memcpy(&q, data + 512u * block + 8u * (unsigned)__builtin_ctzll(left), 8);
+            join_solver_met.numbers += !(JOIN_HEAPISH(q) && join_solver_number(q)) && join_solver_ours(q, low);
+        }
+        words[block] &= ~numbers[block];
+    }
+}
 /* A solver block's bytes into r: its pointers into itself or the image made relative and listed, every
  * address of this process's memory marked JOIN_SOLVER_HEAP (version 12; below 4 GiB too under Wine);
  * JOIN_SOLVER_OVERFLOW and the bytes raw when the list does not fit, JOIN_SOLVER_UNKNOWN when it names
  * a place of X4 the map does not know. solver_mapped counts the addresses, not the empty words of the
- * axis lists, which are marked, too. 0: unreadable. */
+ * axis lists and of the curve, which are marked, too; r->kind is the ship's model. What stands where X4 keeps
+ * numbers (join_solver_numbers) rides as it is. 0: unreadable. */
 static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
     if (!join_read(solver, r->data, JOIN_SOLVER_BYTES)) {
         return 0;
     }
-    const uint32_t count =
-            join_relative(r->data, JOIN_SOLVER_BYTES, (uintptr_t)solver, r->pointer, JOIN_SOLVER_POINTERS);
+    uint64_t words[JOIN_SOLVER_BLOCKS] = {0}, listed[JOIN_SOLVER_BLOCKS] = {0};
+    join_solver_addresses(r->data, words);
+    join_mapped_lo = join_mapped_hi = join_private_lo = join_private_hi = 0;
+    const int low = join_low_heap_on();
+    join_solver_leave_numbers(r->data, words, low);
+    const uint32_t count = join_relative(r->data, JOIN_SOLVER_BYTES, (uintptr_t)solver, r->pointer,
+                                         JOIN_SOLVER_POINTERS, words);
     if (count > JOIN_SOLVER_POINTERS) {
         const int unknown = count > JOIN_SOLVER_POINTERS + 1u;
         r->flags |= unknown ? JOIN_SOLVER_UNKNOWN : JOIN_SOLVER_OVERFLOW;
@@ -261,27 +372,29 @@ static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
         join_read(solver, r->data, JOIN_SOLVER_BYTES);
     } else {
         r->pointers = count;
-        join_mapped_lo = join_mapped_hi = join_private_lo = join_private_hi = 0;
-        const int low = join_low_heap_on();
-        uint32_t k = 0;
-        for (unsigned at = 0; at + 8u <= JOIN_SOLVER_BYTES; at += 8) {
-            if (k < count && (r->pointer[k] >> 1) * 8u == at) {
-                /* a listed qword: an offset or an RVA now, not an address */
-                ++k;
-                continue;
-            }
-            uint64_t q;
-            memcpy(&q, r->data + at, 8);
-            const int listed = join_solver_list_word(at);
-            if (JOIN_HEAPISH(q) && join_solver_number(q) && !listed) {
-                continue;
-            }
-            const int own =
-                    (JOIN_HEAPISH(q) && join_mapped(q)) || (low && join_low_heapish(q) && join_mapped_low(q));
-            if (own || listed) {
-                q = JOIN_SOLVER_HEAP;
-                memcpy(r->data + at, &q, 8);
-                join_cap.solver_mapped += own != 0;
+        join_solver_listed(listed);
+        join_solver_curved(listed, r->kind);
+        for (uint32_t k = 0; k < count; k++) { /* an offset or an RVA now, not an address */
+            const uint32_t word = r->pointer[k] >> 1;
+            words[word / 64u] &= ~(1ull << (word % 64u));
+            listed[word / 64u] &= ~(1ull << (word % 64u));
+        }
+        for (unsigned block = 0; block < JOIN_SOLVER_BLOCKS; block++) {
+            for (uint64_t left = words[block] | listed[block]; left; left &= left - 1u) {
+                const unsigned bit = (unsigned)__builtin_ctzll(left), at = 512u * block + 8u * bit;
+                const int is_listed = (int)(listed[block] >> bit & 1u);
+                uint64_t q;
+                memcpy(&q, r->data + at, 8);
+                if (JOIN_HEAPISH(q) && join_solver_number(q) && !is_listed) {
+                    continue;
+                }
+                const int own = join_solver_ours(q, low);
+                join_solver_meet(at, q, own, is_listed);
+                if (own || is_listed) {
+                    q = JOIN_SOLVER_HEAP;
+                    memcpy(r->data + at, &q, 8);
+                    join_cap.solver_mapped += own != 0;
+                }
             }
         }
     }
@@ -304,7 +417,7 @@ static int join_capture_solver(join_tables *t, const unsigned char *agent, uint6
         return 1;
     }
     join_solver_rec *r = &join_solver_scratch;
-    memset(r, 0, sizeof(*r));
+    memset(r, 0, offsetof(join_solver_rec, data)); /* the block is read whole, or not at all */
     r->portable = portable;
     r->kind = kind;
     r->flags = active ? JOIN_SOLVER_ACTIVE : 0u;
@@ -445,7 +558,7 @@ static void join_capture_bullet(join_tables *t, unsigned char *child, uint32_t s
         const size_t bytes = vtable == (uintptr_t)X4P(JOIN_BULLET_LINEAR) ? JOIN_BULLET_MOTION : 0x60u;
         r->motion_kind = (uint32_t)(X4R(vtable));
         if (join_read(motion, r->motion, bytes)) {
-            (void)join_relative(r->motion, bytes, (uintptr_t)motion, NULL, 0);
+            (void)join_relative(r->motion, bytes, (uintptr_t)motion, NULL, 0, NULL);
             if (r->motion_kind == JOIN_BULLET_SCALE) {
                 r->flags |= join_bullet_beam(motion, r->motion);
             }
@@ -453,7 +566,7 @@ static void join_capture_bullet(join_tables *t, unsigned char *child, uint32_t s
             memset(r->motion, 0, sizeof(r->motion));
         }
     }
-    (void)join_relative(r->bullet, JOIN_BULLET_BYTES, (uintptr_t)child, NULL, 0);
+    (void)join_relative(r->bullet, JOIN_BULLET_BYTES, (uintptr_t)child, NULL, 0, NULL);
     if (!JOIN_PUSH(t->bullet, t->nbullet, *cap, *r)) {
         ++join_cap.bullet_fault;
     }

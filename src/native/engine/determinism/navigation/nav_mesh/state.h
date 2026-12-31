@@ -53,17 +53,38 @@ static HANDLE nmesh_open; /* manual reset; signaled = builds may run */
  * this client's report (the take of the latest build that reached its release wait here) and every slot's
  * latest report. */
 #define NMESH_AGREE_BYTES 4u
+#define NMESH_HOLDS 0x80000000u /* in such a report, 'apart': X4's thread has a plan in hand there */
 /* Ticks: a build not agreed by T + max(K, cap) is released there, and a client that is not done stands until it is.
  * Eight minutes at 75 steps a second: at 900 (30 s) one slow disk made everybody stand, and the relay dropped that
  * player. */
 #define NMESH_AGREE_CAP 36000u
-static int nmesh_agreed; /* set before arming */
+#define NMESH_APART 2 /* 'agreed' where the PCs may ask for different plans (agreed.h) */
+static int nmesh_agreed; /* set before arming; 0: 'model' */
 static uint64_t nmesh_ag_take, nmesh_ready_take, nmesh_slot_ready[GATE_CLIENTS_MAX];
-static uint8_t nmesh_slot_seen[GATE_CLIENTS_MAX];
+static uint8_t nmesh_slot_seen[GATE_CLIENTS_MAX], nmesh_slot_holds[GATE_CLIENTS_MAX];
 /* The agreement's status counters. */
 static uint64_t nmesh_agreements, nmesh_agree_wait, nmesh_agree_max_wait, nmesh_agree_capped,
         nmesh_agree_unheard, nmesh_agree_admissions, nmesh_agree_reports, nmesh_agree_flushed;
 static unsigned nmesh_agree_silent;
+/* Plans of a sector one PC works out for all, and those of them the join waited for, as one of everybody's was next. */
+static uint64_t nmesh_owned_builds, nmesh_owned_first;
+/* Those of a sector that was about to be everybody's, and how many of them a join waited for at T + K. */
+static uint64_t nmesh_shared_builds, nmesh_shared_late;
+/* Plans one PC had in hand as its own when their sector was handed over or opened: agreed on from that step on (owned.h). */
+static uint64_t nmesh_handed;
+/* Whose turn it is (in_turn.h), under the lock: everybody's plans are under way (`common_run`), or they wait
+ * since the step `shut` (0: they do not) until every PC has said that it has none in hand (`opens`). */
+static int nmesh_common_run, nmesh_opens;
+static uint64_t nmesh_shut;
+/* The one in hand that this PC took as its own, whatever has become of its sector since; 0: none. The main thread's. */
+static uint64_t nmesh_own_in_hand;
+/* So often they waited, so many steps in all and at most, and so often one PC never said it. The same on every PC. */
+static uint64_t nmesh_shuts, nmesh_shut_steps, nmesh_shut_most, nmesh_shut_capped;
+/* Of those, how many wait for their turn, and how often one was made to (in_turn.h). */
+static unsigned nmesh_asides;
+static uint64_t nmesh_set_asides, nmesh_aside_skipped; /* and joins before which the thread did not stand */
+static uint64_t nmesh_aside_full; /* one stayed in X4's set, there was no room for it: goal 0 */
+static uint64_t nmesh_asides_back, nmesh_asides_dropped; /* given back to X4, and wanted by nobody by then */
 /* Status counters, under the lock: the build ones by the cache's thread, the join ones by the main thread. */
 static uint64_t nmesh_generated, nmesh_regenerated, nmesh_join_builds, nmesh_free_builds, nmesh_waited,
         nmesh_deferrals, nmesh_held_deferred, nmesh_joins, nmesh_join_passes, nmesh_join_us,
@@ -110,4 +131,6 @@ static nmesh_hier_fn nmesh_hier_call;
 static nmesh_gtr_fn nmesh_gtr_call;
 static nmesh_part_pose_fn nmesh_part_pose_call;
 static nmesh_node_fn nmesh_node_call;
+static nmesh_ask_fn nmesh_ask_call;
+static nmesh_erase_fn nmesh_erase_call;
 static volatile const unsigned char *nmesh_app_flags;

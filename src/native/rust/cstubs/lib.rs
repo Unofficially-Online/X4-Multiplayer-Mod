@@ -8,30 +8,47 @@
 //! mem_count's memory wrappers are the exception: on Windows they are Windows' own VirtualAlloc / VirtualFree (the
 //! counting is C's), so a test can allocate a `RunTable`; malloc, realloc and free are the C runtime's (a `CBlock`),
 //! and the guarded read is Windows' ReadProcessMemory: it fails where nothing is mapped, as C's does.
+//! C's `__try` is the body, C's `__finally` the body, then the cleanup: a test raises no Windows exception.
 #![no_std]
 
 include!(concat!(env!("OUT_DIR"), "/stubs.rs"));
 
-/// Stand-in for C's `x4c_try` where nothing faults: the body, which came to its end.
-#[unsafe(no_mangle)]
-pub extern "C" fn x4c_try(
-    _guard: *mut core::ffi::c_void,
-    body: extern "C" fn(*mut core::ffi::c_void),
-    context: *mut core::ffi::c_void,
-) -> i32 {
-    body(context);
-    1
-}
+/// C's `__try { body } __finally { cleanup }` where nothing raises an exception.
+mod finally {
+    use core::ffi::{c_int, c_void};
 
-/// Stand-in for C's `x4c_try_finally` where nothing faults: the body, then the cleanup.
-#[unsafe(no_mangle)]
-pub extern "C" fn x4c_try_finally(
-    body: extern "C" fn(*mut core::ffi::c_void),
-    cleanup: extern "C" fn(*mut core::ffi::c_void),
-    context: *mut core::ffi::c_void,
-) {
-    body(context);
-    cleanup(context);
+    /// Stand-in for C's `x4c_try`: the body, which came to its end.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4c_try(
+        _guard: *mut c_void,
+        body: extern "C" fn(*mut c_void),
+        context: *mut c_void,
+    ) -> c_int {
+        body(context);
+        1
+    }
+
+    /// Stand-in for C's `x4c_try_finally`: the body, then the cleanup.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4c_try_finally(
+        body: extern "C" fn(*mut c_void),
+        cleanup: extern "C" fn(*mut c_void),
+        context: *mut c_void,
+    ) {
+        body(context);
+        cleanup(context);
+    }
+
+    /// Stand-in for C's `x4c_try_finally_flow`: the body, then the cleanup, told that nothing was unwound.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4c_try_finally_flow(
+        body: extern "C" fn(*mut c_void),
+        cleanup: extern "C" fn(*mut c_void, c_int),
+        context: *mut c_void,
+    ) {
+        body(context);
+        cleanup(context, 0);
+    }
 }
 
 /// Safe no-op stand-ins for `gate`'s `x4perf_*` sibling bridge so `cargo test -p engine` links without `perf_engine`.
@@ -44,9 +61,11 @@ mod perf_hooks_stubs {
         1
     }
 
-    /// Stand-in for `x4perf_write_rows`: no-op in `engine` unit tests.
+    /// Stand-in for `x4perf_write_rows`: no rows and none left out (`0`).
     #[unsafe(no_mangle)]
-    pub extern "C" fn x4perf_write_rows(_row: *mut c_void) {}
+    pub extern "C" fn x4perf_write_rows(_row: *mut c_void) -> u32 {
+        0
+    }
 
     /// Stand-in for `x4perf_pres_mode_raw`: reports `X4MP_PRES_CONTEXT=0` (off).
     #[unsafe(no_mangle)]

@@ -27,3 +27,8 @@ typedef struct {
     uint64_t next_before, next_after, used_digest;
     const char *why;
 } idm_result_t;
+/* What still had a number when its world was gone: how many, how many of them were there under it, and the
+ * vtable of the first of those (its place in the image). */
+typedef struct {
+    uint32_t numbers, objects, vtable;
+} idm_outlived_t;

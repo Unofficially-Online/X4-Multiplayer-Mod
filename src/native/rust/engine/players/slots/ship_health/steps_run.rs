@@ -9,6 +9,7 @@ use x4::{Cell, Row, perf_hooks};
 use super::book::{Book, PLAYERS};
 use super::{message, world};
 use crate::perf::switches;
+use crate::players::slots::ship_put;
 
 /// Puts an event into this PC's input; false when it had no room.
 type Push<'a> = &'a dyn Fn(&[u8]) -> bool;
@@ -95,7 +96,7 @@ pub(crate) fn apply(me: u32, from: u32, data: &[u8], row: &mut Row<'_>) -> bool 
         row.append_text("told");
         return true;
     }
-    if with_book(|book| book.is_late(u64::from(step))) {
+    if with_book(|book| book.is_late(u64::from(step))) || ship_put::is_before(from, u64::from(step)) {
         COUNTS.bump_at(5);
         row.append_text("late");
         return true;

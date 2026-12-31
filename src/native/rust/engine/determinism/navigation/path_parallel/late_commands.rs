@@ -8,13 +8,14 @@ use core::sync::atomic::{
     Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 
-use x4::{Address, Cell, Row, gate, os};
+use x4::{Address, Cell, Row, os};
 
 use super::state::STATE;
 use super::tables_make::fail_at;
 use super::types::{List, Node, STOP_REASON};
 use super::update_replay::{move_list, with_queue};
 use crate::perf::pipe_path;
+use crate::perf::pipe_path::early;
 
 /// Only the recorded pass may acquire an empty list.
 const EMPTY: u32 = 0;
@@ -143,7 +144,7 @@ fn refuse() -> u32 {
 pub(super) fn splice(collect: impl FnOnce(Address)) {
     if !selected() {
         with_queue(collect);
-    } else if PENDING.stage(gate::tick(), collect) {
+    } else if PENDING.stage(early::tick(), collect) {
         LISTS.fetch_add(u64::from(STATE.timings.spliced.get()), Relaxed);
         STAGED.fetch_add(1, Relaxed);
     } else {
@@ -163,7 +164,7 @@ pub(crate) fn joined(over: bool) -> Option<u32> {
         return None;
     }
     let start = os::now_ns();
-    let Some(nodes) = PENDING.drain(gate::tick(), |list, count| {
+    let Some(nodes) = PENDING.drain(early::tick(), |list, count| {
         with_queue(|queue| {
             if count != 0 {
                 move_list(list, queue);

@@ -28,7 +28,7 @@ static unsigned test_aj_bodies, test_aj_cleanups, test_aj_inline, test_aj_posts,
 static void *test_aj_posted[4];
 static double test_aj_post_time;
 static __attribute__((aligned(16))) unsigned char test_aj_sector[0x60];
-static unsigned char test_aj_event[4][0x20];
+static unsigned char test_aj_event[4][0x28];
 static LONG *test_aj_refs(void) {
     return (LONG *)(test_aj_sector + 0x40);
 }
@@ -94,6 +94,65 @@ static DWORD WINAPI test_aj_late_thread(LPVOID unused) {
     test_aj_finish(test_aj_late, test_aj_late_tls);
     return 0;
 }
+#ifdef X4_RUST_BRIDGE
+static int test_aj_refuse_queue(void *mgr, void *cb, void *payload, unsigned cat, unsigned prio) {
+    (void)mgr, (void)cb, (void)payload, (void)cat, (void)prio;
+    return -1;
+}
+/* A probe's scan goes the same way, its post due 10 steps after the request; the row has the event's word, not the
+ * query's bytes (Rust alone: the C twin runs it at once). Beside it an area job of the step before, due later. */
+static void test_area_jobs_probe(unsigned char *tls) {
+    static unsigned char query[0xd0], area[0x80];
+    void *payload[0x13];
+    char row[512], out[512];
+    memset(payload, 0, sizeof(payload));
+#define AJ_ASK_AT(site, q)                                       \
+    (payload[0] = (q), payload[1] = X4P(areaj_sites[site].body), \
+     areaj_queue_impl(test_aj_defer_queue, tls, NULL, X4P(areaj_sites[site].thunk), payload, 1, 0))
+    test_aj_copies = 0;
+    const unsigned posts = test_aj_posts, at_once = test_aj_inline;
+    const LONG64 inlined = areaj_sites[2].inlined;
+    stats.issued = 499;
+    assert(AJ_ASK_AT(0, area) == 0);
+    stats.issued = 500;
+    assert(AJ_ASK_AT(2, query) == 0 && test_aj_copies == 2 && areaj_sites[2].inlined == inlined &&
+           areaj_in_flight() == 2);
+    areaj_job *a = test_aj_job_of(0), *p = test_aj_job_of(1);
+    assert(a->release == 499 + AREAJ_DEFER_TICKS && p->tick == 500 && p->ordinal == 1 && p->release == 510);
+    const float part = 0.25f;
+    memcpy(test_aj_event[test_aj_next_event & 3] + 0x20, &part, 4);
+    test_aj_finish(p, tls);
+    assert(p->posted && p->hash && !memcmp(p->result, &part, 4) && !p->result[4] && test_aj_posts == posts);
+    assert(areaj_release(509, 50) && test_aj_posts == posts);
+    assert(areaj_release(510, 50) && test_aj_posts == posts + 1 && areaj_in_flight() == 1);
+    assert(areaj_row_next(row, sizeof(row)) &&
+           !strncmp(row, "tick=500 ordinal=1 release=510 at=510 ", 38) && strstr(row, " of=probe q=0000803e") &&
+           !strstr(row, "q=0000803e0"));
+    test_aj_finish(a, tls);
+    assert(areaj_release(499 + AREAJ_DEFER_TICKS, 50) && test_aj_posts == posts + 2 && !areaj_in_flight());
+    assert(areaj_row_next(row, sizeof(row)) && !strstr(row, "of=probe"));
+    /* One in flight at a save is answered behind the save's step, as the area job is. */
+    areaj_save_at(1010, 1000);
+    stats.issued = 1005;
+    test_aj_copies = 0;
+    assert(AJ_ASK_AT(2, query) == 0 && test_aj_copies == 1);
+    test_aj_finish(test_aj_job_of(0), tls);
+    areaj_settle(1009);
+    assert(areaj_release(1010, 50) && test_aj_posts == posts + 2 && areaj_in_flight() == 1);
+    areaj_settle(1010);
+    assert(test_aj_posts == posts + 3 && !areaj_in_flight());
+    assert(areaj_row_next(row, sizeof(row)) && !strncmp(row, "tick=1005 ", 10) &&
+           strstr(row, " release=1010 at=1010 ") && strstr(row, " of=probe"));
+    /* When X4's queue refuses it, it runs at once and has a row of its own. */
+    stats.issued = 1020;
+    assert(areaj_queue_impl(test_aj_refuse_queue, tls, NULL, X4P(areaj_sites[2].thunk), payload, 1, 0) == 0 &&
+           test_aj_inline == at_once + 1 && areaj_sites[2].inlined == inlined + 1 && !areaj_in_flight());
+    assert(areaj_row_next(row, sizeof(row)) && !strncmp(row, "tick=1020 ", 10) &&
+           strstr(row, " release=1020 at=1020 ") && strstr(row, " of=probe"));
+    assert(areaj_status(out, sizeof(out)) > 0 && strstr(out, " probes=1:2"));
+#undef AJ_ASK_AT
+}
+#endif
 static void test_area_jobs_defer(unsigned char *tls) {
     static unsigned char query[4][0x80], object[0x20];
     void *payload[0x13];
@@ -239,6 +298,9 @@ static void test_area_jobs_defer(unsigned char *tls) {
 #undef AJ_ASK
     while (areaj_row_next(row, sizeof(row))) {
     }
+#ifdef X4_RUST_BRIDGE
+    test_area_jobs_probe(tls);
+#endif
     for (unsigned i = 0; i < AREAJ_SITES; i++) {
         areaj_sites[i].installed = 0;
         areaj_sites[i].inlined = 0;

@@ -89,6 +89,19 @@ the same on both clients at all 4,239 phase points, all 7,181 jobs ran at the sa
 the step's spikes were 56 single steering jobs of 200 to 306 ms each (docs/WHARF-PERFORMANCE.md). An empty deque may
 have no map yet.
 
+## The ships' ways in every session's log (24 Dec 2026)
+
+A player's desync of 0.29.0.3: one ship 1.6 cm apart in a single step, turning 0.18 % less on one PC from then on, with
+every script, event, random draw, contact and neighbour equal. It fits a way worked out from the same things in another
+order (the obstacles' order was put right on 23 Dec, after that build), and nothing in the log could show it.
+
+`ways.rs` (the Rust half, which the library takes) sums up every route job: what was asked (the points before, the space,
+the limits), the obstacles by their portable keys in the order X4 takes them, and the points that came out. The row
+SPLINE_WAYS has the sums and the last eight jobs by step and ship, at every status step. Two PCs that started together
+have the same row; the first unequal part of a job says where to look: `asked` = the ship or its space was apart already,
+`around` = the list of obstacles, only `way` = something the calculator read of the world itself. The fourth float of a
+point's rows is left out, it is whatever the register held. Obstacles without a portable key count as none, in X4's order.
+
 ## The long waits (29 Dec 2026)
 
 In a game of three players on a ring highway the step stood 3.0 s once and 1.4 s once, on every PC at the same step, and

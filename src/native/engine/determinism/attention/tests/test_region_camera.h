@@ -26,6 +26,9 @@ static char test_rcp_class(void *o, int klass) {
     if (klass == 0xf) {
         return o == test_rcp_cluster;
     }
+    if (klass == 0x28) {
+        return o == test_rcp_part_b;
+    }
     return 0;
 }
 /* The effect creation's camera (rc_effect_camera): GetOffset and X4's 0x9fcb90 stand-ins. */
@@ -216,6 +219,24 @@ static void *test_rcp_lane_native(void *camera, float *out, void *zone) {
     ++test_rcp_native_calls;
     out[0] = -4;
     return out;
+}
+/* A ship in a bay (part_b in zone_b, 60 m along x in sector_b): 0x53f280's place in the bay's own frame, the platform
+ * test_trade_lift above its rest, and 0x7d3030's, which takes the platform as it stands. */
+static float test_trade_lift;
+static unsigned test_trade_natives;
+static void test_trade_pose(float *out, float x, float y, float z) {
+    const float pose[16] = {x, y, z, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    assert(((uintptr_t)out & 15u) == 0);
+    memcpy(out, pose, sizeof(pose));
+}
+static void test_trade_bay(void *bay, float *out, void *ship, void *space, char animated, char turned, double time) {
+    assert(bay == test_rcp_part_b && space == bay && ship == test_rcp_ship_a && !turned && time == rc_thread_time());
+    test_trade_pose(out, 1, animated ? 2 + test_trade_lift : 2, 3);
+}
+static void test_trade_x4(void *ship, float *out, void *space) {
+    assert(ship == test_rcp_ship_a && space == test_rcp_sector_b);
+    ++test_trade_natives;
+    test_trade_pose(out, 61, 2 + test_trade_lift, 3);
 }
 /* Stand-ins for the traffic switch-on 0x8aacb0 and the build's collection 0x8afaf0. */
 static void test_rcp_activate(void *traffic) {
@@ -632,6 +653,23 @@ static void test_rc_highway_frames(void *camera) {
         assert(test_rch_sets == 7 && found == test_rch_ship);
         memcpy(first + 0x770, &first_anchor, 8);
     }
+#ifndef X4_RUST_BRIDGE /* with the bridge the real rule is asked, and no session has it here */
+    /* while the PCs share the sectors out the frames are laid by perf/sector_owner's rule: nobody's stand-in is asked, and X4's
+     * block hears of no ship, so it sets nothing behind it */
+    {
+        const LONG64 asked = rc_hw_others_asked;
+        test_rc_rides[0] = test_rch_ship;
+        test_rc_rides[1] = test_rch_other;
+        test_rch_z = 0.75f;
+        found = (void *)1;
+        assert(rc_controllable_a(NULL, &found) == &found && !found && rc_hw_others_asked == asked);
+        assert(test_rch_sets == 8 && test_rch_set_highway == test_rch_other && test_hw_t == 0.75f);
+        /* the block's second walk is not reached then, and lays nothing by itself */
+        rc_controllable_b(NULL, &found);
+        assert(test_rch_sets == 8);
+        test_rc_rides[0] = test_rc_rides[1] = NULL;
+    }
+#endif
     memcpy(c + 0x770, &anchor, 8);
     rc_hw_now_test = NULL;
     rc_hw_set_native = NULL;
@@ -1410,7 +1448,7 @@ static void test_region_camera(void) {
         assert(rc_scene_zone7(NULL, &out) == &out && out == test_rc_zone);
         assert(rc_scene_active8() == c2);
         /* as X4 calls it: what it holds in the registers its own function leaves alone is there afterwards */
-        test_keeps_all(rc_stub(8), (uintptr_t)c2);
+        test_keeps_all(rc_stub(8), c2, second, (uintptr_t)c2);
         before[8]++; /* the call just made */
         out = NULL;
         assert(rc_scene_sector9(NULL, &out) == &out && out == test_rc_sector);
@@ -1528,6 +1566,30 @@ static void test_region_camera(void) {
         memcpy(test_rcp_traffic + 0x108, &za, 8); /* +0x108 wins over +0x100 */
         assert(rc_pick(test_rcp_traffic, traffic_site) == rc_page + RC_SHADOW);
         memset(test_rcp_traffic + 0x108, 0, 8);
+#ifndef X4_RUST_BRIDGE /* a super highway's player: the one the sharing names, where its Move asks and nowhere else */
+        {
+            const LONG64 picks = rc_picks, picks_two = rc_picks_two;
+            unsigned move = RC_SITES, camera = RC_SITES, world = 0;
+            for (unsigned i = 0; i < RC_SITES; i++) {
+                move = rc_sites[i].rva == RC_HIGHWAY_PLAYER ? i : move;
+                camera = rc_sites[i].rva == 0x5f4d30u ? i : camera;
+            }
+            assert(move < RC_SITES && camera < RC_SITES && rc_sites[move].slot == RC_SLOT_UNIVERSE);
+            const LONG64 at_move = rc_site_picks[move], at_camera = rc_site_picks[camera];
+            test_rc_highway = test_rcp_part_b;
+            test_rc_highway_world = &world;
+            assert(rc_pick(test_rcp_part_b, move) == &world);
+            assert(rc_pick(test_rcp_part_b, camera) == rc_page + RC_SHADOW2);
+            assert(rc_pick(test_rcp_part_a, move) == rc_page + RC_SHADOW);
+            test_rc_highway_world = NULL;
+            assert(rc_pick(test_rcp_part_b, move) == rc_page + RC_SHADOW2);
+            test_rc_highway = NULL;
+            rc_picks = picks;
+            rc_picks_two = picks_two;
+            rc_site_picks[move] = at_move;
+            rc_site_picks[camera] = at_camera;
+        }
+#endif
         assert(rc_picks == 7 && rc_picks_two == 3 && rc_site_picks[manager_site] == 3 &&
                rc_site_picks[universe_site] == 4 &&
                rc_site_picks[traffic_site] == 2 /* the two off picks too */);
@@ -1677,7 +1739,7 @@ static void test_region_camera(void) {
             memcpy(v, incoming, sizeof(v));
             assert(rc_repair_box(test_rcp_zone_b, v, test_rcp_zone_b, 0) == v && !memcmp(v, incoming, sizeof(v)) &&
                    test_rcp_native_calls == 4 && rc_repair_boxes == 1);
-            /* A script's place (calls 104..136), through every stub: by the nearest parent both share, here the space
+            /* A script's place (calls 107..139), through every stub: by the nearest parent both share, here the space
              * itself (one transform: +5 along the turned axis from 1000,10) or the thing (its way back). X4's is asked
              * once beside it and found elsewhere. */
             static const unsigned char place_kinds[RC_PLACE_CALLS] = {0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 7, 7};
@@ -1689,7 +1751,7 @@ static void test_region_camera(void) {
             rc_place_prepare();
             for (unsigned idx = 0; idx < RC_PLACE_CALLS; idx++) {
                 const LONG64 calls = rc_stub_calls[RC_PLACE_CALL + idx], asked = rc_place_asked[place_kinds[idx]],
-                             apart = rc_place_apart[place_kinds[idx]], sum = rc_place_ours, x4_sum = rc_place_x4;
+                             apart = rc_place_apart[place_kinds[idx]], sum = rc_place_ours;
                 const unsigned native = test_rcp_native_calls;
                 void *(*const stub)(void *, float *, void *, unsigned char) =
                         (void *(*)(void *, float *, void *, unsigned char))(void *)rc_stub(RC_PLACE_CALL + idx);
@@ -1702,7 +1764,7 @@ static void test_region_camera(void) {
                 assert(kept->index == idx && kept->asked[1] == 15 && kept->ours[0] == 5 && kept->x4[0] == -9 &&
                        !kept->owner && !strcmp(kept->script, "-"));
 #endif
-                assert(rc_stub_calls[RC_PLACE_CALL + idx] == calls + 2 && rc_place_ours != sum && rc_place_x4 != x4_sum &&
+                assert(rc_stub_calls[RC_PLACE_CALL + idx] == calls + 2 && rc_place_ours != sum &&
                        rc_place_asked[place_kinds[idx]] == asked + 2 && rc_place_apart[place_kinds[idx]] == apart + 2);
             }
             /* No parent in common or no space: X4's own answer, counted and in both sums. Another thread than the steps':
@@ -1739,7 +1801,7 @@ static void test_region_camera(void) {
                 memcpy(v, incoming, sizeof(v));
                 assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9);
                 assert(rc_place_asked[0] == asked + 1 && rc_place_apart[0] == apart + 1);
-                assert(SetEnvironmentVariableA("X4MP_SCRIPT_PLACE", "1"));
+                assert(SetEnvironmentVariableA("X4MP_SCRIPT_PLACE", NULL));
                 rc_place_prepare();
                 memcpy(v, incoming, sizeof(v));
                 assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == 1000 && v[1] == 15);
@@ -1753,6 +1815,65 @@ static void test_region_camera(void) {
                 ui_thread = place_ui;
             }
             rc_traffic_rel_native = NULL;
+            /* A trade's traffic keeps the place of a docked ship: with the platform up on one PC and down on the other
+             * X4's answers are 17 m apart, ours are one place and one sum. Through the three stubs. */
+            {
+                typedef void (*place_fn)(void *, float *, void *);
+                __declspec(align(16)) float place[16];
+                static const float at_rest[16] = {61, 2, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+                void *const parent = *(void **)(test_rcp_ship_a + 0x70), *const bay = test_rcp_part_b;
+                LONG64 x4_sum[2], rest_sum[2];
+                rc_trade_place_native = test_trade_x4;
+                rc_bay_place_native = test_trade_bay;
+                rc_gtr_native = test_rcp_gtr;
+                rc_trade_bays = rc_trade_apart = 0;
+                test_trade_natives = 0;
+                assert(rc_calls[RC_TRADE_PLACE_CALL].rva == 0x83cef7u &&
+                       rc_calls[RC_TRADE_PLACE_CALL + 1u].rva == 0x83cf71u &&
+                       rc_calls[RC_TRADE_PLACE_CALL + 2u].rva == 0x11ef548u &&
+                       rc_calls[RC_TRADE_PLACE_CALL].target == 0x7d3030u);
+                memcpy(test_rcp_ship_a + 0x70, &bay, 8);
+                for (unsigned pc = 0; pc < 2; pc++) {
+                    test_trade_lift = pc ? 0.0f : 17.0f;
+                    rc_trade_x4 = rc_trade_rest = 0;
+                    rc_pick_rows = 0;
+                    for (unsigned k = 0; k < 3; k++) {
+                        memset(place, 0x7f, sizeof(place));
+                        ((place_fn)(void *)rc_stub(RC_TRADE_PLACE_CALL + k))(test_rcp_ship_a, place,
+                                                                             test_rcp_sector_b);
+                        assert(!memcmp(place, at_rest, sizeof(place)));
+                    }
+                    x4_sum[pc] = rc_trade_x4;
+                    rest_sum[pc] = rc_trade_rest;
+                    assert(rc_trade_bays == 3 * (LONG64)(pc + 1) && rc_trade_apart == 3);
+                    assert(rc_pick_rows == 9 && rc_pick_row(3, prow, sizeof(prow)) > 0 &&
+                           strstr(prow, " site=120 two=1 ") &&
+                           strstr(prow, pc ? " pos=61.000,2.000,3.000" : " pos=61.000,19.000,3.000"));
+                    assert(rc_pick_row(4, prow, sizeof(prow)) > 0 && strstr(prow, " site=121 two=1 ") &&
+                           strstr(prow, " pos=61.000,2.000,3.000"));
+                    assert(rc_pick_row(5, prow, sizeof(prow)) > 0 && strstr(prow, " site=122 two=1 ") &&
+                           strstr(prow, pc ? " pos=0.000,0.000,0.000" : " pos=0.000,17.000,0.000"));
+                }
+                assert(rest_sum[0] == rest_sum[1] && x4_sum[0] != x4_sum[1] && x4_sum[1] == rest_sum[1]);
+                /* A bay turned a quarter: the ship's place turns with it. */
+                rc_gtr_native = test_rcp_gtr_rot;
+                rc_trade_place0(test_rcp_ship_a, place, test_rcp_sector_b);
+                assert(place[0] == 998 && place[1] == 1 && place[2] == 3 && place[5] == 1 && place[8] == -1);
+                rc_gtr_native = test_rcp_gtr;
+                /* No bay, or the policy off: X4's answer as it is, uncounted. */
+                test_trade_lift = 17.0f;
+                rc_policy = 0;
+                rc_trade_place1(test_rcp_ship_a, place, test_rcp_sector_b);
+                assert(place[1] == 19);
+                rc_policy = 1;
+                memcpy(test_rcp_ship_a + 0x70, &parent, 8);
+                rc_trade_place2(test_rcp_ship_a, place, test_rcp_sector_b);
+                assert(place[1] == 19 && rc_trade_bays == 7 && test_trade_natives == 9);
+                char trade[4096];
+                assert(rc_status(trade, sizeof(trade)) > 0 && strstr(trade, " trade_place=7/4,x4:"));
+                rc_trade_place_native = NULL;
+                rc_bay_place_native = NULL;
+            }
             rc_gtr_native = NULL;
             rc_zone_test_native = NULL;
             rc_lane_camera_native = NULL;
@@ -2416,6 +2537,13 @@ static void test_region_camera(void) {
         memset((void *)rc_shape_keys, 0, sizeof(rc_shape_keys));
 #endif
         assert(rc_shape_key_first(0x123) == 1 && rc_shape_key_first(0x123) == 0);
+        /* A slot that holds another key is passed by: the key goes into the next one and is found there. */
+        memset((void *)rc_shape_keys, 0, sizeof(rc_shape_keys));
+        const unsigned shape_home = (unsigned)(lockstep_mix(0x123) & (RC_SHAPE_KEYS - 1));
+        const unsigned shape_next = (shape_home + 1) & (RC_SHAPE_KEYS - 1);
+        rc_shape_keys[shape_home] = 0x456;
+        assert(rc_shape_key_first(0x123) == 1 && rc_shape_keys[shape_next] == 0x123);
+        assert(rc_shape_key_first(0x123) == 0 && rc_shape_keys[shape_home] == 0x456);
         memset((void *)rc_shape_keys, 0, sizeof(rc_shape_keys));
         *(uint64_t *)(test_rcp_part_b + 8) = 0x5ca73; /* key 0x176a99 */
         double due = 1e9;
@@ -4670,11 +4798,20 @@ static void test_rc_field_stores(void) {
     rc_fs_current = 0;
     rc_fs_table();
     rc_fs_cluster_id = 0xc1a;
+#ifndef X4_RUST_BRIDGE
+    test_rc_filled = NULL;
+#endif
     assert(!rc_fs_generate(test_fs_entry(manager + 0x60, 1), NULL, NULL, NULL, NULL, 2u, 0) &&
            rc_fs_skips == skips + 1 && !test_fs_gen_calls);
+#ifndef X4_RUST_BRIDGE
+    assert(!test_rc_filled); /* X4 was not asked: nothing new in it */
+#endif
     rc_fs_current = 1;
     assert(rc_fs_generate(test_fs_entry(rc_fs_store[1], 1), NULL, NULL, NULL, NULL, 2u, 0) == 7 &&
            test_fs_gen_calls == 1); /* its own: generated */
+#ifndef X4_RUST_BRIDGE
+    assert(test_rc_filled == test_fs_entry(rc_fs_store[1], 1)); /* and its new rocks get their moment */
+#endif
     rc_fs_current = 0;
     /* The exclusion goes to every store of the generating holder: both in cluster a, then only X4's for b's... */
     test_fs_exclusions = 0;
@@ -4700,6 +4837,9 @@ static void test_rc_field_stores(void) {
     assert(!rc_fs_return(manager + 0x60, NULL, NULL, test_fs_cluster_a) && rc_fs_returns == 1);
     assert(!rc_fs_return(manager + 0x60, NULL, NULL, test_fs_cluster_b) &&
            test_fs_returned_store == rc_fs_store[1]); /* no store holds b: not asked */
+#ifndef X4_RUST_BRIDGE
+    assert(!test_rc_backs); /* no field, or none took it: nobody notes one */
+#endif
     /* With the field: the store whose cell holding the object has content first (level 2: cells 4 km; the object at
      * 9000 m in cluster a lies in cell 2), X4's store's cell without content left alone. The level is an int32 in the
      * radii row and in the store's level key. */
@@ -4724,6 +4864,9 @@ static void test_rc_field_stores(void) {
         const LONG64 returns = rc_fs_returns;
         assert(rc_fs_return(manager + 0x60, test_rs_field, test_rs_object, test_fs_cluster_a) == 1 &&
                test_fs_returned_store == rc_fs_store[1] && rc_fs_returns == returns + 1);
+#ifndef X4_RUST_BRIDGE
+        assert(test_rc_backs == 1 && test_rc_back_store == rc_fs_store[1] && test_rc_back_chunk == 2);
+#endif
         {
             /* The cell is found by the row's level and no other: level 2 holds the object at 9000 m (cell 2 of 4 km
              * cells), level 5 is no level of this store, and the bits of the float 2.0 are no level either (what the
@@ -4751,6 +4894,9 @@ static void test_rc_field_stores(void) {
         test_fs_returned_store = NULL;
         assert(rc_fs_return(manager + 0x60, test_rs_field, test_rs_object, test_fs_cluster_a) == 1 &&
                test_fs_returned_store == rc_fs_store[1]);
+#ifndef X4_RUST_BRIDGE
+        assert(test_rc_backs == 2 && test_rc_back_store == rc_fs_store[1]); /* by X4's order, too */
+#endif
         test_fs_return_answer = 0;
         rc_gtr_native = NULL;
         *(void **)(X4P(RC_FILL_RADII)) = saved_radii;
@@ -5425,6 +5571,7 @@ static void test_rc_traffic_pass(void) {
             status,
             "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,turned:0/0/0/0/0@0,filter:1/1/2,draw_skip:2,relative:1,grown:0,near:6/4,"));
     assert(strstr(status, ",render:2/1/0,still:2/0/0,own:0/0,quiet:"));
+    test_tp_switch();
     test_tp_members();
     test_tp_lanes();
     tp_reset();

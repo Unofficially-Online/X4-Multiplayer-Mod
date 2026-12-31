@@ -44,6 +44,8 @@
 #define JOIN_STUCK_BYTES 0x98u
 #define JOIN_STUCK_DEPTH 64u /* our bound: records waiting on the way through the tree */
 #define JOIN_STUCK_NAMED 12u /* rows of one join */
+#define JOIN_STUCK_NEVER 1e300 /* the end time of one that waits to be written anew */
+#define JOIN_STUCK_LONG 1e6 /* what such a one has still to go, for the log */
 typedef struct {
     uint32_t scenes, touches, points, pushes, pairs, odd;
     uint32_t stuck, ended; /* the listener's records, and those past their end time */
@@ -127,67 +129,98 @@ static void join_contact_scene(unsigned char *system, join_contact_counts *c) {
         memset(list + 4ull * b, 0xff, 4ull * part);
     }
 }
-/* One scene's records of ships that touch, named in the log. With `anew` each waits for the next touch to be written
- * anew. */
-static void join_contact_stuck(unsigned char *system, uint64_t tick, int anew, join_contact_counts *c) {
-    static const float far_away[3] = {1e18f, 1e18f, 1e18f}; /* its square is still a float */
-    static const double never = 1e300;
-    unsigned char *open[JOIN_STUCK_DEPTH], *root = NULL, node[JOIN_STUCK_BYTES];
-    uint64_t count = 0, seen = 0;
-    double now = 0.0;
-    unsigned depth = 0;
+/* One scene's records of ships that touch, one behind the other. `at`: the record itself, `node`: what it says. */
+typedef struct {
+    unsigned char *open[JOIN_STUCK_DEPTH], *at, node[JOIN_STUCK_BYTES];
+    uint64_t count, seen;
+    double now; /* the listener's */
+    unsigned depth;
+} join_stuck_walk;
+/* 0: they are not as we know them. */
+static int join_stuck_begin(join_stuck_walk *w, const unsigned char *system) {
+    unsigned char *root = NULL;
+    memset(w, 0, sizeof(*w));
     if (!join_read(system + JOIN_STUCK_RECORDS + 8, &root, 8) ||
-        !join_read(system + JOIN_STUCK_RECORDS + 0x28, &count, 8) || !join_read(system + JOIN_STUCK_NOW, &now, 8) ||
-        count > JOIN_CONTACT_MAX || !root != !count) {
+        !join_read(system + JOIN_STUCK_RECORDS + 0x28, &w->count, 8) ||
+        !join_read(system + JOIN_STUCK_NOW, &w->now, 8) || w->count > JOIN_CONTACT_MAX || !root != !w->count) {
+        return 0;
+    }
+    if (root) {
+        w->open[w->depth++] = root;
+    }
+    return 1;
+}
+/* The next one is there. 0: that was the last one, and all were seen when `seen` is `count`. */
+static int join_stuck_next(join_stuck_walk *w) {
+    if (!w->depth) {
+        return 0;
+    }
+    unsigned char *next[2];
+    w->at = w->open[--w->depth];
+    if (++w->seen > w->count || !join_read(w->at, w->node, sizeof(w->node))) {
+        w->seen = w->count + 1u;
+        return 0;
+    }
+    memcpy(&next[0], w->node + JOIN_STUCK_LEFT, 8);
+    memcpy(&next[1], w->node + JOIN_STUCK_RIGHT, 8);
+    for (unsigned i = 0; i < 2; i++) {
+        if (next[i] && w->depth >= JOIN_STUCK_DEPTH) {
+            w->seen = w->count + 1u;
+            return 0;
+        }
+        if (next[i]) {
+            w->open[w->depth++] = next[i];
+        }
+    }
+    return 1;
+}
+/* The runtime IDs of the two ships of the record it stands at, and how long it has still to go. */
+static double join_stuck_of(const join_stuck_walk *w, uint64_t ship[2]) {
+    double end;
+    memcpy(&end, w->node + JOIN_STUCK_END, 8);
+    memcpy(&ship[0], w->node + JOIN_STUCK_SHIP, 8);
+    memcpy(&ship[1], w->node + JOIN_STUCK_OTHER, 8);
+    return end < JOIN_STUCK_NEVER ? end - w->now : JOIN_STUCK_LONG;
+}
+/* That record waits for the next touch to be written anew, and does not end before. */
+static void join_stuck_anew(const join_stuck_walk *w) {
+    static const float far_away[3] = {1e18f, 1e18f, 1e18f}; /* its square is still a float */
+    static const double never = JOIN_STUCK_NEVER;
+    memcpy(w->at + JOIN_STUCK_PLACE, far_away, sizeof(far_away));
+    memcpy(w->at + JOIN_STUCK_END, &never, sizeof(never));
+}
+static void join_stuck_row(uint64_t tick, const uint64_t ship[2], double left) {
+    unsigned klass[2] = {WORLD_KEY_NONE, WORLD_KEY_NONE};
+    char row[200];
+    const uint64_t a = join_key(ship[0], &klass[0]), b = join_key(ship[1], &klass[1]);
+    const int n = snprintf(row, sizeof(row),
+                           "[X4LAN] NATIVE_GATE JOIN_TOUCH tick=%llu joiner=%d a=%u:%016llx b=%u:%016llx "
+                           "left=%.3f\r\n",
+                           (unsigned long long)tick, join_shape_joiner, klass[0], (unsigned long long)a, klass[1],
+                           (unsigned long long)b, left);
+    if (n > 0) {
+        crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
+    }
+}
+/* One scene's records, named in the log. With `anew` each waits for the next touch to be written anew. */
+static void join_contact_stuck(unsigned char *system, uint64_t tick, int anew, join_contact_counts *c) {
+    join_stuck_walk w;
+    if (!join_stuck_begin(&w, system)) {
         ++c->odd;
         return;
     }
-    if (root) {
-        open[depth++] = root;
-    }
-    while (depth) {
-        unsigned char *at = open[--depth], *next[2];
-        if (++seen > count || !join_read(at, node, sizeof(node))) {
-            ++c->odd;
-            return;
-        }
-        memcpy(&next[0], node + JOIN_STUCK_LEFT, 8);
-        memcpy(&next[1], node + JOIN_STUCK_RIGHT, 8);
-        for (unsigned i = 0; i < 2; i++) {
-            if (next[i] && depth >= JOIN_STUCK_DEPTH) {
-                ++c->odd;
-                return;
-            }
-            if (next[i]) {
-                open[depth++] = next[i];
-            }
-        }
-        double end;
-        memcpy(&end, node + JOIN_STUCK_END, 8);
-        c->ended += end < now;
+    while (join_stuck_next(&w)) {
+        uint64_t ship[2];
+        const double left = join_stuck_of(&w, ship);
+        c->ended += left < 0.0;
         if (c->stuck++ < JOIN_STUCK_NAMED) {
-            uint64_t ship[2];
-            unsigned klass[2] = {WORLD_KEY_NONE, WORLD_KEY_NONE};
-            char row[200];
-            memcpy(&ship[0], node + JOIN_STUCK_SHIP, 8);
-            memcpy(&ship[1], node + JOIN_STUCK_OTHER, 8);
-            const uint64_t a = join_key(ship[0], &klass[0]), b = join_key(ship[1], &klass[1]);
-            const double left = end < never ? end - now : 1e6; /* never: an earlier join's, not met again */
-            const int n = snprintf(row, sizeof(row),
-                                   "[X4LAN] NATIVE_GATE JOIN_TOUCH tick=%llu joiner=%d a=%u:%016llx b=%u:%016llx "
-                                   "left=%.3f\r\n",
-                                   (unsigned long long)tick, join_shape_joiner, klass[0], (unsigned long long)a,
-                                   klass[1], (unsigned long long)b, left);
-            if (n > 0) {
-                crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
-            }
+            join_stuck_row(tick, ship, left);
         }
         if (anew) {
-            memcpy(at + JOIN_STUCK_PLACE, far_away, sizeof(far_away));
-            memcpy(at + JOIN_STUCK_END, &never, sizeof(never));
+            join_stuck_anew(&w);
         }
     }
-    c->odd += seen != count;
+    c->odd += w.seen != w.count;
 }
 /* The bodies of one physics scene, 0 when there is none. */
 static unsigned char *join_contact_system(unsigned s) {

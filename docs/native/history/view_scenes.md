@@ -174,6 +174,37 @@ A went with player 1 and the station's floor stayed in A: player 2 fell through 
 slot 943 now answers A for A's anchor sector when a latched view point is still in it; the latch then pins A there.
 On by default; X4LS_SCENE_A_KEEP=0 restores the old answer. Status akeep:<on>/<answers>. C and Rust alike.
 
+## 26 Dec: a super highway has a scene of its own while the PCs share the sectors (perf/sector_owner/rides.rs)
+A super highway lies in no sector, so the table never had one, and X4's own answer (slot 943, `0x5f9680`) is A when its
+player flies there or is in the sector it leads to. With shared sectors (perf/sector_owner, the rule `near`) A is each PC's
+own player's scene, with another middle on each PC. Now such a highway has one of eight further scenes, made in such a
+session only, while a player flies on it, and else none; X4's answer does not count there. View point 1 on such a highway
+leaves A to those who stay in its sector (A is pinned, as at a gate). VSC_EXTRA was 14 then: the table's six and these eight (since 28 Dec 23: fifteen and eight).
+The rule stands in perf/sector_owner/rides.rs, which is in the library whichever half of this module modules.txt names (C,
+today); view_scenes/rides.h is what C asks of it, and the Rust half asks the same at the same places. A first draft had it
+in the Rust half of this module alone, where no library had it. `sown_hy_made` (PERF_NEWER) tells: 0 with the rule `near`
+is that fault.
+Not covered: region_camera's answers for things in no sector are still view point 1's (`object_k` 0).
+A joiner's admission latches without the scenes, and nothing changes at its next latch: beside a ridden highway it had no
+scene for it, and no bodies there, until its own view changed (READ by a second agent). The highways now get theirs where
+the scenes are made, too. What the load put into A there stays in A (player 1 rides while somebody joins): a body made
+anew would take a number the session gave long ago. `sown_hy_elsewhere` counts such bodies, and must be 0 else.
+
+## 27 Dec: a player whose view is left out holds a scene too (perf/sector_owner/left_out.rs)
+While the PCs share the sectors (the rule `near`) each PC leaves out the views of players who are far away. The table
+went by the view points, so a sector gave its scene away while such a player was still there, and got another one when
+the view came back. The room a player is in, and the ship around it, keep X4's level 11 ("in a room") all the time and
+with it their bodies, and at that level X4 does not ask again which scene they belong in (Destructible slot 701 asks at
+a change of level, Ship slot 674 at level 9).
+MEASURED (docks12-floor2, body_look and body_census on both PCs every 4 and 40 steps): on player 1's PC the sector had D
+to step 1,220 and B from 1,640; the docked ship player 2 walked in stayed in D, the dock around it was made anew in B,
+and player 1, who came aboard in 1,820, stood in B and fell through the ship's floor. On player 2's PC all was in C to
+the end.
+Now the table, A's pin, the lazy scene and `akeep` ask for all who hold a scene: the view points, and behind them the
+players whose view is left out (view_scenes/left_out.h, `vsc_holders`; `holders` in the Rust half). Without owners there
+are none, and nothing changes. What served a view point at the last latch is found by its runtime ID, for a view left
+out moves the later ones up. The levels go by the views as before. `sown_lo_held`, `sown_lo_without` and `sown_lo_apart`
+(PERF_HANDS) tell.
 ## 28 Dec: a free scene for everybody who moves (X4LS_SCENE_SPARE)
 Two groups of 0.29.5.4 with four seats, both after a Resync: player 2 on foot stood without a floor, could look but not
 walk, for as long as he stayed there (`PILOT_INPUTS ground=2:1179/0/0`; the keys arrived and were replayed). Four seats

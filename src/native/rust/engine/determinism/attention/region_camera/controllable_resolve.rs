@@ -7,10 +7,11 @@ use x4::data::{camera, class_id, component};
 
 use super::ancestors_find::ancestor;
 use super::c_api::{call_native_out, stub_count};
-use super::highway::highway_frames_apply::others;
+use super::highway::highway_frames_apply::{follow, others};
 use super::slots_locate::manager_camera;
 use super::standin_answers_get::{is_class, two_sectors};
 use super::world_watch::standin;
+use crate::perf::sector_owner::rides;
 
 /// The controllable call that also sets the further stand-ins' highways first (stub 4).
 const CONTROLLABLE_HIGHWAY_CALL: u32 = 4;
@@ -49,10 +50,15 @@ pub fn controllable_of(standin_camera: Address) -> Address {
 }
 
 /// The controllable call `call` (4 or 5): the stand-in's controllable (on 4 with two Sectors the further
-/// stand-ins' highways first); X4's without a stand-in.
+/// stand-ins' highways first); X4's without a stand-in. While the PCs share the sectors out by the rule `near` the frames
+/// are laid by perf/sector_owner/rides, and X4's block, on 4, gets nobody.
 pub fn controllable(call: u32, unused: Opaque, out: Address) -> Address {
     stub_count(call);
     let standin_camera = standin(manager_camera());
+    if !standin_camera.is_null() && call == CONTROLLABLE_HIGHWAY_CALL && rides::lay(follow) {
+        out.store_plain(0usize);
+        return out;
+    }
     if !standin_camera.is_null() && call == CONTROLLABLE_HIGHWAY_CALL && two_sectors() {
         others(standin_camera);
     }

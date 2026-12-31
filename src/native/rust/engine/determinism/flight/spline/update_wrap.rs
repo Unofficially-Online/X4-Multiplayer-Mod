@@ -8,6 +8,7 @@ use super::requests_read::pending;
 use super::route_join::{join, join_pending};
 use super::state::STATE;
 use super::types::{ACTOR_SLOTS, AFTER, BEFORE, FIXTURE_TIMEOUT_MS, FlightFn, JOIN_ALL_TIMEOUT_MS, Sample};
+use crate::perf::pipe_path::early;
 
 /// X4's spline model update (C's `(flight_fn)(X4P(SPLINE_UPDATE))`).
 fn original() -> FlightFn {
@@ -55,8 +56,8 @@ pub fn observe(
     cheap: u8,
     player: u8,
 ) {
-    if sample.tick.get() != gate::tick() {
-        sample.tick.set(gate::tick());
+    if sample.tick.get() != early::tick() {
+        sample.tick.set(early::tick());
         sample.calls.set(0);
     }
     sample.calls.set(sample.calls.get() + 1);

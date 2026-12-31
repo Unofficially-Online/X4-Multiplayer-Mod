@@ -20,6 +20,7 @@ use core::sync::atomic::Ordering;
 
 use x4::CText;
 
+pub(crate) use slots_find::is_present;
 use state::STATE;
 
 /// Records a failure: the first reason kept while the reason is "-" or "armed", the failure counted (the next

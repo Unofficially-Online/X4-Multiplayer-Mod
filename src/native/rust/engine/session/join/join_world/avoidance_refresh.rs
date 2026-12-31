@@ -168,6 +168,45 @@ fn contacts(at: Address) -> (u32, u64) {
     (n, hash)
 }
 
+/// Where the steering or spline model of `agent` keeps when the radar had looked that its contacts are of, and the contacts. None:
+/// it is flown by another model, or by none.
+fn cache_of(agent: Address) -> Option<[Address; 2]> {
+    let reader = c::reader();
+    let model = reader.read::<Address>(agent.offset(AGENT_MODEL)).filter(|at| !at.is_null())?;
+    let vt = reader.read::<usize>(model).filter(|&vt| vt >= image::base() as usize)?;
+    let cache = match image::rva900_of(Address::new(vt)) as u32 {
+        STEER_VTABLE => [STEER_TIME, STEER_CONTACTS],
+        SPLINE_VTABLE => [SPLINE_TIME, SPLINE_CONTACTS],
+        _ => return None,
+    };
+    Some(cache.map(|at| model.offset(at)))
+}
+
+/// How many contacts the steering or spline model of `agent` has cached and one hash of them, as in the rows here. None: see
+/// `cache_of`.
+pub fn contacts_of(agent: Address) -> Option<(u32, u64)> {
+    cache_of(agent).map(|[_, vector]| contacts(vector))
+}
+
+/// The bits of the time the radar had looked that these contacts are of. None: see `cache_of`.
+pub fn looked_of(agent: Address) -> Option<u64> {
+    cache_of(agent).and_then(|[time, _]| c::reader().read::<u64>(time))
+}
+
+/// `each` gets the runtime ID and the whole entry of each of these contacts, in X4's order.
+pub fn each_contact(agent: Address, mut each: impl FnMut(u64, &[u8; CONTACT])) {
+    let reader = c::reader();
+    let vector = cache_of(agent).and_then(|[_, vector]| reader.read::<[usize; 3]>(vector));
+    let Some((begin, n)) = vector.and_then(|[begin, end, _]| Some((begin, count(begin, end)?))) else {
+        return;
+    };
+    for i in 0..n as usize {
+        if let Some(bytes) = reader.read::<[u8; CONTACT]>(Address::new(begin + i * CONTACT)) {
+            each(u64::from_le_bytes(bytes[..8].try_into().expect("contact ID")), &bytes);
+        }
+    }
+}
+
 /// Accumulate a bounded diagnostic sample independently of what the walk must change.
 struct Walk {
     /// Nonzero when invalidating cache times.

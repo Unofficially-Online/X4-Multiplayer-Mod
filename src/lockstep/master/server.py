@@ -388,6 +388,7 @@ class Master:
                 'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max,
                 'lobby_first': 1,
                 **({'lane_bytes': 1} if relays.lane_bytes() else {}),
+                **({'sector_bytes': 1} if relays.sector_bytes() else {}),
                 **({'turn': True} if self.turn_broker.enabled else {}),
                 'relay_sites': [{'region': region, 'host': host, 'echo_port': self.echo_port}
                                 for region, host, _ in self.relay_sites()]}
@@ -1079,6 +1080,8 @@ class Master:
                 relay_info = {'host': relay_host, 'port': relay.port, 'token': token, 'region': region}
                 if relays.lane_bytes():
                     relay_info['lane_bytes'] = True
+                if relays.sector_bytes():
+                    relay_info['sector_bytes'] = True
                 if relay.settings.adaptive:
                     relay_info['adaptive'] = True   # the players' configs take the adaptive window (netplay.start_adaptive)
                 elif relay.settings.measured:

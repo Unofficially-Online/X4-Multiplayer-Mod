@@ -15,8 +15,11 @@ pub const BAYS: u32 = 8;
 /// The motion digest's spaces walked by two lanes and the frame thread at once (C: diagnostics/lua/motion_beside.h).
 /// It runs the new way alone: a client with it beside one without is what compares the two.
 pub const PIECES: u32 = 16;
+/// The bulk lane's datagrams sent by a thread beside the step (C: core/net/bulk_lane.h). Nothing to compare: when one leaves
+/// is no part of the world.
+pub const SENDS: u32 = 32;
 /// The parts there are.
-pub const PARTS: usize = 5;
+pub const PARTS: usize = 6;
 
 /// What is counted of a part.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

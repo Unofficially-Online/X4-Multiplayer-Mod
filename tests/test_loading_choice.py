@@ -23,6 +23,11 @@ except ImportError:   # pragma: no cover
 SWITCH = loadingchoice.SWITCH
 
 
+# What everybody plays with when the page's switch is off: no sector is shared out either.
+LOADING_OFF = {**{name: value for name, value in hostswitches.DEFAULTS.items() if name not in hostswitches.SHARING},
+               **hostswitches.UNSHARED, SWITCH: '0'}
+
+
 class Kept(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -37,34 +42,18 @@ class Kept(unittest.TestCase):
 
 
 class Choice(Kept):
-    def test_a_host_who_never_touched_it_plays_without(self):
-        env = {}
-        self.assertEqual(loadingchoice.page_view(env), {'on': False, 'fixed': ''})
-        self.assertFalse(loadingchoice.put_in(self.said.append, env))
-        self.assertEqual(env[SWITCH], '0')
-        self.assertEqual(self.said, ["loading: Dynamic Sector Loading off for this game (the page's switch)"])
+    def test_a_host_who_never_touched_it_starts_as_before(self):
+        with mock.patch.object(loadingchoice, 'DEFAULT', True):
+            env = {}
+            self.assertTrue(loadingchoice.put_in(self.said.append, env))
+            self.assertEqual(env, {})
+            self.assertEqual(loadingchoice.page_view(env), {'on': True, 'fixed': ''})
+        self.assertEqual(self.said, ["loading: Dynamic Sector Loading on for this game (the page's switch)"])
 
-    def test_no_game_leaves_it_to_the_library_whose_own_default_is_on(self):
-        """x4ls host and x4ls server make games without the page: their lists and every config.lua say it by name too."""
-        self.assertEqual(hostswitches.DEFAULTS[SWITCH], loadingchoice.ACTIVE if loadingchoice.DEFAULT else loadingchoice.OFF)
-        self.addCleanup(hostswitches.release, {})
-        self.assertEqual(hostswitches.host_list(environ={})[SWITCH], '0')
-        self.assertEqual(hostswitches.values({})[SWITCH], '0')
-        self.assertIn(f'{SWITCH}="0"', hostswitches.config_lines({}))
-
-    def test_on_is_said_by_name_and_reaches_every_player(self):
-        loadingchoice.choose(True)
-        host, joiner = {}, {}
-        self.assertTrue(loadingchoice.put_in(self.said.append, host))
-        sent = hostswitches.host_list(self.said.append, host)
-        self.assertEqual(sent, {**hostswitches.DEFAULTS, SWITCH: '2'})
-        self.assertIn(f'{SWITCH}="2"', hostswitches.config_lines(host))
-        self.addCleanup(hostswitches._own.clear)
-        hostswitches.take(sent, self.said.append, joiner)
-        self.assertIn(f'{SWITCH}="2"', hostswitches.config_lines(joiner))
-
-    def test_the_two_values_are_the_librarys(self):
+    def test_on_may_be_unset_because_the_library_has_it_on(self):
         text = (ROOT / 'src/native/rust/perf_engine/src/split_attention/mod.rs').read_text(encoding='utf-8')
+        self.assertIn('loading.first().map_or(MODE_ACTIVE, ', text, 'the library\'s default changed: loadingchoice.put_in must '
+                      'set the variable for On')
         self.assertRegex(text, r'MODE_ACTIVE: u8 = ' + loadingchoice.ACTIVE + ';')
         self.assertRegex(text, r'MODE_OFF: u8 = ' + loadingchoice.OFF + ';')
 
@@ -73,7 +62,7 @@ class Choice(Kept):
         host = {}
         self.assertFalse(loadingchoice.put_in(self.said.append, host))
         sent = hostswitches.host_list(self.said.append, host)
-        self.assertEqual(sent, {**hostswitches.DEFAULTS, SWITCH: '0'})
+        self.assertEqual(sent, LOADING_OFF)
         self.assertIn(f'{SWITCH}="0"', hostswitches.config_lines(host))
         joiner = {}
         self.addCleanup(hostswitches._own.clear)
@@ -87,7 +76,7 @@ class Choice(Kept):
             self.assertEqual(env[SWITCH], '0')
             loadingchoice.choose(True)
             self.assertTrue(loadingchoice.put_in(environ=env))
-            self.assertEqual(env[SWITCH], '2')
+            self.assertEqual(env, {})
         loadingchoice.choose(False)
         with mock.patch.object(loadingchoice, 'DEFAULT', True):
             self.assertFalse(loadingchoice.chosen())
@@ -132,8 +121,6 @@ class Choice(Kept):
         self.assertEqual(loadingchoice.page_view(child), {'on': False, 'fixed': ''})
         loadingchoice.choose(True)
         self.assertTrue(loadingchoice.put_in(environ=child))
-        self.assertEqual(child[SWITCH], '2')
-        loadingchoice.take_out(child)
         self.assertEqual(child, {})
 
     def test_host_join_and_host_again(self):
@@ -151,7 +138,85 @@ class Choice(Kept):
         self.assertFalse(loadingchoice.put_in(environ=env))
         self.assertEqual(env[SWITCH], '0')
         self.assertFalse(loadingchoice.put_in(environ=env))   # a Resync's next round
-        self.assertEqual(hostswitches.host_list(environ=env), {**hostswitches.DEFAULTS, SWITCH: '0'})
+        self.assertEqual(hostswitches.host_list(environ=env), LOADING_OFF)
+
+
+START = {'load_at': 1, 'mode': 'relay', 'relay': {'host': '203.0.113.5', 'port': 47000, 'token': 'a' * 32}}
+
+
+def start(mode='relay', path='', **relay):
+    return netplay.checked_start(dict(START, mode=mode, path=path, relay=dict(START['relay'], **relay)))
+
+
+class OldServer(Kept):
+    """A lobby server whose relay takes no record as bytes cannot carry the sectors' pieces (netplay.sectors_as_the_relay_can)."""
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(hostswitches._own.clear)
+
+    def play(self, told, host=None):
+        """(the host's and the joiner's config.lua line, their environments) of a game that starts as `told`."""
+        host, joiner = dict(host or {}), {}
+        loadingchoice.put_in(self.said.append, host)
+        sent = hostswitches.host_list(self.said.append, host)
+        self.said.clear()
+        network = {'mode': told['mode'], 'sectors_off': True}
+        with mock.patch.dict(os.environ, host):
+            netplay.sectors_as_the_relay_can(told, network, self.said.append)
+            hosts, host = hostswitches.config_lines(), dict(os.environ)
+            hostswitches.release()
+            self.assertNotIn(SWITCH, os.environ)   # the next game made here begins with this PC's own again
+        self.assertEqual('sectors_off' in network, netplay.SECTORS_OFF_ROW in self.said)
+        hostswitches.take(sent, self.said.append, joiner)
+        with mock.patch.dict(os.environ, joiner):
+            netplay.sectors_as_the_relay_can(told, network, self.said.append)
+            joiners = hostswitches.config_lines()
+            values = hostswitches.values()
+            hostswitches.release()
+        return hosts, joiners, values
+
+    def test_over_it_all_pcs_play_with_the_loading_off(self):
+        for told in (start(), start(lane_bytes=1), start(lane_bytes='yes'), start(sector_bytes=1)):   # nothing said, and no word of ours
+            hosts, joiners, values = self.play(told)
+            self.assertEqual(hosts, joiners)
+            self.assertEqual(values, LOADING_OFF)
+            self.assertIn(f'{SWITCH}="0"', hosts)
+            self.assertIn('X4MP_SECTOR_OWNER=false', hosts)
+            self.assertEqual([row for row in self.said if row == netplay.SECTORS_OFF_ROW], [netplay.SECTORS_OFF_ROW]*2)
+
+    def test_over_a_relay_that_can_the_sectors_are_shared_out(self):
+        for told in (start(sector_bytes=True), start(lane_bytes=True), start('direct'), start(path='turn')):
+            hosts, joiners, values = self.play(told)
+            self.assertEqual(hosts, joiners)
+            self.assertEqual(values, hostswitches.DEFAULTS)
+            self.assertIn('X4MP_SECTOR_OWNER="near@600"', hosts)
+            self.assertNotIn(netplay.SECTORS_OFF_ROW, self.said)
+
+    def test_the_word_for_the_sectors_lets_nobody_into_a_running_game(self):
+        self.assertEqual(netplay.late_over_old_server(start(sector_bytes=True), True), netplay.LATE_OLD_SERVER)
+        self.assertIsNone(netplay.late_over_old_server(start(lane_bytes=True), True))
+
+    def test_a_game_that_shares_none_is_left_as_it_is(self):
+        for host in ({'X4MP_SECTOR_OWNER': '0'}, {SWITCH: '0'}):
+            with mock.patch.dict(os.environ, host):
+                before = hostswitches.values()
+                netplay.sectors_as_the_relay_can(start(), {}, self.said.append)
+                self.assertEqual(hostswitches.values(), before)
+        self.assertEqual(self.said, [])
+
+    def test_a_value_set_on_the_hosts_pc_is_back_for_the_next_game(self):
+        with mock.patch.dict(os.environ, {'X4MP_SECTOR_OWNER': 'far@900'}):
+            netplay.sectors_as_the_relay_can(start(), {}, self.said.append)
+            self.assertNotIn('X4MP_SECTOR_OWNER', hostswitches.values())
+            hostswitches.release()
+            self.assertEqual(os.environ['X4MP_SECTOR_OWNER'], 'far@900')
+            self.assertNotIn(SWITCH, os.environ)
+
+    def test_both_ways_into_a_game_ask(self):
+        for module, name in ((nethost, 'master_start'), (netjoin, 'wait_for_master_start')):
+            text = Path(module.__file__).read_text(encoding='utf-8')
+            body = text[text.index(f'def {name}('):]
+            self.assertIn("netplay.sectors_as_the_relay_can(start, game['network'], self.flow.log)", body[:body.index('return netplay.SessionStart(')])
 
 
 class Reached(Exception):
@@ -195,6 +260,17 @@ class Flow(Kept):
         flow.request('LOADING|1')
         self.assertEqual(flow.state.view()[3]['loading'], {'on': True, 'fixed': ''})
 
+    def test_the_page_is_told_that_the_server_is_too_old(self):
+        flow = self.flow()
+        answers = iter(({'version': 1}, {'version': 1, 'lane_bytes': 1}, {'version': 1, 'sector_bytes': 1}, None))
+        client = types.SimpleNamespace(health=lambda: next(answers))
+        flow.config.master_url = 'https://203.0.113.5'
+        flow.net.modules['masterclient'] = types.SimpleNamespace(MasterClient=lambda url: client, MasterError=OSError)
+        for old in (True, False, False, False):
+            self.assertEqual(flow.master(), (client, ''))
+            view = flow.state.view()[3]['loading']
+            self.assertEqual(view, {'on': loadingchoice.DEFAULT, 'fixed': '', **({'old_server': True} if old else {})})
+
     def test_not_while_a_game_is_made_or_played(self):
         flow = self.flow()
         flow.job = types.SimpleNamespace(alive=lambda: True, replaceable=False)
@@ -211,7 +287,7 @@ class Flow(Kept):
                                      in_this_way=lambda request: request)
         with mock.patch.object(nethost, 'lobby_only_check'), self.assertRaises(Reached):
             nethost.HostJob.run(host)
-        self.assertEqual(hostswitches.values(), {**hostswitches.DEFAULTS, SWITCH: '0'})
+        self.assertEqual(hostswitches.values(), LOADING_OFF)
         join = types.SimpleNamespace(request=netplay.parse_request('JOIN'), config=config, flow=flow, check=None)
         with mock.patch.object(netjoin.netprep, 'stop'), self.assertRaises(Reached):
             netjoin.JoinJob.run(join)
@@ -243,7 +319,7 @@ class Page(unittest.TestCase):
         self.assertIn('Dynamic Sector Loading', drawn.texts())
         self.assertEqual(len(boxes), 1)
         self.assertEqual(g.props_of(boxes[0].properties).startOption, 'on')
-        self.assertTrue(any(t.startswith('Experimental. Faster while') and 'Resync' in t for t in drawn.texts()))
+        self.assertTrue(any(t.startswith('Faster while players are in different sectors.') and 'Resync' in t for t in drawn.texts()))
         for choice in ('on', 'maybe', 'off'):   # the one shown, none of the choices, the other one
             boxes[0].handlers.onDropDownConfirmed(None, choice)
         self.assertEqual(requests(), ['LOADING|0'])
@@ -269,6 +345,29 @@ class Page(unittest.TestCase):
         self.assertTrue(any(t.endswith('Set on this PC by X4MP_SPLIT_ATTENTION=0.') for t in drawn.texts()))
         boxes[0].handlers.onDropDownConfirmed(None, 'on')
         self.assertEqual(requests(), [])
+
+    def test_the_connection_says_it_in_the_lobby_and_in_the_game(self):
+        lua = LuaRuntime()
+        import test_native_gate_lobby_views as views
+        import x4_widget_fake as fake
+        lua.execute(views.BASE + fake.WIDGETS + fake.MENU + '\nX4LAN_CONFIG = {enabled = false, lobby = {netplay = true}}\n')
+        lua.execute(views.LOBBY)
+        lobby, ui = lua.globals().X4LAN_LOBBY, lua.globals().X4LAN_MP_UI
+        off, on = lua.table(mode='relay', sectors_off=True), lua.table(mode='relay')
+        self.assertEqual(lobby.network_line(off), "Connection: through the server's relay, dynamic sectors off")
+        self.assertEqual(lobby.network_line(on), "Connection: through the server's relay")
+        text, tip = ui.connection(off)[:2]
+        self.assertEqual(text, 'Through the X4 Online server, dynamic sectors off')
+        self.assertTrue(tip.endswith(' Dynamic sectors are off here: the lobby server is too old for them.'), tip)
+        self.assertNotIn('ynamic', ''.join(ui.connection(on)[:2]))
+
+    def test_a_server_too_old_is_named_where_it_is_on(self):
+        g, drawn, boxes, _ = self.view({'on': True, 'fixed': '', 'old_server': True})
+        self.assertIn(g.X4LAN_LOBBY.LOADING_OLD_SERVER, drawn.texts())
+        self.assertEqual(g.props_of(boxes[0].properties).startOption, 'on')
+        self.assertIsNot(g.props_of(boxes[0].properties).active, False)
+        _, drawn, _, _ = self.view({'on': False, 'fixed': '', 'old_server': True})
+        self.assertTrue(any(t.startswith('Slower while players are in different sectors.') for t in drawn.texts()))
 
     def test_a_test_game_picks_it_through_the_dropdown(self):
         from lockstep.launcher import lobby

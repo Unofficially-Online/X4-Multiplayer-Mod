@@ -101,6 +101,16 @@ fn who_hears_it() {
     assert_eq!(heard(), [0, 0, 0]);
 }
 
+/// Nothing works it out: no kind. Its age is counted from when it began, and is none before that.
+#[test]
+fn what_the_log_says_of_it() {
+    let (_all, own) = traffic();
+    let at = Address::new(own);
+    assert_eq!(kind_of(at), 0);
+    put(own, 0xd8, 40.5f64.to_bits() as usize);
+    assert_eq!((age_of(at, 100.0), age_of(at, 40.0)), (59, 0));
+}
+
 /// The sum says who and when.
 #[test]
 fn another_step_is_another_sum() {

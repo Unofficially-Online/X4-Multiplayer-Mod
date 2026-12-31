@@ -43,8 +43,9 @@ fn replacement(entries: &[Cell<Entry>], component: Address, link: Address, mine:
         .filter(|&value| value != mine)
 }
 
-/// Walk the game's linked rooms and nested vectors under the caller's access violation guard.
-fn walk(player: Address, mut visit: impl FnMut(Address, Address)) -> Option<usize> {
+/// Walk the game's linked rooms and nested vectors under the caller's access violation guard: `visit` is given each component and
+/// each record of it. None: there are more than anybody expects.
+pub(crate) fn walk(player: Address, mut visit: impl FnMut(Address, Address)) -> Option<usize> {
     let head = player.offset(MEMORY).load_plain::<Address>();
     if head.is_null() {
         return Some(0);

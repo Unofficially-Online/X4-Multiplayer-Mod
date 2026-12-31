@@ -12,7 +12,10 @@
 //! shadow space, loads the (possibly changed) record back and returns. A patched `call rel32` at the site reaches
 //! it through a stub near X4's code (`patch::Stub`, aimed at `Code::of::<unsafe extern "C" fn()>(name)`). Where a
 //! site is a real call of a known signature (most of the gate's hooks), no thunk is needed: an `extern "C" fn` is
-//! the target. Thunks that must jump back into X4 mid-function (no `ret`) or steal bytes stay hand-written per
+//! the target. `register_thunk!(name, hook, when = FLAG)` asks a static `AtomicBool` first and returns at once while it
+//! is false: for an entry X4 comes by all the time (`patch::CodeWriter::call_first`). An `extern "C"` hook at an entry
+//! is right only where X4's callers keep nothing in the volatile registers; its compiler does so round small leaf
+//! functions (0x34e430: ten callers trust r11). Thunks that must jump back into X4 mid-function (no `ret`) or steal bytes stay hand-written per
 //! site, in this crate, beside their test.
 mod emit;
 mod page;
@@ -21,6 +24,7 @@ pub mod types;
 
 use core::ffi::c_int;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::hook::{Code, Target};
 
@@ -118,12 +122,23 @@ pub struct Registers {
 #[macro_export]
 macro_rules! register_thunk {
     ($name:ident, $hook:path) => {
+        $crate::register_thunk!(@emit $name, $hook, [], []);
+    };
+    ($name:ident, $hook:path, when = $flag:path) => {
+        $crate::register_thunk!(
+            @emit $name, $hook,
+            ["cmp byte ptr [rip + {flag}], 0", "jne 2f", "ret", "2:",],
+            [flag = sym $flag,]
+        );
+    };
+    (@emit $name:ident, $hook:path, [$($head:tt,)*], [$($operand:tt)*]) => {
         /// # Safety
         /// Only X4's patched site calls it, with the registers as that site has them.
         #[unsafe(naked)]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name() {
             core::arch::naked_asm!(
+                $($head,)*
                 // 0xa0 = 8 GPR slots (0x40) + 6 xmm (0x60); +0x28 shadow/alignment: at entry rsp = 8 mod 16.
                 "sub rsp, 0xc8",
                 "mov [rsp+0x28], rax",
@@ -157,6 +172,7 @@ macro_rules! register_thunk {
                 "add rsp, 0xc8",
                 "ret",
                 hook = sym $hook,
+                $($operand)*
             )
         }
     };
@@ -208,3 +224,27 @@ pub extern "C" fn demo_hook(registers: &mut Registers) {
 }
 
 register_thunk!(x4_thunk_demo_entry, demo_hook);
+
+/// The second demonstration's flag and the calls of its hook.
+#[unsafe(no_mangle)]
+pub static x4_thunk_demo_when: AtomicBool = AtomicBool::new(false);
+#[unsafe(no_mangle)]
+pub static x4_thunk_demo_calls: AtomicU32 = AtomicU32::new(0);
+
+/// It leaves nothing in the volatile registers as it was, as any hook may.
+extern "C" fn demo_first(_: &mut Registers) {
+    x4_thunk_demo_calls.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: only volatile registers change, each named as clobbered.
+    unsafe {
+        core::arch::asm!(
+            "xor ecx, ecx", "xor edx, edx", "xor r8d, r8d", "xor r9d, r9d", "xor r10d, r10d", "xor r11d, r11d",
+            "pxor xmm0, xmm0", "pxor xmm1, xmm1", "pxor xmm2, xmm2", "pxor xmm3, xmm3", "pxor xmm4, xmm4",
+            "pxor xmm5, xmm5",
+            out("rcx") _, out("rdx") _, out("r8") _, out("r9") _, out("r10") _, out("r11") _, out("xmm0") _,
+            out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _, out("xmm5") _,
+            options(nomem, nostack),
+        );
+    }
+}
+
+register_thunk!(x4_thunk_demo_first, demo_first, when = x4_thunk_demo_when);

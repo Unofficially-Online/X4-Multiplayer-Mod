@@ -11,10 +11,8 @@ use super::types::{LOAD_FRAMES, LOAD_NOTES, LOAD_STACKS, NOTES, PENDING};
 
 /// The object's runtime ID (at +8), counted unreadable when it cannot be read or is 0.
 fn runtime_of_object(object: Address) -> Option<u64> {
-    let runtime = (!object.is_null())
-        .then(|| object.offset(8).read::<u64>())
-        .flatten()
-        .filter(|&runtime| runtime != 0);
+    let runtime =
+        (!object.is_null()).then(|| object.offset(8).read::<u64>()).flatten().filter(|&runtime| runtime != 0);
     if runtime.is_none() {
         STATE.unreadable.fetch_add(1, Ordering::SeqCst);
     }
@@ -38,6 +36,7 @@ pub fn note_with(object: Address, thread: u32) {
     let Some(runtime) = runtime_of_object(object) else {
         return;
     };
+    crate::perf::sector_owner::let_fall::made(runtime);
     STATE.pending_lock.with_exclusive(|| {
         let count = STATE.pending_count.get();
         match STATE.pending.get() {

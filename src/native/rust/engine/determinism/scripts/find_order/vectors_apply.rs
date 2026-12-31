@@ -10,7 +10,8 @@ use super::calls_filter::filter_call;
 use super::calls_log::log_call;
 use super::order_compute::measure;
 use super::state::{STATE, count, fail};
-use super::types::{CALL_BYTES, MAX, mode, site};
+use super::types::{CALL_BYTES, Entry, MAX, mode, site};
+use crate::perf::sector_owner::looks;
 
 /// Bytes of one vector word.
 const WORD_BYTES: usize = 8;
@@ -41,6 +42,19 @@ fn write_vector(vector: Address, begin: usize, kept: u32) -> bool {
     .is_ok()
 }
 
+/// The work entries [0, count) without those `out` says yes to, in their order; how many stay.
+fn leave_out(count: u32, out: impl Fn(&Entry) -> bool) -> u32 {
+    let mut kept = 0;
+    for i in 0..count as usize {
+        let entry = STATE.work.entries.at(i);
+        if entry.pointer == 0 || !out(&entry) {
+            STATE.work.entries.set_at(kept as usize, entry);
+            kept += 1;
+        }
+    }
+    kept
+}
+
 /// Canonicalizes (sort) or measures (observe) one candidate vector; `back` is the hook's return address, `reader`
 /// reads foreign memory, `lookup` maps a runtime ID to its portable key and kind. C's find_order_process.
 pub fn apply_vector(back: usize, vector: Address, reader: Reader, lookup: Lookup) {
@@ -62,15 +76,41 @@ pub fn apply_vector(back: usize, vector: Address, reader: Reader, lookup: Lookup
         fail(&STATE.counters.unreadable);
         return;
     }
-    let Some(m) = measure(raw as u32, reader, lookup) else {
+    let Some(mut m) = measure(raw as u32, reader, lookup) else {
         return;
     };
-    if STATE.install.mode.get() == mode::SORT
-        && (m.moved != 0 || m.duplicates != 0)
+    let is_sorted = STATE.install.mode.get() == mode::SORT;
+    let found = m.count;
+    if is_sorted && looks::is_for_everyone() {
+        m.count =
+            leave_out(found, |own| looks::leaves_out(Address::new(own.pointer), own.runtime, own.saved));
+    }
+    looks::found((0..m.count as usize).map(|i| STATE.work.entries.at(i).pointer));
+    if is_sorted
+        && (m.moved != 0 || m.duplicates != 0 || m.count != found)
         && !write_vector(vector, head[0], m.count)
     {
         fail(&STATE.counters.unreadable);
         return;
     }
     log_call(raw as u32, &m, site::COMPONENT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, STATE, leave_out};
+
+    /// What is left out goes, the others keep their order; an empty place is no object and stays.
+    #[test]
+    fn the_others_keep_their_order() {
+        let runtimes = [11u64, 12, 0, 13, 14, 15];
+        for (i, &runtime) in runtimes.iter().enumerate() {
+            let pointer = runtime as usize * 0x100;
+            STATE.work.entries.set_at(i, Entry { saved: 0, runtime, pointer, index: i as u32, klass: 0 });
+        }
+        let kept = leave_out(6, |own| [0, 11, 14].contains(&own.runtime));
+        let left: [u64; 4] = core::array::from_fn(|i| STATE.work.entries.at(i).runtime);
+        assert_eq!((kept, left), (4, [12, 0, 13, 15]));
+        assert_eq!(leave_out(kept, |_| false), 4);
+    }
 }

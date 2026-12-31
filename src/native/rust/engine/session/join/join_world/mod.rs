@@ -25,7 +25,7 @@
 mod admit;
 mod agent_state;
 mod animation_capture;
-mod avoidance_refresh;
+pub(crate) mod avoidance_refresh;
 mod c_api;
 mod capture;
 mod connections_warps;
@@ -51,7 +51,7 @@ mod records;
 mod route_capture;
 mod shapes_census;
 mod shapes_flight;
-mod solver_capture;
+pub(crate) mod solver_capture;
 mod state;
 mod static_movement;
 mod status_write;
@@ -60,3 +60,5 @@ mod steers_carry;
 mod views_weapons;
 mod x4_needs;
 mod zone_tables;
+
+pub(crate) use admit::steering_splines::NOBODY as STEER_NOBODY;

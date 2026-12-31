@@ -13,6 +13,7 @@ use super::state::STATE;
 use super::types::{
     ACTOR_SLOTS, CTOR_SLOT, CtorFn, FAULT_CONSTRUCT, FAULT_STALE_AGENT, INIT_DOMAIN, RandomFn, Sample,
 };
+use crate::perf::sector_owner::dice;
 
 /// X4's float draw (C's `(flight_random_fn)(X4P(X4_RVA_RANDOM_FLOAT_RANGE))`).
 pub fn x4_random() -> RandomFn {
@@ -98,7 +99,9 @@ pub fn construct_observe(random: RandomFn, result: Address, model: Address, agen
 /// fixture's draw (C's flight_construct).
 pub fn construct(model: Opaque, agent: Opaque) -> Opaque {
     let original = CTOR_SLOT.original::<CtorFn>().expect("flight thunk slot 640");
+    let before = dice::model_begins();
     let result = original(model, agent);
+    dice::model_made(before);
     let at = Address::new(result.value());
     wander_start(at);
     construct_observe(x4_random(), at, Address::new(model.value()), Address::new(agent.value()));

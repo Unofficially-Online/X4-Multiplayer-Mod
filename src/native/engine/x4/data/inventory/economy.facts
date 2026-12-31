@@ -85,6 +85,9 @@ function raise_briefing_started  0x11228d0  pin=0  status=proposed  -- comment o
 function raise_briefing_stopped  0x1122990  pin=0  status=proposed  -- comment only: StopBriefing's event helper
 
 class mission_entry
+field reward  0x140  status=proposed  -- the money it brings (GetMissionIDDetails 0x194520 reads it)
+field briefing_step  0x1c0  status=proposed  -- the number of the step it is at (the same function)
+field progress  0x378  status=proposed  -- two numbers of 4 bytes, how far the step is and how far it goes (UpdateObjectiveProgressAction 0x112c550)
 field targets  0x2c0  status=proposed  -- the mission entry's guidance targets (source of the record copy)
 field guidance_record  0x420  status=proposed  -- comment only: the entry's guidance record, valid when its first word is set
 field active_number  0x580  status=verified  -- u32: the order in which missions became active (SetActiveMission writes it, all 0 when nothing is active); RemoveMission's activate="previous" takes the highest
@@ -141,6 +144,13 @@ field valid  0x8  status=proposed  -- entry +8: nonzero when the offer exists
 field place  0x10  status=proposed  -- entry +0x10: the offer's place component
 field radius  0x18  status=proposed  -- comment only: the offer's radius
 field spaces  0x20  status=proposed  -- comment only: the offer's spaces vector +0x20..+0x28
+field kind  0xd8  status=proposed  -- the mission's type number, as the save names it (GetMissionOfferDetails)
+field theme  0xdc  status=proposed  -- the mission's main type number (GetMissionOfferDetails)
+field level  0x160  status=proposed  -- how hard it is, a number (GetMissionOfferDetails)
+field reward  0x170  status=proposed  -- the reward in hundredths of a credit (GetMissionOfferDetails)
+field steps  0x1c0  status=proposed  -- the briefing's objectives, a vector +0x1c0..+0x1c8 (GetMissionOfferDetails)
+const step_size  0x160  status=proposed  -- one objective of the briefing
+field step_kind  0x98  status=proposed  -- in an objective: its type number
 field skip_flag  0x2e0  status=proposed  -- the entry's flag the exports skip; the same offset is the place's flag read by the routine
 const size  0x350  status=proposed  -- comment only: one offer entry; the code uses UIMIS_OFFER_SIZE
 site is_listed_entry  0x114f180  in=is_listed  status=proposed  -- entry detour: head 48 89 5c 24 08 57 (mov [rsp+8],rbx; push rdi) -> jmp rel32 to stub; trampoline resumes at +6

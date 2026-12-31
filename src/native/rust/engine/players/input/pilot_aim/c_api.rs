@@ -48,7 +48,8 @@ pub type PointOfFn = extern "C" fn(*mut c_void, *mut c_void) -> *const f32;
 /// X4's data of a macro (macro.ship_data, macro.get_destructible_defaults).
 pub type MacroDataFn = extern "C" fn(*mut c_void) -> *mut u8;
 /// X4's squared distance (target, gun, 0, game time, mode) (component.get_distance_sq_to).
-pub type DistanceFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void, f64, c_int) -> f32;
+/// It writes into the sixth place, whatever it is given: that must be ours to lose.
+pub type DistanceFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void, f64, c_int, c_int) -> f32;
 /// A gun's range (gun, 0) (weapon.range).
 pub type RangeFn = extern "C" fn(*mut c_void, c_uint) -> f32;
 /// The target kind the lock's minimum distance applies to (component.lock_min_distance_applies).
@@ -108,7 +109,7 @@ pub fn distance_set() -> bool {
 /// paim_fn.distance(target, gun, NULL, now, mode) (set: checked by the caller).
 pub fn distance(target: Address, gun: Address, now: f64, mode: i32) -> f32 {
     let f = STATE.functions.get().distance.expect("paim_fn.distance");
-    f(void(target), void(gun), core::ptr::null_mut(), now, mode)
+    f(void(target), void(gun), core::ptr::null_mut(), now, mode, 0)
 }
 
 /// paim_fn.point is set.

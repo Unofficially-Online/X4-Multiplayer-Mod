@@ -7,7 +7,8 @@
 use super::c_api::{EVENT_MAX, OP_CONVERSATION, OP_MISSION, OP_SIGNAL};
 use super::persons_hand;
 use super::types::{
-    ALONE, ASK, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BUSY, C_START, HAVE, OBJECTS, REF, YES,
+    ALONE, ASK, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BUSY, C_START, CONTENT, HAVE, OBJECTS, REF,
+    YES,
 };
 
 /// The Lua core's number of SignalObject among the events family's calls (its K.GLOBALS).
@@ -40,6 +41,10 @@ pub trait Wire {
     fn push(&mut self, op: u32, data: &[u8]) -> bool;
     /// The action of `op` does not go out.
     fn refuse(&mut self, op: u32, data: &[u8], why: &'static core::ffi::CStr);
+    /// What the offer of `reference` holds on this PC (names_find's `content`).
+    fn content(&self, _reference: &[u8; REF]) -> u32 {
+        0
+    }
 }
 
 /// One action that waits.
@@ -165,7 +170,12 @@ impl Asks {
             question[1] = held.number;
             question[2..2 + REF].copy_from_slice(&named);
             question[2 + REF..].copy_from_slice(&objects);
-            if !wire.push(OP_MISSION, &question[..2 + REF + handed]) {
+            let mut length = 2 + REF + handed;
+            if question[0] == ASK_OFFER {
+                length = 2 + REF + CONTENT;
+                question[2 + REF..length].copy_from_slice(&wire.content(&named).to_le_bytes());
+            }
+            if !wire.push(OP_MISSION, &question[..length]) {
                 return false;
             }
             self.number = held.number;
@@ -419,7 +429,7 @@ mod tests {
         asks.answered(&mut out, 2, 1, YES);
         for number in [2, 3] {
             assert!(asks.send(&mut out, (OP_SIGNAL, &WITHOUT_OBJECT), Some(&OFFER), false, 0b10, 5));
-            assert_eq!(out.sent().last(), Some(&(0x48, ASK_OFFER, 2 + REF)));
+            assert_eq!(out.sent().last(), Some(&(0x48, ASK_OFFER, 2 + REF + CONTENT)));
             asks.answered(&mut out, 2, number, if number == 2 { YES } else { NO });
         }
         assert_eq!((out.sent()[3], out.count), ((OP_SIGNAL, SIGNAL_OBJECT, 3), 5));

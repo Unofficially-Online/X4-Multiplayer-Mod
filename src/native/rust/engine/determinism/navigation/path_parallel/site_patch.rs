@@ -112,6 +112,10 @@ pub fn check() -> bool {
         fail_at(c"post_site"); // X4MP_PIPE_PATH's jump in pathing's post helper
         return false;
     }
+    if !crate::perf::traffic_early::owned() {
+        fail_at(c"traffic_site"); // X4MP_TRAFFIC_EARLY's calls and its place before the job engine
+        return false;
+    }
     if let Some(station) = crate::perf::stations::refused() {
         fail_at(station);
         return false;
@@ -194,6 +198,7 @@ fn install(helpers: u32, order: i32) -> bool {
     STATE.wait_installed.set(true);
     crate::perf::background::arm();
     crate::perf::pipe_path::arm(crate::perf::background::armed());
+    crate::perf::traffic_early::arm();
     stage_set(c"armed");
     true
 }
@@ -376,6 +381,11 @@ pub fn resolve_helpers(requested: u32, logical_cores: u32) -> u32 {
     )
 }
 
+/// Detect physical and fast (P-core) counts within the process affinity mask (shared with `perf::helpers`).
+pub(crate) fn detected_topology() -> CpuTopology {
+    detect_cpu_topology()
+}
+
 /// Detect physical and fast (P-core) counts within this process's affinity mask.
 fn detect_cpu_topology() -> CpuTopology {
     let total_logical = thread::logical_processor_count();
@@ -446,9 +456,15 @@ pub(crate) fn clamp_helpers_to_sim_lane(
 /// an armed module answers whether `helpers` and `order` are the armed ones.
 pub fn arm(helpers: u32, order: i32) -> bool {
     let env_override = env_helpers_override();
-    let resolved = resolve_helpers_for_topology(helpers, detect_cpu_topology(), env_override);
-    let helpers =
-        clamp_helpers_to_sim_lane(helpers, resolved, env_override, x4::perf_hooks::sim_worker_core_count());
+    let helpers = if helpers == DEFAULT_HELPERS
+        && env_override.is_none()
+        && crate::perf::helpers::budget_configured()
+    {
+        crate::perf::helpers::budget().sim_fork_cap.min(AUTO_HELPERS_MAX)
+    } else {
+        let resolved = resolve_helpers_for_topology(helpers, detect_cpu_topology(), env_override);
+        clamp_helpers_to_sim_lane(helpers, resolved, env_override, x4::perf_hooks::sim_worker_core_count())
+    };
     if STATE.installed.is_set() {
         return gate::active() && helpers == STATE.helpers.get() && order == STATE.order.get();
     }

@@ -6,7 +6,7 @@ use super::names_find;
 use super::persons_hand;
 use super::types::{
     ALONE, ASK, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, C_ANSWER,
-    C_HIRE_MONEY, C_OFFER, C_SKIPLINE, CONV_GLOBALS, HAVE, KINDS, OBJECTS, PERSON, REF, TEXTURE_MAX,
+    C_HIRE_MONEY, C_OFFER, C_SKIPLINE, CONTENT, CONV_GLOBALS, HAVE, KINDS, OBJECTS, PERSON, REF, TEXTURE_MAX,
     is_question,
 };
 use crate::players::factions::players_property;
@@ -44,7 +44,8 @@ pub fn offer_shape(data: &[u8]) -> bool {
 /// A question who has a mission, or an answer to one (asks_run): the exact shape.
 fn question_shape(data: &[u8]) -> bool {
     match data.first() {
-        Some(&(ASK | ASK_TALK | ASK_PERSON | ASK_OFFER)) => data.len() == 2 + REF,
+        Some(&(ASK | ASK_TALK | ASK_PERSON)) => data.len() == 2 + REF,
+        Some(&ASK_OFFER) => data.len() == 2 + REF + CONTENT,
         Some(&ASK_HANDOVER) => {
             let named = data.len().saturating_sub(2 + REF);
             named == persons_hand::NAMED || (1..=OBJECTS).any(|n| named == n * REF)
@@ -117,7 +118,9 @@ pub fn verify_event(slot: u32, op: u32, data: &[u8]) -> Result<(), &'static CStr
 mod question_tests {
     use super::super::asks_run::answer;
     use super::super::types::YES;
-    use super::{ALONE, ASK, ASK_OFFER, ASK_PERSON, ASK_TALK, REF, question_shape, verify_mission_length};
+    use super::{
+        ALONE, ASK, ASK_OFFER, ASK_PERSON, ASK_TALK, CONTENT, REF, question_shape, verify_mission_length,
+    };
 
     /// A question and an answer pass in their exact shape only, and neither is ever taken for a mission call.
     #[test]
@@ -129,10 +132,13 @@ mod question_tests {
         assert_eq!(verify_mission_length(&ask), 0);
         ask[0] = ASK_TALK;
         assert!(question_shape(&ask) && verify_mission_length(&ask) == 0);
-        for kind in [ASK_PERSON, ASK_OFFER] {
-            ask[0] = kind;
-            assert!(question_shape(&ask) && verify_mission_length(&ask) == 0);
-        }
+        ask[0] = ASK_PERSON;
+        assert!(question_shape(&ask) && verify_mission_length(&ask) == 0);
+        ask[0] = ASK_OFFER;
+        assert!(!question_shape(&ask));
+        let mut accept = [0u8; 2 + REF + CONTENT];
+        accept[0] = ASK_OFFER;
+        assert!(question_shape(&accept) && verify_mission_length(&accept) == 0);
         let mut have = answer(2, 9, YES);
         assert!(question_shape(&have));
         assert_eq!(verify_mission_length(&have), 0);

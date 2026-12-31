@@ -134,6 +134,7 @@ static __attribute__((unused)) void path_pipe_post(unsigned char *manager) {
     LARGE_INTEGER post_at[TRAVEL_POST_PARTS + 1];
     path_join_post(manager, 0, post_at);
 }
+#include "core/gate/path_early.h"
 /* X4's release of the pathing pass (native_gate_serial_pathing): the step's pre-pass work, the release, then
  * the pass waited for before the universe and AI updates can race its reads. The one completion token taken
  * is put back for X4's own join. */
@@ -157,6 +158,8 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     int valid = stats.active && GetCurrentThreadId() == ui_thread && manager && count == 1 &&
                 previous == NULL && semaphore == *(HANDLE *)(manager + 0x18) &&
                 *(int *)(manager + 0x84) == 2 && manager[0x88] == 0;
+    /* X4MP_PATH_EARLY: this step's pass was made at the end of the last one (core/gate/path_early.h). */
+    const int early = valid && ppar_early_taken(), pass = valid && !early;
     LARGE_INTEGER join_entered = {0}, join_released = {0}, join_joined = {0},
                   join_left = {0}; /* travel_join_timing (measurement) */
     LARGE_INTEGER pre_at[TRAVEL_PRE_PARTS + 1];
@@ -177,7 +180,7 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         return ReleaseSemaphore(semaphore, count, previous);
     }
     QueryPerformanceCounter(&pre_at[1]);
-    if (valid && ai_sched_armed && !ai_sched_frame()) {
+    if (pass && ai_sched_armed && !ai_sched_frame()) {
         InterlockedIncrement64(&ai_sched_failures);
         finish(84);
         return ReleaseSemaphore(semaphore, count, previous);
@@ -191,14 +194,14 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         publish = gwide_publish;
     } /* census-zone: zone groups in portable order for the pass */
     /* native_gate_gravidar_overlap: 'early' publishes here, 'pass' right before the release. */
-    if (valid && gravidar_pending && !gravidar_join(*(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))) {
+    if (pass && gravidar_pending && !gravidar_join(*(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))) {
         InterlockedIncrement64(&gravidar_failures);
         finish(62);
     }
-    const LONG grav_mode = valid && gravidar_installed ? InterlockedCompareExchange(&gravidar_overlap, 0, 0)
+    const LONG grav_mode = pass && gravidar_installed ? InterlockedCompareExchange(&gravidar_overlap, 0, 0)
                                                        : GRAVIDAR_OVERLAP_OFF;
     const int grav_overlap = grav_mode != GRAVIDAR_OVERLAP_OFF;
-    if (valid && gravidar_installed && !GRAVIDAR_OVERLAP_AT_PASS(grav_mode) &&
+    if (pass && gravidar_installed && !GRAVIDAR_OVERLAP_AT_PASS(grav_mode) &&
         !(grav_overlap ? gravidar_kick(publish, *(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))
                        : gravidar_frame(publish, *(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000)))) {
         InterlockedIncrement64(&gravidar_failures);
@@ -206,20 +209,20 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     }
     QueryPerformanceCounter(&pre_at[3]);
     /* The pass is joined: put the Gravidar zone groups, then the sector list, back into address order. */
-    if (!grav_overlap && valid && stats.active && gwide_permuted && !gwide_settle()) {
+    if (!grav_overlap && pass && stats.active && gwide_permuted && !gwide_settle()) {
         finish(GWIDE_STOP_REASON);
     }
-    if (!grav_overlap && valid && stats.active && ai_sched_armed && !ai_sched_settle()) {
+    if (!grav_overlap && pass && stats.active && ai_sched_armed && !ai_sched_settle()) {
         InterlockedIncrement64(&ai_sched_failures);
         finish(84);
     }
     QueryPerformanceCounter(&pre_at[4]);
-    if (valid && (path_det_mask & PATH_DET_BUDGET_BIT) && !path_det_budget_frame(manager)) {
+    if (pass && (path_det_mask & PATH_DET_BUDGET_BIT) && !path_det_budget_frame(manager)) {
         InterlockedIncrement64(&path_det_failures);
         finish(79);
         return ReleaseSemaphore(semaphore, count, previous);
     }
-    if (valid && InterlockedCompareExchange(&tsnap_active, 0, 0) && !tsnap_before_release(manager)) {
+    if (pass && InterlockedCompareExchange(&tsnap_active, 0, 0) && !tsnap_before_release(manager)) {
         InterlockedIncrement64(&tsnap_failures);
         finish(89);
         return ReleaseSemaphore(semaphore, count, previous);
@@ -248,7 +251,7 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     }
     QueryPerformanceCounter(&pre_at[5]);
     /* Tempzone order: RunPass's slot clear, then the slot parked for the pass. */
-    if (valid && stats.active && !tz_before_release()) {
+    if (pass && stats.active && !tz_before_release()) {
         InterlockedIncrement64(&tz_failures);
         finish(TZ_STOP_REASON);
         return ReleaseSemaphore(semaphore, count, previous);
@@ -259,24 +262,26 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     /* native_gate_gravidar_first: the publish of the next block, before this drain. */
     const int grav_first =
             InterlockedCompareExchange(&gravidar_first, 0, 0) && GRAVIDAR_OVERLAP_AT_PASS(grav_mode);
-    if (valid && stats.active && grav_first &&
+    if (pass && stats.active && grav_first &&
         !gravidar_pass_kick(grav_mode, publish, *(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))) {
         InterlockedIncrement64(&gravidar_failures);
         finish(62);
     }
-    if (valid && stats.active && !scw_phase_drain(0)) {
+    if (pass && stats.active && !scw_phase_drain(0)) {
         gravidar_hold_end();
         finish(SCW_STOP_REASON);
         return ReleaseSemaphore(semaphore, count, previous);
     }
     /* 'pass': the Gravidar publish after every pre-release module: it runs beside the pathing pass alone. */
-    if (valid && stats.active && !grav_first && GRAVIDAR_OVERLAP_AT_PASS(grav_mode) &&
+    if (pass && stats.active && !grav_first && GRAVIDAR_OVERLAP_AT_PASS(grav_mode) &&
         !gravidar_pass_kick(grav_mode, publish, *(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))) {
         InterlockedIncrement64(&gravidar_failures);
         finish(62);
     }
-    pstamp_before_release(); /* determinism/navigation/path_stamp.h */
-    if (valid && (path_options & 1)) {
+    if (!early) {
+        pstamp_before_release(); /* determinism/navigation/path_stamp.h */
+    }
+    if (pass && (path_options & 1)) {
         InterlockedExchange(&path_pass_open, 1);
         if (stats.active) {
             ppar_pipe_before(); /* X4MP_PIPE_PATH: this pass's commands and posts are kept */
@@ -284,7 +289,7 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     }
     QueryPerformanceCounter(&join_released);
     pre_at[TRAVEL_PRE_PARTS] = join_released;
-    BOOL result = ReleaseSemaphore(semaphore, count, previous);
+    BOOL result = early ? TRUE : ReleaseSemaphore(semaphore, count, previous);
     if (!valid || !result) {
         gravidar_hold_end();
         InterlockedExchange(&path_pass_open, 0);
@@ -307,6 +312,12 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     }
     if (!(path_options & 1)) {
         gravidar_hold_end();
+        return result;
+    }
+    if (early) { /* its token waits for X4's own join, its work after the join is done */
+        rmid_after_join();
+        mt_late_finish(0);
+        uif_step_note();
         return result;
     }
     HANDLE done = *(HANDLE *)(manager + 0x10);
@@ -393,5 +404,20 @@ static __attribute__((unused)) void path_pipe_post(unsigned char *manager) {
 }
 #define PATH_PIPE_RADAR 0
 static __attribute__((unused)) void path_pipe_radar(void) {
+}
+/* Nor is one made early for it (X4MP_PATH_EARLY). */
+static __attribute__((unused)) int path_early_step(void) {
+    return 0;
+}
+static __attribute__((unused)) int path_early_go(unsigned char *manager) {
+    (void)manager;
+    return 0;
+}
+static __attribute__((unused)) int path_early_radar(void) {
+    return 1;
+}
+static __attribute__((unused)) int path_early_end(unsigned char *manager) {
+    (void)manager;
+    return 0;
 }
 #endif

@@ -10,6 +10,7 @@ use super::hashes_compute::{FNV_BASIS, mix};
 use super::items_compute::{collect, elapsed_us};
 use super::state::{STATE, TABLES, stage};
 use super::types::Class;
+use crate::perf::pipe_path::early as early_pass;
 
 /// A controller refresh as X4's RefreshFromPathingState(controller) (or the hold's trampoline to it).
 pub type Refresh = Option<extern "C" fn(Opaque)>;
@@ -142,6 +143,12 @@ fn controllers_refresh(refresh: Refresh, count: u32, bank: u32, now: f64) -> Pas
     pass
 }
 
+/// The last walk's riding ships are stamped in this frame.
+pub(crate) fn riders_add() {
+    let total = &STATE.stamping.riders_total;
+    total.set(total.get().wrapping_add(u64::from(STATE.walk.riders.get())));
+}
+
 /// One stamping frame. The thread's game time words are restored whatever happens inside (C's __finally).
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_frame(
@@ -204,6 +211,7 @@ pub fn refresh_frame(
                 .stamping
                 .players_total
                 .set(STATE.stamping.players_total.get().wrapping_add(u64::from(STATE.walk.players.get())));
+            riders_add();
             STATE.stamping.order_hash.set(pass.order);
             STATE.stamping.stamp_hash.set(pass.stamp);
             STATE.stamping.last_time.set(now.to_bits());
@@ -251,7 +259,7 @@ pub fn frame(manager: Address) -> bool {
     }
     let ok = refresh_frame(
         refresh,
-        Some(x4::data::timer::function::SYNC_THREAD_GAME_TIME.as_c_fn::<extern "C" fn()>()),
+        Some(early_pass::sync_fn()),
         manager,
         slots.load_plain::<Address>(),
         x4::image::address(navigation_controller::global::VTABLE.rva),

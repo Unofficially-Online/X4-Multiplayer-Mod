@@ -16,7 +16,7 @@ static int lua_frame_word_status(lua_State *L) {
     return 1;
 }
 static int lua_frame_word_draws_status(lua_State *L) {
-    char out[512];
+    char out[4096];
     out[0] = 0;
     int n = srow_done("frame_word_draws_status", out, sizeof(out),
                       accept_ui() ? fw_draws_status(out, sizeof(out)) : 0);

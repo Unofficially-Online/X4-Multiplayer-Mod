@@ -123,9 +123,10 @@ fn main() {
         names.remove("x4c_free");
         names.remove("x4c_read");
     }
-    // __try / __finally without a fault, which no unit test has: the body, then the cleanup (lib.rs).
+    // C's __try and __finally: lib.rs runs the body, then the cleanup (no exception in a unit test).
     names.remove("x4c_try");
     names.remove("x4c_try_finally");
+    names.remove("x4c_try_finally_flow");
     let mut out = String::new();
     for name in &names {
         // A C flag without arguments answers 0, as a C flag never set (x4c_row_widest: rows not widened).

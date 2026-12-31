@@ -195,7 +195,7 @@ class TestSplitAttentionWire(unittest.TestCase):
         # to hand on, and what an older release sends must not reach the others' worlds.
         rust = Path(__file__).resolve().parents[1] / "src/native/rust"
         gate = (rust / "perf_engine/src/split_attention/mod.rs").read_text(encoding="utf-8")
-        self.assertIn("if len == 0 { MODE_ACTIVE }", gate)
+        self.assertIn("loading.first().map_or(MODE_ACTIVE, ", gate)   # nothing set: on
         remerge = (rust / "engine/perf/bubble_remerge/mod.rs").read_text(encoding="utf-8")
         self.assertRegex(remerge, r"const fn ship_frames\(mode: u32\) -> bool \{\s*mode == MODE_OBSERVE\s*\}")
         self.assertFalse(relay.split_attention_enabled({}))

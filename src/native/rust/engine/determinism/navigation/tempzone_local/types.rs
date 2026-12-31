@@ -26,7 +26,7 @@ pub const JUMP_BYTES: usize = 5;
 /// How far inside a rel32's reach the page must lie from GetZoneAt and the stamp (C's 0x1000000 margin).
 pub const REACH_MARGIN: i64 = 0x100_0000;
 /// The stack window of the runtime IDs' rules (runtime_ids' RID_STACK).
-pub const FRAMES: usize = 62;
+pub const FRAMES: usize = crate::determinism::creation::runtime_ids::types::STACK;
 
 x4::c_enum! {
     /// Who called CreateTempZone, by its return address (C's TZL_SITE_*).

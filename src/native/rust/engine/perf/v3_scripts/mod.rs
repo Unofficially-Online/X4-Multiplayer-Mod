@@ -31,7 +31,7 @@ use x4::data::thread_state;
 use x4::{Row, gate, os, tls};
 
 use super::ab::{self, Change};
-use super::switches;
+use super::{sector_owner, switches};
 use crate::session::boot_hold;
 
 /// Off.
@@ -208,6 +208,10 @@ pub(super) fn run() {
         TIME.store(block.offset(thread_state::GAME_TIME).load_plain(), Relaxed);
     }
     scope_test::run();
+    if sector_owner::requested() {
+        // Its place is X4's own, one step earlier: what an event, a turn or a hand-over has woken since is held here.
+        sector_owner::clock::count(sector_owner::clock::Part::Hold, sector_owner::hold::before_scripts);
+    }
     let before = words::before();
     WAKES.store(boot_hold::run_scripts(), Relaxed);
     words::after(&before);

@@ -221,6 +221,17 @@ static void noct_reset_counters(void) {
     noct_enumerated = 0;
     noct_apart = 0;
     noct_ready_count = 0;
+    noct_meet_count = 0;
+    noct_own_opened = noct_own_looks = noct_own_given = noct_own_thrown = noct_own_stays = noct_own_spared = 0;
+    noct_own_unseen = noct_own_lacked = noct_own_shared_met = 0;
+    noct_left_count = noct_left_dropped = 0;
+    noct_first_count = 0;
+    noct_first_taken = noct_oldest_taken = noct_reports_short = 0;
+    memset(noct_left, 0, sizeof(noct_left));
+    noct_own_count = noct_named_count = noct_late_count = noct_absent_count = 0;
+    memset(noct_told_was, 0, sizeof(noct_told_was));
+    memset(noct_order_told, 0, sizeof(noct_order_told));
+    noct_told_all = noct_told_kept = noct_told_absent = noct_told_missing = noct_told_unlike = noct_told_after = 0;
     noct_held_flag = 0;
     noct_building = 0;
     noct_look_frame_count = 0;
@@ -229,7 +240,7 @@ static void noct_reset_counters(void) {
     noct_snap_clear();
     noct_snap_captured = noct_snap_gone = noct_snap_used = noct_snap_live = noct_snap_waits =
             noct_snap_max_parts = noct_snap_us = 0;
-    noct_snap_max_us = noct_snap_dropped = 0;
+    noct_snap_max_us = noct_snap_dropped = noct_snap_unwanted = 0;
     noct_builder_view = -1;
     noct_main_view = -1;
 }
@@ -370,6 +381,7 @@ static int noct_arm(int mode, unsigned delay, int snapshot) {
     }
     noct_installed = 1;
     noct_stage = "armed";
+    noct_told_open();
     return 1;
 }
 static int noct_owned(void) {

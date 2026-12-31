@@ -148,7 +148,14 @@ static int lua_pilot_pending(lua_State *L) {
     }
     return 1;
 }
-/* gate.pilot_ship(slot): runtime ID (number) and saved ID of a resolved slot ship. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_runtime_owned(uint64_t runtime); /* perf/sector_owner/shots.rs */
+/* perf/sector_owner/flown.rs: x, y, z, yaw, pitch, roll; 0: nothing */
+extern int32_t x4sown_told_place(uint32_t player, uint64_t runtime, float *out);
+#endif
+/* gate.pilot_ship(slot): runtime ID (number) and saved ID of a resolved slot ship; behind them, in a gate with sector
+ * sharing, 1 while one PC works out the place the ship is in for all, else 0. Then six numbers more once that player's
+ * PC has told where the ship is: x, y, z in its sector, yaw, pitch, roll in radians, the same on every PC. */
 static int lua_pilot_ship(lua_State *L) {
     double slot = p_lua_tonumber(L, 1);
     char saved[17];
@@ -165,7 +172,20 @@ static int lua_pilot_ship(lua_State *L) {
         p_lua_pushnil(L);
     }
     p_lua_pushlstring(L, saved, 16);
+#ifdef X4_RUST_BRIDGE
+    /* by its number: a destroyed ship's object may be gone while the slot still names it */
+    p_lua_pushnumber(L, x4sown_runtime_owned(s->runtime));
+    float place[6];
+    if (!x4sown_told_place((uint32_t)slot, s->runtime, place)) {
+        return 3;
+    }
+    for (int i = 0; i < 6; ++i) {
+        p_lua_pushnumber(L, place[i]);
+    }
+    return 9;
+#else
     return 2;
+#endif
 }
 /* gate.pilot_slots_max(): how many slots the pilot modules drive (PILOT_SLOTS), for the probe's checks. */
 static int lua_pilot_slots_max(lua_State *L) {

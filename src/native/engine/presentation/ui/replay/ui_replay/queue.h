@@ -39,9 +39,15 @@ static uint32_t uirep_point_number(unsigned slot, uint32_t point) {
     const int company = uitrade_company_number(slot);
     return company > 0 && point && point < UIREP_POINT_BAND ? point + UIREP_POINT_BAND * (uint32_t)company : point;
 }
-/* The player has no company to use a point for, among players who have their own. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_is_far(void); /* perf/sector_owner/travel.rs; without Rust: players/on_foot/pilot_foot/receipt.h */
+#endif
+/* The player has no company to use a point for, among players who have their own. And with sectors that have owners the
+ * points stay closed for everybody: the other clients' copy of such a ship's orders lags behind its owner's, and nothing
+ * makes a release wait for the owner yet. */
 static int uirep_points_closed(unsigned hook, unsigned slot) {
-    return hook >= UIREP_H_POINT_SET && hook <= UIREP_H_POINT_AUTO_ORDER && uitrade_company_number(slot) < 0;
+    return hook >= UIREP_H_POINT_SET && hook <= UIREP_H_POINT_AUTO_ORDER &&
+           (x4sown_is_far() || uitrade_company_number(slot) < 0);
 }
 
 #ifndef X4MP_RUST_UI_REPLAY /* this part's C; Rust: src/native/rust/engine/presentation/ui/replay/ui_replay */
@@ -51,23 +57,52 @@ static int uirep_points_closed(unsigned hook, unsigned slot) {
  * probe's frame on every client. A create answers at once with a predicted index: the queue's length + 1 +
  * this client's creates still in flight. Its apply records the index X4 gave (an alias); the slot's later
  * events captured before it applied take the real index. Every client derives the same aliases from the same
- * events. */
+ * events.
+ * With sectors that have owners an index alone does not say which order is meant: one that ends on its owner's PC
+ * stands in the list of the others for a while yet, and moves all behind it. There an event carries the name of the
+ * order at each index too (UIREP_Q_NAMED; perf/sector_owner/order_names.rs), and every client looks for that order. When
+ * it is over nothing is done. An index a create was only promised has no name: its alias has it. */
+#ifdef X4_RUST_BRIDGE
+/* the name of the order at place `place` (from 1 on) of the ship `ctl`; 0: none is there, or none is needed */
+extern uint64_t x4sown_order_name(uint64_t ctl, uint32_t place);
+/* where the order `name` of `ctl` stands on this client, from 1 on; 0: nowhere. `place`: where it stood at the click */
+extern uint32_t x4sown_order_place(uint64_t ctl, uint64_t name, uint32_t place);
+#else
+static uint64_t x4sown_order_name(uint64_t ctl, uint32_t place) {
+    (void)ctl;
+    (void)place;
+    return 0;
+}
+static uint32_t x4sown_order_place(uint64_t ctl, uint64_t name, uint32_t place) {
+    (void)ctl;
+    (void)name;
+    return place;
+}
+#endif
+/* Tests: in place of the two. */
+static struct {
+    uint64_t (*name)(uint64_t ctl, uint32_t place);
+    uint32_t (*place)(uint64_t ctl, uint64_t name, uint32_t place);
+} uirep_order_fn = {x4sown_order_name, x4sown_order_place};
 static uirep_q_alias uirep_q_aliases[UIREP_Q_ALIASES];
 static unsigned uirep_q_alias_count;
 static uint64_t uirep_q_pending_ctl[UIREP_Q_PENDING];
-static uint32_t uirep_q_pending_seq[UIREP_Q_PENDING], uirep_q_captured_creates, uirep_q_applied[PILOT_SLOTS];
+static uint32_t uirep_q_pending_seq[UIREP_Q_PENDING], uirep_q_pending_index[UIREP_Q_PENDING],
+        uirep_q_captured_creates, uirep_q_applied[PILOT_SLOTS];
 static void mpp_cmd_note(unsigned slot, uint64_t runtime);
 static volatile LONG64 uirep_q_captured, uirep_q_calls, uirep_q_mapped, uirep_q_moved, uirep_q_creates,
-        uirep_q_skipped;
+        uirep_q_skipped, uirep_q_over;
 static uint32_t (*uirep_num_orders_override)(uint64_t); /* tests */
 static void uirep_queue_reset(void) {
     memset(uirep_q_aliases, 0, sizeof(uirep_q_aliases));
     uirep_q_alias_count = 0;
     memset(uirep_q_pending_ctl, 0, sizeof(uirep_q_pending_ctl));
     memset(uirep_q_pending_seq, 0, sizeof(uirep_q_pending_seq));
+    memset(uirep_q_pending_index, 0, sizeof(uirep_q_pending_index));
     uirep_q_captured_creates = 0;
     memset(uirep_q_applied, 0, sizeof(uirep_q_applied));
     uirep_q_captured = uirep_q_calls = uirep_q_mapped = uirep_q_moved = uirep_q_creates = uirep_q_skipped = 0;
+    uirep_q_over = 0;
 }
 static uint32_t uirep_q_own_applied(void) {
     unsigned s = pstk_capture_slot;
@@ -82,6 +117,18 @@ static unsigned uirep_q_pending_of(uint64_t ctl) {
         }
     }
     return n;
+}
+/* The name an event captured now carries for the order at `index`; 0: it goes by the index. A create of this client
+ * that is still in flight has that index before the order that may stand there by now. */
+static uint64_t uirep_q_name(uint64_t ctl, uint64_t index) {
+    uint32_t applied = uirep_q_own_applied();
+    for (unsigned i = 0; i < UIREP_Q_PENDING; i++) {
+        if (uirep_q_pending_ctl[i] == ctl && uirep_q_pending_seq[i] > applied &&
+            uirep_q_pending_index[i] == index) {
+            return 0;
+        }
+    }
+    return index && index <= 0xffffffffu ? uirep_order_fn.name(ctl, (uint32_t)index) : 0;
 }
 static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
 /* The slot (1..N) whose ship the component is, 0 none. A ship its player gave to another is not theirs any more, though
@@ -173,18 +220,49 @@ static uint32_t uirep_num_orders(uint64_t ctl) {
                    ? uirep_num_orders_override(ctl)
                    : ((uint32_t (*)(uint64_t))(void *)(X4B(pnat_base, UIREP_NUM_ORDERS)))(ctl);
 }
-/* The index an event of this slot meant: the real one of a create it could not have seen applied. */
-static uint32_t uirep_q_map(unsigned slot, uint64_t ctl, uint32_t index, uint32_t seen) {
+/* The create an event of this slot could not have seen applied when it named its predicted index; NULL: none. */
+static const uirep_q_alias *uirep_q_alias_of(unsigned slot, uint64_t ctl, uint32_t index, uint32_t seen) {
     for (unsigned i = uirep_q_alias_count; i-- > 0 && uirep_q_alias_count - i <= UIREP_Q_ALIASES;) {
         const uirep_q_alias *a = &uirep_q_aliases[i % UIREP_Q_ALIASES];
         if (a->slot == slot && a->ctl == ctl && a->predicted == index && seen < a->seq) {
-            if (a->real != index) {
-                InterlockedIncrement64(&uirep_q_mapped);
-            }
-            return a->real;
+            return a;
         }
     }
-    return index;
+    return NULL;
+}
+/* The index an event of this slot meant: the real one of a create it could not have seen applied. */
+static uint32_t uirep_q_map(unsigned slot, uint64_t ctl, uint32_t index, uint32_t seen) {
+    const uirep_q_alias *a = uirep_q_alias_of(slot, ctl, index, seen);
+    if (a && a->real != index) {
+        InterlockedIncrement64(&uirep_q_mapped);
+    }
+    return a ? a->real : index;
+}
+/* The same by the order itself, where the event or its create has the name: where it stands on this client now.
+ * *over: it is nowhere. */
+static uint32_t uirep_q_place(unsigned slot, uint64_t ctl, uint32_t index, uint32_t seen, uint64_t name,
+                              int *over) {
+    const uirep_q_alias *a = name ? NULL : uirep_q_alias_of(slot, ctl, index, seen);
+    if (a) {
+        name = a->name;
+    }
+    if (!name) {
+        return uirep_q_map(slot, ctl, index, seen);
+    }
+    uint32_t place = uirep_order_fn.place(ctl, name, a ? 0 : index);
+    if (!place) {
+        *over = 1;
+    } else if (place != index) {
+        InterlockedIncrement64(&uirep_q_mapped);
+    }
+    return place;
+}
+static uint64_t uirep_q_word(const unsigned char *data) {
+    uint64_t w = 0;
+    for (unsigned b = 0; b < 8; b++) {
+        w |= (uint64_t)data[b] << (8 * b);
+    }
+    return w;
 }
 /* The menu's own question to X4 (check only), with the points as X4 has them. */
 static uint64_t uirep_queue_ask(unsigned hook, const char *spec, uint64_t a[UIREP_ARGS]) {
@@ -281,6 +359,21 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
         uirep_note_refusal(uirep_hooks[hook].name, why);
         return 0;
     }
+    uint64_t names[UIREP_ARGS];
+    unsigned places = 0;
+    int named = 0;
+    for (unsigned i = 0; c->spec[i]; i++) {
+        if (c->spec[i] == 'q') {
+            names[places] = uirep_q_name(a[0], a[i]);
+            named |= names[places++] != 0;
+        }
+    }
+    if (named) {
+        data[0] |= UIREP_Q_NAMED;
+        for (unsigned b = 0; b < 8 * places; b++) {
+            data[n++] = (unsigned char)(names[b / 8] >> (8 * (b % 8)));
+        }
+    }
     if (!uirep_push(UIREP_OP_QUEUE, data, n)) {
         return 0;
     }
@@ -290,6 +383,7 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
             uint32_t seq = ++uirep_q_captured_creates;
             uirep_q_pending_ctl[seq % UIREP_Q_PENDING] = a[0];
             uirep_q_pending_seq[seq % UIREP_Q_PENDING] = seq;
+            uirep_q_pending_index[seq % UIREP_Q_PENDING] = predicted;
         }
         return predicted;
     }
@@ -299,12 +393,14 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
     }
     return c->returns == UIREP_RET_ONE;
 }
-/* One queue event of slot `slot` (the probe's frame, every client): 1 = X4 ran it (its answer in what), 0 =
+/* One queue event of slot `slot` (the probe's frame, every client): 1 = X4 ran it (its answer in what), or the
+ * order it names is over (a client that has only a copy of the ship may have it still, so the answer is the same), 0 =
  * nothing ran, the same everywhere (the controllable is gone or a slot ship), -1 = stop (decode; known out of
  * sync and the references differ). */
 static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n, char *what,
                            size_t capacity) {
-    const uirep_call_spec *c = n ? uirep_queue_spec_of(data[0]) : NULL;
+    const unsigned hook = n ? data[0] & ~UIREP_Q_NAMED : 0;
+    const uirep_call_spec *c = n ? uirep_queue_spec_of(hook) : NULL;
     uint64_t a[UIREP_ARGS] = {0}, ctl = 0;
     static char strings[UIREP_ARGS][UIREP_STRING_MAX + 1];
     if (!c || slot < 1 || slot > PILOT_SLOTS || uirep_queue_length(data, n) != n) {
@@ -313,8 +409,12 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
         return -1;
     }
     uint32_t seen = data[1] | (uint32_t)data[2] << 8, predicted = 0;
-    unsigned at = 3;
-    int gone = 0;
+    unsigned at = 3, places = 0;
+    int gone = 0, over = 0;
+    for (unsigned i = 0; c->spec[i]; i++) {
+        places += c->spec[i] == 'q';
+    }
+    const unsigned char *names = data[0] & UIREP_Q_NAMED ? data + n - 8 * places : NULL;
     for (unsigned i = 0; c->spec[i]; i++) {
         switch (c->spec[i]) {
             case 'I': {
@@ -344,9 +444,12 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
                     w |= (uint32_t)data[at + b] << (8 * b);
                 }
                 at += 4;
-                a[i] = c->spec[i] == 'q'   ? uirep_q_map(slot, ctl, w, seen)
-                       : c->spec[i] == 'p' ? uirep_point_number(slot, w)
-                                           : w;
+                a[i] = c->spec[i] == 'p' ? uirep_point_number(slot, w) : w;
+                if (c->spec[i] == 'q') {
+                    uint64_t name = names ? uirep_q_word(names) : 0;
+                    names = names ? names + 8 : NULL;
+                    a[i] = gone ? w : uirep_q_place(slot, ctl, w, seen, name, &over);
+                }
                 break;
             }
             case 'o': {
@@ -357,7 +460,7 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
                 at += 12;
                 a[i] = number ? uirep_order_place(ctl, place, number) : uirep_q_map(slot, ctl, place, seen);
                 if (!a[i] && !gone) {
-                    gone = 4;
+                    gone = 6;
                 }
                 break;
             }
@@ -382,16 +485,20 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
             predicted |= (uint32_t)data[at + b] << (8 * b);
         }
     }
-    const char *name = uirep_hooks[data[0]].name;
+    const char *name = uirep_hooks[hook].name;
     uint64_t result = 0;
     if (!gone) {
-        gone = uirep_points_closed(data[0], slot)  ? 5
+        gone = uirep_points_closed(hook, slot)     ? 5
                : uirep_slot_ship_for(ctl, slot) ? 2
                : uirep_friends_ship(ctl, slot)  ? 3
                                                 : 0;
     }
+    if (!gone && over) {
+        gone = 4;
+        InterlockedIncrement64(&uirep_q_over);
+    }
     if (!gone) {
-        result = uirep_forward(data[0], a);
+        result = uirep_forward(hook, a);
         InterlockedIncrement64(&uirep_q_calls);
         mpp_cmd_note(slot, ctl);
     } else {
@@ -404,6 +511,7 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
         al->ctl = ctl;
         al->predicted = predicted;
         al->real = gone ? 0 : (uint32_t)result;
+        al->name = al->real ? uirep_order_fn.name(ctl, al->real) : 0;
         al->seq = ++uirep_q_applied[slot - 1];
         InterlockedIncrement64(&uirep_q_creates);
         if (al->real != predicted) {
@@ -415,12 +523,12 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
         status_separate(&row);
         status_append_text(&row, name);
         status_separate(&row);
-        status_append_text(&row, 
-                           gone == 5   ? "own_points"
-                           : gone == 4 ? "order_gone"
-                           : gone == 3 ? "friends_ship"
-                           : gone == 2 ? "slot_ship"
-                                       : "gone");
+        status_append_text(&row, gone == 2   ? "slot_ship"
+                                 : gone == 3 ? "friends_ship"
+                                 : gone == 4 ? "order_over"
+                                 : gone == 5 ? "own_points"
+                                 : gone == 6 ? "order_gone"
+                                             : "gone");
     } else if (c->returns == UIREP_RET_VOID) {
         status_row row = status_begin(what, capacity);
         status_separate(&row);
@@ -436,6 +544,6 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
         status_key(&row, name);
         status_append_uint(&row, result & 0xffu);
     }
-    return gone ? 0 : 1;
+    return !gone || gone == 4;
 }
 #endif /* X4MP_RUST_UI_REPLAY */

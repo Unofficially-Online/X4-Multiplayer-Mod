@@ -4,6 +4,12 @@ class universe -- the universe record: the root of X4's world, its local player 
 global instance  0x3d198f8  -- g_Universe: the universe record's pointer
 field player  0x230  type=entity  getter=no  -- the local player object (x4/universe.h reads it)
 const standin_size  0x400  -- bytes of the record a stand-in copy holds (the player and the cameras fit)
+field going_root  0x248  type=going_node  -- the root of the tree of what is about to go: X4 delivers no crossing to a ship in it; a ship in space that is to cross into a space in it is taken out of the world (0x6cf760, 0x8e7c50, 0x83ae10)
+
+class going_node -- a node of that tree, in the order of the objects' addresses
+field lower  0x8  type=going_node
+field higher  0x10  type=going_node
+field object  0x20  type=component
 
 class cluster  base=component -- U::Cluster: a group of sectors
 function compute_attention  0x3bb7f0  -- its slot 703

@@ -18,3 +18,5 @@ mod status_write;
 mod trigger_compute;
 mod triggers_write;
 mod types;
+
+pub(crate) use c_api::at_helm;

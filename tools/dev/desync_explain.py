@@ -15,9 +15,11 @@ the census records beside it (x4lan-census-<k>.txt). What it reads, all written 
                  each ship's row hash per step near the players (every row for the steps around the split) and its raw
                  motion words around the split. A far ship is in one step of 64 only: every row, raw too, of the look
                  before the split and of the two behind it.
+  DESYNC_BODIES / BODY_PARTS   what every moving body is made of, at three steps behind the split that are the same on every PC
+                 (determinism/physics/body_parts.h): its centre of mass, its mass, its parts' places.
 It prints, in order: the first step whose digest differs and the parts that differ there; for a 'motion' part the ship
 that parted first (its class, key, space and field) and whether one PC is that ship's state some steps ahead (a timing
-split: the other PC reaches the same state later); for a 'rid' part the allocations
+split: the other PC reaches the same state later); the bodies whose shape is another on the two PCs; for a 'rid' part the allocations
 one PC made and the other did not (or made a step later), and whether the other PC did the same work some steps later
 (then rid is only the first per-step witness of a state the digest does not hash, e.g. a ship's motion); the people whose animation plays or body-clock answers part
 first; the first census's differing objects with their class; each PC's frame rate and focus; and a 'likely cause' line.
@@ -51,6 +53,13 @@ MOTION_NEAR, MOTION_FIELDS = 1, (('position', 0, 3), ('rotation', 3, 12), ('velo
 MOTION_LOOKS = (-64, 64, 128)   # a far ship's other looks (native_gate_probe.lua ticklog.MOTION_LOOKS)
 
 
+BODIES = re.compile(r'DESYNC_BODIES first=\d+ tick=(\d+)')
+BODY_PARTS = re.compile(r'BODY_PARTS key=([0-9a-f]{16}) id=([0-9a-f]+)/\d+ rec=(\d) scene=(\S) m=(\d) at=[0-9a-f]{24} rot=[0-9a-f]{32} '
+                        r'mass=([0-9a-f]{8}) shape=(\S+)(?: com=([0-9a-f]{24}) parts=(\d+) sum=([0-9a-f]{16})(?: ([0-9a-f,]+))?)?')
+# a ship nobody steers (steady, accelerating): its row's aux is its start time
+FORMULA_CONTROLLERS = (0x2c3f7c0, 0x2c3eb28)
+
+
 def log_of(folder):
     folder = Path(folder)
     if folder.is_file():
@@ -67,7 +76,8 @@ def log_of(folder):
 def read(folder):
     """The rows this tool reads from one PC's log."""
     out = {'parts': {}, 'rid': {}, 'callers': {}, 'plays': defaultdict(list), 'body': defaultdict(list), 'render': None, 'first': None,
-           'motion': {}, 'motion_raw': {}}
+           'motion': {}, 'motion_raw': {}, 'bodies': {}}
+    bodies = {}   # of the step the last DESYNC_BODIES row names
     with open(log_of(folder), encoding='utf-8', errors='replace') as lines:
         for line in lines:
             if 'DIGEST_PARTS' in line:
@@ -96,6 +106,16 @@ def read(folder):
                 if m:
                     # the motion key's top byte is this process's own (an asset handle's): left out
                     out['body'][m.group(2)].append((int(m.group(1)), m.group(3), m.group(4)[2:], m.group(5), m.group(6)))
+            elif 'BODY_PARTS ' in line:
+                m = BODY_PARTS.search(line)
+                if m:
+                    key, own, record = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3))
+                    bodies.setdefault((key, 0 if key else own, record), dict(zip(
+                        ('scene', 'motion', 'mass', 'shape', 'com', 'parts', 'sum', 'raw'), m.group(4, 5, 6, 7, 8, 9, 10, 11))))
+            elif 'DESYNC_BODIES' in line:
+                m = BODIES.search(line)
+                if m:
+                    bodies = out['bodies'].setdefault(int(m.group(1)), {})
             elif 'MOTION_' in line:
                 read_motion(out, line)
             elif 'DESYNC_RENDER' in line:
@@ -198,7 +218,7 @@ def motion_ship(a, b, t, key):
         else:
             names = [n for n, i, j in MOTION_FIELDS if raw_a['words'][i:j] != raw_b['words'][i:j]]
             if raw_a.get('aux') != raw_b.get('aux'):
-                names.append("its bay's platform")
+                names.append('start time or acceleration' if raw_a['ctl'] in FORMULA_CONTROLLERS else "its bay's platform")
             field = ', '.join(names) or 'flags or class'
             pa, pb = motion_floats(raw_a['words'][0:3]), motion_floats(raw_b['words'][0:3])
             dist = sum((p - q) ** 2 for p, q in zip(pa, pb)) ** 0.5
@@ -213,6 +233,34 @@ def motion_ship(a, b, t, key):
     if ahead:
         text += f'; ahead by {ahead} step{"s" if ahead > 1 else ""} on PC {early} (PC {late} reaches the same state {ahead} step{"s" if ahead > 1 else ""} later)'
     return [text], (cls, key, space, ahead, early if ahead else None, field)
+
+
+def bodies_story(a, b):
+    """The moving bodies whose shape is another on the two PCs at the first step both wrote, and {key: the distance of the
+    two centres of mass in metres, None when a shape has none}. Where a body lies is not compared: that follows from the split."""
+    both = sorted(set(a['bodies']) & set(b['bodies']))
+    if not both:
+        return (['moving bodies: no step both PCs wrote'] if a['bodies'] or b['bodies'] else []), {}
+    t = both[0]
+    ra, rb = a['bodies'][t], b['bodies'][t]
+    apart, lines = {}, []
+    for body in sorted(set(ra) & set(rb)):
+        x, y = ra[body], rb[body]
+        what = [name for name, field in (('motion type', 'motion'), ('shape', 'shape'), ('mass', 'mass'), ('centre of mass', 'com'),
+                                         ('number of parts', 'parts'), ("parts' places", 'sum')) if x[field] != y[field]]
+        if not what:
+            continue
+        far = None
+        if x['com'] and y['com']:
+            p, q = (motion_floats([int(r['com'][8 * i:8 * i + 8], 16) for i in range(3)]) for r in (x, y))
+            far = sum((i - j) ** 2 for i, j in zip(p, q)) ** 0.5
+        apart[body[0]] = max(far or 0.0, apart.get(body[0]) or 0.0) if far is not None else apart.get(body[0])
+        named = [i for i, (p, q) in enumerate(zip((x['raw'] or '').split(','), (y['raw'] or '').split(','))) if p != q]
+        lines.append(f'  {body[0]:016x} body {body[2]} (scene {x["scene"]}): {", ".join(what)}'
+                     + (f'; centres of mass {far:.6g} m apart' if far else '') + (f'; part {", ".join(map(str, named))}' if named else ''))
+    alone = [len(set(p) - set(q)) for p, q in ((ra, rb), (rb, ra))]
+    return ([f'moving bodies at step {t}: {len(set(ra) & set(rb))} on both PCs, {alone[0]} on PC 1 only, {alone[1]} on PC 2 only; '
+             f'{len(lines)} of another shape:'] + lines[:8]), apart
 
 
 def motion_looks(a, b, t, key):
@@ -435,6 +483,14 @@ def explain(folder_a, folder_b, x4=None, around=40):
             out += story
             if motion_cause:
                 causes.append(motion_cause)
+            story, apart = bodies_story(a, b)
+            out += story
+            began = motion_first(a, b, tick - around)
+            ship = next((k for k in began[1] if apart.get(k)), None) if began else None
+            if ship:
+                causes.insert(0, f'the shape of {ship:016x} is another on the two PCs, its centres of mass are {apart[ship]:.6g} m apart: '
+                                 'a body flies by its centre of mass; look at what set the places of its parts (animations, the '
+                                 "picture's copy)")
         if 'rid' in which:
             story = rid_story(a, b, tick, around)
             out += ['shared runtime IDs:'] + (story or ['  (no RUNTIME_IDS_ROW rows: native_gate_runtime_ids_rows was off)'])

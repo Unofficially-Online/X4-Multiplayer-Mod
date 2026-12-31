@@ -12,6 +12,7 @@ pub mod economy_load;
 pub mod engine_rng;
 pub mod event_rng;
 pub mod move_rng;
+pub(crate) mod noise_word;
 pub mod present_rng;
 pub mod region_rng;
 pub mod ship;

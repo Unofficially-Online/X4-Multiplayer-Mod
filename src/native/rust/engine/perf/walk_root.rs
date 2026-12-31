@@ -117,6 +117,12 @@ pub(crate) fn restore() -> bool {
     true
 }
 
+/// Whether the step's walk runs (its helpers may ask too: they end before it does).
+#[inline]
+pub(crate) fn inside() -> bool {
+    INSIDE.load(Relaxed) != 0
+}
+
 /// Fields wr_* (nothing while the entry was never asked for).
 pub(crate) fn fields(row: &mut Row<'_>) {
     if INSTALLED.load(Relaxed) == 0 && REFUSED.load(Relaxed) == 0 {

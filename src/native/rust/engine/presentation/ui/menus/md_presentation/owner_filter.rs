@@ -12,6 +12,7 @@ use super::notify_filter::{
 };
 use super::state::STATE;
 use super::types::{FADE, HELP_LAST, OPEN_MENU, PLAYER_SLOTS, SHOW_NOTIFICATION};
+use crate::perf::sector_owner::{menus_told, player_news};
 
 /// The rules may decide now: armed, a session runs, on the frame thread.
 fn deciding() -> bool {
@@ -34,9 +35,14 @@ fn help_owner() -> u32 {
     if (1..=PLAYER_SLOTS).contains(&scope) { scope } else { 1 }
 }
 
-/// Evaluate the lower-left notification filter for an unowned `show_notification` frame.
-fn notification_allowed() -> bool {
-    let own = c_api::own_slot();
+/// The player of slot `slot` sees the message of the frame that runs, when their PC runs it.
+fn is_shown_to(slot: u32) -> bool {
+    let owner = c_api::show_slot();
+    if owner == 0 { notification_allowed(slot) } else { owner == slot }
+}
+
+/// Evaluate the lower-left notification filter for an unowned `show_notification` frame, for the client of slot `own`.
+fn notification_allowed(own: u32) -> bool {
     let frame_kind = c_api::frame_kind();
     let name = c_api::frame_name();
     let frame_name = name.bytes().unwrap_or(b"");
@@ -134,8 +140,39 @@ fn skip(i: usize) -> bool {
     false
 }
 
-/// Whether action `i`'s call on `node` runs X4's own function here; counted (C: mdp_run's rules).
-pub fn keep(i: usize, node: Address) -> bool {
+/// Whose menu a ship's script opens in a talk: its player's, else that of the talk's, else player 1's.
+fn menu_of_a_talk() -> u32 {
+    [c_api::show_slot(), c_api::conversation_owner()].into_iter().find(|&slot| slot != 0).unwrap_or(1)
+}
+
+/// The menu of X4's action `node` was told to every PC (perf::sector_owner::menus_told) and is that of the player in `slot`:
+/// open it here when it is. A talk that goes on is another player's, and there is no menu, or it ends on every PC.
+pub(crate) fn open_told(slot: u32, node: Address, frame: Address) -> bool {
+    let manager = c_api::conversation_running();
+    if !manager.is_null() {
+        if c_api::conversation_owner().max(1) != slot {
+            return false;
+        }
+        if slot != c_api::own_slot() {
+            c_api::conversation_cancel(manager);
+        }
+    }
+    if let Some(open) = STATE.original.get()[OPEN_MENU].filter(|_| slot == c_api::own_slot()) {
+        open(node.as_c().cast(), core::ptr::null_mut(), frame.as_c().cast());
+    }
+    true
+}
+
+/// Whether action `i`'s call on `node` in `frame` runs X4's own function here; counted (C: mdp_run's rules).
+pub fn keep(i: usize, node: Address, frame: usize) -> bool {
+    // A ship's script may run on this PC alone: then it tells the others what their players see.
+    if i == SHOW_NOTIFICATION && deciding() && player_news::message(node, frame, is_shown_to) {
+        STATE.notify_held.fetch_add(1, Ordering::SeqCst);
+        return skip(i);
+    }
+    if i == OPEN_MENU && deciding() && menus_told::opens(node, frame, menu_of_a_talk) {
+        return skip(i);
+    }
     if i == OPEN_MENU && STATE.menu_on.get() != 0 && deciding() {
         let cue = c_api::show_slot();
         let event = if cue == 0 { c_api::event_slot() } else { 0 };
@@ -167,7 +204,11 @@ pub fn keep(i: usize, node: Address) -> bool {
             return skip(i);
         }
     }
-    if i == SHOW_NOTIFICATION && deciding() && c_api::show_slot() == 0 && !notification_allowed() {
+    if i == SHOW_NOTIFICATION
+        && deciding()
+        && c_api::show_slot() == 0
+        && !notification_allowed(c_api::own_slot())
+    {
         STATE.notify_held.fetch_add(1, Ordering::SeqCst);
         return skip(i);
     }

@@ -20,6 +20,26 @@ static void test_pose_guard_image(void) {
     assert(!failed);
     puts("pose guard on the image: 4 jumps in and hidden, a fault inside, 4 jumps out PASS");
 }
+uint32_t x4sown_starts_image_test(void);
+/* The answer for a script that has not run yet stays in X4 behind a session's end, and the next session takes it anew. */
+static void test_starts_image(void) {
+    const uint32_t failed = x4sown_starts_image_test();
+    if (failed) {
+        printf("script starts on the image: check %u FAILED\n", failed);
+    }
+    assert(!failed);
+    puts("script starts on the image: 2 calls in, 1 stays behind the end, 2 in again, 2 out PASS");
+}
+uint32_t x4sown_stopped_image_test(void);
+/* X4's one call of its script director leads to ours behind a session's end, and is X4's again afterwards. */
+static void test_stopped_image(void) {
+    const uint32_t failed = x4sown_stopped_image_test();
+    if (failed) {
+        printf("scripts behind the end on the image: check %u FAILED\n", failed);
+    }
+    assert(!failed);
+    puts("scripts behind the end on the image: the call in, out, in again, out PASS");
+}
 #endif
 /* Run the shared page, unwind and clock checks on a private copy of the selected image.
  * Keep the original section bytes. The individual checks manage any executable permissions. */
@@ -60,6 +80,8 @@ static void test_shared_native_image(const char *path) {
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
     test_camera_guard_image();
     test_pose_guard_image();
+    test_starts_image();
+    test_stopped_image();
 #endif
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior_image;

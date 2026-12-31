@@ -8,24 +8,37 @@ use x4::c::Opaque;
 use x4::data::component;
 use x4::{Address, Cell, Row, lockstep, os, tls};
 
-use super::{batch, sites};
+use super::batch::{self, Both};
+use super::{owned, sites};
 use crate::perf::fight_guns;
 
 /// Bullets of one walk; more fly in the walk (counted).
 const CAP: usize = 8192;
 
-/// The walk's bullets: runtime ID and object.
-static LIST: Cell<[(u64, usize); CAP]> = Cell::new([(0, 0); CAP]);
-/// How many.
-static COUNT: Cell<u32> = Cell::new(0);
+/// Bullets: runtime ID and object.
+struct List {
+    /// They.
+    held: Cell<[(u64, usize); CAP]>,
+    /// How many.
+    count: Cell<u32>,
+}
+
+/// The common walk's, and those of the owned sector whose Move runs in the middle of it.
+static LISTS: [List; 2] = [const { List { held: Cell::new([(0, 0); CAP]), count: Cell::new(0) } }; 2];
+
+/// The list of the ships that are listed or moved now.
+fn now() -> &'static List {
+    &LISTS[usize::from(owned::sector() != 0)]
+}
+
 /// Bullets flown after the ships.
-static RUN: AtomicU64 = AtomicU64::new(0);
+static RUN: Both = Both::new();
 /// Bullets gone before their turn.
-static GONE: AtomicU64 = AtomicU64::new(0);
+static GONE: Both = Both::new();
 /// Bullets the full list left to the walk (must stay 0).
-static OVER: AtomicU64 = AtomicU64::new(0);
+static OVER: Both = Both::new();
 /// Their time.
-static TIME: AtomicU64 = AtomicU64::new(0);
+static TIME: Both = Both::new();
 /// Digest of the keys in the order they flew: equal on all clients.
 static DIGEST: AtomicU64 = AtomicU64::new(0);
 
@@ -36,7 +49,7 @@ fn id_of(object: usize) -> u64 {
 
 /// Frame thread, before the walk.
 pub(super) fn open() {
-    COUNT.set(0);
+    now().count.set(0);
 }
 
 /// A bullet's Move was called: true when it waits for the ships (the frame thread in a walk that lists its ships).
@@ -44,30 +57,32 @@ pub(crate) fn list(object: Opaque) -> bool {
     if !batch::collecting() {
         return false;
     }
-    let n = COUNT.get();
+    let list = now();
+    let n = list.count.get();
     if n as usize >= CAP {
-        OVER.fetch_add(1, Relaxed);
+        OVER.add(1);
         return false;
     }
-    LIST.set_at(n as usize, (id_of(object.value()), object.value()));
-    COUNT.set(n + 1);
+    list.held.set_at(n as usize, (id_of(object.value()), object.value()));
+    list.count.set(n + 1);
     true
 }
 
 /// Frame thread, the walk, the ships and the guns done: the bullets, through every hook of ours.
 pub(crate) fn run() {
-    let count = COUNT.get();
+    let list = now();
+    let count = list.count.get();
     if count == 0 {
         return;
     }
-    COUNT.set(0);
+    list.count.set(0);
     let start = os::now_ns();
     let mut digest = DIGEST.load(Relaxed);
     batch::on_own_words(|| {
         for i in 0..count as usize {
-            let (id, object) = LIST.at(i);
+            let (id, object) = list.held.at(i);
             if id == 0 || id_of(object) != id {
-                GONE.fetch_add(1, Relaxed);
+                GONE.add(1);
                 continue;
             }
             // Its runtime ID names it here only: a client that joined later may have it under another one.
@@ -75,23 +90,33 @@ pub(crate) fn run() {
             digest = lockstep::mix(digest ^ key);
             tls::set_random_word(batch::bullet_word(key));
             sites::move_of(object);
-            RUN.fetch_add(1, Relaxed);
+            RUN.add(1);
         }
     });
-    DIGEST.store(digest, Relaxed);
-    TIME.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    if owned::sector() == 0 {
+        DIGEST.store(digest, Relaxed);
+    }
+    TIME.add(os::now_ns().saturating_sub(start));
 }
 
 /// Fields fm_b*.
 pub(super) fn fields(row: &mut Row<'_>) {
+    for (name, count) in [("fm_b_run", &RUN), ("fm_b_gone", &GONE), ("fm_b_over", &OVER), ("fm_b_ns", &TIME)]
+    {
+        row.u64(name, count.common());
+    }
+    row.u64("fm_b_dg", DIGEST.load(Relaxed));
+}
+
+/// Fields sown_oh_b_*.
+pub(super) fn own_fields(row: &mut Row<'_>) {
     for (name, count) in [
-        ("fm_b_run", &RUN),
-        ("fm_b_gone", &GONE),
-        ("fm_b_over", &OVER),
-        ("fm_b_ns", &TIME),
-        ("fm_b_dg", &DIGEST),
+        ("sown_oh_b_run", &RUN),
+        ("sown_oh_b_gone", &GONE),
+        ("sown_oh_b_over", &OVER),
+        ("sown_oh_b_ns", &TIME),
     ] {
-        row.u64(name, count.load(Relaxed));
+        row.u64(name, count.own());
     }
 }
 
@@ -103,6 +128,6 @@ mod tests {
     #[test]
     fn lists_only_in_the_walk() {
         assert!(!list(Opaque::of_value(0)));
-        assert_eq!(COUNT.get(), 0);
+        assert_eq!(now().count.get(), 0);
     }
 }

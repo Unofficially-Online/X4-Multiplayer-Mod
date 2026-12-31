@@ -54,3 +54,24 @@ puts them back. No twin in the Linux gate: a mixed Windows and Linux session tur
 ## 2026-12-02: one gate for both X4 builds
 
 The pins and sites are mapped to the hotfix build through the build table like every other pin.
+
+## 26 Dec: X4's second test is not asked while the PCs share the sectors (perf/sector_owner, the rule `near`)
+Read in the 9.00 image: slot 876's second test calls `0x3db8a0` twice into one PosRot, the ship from X4's player's zone
+(`0x7d8262`) and then X4's player from that zone (`0x7d82d1`), and does not empty it between the two. So the second place is
+put on top of the first, turned, and with a player who is not turned the test says "within 250 km" of any ship, however far.
+X4 itself never gets there: its anchor zone is its player's zone. We do, for the sectors of players 2..N. On every client
+alike that costs bodies far away and nothing else. While sectors are shared view point 1 is each PC's own player, so the
+test before it goes one way on player 1's PC and the other way on the others: n4-on-03, step 2,121, two ships on a super
+highway had bodies on PCs 2, 3 and 4 and none on PC 1. With the rule `near`, stub 1's `jne` now goes to the question
+(distance 0), the question asks every latched view point, view point 1 as well, and for a ship on a super highway only
+those who fly on that highway. Without shared sectors nothing is another byte. Rust only; the C twin has no shared sectors.
+
+## 28 Dec: only players in the ship's own sector count while the PCs share the sectors
+The question goes through this PC's latched view points: its own player, and the others whose view counts on every PC. A
+player alone in a sector of their own is among them on their own PC only. X4 measures across the sectors of one cluster, so a
+ship in the next sector, within 250 km of that player and of nobody else, would get a body on that one PC (READING, no game
+seen with it). Such a body meets nobody: a scene belongs to a sector, and that player is in another one. So with the rule
+`near` a view point counts for the ships of its own sector (or of its own super highway) alone. The first test is alike on
+all PCs as it is: a sector's scene is anchored at the first player there in the order of the slots. Counter:
+`sown_hy_beyond` (perf/sector_owner/rides). The bodies themselves are asked for by all PCs in the same step since
+perf/sector_owner/bodied.

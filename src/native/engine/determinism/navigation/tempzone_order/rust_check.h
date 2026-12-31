@@ -125,6 +125,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_named), volatile i
 _Static_assert(_Generic(&(tz_rec_named), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_named: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_nameless), volatile int64_t), "c_api.rs state tz_rec_nameless: not the C type");
 _Static_assert(_Generic(&(tz_rec_nameless), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_nameless: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_owned), volatile int64_t), "c_api.rs state tz_rec_owned: not the C type");
+_Static_assert(_Generic(&(tz_rec_owned), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_owned: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_timeout_tick), uint64_t), "c_api.rs state tz_timeout_tick: not the C type");
 _Static_assert(_Generic(&(tz_timeout_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state tz_timeout_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_unsynced_stack), uint32_t[10]), "c_api.rs state tz_unsynced_stack: not the C type");

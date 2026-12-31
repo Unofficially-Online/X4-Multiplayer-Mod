@@ -24,6 +24,7 @@ pub fn frame(tick: u64) -> bool {
             if c_api::recycle_frame(map, tick) == 0 {
                 fail_c(c_api::recycle_stage());
             }
+            super::level::frame(map, tick);
         }
         take_counts(map);
         let head = STATE.now.get().head;

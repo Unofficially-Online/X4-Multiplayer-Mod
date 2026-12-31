@@ -879,6 +879,21 @@ class ProbeThreeClientTests(unittest.TestCase):
         self.assertTrue(all(h == hashes[0] for h in hashes))
         self.assertIn('|navmesh:2/8|NMA_1|octree:3/60|OCT_1|3|', hashes[0][2])
 
+    def test_with_sector_loading_the_nav_mesh_reports_ride_in_the_form_for_players_apart(self):
+        clients = [ProbeClient(k, navmesh=True, split_at=1) for k in (1, 2, 3)]
+        inputs = ['', '', '']
+        for tick in range(1, 6):
+            inputs = [c.tick(tick, inputs) for c in clients]
+        for c in clients:
+            logs = c.values('logs')
+            self.assertFalse(any('ERROR' in line for line in logs), [line for line in logs if 'ERROR' in line])
+            self.assertTrue(any('INPUT_SECTION ARMED section=navmesh owner=navmesh' in line for line in logs))
+            self.assertTrue(any(line.endswith('what=navmesh from=async/agreed to=async/apart') for line in logs))
+            self.assertEqual(c.lua.globals().navmesh_armed, 'async:apart')
+        agreed = [c.values('navmesh_agreed') for c in clients]
+        self.assertTrue(all(a == agreed[0] for a in agreed))
+        self.assertEqual(agreed[0][2], '3/3/,21030000,21030000')
+
     def test_pilot_orders_and_hit_claims_share_one_blob_per_slot_on_three_clients(self):
         clients = [ProbeClient(k) for k in (1, 2, 3)]
         inputs, blobs = ['', '', ''], {}

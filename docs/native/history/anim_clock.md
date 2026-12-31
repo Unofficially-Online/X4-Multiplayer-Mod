@@ -168,6 +168,18 @@ once, and its answer is not kept in the sequence's cache, whoever samples: which
 difference to the simulation's next sample. The one change: a state queued later in the same step by an event is gone
 on to at the next sample of that step, not of the step after, on every client alike.
 
+## 28 Dec 2026: a state that an event names begins with the event (perf/sector_owner/stages.rs)
+
+Kit 0523's near23-fly-shot parted at 2,819: a mining drone in a sector everybody works out was put away in 2,814 on one
+PC and in 3,079 on the other. X4 names the bay's next state with an event (0x1169dd0) and asks the unit to go on (slot 6),
+which refuses while a stage of that same state is still in the sequence's list, also when it ended long ago. The next
+sample then goes on, and this module sets the thread's time to the end of the list for that: the storing began 13.4 s
+in the past and was over at once. On the other PC the bay had played something else last and stored from the event on.
+What a bay has played last is each PC's own once its sector had an owner. In games without owners it happens too, alike on
+every PC (plain20-none: two of 17 drones, 19 and 88 seconds back). Now what has ended goes out of the list first, in the
+two pick calls' stubs, when the picked state's stage is in it; X4 then goes on with the event. The stub hands on X4's own
+word that a second pick may follow (r14), for a first pick that is passed over must leave the list as it is.
+
 ## 28 Dec 2026: a ship's undocking, heard of a step apart
 
 Two games of the same scene (a busy save, player 1 on a big station; r6-sj-dock-0296f4-t1, sj-dock-0296f5) parted in

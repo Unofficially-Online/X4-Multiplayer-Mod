@@ -215,6 +215,16 @@ static int hwp_record_remove(unsigned char *highway, unsigned char *ship) {
 
 /* ---- The rules ---- */
 
+/* X4 takes the scene of the highway down: its level is below 8 already, and every ship is let out of the scene first. Each
+ * asks at once whether the scene's player is in the highway, and would go back into the scene if so. X4's one player never
+ * is by then. But where sectors are shared out a PC no longer looks at a player whose sector another PC works out, and that
+ * one flies in the highway still. */
+static int hwp_scene_ends(unsigned i, const unsigned char *highway) {
+    int32_t level = HWP_SCENE_LEVEL;
+    return i == HWP_SITE_IN_SCENE && read_local(highway + X4_OFF_COMPONENT_ATTENTION, &level, 4) &&
+           level < HWP_SCENE_LEVEL;
+}
+
 static unsigned char *hwp_context_highway(const hwp_site *s, unsigned char *ctx) {
     if (s->ctx == HWP_CTX_CONTROLLER && ctx && !x4_movement_controller_read_owner_at(ctx, &ctx, 8)) {
         return NULL;
@@ -249,6 +259,10 @@ static void **hwp_out_rule(unsigned i, void *unused, void **out, unsigned char *
         if (!at) {
             InterlockedIncrement64(&hwp_no_highway);
             *out = first;
+            return answer;
+        }
+        if (hwp_scene_ends(i, at)) {
+            *out = NULL;
             return answer;
         }
         unsigned char *player = hwp_player_of(at);

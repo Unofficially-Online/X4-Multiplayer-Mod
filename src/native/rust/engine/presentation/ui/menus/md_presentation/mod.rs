@@ -19,4 +19,4 @@ mod types;
 
 pub(crate) use c_api::own_slot;
 pub(crate) use notify_filter::note_money_transfer;
-pub(crate) use owner_filter::{Writer, written_for};
+pub(crate) use owner_filter::{Writer, open_told, written_for};

@@ -13,6 +13,8 @@
 //! the first then. So it is awake, too, by its name in the order. Before, it slept with its mark until its turn, up to
 //! eleven steps, and its script heard late of an order that had failed.
 //!
+//! And so does a ship whose state another PC sent (`told`): that is written by hand, between two steps.
+//!
 //! A sleeper's controller was not stamped. X4's refresh skips a controller stamped from the bank it reads now, and
 //! with the banks taking turns that is every second step. A woken ship's controller is therefore stamped before the
 //! swap as it would have been in this step: the refresh of the next one, and no call before it, takes what the order
@@ -31,6 +33,7 @@ use x4::{Address, Cell, Row, image};
 
 use super::slots;
 use crate::determinism::navigation::left_leader;
+use crate::determinism::navigation::path_determinism::path_of;
 use crate::determinism::navigation::path_parallel::fast_cheap::{
     AGENT_FORMATION_PARENT, AGENT_PENDING_EVENTS,
 };
@@ -97,9 +100,9 @@ static AT: Cell<[usize; WOKEN]> = Cell::new([0; WOKEN]);
 static ORDERED: Cell<[usize; TWICE]> = Cell::new([0; TWICE]);
 /// The second ships of this step's orders,
 static NAMED: Cell<[usize; TWICE]> = Cell::new([0; TWICE]);
-/// Orders seen; ships woken; steps with too many; controllers set to the other bank; second
-/// ships of failed orders that slept.
-static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+/// Orders seen; ships woken; steps with too many; controllers set to the other bank; ships whose state another PC sent;
+/// second ships of failed orders that slept.
+static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 /// `agent` is awake in the next pass.
 pub(super) fn wake(agent: Address) {
@@ -157,6 +160,43 @@ pub(crate) fn agent_of(manager: Address, id: u64) -> Address {
         node = node.offset(if key < id { MAP_RIGHT } else { MAP_LEFT }).load_plain::<Address>();
     }
     Address::NULL
+}
+
+/// Every Agent in the manager's map to `each`, by the runtime IDs of their ships. False: the map is deeper than `MAP_DEPTH`, and
+/// not all were found.
+pub(crate) fn each_agent(manager: Address, mut each: impl FnMut(Address)) -> bool {
+    let mut above = [Address::NULL; MAP_DEPTH as usize];
+    let mut depth = 0;
+    let mut node = manager.offset(MAP_ROOT).load_plain::<Address>();
+    loop {
+        while !node.is_null() {
+            let Some(place) = above.get_mut(depth) else { return false };
+            *place = node;
+            depth += 1;
+            node = node.offset(MAP_LEFT).load_plain::<Address>();
+        }
+        if depth == 0 {
+            return true;
+        }
+        depth -= 1;
+        each(above[depth].offset(MAP_AGENT).load_plain::<Address>());
+        node = above[depth].offset(MAP_RIGHT).load_plain::<Address>();
+    }
+}
+
+/// The formations of `agent`'s ship end now, by hand and without an order (`sector_owner::wings`): it and who flies with it
+/// are awake, each with the stamp a ship with an order has (`apply`).
+pub(crate) fn formation_ends(agent: Address) {
+    if !watching() {
+        return;
+    }
+    let (now, bank) = super::step_stamp();
+    with_formation(agent, &mut |agent| {
+        if super::unvisited(agent) {
+            stamp(agent, now, bank);
+        }
+        wake(agent);
+    });
 }
 
 /// The runtime ID of the second ship `order` names, if it is one of `naming`; 0: none.
@@ -217,10 +257,11 @@ fn stamp(agent: Address, now: f64, bank: u32) -> bool {
     if object.is_null() {
         return false;
     }
-    let controller = object.offset(positional::MOVEMENT_CONTROLLER).load_plain::<Address>();
+    let own = image::address(navigation_controller::global::VTABLE.rva);
+    let first = object.offset(positional::MOVEMENT_CONTROLLER).load_plain::<Address>();
+    let (controller, _) = path_of(first, own, |at| at.load_plain());
     if controller.is_null()
-        || controller.load_plain::<usize>()
-            != image::address(navigation_controller::global::VTABLE.rva).value()
+        || controller.load_plain::<Address>() != own
         || controller.offset(navigation_controller::AGENT).load_plain::<Address>() != agent
     {
         return false;
@@ -256,6 +297,7 @@ extern "C" fn apply(manager: usize) -> usize {
         return own();
     }
     let at = Address::new(manager);
+    crate::perf::sector_owner::orders_wait(at);
     let from = N.load(Relaxed);
     let mut n = 0;
     let mut whole = look(at, |agent, second| {
@@ -280,7 +322,7 @@ extern "C" fn apply(manager: usize) -> usize {
             let slept = !second.is_null()
                 && second.offset(ORDER_FAILED).load_plain::<u8>() != 0
                 && super::unvisited(second);
-            COUNTS[4].fetch_add(u64::from(slept), Relaxed);
+            COUNTS[5].fetch_add(u64::from(slept), Relaxed);
         }
         let to = N.load(Relaxed).min(WOKEN as u32);
         let mut set = 0;
@@ -300,6 +342,43 @@ extern "C" fn apply(manager: usize) -> usize {
 /// runs, the banks have not changed places), session/join/join/path_orders.h.
 pub(super) fn apply_orders(manager: usize) {
     let _ = apply(manager);
+}
+
+/// The Agents of `runtimes` in `manager`'s map, each to `written`; when all of them were, each once more with its
+/// formation to `each`.
+fn told_in(
+    manager: Address,
+    runtimes: &[u64],
+    mut written: impl FnMut(Address),
+    mut each: impl FnMut(Address),
+) {
+    for agent in runtimes.iter().map(|&id| agent_of(manager, id)).filter(|agent| !agent.is_null()) {
+        written(agent);
+    }
+    for &id in runtimes {
+        with_formation(agent_of(manager, id), &mut each);
+    }
+}
+
+/// The ships of `runtimes` were written by hand, stamps and all: they are awake, and count as visited. Who flies with
+/// them is awake, too, and has the last step's stamp as a ship with an order has (`apply`). False: everybody is awake.
+pub(super) fn told(runtimes: &[u64]) -> bool {
+    let manager = image::load_value::<usize>(&pathing_manager::global::INSTANCE);
+    let (now, bank) = super::step_stamp();
+    manager != 0
+        && guard::catch(Filter::Any, || {
+            let written = |agent| {
+                COUNTS[4].fetch_add(1, Relaxed);
+                super::visited(agent);
+            };
+            told_in(Address::new(manager), runtimes, written, |agent| {
+                if super::unvisited(agent) {
+                    stamp(agent, now, bank);
+                }
+                wake(agent);
+            });
+        })
+        .is_ok()
 }
 
 /// The pathing thread, before a pass: the ships woken since the last one, those whose flight parameters were written
@@ -399,8 +478,9 @@ pub(super) fn restore() -> bool {
 /// The status row's fields: 1 the calls are ours, 2 refused; then the counts.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.uint("v3_armed", ARMED.load(Relaxed));
-    for (name, count) in
-        ["v3_orders", "v3_woken", "v3_all_woken", "v3_bank_set", "v3_named"].into_iter().zip(&COUNTS)
+    for (name, count) in ["v3_orders", "v3_woken", "v3_all_woken", "v3_bank_set", "v3_told", "v3_named"]
+        .into_iter()
+        .zip(&COUNTS)
     {
         row.u64(name, count.load(Relaxed));
     }
@@ -462,6 +542,9 @@ mod tests {
             [2, 5, 9, 1, 7].map(|id| agent_of(at(&manager), id)),
             [agent(0), agent(1), agent(2), Address::NULL, Address::NULL]
         );
+        let mut all = Vec::new();
+        assert!(each_agent(at(&manager), |ship| all.push(ship)));
+        assert!(all == [agent(0), agent(1), agent(2)]);
 
         let orders = [[0usize; 4]; 4]; // the sentinel first
         for (i, id) in [(1usize, 9u64), (2, 7), (3, 2)] {
@@ -492,6 +575,15 @@ mod tests {
             with_formation(ship, &mut |ship| with.push(ship));
         }
         assert!(with == [agent(2), agent(0), agent(0), agent(1), agent(2)]);
+        // a state from another PC for 9, for one that is not here and for 2: first the two, then each with its formation
+        let named = std::cell::RefCell::new(Vec::new());
+        let name = |from: u8| {
+            let named = &named;
+            move |ship: Address| named.borrow_mut().push((from, ship))
+        };
+        told_in(at(&manager), &[9, 7, 2], name(0), name(1));
+        let [a, b, c] = [0, 1, 2].map(agent);
+        assert!(named.take() == [(0, c), (0, a), (1, c), (1, a), (1, a), (1, b), (1, c)]);
         // an empty queue names nobody
         at(&orders[0]).store_plain::<Address>(at(&orders[0]));
         assert!(waiting(at(&manager), &naming, |_, _| panic!()));

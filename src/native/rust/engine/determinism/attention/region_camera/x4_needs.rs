@@ -152,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 137]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 140]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -286,6 +286,9 @@ pub static CALL_SITES: Cell<[CallSite; 137]> = Cell::new([
     call(&data::mass_traffic::proposed::site::RENDER_NETWORK_NEAR_SITE, group::TRAFFIC_PASS, NO_MOVE),
     call(&data::mass_traffic_update_task::proposed::site::RUN_NEAR_SITE, group::TRAFFIC_PASS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::REPAIR_BOX_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::TRADE_SELLER_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::TRADE_BUYER_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::TRADE_PLACE_ANEW_SITE, group::POLICY, NO_MOVE),
     call(&data::sector::proposed::site::FREE_PLACE_INTO_ZONE_SITE, group::POLICY, NO_MOVE),
     call(&data::sector::proposed::site::FREE_PLACE_OUT_OF_ZONE_SITE, group::POLICY, NO_MOVE),
     call(&data::script_action::proposed::site::FREE_PLACE_RESERVED_SITE, group::POLICY, NO_MOVE),
@@ -388,7 +391,7 @@ pub static JUMP_SITES: Cell<[JumpSite; 12]> = Cell::new([
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 222]> = Cell::new([
+pub static PINS: Cell<[Pin; 228]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -584,6 +587,12 @@ pub static PINS: Cell<[Pin; 222]> = Cell::new([
     pin(&data::mass_traffic::proposed::pin::RBTREE_REBALANCE, group::POLICY),
     pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_EMPLACE, group::POLICY),
     pin(&data::mass_traffic::proposed::pin::REPAIR_BOX_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::TRADE_SELLER_PLACE_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::TRADE_BUYER_PLACE_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::TRADE_PLACE_ANEW_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::TRADE_SHIP_PLACE, group::POLICY),
+    pin(&data::docking_bay::proposed::pin::SHIP_PLACE, group::POLICY),
+    pin(&data::docking_bay::proposed::pin::SHIP_PLACE_COMPOSE_BLOCK, group::POLICY),
     pin(&data::sector::proposed::pin::FREE_PLACE_INTO_ZONE_BLOCK, group::POLICY),
     pin(&data::sector::proposed::pin::FREE_PLACE_OUT_OF_ZONE_BLOCK, group::POLICY),
     pin(&data::script_action::proposed::pin::FREE_PLACE_RESERVED_BLOCK, group::POLICY),

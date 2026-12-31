@@ -3,19 +3,22 @@
 use core::ffi::c_uint;
 use core::sync::atomic::Ordering;
 
-use x4::guard::{self, Filter};
 use x4::{Address, CText};
 
 use super::c_api::{self, PILOT_SLOTS};
 use super::state::STATE;
+use crate::perf::pipe_path::drawn;
+
+/// X4's block behind ours at `block` (None: not one of ours); right as long as ours stands in a view bank.
+pub fn engines_block(block: Address) -> Option<Address> {
+    (0..PILOT_SLOTS).find(|&i| c_api::block_at(i as c_uint) == block).map(|i| STATE.open.saved.at(i))
+}
 
 /// The word at `at` from our `mine` back to X4's `saved`: 1 back, 0 the engine's own pointer stands, -1 faulted.
+/// Behind the lock an early pathing pass reads X4's places under.
 fn swap_back(at: Address, saved: Address, mine: Address) -> i32 {
-    let expected = mine.value() as u64;
-    match guard::catch(Filter::AccessViolation, || at.compare_exchange_u64(expected, saved.value() as u64)) {
-        Ok(previous) => i32::from(previous == expected),
-        Err(_) => -1,
-    }
+    let stood = drawn::change(at, mine, saved);
+    if stood.is_null() { -1 } else { i32::from(stood == mine) }
 }
 
 /// Puts back the swaps `entered` opened, the last slot first.

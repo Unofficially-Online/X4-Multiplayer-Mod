@@ -17,6 +17,12 @@ MUX = (Path(__file__).resolve().parents[1] / 'tools/dev/native_gate_inputs_core.
 HEX_NUMBER = SOURCE[SOURCE.index('local HEX_HALF_DIGITS'):SOURCE.index("if not pcall(ffi.typeof,'UIPosRot')")]
 
 
+# The probe's own asks go out as a click of the UI replay, which needs a session: here a click runs at once.
+CLICK = 'function M.raise(params,from)\n  local S=pilot_view.ui_replay\n'
+assert SOURCE.count(CLICK) == 1
+CLICKS = SOURCE.replace(CLICK, CLICK.replace('pilot_view.ui_replay', 'pilot_view.ui_replay or {click=function(run) return true,run() end}'))
+
+
 class MilestoneProbeTests(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -63,11 +69,13 @@ class MilestoneProbeTests(unittest.TestCase):
           added={};AddInventory=function(_,ware,n) added[#added+1]=ware..'='..n;inventory[ware]={amount=n} end
         ''')
 
-    def start(self):
+    def start(self, owners=False):
         self.lua.execute(SOURCE)
         self.lua.execute('update();update();update()')
-        self.lua.execute('state.boot_phase=3;state.issued=1;is_menu=false')
-        self.lua.execute(SOURCE)
+        self.lua.execute('state.boot_phase=3;state.issued=1;is_menu=false;X4LAN_RESYNC_UI=nil')   # (a game's UI state is a new one)
+        self.lua.execute(CLICKS)
+        if owners:   # from the first step on: the step's own part of them runs, too (ticklog.sector_owner)
+            self.owners()
         self.lua.execute('update()')
 
     def to(self, tick):
@@ -285,7 +293,7 @@ class MilestoneProbeTests(unittest.TestCase):
         self.to(271)
         self.assertEqual(len(self.rows('SAVE_SLOT name=periodic-t300')), 2)   # once per save
 
-    def player_session(self, save='true'):
+    def player_session(self, save='true', owners=False):
         self.lua.execute(f"X4LAN_CONFIG.native_gate_milestones={{save={save},watch={{}}}};X4LAN_CONFIG.native_gate_ui_lua='block';"
                          "X4LAN_CONFIG.native_gate_ui_lua_names={'SaveGame','LoadGame'};X4LAN_CONFIG.slot='p2'")
         self.lua.execute("""
@@ -302,7 +310,7 @@ class MilestoneProbeTests(unittest.TestCase):
           gate.world_page=function() return 0 end
           gate.world_detail=function() return 0 end
         """)
-        self.start()
+        self.start(owners)
         # the info line (after the load: a defaults table there would be the defaults module's)
         self.lua.execute("X4LAN_NATIVE_GATE_DEFAULTS={pending={},notice=function(text) notices[#notices+1]=text end}")
 
@@ -866,7 +874,7 @@ class MilestoneProbeTests(unittest.TestCase):
         self.to(T)
         self.lua.execute(f"save_text='done|{T}" + DONE + "'")
         self.to(T + 1)
-        self.assertTrue(self.rows(f'PLAYER_SAVE saved name=desync-t{T} tick={T}'), self.rows('PLAYER_SAVE'))
+        self.assertTrue(self.rows(f'PLAYER_SAVE saved name=desync-t{T} tick={T}'), '\n'.join(self.rows('PLAYER_SAVE')+self.rows('SAVE_')))
 
     def dead(self, on, respawn=300):
         self.lua.execute(f"X4LAN_CONFIG.native_gate_pilot_respawn={respawn};package.loadlib('gate')().pilot_death_status="
@@ -948,6 +956,526 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertEqual(len(said), 1, said)
         self.assertIn('waits for the question on your monitor to end', said[0])
         self.assertIn('Answer it or let it pass to go on.', said[0])
+
+    def owners(self, whole='0', joins='0.0.0.'):
+        """Sectors with an owner from now on (their records need more than one client's wire, so not from the start): a
+        stand-in for their doors (op 22 'save:..', op 23 whole=)."""
+        self.lua.execute("local gate=package.loadlib('gate')();whole='" + whole + """';left=139;shut={};wakes={};lost=''
+          X4LAN_CONFIG.native_gate_sector_owner={every=600,spread=true,lane=true}
+          gate.own_snap=function(op,tick,text)
+            if op==22 then shut[#shut+1]=text..'@'..state.issued;return 'role=joins' end
+            if op==23 and text=='wakes' then wakes[#wakes+1]=tick;return 'role=wakes tick='..tick end
+            if op==23 then return 'role=whole tick='..tick..' whole='..whole..' left='..left..' joins=""" + joins + """ far=1 took=812 full=5/4/3/2/1 longest=97' end
+            if op==19 then return 'role=share sectors=0 far=1' end
+            if op==8 then return 'role=scope sectors=0 found=1' end
+            if op==14 and text=='refused' then refused=tick end
+            if op==26 then return lost end
+            return op==21 and '' or 'role=ok' end""")
+
+    def shut(self):
+        return list(self.lua.globals().shut.values())
+
+    def test_a_save_waits_until_every_sector_is_handed_over(self):
+        """24 Dec: a turn tells no orders, so a resync's save took the ships of player 2's sectors back to old ones."""
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.assertEqual(self.shut(), [])
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(700)   # due at 361 without owners; every client has heard it at 301
+        self.assertEqual(self.shut(), ['save:2@301'])
+        self.assertEqual(list(self.lua.globals().calls.values()), [])
+        waits = [row for row in self.rows('PLAYER_SAVE') if ' why=sectors ' in row]   # said once: the launcher waits then
+        self.assertEqual(len(waits), 1, waits)
+        self.assertTrue(rejoin.SAVE_PUT_OFF.search(waits[0]), waits)
+        self.lua.execute("whole='1'")
+        self.to(706)
+        self.assertTrue(self.rows('SECTOR_SAVES whole=1 steps=400 at=701'), self.rows('SECTOR_SAVES'))
+        armed = list(self.lua.globals().calls.values())
+        self.assertEqual(len(armed), 1)
+        T = int(armed[0].split(',')[0])
+        self.assertTrue(701 < T <= 701 + 5 + 8, armed)
+        self.lua.execute(f"save_text='done|{T}{DONE}'")
+        self.to(1600)
+        self.assertTrue(self.rows(f'PLAYER_SAVE saved name=desync-t{T} tick={T}'), '\n'.join(self.rows('PLAYER_SAVE')+self.rows('SAVE_')))
+        self.assertEqual(self.shut(), ['save:2@301'])
+        self.to(1601)   # the owners come back
+        self.assertEqual(self.shut(), ['save:2@301', 'save:0@1601'])
+
+    def test_a_resyncs_save_comes_later_when_nobody_can_say_that_all_is_done(self):
+        """Somebody joined since the start: steps are waited for, and as many as before are left behind them."""
+        self.player_session()
+        self.owners(joins='2.0.77.ab')
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(700)
+        self.lua.execute("whole='1'")
+        self.to(720)
+        armed = list(self.lua.globals().calls.values())
+        self.assertEqual(len(armed), 1)
+        self.assertGreaterEqual(int(armed[0].split(',')[0]), 701 + 25)
+
+    def test_the_save_of_those_whose_host_left_takes_the_place_of_one_that_waits(self):
+        """25 Dec: the split's save waited for the sectors, so the one asked for when the host went was refused
+        (one_on_its_way), and the play since the last save was lost."""
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(700)
+        self.assertEqual(list(self.lua.globals().calls.values()), [])
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|hostleft|host-left');events['X4LAN_Saves.RequestTime'](nil,18.8)")
+        self.to(870)
+        said = '\n'.join(self.rows('PLAYER_SAVE'))
+        self.assertIn('PLAYER_SAVE dropped name=desync slot=2 why=host_left at=', said)
+        self.assertNotIn('one_on_its_way', said)
+        armed = list(self.lua.globals().calls.values())
+        self.assertEqual(len(armed), 1, said)   # and not when the sectors are handed over
+        T = int(armed[0].split(',')[0])
+        self.assertLess(T, 700 + 200)
+        # It waited for no sectors, so the gate is told in time to bring back the wakes it put off (sector_owner/hold.rs).
+        wakes = list(self.lua.globals().wakes.values())
+        self.assertEqual(len(wakes), 1, wakes)
+        self.assertTrue(700 < wakes[0] < T, (wakes, T))
+        self.to(T)
+        self.lua.execute(f"save_text='done|{T}{DONE}'")
+        self.to(T + 1)
+        self.assertTrue(self.rows(f'PLAYER_SAVE saved name=host-left-t{T} tick={T}'), said)
+
+    def test_a_save_x4_makes_already_is_made_before_the_one_of_those_whose_host_left(self):
+        self.player_session()
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|save|mine');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(360)   # armed for 361
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 1)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|hostleft|host-left');events['X4LAN_Saves.RequestTime'](nil,12.9)")
+        self.to(361)
+        self.lua.execute("save_text='done|361" + DONE + "'")
+        self.to(1300)
+        self.assertTrue(self.rows('PLAYER_SAVE saved name=mine-t361'), self.rows('PLAYER_SAVE'))
+        self.assertEqual(self.rows(' dropped '), [])
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 2, self.rows('PLAYER_SAVE'))
+
+    def test_a_lost_change_puts_the_game_out_of_step_and_ends_nothing(self):
+        """25 Dec: this guard ended the host's session while its resync waited. The word of every step is another one than
+        any other client's from the first loss on, so the relay says the game is out of step."""
+        self.player_session(owners=True)
+        self.lua.execute("words={};X4LAN_SHA256.digest=function(data) words[state.issued]=data;return string.rep('b',64) end")
+        word = lambda tick: self.lua.eval(f"words[{tick}]")
+        self.to(200)
+        self.assertNotIn('SECTOR_LOST', word(200))
+        self.lua.execute("lost='lost rec=0 lv=0 bu=1 with=79:7fbfb@199/1'")
+        self.to(205)
+        self.assertTrue(all('|SECTOR_LOST_1:p2' in word(tick) for tick in range(201, 206)))
+        self.assertEqual(len(self.rows('WARN SECTOR_LOST first tick=201 lost rec=0 lv=0 bu=1 with=79:7fbfb@199/1')), 1)
+        self.lua.execute("lost='lost rec=0 lv=0 bu=2 with=79:7fbfb@199/1'")
+        self.to(300)
+        self.assertEqual(len(self.rows('SECTOR_LOST')), 2, self.rows('SECTOR_LOST'))
+        self.assertEqual(self.lua.eval('state.active'), 1)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,13);whole='1'")
+        self.to(900)   # and a resync finds its save
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 1, self.rows('PLAYER_SAVE'))
+
+    def test_what_one_clients_x4_refuses_changes_nothing_about_the_owners(self):
+        """Who owns a sector decides what every client works out: a client whose X4 refuses the save shuts and opens with the others."""
+        shut = []
+        for refuses in (False, True):
+            self.setUp()
+            self.player_session()
+            self.owners('1')
+            self.to(100)
+            self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+            self.to(365)
+            T = int(list(self.lua.globals().calls.values())[0].split(',')[0])
+            self.to(T)
+            self.lua.execute(f"save_text='failed|{T}|0|-|0|is_saving_possible_9'" if refuses else f"save_text='done|{T}{DONE}'")
+            self.to(1400)
+            shut.append(self.shut())
+        self.assertEqual(shut[0], ['save:2@301', 'save:0@1201'])
+        self.assertEqual(shut[1], shut[0])
+
+    def test_a_save_does_not_wait_for_ever_and_an_autosave_waits_too(self):
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=3000")
+        self.start()
+        self.owners()
+        self.to(2970)
+        self.assertEqual(list(self.lua.globals().calls.values()), [])
+        self.assertEqual(self.rows('PERIODIC_SAVE moved')[0][-29:], 'tick=3000 for=sectors at=2970')
+        self.to(2971 + 5999)
+        self.assertEqual((self.shut(), list(self.lua.globals().calls.values())), (['save:3@2971'], []))
+        self.to(2971 + 6010)
+        self.assertTrue(self.rows('WARN SECTOR_SAVES not_whole steps=6000'))
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 1)
+
+    def test_only_a_resyncs_save_takes_all_sectors_at_once(self):
+        """It ends the session, so its hand-over may take long steps; an autosave's may not. One that comes while an autosave
+        waits makes it so from the step it is due on, the same on every client, not from the step it was heard in."""
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=3000")
+        self.player_session()
+        self.owners()
+        self.to(3000)
+        self.assertEqual(self.shut(), ['save:3@2971'])
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,60)")
+        self.to(3002)
+        self.assertEqual(self.shut(), ['save:3@2971'])
+        self.to(3400)
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3', 'save:2'], self.shut())
+        self.assertEqual(len(self.rows(' at_once=1')), 1)
+
+    def short(self, *steps):
+        """For each step: was its check the short one?"""
+        return [self.lua.eval(f'(checked[{step}] or error("no check at {step}")):sub(1,18)') == 'SPLIT_ATTENTION_1|' for step in steps]
+
+    def test_the_steps_between_the_shut_and_the_load_have_the_short_check(self):
+        """main, 25 Dec: a resync's last turns are brief ones, so the worlds are a little unlike until the host's is loaded.
+        That is no desync: no word on the page, no report. Whatever becomes of the save, the whole check comes back."""
+        def pressed(name):
+            self.setUp()
+            self.lua.execute("checked={};X4LAN_SHA256.digest=function(d) checked[state.issued]=d;return string.rep('b',64) end")
+            self.player_session()
+            self.owners()
+            self.to(100)
+            self.lua.execute(f"events['X4LAN_Saves.Request'](nil,'1|desync|{name}');events['X4LAN_Saves.RequestTime'](nil,10)")
+        pressed('desync')
+        self.to(1501)
+        shut = int(self.shut()[0].split('@')[1])
+        self.assertEqual(len(self.rows(f'SECTOR_SAVES shut at={shut} at_once=1 check=short')), 1, self.rows('SECTOR_SAVES'))
+        self.to(1600)   # called off: none was handed over, so nothing is unlike
+        off = int(self.shut()[1].split('@')[1])
+        self.assertEqual(self.short(shut-1, shut, shut+1, off-1, off, off+1), [False, True, True, True, False, False], (shut, off))
+        pressed('desync')
+        self.to(400)
+        self.lua.execute("whole='1'")
+        self.to(1400)
+        opened = int(self.shut()[1].split('@')[1])
+        self.assertTrue(self.rows(f'SECTOR_SAVES open at={opened}'))
+        self.assertEqual(self.short(opened-1, opened, 1400), [True, False, False])
+        pressed('desync-apart')   # the relay would call a game healed that is not
+        self.to(700)
+        self.assertEqual(len(self.rows(' at_once=1')), 1)
+        self.assertFalse(self.rows('check=short'))
+        self.assertEqual(self.short(shut, shut+1, 700), [False, False, False])
+
+    def test_an_autosave_keeps_the_whole_check(self):
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=3000")
+        self.lua.execute("checked={};X4LAN_SHA256.digest=function(d) checked[state.issued]=d;return string.rep('b',64) end")
+        self.player_session()
+        self.owners()
+        self.to(3100)
+        self.assertEqual(self.shut(), ['save:3@2971'])
+        self.assertEqual(self.short(2970, 2971, 2972, 3100), [False]*4)
+
+    def test_a_resyncs_save_waits_as_long_as_sectors_are_handed_over(self):
+        """After a split the hand-over may never end: the save is made after 1,200 steps, also when none was handed over."""
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync-apart');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(301 + 1199)
+        self.assertEqual((list(self.lua.globals().calls.values()), self.rows('SECTOR_SAVES not_whole')), ([], []))
+        self.to(301 + 1210)
+        self.assertTrue(self.rows('WARN SECTOR_SAVES not_whole steps=1200 '), self.rows('SECTOR_SAVES'))
+        self.assertFalse(self.rows('SECTOR_SAVES called_off'))
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 1)
+
+    def test_a_resync_that_has_begun_to_hand_over_is_not_called_off(self):
+        """A sector that goes at once is told once: it is the same everywhere only behind the load. MEASURED in s70-new: 1,010
+        steps for all, the first one after some 550."""
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(301 + 900)   # none for longer than the 600 steps of before
+        self.assertFalse(self.rows('WARN SECTOR_SAVES'))
+        self.lua.execute("left=3")
+        self.to(301 + 1210)
+        self.assertTrue(self.rows('WARN SECTOR_SAVES not_whole steps=1200 left=3 '), self.rows('SECTOR_SAVES'))
+        self.assertFalse(self.rows('SECTOR_SAVES called_off'))
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 1)
+
+    def test_the_split_or_not_goes_with_the_request(self):
+        """What becomes of a resync whose sectors do not come together is the same on every client, so all hear it."""
+        start = SOURCE.index(' function ticklog.desync_save(')
+        names = LuaRuntime().execute(
+                            "local ticklog,M={},{spec={save=true},save_asks={}}\n" + SOURCE[start:SOURCE.index('\n end\n', start) + 5] +
+                            "\nticklog.desync_save(90,100,'apart');ticklog.desync_save(100,100,'resync');ticklog.desync_save(90,100)\n"
+                            "local names={};for i,a in ipairs(M.save_asks) do names[i]=a.file..' '..a.name..' '..tostring(a.press) end\n"
+                            "return table.concat(names,'|')")
+        self.assertEqual(names, 'desync desync-apart 100|desync desync 100|desync desync-split nil')
+
+    def press(self, possible='true', word="'1'"):
+        """The host's Resync on the page of this client (the host here), in a game with sectors shared out."""
+        self.lua.execute("X4LAN_CONFIG.lobby={};X4LAN_CONFIG.native_gate_host_slot=2;X4LAN_RESYNC_WORD=nil;"
+                         f"possible={possible};IsSavingPossible=function() return possible end")
+        self.to(100)
+        self.assertTrue(self.lua.eval('X4LAN_RESYNC_UI.start()'), self.rows('RESYNC'))
+        self.lua.execute(f'X4LAN_RESYNC_WORD={word}')
+
+    def raised(self):
+        return [one for one in self.lua.globals().raised.values() if one.startswith('X4LAN_Saves/Request/')]
+
+    def test_a_press_while_x4_cannot_save_touches_no_sector_until_it_can(self):
+        """s73-new, 25 Dec: a call kept X4 from saving for 2,200 steps BEHIND the collecting, where only a load helps."""
+        self.player_session()
+        self.owners()
+        self.press(possible='false')
+        self.to(900)
+        self.assertEqual((self.raised(), self.shut(), self.rows('DESYNC_SAVE asked')), ([], [], []))
+        put_off = self.rows('PLAYER_SAVE postponed')
+        self.assertEqual(len(put_off), 2, put_off)          # said again after 600 steps
+        self.assertEqual({rejoin.SAVE_PUT_OFF.search(row).group(1) for row in put_off}, {'call'})
+        self.assertIn('once it is over', rejoin.save_put_off('call'))
+        self.lua.execute('possible=true')
+        self.to(901)
+        self.assertEqual(self.raised(), ['X4LAN_Saves/Request/2/desync/desync'])
+        asked = self.rows('DESYNC_SAVE asked')
+        self.assertTrue(len(asked) == 1 and rejoin.SECTORS_ASKED.search(asked[0]) and rejoin.SAVE_ASKED.search(asked[0]), asked)
+        self.to(1000)
+        self.assertEqual(len(self.raised()), 1)
+
+    def test_a_press_that_is_cancelled_or_unheard_takes_no_sectors(self):
+        """Nobody would load its save, and behind the quick collecting the worlds are the same again only with a load."""
+        self.player_session()
+        self.owners()
+        self.press(possible='false')
+        self.to(150)
+        self.lua.execute('X4LAN_RESYNC_WORD=nil;possible=true')
+        self.to(1200)
+        self.assertEqual((self.raised(), len(self.rows('PLAYER_SAVE dropped name=desync-t100 slot=2 why=cancelled'))), ([], 1))
+        self.setUp()
+        self.player_session()
+        self.owners()
+        self.press(word='nil')          # the launcher's word never comes
+        self.to(990)
+        self.assertEqual((self.raised(), self.rows('PLAYER_SAVE dropped')), ([], []))
+        self.to(1010)
+        self.assertEqual((self.raised(), len(self.rows('PLAYER_SAVE dropped name=desync-t100 slot=2 why=no_word'))), ([], 1))
+        self.setUp()
+        self.player_session()           # no sectors shared out: as ever, at once
+        self.press(possible='false', word='nil')
+        self.to(101)
+        self.assertEqual(len(self.raised()), 1)
+        self.assertNotIn('sectors=1', self.rows('DESYNC_SAVE asked')[0])
+
+    def test_the_splits_own_save_takes_the_sectors_the_proved_way(self):
+        """main, 25 Dec: nobody loads it at once, and the quick way parts a game that had only a false alarm."""
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|desync|desync-split');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(700)
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3'])
+        self.assertFalse(self.rows('check=short'))
+        self.assertTrue(self.rows('PLAYER_SAVE reached name=desync slot=2 file=desync'))
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|desync|desync-apart');events['X4LAN_Saves.RequestTime'](nil,20)")
+        self.to(1100)                   # the host's press behind it: quickly from there on
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3', 'save:2'])
+
+    def test_the_sectors_stay_together_as_long_as_the_hosts_save_is_tried(self):
+        """s73-new, 25 Dec: they went back to their owners 900 steps on while X4 still refused the save. Made then, it holds old
+        orders for the ships of every shared sector."""
+        self.player_session()
+        self.owners()
+        self.press()
+        # X4 refuses every try; the click of a hold comes back to every client, as the wire does it
+        self.lua.execute("""refuses=true
+          stand_in.save_result=function() local t=save_text:match('^armed|(%d+)')
+            if not t or tonumber(t)>=state.issued then return save_text end
+            return refuses and 'failed|'..t..'|0|-|0|is_saving_possible_9' or 'done|'..t..'""" + DONE + """' end
+          local raise=AddUITriggeredEvent
+          AddUITriggeredEvent=function(screen,control,param) raise(screen,control,param)
+            if type(param)=='table' and param.name=='desync-hold' then
+              events['X4LAN_Saves.Request'](nil,param.slot..'|'..param.file..'|'..param.name)
+              events['X4LAN_Saves.RequestTime'](nil,game_time) end end""")
+        self.to(101)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(400)
+        self.lua.execute("whole='1'")
+        self.to(3000)
+        self.assertGreater(len(self.rows('PLAYER_SAVE_RETRY')), 100)
+        self.assertEqual((self.shut(), self.rows('SECTOR_SAVES open')), (['save:2@301'], []))
+        held = len(self.rows('SECTOR_SAVES held'))
+        self.assertGreaterEqual(held, 3)
+        self.lua.execute('refuses=false')
+        self.to(4300)                   # made: the owners come back 900 steps behind the last hold, and nobody asks again
+        self.assertEqual(len(self.rows('PLAYER_SAVE saved name=desync-t')), 1)
+        self.assertEqual(len(self.rows('SECTOR_SAVES open')), 1)
+        self.assertLessEqual(len(self.rows('SECTOR_SAVES held')), held + 1)
+
+    def test_no_other_client_than_the_host_keeps_the_sectors_together(self):
+        self.player_session()
+        self.owners()
+        self.lua.execute("X4LAN_CONFIG.native_gate_host_slot=1;whole='1'")
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10);"
+                         "stand_in.save_result=function() local t=save_text:match('^armed|(%d+)');"
+                         "return t and tonumber(t)<state.issued and 'failed|'..t..'|0|-|0|is_saving_possible_9' or save_text end")
+        self.to(1400)
+        self.assertEqual((self.raised(), len(self.rows('SECTOR_SAVES open'))), ([], 1))
+
+
+    def test_a_resync_of_a_game_in_sync_is_called_off_after_a_minute(self):
+        """main, 25 Dec: not done after 60 s, it is called off with one chat line, and the game goes on. The launcher lets the
+        press go by the save's row; its word is what says the line."""
+        self.player_session()
+        self.lua.execute("local gate=package.loadlib('gate')();said={};gate.sync_view=function() return view end")
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(301 + 1199)
+        self.assertEqual((self.shut(), self.rows('SECTOR_SAVES called_off')), (['save:2@301'], []))
+        self.to(301 + 1201)
+        self.assertEqual(len(self.rows('WARN SECTOR_SAVES called_off steps=1200 left=139 at=1501 took=812 full=5/4/3/2/1 longest=97')), 1,
+                         self.rows('SECTOR_SAVES'))
+        self.assertEqual(self.shut(), ['save:2@301', 'save:0@1501'])
+        row = [row for row in self.rows('PLAYER_SAVE_FAILED') if ' why=sectors ' in row]
+        self.assertEqual(len(row), 1, self.rows('PLAYER_SAVE'))
+        self.assertEqual(rejoin.SAVE_TROUBLE.search(row[0]).group(1, 3), ('FAILED', 'sectors'))
+        self.assertIn('within a minute', self.lua.globals().X4LAN_RESYNC_OFF)
+        self.assertFalse([n for n in self.lua.globals().notices.values() if 'could not be saved' in n])
+        self.to(4000)   # nothing is saved, and nothing waits
+        self.assertEqual((list(self.lua.globals().calls.values()), len(self.shut())), ([], 2))
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,75)")
+        self.lua.execute("whole='1'")
+        self.to(4600)   # the next press works
+        self.assertEqual((self.shut()[2].split('@')[0], len(list(self.lua.globals().calls.values()))), ('save:2', 1), self.shut())
+
+    def test_a_test_game_has_its_first_resync_called_off_early_and_the_next_one_not(self):
+        """native_gate_sector_saves_quick: 48 steps behind the shut every sector is told and none handed over (MEASURED in
+        s82c-busy), which no player's slow PC would show us in a test game."""
+        self.lua.execute('X4LAN_CONFIG.native_gate_sector_saves_quick=48')
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(301 + 47)
+        self.assertFalse(self.rows('WARN SECTOR_SAVES'))
+        self.to(301 + 50)
+        self.assertEqual(len(self.rows('WARN SECTOR_SAVES called_off steps=48 left=139 at=349 ')), 1, self.rows('SECTOR_SAVES'))
+        self.assertEqual(self.shut(), ['save:2@301', 'save:0@349'])
+        self.to(3000)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,60)")
+        self.to(3000 + 900)   # the second one has the time of any resync
+        self.assertEqual((len(self.shut()), len(self.rows('WARN SECTOR_SAVES'))), (3, 1), self.rows('SECTOR_SAVES'))
+        self.lua.execute("whole='1'")
+        self.to(3000 + 960)
+        self.assertEqual(len(list(self.lua.globals().calls.values())), 1, self.rows('SECTOR_SAVES'))
+
+    def test_an_autosave_that_waits_beside_a_resync_called_off_waits_on(self):
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=3000")
+        self.player_session()
+        self.owners()
+        self.to(3000)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,60)")
+        self.to(4900)
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3', 'save:2', 'save:3'], self.shut())
+        self.assertEqual(len(self.rows('WARN SECTOR_SAVES called_off')), 1)
+        self.assertFalse(self.rows('WARN SECTOR_SAVES not_whole'))
+        self.lua.execute("whole='1'")
+        self.to(5100)   # no word that it was made: it is over all the same
+        self.assertEqual(self.shut()[3:], ['save:0@5001'], self.rows('SECTOR_SAVES'))
+
+    def autosave(self, whole):
+        """A session with owners at step 2,980, its autosave (3,000) waits since 2,971. X4 makes a save when it is due, unless
+        `refuses`. `whole`: all have told all."""
+        self.lua.execute("X4LAN_CONFIG.native_gate_save_every=3000")
+        self.player_session()
+        self.owners(whole)
+        self.lua.execute("""refuses=false
+          package.loadlib('gate')().save_result=function() local t=save_text:match('^armed|(%d+)')
+            if not t or tonumber(t)>=state.issued then return save_text end
+            return refuses and 'failed|'..t..'|0|-|0|is_saving_possible_9' or 'done|'..t..'""" + DONE + "' end")
+        self.to(2980)
+
+    def test_what_is_told_for_an_autosave_is_over_right_behind_it(self):
+        """No sector's people may end what they do for a hand-over while the save is near, so that must not last."""
+        self.autosave('0')
+        self.to(3700)
+        self.assertEqual((self.shut(), self.rows('PERIODIC_SAVE armed')), (['save:3@2971'], []))
+        self.lua.execute("whole='1'")
+        self.to(3760)
+        saved = self.rows('PERIODIC_SAVE saved tick=')
+        self.assertEqual(len(saved), 1, self.rows('PERIODIC_SAVE'))
+        opened = int(self.shut()[1].split('@')[1])
+        self.assertTrue(self.shut()[1].startswith('save:0@') and 0 < opened - int(saved[0].split('tick=')[1].split()[0]) <= 4,
+                        (self.shut(), saved))
+        self.to(4600)
+        self.assertEqual(len(self.shut()), 2, self.shut())
+
+    def test_a_save_that_comes_late_has_all_told_anew(self):
+        """v3-scripts, 25 Dec: what was told for it grows old, for the owners go on. Player 1 is in the suit when all is told."""
+        self.autosave('0')
+        self.suit(True)
+        self.lua.execute("whole='1'")
+        self.to(3300)
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3', 'save:0'])
+        self.assertEqual(self.rows('PERIODIC_SAVE armed'), [])
+        self.lua.execute("whole='0'")
+        self.suit(False)
+        self.to(6200)
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3', 'save:0', 'save:3'], self.rows('PERIODIC_SAVE'))
+        self.assertEqual(self.rows('PERIODIC_SAVE armed'), [])
+        self.lua.execute("whole='1'")
+        self.to(6260)
+        self.assertEqual(len(self.rows('PERIODIC_SAVE saved tick=')), 1, self.rows('PERIODIC_SAVE'))
+
+    def test_a_splits_save_that_x4_refuses_is_told_anew_in_a_hurry(self):
+        """It is tried every 20 steps; what it waits for must not take 700 steps each time."""
+        self.autosave('1')
+        self.to(3200)
+        first = len(self.shut())
+        self.lua.execute("refuses=true;events['X4LAN_Saves.Request'](nil,'2|desync|desync-split')"
+                         ";events['X4LAN_Saves.RequestTime'](nil,62)")
+        self.to(4200)
+        own = [one.split('@')[0] for one in self.shut()[first:]]
+        self.assertEqual((own[0], set(own[1:]) - {'save:0'}), ('save:3', {'save:4'}), own)
+        tries = len(self.rows('PLAYER_SAVE_RETRY'))
+        self.assertGreater(tries, 2 * own.count('save:4'), own)
+        self.lua.execute("refuses=false")
+        self.to(4500)
+        self.assertEqual(len(self.rows('PLAYER_SAVE saved name=')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_a_resync_behind_a_told_autosave_waits_for_its_own_hand_over(self):
+        """All was told for the autosave; that is no hand-over, and a resync's save made on it had old orders in it."""
+        self.autosave('1')
+        self.lua.execute("refuses=true;events['X4LAN_Saves.Request'](nil,'1|desync|desync')"
+                         ";events['X4LAN_Saves.RequestTime'](nil,56.5)")
+        self.to(2985)
+        self.lua.execute("whole='0'")
+        self.to(3700)
+        self.assertEqual([one.split('@')[0] for one in self.shut()][-1], 'save:2', self.shut())
+        self.assertFalse(self.rows('PLAYER_SAVE armed'), self.rows('PLAYER_SAVE'))
+        self.lua.execute("whole='1';refuses=false")
+        self.to(3800)
+        self.assertEqual(len(self.rows('PLAYER_SAVE saved name=')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_a_save_is_waited_for_in_the_old_way_or_the_new_one(self):
+        """An autosave's sectors stay where they are (save:3), a resync's are handed over (save:2). 'home': both are handed
+        over; 'round': both stay."""
+        for way, own in (('home', ['save:1', 'save:2']), ('round', ['save:3', 'save:4'])):
+            with self.subTest(way):
+                self.setUp()
+                self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}}"
+                                 f";X4LAN_CONFIG.native_gate_save_every=3000;X4LAN_CONFIG.native_gate_sector_saves='{way}'")
+                self.player_session()
+                self.owners()
+                self.to(3000)
+                self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync')"
+                                 ";events['X4LAN_Saves.RequestTime'](nil,60)")
+                self.to(3400)
+                self.assertEqual([one.split('@')[0] for one in self.shut()], own, self.shut())
+
+    def test_without_owners_or_switched_off_nothing_waits(self):
+        for off in ('native_gate_sector_owner=nil', 'native_gate_sector_saves=false'):
+            with self.subTest(off):
+                self.setUp()
+                self.player_session()
+                self.owners()
+                self.lua.execute('X4LAN_CONFIG.' + off)
+                self.to(100)
+                self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');"
+                                 "events['X4LAN_Saves.RequestTime'](nil,10)")
+                self.to(361)
+                self.assertEqual((self.shut(), len(list(self.lua.globals().calls.values()))), ([], 1))
 
     def test_the_splits_save_waiting_says_so_without_a_restart(self):
         """9 Dec: nothing restarts by itself any more; the save asked at the split, refused during a call, says what it

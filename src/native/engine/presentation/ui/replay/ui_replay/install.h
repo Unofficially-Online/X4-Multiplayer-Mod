@@ -394,6 +394,7 @@ static int uirep_arm_using(unsigned families) {
     uirep_installed = 0;
     uirep_arm_why = "-";
     memset(uirep_ring, 0, sizeof(uirep_ring));
+    uirep_line_reset();
     uirep_queue_head = uirep_queue_count = 0;
     uirep_refusal_head = uirep_refusal_tail = 0;
     uirep_frame_tick = uirep_results_tick = 0;

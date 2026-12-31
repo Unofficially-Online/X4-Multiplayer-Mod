@@ -1,5 +1,11 @@
 /* Pilot native, part: one pass (the schedule of every slot module) and the restore chain. */
 
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_players_came(void); /* perf/sector_owner/afoot.rs: who is on foot where one PC works things out by now */
+#else
+static void x4sown_players_came(void) {}
+#endif
+
 /* ---- Failing a pass ---- */
 
 /* The stage names the failure; the stop reason follows from the mode and the module that failed. */
@@ -76,15 +82,16 @@ static int pnat_check(unsigned char *controller, const uint32_t *counter, const 
              * after docked NPC conversation close): TakeControl -> ResetBank zeroes *PNAT_U8(PNAT_FLIGHT)
              * on every client identically without firing a SPACE callback when SPACE is already registered.
              * Reconcile flight control to 0 identically across all peers (as pveh_adopt does across ships)
-             * and re-edge SPACE on Client 1 when local controls remain active.
+             * and re-edge SPACE on Client 1 when local controls remain active. Not where one PC alone moves
+             * slot 1, for the others adopt it later: pilot_stock/c_kept_space.h pstk_adopts.
              * The same in another ship's chair while the replayed flight control is still on: the map's Teleport
-             * takes slot 1 out of a chair without an edge, and X4 clears its own byte in the next chair only. */
+             * takes slot 1 out of a chair without an edge, and X4 clears its own byte in the next chair only. There
+             * the sectors shared or not decides, one answer for the whole session: whether slot 1 is alone hangs on
+             * the step, and the other PCs give it that chair some steps later. */
             if ((foot == 0 && controller && controller != prev_controller && pnat_controller == controller) ||
                 (foot == 2 && pstk_flight && !pnat_flight_seen)) {
-                *PNAT_U8(PNAT_FLIGHT) = 0;
-                pnat_flight_seen = 0;
-                pstk_flight = 0;
-                pstk_flight_known = 1;
+                pstk_adopts(foot == 2 ? x4sown_is_far() : x4sown_player_apart(1));
+                pnat_flight_seen = *PNAT_U8(PNAT_FLIGHT);
                 /* an off edge K1 left out (pfoot_k1_held) is not this slot's, nor is the on edge behind it */
                 if (pstk_capturing && pstk_capture_slot == 1 && (pstk_local_active == 1 || pfoot_k1_held > 0)) {
                     (void)pstk_record_event(PSTK_SPACE, 8, 1u);
@@ -359,12 +366,18 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
             if ((pstk_slot_mask & ~1u) && tick >= pstk_first_apply && !pslot_replay(tick)) {
                 return pnat_fail(pfoot_failed ? pfoot_why : pslot_why);
             }
+            x4sown_players_came(); /* whom the replay took into a sector one PC works out, before their word is made */
             if (pfslot_armed) {
                 pfslot_frame(); /* slots 2..N on foot: this tick's receipt part */
             }
             if (uirep_armed && !uirep_frame(tick, &why)) {
                 return pnat_fail(why);
             }
+#ifndef X4MP_RUST_UI_COMPSLOT
+            if (uirep_armed && !uics_arrivals_go(&why)) {
+                return pnat_fail(why);
+            }
+#endif
             pearly_note(tick);
             if (pstk_capturing && tick > pilot_delay) {
                 itime_apply(tick - pilot_delay); /* players/input/input_times.h */

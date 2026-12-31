@@ -88,6 +88,18 @@ fn bay_above(ship: Address) -> bool {
     false
 }
 
+/// X4's docking controller holds the ship: a docking bay or a container is above it (pfslot_docks_held). X4 hangs a ship on
+/// its bay first and gives it that controller then (0x540530). On a ship out in its zone the controller is left over: X4 let
+/// the ship go at once (0x5423c0), which replaces the controller of its own player's ship alone. MEASURED (s1-0550h-13-walk):
+/// player 2 docked beside player 1 and took off alone; on player 1's PC his ship had no player's controls from there on.
+fn docks_held(ship: Address) -> bool {
+    let is_held = bay_above(ship) || ship_inside(ship);
+    if !is_held {
+        bump(&STATE.dock_leftovers);
+    }
+    is_held
+}
+
 /// The walking seat's question: is the ship docked or stored (pfslot_ship_docked). A test's answer as it gives it.
 pub fn ship_docked(ship: Address) -> i32 {
     if STATE.ship_docked_test.get().is_some() {
@@ -96,12 +108,12 @@ pub fn ship_docked(ship: Address) -> i32 {
     if ship.is_null() || super::base().is_null() {
         return 0;
     }
-    // Its docking controller: docked or on the way in; its undocking controller says nothing by itself.
-    if c_api::foot_ship_docks(ship) != 0 && c_api::foot_ship_undocks(ship) == 0 {
-        return 1;
-    }
+    // Its undocking controller says nothing by itself; its docking controller: docked or on the way in, unless left over.
     if c_api::foot_ship_undocks(ship) != 0 {
         return i32::from(bay_above(ship));
+    }
+    if c_api::foot_ship_docks(ship) != 0 {
+        return i32::from(docks_held(ship));
     }
     if ship_inside(ship) {
         bump(&STATE.dock_inside);
@@ -122,10 +134,10 @@ pub fn seat_docked(ship: Address) -> i32 {
     if ship.is_null() || super::base().is_null() {
         return 0;
     }
-    if c_api::foot_ship_undocks(ship) != 0 {
+    if c_api::foot_ship_undocks(ship) != 0 || c_api::foot_ship_docks(ship) != 0 {
         return ship_docked(ship);
     }
-    if c_api::foot_ship_docks(ship) != 0 || ship_inside(ship) {
+    if ship_inside(ship) {
         return 1;
     }
     if STATE.dock_test.get().is_none() && c_api::poll_on() == 0 && c_api::docked_pin_ok() == 0 {

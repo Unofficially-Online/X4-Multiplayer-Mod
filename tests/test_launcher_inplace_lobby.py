@@ -311,6 +311,21 @@ class InPlace(unittest.TestCase):
             f.write('[X4LAN] NATIVE_GATE AGAIN menu_now cause=resync\n')
         self.assertIsNone(netlobby.leave_stuck(path, start, netlobby.INPLACE_MENU_ROW_S + 60))
 
+    def test_where_a_stuck_x4_stands_is_written_when_asked(self):
+        with mock.patch.object(netlobby.hangstacks, 'take') as take, mock.patch.object(netlobby, 'INPLACE_MENU_ROW_S', 0.02), \
+                mock.patch.object(netlobby, 'INPLACE_STUCK_EVERY_S', 0.01):
+            with mock.patch.dict(os.environ, {'X4LS_HANG_STACKS': '0'}):
+                why = netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01)
+            self.assertIn('did not start leaving', why)
+            take.assert_not_called()                       # a player's X4: nothing is looked at
+            with mock.patch.dict(os.environ, {'X4LS_HANG_STACKS': '1'}):
+                self.assertEqual(netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01), why)
+                self.assertEqual(take.call_args.args, (self.game.proc.pid,))
+                out = Path(take.call_args.kwargs['out'])
+                self.assertEqual((out.parent, out.name[:17]), (Path(self.game.log_path).parent, 'hang-stacks-menu-'))
+                take.side_effect = OSError('gone')         # not taken: the Resync goes its way all the same
+                self.assertEqual(netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01), why)
+
     def test_no_start_menu_in_time_or_x4_gone_is_said(self):
         self.assertIn('not at its start menu', netlobby.to_start_menu(Options(), self.game, self.log, wait_s=0.05, poll_s=0.01))
         self.assertFalse((self.game.profile / netlobby.MENU_NOW_FILE).exists())

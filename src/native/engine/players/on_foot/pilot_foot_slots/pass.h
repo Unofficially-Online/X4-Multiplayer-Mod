@@ -120,7 +120,9 @@ static int pfslot_pass(uint64_t tick) {
 }
 /* ---- The receipt ---- */
 
-/* After this tick's replay: slot k's bank and its FPC's pose (the same on every client). */
+/* After this tick's replay: slot k's bank and its FPC's pose (the same on every client). With sector sharing by the rule 'near'
+ * the bank alone where one PC works out the slot's place: doors and people stand elsewhere on each PC, and so may the walker.
+ * And of the bank what the input writes: X4's update, which writes the rest, runs on that PC alone (pfoot_bank_moved). */
 static void pfslot_frame(void) {
     double now = 0;
     if (!pfslot_armed || !pnat_fn.time(&now)) {
@@ -135,8 +137,9 @@ static void pfslot_frame(void) {
             continue;
         }
         uint64_t h = PFSLOT_DOMAIN + k;
+        const int apart = x4sown_player_apart(k); /* players/on_foot/pilot_foot/receipt.h */
         for (unsigned i = 0; i < PFOOT_BANK_SIZE; i++) {
-            if (pfslot_bank_byte(i)) {
+            if (pfslot_bank_byte(i) && !(apart && pfoot_bank_moved(i))) {
                 h ^= f->bank[i];
                 h *= 0x100000001b3ULL;
             }
@@ -173,6 +176,9 @@ static void pfslot_frame(void) {
                 }
             }
             f->frame_pose = p;
+        }
+        if (apart) {
+            h = f->frame_bank;
         }
         f->frame_hash = h | 1u;
     }

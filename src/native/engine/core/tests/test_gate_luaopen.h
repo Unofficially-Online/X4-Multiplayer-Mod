@@ -141,7 +141,7 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
-        assert(GetEnvironmentVariableA("X4MP_FIGHT_GUNS", value, sizeof(value)) && !strcmp(value, "6"));
+        assert(GetEnvironmentVariableA("X4MP_FIGHT_GUNS", value, sizeof(value)) && !strcmp(value, "70"));
         SetEnvironmentVariableA("X4MP_FIGHT_GUNS", NULL);
     }
     {
@@ -166,13 +166,25 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_V4_MENU", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_V4_MENU", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_PIPE_ANIM", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_PIPE_ANIM", NULL);
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_SOUND", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_PIPE_SOUND", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_WAKE_SPOT", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_WAKE_SPOT", NULL);
+        assert(GetEnvironmentVariableA("X4MP_NOISE_WORD", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_NOISE_WORD", NULL);
     }
     {
         char value[8];
@@ -191,7 +203,7 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
-        assert(GetEnvironmentVariableA("X4MP_PLACE_BOXES", value, sizeof(value)) && !strcmp(value, "1"));
+        assert(GetEnvironmentVariableA("X4MP_PLACE_BOXES", value, sizeof(value)) && !strcmp(value, "3"));
         SetEnvironmentVariableA("X4MP_PLACE_BOXES", NULL);
     }
     {
@@ -258,9 +270,6 @@ static void test_gate_dll_main(void) {
         char value[8];
         assert(GetEnvironmentVariableA("X4MP_DEAD_OBJECTS", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_DEAD_OBJECTS", NULL);
-    }
-    {
-        char value[8];
         assert(GetEnvironmentVariableA("X4MP_RAY_TIES", value, sizeof(value)) && !strcmp(value, "1"));
         SetEnvironmentVariableA("X4MP_RAY_TIES", NULL);
     }

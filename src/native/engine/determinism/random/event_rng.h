@@ -113,6 +113,12 @@ static void event_rng_record(uint64_t key, unsigned klass, uint32_t stype, uint3
 
 /* ---- The scope ---- */
 
+#ifdef X4_RUST_BRIDGE
+extern uintptr_t x4sown_event(uintptr_t source);
+extern uint64_t x4sown_late_begins(uintptr_t event, double due, uintptr_t *before);
+extern void x4sown_late_over(uint64_t sender, uintptr_t before);
+extern int32_t x4sown_wreck_waits(void *source, void *event, double due);
+#endif
 /* Rides event_order_deliver_with's delivery: the source is live (the native loop just read its slot). */
 static void event_rng_deliver(event_rng_deliver_fn native, void *source, void *event, double due) {
     if (!event_rng_armed || !source) {
@@ -180,10 +186,23 @@ static void event_rng_deliver(event_rng_deliver_fn native, void *source, void *e
     }
     volatile int finished = 0;
     volatile uint64_t last = start;
+#ifdef X4_RUST_BRIDGE
+    const uintptr_t outer = x4sown_event((uintptr_t)source); /* perf/sector_owner: whose event it is */
+    uintptr_t before = 0;
+    const uint64_t sender = x4sown_late_begins((uintptr_t)event, due, &before);
+#endif
     __try {
-        native(source, event, due);
+#ifdef X4_RUST_BRIDGE
+        /* the end of a wreck in a sector with an owner goes by that one's word (perf/sector_owner/wreck_ends.rs) */
+        if (!x4sown_wreck_waits(source, event, due))
+#endif
+            native(source, event, due);
         finished = 1;
     } __finally {
+#ifdef X4_RUST_BRIDGE
+        x4sown_late_over(sender, before);
+        x4sown_event(outer);
+#endif
         --event_rng_depth;
         last = *word;
         if (keyed) {

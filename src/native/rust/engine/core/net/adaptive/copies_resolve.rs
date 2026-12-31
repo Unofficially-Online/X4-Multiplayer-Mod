@@ -4,7 +4,7 @@ use core::ffi::{c_char, c_int};
 
 use super::c_api::{clients, own_slot, report_blob, report_holds};
 use super::reports_write::newest_k;
-use super::schedule_resolve::{is_quiet, lag_of};
+use super::schedule_resolve::{is_quiet, lag_of, next_source};
 use super::state::STATE;
 use super::types::{FWD_RING, RING, Run};
 
@@ -50,21 +50,32 @@ pub fn brought_by(ran: &Run) -> u64 {
     if ran.gap != 0 { ran.source.wrapping_sub(1) } else { ran.source }
 }
 
+/// The first step a report does not free: the relay frees every one before its next source's own.
+fn frees_to(tick: u64) -> u64 {
+    let source = next_source(tick);
+    source.wrapping_add(u64::from(lag_of(source)))
+}
+
 /// Forwarding: the oldest report still needed (C's adapt_oldest_needed). It brings the permit of F+1 (again, when lost),
 /// and this client checks it against that report.
 pub fn oldest_needed() -> u64 {
     // The quiet ticks before it free no permit, so none tells that the relay has their reports, and it takes no later
     // one without them. An F+1 that has not run: any delay reaches back kmax at most (the newest two entries say less:
-    // a third may be known while steps of the first delay still wait).
+    // a third may be known while steps of the first delay still wait), and the first report from there on that frees it
+    // is the one: every report sent again goes to all the others too.
     let last = STATE.final_tick.get();
     let next = last.wrapping_add(1);
     let ran = STATE.runs.with_mut(|runs| {
         let ran = &runs[(next % RING as u64) as usize];
         (ran.used != 0 && ran.tick == next).then(|| brought_by(ran))
     });
-    let Some(mut tick) = ran else {
-        return last.saturating_sub(u64::from(STATE.kmax.get()));
-    };
+    let mut tick = ran.unwrap_or_else(|| {
+        let mut tick = last.saturating_sub(u64::from(STATE.kmax.get()));
+        while tick < last && frees_to(tick) <= next {
+            tick += 1;
+        }
+        tick
+    });
     while tick != 0 && is_quiet(tick - 1) {
         tick -= 1;
     }

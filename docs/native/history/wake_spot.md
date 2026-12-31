@@ -55,3 +55,31 @@ stays for long.
 `vc_looked`, `vc_behind` and `vc_hash` in `PATH_PARALLEL` are the same on every PC with dynamic sector loading off, and
 `vc_last` names the last ships whose cache stayed behind (`step:ship:parent:bank 0:bank 1`). It changes nothing, and it
 costs a look at each ship that changes its parent, a few a step.
+
+## Where sectors have owners (27 Dec)
+
+With dynamic sector loading and owners the caches are not the same on every PC: `vc_hash` was unlike in 6 of 6 such games,
+from step 620 to 860 on, and alike to the last step in 8 of 8 without owners (up to 24,500 steps). In test-asks-0516, -0515
+and -0514 one PC alone kept a docked ship in the zone it had come from, and the drones of its trade got another way there.
+
+So in such a game a ship that stayed behind is asked for once more, with X4's own two requests for a ship that came to
+another place: the place lists anew what hangs on it, and the ship is written anew. It happens on the PC where the ship
+stayed behind. `vc_asked` counts those looked at again eight steps later, together with the ships a hand-over asks for;
+`vc_left`, those still behind, must be 0. `vc_all_looked`, `vc_all_behind` and `vc_all_hash` are the numbers of the ships in
+sectors every PC works out: the same on every PC, or `vc_all_last` names the ship.
+
+## 30 Dec: two things that touched for too long (row 301)
+
+In rope-0570-26walk (a player on foot at a station, sectors with owners) the common random word was unlike at the end of 12 of the rows
+from step 7,700 to 8,360, and alike again after. It is laid anew in every step from the step's number, so nothing had stayed over: in
+each of those steps client 1 took five numbers and client 2 three (worked out from the word itself). Neither before nor behind that
+stretch did they part.
+
+What takes two numbers in every step for a while, and stops: X4's physics step (0xba600). Two things that touch are written down with an
+end time, 5 s on, for one kind 30 s, and written anew when they moved against each other. Past the end time the smaller one is put to a
+free place nearby (the call of 0x835b80 at 0xbb308, no direction given: two numbers), in every step until the touch ends. Client 1 had
+one more group of touching bodies than client 2 from step 7,580 on (`ISLAND_ORDER`), a pair in a sector it worked out alone. That it was this pair is
+reasoned, not yet shown: `ws_stuck` counts these looks on each client.
+
+The look has a word of its own now, from the step and the stuck thing's key, as a waking ship's. A pair that one client has alone takes
+nothing from the others' word, and a pair all have is put to the same place whatever other pairs there are.

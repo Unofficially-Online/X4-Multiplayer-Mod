@@ -3,6 +3,39 @@
 
 /* ---- Proposal and admission ---- */
 
+/* The bytes this tick's hits leave free for what this PC tells about its sectors, which goes in the message behind
+ * them: 0 unless that has waited too long (perf/sector_owner/records.rs, room_wanted). */
+#ifdef X4_RUST_BRIDGE
+extern size_t x4sown_records_room(uint64_t tick);
+#else
+static size_t x4sown_records_room(uint64_t tick) {
+    (void)tick;
+    return 0;
+}
+#endif
+static size_t (*hitn_room_override)(uint64_t tick); /* tests */
+/* X4MP_HIT_HOLD=N (a test's, 1 to 200; default 0: nothing here acts; each client may have its own): a burst by force.
+ * Nothing is told until N claims wait or the oldest has waited half its window; then the queue empties as ever. */
+static volatile LONG hitn_hold = -1;
+static int hitn_hold_lets;
+static int hitn_held(uint64_t tick) {
+    if (hitn_hold < 0) {
+        char value[8];
+        const DWORD got = GetEnvironmentVariableA("X4MP_HIT_HOLD", value, sizeof(value));
+        const int most = got > 0 && got < sizeof(value) ? atoi(value) : 0;
+        hitn_hold = most > 0 && most <= 200 ? most : 0;
+    }
+    if (!hitn_hold) {
+        return 0;
+    }
+    if (!hitn_queue_count) {
+        hitn_hold_lets = 0;
+    } else if (hitn_queue_count >= (unsigned)hitn_hold || hitn_queue[0].observe + HIT_WINDOW / 2 <= tick) {
+        hitn_hold_lets = 1;
+    }
+    return !hitn_hold_lets;
+}
+
 /* This tick's proposal: the queued claims whose shots have a name (names.h), then the oldest others that fit in budget
  * bytes (at most HIT_CLAIMS_MAX); claims whose observe tick would leave the window
  * before admission are dropped (counted). The rest stay queued. */
@@ -20,7 +53,12 @@ static int hitn_proposal(uint64_t tick, unsigned char *out, size_t capacity, siz
         hitn_queue[kept++] = hitn_queue[i];
     }
     hitn_queue_count = kept;
-    hitn_names_close(tick);
+    hitn_names_close(tick); /* also in a step that tells nothing */
+    const size_t room = hitn_room_override ? hitn_room_override(tick) : x4sown_records_room(tick);
+    capacity = capacity > room ? capacity - room : 0;
+    if (hitn_held(tick)) {
+        return 1;
+    }
     const size_t named = hitn_names_tell(tick, out, capacity);
     *length = named;
     hitn_proposals += named != 0;
@@ -85,7 +123,7 @@ static int hitn_world_projectile(void *context, uint64_t key, hit_projectile *ou
     int hits = 0;
     unsigned flags = 0, limit = 0;
     c->bullet = NULL;
-    if (!e || !(e->flags & HITN_KEYED) || hitn_find(e->runtime) != e->object ||
+    if (!e || !(e->flags & HITN_KEYED) || hitn_find(e->runtime) != e->object || hitn_place_shot(e->object) ||
         !hitn_vtable_is(e->object, HITN_BULLET_VTABLE) || !read_local(e->object + 0x280, &hits, 4) ||
         !hitn_bullet_flags(e->object, &flags, &limit) || (flags & (HITN_BEAM | HITN_PIERCE)) ||
         (limit && (unsigned)hits >= limit) || !hitn_bullet_motion(e->object, c->now, position, velocity) ||

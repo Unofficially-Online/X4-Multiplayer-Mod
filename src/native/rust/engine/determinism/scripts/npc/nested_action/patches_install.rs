@@ -10,10 +10,17 @@ use super::c_api;
 use super::types::{
     ACTION_THUNK, CALL_AT, CALL_BYTES, NOP, OPTION_NPC_DIAG, PHASE_RUNNING, TriggerScope, WORD_BYTES,
 };
+use crate::perf::sector_owner::{deeds, dice};
 
 /// X4's call of an action `node` of `exec` (C's nested_action_run, reached through thunk slot 1024): X4's own
 /// Execute from the node's vtable, through the NPC action observer.
 pub fn action_dispatch(node: Opaque, exec: Opaque, frame: Opaque) {
+    deeds::begins(node);
+    dice::one_action(|| action_run(node, exec, frame));
+}
+
+/// X4's action itself, see `action_dispatch`.
+fn action_run(node: Opaque, exec: Opaque, frame: Opaque) {
     let original = c_api::execute_of(node);
     if c_api::stats_active() != 0
         && c_api::boot_phase() == PHASE_RUNNING

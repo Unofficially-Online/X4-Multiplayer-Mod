@@ -175,6 +175,26 @@ class DesyncRecordTests(unittest.TestCase):
         lua.execute('gate.created_identities_status = function() return nil end; rows = {}; ticklog.desync_asks(1000, rows)')
         self.assertEqual(list(lua.globals().rows.values()), [])
 
+    def test_what_scripts_asked_about_people_around_the_first_unlike_step(self):
+        body = re.search(r'^function ticklog\.desync_people\(.*?^end$', PROBE, re.S | re.M).group(0)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+          ticklog = {}; rows = {}; steps = {100, 909, 910, 1000, 1010, 1011}
+          gate = {created_identities_status = function(what, n, list)
+            return what == 3 and list == 3 and steps[n] and 'tick=' .. steps[n] .. ' kind=1' or nil
+          end}
+        ''')
+        lua.execute(body)
+        lua.execute("ticklog.desync_people(1000, rows, 'ta_rows=9 ta_people=6')")
+        asked = [f'DESYNC_PEOPLE_ASK tick={step} kind=1' for step in (1010, 1000, 910)]
+        self.assertEqual(list(lua.globals().rows.values()), asked)
+        # the newest 900; and an older library has none
+        lua.execute('''gate.created_identities_status = function() return 'tick=1000 kind=1' end
+          rows = {}; ticklog.desync_people(1000, rows, 'ta_people=5000')''')
+        self.assertEqual(len(list(lua.globals().rows.values())), 900)
+        lua.execute("rows = {}; ticklog.desync_people(1000, rows, 'ta_rows=9')")
+        self.assertEqual(list(lua.globals().rows.values()), [])
+
     def test_the_orders_of_places_around_the_first_unlike_step(self):
         body = re.search(r'^function ticklog\.desync_ships\(.*?^function ticklog\.desync_orders\(.*?^end$', PROBE, re.S | re.M).group(0)
         lua = LuaRuntime(unpack_returned_tuples=True)

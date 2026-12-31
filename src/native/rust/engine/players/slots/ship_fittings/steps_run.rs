@@ -5,11 +5,12 @@ use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 use x4::{Cell, Row, perf_hooks};
 
-use super::book::{Book, PLAYERS, SETS};
+use super::book::{self, Book, PLAYERS, SETS};
 use super::fittings::Set;
 use super::message::{self, Head, Making};
 use super::world;
 use crate::determinism::physics::hit_native::access_read;
+use crate::perf::sector_owner::records;
 use crate::perf::switches;
 use crate::players::slots::own_ship;
 use crate::players::slots::ship_lost::world as ships;
@@ -29,8 +30,9 @@ const ON: u8 = 1;
 const OFF: u8 = 2;
 /// `SETTING`: off, for X4 is not the one we know.
 const UNKNOWN: u8 = 3;
-/// Steps in a row that are left to the hits, at most: a ship under constant fire has to be told too.
-const HITS_FIRST: u32 = 3;
+/// Steps in a row that are left to the hits, and to what this PC tells of its sectors, at most: a ship under constant fire has
+/// to be told too.
+const OTHERS_FIRST: u32 = 3;
 /// The sets by their names in a row.
 const NAMES: [&str; SETS] = ["parts", "crew", "stock"];
 
@@ -44,7 +46,7 @@ static SEEN: Cell<[Set; SETS]> = Cell::new([const { Set::new() }; SETS]);
 static TOLD: Cell<[Set; SETS]> = Cell::new([const { Set::new() }; SETS]);
 /// what each is about, and its next part; None: it has told it.
 static GOING: Cell<[Option<(Head, usize)>; SETS]> = Cell::new([None; SETS]);
-/// Steps in a row left to the hits so far.
+/// Steps in a row left to others so far.
 static LEFT: Cell<u32> = Cell::new(0);
 /// What the players' PCs are telling.
 static MAKING: Cell<[Making; PLAYERS]> = Cell::new([const { Making::new() }; PLAYERS]);
@@ -140,20 +142,32 @@ fn look(player: u32, me: u32, now: u64) {
     });
 }
 
-/// The steps in a row left to the hits with this one, 0: it is not. `waiting` hits on this PC's ship find little or no
-/// room beside a part, and are lost after eight steps. `left`: the steps before it.
-fn left_to_hits(waiting: u32, left: u32) -> u32 {
-    if waiting != 0 && left < HITS_FIRST { left + 1 } else { 0 }
+/// The steps in a row left to others with this one, 0: it is not. Hits on this PC's ship that wait (`some_wait`) find little
+/// or no room beside a part, and are lost after eight steps. So do the records of its sectors: a set of 45 parts, one in each
+/// step, held up all a PC told of them, 191 records, for up to 73 steps (MEASURED, near21-stay), and a player who teleported
+/// into one of them for as long. `left`: the steps before it.
+fn left_to_others(some_wait: bool, left: u32) -> u32 {
+    if some_wait && left < OTHERS_FIRST { left + 1 } else { 0 }
 }
 
-/// Hands on one more part of what this PC tells: a set that has begun first.
-fn tell(push: Push<'_>) {
+/// Hands on one more part of what this PC tells in step `now`: a set that has begun first.
+fn tell(now: u64, push: Push<'_>) {
     let going = GOING.get();
     let begun = going.iter().position(|going| going.is_some_and(|(_, part)| part != 0));
     let Some(which) = begun.or_else(|| going.iter().position(Option::is_some)) else { return };
     let Some((head, part)) = going[which] else { return };
-    LEFT.set(left_to_hits(access_read::waiting(), LEFT.get()));
+    let hits_wait = access_read::waiting() != 0;
+    let is_left = |(which, going): (usize, &Option<(Head, usize)>)| {
+        going.map(|(_, part)| TOLD.with_mut(|told| message::parts(&told[which])) - part)
+    };
+    let parts_left: usize = going.iter().enumerate().filter_map(is_left).sum();
+    let since = going.iter().flatten().map(|(head, _)| head.step).min().unwrap_or(head.step);
+    let can_wait = book::can_wait(now.saturating_sub(since.into()), parts_left);
+    LEFT.set(left_to_others(hits_wait || can_wait && records::one_is_ready(), LEFT.get()));
     if LEFT.get() != 0 {
+        if !hits_wait {
+            records::count_left();
+        }
         return;
     }
     let parts = TOLD.with_mut(|told| message::parts(&told[which]));
@@ -179,7 +193,7 @@ pub(crate) fn step(me: u32, there: u8, now: u64, push: Option<Push<'_>>) {
         }
     }
     if let Some(push) = push {
-        tell(push);
+        tell(now, push);
     }
 }
 
@@ -281,7 +295,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OFF, ON, is_done, left_to_hits, open_since, parse};
+    use super::{OFF, ON, is_done, left_to_others, open_since, parse};
 
     /// On unless it says 0.
     #[test]
@@ -289,16 +303,16 @@ mod tests {
         assert_eq!([parse(1, b'0'), parse(0, 0), parse(1, b'1'), parse(2, b'0')], [OFF, ON, ON, ON]);
     }
 
-    /// Under constant fire every fourth step has a part; without a hit that waits every one.
+    /// While others wait all the time every fourth step has a part; while nobody does every one.
     #[test]
-    fn hits_go_first() {
+    fn others_go_first() {
         let mut left = 0;
-        let mut step = |waiting| {
-            left = left_to_hits(waiting, left);
+        let mut step = |some_wait| {
+            left = left_to_others(some_wait, left);
             left == 0
         };
-        assert_eq!([5, 5, 5, 5, 5].map(&mut step), [false, false, false, true, false]);
-        assert_eq!([0, 0, 1, 0, 1].map(&mut step), [true, true, false, true, false]);
+        assert_eq!([true; 5].map(&mut step), [false, false, false, true, false]);
+        assert_eq!([false, false, true, false, true].map(&mut step), [true, true, false, true, false]);
     }
 
     /// A refit ends with a message from the step it was first seen in, or a later one; not with one from before it.

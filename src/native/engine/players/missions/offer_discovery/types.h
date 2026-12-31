@@ -39,6 +39,7 @@
 #define OFD_PERIOD 30u /* ticks between two passes (one second) */
 #define OFD_PHASE 13u
 typedef unsigned char (*ofd_fn)(void *entry);
+typedef unsigned char (*ofd_add_fn)(void *player, const void *offer, unsigned char says); /* 1: it was new */
 typedef unsigned char (*ofd_has_fn)(void *memory, uint64_t id);
 typedef unsigned char (*ofd_class_fn)(void *component, unsigned klass);
 static const unsigned char ofd_head[OFD_HEAD] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57};

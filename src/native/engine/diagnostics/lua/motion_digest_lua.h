@@ -40,6 +40,14 @@ static int lua_motion_digest_status(lua_State *L) {
     return 1;
 }
 #define MDG_TEXT_BYTES (8u << 20)
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_steered_wants(uint64_t from, uint64_t to); /* perf/sector_owner/steered.rs */
+#else
+static void x4sown_steered_wants(uint64_t from, uint64_t to) {
+    (void)from;
+    (void)to;
+}
+#endif
 static int lua_motion_digest_rows(lua_State *L) {
     static char *mdg_text;
     uint64_t t[6];
@@ -57,6 +65,7 @@ static int lua_motion_digest_rows(lua_State *L) {
 #endif
     }
     if (accept_ui() && mdg_text && t[0] <= t[1] && t[1] - t[0] < MDG_RING_STEPS) {
+        x4sown_steered_wants(t[0], t[1]);
         n = mdg_rows_text(t[0], t[1], t[2], t[3], t[4], t[5], mdg_text, MDG_TEXT_BYTES);
     }
     if (n) {

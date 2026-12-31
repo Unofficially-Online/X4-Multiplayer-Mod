@@ -10,6 +10,8 @@ use super::types::{
     BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_MAP, TARGET_NEED,
     TARGET_ORDERS, TARGET_TRADE,
 };
+use crate::perf::sector_owner::trade::follows;
+use crate::perf::sector_owner::{built, local, missing};
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
 /// X4's menus or their Lua ask before the first step, on the main thread, while the MoveWorker loads the world
@@ -37,6 +39,9 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
     if mode == 0 || !(c_api::active() != 0 && c_api::boot_phase() == BOOT_PHASE_FRAMES) {
         return held_before_steps(mode);
     }
+    if local::looks_for_us(container) {
+        return true;
+    }
     let to = STATE.window_to.get();
     // C reads stats.issued once per comparison
     let window =
@@ -50,6 +55,9 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
             c_api::record(target, container, &off, false, false, a1, a2, c_api::state_of(target, container));
         }
         return false;
+    }
+    if target == TARGET_CARGO && missing::is_noting() {
+        return true;
     }
     let mut chain = [0u32; CHAIN];
     // Even a scoped call needs its image chain for display callers, per-site counts and UI_LAZY_ROW.
@@ -69,6 +77,16 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
         return skip;
     }
     if !lua {
+        // What is built in an owned sector goes on when its owner says so; and one PC's work for an owned sector looks
+        // at a container elsewhere.
+        let held = (target == TARGET_BUILD)
+            .then(|| built::hold(container, f64::from_bits(a1), a2 & FORCE_BYTE != 0))
+            .flatten();
+        let passes_supplier = || target == TARGET_CARGO && missing::passes_supplier(container);
+        if held.unwrap_or_else(|| local::looks_past(container.value()) || passes_supplier()) {
+            return true;
+        }
+        take_lacks(target, container, a1, a2);
         STATE.sim.bump_at(t);
         count_caller(target, &chain);
         if window {
@@ -87,8 +105,15 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
     }
     // A replayed call that forces the update, reaches a container's builds or a ship's trade orders,
     // sets a limit by the table of its needs, or runs nested inside an admitted replayed step (e.g. Container::UpdateTradeOffers
-    // calling UpdateProduction/units) is a simulation step.
-    if is_replayed_step(target, a1, a2, STATE.replayed_depth.get()) && c_api::replaying() != 0 {
+    // calling UpdateProduction/units) is a simulation step. So is all that every PC does behind an owner's record, which is
+    // done in a call of the probe's; but what is built goes on only when its owner says so (`built`).
+    let is_told = follows::is_told() && target != TARGET_BUILD;
+    let depth = if is_told { 1 } else { STATE.replayed_depth.get() };
+    if is_replayed_step(target, a1, a2, depth) && (is_told || c_api::replaying() != 0) {
+        if is_told {
+            follows::passed();
+        }
+        take_lacks(target, container, a1, a2);
         STATE.replayed.bump();
         if window {
             c_api::record(target, container, &chain, false, true, a1, a2, c_api::state_of(target, container));
@@ -102,6 +127,13 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
     }
     c_api::record(target, container, &chain, block, true, a1, a2, c_api::state_of(target, container));
     block
+}
+
+/// X4 goes on with this call, as every PC does in this step: what a container lacks for its builds follows from its slots.
+fn take_lacks(target: u32, container: Address, a1: u64, a2: u64) {
+    if target == TARGET_CARGO {
+        missing::slots(container, f64::from_bits(a1), a2 & FORCE_BYTE != 0);
+    }
 }
 
 /// Whether a replayed UI call is a simulation step rather than a passive UI query.

@@ -587,7 +587,7 @@ x4::c_api! {
         fn stock_first_apply() -> u64 = "pstk_first_apply";
         fn stock_parked(tick: u64) =
             "(void)(pstk_flight = 0, pstk_flight_known = 1, pstk_capture_start = tick, pstk_first_apply = tick + pilot_delay_for(tick))";
-        fn stock_flight_clear() = "(void)(pstk_flight = 0, pstk_flight_known = 1)";
+        fn stock_adopts(apart: c_int) = "pstk_adopts(apart)";
         fn stock_reedge_space() =
             "(void)((pstk_capturing && pstk_capture_slot == 1 && (pstk_local_active == 1 || pfoot_k1_held > 0)) ? pstk_record_event(PSTK_SPACE, 8, 1u) : 0)";
         fn set_replay_phase(v: c_int) = "(void)InterlockedExchange(&pstk_replay_phase, v)";

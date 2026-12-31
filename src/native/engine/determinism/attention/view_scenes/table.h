@@ -26,7 +26,7 @@ static unsigned vsc_extra_count(void) {
                text[0] <= '9') {
         n = (unsigned)(text[0] - '0');
     }
-    return n < VSC_EXTRA ? n : VSC_EXTRA;
+    return n < VSC_TABLE ? n : VSC_TABLE;
 }
 /* Read when the scenes are made; on unless it is "0": X4LS_SCENE_A_KEEP (answer.h vsc_a_keeps_sector),
  * X4LS_SCENE_SPARE (the scenes beyond one per player: vsc_extra_count, vsc_grow), X4MP_SCENE_SYNC (below). */
@@ -82,12 +82,15 @@ static int vsc_create(void) {
         return 0;
     }
     vsc_spare_on = vsc_switch_read("X4LS_SCENE_SPARE");
-    void *made[VSC_EXTRA];
+    void *made[VSC_TABLE];
     const unsigned n = vsc_extra_count();
     for (unsigned i = 0; i < n; i++) {
         if (!(made[i] = vsc_new_scene())) {
             return 0;
         }
+    }
+    if (!x4sown_rides_make(pilot_slot_count, vsc_new_scene, vsc_extra + VSC_TABLE)) {
+        return 0;
     }
     memset(vsc_entries, 0, sizeof(vsc_entries));
     vsc_entries[0].scene = b;
@@ -124,6 +127,15 @@ static int vsc_free(const vsc_entry_t *e, uint64_t tick) {
     }
     return vsc_empty(e->scene) ? 2 : 0;
 }
+/* The entry that served the holder `id` at the last latch, -1 none. By its ID: a view left out moves the later ones up. */
+static int vsc_entry_was(uint64_t id) {
+    for (unsigned i = 0; id && i < VIEW_MAX; i++) {
+        if (vsc_view_id[i] == id && vsc_view_entry[i] >= 0 && (unsigned)vsc_view_entry[i] < VSC_ENTRIES) {
+            return vsc_view_entry[i];
+        }
+    }
+    return -1;
+}
 /* One more scene, when every one is held or rests: its entry, VSC_ENTRIES when the table is full or X4 makes
  * none. A sector without a scene has no floor and no hull, for good: what is in it asks once, as its level
  * rises. */
@@ -141,7 +153,8 @@ static unsigned vsc_grow(void) {
     return k;
 }
 /* The scene for `sector`: the one that still rests from it, for what stands there is in it and does not ask
- * again (*how 3); else the first that is free (B first; *how as vsc_free); VSC_ENTRIES when none is. */
+ * again (*how 3); else the first that is free (B first; *how as vsc_free), while the PCs share the sectors out only one
+ * with nothing in it; VSC_ENTRIES when none is. */
 static unsigned vsc_first_free(void *sector, uint64_t tick, int *how) {
     unsigned k = 0;
     for (; vsc_spare_on && sector && k < VSC_ENTRIES; k++) {
@@ -152,12 +165,25 @@ static unsigned vsc_first_free(void *sector, uint64_t tick, int *how) {
         }
     }
     k = 0;
-    while (k < VSC_ENTRIES && !(*how = vsc_free(&vsc_entries[k], tick))) {
+    while (k < VSC_ENTRIES &&
+           (!(*how = vsc_free(&vsc_entries[k], tick)) ||
+            !x4sown_scene_may_take(!vsc_entries[k].released || vsc_empty(vsc_entries[k].scene)))) {
         ++k;
     }
     return k;
 }
-/* The table for this frame, from the latched view points; home is view point 1's sector (A's). */
+/* When vsc_first_free has none and no more can be made: the first that is free, whatever still stands in it. */
+static unsigned vsc_last_free(uint64_t tick, int *how) {
+    unsigned k = 0;
+    while (k < VSC_ENTRIES && !(*how = vsc_free(&vsc_entries[k], tick))) {
+        ++k;
+    }
+    if (k < VSC_ENTRIES) {
+        x4sown_scene_taken_full();
+    }
+    return k;
+}
+/* The table for this frame, from all who hold a scene (left_out.h); home is view point 1's sector (A's). */
 static int vsc_a_pin_from(void *scene, void *next);
 /* On returning from a spacesuit the latched suit can lose its parent before the ship replaces it.
  * A still holds the zone and all its bodies. Treating that sector as foreign even for one query
@@ -172,13 +198,23 @@ static void *vsc_home_sector(void *home) {
                    ? rc_ancestor(zone, X4_CLASS_SECTOR)
                    : NULL;
 }
+/* How many scenes no player is in the sector of still have something in them: a number for the log. */
+static uint32_t vsc_resting(void) {
+    uint32_t n = vsc_a.sector && !vsc_a.point && !vsc_empty(vsc_a.scene);
+    for (unsigned k = 0; k < VSC_ENTRIES; k++) {
+        const vsc_entry_t *const e = &vsc_entries[k];
+        n += e->released && !e->point && !vsc_empty(e->scene);
+    }
+    return n;
+}
 static void vsc_latch_home(uint64_t tick, void *current) {
     void *const home = vsc_home_sector(current);
     vsc_arrival_room = NULL; /* the arrival is the latched view point's from here (vsc_arrival_note) */
-    void *points[VIEW_MAX], *sectors[VIEW_MAX], *own[VIEW_MAX];
-    memset(points, 0, sizeof(points));
+    void *points[VIEW_MAX], *sectors[VIEW_MAX], *own[VIEW_MAX], *in[VIEW_MAX];
+    uint64_t ids[VIEW_MAX];
     memset(sectors, 0, sizeof(sectors));
     memset(own, 0, sizeof(own));
+    const unsigned count = vsc_holders(points, ids);
     for (unsigned k = 0; k < VSC_ENTRIES; k++) {
         vsc_entries[k].point = NULL;
     }
@@ -202,9 +238,9 @@ static void vsc_latch_home(uint64_t tick, void *current) {
     }
     /* Who still holds a scene: the first view point in slot order. The others in a held sector need nothing
      * more. */
-    for (unsigned i = 0; i < view_count && i < VIEW_MAX; i++) {
-        points[i] = x4_component_pointer(view_points[i]);
-        sectors[i] = i ? (vsc_read_ok(points[i], view_ids[i]) ? rc_ancestor(points[i], 0x58) : NULL) : home;
+    for (unsigned i = 0; i < count; i++) {
+        sectors[i] = i ? (vsc_read_ok(points[i], ids[i]) ? rc_ancestor(points[i], 0x58) : NULL) : home;
+        in[i] = sectors[i];
         /* A's, pinned. */
         if (sectors[i] && vsc_a.sector && sectors[i] == vsc_a.sector) {
             if (!vsc_a.point) {
@@ -234,17 +270,19 @@ static void vsc_latch_home(uint64_t tick, void *current) {
             }
         }
     }
-    /* A goes back to X4 when nobody is left in its sector, or when view point 1 is in it again. */
-    if (vsc_a.sector && (!vsc_a.point || vsc_a.sector == home)) {
+    /* A goes back to X4 when nobody is left in its sector, or when view point 1 is in it again. While the PCs share
+     * the sectors out it rests there first until it is empty (perf/sector_owner/left_out.rs). */
+    if (vsc_a.sector &&
+        (vsc_a.sector == home || (!vsc_a.point && !x4sown_scene_rests(vsc_empty(vsc_a.scene))))) {
         vsc_a.sector = NULL;
         vsc_a.point = NULL;
         ++vsc_unpins;
     }
     /* A view point whose sector's scene nobody holds any more and whose new sector has none: the scene goes
-     * with it. */
-    for (unsigned i = 1; i < view_count && i < VIEW_MAX; i++) {
-        const int k = vsc_view_entry[i];
-        if (!sectors[i] || k < 0 || (unsigned)k >= VSC_ENTRIES || vsc_view_id[i] != view_ids[i]) {
+     * with it, unless it rests where it is: then it is given back below and the new sector gets one of its own. */
+    for (unsigned i = 1; i < count; i++) {
+        const int k = vsc_entry_was(ids[i]);
+        if (!sectors[i] || k < 0) {
             continue;
         }
         vsc_entry_t *const e = &vsc_entries[k];
@@ -255,7 +293,7 @@ static void vsc_latch_home(uint64_t tick, void *current) {
         for (unsigned j = 0; j < VSC_ENTRIES; j++) {
             held |= vsc_entries[j].sector == sectors[i];
         }
-        if (held) {
+        if (held || x4sown_scene_rests(vsc_empty(e->scene))) {
             continue;
         }
         e->point = points[i];
@@ -276,7 +314,7 @@ static void vsc_latch_home(uint64_t tick, void *current) {
     }
     /* New sectors, in slot order, to the first free scene (B first). */
     vsc_blocked_now = 0;
-    for (unsigned i = 0; i < view_count && i < VIEW_MAX; i++) {
+    for (unsigned i = 0; i < count; i++) {
         if (!sectors[i]) {
             continue;
         }
@@ -289,7 +327,8 @@ static void vsc_latch_home(uint64_t tick, void *current) {
         }
         int free = 0;
         unsigned k = vsc_first_free(sectors[i], tick, &free);
-        if (k == VSC_ENTRIES && (k = vsc_grow()) == VSC_ENTRIES) {
+        if (k == VSC_ENTRIES && (k = vsc_grow()) == VSC_ENTRIES &&
+            (k = vsc_last_free(tick, &free)) == VSC_ENTRIES) {
             ++vsc_blocked_now;
             continue;
         }
@@ -313,15 +352,21 @@ static void vsc_latch_home(uint64_t tick, void *current) {
         (void)vsc_grow();
     }
     vsc_view_forget();
-    for (unsigned i = 0; i < view_count && i < VIEW_MAX; i++) {
+    for (unsigned i = 0; i < count; i++) {
+        void *scene = in[i] && !own[i] ? vsc_a.scene : NULL; /* in A's sector, X4's own or pinned */
         for (unsigned k = 0; own[i] && k < VSC_ENTRIES; k++) {
             if (vsc_entries[k].sector == own[i]) {
                 vsc_view_entry[i] = (int)k;
-                vsc_view_id[i] = view_ids[i];
+                vsc_view_id[i] = ids[i];
+                scene = vsc_entries[k].scene;
                 break;
             }
         }
+        if (in[i]) {
+            x4sown_scene_held(i, points[i], scene, i >= view_count);
+        }
     }
+    x4sown_scenes_resting(vsc_resting());
 }
 static void vsc_latch(uint64_t tick) {
     vsc_latch_home(tick, rc_view_sector58);

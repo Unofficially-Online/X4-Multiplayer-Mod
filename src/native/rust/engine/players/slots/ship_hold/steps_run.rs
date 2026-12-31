@@ -3,15 +3,15 @@
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
-use x4::{Cell, Component, Row, perf_hooks};
+use x4::{Address, Cell, Component, Row, perf_hooks};
 
 use super::book::{Book, Hold, PLAYERS};
 use super::deals::{Deal, Deals, ORDERS, Order, Settle};
 use super::message::{self, Parts};
 use super::world;
-use crate::perf::switches;
-use crate::players::slots::own_ship;
+use crate::perf::{sector_owner, switches};
 use crate::players::slots::ship_lost::world as ships;
+use crate::players::slots::{own_ship, ship_put};
 
 /// Puts an event into this PC's input; false when it had no room.
 type Push<'a> = &'a dyn Fn(&[u8]) -> bool;
@@ -40,7 +40,7 @@ static PARTS: Cell<[Parts; 1]> = Cell::new([const { Parts::new() }; 1]);
 /// See `WAITING`; the first `None` ends them.
 static OVER: Cell<[Option<Deal>; WAITING]> = Cell::new([None; WAITING]);
 /// See `Count`.
-static COUNTS: Cell<[u64; Count::Unfit as usize + 1]> = Cell::new([0; Count::Unfit as usize + 1]);
+static COUNTS: Cell<[u64; Count::Owned as usize + 1]> = Cell::new([0; Count::Owned as usize + 1]);
 
 /// What is counted, in the row's order.
 #[derive(Clone, Copy)]
@@ -69,6 +69,8 @@ enum Count {
     Moved,
     /// Trades nobody was told of, and trades with somebody who is not here (must stay 0).
     Unfit,
+    /// Trades in a place one PC works out, whose own record does them on every PC (perf/sector_owner/trade).
+    Owned,
 }
 
 /// One more, or `more` more.
@@ -211,7 +213,8 @@ pub(crate) fn apply(me: u32, from: u32, data: &[u8], now: u64, row: &mut Row<'_>
 
 /// Player `from`'s ship had `told` in step `step`: it has that here from now on, unless it was right.
 fn set(from: u32, step: u32, told: &Hold) -> &'static str {
-    if BOOK.with_mut(|book| book[0].is_late(u64::from(step))) {
+    let is_late = BOOK.with_mut(|book| book[0].is_late(u64::from(step)));
+    if is_late || ship_put::is_before(from, u64::from(step)) {
         count(Count::Late, 1);
         return "late";
     }
@@ -236,6 +239,10 @@ fn settle(from: u32, now: u64, deal: &Deal) -> &'static str {
         count(Count::Unfit, 1);
         return "gone";
     };
+    if sector_owner::has_owner(Address::of(ship)) {
+        count(Count::Owned, 1);
+        return "by its owner";
+    }
     // what this PC's copy did since the last step first
     if let Some(hold) =
         world::hold_of(ship).filter(|_| own_ship::whose(ship.runtime_id().unwrap_or(0)) == from)
@@ -284,14 +291,15 @@ pub(crate) fn forget() {
 
 /// The status row's fields: `ship_hold` holds told; other players' that were right, set right, not here; without room;
 /// too late.
-/// `ship_deals` trades told; other players' that were done here too, under way here, taken out here, moved here; unfit.
+/// `ship_deals` trades told; other players' that were done here too, under way here, taken out here, moved here; unfit;
+/// done by the record of their place's owner.
 pub(crate) fn fields(row: &mut Row<'_>) {
     if !on() {
         return;
     }
     for (name, first, last) in [
         ("ship_hold", Count::Told as usize, Count::Late as usize),
-        ("ship_deals", Count::Deals as usize, Count::Unfit as usize),
+        ("ship_deals", Count::Deals as usize, Count::Owned as usize),
     ] {
         row.key(name).append_u64(COUNTS.at(first));
         for at in first + 1..=last {

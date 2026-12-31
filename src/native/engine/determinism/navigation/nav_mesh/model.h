@@ -15,6 +15,9 @@ static uint32_t nmesh_model_hash(void) {
     if (nmesh_agreed) {
         h = nmesh_fnv(h, 0x64726761u); /* 'agrd': released when every client built it */
     }
+    if (nmesh_agreed == NMESH_APART) {
+        h = nmesh_fnv(h, 0x74727061u); /* 'aprt': or has nothing of its step */
+    }
     return (uint32_t)(h ^ (h >> 32));
 }
 /* 'base:geom:tile:safety:kmin:kmax:sync:coalesce[:pair]' (decimal; no pair: 0); 0 refused. */

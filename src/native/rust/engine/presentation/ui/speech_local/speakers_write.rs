@@ -6,6 +6,7 @@ use x4::Address;
 use x4::data::entity_speak_data as speak;
 
 use super::c_api;
+use super::request_apply::told_slots;
 use super::speakers_find::request_slot;
 use super::state::STATE;
 use super::types::{KIND_CONV, KIND_CUE, KIND_VOICE, SPEAKERS};
@@ -78,8 +79,9 @@ pub fn queue_note(data: Address) {
         entry.voice.set(0);
         lines.cues_cleared.fetch_add(1, Ordering::SeqCst);
     }
-    let command = c_api::present_slot();
-    let world = command == 0 && c_api::scope_slot() == 0 && c_api::world_frame() != 0;
+    let told = told_slots();
+    let command = told.map_or_else(|| c_api::present_slot(), |[_, fleet]| fleet);
+    let world = told.is_none() && command == 0 && c_api::scope_slot() == 0 && c_api::world_frame() != 0;
     let voice = voice_slot(command, world);
     if voice != 0 {
         speaker_note(id, voice, KIND_VOICE);

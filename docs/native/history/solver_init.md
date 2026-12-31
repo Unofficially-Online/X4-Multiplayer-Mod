@@ -98,7 +98,7 @@ The step check never saw it: the motion digest read nothing of a towing controll
 kind. It now reads the pose, the velocity and the spin of every load that flew in the step (its clock is the step's
 time) and keeps the marker for the others.
 
-Switches: X4MP_TOW_STATE=0 is X4 as it was; X4MP_TOW_ASK=N asks once more for 0.1 s ago after every question, on client
+Switches: X4MP_TOW_STATE=0 is X4 as it was, 1 all but the rule of 2026-12-30 for gates and highways of X4's own; X4MP_TOW_ASK=N asks once more for 0.1 s ago after every question, on client
 N (with the cure off this parts the two clients at the first load that comes to attention 7). The
 SOLVER_INIT row: tow, tow_starts, tow_spaces, tow_boxes, tow_differ (X4's getters asked at the same time and space gave
 another state; must stay 0), tow_asked, tow_kept (questions that would have changed the state).
@@ -112,6 +112,67 @@ is none on a job thread, and in the first step after a load it is the time the t
 client's own, so after a Resync or a rejoin one client would have set a load under way anew and another not. Row:
 tow_early (such questions), tow_clock (a load's steps whose thread's previous time was not the one noted: none but in the
 first step after a load).
+
+2026-12-29, the step check in a shared game: it read a load whose clock was the noted time, and that time stays that of the
+last load that flew. MEASURED in two games with workshop mods (try50f-mods at 5,393, s1-0550h-19-mods at 5,329): the load
+stood in its controller at the start of a highway of which its tug had flown 99 and 89 percent, so its words were some 250
+and 230 steps old, each PC's own, and no load had flown on any PC (tow_starts 0). X4 sets them anew before it flies. The
+check now asks for the step's own time as well. Row: tow_read (loads read), tow_idle (loads passed over for that).
+
+2026-12-30, a crossing that every PC delivers in a shared game: MEASURED (s5-0562-13-walk, parts at 7,622): the load of a tug
+that crossed in 7,603 was turned otherwise by some hundredths behind it, the tug alike to the last bit. Its owner had flown it
+36 steps through a highway; elsewhere it came on the rope in that crossing. sown_tow_told was 0 on both PCs after 16 such
+crossings, so the first cure (it stood in slot 34) had never come up. READING: Component's connect (0x3d6e50) hands the parent
+change a "keep the place" that is off when a place is given, and Positional's (0x748790) asks the controller's slots 36 and 34
+only when it is on. Into another sector X4 always gives a place: the setter 0x4700c0 writes the pose and this moment as the
+clock, and speed and spin stay. So the load counted as one that flew in the last step, on every PC. Now the crossing itself sets
+that clock back (tow_begins_anew), before it, for X4 asks where the load is beside the tug, and behind it, and the load begins from
+the tug in its next step. PERF_FRESH: sown_tow_told, sown_tow_flew.
+
+2026-12-30, the same setter at a gate or highway of X4's own: MEASURED (ring12-0582, three players, parts at 9,807): the load of
+a tug that had come into a sector of everybody's in 9,476 (its owner's PC had flown the load there, the two others had not) came
+onto a super highway in 9,757, near no player. Turned back by its own spin, one percent less in each step, it has the same turn
+on all three PCs in that step and two spins: (2.0, -0.7, -2.3) on PC 1 and (3.0, -0.5, -2.5) on PCs 2 and 3, in radians a second.
+Place, speed, body and tug are alike. No load began anew there (sown_tow_begun). READING: the setter leaves speed and spin,
+and its clock says that the load flew just now. Now the setter's own slot (the third of the table at +0xc8, 0x96da38) is taken
+too: a load that answered from its tug when it was put somewhere has its clock set back behind X4's setter, and begins from
+the tug when it flies. The state X4 put is seen by nobody until then, for the questions are answered from the tug as before.
+A clock of 0 is a rope that was just made (constructor 0x47f910) and is X4's: that load lies where the ship took hold of it. So
+the mark of a load that is to begin is 2^-20 and no longer 0. PERF_SINCE: sown_tow_put, sown_tow_put_spin, sown_tow_put_last.
+
+## 2026-12-25: things picked up (solver_init/pickup_state.h)
+A two-client game parted by one mining drone. MEASURED: it lives in a sector no player owns, its place is equal to the
+bit until four steps behind the step in which both clients renewed its list of neighbours (31 on both), its wanted speed
+differs by 3 mm/s from then on, and that difference stays the same in the ship's own frame. READING: only a neighbour
+without an autopilot keeps its place from the renewal. That the neighbour was a piece of ore on its way to another drone
+is INFERENCE: no row names it.
+
+READING (9.00): the script action PickupTarget (0x7d3730) gives the thing a `StopAndAlignController` (vtable 0x2c3e398):
+two seconds to stop, two to glide to a place beside the ship. The linear speed is set to zero at once, only the turn
+runs out. The pose getter 0xe298d0 (slot 6)
+- asks for the ship's place at 0xe29a78 through 0x3dde10, the view cache: the copy a client publishes for its picture. A
+  path job takes the bank of the last picture, and a client that never drew the ship takes its live place;
+- stores its answer in +0xf0 (where the glide begins) until the first question behind the stop (+0x138): the last one
+  who asked decides the turn it begins with;
+- stores the drawn place (0xe2a77b) in +0x20 when the ship is gone, whoever asks first. The look through the 59
+  controllers above names only this one.
+The speed getter 0xe2a880 is a formula and writes nothing.
+
+The cure: a question runs on a copy. The glide begins where X4's formula puts the thing at the end of the stop. The
+ship's place: on the game's own thread the live one at the time asked (0x3db8a0), on a path job X4's path walk 0xe8a110
+(the pass's bank, no write) for a ship with an autopilot, on every other thread the drawn one, as X4 has it. A thing
+whose ship is gone stays where its stop ends, stored once. It may jump back there by the way it had glided. The flag
+that the glide began (+0x138) and the pose it began with (+0xf0) are no longer written in the thing itself, so the saves
+of two clients agree there; such a save opened without the mod begins that glide from the pose's first value: one hop.
+
+Switch: X4MP_PICKUP_STATE=0 is X4 as it was, still counted; the host's word for all clients. The SOLVER_INIT row:
+pickup (the switch), pickup_asked (questions about a thing with a ship), pickup_path (those of path jobs in the glide),
+pickup_sum (the sum of their answers: one number, equal on all clients), pickup_apart (those whose drawn ship was not
+where the simulation has it: X4's answer would have been another), pickup_apart_mm (the furthest such, in millimetres),
+pickup_gone (things whose ship was gone), pickup_failed (path walks that failed; must stay 0), pickup_other (questions in
+the glide from threads that are neither the game's, nor the picture's, nor a path job's; above 0: look who asks). A
+moving drone makes pickup_apart count by itself: only an unlike pickup_sum with an equal pickup_path is a fault. The
+row's text may be 1,024 bytes long now; it was near its 512.
 
 ## 2026-12-26: a question for a ship's place that ends its bond (counted)
 An autopilot's ship can keep its place relative to another object. Its controller's place (0xea5a90) and speed (0xea6290)

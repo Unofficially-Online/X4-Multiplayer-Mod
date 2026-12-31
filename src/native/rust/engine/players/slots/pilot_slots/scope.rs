@@ -144,11 +144,31 @@ fn live_canonical_controller() -> Address {
     if canonical.is_null() {
         return canonical;
     }
-    if c_api::native_controller_set() == 0 || c_api::native_controller(c_api::controller_key()) != canonical {
+    if !canonical_alive(canonical) {
         c_api::canonical_gone_add();
         return Address::NULL;
     }
     canonical
+}
+
+/// The canonical controller is the one X4 finds for its player.
+fn canonical_alive(canonical: Address) -> bool {
+    c_api::native_controller_set() != 0 && c_api::native_controller(c_api::controller_key()) == canonical
+}
+
+/// What X4 answers now for its own player's ship (frame thread): its controller, whether the Agent flies it (the global
+/// part, as a slot keeps it at its scope's exit), whether its autopilot rolls level. NULL: that player has no controller
+/// (on foot, docked). None: a scope or the picture's is open, so the words are another player's.
+pub(crate) fn canonical_answers() -> Option<(Address, bool, bool)> {
+    if c_api::scope_slot() != 0 || c_api::presentation_open() != 0 {
+        return None;
+    }
+    let canonical = c_api::native_canonical_controller();
+    if canonical.is_null() || !canonical_alive(canonical) {
+        return Some((Address::NULL, false, false));
+    }
+    let controller = canonical.as_c().cast::<c_void>();
+    Some((canonical, scope_store::global_part(controller), scope_store::rolls_level(controller)))
 }
 
 /// Into slot k's scope (C's pslot_enter): slot k's block and walking bank swapped in, P_k as the universe's

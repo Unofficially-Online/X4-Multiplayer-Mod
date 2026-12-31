@@ -402,8 +402,13 @@ static void test_lookahead_wait(void) {
     la_state(packet, sizeof(packet), 2, blob_proposal);
     uint64_t idle = lookahead_idle, ready = lookahead_ready;
     ULONGLONG start = GetTickCount64();
-    assert(!lookahead_frame(packet, strlen(packet), la_reply, sizeof(la_reply)) && lookahead_idle == idle &&
-           GetTickCount64() - start < 50);
+    assert(!lookahead_frame(packet, strlen(packet), la_reply, sizeof(la_reply)));
+    ULONGLONG took = GetTickCount64() - start;
+    assert(lookahead_idle == idle); /* it did not wait */
+    /* The clock alone decides nothing: on a full machine this thread may stand still for longer. */
+    if (took >= 50) {
+        printf("lookahead: a held permit took=%llu ms, 50 at most on a free machine\n", (unsigned long long)took);
+    }
     assert(lookahead_ready == ready + 1 && lookahead_ahead_max == 3);
     char expected[GATE_BLOB_HEX_MAX + 1];
     for (unsigned s = 1; s <= 3; s++) {

@@ -89,6 +89,40 @@ enum StatusKind {
     Background,
     /// Extended `PERF_ENGINE` status row (`perf/rows::write_perf_engine`).
     Perf,
+    /// `PERF_REST`: the sectors' owners' counters `PERF_ENGINE` has no room for (`perf/rows::write_perf_rest`).
+    Rest,
+    /// `PERF_MODULES`: the other modules' in a game whose sectors have owners (`perf/rows::write_perf_modules`).
+    Modules,
+    /// `PERF_MORE`: the sectors' owners' newer counters (`perf/rows::write_perf_more`).
+    More,
+    /// `PERF_NEWER`: those since it is nearly full (`perf/rows::write_perf_newer`).
+    Newer,
+    /// `PERF_LAST`: the second half of them (`perf/rows::write_perf_last`).
+    Last,
+    /// `PERF_NEAR`: those of what is near a player (`perf/rows::write_perf_near`).
+    Near,
+    /// `PERF_HANDS`: those of what players do and learn (`perf/rows::write_perf_hands`).
+    Hands,
+    /// `PERF_UNLIKE`: those of what is otherwise on another PC (`perf/rows::write_perf_unlike`).
+    Unlike,
+    /// `PERF_LATEST`: newer ones of any kind (`perf/rows::write_perf_latest`).
+    Latest,
+    /// `PERF_NEWEST`: newer still (`perf/rows::write_perf_newest`).
+    Newest,
+    /// `PERF_YOUNG`: those since (`perf/rows::write_perf_young`).
+    Young,
+    /// `PERF_FRESH`: and those since (`perf/rows::write_perf_fresh`).
+    Fresh,
+    /// `PERF_SINCE`: newer ones, and the guns' (`perf/rows::write_perf_since`).
+    Since,
+    /// `PERF_NOW`: the newest of them (`perf/rows::write_perf_now`).
+    Now,
+    /// `PLAYERS_LOOK`: what this PC has of each player (`perf/sector_owner/judge`).
+    Players,
+    /// `SECTOR_OWNERS`: which PC works out which sector, when that is news (`perf/sector_owner/judge`).
+    Owners,
+    /// `SECTOR_OWNER_PEOPLE`: everybody in a sector that opened, for a full log (`perf/sector_owner/people_list`).
+    People,
     /// Dedicated 200-tick `STEP_BREAKDOWN` row (`perf/step_breakdown::status_fields`).
     Step,
     /// The lock on a player's two lists, `PLAYER_LISTS` (`perf/pose_guard::status`).
@@ -98,6 +132,13 @@ enum StatusKind {
 /// gate.path_parallel_status(): the PATH_PARALLEL row, or nil.
 /// - `'background'`: core background stage, picture, window, bank_writer, and `sb_*` row (`perf/rows::write`)
 /// - `'perf'`: dedicated `PERF_ENGINE` row (`ui_thread`, `pres_hooks`, `own_ui`, `perf_engine`, `m2b_*`, `m3b_*`, `oos_*`, `brm_*`)
+/// - `'modules'`: `PERF_MODULES`, the same modules in a game whose sectors have owners, whose counters fill `PERF_ENGINE`; else nil
+/// - `'rest'`: `PERF_REST`, those of the owners' counters it has no room for; else nil
+/// - `'more'`, `'newer'`, `'last'`, `'near'`, `'hands'`, `'unlike'`, `'latest'`, `'newest'`, `'young'`, `'fresh'`, `'since'`,
+///   `'now'`: `PERF_MORE`, `PERF_NEWER`, `PERF_LAST`, `PERF_NEAR`, `PERF_HANDS`, `PERF_UNLIKE`, `PERF_LATEST`, `PERF_NEWEST`,
+///   `PERF_YOUNG`, `PERF_FRESH`, `PERF_SINCE` and `PERF_NOW`, the owners' newer counters in such a game; else nil
+/// - `'players'`: `PLAYERS_LOOK`, what this PC has of each player in such a game; else nil
+/// - `'owners'`: `SECTOR_OWNERS`, which PC works out which sector in such a game, when that is news; else empty
 /// - `'step'`: dedicated `STEP_BREAKDOWN` row (`tick=... total_us=... bcache_us=... path_us=... move_us=... render_us=... ui_us=... wait_us=... other_us=...`)
 pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     // gate.path_parallel_status('phase', 0 | 4) (test only, the probe's phase plan): true when applied.
@@ -118,6 +159,23 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     let kind = match lua.text(1) {
         Some(b"background") => StatusKind::Background,
         Some(b"perf") => StatusKind::Perf,
+        Some(b"rest") => StatusKind::Rest,
+        Some(b"modules") => StatusKind::Modules,
+        Some(b"more") => StatusKind::More,
+        Some(b"newer") => StatusKind::Newer,
+        Some(b"last") => StatusKind::Last,
+        Some(b"near") => StatusKind::Near,
+        Some(b"hands") => StatusKind::Hands,
+        Some(b"unlike") => StatusKind::Unlike,
+        Some(b"latest") => StatusKind::Latest,
+        Some(b"newest") => StatusKind::Newest,
+        Some(b"young") => StatusKind::Young,
+        Some(b"fresh") => StatusKind::Fresh,
+        Some(b"since") => StatusKind::Since,
+        Some(b"now") => StatusKind::Now,
+        Some(b"players") => StatusKind::Players,
+        Some(b"owners") => StatusKind::Owners,
+        Some(b"people") => StatusKind::People,
         Some(b"step") => StatusKind::Step,
         Some(b"lists") => StatusKind::Lists,
         _ => StatusKind::Default,
@@ -128,6 +186,23 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
             match kind {
                 StatusKind::Background => crate::perf::rows::write(row),
                 StatusKind::Perf => crate::perf::rows::write_perf_engine(row),
+                StatusKind::Rest => crate::perf::rows::write_perf_rest(row),
+                StatusKind::Modules => crate::perf::rows::write_perf_modules(row),
+                StatusKind::More => crate::perf::rows::write_perf_more(row),
+                StatusKind::Newer => crate::perf::rows::write_perf_newer(row),
+                StatusKind::Last => crate::perf::rows::write_perf_last(row),
+                StatusKind::Near => crate::perf::rows::write_perf_near(row),
+                StatusKind::Hands => crate::perf::rows::write_perf_hands(row),
+                StatusKind::Unlike => crate::perf::rows::write_perf_unlike(row),
+                StatusKind::Latest => crate::perf::rows::write_perf_latest(row),
+                StatusKind::Newest => crate::perf::rows::write_perf_newest(row),
+                StatusKind::Young => crate::perf::rows::write_perf_young(row),
+                StatusKind::Fresh => crate::perf::rows::write_perf_fresh(row),
+                StatusKind::Since => crate::perf::rows::write_perf_since(row),
+                StatusKind::Now => crate::perf::rows::write_perf_now(row),
+                StatusKind::Players => crate::perf::sector_owner::judge::write(row),
+                StatusKind::Owners => crate::perf::sector_owner::judge::owners(row),
+                StatusKind::People => crate::perf::sector_owner::people_list::next(row),
                 StatusKind::Step => crate::perf::step_breakdown::status_fields(row),
                 StatusKind::Lists => crate::perf::pose_guard::status(row),
                 StatusKind::Default => write_status(row),

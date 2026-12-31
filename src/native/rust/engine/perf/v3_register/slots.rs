@@ -20,6 +20,7 @@ use x4::patch::{self, Site, Stub};
 use x4::{Address, Cell, Row, image};
 
 use crate::determinism::navigation::nav;
+use crate::perf::sector_owner::{able, works};
 
 /// X4's refresh(controller, slot, sizes only).
 const REFRESH: u32 = 0x00ea_1e80;
@@ -67,6 +68,7 @@ fn written(controller: Address) {
         return;
     }
     WRITTEN.fetch_add(1, Relaxed);
+    works::seen(controller, false);
     list(image::load_value::<u32>(&pathing_manager::global::STATE_BUFFER_INDEX_WRITE), agent);
 }
 
@@ -104,8 +106,12 @@ pub(crate) fn after_move(controller: Address, before: Option<u64>) {
     }
 }
 
-/// In the place of the listener's call.
+/// In the place of the listener's call. While the ship's sector is handed over X4 is not to work it out (`able`): nothing is written.
 extern "C" fn refresh(controller: usize, slot: usize, sizes: u8) {
+    if able::is_spared(Address::new(controller)) {
+        works::seen(Address::new(controller), true);
+        return;
+    }
     if let Some(own) = image::address(REFRESH).as_c_fn::<Refresh>() {
         own(controller, slot, sizes);
     }

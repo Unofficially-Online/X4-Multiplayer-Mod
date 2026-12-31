@@ -112,6 +112,11 @@ pub fn static_key(at: usize) -> Option<u64> {
     cue_name::path_key(Reader::GATE.0.expect("read_local"), cue_vtable(), at)
 }
 
+/// A static cue's path in words into `out`: its length.
+pub fn static_path(at: usize, out: &mut [u8]) -> Option<usize> {
+    cue_name::path_text(Reader::GATE.0.expect("read_local"), cue_vtable(), at, out)
+}
+
 /// A Lua call's first number argument through the reader set at arming, None when the Lua state (a guard
 /// argument) is NULL or no reader is set.
 pub fn read_lua_number(state: u64) -> Option<f64> {

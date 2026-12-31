@@ -7,6 +7,7 @@ use super::c_api as c;
 use super::plans_cache;
 use super::state::{add, table};
 use super::types::{GROUP, NONE, PRIME};
+use crate::perf::sector_owner::zone_place;
 
 /// The volatile gather callback reads the zone pointer and runtime ID under one outer fault filter.
 pub fn gather_raw(groups: Address, count: usize, out: Address) -> bool {
@@ -30,11 +31,33 @@ pub fn gather(groups: Address, count: usize) -> bool {
     guard::catch(Filter::AccessOrGuardPage, || c::gather(groups, count as u32) != 0).unwrap_or(false)
 }
 
-/// The test override has the same fallback as the identity registry when it supplies no key.
+/// The test override has the same fallback as the identity registry when it supplies no key. A zone without a name goes by
+/// its runtime ID, which keeps the order the zones were made in on every PC; but where sectors have owners it goes by its
+/// place: what is made there has an ID from each PC's own list, and a station's radar sees only the ships in the zones
+/// before its own.
 pub fn key_of(runtime: u64) -> (u64, u32) {
     let mut class = NONE;
     let key = c::identity_key(runtime, &mut class);
-    if key == 0 { (runtime, NONE) } else { (key, class) }
+    if key == 0 { (zone_place(runtime).unwrap_or(runtime), NONE) } else { (key, class) }
+}
+
+/// Of two zones without a name that lie at one place the one with the higher runtime ID comes right behind the other. One
+/// that stands there twice stays a tie.
+fn part_equals(classes: &[u8], keys: &mut [u64], runtimes: &[u64]) {
+    let is_unnamed = |at: &usize| u32::from(classes[*at]) == NONE;
+    let mut is_done = false;
+    while !is_done {
+        is_done = true;
+        for at in (0..keys.len()).filter(is_unnamed) {
+            for other in (at + 1..keys.len()).filter(is_unnamed) {
+                if keys[at] == keys[other] && runtimes[at] != runtimes[other] {
+                    let behind = if runtimes[at] < runtimes[other] { other } else { at };
+                    keys[behind] = keys[behind].wrapping_add(1);
+                    is_done = false;
+                }
+            }
+        }
+    }
 }
 
 /// Insertion-sort run size for hybrid bottom-up merge sort.
@@ -157,6 +180,15 @@ pub fn order(plan: Option<usize>, first: usize, count: usize) -> Option<u32> {
         perm.set_at(first + i, i as u32);
         unnamed += u32::from(class == NONE);
     }
+    if unnamed > 1 {
+        table(&c::classes).with_mut(|classes| {
+            table(&c::keys).with_mut(|keys| {
+                table(&c::now_runtime).with_mut(|runtimes| {
+                    part_equals(&classes[..count], &mut keys[..count], &runtimes[..count]);
+                })
+            })
+        });
+    }
     add(&c::unmapped, u64::from(unnamed));
     add(&c::unnamed_now, u64::from(unnamed));
     // `c::rank` is always populated *after* `order()` returns, so it serves as zero-allocation merge scratch.
@@ -189,6 +221,23 @@ pub fn order(plan: Option<usize>, first: usize, count: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    /// The zones of an asteroid field that was made while its sector had an owner: the same places on both PCs, another
+    /// number each, and they stand in one order. By their numbers they did not.
+    #[test]
+    fn zones_without_a_name_stand_alike_by_their_places() {
+        const PLACES: [u64; 5] = [70, 20, 20, 90, 40];
+        let order = |runtimes: [u64; 5], keys: [u64; 5]| {
+            let classes = [super::NONE as u8; 5];
+            let (mut keys, mut perm, mut scratch) = (keys, [0, 1, 2, 3, 4], [0; 5]);
+            super::part_equals(&classes, &mut keys, &runtimes);
+            super::sort_perm_slices(&classes, &keys, &mut perm, &mut scratch, &mut 0).map(|_| perm)
+        };
+        let (here, there) = ([11, 12, 13, 14, 15], [25, 21, 22, 24, 23]);
+        assert_eq!([here, there].map(|own| order(own, PLACES)), [Some([1, 2, 4, 0, 3]); 2]);
+        assert_ne!(order(here, here), order(there, there));
+        assert_eq!(order([11, 12, 12, 14, 15], PLACES), None); // one zone twice
+    }
+
     /// Reference O(N^2) insertion sort matching the original `keys_order::sort` semantics.
     fn reference_insertion_sort(
         classes: &[u8],

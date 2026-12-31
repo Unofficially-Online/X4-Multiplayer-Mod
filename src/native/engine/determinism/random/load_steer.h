@@ -1,5 +1,6 @@
 /* A steering factory call during a load uses the saved ship and behaviour type.
  * Unmapped ships use their call order. The thread's prior word is restored even on unwind.
+ * Behind the load X4's word stands, but where sectors have owners (lstr_behind_load).
  * The creation clock reads and the build-specific field layouts live in x4/loading. */
 #define LSTR_STOP_REASON 127u /* the entry no longer ours, or a failure */
 #define LSTR_DOMAIN 0x58344c5354454552ULL /* "X4LSTEER" */

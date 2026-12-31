@@ -29,13 +29,18 @@ fn fail(why: &'static CStr) -> bool {
 /// X4's chair config of a player's character: the character's own trigger by its config's name, else
 /// chairconfig_default (pchair_config).
 fn config_of(player_object: Address) -> i32 {
-    let mut id = animation::proposed::TRIGGER_CHAIRCONFIG_DEFAULT as i32;
     let macro_object = player_object.offset(component::MACRO).load_plain::<Address>();
     let properties = c_api::character_properties(macro_object);
     let mut config = Address::NULL;
     if !properties.is_null() {
         config = properties.offset(character::proposed::CHAIR_CONFIG).load_plain::<Address>();
     }
+    trigger_of(config)
+}
+
+/// X4's trigger for the chair `config` of a character (may be null): its own by its name, else chairconfig_default.
+fn trigger_of(config: Address) -> i32 {
+    let mut id = animation::proposed::TRIGGER_CHAIRCONFIG_DEFAULT as i32;
     if !config.is_null() {
         let name = config.offset(chair_config::proposed::NAME);
         let length = name.offset(std_string::SIZE).load_plain::<u64>();
@@ -66,8 +71,8 @@ struct Found {
 }
 
 /// The guarded part: the seat, X4's sit-down questions (target, connection, tagged record, target class, name),
-/// then the two events (pfslot_chair's __try block).
-fn post_events(player_object: Address, instant: u8, now: f64, found: &mut Found) {
+/// then the two events (pfslot_chair's __try block). `at_once`: X4 delivers them before this returns, not in its next step.
+fn post_events(player_object: Address, instant: u8, now: f64, at_once: u8, found: &mut Found) {
     let mut out = [Address::NULL; 2];
     let record = seat_lookup(player_object, &mut out);
     let [target, connection] = out;
@@ -89,15 +94,99 @@ fn post_events(player_object: Address, instant: u8, now: f64, found: &mut Found)
     if let Some(id) = target.offset(component::RUNTIME_ID.offset).read::<u64>() {
         found.target = id;
     }
-    for i in 0..CHAIR_EVENTS {
+    let triggers = [found.config, animation::proposed::TRIGGER_ACTIVATE_CHAIR as i32];
+    found.allocate_failed = !tell(target, name, triggers, (instant, now, at_once));
+}
+
+/// X4's events with these `triggers` go to the part `name` of `target`, one behind the other: `how` is instant, the time and at
+/// once, see `post_events`. False: X4's allocator answered null (they stopped there).
+fn tell(target: Address, name: Address, triggers: [i32; CHAIR_EVENTS as usize], how: (u8, f64, u8)) -> bool {
+    let (instant, now, at_once) = how;
+    for trigger in triggers {
         let event = c_api::allocate(trigger_animation_event::proposed::SIZE as usize, EVENT_ALIGNMENT);
         if event.is_null() {
-            found.allocate_failed = true;
-            break;
+            return false;
         }
-        let trigger = if i != 0 { animation::proposed::TRIGGER_ACTIVATE_CHAIR as i32 } else { found.config };
         c_api::event_construct(event, trigger, name, instant, instant);
-        c_api::post_event(target, event, now, 0);
+        c_api::post_event(target, event, now, at_once);
+    }
+    true
+}
+
+/// `post_events` with X4's faults caught; None: the chairs stopped.
+fn posted(player_object: Address, instant: u8, now: f64, at_once: u8) -> Option<Found> {
+    let mut found = Found {
+        tagged: false,
+        config: animation::proposed::TRIGGER_CHAIRCONFIG_DEFAULT as i32,
+        target: 0,
+        allocate_failed: false,
+    };
+    let faulted = guard::catch(Filter::AccessViolation, || {
+        post_events(player_object, instant, now, at_once, &mut found);
+    })
+    .is_err();
+    if faulted || found.allocate_failed {
+        fail(if faulted { c"chair_fault" } else { c"chair_allocate" });
+        return None;
+    }
+    Some(found)
+}
+
+/// So many seconds ago the chair of `stands` was told, by X4's clock: longer than it takes.
+const AGO: f64 = 1.0;
+
+/// Between two steps, on every PC alike, for a player in any slot, 1 too: where the player at `player_object` sits, the chair
+/// stands as X4 has it under somebody who sits, at once and without a movement. Nothing happens to one that stands so already.
+/// The runtime ID of the ship or room with the chair; None: that player sits nowhere, or X4 has the chairs to itself. Why this
+/// is needed: perf/sector_owner/poses.rs.
+/// "At once" ends what the chair did and begins the state of one who sits, but that state has a way of its own from its first
+/// place to its last: MEASURED (docks33-gun2, near40-shots), the chair stood a degree beside its place in the step it was told in
+/// and in the next one, and was there in the third. X4 begins a state by the thread's game time (0x116a1f0, READING), so that
+/// stands `AGO` back while the events go out, theirs too, and by now the way is behind it (INFERENCE).
+pub fn stands(player_object: Address) -> Option<u64> {
+    let found = a_while_ago(|then| posted(player_object, 1, then, 1)).flatten();
+    found.filter(|found| found.tagged).map(|found| found.target)
+}
+
+/// `run` with X4's clock of this thread `AGO` back, and that time; None: X4 has the chairs to itself.
+fn a_while_ago<R: Default>(run: impl FnOnce(f64) -> R) -> Option<R> {
+    let clock = c_api::chair_clock();
+    if !STATE.chair_armed.is_set() || c_api::chair_failed() != 0 || clock.is_null() {
+        return None;
+    }
+    let now = clock.load_plain::<f64>();
+    let then = now - AGO;
+    clock.store_plain(then);
+    Some(guard::finally(|| run(then), || clock.store_plain(now)))
+}
+
+/// X4's trigger for the kind of chair somebody with this `config` has (may be null: the plain one); None: X4 has the chairs to
+/// itself.
+pub fn kind(config: Address) -> Option<i32> {
+    (STATE.chair_armed.is_set() && c_api::chair_failed() == 0).then(|| trigger_of(config))
+}
+
+/// Between two steps, on every PC alike: the chair whose part X4 names `name` in the live thing `on` stands at once as one of this
+/// `kind` that faces its desk (`is_active`) or is turned away from it. X4 gives a chair a kind only while it is turned away, so
+/// that event comes first or last. Nothing happens to one that stands so already. False: X4 has the chairs to itself. Why this is
+/// needed: perf/sector_owner/script_chairs.rs.
+pub fn turns(on: Address, name: Address, kind: i32, is_active: bool) -> bool {
+    use animation::proposed::{TRIGGER_ACTIVATE_CHAIR, TRIGGER_DEACTIVATE_CHAIR};
+    let triggers = if is_active {
+        [kind, TRIGGER_ACTIVATE_CHAIR as i32]
+    } else {
+        [TRIGGER_DEACTIVATE_CHAIR as i32, kind]
+    };
+    let why = a_while_ago(|then| {
+        match guard::catch(Filter::AccessViolation, || tell(on, name, triggers, (1, then, 1))) {
+            Ok(true) => None,
+            Ok(false) => Some(c"chair_allocate"),
+            Err(_) => Some(c"chair_fault"),
+        }
+    });
+    match why {
+        Some(Some(why)) => fail(why),
+        why => why.is_some(),
     }
 }
 
@@ -118,18 +207,7 @@ pub fn post(k: u32, instant: u8) -> bool {
     if c_api::time_now(&mut now) == 0 {
         return fail(c"chair_time");
     }
-    let mut found = Found {
-        tagged: false,
-        config: animation::proposed::TRIGGER_CHAIRCONFIG_DEFAULT as i32,
-        target: 0,
-        allocate_failed: false,
-    };
-    let faulted =
-        guard::catch(Filter::AccessViolation, || post_events(player_object, instant, now, &mut found))
-            .is_err();
-    if faulted || found.allocate_failed {
-        return fail(if faulted { c"chair_fault" } else { c"chair_allocate" });
-    }
+    let Some(found) = posted(player_object, instant, now, 0) else { return false };
     let seat = chair(k);
     if !found.tagged {
         bump(&seat.untagged);

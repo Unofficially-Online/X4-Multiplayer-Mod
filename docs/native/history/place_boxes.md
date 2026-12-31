@@ -44,3 +44,66 @@ hook it. They get our calls as they got X4's.
 
 `pb_last` in the row PATH_PARALLEL names the last look in a step: step, boxes, where it began, what it found. The same
 beginning and another find on two clients is this fault. No game has shown the fault or the cure since 6 Nov.
+
+## 30 Dec: the same look, another box (rows 186 and 198 of the sharing work)
+
+Two games of three players had one ship stand 37 and 23 mm off on the PC that had owned the sector, from the step in which
+the ship rose from level 6 to 7. The way it was off lies along the direction that `wake_spot` draws from the step and the ship
+(0.5 and 0.03 degrees beside it), and its height is alike to the bit: every client looked, in the same direction, and one was
+pushed another length. The order in which the ships of the zone woke was the same. So what is in the way was unlike. X4 adds
+a station's box up from its parts anew when one comes, goes or breaks, at the sector's owner alone; no game has shown yet that
+this is it. The boxes go along with the turn that closes a sector now (`session/own_snap/boxes_of.h`), and the line `w` of a
+test's log has the boxes of every such look (`perf/sector_owner/boxes.rs`).
+
+## 30 Dec, later: a list is cut from its first look (rows 186 and 198: the cause)
+
+A third game of three players had the fault again, with no station's box unlike (`sown_bx_unlike` 0 on all three clients). Its line `w`
+showed 56 boxes in the way of a ship that woke, the same ones on all clients, and 18 of them with other last digits on one client:
+pieces of highways. So "none of that moves, so a joiner's list has the same boxes" (26 Dec, above) was wrong. What X4 does (read in
+the code, 0x5f7ef0, called at 0x786ff4 for a sector's list and at 0x836d79 for a zone's):
+
+- It walks a highway in steps of 5 km and asks the bounds it was given whether the point lies in them. The bounds are, for a sector,
+  50 km to each side of the place of that first look; for a zone, the zone's own bounds at that moment.
+- The stretch from one step before the first point that lies in them to the first that does not is cut anew: into as many equal parts as
+  whole steps go into it, each end worked out from the stretch's beginning and length in 32-bit numbers.
+
+So the first look decides the boxes for as long as the game runs. Worked out for highways of 60 to 230 km: a stretch that begins some
+pieces further on has up to 60 % of its ends 3 to 27 mm off; and where rounding costs a whole part, all of them, by hundreds of
+metres. The two games' ships stood 23 and 37 mm off.
+
+`2` hands X4 bounds that hold everything, so each highway is cut from its beginning to its end. A list is longer by the pieces X4 would
+have left out (`pb_left_out` counts the points of them); the solver leaves a box alone that the point is not in. What a sector's list
+could never have before, a highway further than 50 km from its first look, is in it now.
+
+X4 closes a stretch that goes to a highway's end only at a point past the end. The points of a highway of a whole number of 5 km can
+stop at the end itself (worked out in 32 bit: 20 of the 59 lengths up to 295 km): it got no box at all. That is X4's own fault, and with
+whole highways it would come each time. Such a one is cut a second time with bounds that end at its last point (`pb_again`; `pb_none`:
+none all the same, 0 wanted).
+
+Not covered: a list that X4 makes while a save loads, before the module's calls are in. All who load one save make the same one; a client
+that joins a running game has made its own.
+
+## 30 Dec, evening: a highway's boxes hang on its frame (row 198, still there with whole highways)
+
+boxes198-0571 (three players, `2`) parted in step 4,552 by one ship, 3.1 mm on x and z. MEASURED in the lines `w`:
+every look in a zone of the map was alike; nine looks in zones X4 had made for ships were not, always on player 1's PC
+alone; the zone of 4,536 was made while the sector was his. There most boxes of the highways had other last digits,
+some had not. In those of 2,258, 4,870 and 4,904 each lane of a highway stood off as a whole, 670 to 780 m along its way, the two lanes
+to opposite sides, with the same lengths and distances. The zone itself stood alike on all: in 4,477 and 4,517 the
+sums of all places in that sector (`pose=` in SECTOR_OWNER_SUMS) were the same on the three.
+
+READ in X4's code (0x5f7ef0): each end of a piece is asked of the highway (table place 676), which gives it as seen
+from its FRAME: a point of the way that X4 lays next to the player this PC shows (`+0x560`, `+0x570`;
+region_camera.md, 29 Oct). Then 0x3dde10 adds where the highway stands by the place X4 PUBLISHED last, and that one
+has the frame of then. So
+
+- another frame gives other last digits. Worked out for one highway: up to 7.8 mm, in 42 of 59 points;
+- a frame that has gone on since the last publishing shifts all boxes of that highway by the way it went. 700 m in a
+  step of 50 ms is 14 km/s, what a ship does on a highway. That a player rode there then is an INFERENCE.
+
+A zone X4 makes for a ship in an owned sector has its first look at the owner, in another step than on the others, who
+are told of the zone later. INFERENCE: the zones of the map have had theirs before, with all frames alike.
+
+`3` cuts from a stand-in of the highway (`sector_owner::road_to_cut`): its frame lies at the beginning of the way, and
+it has no published place, so X4 works its place out at once. Nothing of the highway itself is touched. `pb_stood_in`
+counts them, `pb_elsewhere` those whose middle X4 would have had elsewhere, `pb_elsewhere_um` by how much. NOT PLAYED.

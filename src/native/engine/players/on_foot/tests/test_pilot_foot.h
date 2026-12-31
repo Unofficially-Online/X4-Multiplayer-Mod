@@ -680,6 +680,23 @@ static void test_pilot_foot(void) {
         pfoot_why = "-";
         assert(pfoot_check(52 + PFOOT_GRACE, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
                pfoot_state == PFOOT_DOCKED);
+#ifndef X4MP_RUST_PILOT_FOOT /* Rust: bank_compute.rs */
+        {
+            /* THE FAULT: player 1 takes off alone, the others hear of it some steps later, and the check parted in between */
+            char docked[64], alone[64], seated[64];
+            pfoot_frame_of(0);
+            assert(pfoot_frame_text(docked, sizeof(docked)) && !strncmp(docked, "|W3.", 4));
+            pfoot_frame_of(1);
+            assert(pfoot_frame_text(alone, sizeof(alone)));
+            pfoot_state = PFOOT_SEATED;
+            pfoot_frame_of(1);
+            assert(pfoot_frame_text(seated, sizeof(seated)) && !strcmp(alone, seated) && strcmp(docked, seated));
+            pfoot_state = PFOOT_WALKING;
+            pfoot_frame_of(1);
+            assert(pfoot_frame_text(alone, sizeof(alone)) && !strncmp(alone, "|W2.", 4)); /* who walks is told */
+            pfoot_state = PFOOT_DOCKED;
+        }
+#endif
         pfoot_note_replay(0u, PFOOT_GET_UP, 60);
         assert(pfoot_state == PFOOT_LEAVING && pfoot_leave_tick == 60); /* the get-up from a docked seat */
         assert(pfoot_check(61, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 && pfoot_state == PFOOT_WALKING);
@@ -2234,6 +2251,31 @@ static void test_pilot_foot(void) {
         input[PFOOT_INPUT_FLAG] = 0;
         region[PFOOT_FP_REQUESTED] = 0;
         memset(region + PFOOT_COUNTER, 0, 4);
+        /* A late joiner beside a walking player 1 (pilot_join_modules/hands.h): the bank and the context that came with
+         * the package are still there after the first pass, which would begin them anew. */
+        pjoin_b1 *const b = &pjoin_b1_rx;
+        const pjoin_b1 kept = *b;
+        const int seen = pjoin_b1_seen;
+        unsigned char bank[PFOOT_BANK_SIZE];
+        pstk_capture_slot = 2;
+        memset(b, 0, sizeof(*b));
+        b->tick = 40;
+        b->walks = b->foot_on = 1;
+        memset(b->walk, 0x31, sizeof(b->walk));
+        b->walk[PFOOT_ACTIVE - PFOOT_BANK] = 1;
+        pjoin_b1_seen = 1;
+        pjoin_b1_apply();
+        assert(pfoot_installed && pfoot_on == 1 && test_pnat_player[PFOOT_PLAYER_FLAG] == 1);
+        memcpy(bank, region + PFOOT_BANK, sizeof(bank));
+        assert(bank[PFOOT_ACTIVE - PFOOT_BANK] == 1 && bank[PFOOT_TAP_TIME - PFOOT_BANK] == 0x31 &&
+               bank[PFOOT_COUNTER - PFOOT_BANK] == 0 && !bank[PFOOT_FP_REQUESTED - PFOOT_BANK]);
+        assert(pfoot_pass() && !memcmp(bank, region + PFOOT_BANK, sizeof(bank)) && pfoot_on == 1);
+        pfoot_uninstall();
+        pfoot_on = 0;
+        *b = kept;
+        pjoin_b1_seen = seen;
+        test_pnat_player[PFOOT_PLAYER_FLAG] = 0;
+        memset(region + PFOOT_BANK, 0, sizeof(bank));
     }
     pnat_armed = 0;
     pnat_mode = 0;

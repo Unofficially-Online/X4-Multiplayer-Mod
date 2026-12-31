@@ -1,7 +1,7 @@
 //! Hold route and steering jobs until the main thread opens the phase, then time their execution.
 use x4::os::performance_counter;
 use x4::thread::sleep;
-use x4::{Address, CText, Ordering};
+use x4::{Address, CText, Ordering, tls};
 
 use crate::determinism::flight::dock_pause;
 
@@ -11,6 +11,8 @@ use super::long_waits;
 use super::obstacle_order::sort_obstacles;
 use super::state::STATE;
 use super::types::{DELAY_MAX_MS, PHASE_HOLDS, WAIT_OBJECT_0};
+use super::ways;
+use crate::perf::pipe_path::early;
 
 /// native_gate_spline_calc_delay (test only): the worker sleeps at every job's entry, before the hold, as a worker
 /// a busy PC keeps from its processor does.
@@ -27,10 +29,16 @@ fn phase_closed() -> bool {
     c_api::phase_on() != 0 && STATE.phase.event.get().is_some_and(|event| event.wait(0) != WAIT_OBJECT_0)
 }
 
+/// `held_job`, then the thread's view word for the pass this job belongs to (X4MP_PATH_EARLY).
+pub fn hold_job() {
+    held_job();
+    early::view_into(tls::x4_block());
+}
+
 /// Wait for the phase to open and count a timeout if the job has to run anyway. Another player's PC may stand, or this
 /// step's pathing pass: a route worked out meanwhile would read another world than the other PCs' do. Before the first
 /// step and behind the stop nobody opens the phase: one bound then.
-pub fn hold_job() {
+fn held_job() {
     let Some(event) = STATE.phase.event.get() else {
         return;
     };
@@ -71,10 +79,12 @@ pub fn run_route(request: Address, run: impl FnOnce() -> u64) -> u64 {
     if open_in {
         w.in_frame_calls.fetch_add(1, Ordering::SeqCst);
     }
+    let asked = ways::ask(request);
     let start = performance_counter();
     let result = run();
     let end = performance_counter();
     let us = job_us(start, end);
+    ways::note(asked, request);
     count_job(0, us);
     long_waits::ends_way(asks, request, us);
     result

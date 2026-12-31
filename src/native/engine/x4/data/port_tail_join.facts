@@ -13,6 +13,13 @@ field since  0x28  type=f64  status=proposed  -- since when it is that hot (game
 field until  0x48  type=f64  status=proposed  -- the gun is too hot until then (game time); -1 when it is not
 
 class agent
+field flies_by_default  0xf68  status=proposed  -- the kind of flight behaviour the Agent falls back to (u32, 0x1b when made; SetDefaultFlightBehaviourOrder 0xea1b40, a script's stop_moving makes it 1); the steering model makes its behaviour anew when its own has another kind
+table way_flag_bytes  type=uint32_t  fields=offset:u32  status=proposed  -- the Agent's bytes a script's order sets and the update reads: flight assist (+0xf32, SetFlightAssistAction), the final position is wanted (+0xf78, SetRequireFinalPositionOrder), a roll or loop under way (+0xf59..+0xf5b)
+    0xf32
+    0xf78
+    0xf59
+    0xf5a
+    0xf5b
 table flight_inputs  type=uint32_t  fields=offset:u32  status=proposed  -- the Agent's inputs to the linear step and its update (speeds, turn rates, clamps, throttle rates); the save writes none; the last (+0xf34) a factor the update hands its model once and then clears
     0x340
     0x344
@@ -32,13 +39,17 @@ table flight_inputs  type=uint32_t  fields=offset:u32  status=proposed  -- the A
     0x51c
     0x520
     0xf34
-table flight_made_limits  type=uint32_t  fields=offset:u32  status=proposed  -- accelerations and side speeds in the Agent's fourth copy of its flight limits: filled once, when X4 makes the Agent (0xeac530), from the hold's load of that moment; read when a ship's avoiding is switched on (0xe91ee0: how far it looks for obstacles)
+table flight_made_limits  type=uint32_t  fields=offset:u32  status=proposed  -- accelerations, side speeds, turning accelerations and the speed backwards in the Agent's fourth copy of its flight limits: filled once, when X4 makes the Agent (0xeac530), from the hold's load of that moment; read when a ship's avoiding is switched on (0xe91ee0: how far it looks for obstacles) and when it begins to fight another way (0xed1560: how it turns)
     0x4e0
     0x4e4
     0x4e8
     0x4ec
     0x510
     0x514
+    0x4f8
+    0x4fc
+    0x500
+    0x50c
 table flight_flag_bytes  type=uint32_t  fields=offset:u32  status=proposed  -- the Agent's flag bytes the linear step and its update read; the save writes none
     0x4d0
     0x4d1

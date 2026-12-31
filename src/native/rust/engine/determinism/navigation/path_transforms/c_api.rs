@@ -30,6 +30,7 @@ use super::types::{
     SITE_WALK_VEL, SITES, SPACE_BOX_OFF, SPACE_BOX_RVA, STOP_REASON, WALK_OBJ_RVA,
 };
 use super::{chains_read, lua_export};
+use crate::determinism::navigation::left_leader;
 
 /// X4's hierarchy transform: (a, out[16], b, flag) -> result (C's ptf_hier_fn).
 pub type HierFn = extern "C" fn(*mut c_void, *mut f32, *mut c_void, u64) -> *mut c_void;
@@ -62,7 +63,7 @@ pub type BankPointer = *const u32;
 /// No test bank.
 pub const NO_BANK: BankPointer = core::ptr::null();
 /// The pinned argument setups and pass-time accesses (C's ptf_pins).
-pub const PINS: usize = 22;
+pub const PINS: usize = 24;
 
 /// X4's call (or the test's) on the call's arguments: its result.
 pub fn hier_call(native: HierFn, call: &Call) -> Address {
@@ -623,6 +624,27 @@ extern "C" fn ptf_hook28(
     .cast()
 }
 
+/// Hook of site 29 (wave_part: the part a region's wave runs from, `0x74ccb0`).
+extern "C" fn ptf_hook29(comp: *mut c_void, part: *const c_void) -> *const c_void {
+    call_from_x4_part_pose(29, Address::new(comp as usize), Address::new(part as usize)).as_c().cast()
+}
+// X4 holds the wave's speed in xmm2 across this call and divides the distance by it: its own function writes no xmm.
+x4::keeping_entry!(ptf_entry29, ptf_hook29);
+/// Hook of site 30 (let_go: the reference setter's `0x3df3f0`): X4's answer, then the simulation's (`left_leader`).
+extern "C" fn ptf_hook30(
+    a: *mut c_void,
+    out: *mut f32,
+    vel: *mut f32,
+    b: *mut c_void,
+    flag: u8,
+    include_vel: u8,
+) {
+    hook_call_frame(30, a, out, vel, b, flag, include_vel);
+    let [reference, space] = [a, b].map(|object| Address::new(object as usize));
+    let [place, speed] = [out, vel].map(|floats| Address::new(floats as usize));
+    left_leader::left_place(reference, place, speed, space);
+}
+
 /// The hook of site `i` (C's ptf_hook: the last one for any other index).
 pub fn hook_code(i: usize) -> Code {
     let hook: HierFn = match i {
@@ -654,7 +676,9 @@ pub fn hook_code(i: usize) -> Code {
         25 => return Code::of::<WalkObjFn>(ptf_hook25),
         26 => return Code::of::<CommonAncestorFn>(ptf_hook26),
         27 => return Code::of::<CommonAncestorFn>(ptf_hook27),
-        _ => return Code::of::<CommonAncestorFn>(ptf_hook28),
+        28 => return Code::of::<CommonAncestorFn>(ptf_hook28),
+        29 => return Code::of::<unsafe extern "C" fn()>(ptf_entry29),
+        _ => return Code::of::<FrameFn>(ptf_hook30),
     };
     Code::of::<HierFn>(hook)
 }
@@ -738,7 +762,7 @@ x4::c_api! {
         ptf_active: Volatile<c_long> = STATE.active;
         ptf_page: *mut u8 = STATE.page;
         ptf_stage: *const c_char = STATE.stage;
-        ptf_site_calls: [Volatile<i64>; 29] = STATE.counts.site_calls;
+        ptf_site_calls: [Volatile<i64>; 31] = STATE.counts.site_calls;
         ptf_outside: Volatile<i64> = STATE.counts.outside;
         ptf_trivial: Volatile<i64> = STATE.counts.trivial;
         ptf_spaces: Volatile<i64> = STATE.counts.spaces;

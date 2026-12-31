@@ -5,6 +5,8 @@ use x4::{Address, CText, gate, image};
 
 use super::types::{CAPACITY, Entry};
 use super::{batch_read, c_api as state, passes_sort};
+use crate::perf::v3_events::ahead;
+use crate::perf::v3_events::kinds::{self, Delivery};
 
 /// X4's event source, event and due time.
 pub type Deliver = extern "C" fn(Opaque, Opaque, f64);
@@ -28,7 +30,7 @@ fn select(batch: Address, count: u64, target: Entry) -> Option<Entry> {
 }
 
 /// Keep the order of catch-up, scope entry, delivery, forwarding and scope exit across callbacks.
-fn apply(native: Option<Deliver>, entry: Entry) {
+fn apply(native: Option<Deliver>, entry: Entry, mut clock: Delivery) {
     if entry.source == 0 {
         return;
     }
@@ -47,7 +49,9 @@ fn apply(native: Option<Deliver>, entry: Entry) {
     let word = state::word_begin()
         .as_c_fn::<extern "C" fn(Opaque, Opaque) -> i32>()
         .is_some_and(|begin| begin(source, event) != 0);
+    clock.native_begins(Address::new(entry.event));
     state::rng_deliver(native, source, event, due);
+    clock.native_ended();
     if word && let Some(end) = state::word_end().as_c_fn::<extern "C" fn()>() {
         end();
     }
@@ -66,6 +70,7 @@ fn apply(native: Option<Deliver>, entry: Entry) {
     if let Some(after) = state::scope_after().as_c_fn::<extern "C" fn(Opaque, Opaque, f64)>() {
         after(source, event, due);
     }
+    clock.ended();
 }
 
 /// A refusal delivers the original tuple and makes every remaining delivery native until the gate stops.
@@ -80,11 +85,13 @@ pub fn deliver_with(
     if state::armed() == 0 || !gate::active() || state::failures() != 0 {
         return native.expect("event delivery")(source, event, time);
     }
+    let clock = kinds::begin();
     let count = count_slot.load_plain::<u64>();
     let target = Entry { source: source.value(), event: event.value(), time: time.to_bits() };
     state::add(&state::calls, 1);
     if let Some(entry) = select(batch, count, target) {
-        apply(native, entry);
+        ahead::delivering(batch, state::next.get(), count.min(CAPACITY as u64));
+        apply(native, entry, clock);
     } else {
         state::failure();
         native.expect("event delivery")(source, event, time);

@@ -327,6 +327,7 @@ end
 -- The connection of state.network in plain words, and its details for the mouse-over (NETPLAY.md: mode, mapping, ping).
 local MAPPING_WORDS = {upnp = 'Your router opened the ports by itself (UPnP).', natpmp = 'Your router opened the ports by itself (NAT-PMP).',
   pcp = 'Your router opened the ports by itself (PCP).', manual = 'A port forwarded on your router reaches this PC.'}
+UI.SECTORS_OFF = 'Dynamic sectors are off here: the lobby server is too old for them.'
 function UI.connection(network)
   if type(network) ~= 'table' then
     return nil
@@ -355,6 +356,10 @@ function UI.connection(network)
     text, tip = 'On your local network', 'The players reach each other on this network; no server is needed.'
   else
     text = 'Being set up...'
+  end
+  if network.sectors_off then   -- this game's relay cannot carry them (the launcher's netplay.sectors_as_the_relay_can)
+    text = text .. ', dynamic sectors off'
+    tip = (tip and tip .. ' ' or '') .. UI.SECTORS_OFF
   end
   local ping = tonumber(network.ping_ms)
   return text, tip, ping and (math.floor(ping + 0.5) .. ' ms') or nil, ping
@@ -1713,17 +1718,18 @@ function lobby.p2p_field()   -- HOST's p2p=<on|off>, none for the default
 end
 -- The form's Dynamic Sector Loading: the launcher keeps the choice (LOADING|0/1, loadingchoice.py) and says it in the
 -- state (loading = {on, fixed}); fixed: the variable set on this PC that decides instead. No state: an older launcher,
--- no row. It counts for a new and for a continued game, and the host's holds for every player.
+-- no row. It counts for a new and for a continued game, and the host's holds for every player. old_server: the lobby
+-- server's relay cannot carry it, so a game over that relay plays without it, and the line says so.
 lobby.LOADING_CHOICES = {
   {id = 'on', text = 'On', icon = '', displayremoveoption = false},
   {id = 'off', text = 'Off', icon = '', displayremoveoption = false},
 }
 lobby.LOADING_LINES = {
-  on = 'Experimental. Faster while players are in different sectors, but the ships around you can differ between the '
-    .. 'PCs when you meet, until a Resync. A captain the other players hire while apart, a ship paint chosen at a refit, '
-    .. 'and mods on new equipment are lost at a Resync.',
+  on = 'Faster while players are in different sectors. A captain the other players hire while apart, a ship paint '
+    .. 'chosen at a refit, and mods on new equipment are lost at a Resync: do that while all are in one sector.',
   off = 'Slower while players are in different sectors. A Resync carries everything over.',
 }
+lobby.LOADING_OLD_SERVER = 'Off in games over the lobby server: it is too old for it. On in direct and local games.'
 lobby.LOADING_TIP = 'On: each PC computes the full detail only around its own player while the players are in different '
   .. 'sectors. At a Resync, a Continue or a late join the host\'s world counts. Off: every PC computes every player\'s '
   .. 'sector. For the games you host or continue; it holds for every player in them, and it is remembered.'
@@ -1734,7 +1740,8 @@ function lobby.loading_view()   -- nil, or on ('on' / 'off'), its line, whether 
   end
   local on = view.on and 'on' or 'off'
   local fixed = type(view.fixed) == 'string' and view.fixed or ''
-  return on, lobby.LOADING_LINES[on] .. (fixed ~= '' and (' Set on this PC by ' .. fixed .. '.') or ''), fixed == ''
+  local text = (view.on and view.old_server) and lobby.LOADING_OLD_SERVER or lobby.LOADING_LINES[on]
+  return on, text .. (fixed ~= '' and (' Set on this PC by ' .. fixed .. '.') or ''), fixed == ''
 end
 function lobby.loading_request(choice)   -- the request of a choice, nil for none
   local on, _, open = lobby.loading_view()
@@ -2257,7 +2264,7 @@ function network_line(network)
   if not how and not ping then
     return nil
   end
-  local text = 'Connection: ' .. (how or 'ready')
+  local text = 'Connection: ' .. (how or 'ready') .. (network.sectors_off and ', dynamic sectors off' or '')
   if ping then
     text = text .. ', ping ' .. whole(ping) .. ' ms'
   end

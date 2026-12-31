@@ -209,6 +209,50 @@ So it is on in every session. The bytes are X4's and the step at which an octree
 have it on beside one that has it off: the switch is a PC's own now, the host sends it to nobody (hostswitches.py). A
 shape the store refuses is worked out by X4 itself and counted in octs_refused= of every PERF_ENGINE row.
 
+## 2026-12-29: a request nobody wants any more was built all the same
+
+Sector sharing, three players on the ring highway (kit 0550f): the step check stopped at 2,470. In 2,469 two PCs made three
+police ships of a zone's small traffic, player 2's PC made them in 2,473 and after. X4 begins that traffic when it has the
+octrees of all stations there. All three had asked in 2,459, but the running numbers had parted 300 steps before: number
+184 was one station on two PCs and the next one on the third, so 'all have number 208' meant two different octrees.
+
+They parted in 2,159, when a player came to a station: two PCs had no octree there with the flag 1 and asked, player 2's had
+one. It had worked it out without a record. The status row says it (`unrecorded=0|3|0`), and so do three NAV_OCTREE_LIVE
+lines of that PC: three stations, flag 1, in 1,807, 1,856 and 1,863, from the living objects, as no copy was there either.
+
+How that comes about (read in our code): while a sector has an owner, or has just been opened, a request is that PC's own.
+When the sector opens without a proof that all have the same, every PC throws away what it has of the stations there. Our
+record went, but X4's queue kept the request: only X4's own invalidation takes it out. Where the builder thread was behind
+(on a machine with three games by more than 2,000 steps) it came to that request long afterwards, found no record, and the octree
+showed at once, on one PC. Before, only a request whose object was invalidated after the thread had taken it was dropped.
+
+Now the key is kept when a record is given up whose request the thread has not taken (`noct_left`, the last 1,024), and the
+thread drops the request when it comes to it, unless somebody has asked for the octree again. `sown_ox_left` counts these,
+`sown_ox_no_record` the octrees that still come without a record: that one has to be 0 on every PC.
+
+## 2026-12-29: the octrees a sector waits for came last
+
+Sector sharing, three players on the ring highway (loop3-0557x-asks): three sectors were handed over, all PCs found every ship
+in them alike, and they opened 1,200 steps later without a proof, for a PC says that it has the same only when it has all
+octrees there. The status rows and the rows of the octrees name them: six of the first sector's stations, flag 1, asked for
+in steps 142 and 586, shown in 2,725 to 3,217.
+
+X4 has two sets of requests and one thread. The thread takes the set with flag 0 first, its smallest object number first, and
+the set with flag 1 when the other one is empty (read in X4's code). With few requests that does not matter. Here the thread
+had 104 of them by step 1,640 and was busy all the time, though a thread of `perf/octree_store` worked ahead beside it, so
+the other set had no turn. All octrees with flag 1 together took 7 to 12 s of 97 to 139 s.
+
+The second half is ours. A PC's report is the first number it has not built and one bit for each of the 128 behind it. Number
+15 had flag 1 and was built just before 3,217; from 2,018 on the PCs had asked for more than 143, and nobody could hear of
+those above, built or not. In 2,780 26, 53 and 52 octrees were built and hidden on the three PCs (their own among them).
+
+Now each turn of the thread asks first for the number its PC's report stands on, when that report cannot tell of all behind it,
+then for what the sectors lack that wait to open, one with a player in it in front, then for the report's number again when
+more than 64 lie behind it, and only then for X4's next one (`nav_octree/turns.h`). For that one pop the set's first node and the other set's count say what we want, under X4's own lock.
+The report and the step in which an octree shows are as before, so a PC with this and one without it agree. Counters:
+`sown_ox_first`, `sown_ox_oldest`, `sown_ox_short`. An order by the numbers alone was not taken: it would put what a flying ship needs now
+behind everything asked for before.
+
 ## 2026-12-31: the clock of the last picture
 
 One station's octree had another content on a server than on its three friends in three rounds of three, and the 21 to 29

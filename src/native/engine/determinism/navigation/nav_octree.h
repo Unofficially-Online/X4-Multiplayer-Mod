@@ -66,10 +66,13 @@
  *   determinism/navigation/nav_octree/models.h     one object's parts for all objects of a model
  *   determinism/navigation/nav_octree/snapshot.h   the input snapshot
  *   determinism/navigation/nav_octree/shapes.h     the shapes of the stations, and what changed about them
+ *   determinism/navigation/nav_octree/turns.h      which request the builder thread takes next
  *   determinism/navigation/nav_octree/hooks.h      X4's build, request, invalidation and lookup
+ *   determinism/navigation/nav_octree/own.h        what is this PC's own while a sector has an owner
  *   determinism/navigation/nav_octree/agreed.h     agreement through the input wire
  *   determinism/navigation/nav_octree/hot_join.h   the hot join
  *   determinism/navigation/nav_octree/joins.h      the joins
+ *   determinism/navigation/nav_octree/told.h       what an owner has in its sector, told to the others
  *   determinism/navigation/nav_octree/install.h    sites, pins, arm, check, restore
  *   determinism/navigation/nav_octree/rows.h       rows and status */
 
@@ -79,10 +82,13 @@
 #include "determinism/navigation/nav_octree/models.h"
 #include "determinism/navigation/nav_octree/snapshot.h"
 #include "determinism/navigation/nav_octree/shapes.h"
+#include "determinism/navigation/nav_octree/turns.h"
 #include "determinism/navigation/nav_octree/hooks.h"
+#include "determinism/navigation/nav_octree/own.h"
 #include "determinism/navigation/nav_octree/agreed.h"
 #include "determinism/navigation/nav_octree/hot_join.h"
 #include "determinism/navigation/nav_octree/joins.h"
+#include "determinism/navigation/nav_octree/told.h"
 #include "determinism/navigation/nav_octree/install.h"
 #include "determinism/navigation/nav_octree/rows.h"
 #else

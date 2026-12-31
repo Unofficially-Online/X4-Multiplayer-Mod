@@ -421,6 +421,11 @@ T is the join's step; the session's save is written at T and the joiner loads it
   tables at the same 34 places, all known to the map both ways. A place the saver's or the joiner's map does not know:
   the solver is not applied (`why=shape check=place`, status `solver_unknown=sent/refused`). The bullets' motion in the
   JOIN row goes by the same numbers; there an unknown place counts as one.
+- 28 Dec: a place the map knows is not yet a table: the map knows all of X4's code, so the number of another program
+  (native Linux's own) could pass, and X4 calls through it. A record must name the very tables the joiner's own solver
+  of that ship has, place by place, none more and none less; where there is none yet, behind X4's own making of it.
+  Else it is refused whole (`why=shape check=table`, counted in `solver_unknown`, too). A sharing game's turns carry
+  the same records.
 
 ## GRAV on the joiner (version 11, 2 to 5 Nov)
 

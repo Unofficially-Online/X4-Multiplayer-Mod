@@ -18,9 +18,10 @@ mod status_write;
 mod types;
 mod walk_arm;
 
-pub(crate) use batches_read::{Walked, admits};
+pub(crate) use batches_read::{Walked, admits, path_of};
 pub(crate) use c_api::{KEY_CREATED, KEY_NONE, stats_slot as client_slot};
 pub(crate) use hashes_compute::{FNV_BASIS, WALK_SEED, mix, walk_member, walk_step};
+pub(crate) use stamps_write::riders_add;
 pub use stamps_write::{frame, refresh_frame};
 pub use state::{STATE, TABLES};
 pub(crate) use types::{Item, Member};

@@ -240,6 +240,37 @@ def amounts(g, who):
     return {k: v for k, v in dict(g.INV[who]).items() if v}
 
 
+class NumberTests(unittest.TestCase):
+    """X4's menus and ConvertStringTo64Bit give a thing as a plain number, each PC's own when sectors have owners. The world above
+    gives a 64-bit value: a click has to send the same for both."""
+    TRADER = '''menu('InventoryTraderMenu').buttonConfirm=function() env.TransferPlayerMoneyTo(60,400ULL)
+      env.TransferInventoryToPlayer('medkit',1,300ULL);env.SetNPCBlackboard(300ULL,'$TradeDone',true) end;'''
+    LICENCES = '''menu('BlueprintOrLicenceTraderMenu').buttonConfirm=function()
+      env.AddLicence('player','police','argon');env.TransferPlayerMoneyTo(50,400ULL) end;'''
+    CLICKS = ((TRADER, "menu('InventoryTraderMenu').buttonConfirm()", '400', '300'),
+              (LICENCES, "menu('BlueprintOrLicenceTraderMenu').buttonConfirm()", '400'),
+              ('', "menu('ResearchMenu').buttonStartResearch('tech')", '500'),
+              ('', "menu('ResearchMenu').buttonCancelResearch('tech')", '500'),
+              ('', "menu('TerraformingMenu').buttonStartProject('project')", '600'),
+              ('', "menu('TerraformingMenu').buttonAbortProject()", '600'),
+              ('', "env.Helper.buttonCancelTrade(nil,500ULL,7002ULL)", '500', '200'))
+
+    def test_a_click_sends_the_things_key_whatever_the_menu_has_for_it(self):
+        for menus, code_, *things in self.CLICKS:
+            with self.subTest(click=code_):
+                sent = []
+                for number in (False, True):
+                    lua, g = client()
+                    lua.execute(menus.replace('ULL', '') if number else menus)
+                    if number:
+                        lua.execute('env.ConvertStringTo64Bit=function(d) return tonumber(d) end')
+                    sent.append(click(lua, g, 1, code_))
+                self.assertEqual(len(sent[0]), 1, values(g.logs))
+                self.assertEqual(sent[0], sent[1])
+                for thing in things:
+                    self.assertIn(g.gate.ui_replay_ref(thing), sent[1][0][1])
+
+
 class MirrorTests(unittest.TestCase):
     def test_bit_op_and_kinds(self):
         lua, _ = client()

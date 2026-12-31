@@ -802,6 +802,54 @@ class ManualWatchTests(HostWatchTests):
         w.poll()
         self.assertEqual((self.words[-1], w.phase), ('0', 'cancelled'))
 
+    def test_a_cancel_behind_the_first_sector_put_together_is_refused(self):
+        """25 Dec: the worlds are the same again only behind the load, so the game would go on out of sync."""
+        shut = 'WARN NATIVE_GATE SECTOR_SAVES shut at=1609 at_once=1'
+        for row, after, refused in ((shut + ' check=short', None, True),
+                                    (shut, None, False),          # (out of sync before it: a Cancel changes nothing)
+                                    ('DESYNC_SAVE asked slot=1 ok=true first=2446 sectors=1 at=2446', None, True),
+                                    ('DESYNC_SAVE asked slot=1 ok=true first=2446 at=2446', None, False),
+                                    # nothing is touched yet while a call keeps X4 from saving
+                                    ('PLAYER_SAVE postponed name=desync-t2446 slot=1 why=call at=2447', None, False),
+                                    (None, None, False),
+                                    (shut + ' check=short', 'SECTOR_SAVES whole=1 steps=390 at=1999', True),
+                                    (shut + ' check=short', 'SECTOR_SAVES open at=2899', False),
+                                    (shut + ' check=short', 'WARN SECTOR_SAVES called_off steps=1200 left=139 at=2809', False),
+                                    (shut + ' check=short', 'PLAYER_SAVE_FAILED name=desync-t2024 slot=1 why=busy at=2024', False)):
+            self.words.clear()
+            w = self.watch()
+            w.request(True)
+            w.poll()
+            for line in (row, after):
+                if line:
+                    w.client_line(1, 'NATIVE_GATE ' + line)
+            w.request(False)
+            w.poll()
+            self.assertEqual((w.phase, self.words), ('saving', ['1']) if refused else ('cancelled', ['1', '0']), (row, after))
+            if refused:
+                self.assertIn('cannot be cancelled any more', self.shown[-1]['news'])
+
+    def test_a_call_that_is_over_puts_no_save_off_any_longer(self):
+        """The press waited for the end of a call and is asked for now. X4 does not make the save after all and says nothing
+        more: the press runs out as any other, and does not wait for ever for a call that has ended."""
+        pressed = 'RESYNC_PRESSED slot=1 insync=true at={}'
+        call = 'PLAYER_SAVE postponed name=desync-t2446 slot=1 why=call at=2447'
+        suit = 'PLAYER_SAVE postponed name=desync-t2446 slot=1 why=suit at=2447'
+        for rows, ends in (((call,), False),                                # the call goes on
+                           ((call, 'DESYNC_SAVE asked slot=1 ok=true first=2446 at=3100'), True),
+                           ((call, pressed.format(3100)), True),
+                           # put off because of the suit it is in the game's queue: asked for before, and still to come
+                           ((suit, 'DESYNC_SAVE asked slot=1 ok=false why=one_on_its_way first=2446 at=3100'), False)):
+            w = self.watch()
+            w.request(True)
+            w.poll()
+            for row in (pressed.format(2446), *rows):
+                w.client_line(1, 'NATIVE_GATE ' + row)
+                w.poll()
+            self.clock.now += rejoin.SAVE_WAIT_S + 1
+            w.poll()
+            self.assertEqual(w.phase, 'failed' if ends else 'saving', rows)
+
     def test_a_press_without_a_save_in_a_minute_offers_the_earlier_save_to_the_host(self):
         """After the host's press nothing falls back to an earlier save by itself (9 Dec): after SAVE_FALLBACK_S the page
         offers the newest earlier save (here the split's own desync save, newer than the autosave) and the host's chat

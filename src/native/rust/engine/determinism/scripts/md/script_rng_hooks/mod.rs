@@ -13,3 +13,5 @@ mod slots_swap;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use events_hook::{hand_to_cue, hand_to_stack};

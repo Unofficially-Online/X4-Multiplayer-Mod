@@ -12,7 +12,8 @@
  * stub, which hands the unit, the end of the finished stages and the sequence to animc_advance. That sets the
  * thread's game time to the end for the call, or holds the sample: ahead of the simulation's time, or a
  * client's own sample of a part the simulation hears. A held sample leaves nothing in the sequence's cache.
- * The unit's weighted picks of a next state are keyed. */
+ * The unit's weighted picks of a next state are keyed. A state that an event names begins with the event, also when
+ * it is the one the part has played last (perf/sector_owner/stages.rs). */
 
 /* Entry points (callers in core/gate.c unless named;
  * the Lua surface is presentation/render/anim_clock/anim_clock_lua.h).

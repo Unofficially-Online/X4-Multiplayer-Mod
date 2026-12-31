@@ -5,6 +5,8 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::hook::Code;
 use x4::{Address, tls};
 
+use crate::perf::part_lists;
+
 use super::sites::{self, IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE, MoveFn, SITES};
 
 /// `Component` header block (`[u64; 22]` at `+0x00..+0xb0`: vtable, id, macro, state_68, parent, a0, a8).
@@ -17,6 +19,8 @@ const OFF_RUNTIME_ID: usize = 0x08;
 const OFF_PARENT: usize = 0x70;
 /// `Component::in_universe` flag (`u8`, audited in `component.facts`).
 const OFF_IN_UNIVERSE: usize = 0xd1;
+/// `Component` macro pointer (`u64` at `+0x60`).
+const OFF_MACRO: usize = 0x60;
 /// `Component` double-buffered attention slot 0 (`i32` at `+0x118`, checked by `Destructible::Move`).
 const OFF_BUF_ATT_0: usize = 0x118;
 /// `Component` double-buffered attention slot 1 (`i32` at `+0x198`, checked by `Destructible::Move`).
@@ -837,6 +841,14 @@ fn navmesh_is_absent(vt_flags: u64, macro_ptr: u64) -> bool {
     Address::new(macro_data as usize).offset(data_off).read::<u8>() == Some(0)
 }
 
+/// Whether X4 keeps no walkable mesh for `part`: then its Move has no crowd to look after.
+#[inline]
+pub(in crate::perf) fn no_walk_mesh(part: Address) -> bool {
+    let vt_flags = classify_vtable(part.load_plain::<u64>());
+    (vt_flags & VTF_1C08_FALSE) != 0
+        || navmesh_is_absent(vt_flags, part.offset(OFF_MACRO).load_plain::<u64>())
+}
+
 /// Check whether an `Animations` vector (`begin..end`, element `stride`) is empty or every element has bit `0x04`
 /// cleared at `flag_off` (bounded `O(1)` scan up to `MAX_ANIM_SCAN` elements; matches `0x116566b`, `0x74821a`, `0x748287`).
 #[inline]
@@ -1534,6 +1546,9 @@ fn walk_positional_children(
                 continue;
             }
             if pos_entry != 0 && move_fn_addr == pos_entry {
+                if part_lists::run(child) {
+                    continue;
+                }
                 CALLS[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
                 match positional_fast_plan(child) {
                     PositionalFastPlan::SkipLeaf => {
@@ -1891,6 +1906,9 @@ extern "C" fn positional_move_hook(obj: usize) {
         sites::original(IDX_POSITIONAL_MOVE)(obj);
         return;
     }
+    if part_lists::run(obj) {
+        return;
+    }
     CALLS[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
     if mode == 2 && VERIFY_DIFFS.load(Relaxed) == 0 {
         match positional_fast_plan(obj) {
@@ -1901,6 +1919,9 @@ extern "C" fn positional_move_hook(obj: usize) {
             PositionalFastPlan::DispatchChildren { pending_a8, children_a0 } => {
                 POS_NONLEAF_BYPASSED.fetch_add(1, Relaxed);
                 BYPASSED[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
+                if part_lists::below(obj) {
+                    return;
+                }
                 let pos_entry = sites::positional_entry_addr();
                 dispatch_positional_children(obj, pending_a8, children_a0, pos_entry, None, 0);
                 return;

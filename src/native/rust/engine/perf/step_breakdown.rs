@@ -6,7 +6,7 @@
 //! `gate.path_parallel_status('step')` (`[X4LAN] NATIVE_GATE STEP_BREAKDOWN ...` in `engine-output.log`).
 use core::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
-use x4::{Row, os};
+use x4::{Row, os, patch};
 
 /// Number of ticks per emitted `STEP_BREAKDOWN` summary window (matches periodic status cadence).
 pub(crate) const EMIT_EVERY: u64 = 200;
@@ -80,6 +80,13 @@ static SNAP_UI_US: AtomicU64 = AtomicU64::new(0);
 static SNAP_WAIT_US: AtomicU64 = AtomicU64::new(0);
 /// Last completed window mean residual `other` microseconds per step (`total - in_step_phases`).
 static SNAP_OTHER_US: AtomicU64 = AtomicU64::new(0);
+
+/// `patch::stops` when the last window closed.
+static STOPS_SEEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// In the last completed window: how often every thread was stopped to write X4's code, and what that took, as mean
+/// microseconds per step. In a running game it is 0, or 1 in the windows where the threads' number settings are looked at
+/// (`determinism/float/fp_env`, every 600 steps); more is somebody who tries to put a hook in again and again.
+static SNAP_STOPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Summary of one completed `STEP_BREAKDOWN` window in microseconds per step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,18 +280,36 @@ pub(crate) fn end_ui() {
 /// The idle time before the step about to begin (permit wait, pace hold, in-between picture), from the load report's
 /// note (`core/tick_rate`): it lies in the period that `begin_step` closes next, so it is taken out of `total_us`.
 pub(crate) fn note_idle(us: u64) {
+    super::step_gap::begun(us);
     let ticks = us_to_qpc(us);
     STEP_IDLE_QPC.store(ticks, Relaxed);
     record_phase_qpc(Phase::Wait, ticks);
 }
 
-/// Close the currently open step at `now_qpc`, updating window totals and peak.
-fn close_step(now_qpc: u64) {
+/// The last steps: which one it was, and how long it took without its idle time, in counts.
+static LENGTHS: [(AtomicU64, AtomicU64); 8] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 8];
+
+/// The step `tick` took `ticks` counts.
+fn note_length(tick: u64, ticks: u64) {
+    let (own, length) = &LENGTHS[tick as usize % LENGTHS.len()];
+    length.store(ticks, Relaxed);
+    own.store(tick, Relaxed);
+}
+
+/// How long the step `tick` took without its idle time, in microseconds; None: it is not over, or long ago.
+pub(crate) fn length_of(tick: u64) -> Option<u64> {
+    let (own, length) = &LENGTHS[tick as usize % LENGTHS.len()];
+    (own.load(Relaxed) == tick).then(|| qpc_to_us(length.load(Relaxed), qpc_freq()))
+}
+
+/// Close the currently open step `tick` at `now_qpc`, updating window totals and peak.
+fn close_step(tick: u64, now_qpc: u64) {
     let start = STEP_START_QPC.swap(0, Relaxed);
     if start == 0 || now_qpc < start {
         return;
     }
     let elapsed = now_qpc.wrapping_sub(start).saturating_sub(STEP_IDLE_QPC.swap(0, Relaxed));
+    note_length(tick, elapsed);
     WIN_TOTAL_QPC.fetch_add(elapsed, Relaxed);
     WIN_MAX_QPC.fetch_max(elapsed, Relaxed);
     WIN_STEPS.fetch_add(1, Relaxed);
@@ -314,7 +339,7 @@ pub(crate) fn begin_step(tick: u64) {
     let now = os::performance_counter() as u64;
     let prev = LAST_TICK.swap(tick, Relaxed);
     if prev != 0 {
-        close_step(now);
+        close_step(prev, now);
     }
     if prev != 0 && tick.is_multiple_of(EMIT_EVERY) {
         flush_window(tick);
@@ -334,6 +359,7 @@ fn flush_window(tick: u64) {
     if steps == 0 {
         return;
     }
+    note_stops(patch::stops(), steps);
     let summary = WindowSummary::from_qpc(tick, steps, total_qpc, max_qpc, phase_qpc, qpc_freq());
     SNAP_TICK.store(summary.tick, Relaxed);
     SNAP_STEPS.store(summary.steps, Relaxed);
@@ -353,6 +379,13 @@ fn flush_window(tick: u64) {
             crate::diagnostics::crash_note::note_aside::write(&buf[..len]);
         }
     }
+}
+
+/// `now`: `patch::stops` at the end of a window of `steps` steps (`SNAP_STOPS`).
+fn note_stops(now: [u64; 2], steps: u64) {
+    let [count, ns] = [0, 1].map(|i| now[i].saturating_sub(STOPS_SEEN[i].swap(now[i], Relaxed)));
+    SNAP_STOPS[0].store(count, Relaxed);
+    SNAP_STOPS[1].store(ns / 1000 / steps.max(1), Relaxed);
 }
 
 /// Full `sb_*` summary fields for `perf/rows.rs` (emits 0 bytes before the first 200-tick window).
@@ -394,6 +427,8 @@ pub(crate) fn status_fields(row: &mut Row<'_>) {
     row.u64("ui_us", SNAP_UI_US.load(Relaxed));
     row.u64("wait_us", SNAP_WAIT_US.load(Relaxed));
     row.u64("other_us", SNAP_OTHER_US.load(Relaxed));
+    row.u64("stops", SNAP_STOPS[0].load(Relaxed));
+    row.u64("stops_us", SNAP_STOPS[1].load(Relaxed));
 }
 
 #[cfg(test)]
@@ -408,6 +443,16 @@ mod tests {
         assert_eq!(qpc_to_us(166_660, freq), 16_666);
         assert_eq!(qpc_to_ns(10, freq), 1_000);
         assert_eq!(qpc_to_ns(123_456_789, freq), 12_345_678_900);
+    }
+
+    /// How long a step took is known for the last few alone.
+    #[test]
+    fn the_last_steps_lengths_are_kept() {
+        let kept = LENGTHS.len() as u64;
+        (1_000..1_000 + kept).for_each(|tick| note_length(tick, qpc_freq() * (tick - 999)));
+        assert_eq!(length_of(1_000), Some(1_000_000));
+        note_length(1_000 + kept, qpc_freq());
+        assert_eq!([1_000, 1_001, 1_000 + kept].map(length_of), [None, Some(2_000_000), Some(1_000_000)]);
     }
 
     /// Verify `WindowSummary` averages phases, computes residual `other_us`, and formats a clean log line.
@@ -470,6 +515,8 @@ mod tests {
         SNAP_UI_US.store(3_200, Relaxed);
         SNAP_WAIT_US.store(1_400, Relaxed);
         SNAP_OTHER_US.store(2_100, Relaxed);
+        let before = STOPS_SEEN.each_ref().map(|own| own.load(Relaxed));
+        note_stops([before[0] + 200, before[1] + 840_000_000], 200); // a try in every step, 4.2 ms each
 
         let mut bg = [0u8; 256];
         let mut bg_row = Row::begin(&mut bg);
@@ -490,8 +537,10 @@ mod tests {
         let step_text = core::str::from_utf8(&step[..step_len]).expect("utf8");
         assert_eq!(
             step_text,
-            "tick=600 n=200 total_us=15000 max_us=22000 bcache_us=950 path_us=2100 move_us=6200 render_us=450 ui_us=3200 wait_us=1400 other_us=2100"
+            "tick=600 n=200 total_us=15000 max_us=22000 bcache_us=950 path_us=2100 move_us=6200 render_us=450 ui_us=3200 wait_us=1400 other_us=2100 stops=200 stops_us=4200"
         );
+        note_stops([before[0] + 200, before[1] + 840_000_000], 200);
+        assert_eq!(SNAP_STOPS.each_ref().map(|own| own.load(Relaxed)), [0, 0], "none since");
         SNAP_STEPS.store(0, Relaxed);
     }
 

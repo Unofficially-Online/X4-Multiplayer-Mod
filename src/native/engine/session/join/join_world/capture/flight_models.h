@@ -330,8 +330,8 @@ static int join_splm_shape(const join_splm_rec *m, uint32_t nm, const join_splme
     (X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_LEADER - X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_TARGET)
 #define JOIN_HWF_UNWRITTEN \
     (X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_UNWRITTEN - X4_OFF_HIGHWAY_FLIGHT_CONTROL_MODEL_TARGET)
-/* A highway model's words, the ship it follows by its portable ID; 0, and nothing in state, when that has
- * none. */
+/* A highway model's words, the ship it follows by its portable ID and the byte X4 never writes as 0; 0, and
+ * nothing in state, when that ship has no such ID. */
 static int join_highway_words(const unsigned char *model, unsigned char state[JOIN_FLIGHT_STATE]) {
     unsigned char words[JOIN_HWF_WORDS];
     uint64_t leader = 0;

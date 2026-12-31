@@ -28,6 +28,7 @@ use x4::sync::{Lock, X4Lock};
 use x4::{Address, Row, gate, guard, os};
 
 use crate::determinism::attention::view_points;
+use crate::determinism::physics::zone_pending;
 use crate::perf::{ab, switches, walk_root};
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
@@ -69,6 +70,10 @@ const FIRST_LANE: u32 = 1 << 1;
 const OTHERS: u32 = 1 << 8;
 /// Who runs beside the main thread now. Zero: every hook goes straight to X4.
 static ACTIVE: AtomicU32 = AtomicU32::new(0);
+/// X4's path pass runs beside the main thread: X4's pending commands wait for its end (`pass_out`).
+static PASS_OUT: AtomicBool = AtomicBool::new(false);
+/// Passes let out, flushes of the main thread held meanwhile, passes still out at the next step's start.
+static PASS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// CRITICAL_SECTION.OwningThread.
 const OWNING_THREAD: usize = 0x10;
 /// The one recursive event lock.
@@ -175,6 +180,11 @@ fn ready() -> bool {
 /// The start of a gated step, on X4's frame thread; the MoveWorker waits.
 pub(crate) fn step_begin(tick: u64) {
     MAIN.store(ui_thread::move_thread(), Relaxed);
+    if PASS_OUT.load(Acquire) {
+        // The join ended in a fault. X4's commands must not wait for ever.
+        PASS[2].fetch_add(1, Relaxed);
+        pass_out(false);
+    }
     if !requested() || !ensure() {
         return;
     }
@@ -192,6 +202,7 @@ pub(crate) fn step_begin(tick: u64) {
 /// Every site back (the gate's stop; no scope is open). False when one stayed.
 pub(crate) fn restore() -> bool {
     ACTIVE.store(0, Release);
+    PASS_OUT.store(false, Release);
     if !sites::restore() {
         return false;
     }
@@ -200,6 +211,38 @@ pub(crate) fn restore() -> bool {
     DRIVEN.store(false, Relaxed);
     queue::forget_strayed();
     true
+}
+
+/// Main thread: X4's path pass is let out beside the frame (`true`, before its first thread starts), or its results are
+/// all in place (`false`, after the join has put its own commands in order). Its threads hand commands to X4's queue as
+/// they come, and every post of the main thread empties that queue: how many of them it finds would be a race. So the
+/// main thread's flushes are held while the pass is out. The queue is emptied here before it and after it: at two fixed
+/// places, whatever this PC's menus post in between. An event the main thread posts meanwhile goes in at once, in
+/// front of the pass's. False: the flush is not ours (nothing is held); do not let the pass out.
+pub(crate) fn pass_out(on: bool) -> bool {
+    if !zone_pending::flush_is_ours() {
+        PASS_OUT.store(false, Release);
+        return false;
+    }
+    if on {
+        if !PASS_OUT.load(Acquire) {
+            sites::flush_now();
+            PASS_OUT.store(true, Release);
+            PASS[0].fetch_add(1, Relaxed);
+        }
+    } else if PASS_OUT.swap(false, AcqRel) {
+        sites::flush_now();
+    }
+    true
+}
+
+/// A flush of X4's command queue waits for the path pass: only the main thread's, others have their own rules.
+fn pass_holds() -> bool {
+    let held = PASS_OUT.load(Acquire) && on_main();
+    if held {
+        PASS[1].fetch_add(1, Relaxed);
+    }
+    held
 }
 
 /// The one event lock, for a lane's own serialized X4 calls inside a scope (recursive; take no second lock in it).
@@ -232,17 +275,22 @@ pub(crate) fn unlocked(wait: impl FnOnce()) {
     without(&LOCK, wait);
 }
 
-/// `wait` with `lock` left as often as this thread holds it, and entered as often afterwards.
+/// `wait` with `lock` left as often as this thread holds it, and entered as often afterwards, also when `wait` runs work
+/// of its own (a menu move nobody had begun) and that ends in a fault: the wrappers around it leave the lock again.
 fn without(lock: &'static Lock, wait: impl FnOnce()) {
     let lock = X4Lock::at(Address::new(core::ptr::from_ref(lock) as usize));
     let mut held = 0;
     while lock.leave_if_owned() {
         held += 1;
     }
-    wait();
-    for _ in 0..held {
-        lock.enter();
+    if held == 0 {
+        return wait();
     }
+    guard::finally(wait, || {
+        for _ in 0..held {
+            lock.enter();
+        }
+    });
 }
 
 /// Another module's helper job is in flight (its posts take the lock and are not queued).
@@ -293,14 +341,15 @@ pub(crate) fn item(index: usize) {
     queue::item(index);
 }
 
-/// Main thread, after the last participant has left: merge the queues by (item, sequence) and apply them.
+/// Main thread, after the last participant has left: merge the queues by (item, sequence) and apply them. `is_common`: every
+/// PC has this section, so it goes into the digest two PCs compare (not that of a sector one PC moves alone).
 #[allow(dead_code)] // the movement lane's walk
-pub(crate) fn section_close() {
+pub(crate) fn section_close(is_common: bool) {
     if ACTIVE.load(Acquire) & SECTION == 0 {
         return;
     }
     ACTIVE.fetch_and(!SECTION, AcqRel);
-    let count = queue::merge(0..queue::PARTICIPANTS);
+    let count = queue::merge(0..queue::PARTICIPANTS, is_common);
     apply::run(count, true);
     queue::clear(0..queue::PARTICIPANTS);
 }
@@ -338,7 +387,7 @@ pub(crate) fn apply(lane: Lane) -> usize {
         return 0;
     }
     let slot = lane.slot();
-    let count = queue::merge(slot..slot + 1);
+    let count = queue::merge(slot..slot + 1, false);
     apply::run(count, false);
     queue::clear(slot..slot + 1);
     count
@@ -355,7 +404,7 @@ fn drive_open() -> bool {
             true
         }
         None => {
-            section_close();
+            section_close(true);
             false
         }
     }
@@ -366,7 +415,7 @@ fn drive_close() {
     if let Some(slot) = queue::mine() {
         queue::leave();
         queue::release(slot);
-        section_close();
+        section_close(true);
     }
 }
 
@@ -412,6 +461,9 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     apply::fields(row);
     sites::fields(row);
     schedule::fields(row);
+    for (name, count) in ["pev_pass_out", "pev_pass_held", "pev_pass_left"].iter().zip(&PASS) {
+        row.u64(name, count.load(Relaxed));
+    }
     ui_delivery::fields(row);
     if asserting() {
         wrong_thread::fields(row);

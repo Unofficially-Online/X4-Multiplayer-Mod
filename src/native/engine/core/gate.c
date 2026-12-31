@@ -385,6 +385,7 @@ static int world_nav_live_prefixes(void) {
 #include "players/slots/pilot_fire.h"
 #include "players/slots/virtual_players.h"
 #include "players/slots/pilot_slots.h"
+#include "x4/random/word_watch.h" /* frame_word.h: who throws on the step's word so that it stays (a test) */
 #include "determinism/random/frame_word.h" /* the step's word at slot boundaries: pilot_present and frame.h */
 #include "players/slots/mine_pilot/mine_pilot.h" /* a mine's pilot test sees slots 2..N at the controls */
 #include "players/slots/pilot_present.h"
@@ -463,6 +464,7 @@ static int world_nav_live_prefixes(void) {
 #include "diagnostics/census/sample_profile.h"
 #include "diagnostics/census/attention_census.h" /* what the universe holds at each attention level */
 #include "determinism/physics/mass_traffic.h"
+#include "determinism/physics/mass_traffic/early.h" /* X4's traffic pass inside the step (perf/traffic_early) */
 #include "x4/physics/mining_nodes.h" /* taken off and made anew around a late join */
 #include "diagnostics/watches/step_watch.h" /* STEP_HANG lines when X4 holds the main thread 2 s or longer */
 #include "x4/scripts/library_quiet.h" /* what a joiner is given is no news to its scripts */
@@ -559,6 +561,7 @@ static void join_fmt_stand(void);
 static void join_parse_restore(void);
 static void join_sref_restore(void); /* session/join/join_sref.h: the <ref> writers' and readers' calls */
 static void join_ids_restore(void); /* session/join/join_ids.h */
+static int join_saves_after(uint64_t step); /* session/join/join_world/avoidance.h */
 #include "session/leave.h" /* X4 ends the game: the gate stops first, the relay hears it */
 #include "core/gate/split_hold_pilot.h" /* the pilot family's refusal of a stop held out of sync */
 #include "core/gate/finish.h"
@@ -999,6 +1002,7 @@ static int lua_stop(lua_State *L) {
 #include "determinism/navigation/lua/nav_lua.h"
 #include "diagnostics/traces/lua/velocity_lua.h"
 #include "determinism/physics/body_look.h"
+#include "determinism/physics/body_parts.h"
 #include "determinism/physics/lua/body_lua.h"
 #include "determinism/physics/lua/body_mass_lua.h"
 #include "determinism/physics/lua/shape_lua.h"
@@ -1107,6 +1111,7 @@ static int lua_observer_status(lua_State *L) {
 #include "determinism/physics/hit_native/hit_native_lua.h"
 #include "session/join/lua/join_kept_lua.h" /* hot join (session/join/join.h) */
 #include "determinism/scripts/npc/lua/speak_order_lua.h"
+#include "session/own_snap/own_snap.h" /* a sector's state from its owner's PC (X4MP_SECTOR_OWNER) */
 #include "session/lua/periodic_save_lua.h"
 #include "players/factions/lua/research_owner_lua.h"
 #include "session/join/lua/join_passes_lua.h"

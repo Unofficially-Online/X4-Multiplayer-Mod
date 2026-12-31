@@ -5,11 +5,15 @@ use x4::Address;
 
 use super::c_api::{
     k_manager, k_shadow, page, pick_rows_ticks, picks_count, picks_two_count, site_object, site_picks_count,
-    site_slot,
+    site_rva, site_slot,
 };
 use super::object_standin_resolve::object_k;
 use super::pick_rows_log::{self, Extra};
 use super::types::{SITES, slot};
+use crate::perf::sector_owner::highways;
+
+/// Highway's Move (0x5f4a40) reads its world for the player.
+const HIGHWAY_PLAYER: u32 = 0x5f4a85;
 
 /// What site `site`'s load reads for `object`: the stand-in's shadow universe (a g_Universe site) or its manager
 /// copy (every other slot) on the page; NULL (as C) for a site out of range or when the page is gone.
@@ -28,6 +32,13 @@ pub fn pick(object: Address, site: u64) -> Address {
     site_picks_count(site);
     if pick_rows_ticks() != 0 {
         pick_rows_log::note(site, object, kind, k, Extra::None);
+    }
+    // A super highway's player by the rule `near`: the same one on every PC, be it not view point 1.
+    if site_rva(site) == HIGHWAY_PLAYER {
+        let world = highways::world_for(object);
+        if !world.is_null() {
+            return world;
+        }
     }
     if site_slot(site) == slot::UNIVERSE {
         page.offset(k_shadow(k as u32) as usize)

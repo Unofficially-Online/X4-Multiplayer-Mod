@@ -10,6 +10,11 @@
 //! which has no zone to look in), every other one gets its look. And each look draws from a word of its own ship and
 //! step: no ship can turn another one's direction, and the caller's word stays as it was.
 //!
+//! The same goes for two things that touched for too long (5 s, some 30 s). From then on X4's physics step puts the
+//! smaller one to a free place nearby, in every step until they are apart, two numbers of the step's common word each
+//! time. A pair that only one client works out (it lies in a sector of its own) took numbers there that the others never
+//! took, and of two pairs the first in X4's tree took the other's. Here each has a word of its own (`answer::apart`).
+//!
 //! 0: X4's own; 1: X4's own, and the ships that the two answers part are counted and named; 2: ours. The same value on
 //! every client. A client that cannot put it in ends the session (`stations::refused`).
 //! `published` watches the cause: whether the view cache of a ship that got another parent followed.
@@ -26,6 +31,8 @@ use x4::hook::Code;
 use x4::patch::{self, Site, Stub};
 use x4::{Address, Cell, Row, gate, image};
 
+pub(super) use answer::{in_step, key_of};
+
 use crate::perf::switches;
 
 /// The switch.
@@ -41,12 +48,13 @@ const ON: u32 = 2;
 const CACHED_BAY: u32 = 0x007c_fcb0;
 /// X4's Zone::GetSafePos.
 const SAFE_POS: u32 = 0x0083_5b80;
-/// Their calls in Ship's function 701.
-static CALLS: [facts::Site; 2] = [
+/// Their calls in Ship's function 701, and the look for one of two stuck things in the physics step (`XPhys::Scene::Step`).
+static CALLS: [facts::Site; 3] = [
     facts::Site::new(0x007d_5366, &[], None, CACHED_BAY, SiteKind::Call, 0),
     facts::Site::new(0x007d_555e, &[], None, SAFE_POS, SiteKind::Call, 0),
+    facts::Site::new(0x000b_b308, &[], None, SAFE_POS, SiteKind::Call, 0),
 ];
-/// Between them: the branch around the look when the parent is not the view cache's.
+/// Between the first two: the branch around the look when the parent is not the view cache's.
 const BRANCH: u32 = 0x007d_53a7;
 /// It, and the same length of nothing: our answer stands in the first call.
 const BRANCH_BYTES: [[u8; 6]; 2] =
@@ -69,9 +77,9 @@ static SWITCHED: AtomicU32 = AtomicU32::new(UNREAD);
 /// 0: not tried in this session; 1: ours; 2: refused, or something was changed since.
 static ARMED: AtomicU32 = AtomicU32::new(0);
 /// The calls, patched.
-static SITES: [Site; 2] = [const { Site::new() }; 2];
+static SITES: [Site; CALLS.len()] = [const { Site::new() }; CALLS.len()];
 /// Their jumps (kept across sessions).
-static STUBS: [Cell<Option<Stub<PAGE>>>; 2] = [const { Cell::new(None) }; 2];
+static STUBS: [Cell<Option<Stub<PAGE>>>; CALLS.len()] = [const { Cell::new(None) }; CALLS.len()];
 /// The branch is gone.
 static BRANCHED: Cell<bool> = Cell::new(false);
 
@@ -115,6 +123,14 @@ pub(crate) fn step_begin() {
     }
 }
 
+/// X4 was asked, outside a step's own changes, to write anew what it copies of the ship with this runtime ID, which hangs on
+/// the object at `parent`: looked at as if it had just come there (`vc_asked`, `vc_left`).
+pub(crate) fn watch(runtime: u64, parent: usize) {
+    if ARMED.load(Relaxed) == 1 {
+        published::watch(gate::tick(), runtime, parent);
+    }
+}
+
 /// This client could not take the place of X4's answer, or lost it: the others go on with ours.
 pub(crate) fn refused() -> bool {
     mode() == ON && ARMED.load(Relaxed) == 2
@@ -126,6 +142,7 @@ fn arm() -> bool {
     entries(true)
         && call(0, Code::of(answer::ask as answer::Ask))
         && call(1, Code::of(answer::look as answer::Look))
+        && call(2, Code::of(answer::apart as answer::Look))
         && (mode() != ON || branch(true))
 }
 

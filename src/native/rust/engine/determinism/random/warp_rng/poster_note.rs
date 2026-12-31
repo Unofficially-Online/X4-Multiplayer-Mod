@@ -7,7 +7,7 @@ use x4::{Address, Ordering, gate, image, lockstep};
 
 use super::state::STATE;
 use super::types::{CTOR_THUNK, CtorFn, FRAME_SITE, IMAGE_END, POSTERS, Poster, SITE_OUTSIDE};
-use super::{c_api, frame_note};
+use super::{c_api, frame_note, passage_note};
 
 /// The constructor through the thunk's copied prologue (C's `thunk + WR_CTOR_THUNK`).
 const CTOR_SLOT: Slot = Slot::at(CTOR_THUNK);
@@ -48,6 +48,7 @@ pub fn construct_run(
         let slot = poster_slot(event.value()) as usize;
         STATE.poster_lock.with_exclusive(|| STATE.posters.set_at(slot, poster));
         STATE.constructed.fetch_add(1, Ordering::SeqCst);
+        passage_note::begun(event.value(), Address::new(transform.value()));
         if poster.site == FRAME_SITE {
             frame_note::note(event.value(), Address::new(transform.value()));
         }

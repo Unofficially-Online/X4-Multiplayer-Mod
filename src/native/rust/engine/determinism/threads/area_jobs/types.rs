@@ -7,7 +7,7 @@ use x4::{Address, AtomicI32, Cell};
 pub const SITES: usize = 3;
 /// Index of the area job's site, the one whose job is deferred (C's &areaj_sites[0]).
 pub const AREA_SITE: usize = 0;
-/// Index of the probe's site, whose scans' numbers are worked out beside the step (perf/probe_helpers).
+/// Index of the probe's scan (`probe_scans`, perf/probe_helpers).
 pub const PROBE_SITE: usize = 2;
 /// The lockstep seed domain of the jobs' keys, "X4LAREAJ" (C's AREAJ_DOMAIN).
 pub const DOMAIN: u64 = 0x5834_4c41_5245_414a;
@@ -142,6 +142,8 @@ pub struct JobRow {
     pub posted: u8,
     /// 1 when its body broke off.
     pub failed: u8,
+    /// A probe's scan, not an area job (Rust only).
+    pub is_probe: bool,
     /// The query's result.
     pub result: [u8; RESULT_BYTES],
 }
@@ -157,5 +159,6 @@ pub const NO_ROW: JobRow = JobRow {
     wait_us: 0,
     posted: 0,
     failed: 0,
+    is_probe: false,
     result: [0; RESULT_BYTES],
 };

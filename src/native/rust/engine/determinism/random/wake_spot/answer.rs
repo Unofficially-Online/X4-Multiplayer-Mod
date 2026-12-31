@@ -8,6 +8,7 @@ use x4::{Address, Cell, Row, gate, image, lockstep, tls};
 
 use super::{CACHED_BAY, ON, SAFE_POS, changed};
 use crate::determinism::creation::world_identity;
+use crate::perf::sector_owner::boxes;
 
 /// X4's question `CACHED_BAY`: the ship, where the bay goes (0: none); it answers that place.
 pub(super) type Ask = extern "C" fn(usize, usize) -> usize;
@@ -30,9 +31,10 @@ type Parted = [u64; 4];
 static COUNTS: [AtomicU64; COUNT_NAMES.len()] = [const { AtomicU64::new(0) }; COUNT_NAMES.len()];
 /// Their names: ships asked for; those whose parent changed in the step; those X4 would have left out and we do not, and
 /// the other way round; looks with a word of their own; without one (no key); ships that got another place; ships X4
-/// answered for because no step ran or another thread asked.
-const COUNT_NAMES: [&str; 8] =
-    ["ws_asked", "ws_came", "ws_more", "ws_less", "ws_words", "ws_no_key", "ws_moved", "ws_other"];
+/// answered for, or whose look had the common word, because no step ran or another thread asked; looks for one of two stuck
+/// things (this client's own).
+const COUNT_NAMES: [&str; 9] =
+    ["ws_asked", "ws_came", "ws_more", "ws_less", "ws_words", "ws_no_key", "ws_moved", "ws_other", "ws_stuck"];
 /// Ships the question was asked for.
 const ASKED: usize = 0;
 /// Ships whose parent changed in the step.
@@ -49,6 +51,8 @@ const NO_KEY: usize = 5;
 const MOVED: usize = 6;
 /// Ships X4 answered for: no step ran, or another thread asked.
 const OTHER: usize = 7;
+/// Looks for one of two things that touched for too long.
+const STUCK: usize = 8;
 /// Every answer and place so far in one number: the same on every client.
 static HASH: Cell<u64> = Cell::new(0);
 /// The last ships the answers part, the newest at `(MORE + LESS - 1) % NAMED`.
@@ -60,12 +64,12 @@ fn bump(count: usize) -> u64 {
 }
 
 /// The session's step runs, on its thread: the simulation answers. Everywhere else X4 does.
-pub(super) fn in_step() -> bool {
+pub(in crate::determinism::random) fn in_step() -> bool {
     gate::active() && gate::boot_phase() == 3 && gate::tick() != 0 && gate::on_frame_thread()
 }
 
 /// The component's key, the same on every client; 0: none.
-pub(super) fn key_of(component: usize) -> u64 {
+pub(in crate::determinism::random) fn key_of(component: usize) -> u64 {
     if component == 0 {
         return 0;
     }
@@ -140,13 +144,22 @@ pub(super) extern "C" fn ask(ship: usize, out: usize) -> usize {
     out
 }
 
+/// Why a ship is looked for a place: it wakes, or it is stuck. Each has words of its own.
+#[derive(Clone, Copy)]
+enum Why {
+    /// It wakes.
+    Wakes,
+    /// It touched another one for too long.
+    Stuck,
+}
+
 /// The ship's own word for its look in step `step`.
-const fn word(step: u64, ship: u64) -> u64 {
-    lockstep::seed(DOMAIN, step, ship, 0, 0, 0)
+const fn word(step: u64, ship: u64, why: Why) -> u64 {
+    lockstep::seed(DOMAIN, step, ship, why as u64, 0, 0)
 }
 
 /// `all` with the word of the ship `key` on this thread; the caller's comes back, also when X4 unwinds.
-fn with_word(key: u64, all: impl FnOnce() -> usize) -> usize {
+fn with_word(key: u64, why: Why, all: impl FnOnce() -> usize) -> usize {
     let Some(rng) = Word::<u64>::at(tls::random_word_address()).filter(|_| key != 0) else {
         bump(NO_KEY);
         return all();
@@ -155,7 +168,7 @@ fn with_word(key: u64, all: impl FnOnce() -> usize) -> usize {
     let callers = rng.get();
     guard::finally_flow(
         || {
-            rng.set(word(gate::tick(), key));
+            rng.set(word(gate::tick(), key, why));
             Flow::Done(all())
         },
         |_| rng.set(callers),
@@ -174,16 +187,40 @@ pub(super) extern "C" fn look(
         zone, out, listed, from, a5, a6, ship, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21,
     );
     if !in_step() {
+        bump(OTHER);
         return all();
     }
     let before = Address::new(from).load_plain::<[u32; 3]>();
-    let to = if super::mode() == ON { with_word(key_of(ship), all) } else { all() };
+    boxes::watch(ship);
+    let to = if super::mode() == ON { with_word(key_of(ship), Why::Wakes, all) } else { all() };
     let place = Address::new(out).load_plain::<[u32; 3]>();
+    boxes::looked(key_of(ship), before, place);
     if place != before {
         bump(MOVED);
     }
     place.into_iter().for_each(|part| fold(u64::from(part)));
     to
+}
+
+/// In the place of X4's call in its physics step: the same look for the smaller of two things that touched for too long,
+/// with that one's own word on the thread meanwhile. Where it is put is the same on every client that has the pair, and
+/// a client that has it alone takes nothing from the word all share.
+#[allow(clippy::too_many_arguments)]
+#[rustfmt::skip]
+pub(super) extern "C" fn apart(
+    zone: usize, out: usize, listed: usize, from: usize, a5: u64, a6: u64, stuck: usize, a8: u64, a9: u64, a10: u64,
+    a11: u64, a12: u64, a13: u64, a14: u64, a15: u64, a16: u64, a17: u64, a18: u64, a19: u64, a20: u64, a21: u64,
+) -> usize {
+    let Some(own) = image::address(SAFE_POS).as_c_fn::<Look>() else { return out };
+    let all = || own(
+        zone, out, listed, from, a5, a6, stuck, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21,
+    );
+    if !in_step() {
+        bump(OTHER);
+        return all();
+    }
+    bump(STUCK);
+    if super::mode() == ON { with_word(key_of(stuck), Why::Stuck, all) } else { all() }
 }
 
 /// Nothing happened yet (a session begins).
@@ -245,8 +282,10 @@ mod tests {
     /// A word hangs on the step and the ship alone.
     #[test]
     fn a_ship_has_its_own_word() {
-        assert_eq!(word(3242, 0x5_2517), word(3242, 0x5_2517));
-        assert_ne!(word(3242, 0x5_2517), word(3242, 0x5_253d));
-        assert_ne!(word(3242, 0x5_2517), word(3243, 0x5_2517));
+        let wakes = |step, ship| word(step, ship, Why::Wakes);
+        assert_eq!(wakes(3242, 0x5_2517), lockstep::seed(DOMAIN, 3242, 0x5_2517, 0, 0, 0), "as it always was");
+        assert_ne!(wakes(3242, 0x5_2517), wakes(3242, 0x5_253d));
+        assert_ne!(wakes(3242, 0x5_2517), wakes(3243, 0x5_2517));
+        assert_ne!(wakes(3242, 0x5_2517), word(3242, 0x5_2517, Why::Stuck));
     }
 }

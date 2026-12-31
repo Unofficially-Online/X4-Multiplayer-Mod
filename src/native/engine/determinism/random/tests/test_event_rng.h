@@ -15,7 +15,14 @@ static uint64_t test_ev_step(uint64_t x) {
     return (x >> 30) | (x << 34);
 }
 /* A listener that draws test_ev_steps times from the thread word (and may raise). */
+#ifdef X4_RUST_BRIDGE
+static uintptr_t test_ev_source; /* whose event perf/sector_owner takes the delivery for */
+#endif
 static void test_ev_native(void *source, void *event, double due) {
+#ifdef X4_RUST_BRIDGE
+    test_ev_source = x4sown_event(0);
+    x4sown_event(test_ev_source);
+#endif
     (void)source;
     (void)event;
     (void)due;
@@ -102,6 +109,9 @@ static void test_event_rng(void) {
     test_ev_word = 0x1111;
     test_ev_steps = 3;
     event_rng_deliver(test_ev_native, station, event, due);
+#ifdef X4_RUST_BRIDGE
+    assert(test_ev_source == (uintptr_t)station && !x4sown_event(0)); /* known inside, put back after */
+#endif
     assert(test_ev_seen == seed && test_ev_word == 0x1111);
     test_ev_word = 0x9999;
     event_rng_deliver(test_ev_native, station, event, due);

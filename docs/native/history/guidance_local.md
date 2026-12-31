@@ -50,3 +50,12 @@ gate's (stage guidance_frames). A failure stops with the runtime IDs' reason 130
 ## 2026-12-02: one gate for both X4 builds
 
 The route function's pin and the call checks go through the build table; the call target is compared as a 9.00 RVA.
+
+## 2026-12-26: a course takes no place among the checks all PCs put off
+
+While the PCs share the sectors out, a condition that looks into a sector with an owner is put off on every PC, gets a
+number, and the owner tells by that number how it stands (perf/sector_owner/looks.rs, truths.rs). GuidanceMission's
+NearComponent did, too. For a course from the save that was the same on every PC (near05-rate, 141 looks put off on
+each). For one a player sets it was one check more on their PC alone, so later numbers of that step were others there
+(sr06-ride, parted at 808; and at 886 the course took another script's yes and ended 192 km before its goal). Now its
+looks are answered at once, from what the PC has (sown_lk_courses).

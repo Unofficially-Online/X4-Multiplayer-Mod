@@ -178,6 +178,14 @@ spoken. At ten minutes between two autosaves an abandoned talk holds them for te
 Rows: CONVERSATION_ENDED tick= slot= save= taken=. Tests: test_native_gate_ui_replay EndTalkTests,
 test_native_gate_milestones_probe, test_native_gate_join_lua. No game yet.
 
+## A talk begun by a script of an owned sector (27 Dec, 0.30.0 line, sharing)
+
+READING: with shared sectors a ship's script runs on one PC alone, and start_conversation in it (whoever a player scans
+answers so) put the talk into that PC's manager alone. Its cues began there alone, and a mission script that asks whether
+the player is in a talk went two ways. The owner tells the talk now, and every PC puts it into its manager's line in one step
+(`perf/sector_owner/talks.rs`); `queued_for` gives it to the player whose script it was, as `execute` does for a script that
+every PC runs. No game with a talk in it has been played with shared sectors yet.
+
 ## The talk of a player who left (27 Dec)
 
 Seen in a police test with two players: player 2 clicked the police's call and left the game with the choice open.

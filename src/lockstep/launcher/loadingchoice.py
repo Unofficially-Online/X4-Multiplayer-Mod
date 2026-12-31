@@ -8,22 +8,22 @@ being made or played is refused (netplay). It is a switch of the simulation, so 
 host's: hostswitches.host_list puts it into the recipe, config_lines into every config.lua. A joiner's own choice
 counts for nothing in another host's game.
 
-DEFAULT is the one place that says what a host who never touched the switch gets: off. The library's own default is ON
-(split_attention/mod.rs mode(): unset = 2), so the value is always said by name: put_in sets the page's choice (2 or 0),
-and hostswitches.DEFAULTS has DEFAULT's value for every game made without a page.
+DEFAULT is the one place that says what a host who never touched the switch gets. The library's own default is ON
+(split_attention/mod.rs mode(): unset = 2), so On leaves the variable unset and only Off sets it (0): a game with the
+loading on starts bit for bit as it did before the switch was there.
 
 X4MP_SPLIT_ATTENTION set on this PC to a value the library knows wins over the page, which then shows it and cannot
 change it. MARK tells the page's own 0 from such a value, in the environment too: a launcher started by this one
 inherits both.
 
-`x4ls host` and `x4ls server` have no page: the variable alone counts there, and unset is DEFAULT too."""
+`x4ls host` and `x4ls server` have no page: the variable alone counts there, and unset is the library's default."""
 import json
 import os
 from pathlib import Path
 
 from . import hostswitches
 
-DEFAULT = False
+DEFAULT = True
 SWITCH = 'X4MP_SPLIT_ATTENTION'
 OFF = '0'
 ACTIVE = '2'      # the library's mode that loads by sector; 1 only watches
@@ -75,12 +75,12 @@ def by_hand(environ=None):
     return value if hostswitches.allowed(SWITCH, value) else ''
 
 
-def page_view(environ=None, path=None):
-    """The state's 'loading' for the page: {'on', 'fixed': the variable that decides here, '' when the page does}."""
+def page_view(environ=None, path=None, old_server=False):
+    """The state's 'loading' for the page: {'on', 'fixed': the variable that decides here, '' when the page does}, and
+    'old_server' when the lobby server cannot carry it (netplay.sectors_as_the_relay_can): the page says so."""
     fixed = by_hand(environ)
-    if fixed:
-        return {'on': fixed == ACTIVE, 'fixed': f'{SWITCH}={fixed}'}
-    return {'on': chosen(path), 'fixed': ''}
+    view = {'on': fixed == ACTIVE, 'fixed': f'{SWITCH}={fixed}'} if fixed else {'on': chosen(path), 'fixed': ''}
+    return dict(view, old_server=True) if old_server else view
 
 
 def take_out(environ=None):
@@ -101,9 +101,9 @@ def put_in(log=None, environ=None, path=None):
     env = os.environ if environ is None else environ
     take_out(env)
     view = page_view(env, path)
-    if not view['fixed']:
+    if not view['on'] and not view['fixed']:
         env[MARK] = WAS + (env.get(SWITCH) or '')
-        env[SWITCH] = ACTIVE if view['on'] else OFF
+        env[SWITCH] = OFF
     if log:
         log(f'loading: Dynamic Sector Loading {"on" if view["on"] else "off"} for this game '
             + (f'({view["fixed"]} is set on this PC)' if view['fixed'] else '(the page\'s switch)'))

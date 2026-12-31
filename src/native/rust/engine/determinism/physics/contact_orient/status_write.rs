@@ -1,5 +1,6 @@
 //! The CONTACT_ORIENT status row: armed, the mode, calls and flips per place, the keyed and ownerless pairs, the
-//! last runtime-keyed owner, the agree digest, the stage (C: corient_status).
+//! last runtime-keyed owner, the agree digest, the stage (C: corient_status), and the pairs of two ownerless bodies with why they
+//! are (`why_ownerless`; not in C).
 use x4::{Ordering, Row};
 
 use super::state::STATE;
@@ -40,4 +41,6 @@ pub fn write_status(row: &mut Row<'_>) {
     row.int("restored", STATE.restored.raw());
     row.ctext("stage", STATE.stage.get());
     row.i64("failures", STATE.failures.load(Ordering::SeqCst));
+    row.u64("nobodys", STATE.nobodys.load(Ordering::SeqCst) as u64);
+    row.u64("nobodys_why", STATE.nobodys_why.load(Ordering::SeqCst) as u64);
 }

@@ -7,6 +7,10 @@ pub const STOP_REASON: u32 = 237;
 pub const DEPTH: u32 = 12;
 /// Highways whose first player 2..N ship is recorded.
 pub const RECORDS: usize = 16;
+/// The site at which HighwayScene slot 684 asks who rides (the kept C table hwp_sites).
+pub const SITE_IN_SCENE: u32 = 1;
+/// X4's level of a highway from which on it has a scene.
+pub const SCENE_LEVEL: i32 = 8;
 /// The calls counted per kind (camera, ship, ID).
 pub const KINDS: usize = 3;
 

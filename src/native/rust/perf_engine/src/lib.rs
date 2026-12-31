@@ -60,15 +60,19 @@ use x4::perf_hooks::PresLease;
 
 /// Minimum spare bytes required before appending another perf module's fields to the `BACKGROUND` row.
 const ROW_ROOM_GUARD: usize = 192;
+/// Bytes a module leaves free behind it, as many as `engine/perf/rows.rs` does: for the count of those left out, which
+/// ends the row, and for the row's name and step before it (with 28 X4's log cut that count off, near50f-shots).
+const LEFT_OUT_ROOM: usize = 72;
 
 /// Append one module's fields only when `ROW_ROOM_GUARD` bytes stay free, rolling back if it would cut.
-fn append_if_room(row: &mut Row<'_>, emit: impl FnOnce(&mut Row<'_>)) {
+/// False: left out.
+fn append_if_room(row: &mut Row<'_>, emit: impl FnOnce(&mut Row<'_>)) -> bool {
     if !row.has_room(ROW_ROOM_GUARD) {
-        return;
+        return false;
     }
     let mark = row.mark();
     emit(row);
-    let _ = row.keep_whole_or_clear(mark, 0);
+    row.keep_whole_or_clear(mark, LEFT_OUT_ROOM)
 }
 
 /// Put back every site or runtime state owned by all 22 perf modules at gate stop.
@@ -98,79 +102,78 @@ pub fn restore_all() -> bool {
     ok
 }
 
-/// Append active perf module telemetry fields to a status row without ever overflowing its budget.
-pub fn write_rows(row: &mut Row<'_>) {
+/// Append active perf module telemetry fields to a status row without ever overflowing its budget. How many had no room.
+pub fn write_rows(row: &mut Row<'_>) -> u32 {
+    let mut left_out = 0;
+    let mut part = |emit: fn(&mut Row<'_>)| left_out += u32::from(!append_if_room(row, emit));
     if split_attention::oos_stride::mode() != 0 {
-        let mark = row.mark();
-        if row.has_room(96) {
-            split_attention::oos_stride::fields(row);
-            let _ = row.keep_whole_or_clear(mark, 0);
-        }
+        part(split_attention::oos_stride::fields);
     }
     if pres_context::mode_raw() != 0 {
-        append_if_room(row, pres_context::fields);
+        part(pres_context::fields);
     }
-    append_if_room(row, affinity_pages::fields); // off, it says so where it left the PC alone by itself
+    part(affinity_pages::fields); // off, it says so where it left the PC alone by itself
     if own_events::mode() != 0 {
-        append_if_room(row, own_events::fields);
+        part(own_events::fields);
     }
     if sim_store::mode() != 0 {
-        append_if_room(row, sim_store::fields);
+        part(sim_store::fields);
     }
     if search_index::mode() != 0 {
-        append_if_room(row, search_index::fields);
+        part(search_index::fields);
     }
     if script_vm::mode() != 0 {
-        append_if_room(row, script_vm::fields);
+        part(script_vm::fields);
     }
     if physics_scenes::mode() != 0 {
-        append_if_room(row, physics_scenes::fields);
+        part(physics_scenes::fields);
     }
     if rate_cadence::mode() != 0 {
-        append_if_room(row, rate_cadence::fields);
+        part(rate_cadence::fields);
     }
     if dirty_pages::mode() != 0 {
-        append_if_room(row, dirty_pages::fields);
+        part(dirty_pages::fields);
     }
     if speculate::mode() != 0 {
-        append_if_room(row, speculate::fields);
+        part(speculate::fields);
     }
     if merkle_resync::mode() != 0 {
-        append_if_room(row, merkle_resync::fields);
+        part(merkle_resync::fields);
     }
     if load_fast::mode() != 0 {
-        append_if_room(row, load_fast::fields);
+        part(load_fast::fields);
     }
     if own_path::mode() != 0 {
-        append_if_room(row, own_path::fields);
+        part(own_path::fields);
     }
     if traffic_par::mode() != 0 {
-        append_if_room(row, traffic_par::fields);
+        part(traffic_par::fields);
     }
     if own_viewcache::mode() != 0 {
-        append_if_room(row, own_viewcache::fields);
+        part(own_viewcache::fields);
     }
     if own_economy::mode() != 0 {
-        append_if_room(row, own_economy::fields);
+        part(own_economy::fields);
     }
     if own_wakewheel::mode() != 0 {
-        append_if_room(row, own_wakewheel::fields);
+        part(own_wakewheel::fields);
     }
     if cow_save::mode() != 0 {
-        append_if_room(row, cow_save::fields);
+        part(cow_save::fields);
     }
     if present_pace::mode() != 0 {
-        append_if_room(row, present_pace::fields);
+        part(present_pace::fields);
     }
     if cadence_120::mode() != 0 {
-        append_if_room(row, cadence_120::fields);
+        part(cadence_120::fields);
     }
     if split_attention::mode() != 0 {
-        append_if_room(row, split_attention::fields);
+        part(split_attention::fields);
     }
     if resilient_ids::mode() != 0 {
-        append_if_room(row, resilient_ids::fields);
+        part(resilient_ids::fields);
     }
+    left_out
 }
 
 /// Read the raw `X4MP_PRES_CONTEXT` switch mode (`0` off default, `1` verify, `2` active).

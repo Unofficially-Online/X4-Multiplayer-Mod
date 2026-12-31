@@ -3,7 +3,6 @@ use core::ffi::CStr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::component;
-use x4::data::event_source::function::POST_EVENT_DEFERRED;
 use x4::data::mass_traffic_object::proposed::{
     GROUPS_USED, GROUPS_USED_LOCK, GROUPS_WAITING, GROUPS_WAITING_LOCK,
 };
@@ -11,13 +10,12 @@ use x4::sync::X4Lock;
 use x4::{Address, image, mem};
 
 use super::NEVER;
+use crate::perf::traffic_early;
 
 /// X4 makes the event of a thing that is in no traffic any longer.
 type MakeFn = extern "C" fn() -> Address;
 /// X4's question whether a thing is in a traffic, by itself or by the ship or station it belongs to: the traffic, the runtime ID.
 type IsInFn = extern "C" fn(Address, *const u64) -> u8;
-/// X4's `EventSource::PostEventDeferred(source, event, due)`.
-type PostFn = extern "C" fn(Address, Address, f64);
 
 /// See `MakeFn`.
 const MAKE: u32 = 0x00a6_f0d0;
@@ -139,11 +137,11 @@ pub(super) fn is_in(traffic: Address, runtime: u64) -> bool {
     image::address(IS_IN).as_c_fn::<IsInFn>().is_some_and(|ask| ask(traffic, &runtime) != 0)
 }
 
-/// The live thing at `own` hears at `due` that it is in no traffic any longer; false: X4 had no memory for it.
+/// The live thing at `own` hears at `due` that it is in no traffic any longer; false: X4 had no memory for it. It goes the way of
+/// the pass's other events (`traffic_early`).
 pub(super) fn post(own: Address, due: f64) -> bool {
     let event = image::address(MAKE).as_c_fn::<MakeFn>().map(|make| make()).filter(|event| !event.is_null());
-    let post = image::address(POST_EVENT_DEFERRED.rva).as_c_fn::<PostFn>();
-    event.zip(post).map(|(event, post)| post(own, event, due)).is_some()
+    event.map(|event| traffic_early::says(own, event, due)).is_some()
 }
 
 /// X4 is done with every group of drones of the live `traffic` at `now` (0x8bb8a0). `number`: its own.

@@ -257,6 +257,9 @@ On start the master decides `mode`, in this order (the connection path, below):
   `session.relay_command` makes from the uploaded `play-recipe.json` (data only: tick count, join arguments; values
   checked against ranges), a fresh token, and `--allow-from` the players' public IPs (`--allow-file` for late
   joiners). The master runs the newest release; a game of another release cannot use `relay` (the page says why).
+- A server whose relay takes the bulk lane's records as bytes says `lane_bytes` in `GET /api/v1/health` and in each relay
+  start's `relay` (25 Dec). Over one that does not, every PC of the game plays with Dynamic Sector Loading off, whatever the
+  host's page says: the page's setting and its Connection row say so. `direct` and Cloudflare games run the host's own relay.
 - `want: "auto"`: `direct` if the probe passed, else `direct` over the virtual LAN when every joiner proved it, else
   `relay`. `want: "relay"` (the host's relay-only switch, a drop-in game on the server) and `want: "direct"` (a join
   game) never take the virtual-LAN path.

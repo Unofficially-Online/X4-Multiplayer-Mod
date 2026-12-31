@@ -14,6 +14,9 @@
 //! function for whole loadouts, which leaves alone what is the same. A refit that is done on its player's PC, and that
 //! this PC's copy still waits for, is taken off here: nothing is paid back.
 //!
+//! A part goes when no hit waits, and nothing this PC tells of its sectors that may go now; at the latest in every fourth
+//! step, and in every one before it would come too late.
+//!
 //! A player's ship is the one they fly, or have left last (`own_ship.rs`). While the players are together every PC
 //! works out the same, nothing differs and nothing is written. `X4MP_SHIP_FITTINGS`: 0 off, else (unset) on, the same
 //! on every PC. Nothing at all with dynamic sector loading off. Not covered: the person in the pilot's seat, a paint

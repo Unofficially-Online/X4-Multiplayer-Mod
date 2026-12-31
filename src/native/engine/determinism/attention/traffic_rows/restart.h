@@ -195,8 +195,10 @@ static char tq_check(void *network, void *zone) {
     if (watched) {
         tp_watch_note(2, 0);
     }
-    /* A join's quiet window (determinism/physics/mass_traffic.h mt_quiet_at): off, and no pass. */
-    if (mt_quiet(stats.issued)) {
+    /* A join's quiet window (determinism/physics/mass_traffic.h mt_quiet_at): off, and no pass. The same for the zones of
+     * one sector that has no owner any longer (perf/sector_owner/craft.rs); its camera steps begin anew as well. */
+    const int sector_quiet = x4sown_craft_quiet(zone);
+    if (mt_quiet(stats.issued) || sector_quiet) {
         InterlockedIncrement64(&tp_quiet_checks);
         unsigned char *objects[128];
         const unsigned n = tq_objects(network, objects, 128);
@@ -204,6 +206,10 @@ static char tq_check(void *network, void *zone) {
         for (unsigned i = 0; i < n && !any; i++) {
             unsigned char on = 0;
             any = read_local(objects[i] + 0x1d0, &on, 1) && on;
+        }
+        for (unsigned i = 0; i < n && sector_quiet; i++) {
+            const double first = -1.0;
+            memcpy(objects[i] + TP_CAMERA_STEP, &first, 8);
         }
         if (any) {
             (tp_network_off_native ? tp_network_off_native

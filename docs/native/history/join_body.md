@@ -42,6 +42,46 @@ names the object, and the ID allocator routes those two IDs when X4 makes the bo
 (`determinism/creation/runtime_ids.h`, `rid_body_route`). The body's state is then X4's own from the object's
 transform, not the session's, and it is still counted missing.
 
+## A dock's third body (25 Dec 2026)
+
+Some objects have a third XPhys record at `+0x270` (made by `0x51c8d0`): a field that finds the ships beside it, a
+carrier's dock for one. X4 calls the object with every ship that touches it. The record was not carried.
+
+MEASURED, in seven late joins into a battle: in step T+1 the ship on the carrier's dock touched that field otherwise on
+the joiner than in the session (another normal, other points), with equal shapes and equal places after the step. In
+one of them a second ship touched the field with 3 points in the session and 4 on the joiner, while its two touches
+with the carrier were equal; its shield was 44 apart after that step. In the four of these joins looked at, the load
+had put nearly every carried body elsewhere than the session had it (484 of 492 to 542 of 546); BODY put those right.
+READ: X4 puts a body to its object's place after each step, not before, so step T+1 still casts from where the load
+made the body. That the field's touch cost the ship its shield is not shown.
+
+So BODY has the records 0, 1 and 2. Only the first two name a missing body's object for the ID allocator: X4 makes
+them together, and the route is theirs. The relay's check of a package takes the third.
+
+## The boxes (25 Dec 2026)
+
+The page of 4 Nov says of the bodies' boxes that they stay the joiner's, since the writes move a body by ulps. The reader
+of the change above asked how far they really move, with nearly every body elsewhere after the load, and nobody had
+measured it. READ: a body's box in the world is made anew when X4 sets its place and when its shape has changed
+(`0x14061e0`: from the place and turn it has then, and the scene's tree is told). The forced refresh of every shape at the
+admission does that for nearly every body, but it ran before BODY, so the boxes of step T+1 stood where the load had put
+the bodies, and that step finds touches and hits by them.
+
+So the places are written first (`join_body_place`), then the shapes are refreshed, then BODY writes all as before. The
+crash note JOIN_BODY_PLACE says how many bodies stood elsewhere and how far. In the JOIN status `pose=` counts since then
+only what the refresh itself moved. Played on 25 Dec in two battles: 4 of 253 and 4 of 270 objects stood elsewhere, at
+most 2.89 m (one big ship and what rides on it), and at T+1 every ship's body stood where the session had it.
+
+## A gate's disc (25 Dec 2026)
+
+The same two games showed two bodies still elsewhere at T+1, a third body of two of three gates. READ: that is the trigger
+(`+0x410` of U::TriggerObject), the thin disc whose touch takes a ship through. X4 makes it where it makes the gate's own
+body (`0x64fd10`: the same call for the place) and moves it never, only its shape is refreshed. BODY put the gate where the
+session has it and left the disc where the load had made it. How far is not measured, the rows have a hash alone; a ship
+that passes could be taken a step apart. Now a disc that stood exactly where its gate stood goes with it (`discs=` in
+JOIN_BODY_PLACE). The package stays as it is: at the session's PC the disc and the gate stand at one place (MEASURED for
+all three gates in both games). Not played yet.
+
 ## A ship that touches without being pushed (27 Dec 2026)
 
 A friend joined a busy game (late-dockseat-0296m9, joined at 2,342) while a medium ship lay against a large one. In

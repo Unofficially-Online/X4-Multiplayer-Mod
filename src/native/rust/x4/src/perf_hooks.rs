@@ -18,7 +18,7 @@ pub struct PresLease {
 
 unsafe extern "C" {
     fn x4perf_restore_all() -> u32;
-    fn x4perf_write_rows(row: *mut c_void);
+    fn x4perf_write_rows(row: *mut c_void) -> u32;
     fn x4perf_pres_mode_raw() -> u32;
     fn x4perf_pres_begin_present(out: *mut PresLease) -> u32;
     fn x4perf_pres_end_present(bank: u32, tick: u64, extra_frame: u32);
@@ -65,7 +65,7 @@ pub fn restore_all() -> bool {
 }
 
 /// Append active `perf_engine` module telemetry fields to a perf status row.
-pub fn write_rows(row: &mut Row<'_>) {
+pub fn write_rows(row: &mut Row<'_>) -> u32 {
     let ptr = core::ptr::from_mut(row).cast::<c_void>();
     // SAFETY: `ptr` points to a valid exclusively borrowed `Row` for the duration of the synchronous call.
     unsafe { x4perf_write_rows(ptr) }

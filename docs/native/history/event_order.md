@@ -76,6 +76,15 @@ Addresses map to the hotfix build through the build table.
 `anim_clock.h` catches a bay's and a production module's animation units up before a due event of their owner is
 delivered, outside every scope.
 
+## 2026-12-24: the look at the next events
+
+Most due events are an object's that nobody has touched for seconds, and X4's delivery waits for the memory. Each delivery
+asks for one link more of the next five events' objects (`perf/v3_events/ahead.rs`; nothing is written, no result can change).
+It was written into the Rust half of this module alone, and the library links the C half: in every game its counter stood at
+0, and a pair of games that seemed to measure it measured nothing. `event_order_ahead` is the call in the C half, set when the
+delivery is patched; the C test holds the places it is handed. X4MP_V3_EVENTS_AHEAD=1 turns it on, off until a pair of games
+shows what it brings; `v3ev_ahead` must then be above 0.
+
 ## 2026-12-31: a run is one source's events of one time (X4MP_EVENT_TIMES)
 
 Two PCs, one with its cockpit radar off: the three pieces of loot of a wreck had the shared numbers N, N+1, N+2 on one

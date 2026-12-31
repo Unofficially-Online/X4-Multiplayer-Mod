@@ -1,13 +1,13 @@
 //! The three QueueJob calls come here (C's areaj_queue / areaj_queue_impl, simulation thread): a site's own job
-//! runs at once on the asking thread (the area job is deferred when it can be); anything else goes to X4's queue
-//! as X4 queues it.
+//! runs at once on the asking thread (the area job and a probe's scan are deferred when they can be); anything else
+//! goes to X4's queue as X4 queues it.
 use x4::data::job_payload;
 use x4::{Address, Ordering};
 
 use super::c_api::{self, QueueFn};
 use super::state::STATE;
-use super::types::{AREA_SITE, PROBE_SITE, SITES};
-use super::{defer_resolve, jobs_apply, keys_compute};
+use super::types::{AREA_SITE, DEFER_TICKS, PROBE_SITE, SITES};
+use super::{defer_resolve, jobs_apply, keys_compute, probe_scans};
 use crate::perf::probe_helpers;
 
 /// The site whose job this is: its callback is the site's thunk and the payload {object, body, ...} carries an
@@ -41,19 +41,26 @@ pub fn request_filter(
         STATE.forwarded.fetch_add(1, Ordering::SeqCst);
         return c_api::queue_call(queue, mgr, callback, payload, cat, prio);
     };
-    // The area job off the simulation thread (request_defer); else at once.
+    // The area job and a probe's scan off the simulation thread (request_defer); else at once.
+    let is_plays_probe = site == PROBE_SITE && defer_resolve::request_live();
     let mut key = 0;
-    if site == AREA_SITE {
+    if site == AREA_SITE || is_plays_probe && probe_scans::is_on() {
+        let ticks = if site == AREA_SITE { DEFER_TICKS } else { probe_scans::TICKS };
         let (deferred, request_key) =
-            defer_resolve::request_defer(queue, mgr, callback, payload, cat, prio);
+            defer_resolve::request_defer(queue, mgr, callback, payload, cat, prio, ticks);
         key = request_key;
         if deferred {
+            if is_plays_probe {
+                probe_scans::note(true);
+            }
             return 0;
         }
     }
     // The probe's scan: its event now, its number from a job thread (not with a test's job in its place).
     if site == PROBE_SITE && STATE.job_test.get().is_none() {
-        key = keys_compute::key_compute().0;
+        if key == 0 {
+            key = keys_compute::key_compute().0;
+        }
         let to_x4 = |job, own| {
             let _ = c_api::queue_call(queue, mgr, job, own, cat, prio);
         };
@@ -62,12 +69,16 @@ pub fn request_filter(
             return 0;
         }
     }
+    let started = x4::os::performance_counter();
     // A job that broke off has run in part: it is not queued a second time, only counted.
     let ran = if key != 0 {
         jobs_apply::job_run_inline(callback, payload, tls, key)
     } else {
         job_run_next(callback, payload, tls)
     };
+    if is_plays_probe {
+        probe_scans::row_at_once(c_api::issued_tick(), jobs_apply::us_since(started), ran);
+    }
     if ran {
         c_api::site_inlined_count(site);
     } else {

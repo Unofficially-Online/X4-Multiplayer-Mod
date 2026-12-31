@@ -61,7 +61,7 @@ static int pres_enter(void) {
         InterlockedIncrement64(&pres_skipped);
         return 0;
     }
-    x4ppath_scope_begins(); /* a pathing pass beside the scripts reads what is swapped next */
+    x4ppath_picture_scope_begins(); /* a pathing pass beside the scripts reads what is swapped next */
     for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
         const vpl_region *r = &vpl_regions[i];
         if (r->base == VPL_BASE_PLAYER) {

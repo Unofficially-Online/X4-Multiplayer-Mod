@@ -6,6 +6,7 @@ use x4::image;
 
 use super::c_api;
 use super::entries_install::{install, pins, uninstall};
+use super::ship_place_resolve;
 use super::state::STATE;
 use super::types::{ENTRIES, GUNS, LockState, SLOTS};
 
@@ -57,6 +58,7 @@ pub fn arm(assist: bool) -> bool {
             return false;
         }
     }
+    ship_place_resolve::begin();
     STATE.assist_on.set(i32::from(assist));
     c_api::set_aim_armed(1);
     STATE.why.set(CText::of(c"armed"));

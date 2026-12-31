@@ -4,6 +4,7 @@
 //! way), and the gun is left out of both parts.
 //! The look is taken afresh in every step and nothing is kept for the next one: there is no wake-up that could be missed,
 //! and a client may leave guns out beside one that does not (X4MP_AB_OF=guns_rest compares the two in one game).
+//! A gun of a sector one PC works out alone is not listed; at rest it is left out in the walk (`guns::rests_in_walk`).
 //! X4MP_FIGHT_GUNS bits 64 (left out) and 128 (counted, run all the same, and every word the Move could write compared).
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -85,6 +86,20 @@ static ALLOWED: AtomicU32 = AtomicU32::new(0);
 static ASKED: AtomicU32 = AtomicU32::new(0);
 /// Guns at rest.
 static RESTING: AtomicU64 = AtomicU64::new(0);
+/// Guns at rest that were not listed, left out in the walk itself (`guns::rests_in_walk`): each PC's own.
+static IN_WALK: AtomicU64 = AtomicU64::new(0);
+/// Of an owned sector's batch: turrets at rest that were left out on their helper (`guns::rests_on_helper`): each PC's own.
+static ON_HELPER: AtomicU64 = AtomicU64::new(0);
+/// Places for the turrets a helper would have left out while they are proved.
+const EARLY_ROOM: usize = 1 << 14;
+/// PROVE: those turrets (`early_mark`), each at the place its address gives; 0: none.
+static EARLY: [AtomicU64; EARLY_ROOM] = [const { AtomicU64::new(0) }; EARLY_ROOM];
+/// Of them, how many were at rest in their turn, and how many were not any more. The ship's zone check and the refresh of its
+/// attention run between the two (READING, share-rig): a ship that comes nearer may stir its turret there, and that one
+/// would move one step later, on this PC alone, which tells the others what it did. Any other cause is a fault.
+static EARLY_RESTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// The first that was not: its step, and what stirred it (`Stir`, from 1).
+static EARLY_FIRST: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// The others, by what stirs them first.
 static STIRRED: [AtomicU64; STIRS] = [const { AtomicU64::new(0) }; STIRS];
 /// PROVE: Moves and tails that changed nothing, and that changed something.
@@ -117,6 +132,49 @@ pub(super) fn look(gun: Address) -> u32 {
     match stir(gun, now) {
         None => REST,
         Some(stir) => (stir as u32 + 1) << STIR,
+    }
+}
+
+/// Any thread: a gun that was not listed is at rest.
+pub(super) fn count_in_walk() {
+    IN_WALK.fetch_add(1, Relaxed);
+}
+
+/// A helper of an owned sector's batch: a turret at rest was left out.
+pub(super) fn count_on_helper() {
+    ON_HELPER.fetch_add(1, Relaxed);
+}
+
+/// Where a turret stands in `EARLY`.
+fn early_place(gun: Address) -> &'static AtomicU64 {
+    &EARLY[batch::mix(gun.value() as u64) as usize % EARLY_ROOM]
+}
+
+/// The step of the proof's marks.
+fn early_step() -> u64 {
+    if cfg!(test) { 0 } else { gate::tick() } // a unit test has no gate
+}
+
+/// A turret in this step: one that is gone before its turn is not taken for a later one at its address.
+fn early_mark(gun: Address) -> u64 {
+    gun.value() as u64 | early_step() << 48
+}
+
+/// PROVE, a helper: this turret would have been left out. Two at one place: the later one is compared alone.
+pub(super) fn note_early(gun: Address) {
+    early_place(gun).store(early_mark(gun), Relaxed);
+}
+
+/// PROVE, the frame thread, in the turn of `gun`, where the look says `seen`: whether a helper that would have left it out
+/// was right.
+pub(super) fn compare_early(gun: Address, seen: u32) {
+    if early_place(gun).compare_exchange(early_mark(gun), 0, Relaxed, Relaxed).is_err() {
+        return;
+    }
+    let is_stirred = seen & REST == 0;
+    if EARLY_RESTS[usize::from(is_stirred)].fetch_add(1, Relaxed) == 0 && is_stirred {
+        EARLY_FIRST[0].store(early_step(), Relaxed);
+        EARLY_FIRST[1].store(u64::from(seen >> STIR), Relaxed);
     }
 }
 
@@ -180,12 +238,16 @@ fn entries(block: Address, ends: [usize; 2], stride: usize) -> impl Iterator<Ite
     (first..end).step_by(stride).map(Address::new)
 }
 
+/// The gun is a turret.
+pub(super) fn is_turret(gun: Address) -> bool {
+    [turret::global::VTABLE.rva, missile_turret::global::VTABLE.rva]
+        .iter()
+        .any(|&rva| image::address(rva) == table(gun))
+}
+
 /// A gun that is no turret asks its ship whether its guns are jammed: that drops the ship's effects that are over.
 fn effect_over(gun: Address, now: f64) -> bool {
-    let turrets = [turret::global::VTABLE.rva, missile_turret::global::VTABLE.rva];
-    if gun.offset(component::ATTENTION.offset).load_plain::<i32>() < n::ASKS_ITS_SHIP
-        || turrets.iter().any(|&v| image::address(v) == table(gun))
-    {
+    if gun.offset(component::ATTENTION.offset).load_plain::<i32>() < n::ASKS_ITS_SHIP || is_turret(gun) {
         return false;
     }
     let parent = |object: Address| object.offset(component::PARENT.offset).load_plain::<Address>();
@@ -358,12 +420,18 @@ pub(super) fn prove(gun: Address, key: u64, run: impl FnOnce(), reached: impl Fn
 pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("fg_rest_allowed", u64::from(ALLOWED.load(Relaxed)));
     row.u64("fg_rest", RESTING.load(Relaxed));
+    row.u64("fg_rest_walk", IN_WALK.load(Relaxed));
+    row.u64("fg_rest_helper", ON_HELPER.load(Relaxed));
     for (name, stirred) in NAMES.iter().zip(&STIRRED) {
         row.u64(name, stirred.load(Relaxed));
     }
     if PROVED.iter().any(|count| count.load(Relaxed) != 0) {
         row.u64("fg_proved", PROVED[0].load(Relaxed));
         row.u64("fg_proved_wrong", PROVED[1].load(Relaxed));
+        row.u64("fg_early", EARLY_RESTS[0].load(Relaxed));
+        row.u64("fg_early_wrong", EARLY_RESTS[1].load(Relaxed));
+        row.u64("fg_early_tick", EARLY_FIRST[0].load(Relaxed));
+        row.u64("fg_early_stir", EARLY_FIRST[1].load(Relaxed));
         for (name, first) in ["fg_wrong_tick", "fg_wrong_gun", "fg_wrong_word"].iter().zip(&FIRST) {
             row.u64(name, first.load(Relaxed));
         }
@@ -468,5 +536,22 @@ mod tests {
         assert_eq!(before.difference(&Picture::of(gun.at())), None);
         gun.set(weapon::MAGAZINE, 5);
         assert_eq!(before.difference(&Picture::of(gun.at())), Some(weapon::MAGAZINE as u64 / 8));
+    }
+
+    #[test]
+    fn a_turret_left_out_early_is_compared_once() {
+        let counts = || [0, 1].map(|at: usize| EARLY_RESTS[at].load(Relaxed));
+        let [one, other] = [0x7_1000, 0x7_2000].map(Address::new);
+        let before = counts();
+        note_early(one);
+        compare_early(other, REST); // nobody said anything of it
+        assert_eq!(counts(), before);
+        compare_early(one, REST);
+        compare_early(one, REST);
+        assert_eq!(counts(), [before[0] + 1, before[1]]);
+        note_early(one);
+        compare_early(one, (Stir::Body as u32 + 1) << STIR);
+        assert_eq!(counts(), [before[0] + 1, before[1] + 1]);
+        assert_eq!(EARLY_FIRST[1].load(Relaxed), Stir::Body as u64 + 1);
     }
 }

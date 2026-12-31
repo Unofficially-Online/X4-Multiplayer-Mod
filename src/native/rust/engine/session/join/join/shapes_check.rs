@@ -8,7 +8,7 @@ use x4::data::{return_unit_event, trade_cargo_arrived_event};
 
 use super::c_api::{KeptShape, TablesOut, actor_capacity, bclk_entries};
 use super::records::{
-    AnisRecord, AresRecord, AttkRecord, BodyRecord, DEFR_TRADE, DEFR_UNIT, DefrRecord, GRAVB_ROLES,
+    AGTT_WAY, AnisRecord, AresRecord, AttkRecord, BodyRecord, DEFR_TRADE, DEFR_UNIT, DefrRecord, GRAVB_ROLES,
     GUN_BARRELS, IKV_GROUPS, IKV_JOINTS, KEYS_ATTENTION_ACTOR, KEYS_TABLES, KidsRecord, LDC_ACCEL,
     LIVEF_BITS, NeedRecord, RefpRecord, ShootRecord, SpwnRecord, SrcsRecord, ViewlRecord,
 };
@@ -285,7 +285,8 @@ fn ldc_agtt(t: TablesOut, version: u32) -> Shaped {
     let agtt = t.agtt_records();
     if !agtt.is_empty() {
         let agent = t.agent_records();
-        let same = agtt.len() == agent.len() && agtt.iter().zip(agent).all(|(r, a)| r.portable == a.portable);
+        let same = agtt.len() == agent.len()
+            && agtt.iter().zip(agent).all(|(r, a)| r.portable == a.portable && zero(&r.flag[AGTT_WAY..]));
         require(same, c"agtt_shape")?;
     }
     Ok(())

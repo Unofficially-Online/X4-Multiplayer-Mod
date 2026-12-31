@@ -10,10 +10,21 @@ use super::sample_begin::{sample_begin, sample_end, unwind_fault};
 use super::state::STATE;
 use super::types::{EventFn, FRAME_BYTES, FrameScope, KIND_EVENT, OPTION_NPC_DIAG, PilotScope};
 use crate::determinism::creation::dead_objects;
+use crate::perf::sector_owner::news;
+
+/// The script `context` of a ship or a station hears the event written into it.
+pub(crate) fn hand_to_script(context: Address) {
+    deliver(Opaque::of_value(context.value()), Address::NULL);
+}
 
 /// X4's event delivery to `context` entered from `back` (C's interrupt_event: X4's handler itself, the thread's
-/// RNG word).
+/// RNG word). Not when the event is told later (perf/sector_owner/news).
 pub extern "C" fn event_body(context: Opaque, back: Address) {
+    news::hear(Address::new(context.value()), news::Ear::Script, || deliver(context, back));
+}
+
+/// See `event_body`.
+fn deliver(context: Opaque, back: Address) {
     let original = image::address(ai_script_context::function::HANDLE_SCRIPT_EVENT.rva)
         .as_c_fn::<EventFn>()
         .expect("AIScriptContext::HandleScriptEvent");

@@ -24,7 +24,7 @@ pub const HIGHWAY_LEADER: usize = {
     use x4::data::highway_flight_control_model::proposed::{LEADER, TARGET};
     LEADER - TARGET
 };
-/// The byte among them X4 never writes.
+/// The place of the one byte among them X4 never writes: each PC has there what lay in its memory before.
 pub const HIGHWAY_UNWRITTEN: usize = {
     use x4::data::highway_flight_control_model::proposed::{TARGET, UNWRITTEN};
     UNWRITTEN - TARGET

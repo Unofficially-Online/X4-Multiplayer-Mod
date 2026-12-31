@@ -1,5 +1,5 @@
 //! The ISLAND_ORDER status row: rekeying, the sorts, constraints, unkeyed bodies, ties, pointer-like words, bad
-//! point counts, restored, the stage and the failures (C: iorder_status).
+//! point counts, restored, the stage, the failures and what orders a nameless body (C: iorder_status).
 use x4::{Ordering, Row};
 
 use super::state::STATE;
@@ -16,4 +16,5 @@ pub fn write_status(row: &mut Row<'_>) {
     row.int("restored", STATE.restored.raw());
     row.ctext("stage", STATE.stage.get());
     row.i64("failures", STATE.failures.load(Ordering::SeqCst));
+    row.text("nameless", "place");
 }

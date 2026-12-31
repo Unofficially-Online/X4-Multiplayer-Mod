@@ -16,6 +16,7 @@
 //! Leak-free by construction: a pass is X4's own while the world is not live and for SETTLE_TICKS after (a load,
 //! Resync or join: bw_load_skips), and a subtree is deferred only while the specifications below the pass's deferred
 //! subtrees fit the after-join queues (walk::admit; the others run X4's body in place: bw_handed_back).
+mod asks;
 pub(crate) mod chain;
 pub(crate) mod speeds;
 mod walk;
@@ -427,7 +428,9 @@ fn writer(bank: u32, now: f64, res: &Resolved, call: impl FnOnce() -> u64, seria
     let heavy = HEAVY_COUNT.get();
     let start = os::performance_counter() as u64;
     let max_h = HELPERS.min(crate::determinism::navigation::path_parallel::auto_max_helpers());
-    let n_helpers = helpers_for_work(count, heavy, max_h, serial);
+    let want_h = helpers_for_work(count, heavy, max_h, serial);
+    // Determinism: disjoint subtrees queue frees/refcounts for canonical apply; k = 0 and k = max equal.
+    let n_helpers = crate::perf::helpers::borrow_helpers(want_h);
     if n_helpers == 0 {
         // Fast serial path (tiny pass or serial mode): zero thread-pool, Work, pose_guard, or join overhead.
         OWNER.fetch_add(drain_serial(count, res), Relaxed);
@@ -662,9 +665,10 @@ fn join() {
         return;
     }
     let tail = os::performance_counter() as u64;
+    let limit = crate::perf::helpers::spin_limit(JOIN_SPINS);
     let mut spins = 0u32;
     while !WORK.joined() {
-        if spins < JOIN_SPINS {
+        if spins < limit {
             core::hint::spin_loop();
             spins += 1;
         } else {
@@ -672,7 +676,9 @@ fn join() {
             spins = 0;
         }
     }
-    JOIN_TICKS.fetch_add((os::performance_counter() as u64).wrapping_sub(tail), Relaxed);
+    let delta = (os::performance_counter() as u64).wrapping_sub(tail);
+    JOIN_TICKS.fetch_add(delta, Relaxed);
+    crate::perf::helpers::record_wait_bw(step_breakdown::qpc_to_ns(delta, step_breakdown::qpc_freq()));
 }
 
 /// Fields bw_* (the perf status row), once the switch was read.
@@ -723,6 +729,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("bw_pose_wait_ns", wait_ns);
     crate::perf::pose_guard::fields(row);
     speeds::fields(row);
+    asks::fields(row);
 }
 
 /// Cache-line-aligned `AtomicU64` preventing false sharing between `Work.live` and `Work.next`.

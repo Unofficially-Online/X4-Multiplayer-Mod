@@ -3,6 +3,16 @@
 
 /* ---- The handler (U::Player's slot 76) ---- */
 
+#ifdef X4_RUST_BRIDGE
+/* perf/sector_owner/afoot.rs: every PC in the same step has taken this player into `room`, by a click or for a script. Where
+ * they were told to be before that is over. */
+extern void x4sown_player_is_sent(uintptr_t player, uintptr_t room);
+#else
+static void x4sown_player_is_sent(uintptr_t player, uintptr_t room) {
+    (void)player;
+    (void)room;
+}
+#endif
 /* U::Player's slot 76: every TeleportEvent X4 dispatches to an entity. */
 static void ptele_handler(void *self, void *target, double time, void *room, void *place,
                           unsigned char control, unsigned char posted, unsigned char bare) {
@@ -22,6 +32,9 @@ static void ptele_handler(void *self, void *target, double time, void *room, voi
         }
         InterlockedIncrement64(&ptele_passed);
         ptele_x4(self, target, time, room, place, control, posted, bare);
+        if (self && self == (void *)pslot_p1 && self == target) {
+            x4sown_player_is_sent((uintptr_t)self, (uintptr_t)room);
+        }
         return;
     }
     unsigned char *old = NULL;
@@ -40,6 +53,7 @@ static void ptele_handler(void *self, void *target, double time, void *room, voi
     const char *held = suited ? ptele_board_note(k, room, place, control, posted, bare)
                               : ptele_apply(k, time, room, place, control, posted, bare);
     if (!held) {
+        x4sown_player_is_sent((uintptr_t)self, (uintptr_t)room); /* a suit boards later: then it is not on foot yet */
         ptele_row(k, room, old, place, control, posted, bare,
                   suited             ? "board"
                   : ptele_room_entry ? "applied entry"

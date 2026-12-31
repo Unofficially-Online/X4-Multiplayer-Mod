@@ -356,4 +356,27 @@ mod tests {
 
         reset_state();
     }
+
+    /// The list begins further on, and the one it begins with has none in front of it. A used one, or too short a list, and
+    /// nothing changes.
+    #[test]
+    fn numbers_are_passed_over() {
+        use crate::determinism::creation::runtime_ids::level::pass;
+
+        let m = FakeMap::new();
+        let state = || {
+            [id_registry::proposed::HEAD, id_registry::proposed::TAIL, id_registry::proposed::FREE]
+                .map(|field| map_read::field(m.addr(), field))
+        };
+        assert!(pass(m.addr(), 256));
+        assert_eq!(state(), [257, BLOCK_LAST, BLOCK_LAST - 256]);
+        let word = map_read::slot(m.addr(), 257).expect("block 0 slot").load_plain::<u64>();
+        assert_eq!((prev_of(word), next_of(word)), (0, 258));
+        m.set_used(300, true);
+        assert!(!pass(m.addr(), 256));
+        m.set_used(300, false);
+        map_read::set_field(m.addr(), id_registry::proposed::FREE, 256);
+        assert!(!pass(m.addr(), 1));
+        assert_eq!(state(), [257, BLOCK_LAST, 256]);
+    }
 }

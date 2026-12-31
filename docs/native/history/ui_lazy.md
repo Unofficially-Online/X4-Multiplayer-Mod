@@ -135,6 +135,12 @@ sector asks at its own times: 40351 against 40349 for one ware of one yard. No o
 simulation's note gives; the simulation's own calls write it, and so does a price asked inside a replayed trade update.
 Status: `note=<menus>/<simulation>/<other threads>/<map>`; in a row `a2` is the build's id, `state` the wares noted.
 
+`notes=<first step>/<changed>/<sum>` compares the notes themselves: of the last 1,800 steps that are over, how many times
+the simulation changed a build's note (a ware added, or taken out), and their sum. Two clients' rows with the same first step
+are equal; one who joined or loaded within these steps is not until the next ones. It sees what X4's writer does; a note
+that goes away with its build is not in it. While sectors have owners only the owner of a yard's sector writes there, so it
+says nothing then.
+
 ## The table of the wares a container needs (25 Dec)
 
 MEASURED: with the note held, a game in which one player's PC alone asked 22 yards every half second for the wares they
@@ -174,7 +180,8 @@ at least every minute or so), the scripts' property (0xd0753d) and the map's dra
 
 So a player with one of these menus open is the first who asks, on their client alone. When a price is set before the
 others have asked, that client keeps the number of the old prices until X4 forgets it again. MEASURED in three games of
-0.29.3 without a new price (a menu open on one client, eleven payouts): the number never moved, and nothing parted. What goes by it: whether an offer gets the money it wants, and X4's
+0.29.3 without a new price (a menu open on one client, eleven payouts): the number never moved, and nothing parted.
+What goes by it: whether an offer gets the money it wants, and X4's
 script that pays a player what a station has above it, so the player's account parts.
 
 0x425260 is the eighth target (`money`). A kept number is the answer for everybody, as in X4. While it is forgotten, a

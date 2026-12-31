@@ -259,18 +259,22 @@ fn complete(t: Tables) -> bool {
         bullet.index = index;
         previous = Some(bullet.zone);
     }
-    let keys = nav_capture::capture_keys(t);
+    let keys = state::JOIN_WORLD_WALK_ONLY.get() != 0 || nav_capture::capture_keys(t);
     mark(c"keys");
-    let ok = keys && path_capture::capture_path(t);
+    let ok = keys && (state::JOIN_WORLD_SKIP_PATH.get() != 0 || path_capture::capture_path(t));
     mark(c"path");
     ok
 }
 
 /// Capture at the stop of step T. Even after a failed walk the workers must finish writing into the table.
+/// Own snap's walk-only capture starts no worker and takes no main-thread section.
 pub fn world(t: Tables, now: f64) -> bool {
     begin();
     c::capture_now.set(now);
     c::reset_bullets_c();
+    if state::JOIN_WORLD_WALK_ONLY.get() != 0 {
+        return walk::objects(t, now) && complete(t);
+    }
     start(t);
     let walked = walk::objects(t, now);
     if walked {

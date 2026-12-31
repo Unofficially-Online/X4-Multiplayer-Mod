@@ -90,6 +90,8 @@ pub struct State {
     pub assigned: Cell<u64>,
     /// Identities retired.
     pub retired: Cell<u64>,
+    /// Objects made anew under an ID that took over its row of the world's sum.
+    pub rows_again: Cell<u64>,
     /// Notes of objects gone by the boundary.
     pub transient: Cell<u64>,
     /// Notes of objects that are not Components.
@@ -197,6 +199,7 @@ pub static STATE: State = State {
     frames: Cell::new(0),
     assigned: Cell::new(0),
     retired: Cell::new(0),
+    rows_again: Cell::new(0),
     transient: Cell::new(0),
     other: Cell::new(0),
     excluded: Cell::new(0),

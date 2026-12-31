@@ -101,6 +101,11 @@ pub fn frame(out: &mut [u8]) -> i32 {
     row.end()
 }
 
+/// The object at `object` is there, and in no sector one PC decides for: its builds are that PC's own.
+pub fn exists(object: usize) -> i32 {
+    i32::from(object != 0 && !crate::perf::sector_owner::object_left_out(object))
+}
+
 /// Identity and existence as at the take: a dead object leaves X4's map, and the created identities, later on one PC
 /// than on another. Then remember even a term skipped during catch-up.
 fn build_term(index: u32, tick: u64) -> Option<u64> {
@@ -109,7 +114,8 @@ fn build_term(index: u32, tick: u64) -> Option<u64> {
     if class == super::types::KEY_NONE {
         c::unkeyed.set(c::unkeyed.get().wrapping_add(1));
     }
-    if c::join_here(index) == 0 {
+    // One PC's own at the take (`exists`) or by now, in the same step on every PC.
+    if c::join_here(index) == 0 || c::join_owned(index) != 0 {
         c::gone.set(c::gone.get().wrapping_add(1));
         return None;
     }

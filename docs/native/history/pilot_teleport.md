@@ -141,10 +141,12 @@ Where the player may sit they say `leave_control_position` first (`0x11336b0`: `
 Player 1's half is in pilot_foot.md. A story owned by slot k runs in slot k's scope, so there both meant P_k: connected by
 X4 (stop 222, or 185 at the scope's end), or stood up behind the seat module's back.
 
-Both are taken over for P_k and only noted (story.h). At the head of the next step, on every client alike and whether slot
-k's PC is there or not: the bodies parked, slot k out of its seat as the get-up key does it, then `0x55b840` itself for P_k,
-in its scope, with the source connection and the guard of the room entry (`ptele_enter_room`). So the room's own events are
-player 1's, and there is no teleport event. In a suit: the board, as a teleport into that room would do it (that one does
+Both are taken over for P_k (story.h). On foot the move is done at once: `0x55b840` itself for P_k, in its scope, with the
+source connection and the guard of the room entry (`ptele_enter_room`). So the room's own events are player 1's, there is no
+teleport event, and a talk that the same block of the script begins finds the player there. From a seat both are only noted:
+at the head of the next step, on every client alike and whether slot k's PC is there or not, the bodies are parked, slot k
+gets out of its seat as by the get-up key, and then the move. A script that begins a talk in the same block finds that player
+one step too early, still in their seat. In a suit: the board, as a teleport into that room would do it (that one does
 raise the teleport's event, a difference by name). A move that cannot be done yet waits 200 steps; then, and when the room
 is gone, the player stays where they are and the session goes on. Status `story=installed/asked/moved/boarded/left`; the
 rows PILOT_TELEPORT name each with `story:done` or why it was left.

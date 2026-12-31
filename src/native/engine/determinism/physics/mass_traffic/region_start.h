@@ -3,6 +3,17 @@
  * on one client. Here the byte stays 0 from one join to the next; the join starts the pass of its tick, with
  * X4's conditions, on the stride's ticks. A pass that began while the byte was held is counted and loud. */
 
+/* perf/sector_owner/region_rests.rs: X4 lets no pass run for two frames when a region is new, and where sectors have owners
+ * a region may be new on one PC alone. A pass that is due ends that rest there, so it runs on every PC. */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_region_pass_due(void *manager);
+#else
+static void x4sown_region_pass_due(void *manager) {
+    (void)manager;
+}
+#endif
+static void (*mt_region_due_test)(void *manager);
+
 static void mt_region_start(uint64_t tick) {
     mt_pass *const p = &mt_region;
     unsigned char *const task = mt_task(p);
@@ -24,12 +35,16 @@ static void mt_region_start(uint64_t tick) {
         LeaveCriticalSection(lock);
         return;
     }
-    memcpy(&work, task + MT_REGION_WORK, sizeof(work));
-    memcpy(&removals, task + MT_REGION_REMOVALS, sizeof(removals));
     memcpy(&suspended, task + MT_REGION_SUSPENDED, sizeof(suspended));
     memcpy(&wake, task + MT_REGION_WAKE, sizeof(wake));
     const unsigned stride = mt_stride_now();
-    if ((stride <= 1 || !(tick % stride)) && (work || removals) && !suspended) {
+    const int due = (stride <= 1 || !(tick % stride)) && !suspended;
+    if (due) {
+        (mt_region_due_test ? mt_region_due_test : x4sown_region_pass_due)(task);
+    }
+    memcpy(&work, task + MT_REGION_WORK, sizeof(work));
+    memcpy(&removals, task + MT_REGION_REMOVALS, sizeof(removals));
+    if (due && (work || removals)) {
         p->held = 0;
         mt_region_own_only = 0;
         started = 1;

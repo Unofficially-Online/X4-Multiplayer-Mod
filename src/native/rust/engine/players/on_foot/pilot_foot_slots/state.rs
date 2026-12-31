@@ -48,7 +48,7 @@ pub struct State {
     pub dock_getups: AtomicI64,
     /// Ships found docked by a container above them (stored in a carrier).
     pub dock_inside: AtomicI64,
-    /// Left-over dock connections without a docking bay above.
+    /// Left-over dock connections and docking controllers without a docking bay above.
     pub dock_leftovers: AtomicI64,
     /// Seat changes into another ship of the slot's faction.
     pub reseats: AtomicI64,

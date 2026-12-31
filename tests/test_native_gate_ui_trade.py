@@ -214,6 +214,63 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(values(g.stock_calls), [])
 
 
+class ReferenceTests(unittest.TestCase):
+    """X4's menus pass a ship or a station as a plain number, and that number is each PC's own when sectors have owners."""
+    # On the other PC station 300 is 301 and ship 200 is 201, under the same keys.
+    ELSEWHERE = '''
+      for own,there in pairs({['300']='301',['200']='201'}) do KNOWN[there]=KNOWN[own];KNOWN[own]=nil;OWNERS[there]=OWNERS[own] end
+      local data=env.GetComponentData
+      env.GetComponentData=function(id,key) if key=='money' and DEC(id)=='301' then return 100 end;return data(id,key) end
+      OFFERS['301']=OFFERS['300'];SLOT_SHIPS={['100']=1,['201']=2}
+      gate.ui_replay_resolve=function(h) for d,key in pairs(KNOWN) do if key==h:sub(17,24) then return d end end;return nil,'gone' end'''
+    CALLS = (("env.TransferPlayerMoneyTo(1000,300)", 'TransferPlayerMoneyTo(1000;id:301)'),
+             ("env.TransferMoneyToPlayer(50,300)", 'TransferMoneyToPlayer(50;id:301)'),
+             ("env.SetContainerWarePriceOverride(300,'ore',true,12.5)", 'SetContainerWarePriceOverride(id:301;ore;true;12.5)'),
+             ("env.ClearContainerWarePriceOverride(300,'ore',true)", 'ClearContainerWarePriceOverride(id:301;ore;true)'),
+             ("env.SetContainerStockLimitOverride(300,'ore',100)", 'SetContainerStockLimitOverride(id:301;ore;100)'),
+             ("env.ClearContainerStockLimitOverride(300,'ore')", 'ClearContainerStockLimitOverride(id:301;ore)'),
+             ("env.SetMinBudget(300,1000)", 'SetMinBudget(id:301;1000)'),
+             ("env.SetMaxBudget(300,1500)", 'SetMaxBudget(id:301;1500)'),
+             ("env.SetVirtualCargoMode(200,true,-1)", 'SetVirtualCargoMode(id:201;true;-1)'),
+             ("env.AddTradeToShipQueue(make_id('9001'),200,10,true)", 'AddTradeToShipQueue(id:9001;id:201;10;true)'))
+
+    def test_a_number_means_the_same_thing_on_a_pc_that_has_another_number_for_it(self):
+        named = {re.match(r'env[.](\w+)', call).group(1) for call, _ in self.CALLS}
+        lua, _ = client()
+        self.assertEqual(named, set(lua.eval('X4LAN_UI_TRADE.GLOBALS').values()) - {'SignalObject'})
+        for call, there in self.CALLS:
+            with self.subTest(call=call):
+                lua, g = client()
+                pushed = captured(lua, g, 2, call)
+                self.assertEqual(len(pushed), 1, values(g.logs))
+                other, h = client()
+                other.execute(f"{self.ELSEWHERE};S=trade_session(1);DUE={{[50]='2:{pushed[0][1]}:{pushed[0][2]}'}};S.apply(50)")
+                self.assertEqual(values(h.stock_calls), [there + '@x4lan_player2'], values(h.logs))
+
+    def test_the_station_of_an_offer_is_no_number_either(self):
+        lua, g = client()
+        lua.execute("local stock=env.GetTradeData;env.GetTradeData=function(o) local t=stock(o);t.station=300;return t end")
+        pushed = captured(lua, g, 2, "env.AddTradeToShipQueue(make_id('9001'),200,10,true)")
+        other, h = client()
+        other.execute(f"{self.ELSEWHERE};S=trade_session(1);DUE={{[50]='2:{pushed[0][1]}:{pushed[0][2]}'}};S.apply(50)")
+        self.assertEqual(values(h.stock_calls), ['AddTradeToShipQueue(id:9001;id:201;10;true)@x4lan_player2'], values(h.logs))
+
+    def test_what_no_other_pc_can_name_is_refused_where_it_was_clicked(self):
+        lua, g = client()
+        self.assertEqual(len(captured(lua, g, 2, 'env.TransferPlayerMoneyTo(1000,31337)')), 1)   # the numbers are alike: as it was
+        lua, g = client()
+        lua.execute('gate.split_attention_state=function() return 2,7 end')
+        self.assertEqual(captured(lua, g, 2, 'env.TransferPlayerMoneyTo(1000,31337)'), [])
+        self.assertTrue(any('UI_REPLAY_REFUSED what=TransferPlayerMoneyTo' in line for line in values(g.logs)))
+
+    def test_an_amount_stays_a_number(self):
+        lua, g = client()
+        pushed = captured(lua, g, 2, 'env.TransferPlayerMoneyTo(300,300)')
+        lua.execute(f"args=X4LAN_UI_REPLAY_CORE.decode_call(('{pushed[0][2]}'):sub(3),S.ctx)")
+        self.assertEqual(lua.eval('args[1]'), 300)
+        self.assertEqual(lua.eval('type(args[2])'), 'cdata')
+
+
 class ExchangeMenuTests(unittest.TestCase):
     def test_the_exchange_menu_reads_its_wares_again_once_its_virtual_cargo_modes_landed(self):
         # the game of 7 Dec 2026: the ware exchange menu read its list before the replayed SetVirtualCargoMode had run

@@ -6,7 +6,8 @@
 //! save writes a warp's destination as a position and an angle, so the joiner's rebuilt rotation was an ulp
 //! off. The capture takes the destination transform of every pending WarpEvent of a keyed source with its
 //! place among that source's warps; the admission writes the session's into the joiner's event at the same
-//! place (first the warps the boot event hold keeps, then those still in the source's tree). Every X4 read
+//! place (first the warps the boot event hold keeps, then those still in the source's tree). A connection whose ID
+//! is one PC's own (with sectors that have owners: all made in play) goes by its place at its owner. Every X4 read
 //! goes through the join's reader. Kept C, reached by import: the switches and every counter (the JOIN status
 //! row reads them by name), the boot event hold's warps (session/join), the event queue's header,
 //! join_poke, join_object.
@@ -19,6 +20,8 @@ use super::c_api::{self, Tables};
 use super::events_capture;
 use super::records::*;
 use super::x4_needs::*;
+use crate::determinism::creation::runtime_ids::routes_resolve;
+use crate::determinism::creation::world_created::reads_guard;
 
 /// The most events of one source's tree walked.
 const WARP_EVENTS: u64 = 4096;
@@ -60,6 +63,21 @@ pub fn conn_npc(o: Address) -> bool {
 /// Each U::Connection of a component, bucket by bucket along each ring; `visit` false stops (C's
 /// join_conn_walk). The count, or -1 on a broken container.
 pub fn conn_walk(component: Address, visit: &mut dyn FnMut(Address) -> bool) -> c_long {
+    conn_walk_places(component, &mut |conn, _| visit(conn))
+}
+
+/// In the name of a connection that goes by its place: no ID has this bit.
+const BY_PLACE: u64 = 1 << 63;
+
+/// The name of the connection `conn` at `place` (`conn_walk_places`). What X4 made it of is in it, too: when a save has one tie
+/// less than the ring had, the next one is not taken for it.
+fn place_name(conn: Address, place: u64) -> u64 {
+    let made_of = object_at(conn.offset(CONN_TEMPLATE)).map_or(0, reads_guard::record_name);
+    BY_PLACE | (made_of ^ made_of >> 32) << 39 >> 1 | place
+}
+
+/// `conn_walk`, and `visit` gets each connection's place, too: the bucket above bit 32, then the number in the ring from 1 on.
+fn conn_walk_places(component: Address, visit: &mut dyn FnMut(Address, u64) -> bool) -> c_long {
     let reader = c_api::reader();
     if component.is_null() {
         return -1;
@@ -110,7 +128,7 @@ pub fn conn_walk(component: Address, visit: &mut dyn FnMut(Address) -> bool) -> 
                     return -1;
                 }
                 seen += 1;
-                if !visit(conn) {
+                if !visit(conn, ((k.value() - b.value()) as u64 / CONN_BUCKET as u64) << 32 | n) {
                     return seen;
                 }
                 let Some(next) = pointer(node) else {
@@ -127,8 +145,23 @@ pub fn conn_walk(component: Address, visit: &mut dyn FnMut(Address) -> bool) -> 
     seen
 }
 
+/// The name the connection `conn` of the component `owner` goes by in a record: its ID (`id`), where every PC gave it that
+/// one. With sectors that have owners each PC gives ties numbers of its own list, and the joiner's load gives them others
+/// again: then it is its place at its owner, which is the same everywhere.
+fn conn_name(conn: Address, owner: Address, id: u64) -> u64 {
+    if !routes_resolve::is_own(id) {
+        return id;
+    }
+    let mut name = 0;
+    conn_walk_places(owner, &mut |own, place| {
+        name = if own == conn { place_name(conn, place) } else { 0 };
+        own != conn
+    });
+    name
+}
+
 /// A connection's owner as a portable ID (0: none) and its ID (C's join_conn_key; the ID only matters with
-/// an owner).
+/// an owner). The ID: see `conn_name`.
 fn conn_key(conn: Address) -> (u64, u64) {
     let reader = c_api::reader();
     if !conn_is(conn) {
@@ -141,7 +174,7 @@ fn conn_key(conn: Address) -> (u64, u64) {
         return (0, id);
     };
     match reader.read::<u64>(owner.offset(8)) {
-        Some(runtime) if runtime != 0 => (c_api::portable_key(runtime), id),
+        Some(runtime) if runtime != 0 => (c_api::portable_key(runtime), conn_name(conn, owner, id)),
         _ => (0, id),
     }
 }
@@ -209,15 +242,21 @@ pub fn capture_conn(t: Tables) {
     t.set_conn_count(k as u32);
 }
 
-/// The joiner's connection `id` of the object with portable ID `owner`; NULL when none (C's join_conn_find).
+/// The joiner's connection with the ID or the place `id` (`conn_name`) of the object with portable ID `owner`; NULL when
+/// none (C's join_conn_find).
 fn conn_find(mine: Tables, owner: u64, id: u64) -> Address {
     let reader = c_api::reader();
     let runtime = c_api::runtime_of(mine, owner);
     let o = if runtime != 0 { c_api::object(runtime) } else { Address::NULL };
     let mut hit = Address::NULL;
     if !o.is_null() {
-        conn_walk(o, &mut |conn| {
-            if reader.read::<u64>(conn.offset(CONN_ID)) == Some(id) {
+        conn_walk_places(o, &mut |conn, place| {
+            let is_it = if id & BY_PLACE == 0 {
+                reader.read::<u64>(conn.offset(CONN_ID)) == Some(id)
+            } else {
+                place_name(conn, place) == id
+            };
+            if is_it {
                 hit = conn;
                 return false;
             }

@@ -14,10 +14,11 @@ use super::rows_write::{CallRow, call_row_write};
 use super::state::{STATE, stage_set};
 use super::types::{
     CLASS_SECTOR, Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Motion, Outcome, PART_STATIC_POSE_OFF,
-    REFCOUNT_OFF, REFSTATE_OFF, SITE_AVOID, SITE_DOCK, SITE_ROUTE, SITE_TARGET_POINT, SITE_WALK_END_VEL,
-    SITE_WALK_VEL, SPACE_BOX_OFF,
+    REFCOUNT_OFF, REFSTATE_OFF, SITE_AVOID, SITE_DOCK, SITE_LET_GO, SITE_ROUTE, SITE_TARGET_POINT,
+    SITE_WALK_END_VEL, SITE_WALK_VEL, SPACE_BOX_OFF,
 };
 use crate::perf::picture::tripwire;
+use crate::perf::pipe_path::{drawn, early};
 use crate::presentation::render::render_display;
 
 /// The gate's boot phase of admitted frames (C's `boot_phase != 3`: outside).
@@ -59,15 +60,15 @@ pub fn is_on() -> bool {
     STATE.active.load(Ordering::SeqCst) != 0
 }
 
-/// X4's own call on the call's arguments: its result.
+/// X4's own call on the call's arguments: its result (a helper of an early pass: from X4's own places).
 fn native(context: &Context, call: &Call) -> Address {
-    match context.native {
+    drawn::with_own_places([call.a, call.b], || match context.native {
         NativeFn::Hier(func) => c_api::hier_call(func, call),
         NativeFn::Frame { func, vel, include_vel } => {
             c_api::frame_call(func, call, vel, include_vel);
             call.out
         }
-    }
+    })
 }
 
 /// Count `counter`, set the outcome and keep X4's call.
@@ -637,7 +638,7 @@ fn in_joined_pass(context: &Context) -> bool {
         return false;
     }
     let view = context.tls.offset(x4::data::thread_state::VIEW_SELECTOR).read::<u32>();
-    view == Some(0)
+    early::helper(view)
 }
 
 /// Resolves target frame `b`: on `site >= SITE_DOCK`, maps NULL `b` (single-link local transform) to `a`'s
@@ -660,6 +661,10 @@ fn resolve_target_b_with(
 
 /// One call of a site (C's ptf_call_core): the result X4's caller gets, and what was done in `outcome`.
 pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Address {
+    drawn::asked([call.a, call.b]);
+    if call.site == SITE_LET_GO {
+        return keep_native(context, call, outcome, Outcome::OUTSIDE, &STATE.counts.outside);
+    }
     let route = is_route(call);
     // A call of the walk's sites from inside a route/dock/avoid site's walk.
     let nested = c_api::dock_depth() != 0;
@@ -672,7 +677,7 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
             return keep_native(context, call, outcome, Outcome::OUTSIDE, &STATE.counts.outside);
         }
         let view = context.tls.offset(thread_state::VIEW_SELECTOR).read::<u32>();
-        let counter = if view == Some(0) { &OUTSIDE_COMPOSED } else { &OUTSIDE_COMPOSED_VIEW };
+        let counter = if early::helper(view) { &OUTSIDE_COMPOSED } else { &OUTSIDE_COMPOSED_VIEW };
         counter.fetch_add(1, Ordering::SeqCst);
     }
     if tripwire::armed() {
@@ -802,14 +807,14 @@ fn helper_time(class: u32, tls: Address, manager: Address) -> Option<f64> {
     }
     if class == c_api::pass_class()
         && !tls.is_null()
-        && tls.offset(thread_state::VIEW_SELECTOR).read::<u32>() == Some(0)
+        && early::helper(tls.offset(thread_state::VIEW_SELECTOR).read::<u32>())
     {
         return pass_time(manager);
     }
     if mode == Mode::ALL_OUTSIDE && !tls.is_null() {
         let time = tls.offset(thread_state::GAME_TIME).read::<f64>().filter(|t| t.is_finite())?;
         let view = tls.offset(thread_state::VIEW_SELECTOR).read::<u32>();
-        let counter = if view == Some(0) { &OUTSIDE_COMPOSED } else { &OUTSIDE_COMPOSED_VIEW };
+        let counter = if early::helper(view) { &OUTSIDE_COMPOSED } else { &OUTSIDE_COMPOSED_VIEW };
         counter.fetch_add(1, Ordering::SeqCst);
         return Some(time);
     }
@@ -904,7 +909,9 @@ fn part_pose_should_divert(
     if mode == Mode::OBSERVE {
         return false;
     }
-    nested || (is_pass && view == Some(0)) || (mode == Mode::ALL_OUTSIDE && (!tls_present || view == Some(0)))
+    nested
+        || (is_pass && early::helper(view))
+        || (mode == Mode::ALL_OUTSIDE && (!tls_present || early::helper(view)))
 }
 
 /// Site 23 (`part_pose`: `0x74c545 -> 0x74ccb0`): return deterministic static `part + 0xf0` instead of the
@@ -1102,16 +1109,16 @@ mod tests {
     use crate::determinism::navigation::path_transforms::chains_read::{Chain, ChainObject};
     use crate::determinism::navigation::path_transforms::types::{
         AVOID_WALK_PATCHES, AVOID_WALKS, COMMON_ANCESTOR_RVA, Call, IDENTITY, Matrix, Mode, PAGE_BYTES,
-        PART_POSE_RVA, SITE_AVOID, SITE_CALLS, SITE_COMMON_ANCESTOR, SITE_DOCK, SITE_FORMATION,
+        PART_POSE_RVA, SITE_AVOID, SITE_CALLS, SITE_COMMON_ANCESTOR, SITE_DOCK, SITE_FORMATION, SITE_LET_GO,
         SITE_PART_POSE, SITE_ROUTE, SITE_SPACE_BOX, SITE_TARGET_POINT, SITE_WALK_END_VEL, SITE_WALK_OBJ,
         SITE_WALK_VEL, SITES, SPACE_BOX_RVA, STUBS_BYTES, SiteTarget, WALK_OBJ_RVA,
     };
 
-    /// All 29 redirected sites have valid indexing, expected call targets, unique names, non-overlapping 5-byte
+    /// All 31 redirected sites have valid indexing, expected call targets, unique names, non-overlapping 5-byte
     /// call spans, fit inside the stubs page, and all 9 inline live-parent patches fit inside 16-byte CAS blocks.
     #[test]
-    fn twenty_nine_sites_have_valid_indexing_and_non_overlapping_pins() {
-        assert_eq!(SITES, 29);
+    fn thirty_sites_have_valid_indexing_and_non_overlapping_pins() {
+        assert_eq!(SITES, 31);
         assert_eq!(SITE_CALLS.len(), SITES);
         assert_eq!(SITE_FORMATION, 4);
         assert_eq!(SITE_ROUTE, 5);
@@ -1124,6 +1131,7 @@ mod tests {
         assert_eq!(SITE_PART_POSE, 23);
         assert_eq!(SITE_WALK_OBJ, 24);
         assert_eq!(SITE_COMMON_ANCESTOR, 26);
+        assert_eq!(SITE_LET_GO, 30);
         assert_eq!(AVOID_WALKS, 9);
         assert_eq!(AVOID_WALK_PATCHES.len(), AVOID_WALKS);
         // SplineCalculator::Run (4..6) and convert_path_point (7..8) inline hops each lie within one 16-byte block.
@@ -1168,6 +1176,8 @@ mod tests {
             (26, "fca_between", 0xe8a520, SiteTarget::CommonAncestor, COMMON_ANCESTOR_RVA),
             (27, "fca_transform", 0xe8a94b, SiteTarget::CommonAncestor, COMMON_ANCESTOR_RVA),
             (28, "fca_space", 0xe9487f, SiteTarget::CommonAncestor, COMMON_ANCESTOR_RVA),
+            (29, "wave_part", 0xede103, SiteTarget::PartPose, PART_POSE_RVA),
+            (30, "let_go", 0xe94cc2, SiteTarget::Frame, 0x3df3f0),
         ];
         for (idx, name, rva, target, target_rva) in expected_sites {
             assert_eq!(SITE_CALLS[idx].name, name);

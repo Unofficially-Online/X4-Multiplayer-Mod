@@ -24,3 +24,5 @@ mod table_mask;
 mod thread_time;
 mod types;
 mod worker_track;
+
+pub(crate) use passes_hold::running as passes_run;

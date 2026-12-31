@@ -497,6 +497,7 @@ static int join_admit(void) {
                         1); /* its first census (T+1) whole, as the saver's (world_record_write) */
     InterlockedExchange(&join_parse_on, 0);
     join_parse_restore(); /* the load is over: the parser native again */
+    x4sown_filed_end();   /* and new numbers of orders and trades are X4's again */
     join_sref_load_end();
     if (join_rx.created_failures ||
         InterlockedCompareExchange64(&join_rx.mapped_saved, 0, 0) +
@@ -600,7 +601,8 @@ static int join_admit(void) {
     }
     x4v3r_joined(join_rx.t.gate.tick); /* as the session after T */
     x4vis_join_even(join_rx.t.gate.tick);
-    x4own_join_end(join_rx.t.gate.tick);
+    x4sown_join_admitted(join_rx.t.gate.flags); /* sectors have owners */
+    x4own_join_end(join_rx.t.gate.tick);        /* they have none (own_numbers/evened.rs) */
     join_even_rows(join_rx.t.gate.tick, 1);
     join_rx.based = 1;
     join_rx.skip_dt = 1;

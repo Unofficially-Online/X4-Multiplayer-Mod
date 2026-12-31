@@ -452,6 +452,41 @@ TERRAN_START = '''<?xml version="1.0" encoding="utf-8"?>
  </add>
 </diff>
 '''
+ENVOY = 'x4ep1_gamestart_dlc_mini_02'
+GS_ENVOY = GS_TERRAN1.split('      <cues>')[0].replace('GS_Terran1', 'GS_DLC_Mini_02').replace(
+    'x4ep1_gamestart_terran1', ENVOY).replace('Terran_Shared', 'DLC_Mini_02').replace(
+    '      </actions>', '        <create_ship name="$Ship" macro="macro.ship_tst_s_scout_01_a_macro" zone="player.zone"/>\n      </actions>') + (
+    '    </cue>\n  </cues>\n</mdscript>\n')
+# The Envoy's shape: a root cue every game runs, and further in the step that begins the story for its own start alone.
+STORY_ENVOY = '''<?xml version="1.0" encoding="utf-8"?>
+<mdscript name="Story_Unbihexium" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+    <cue name="Start" namespace="this">
+      <conditions>
+        <event_universe_generated/>
+      </conditions>
+      <cues>
+        <cue name="GS_Case" module="x4ep1_gamestart_dlc_mini_02">
+          <conditions>
+            <event_cue_completed cue="Start"/>
+          </conditions>
+        </cue>
+        <cue name="Other_Case" module="x4ep1_gamestart_terran1">
+          <conditions>
+            <check_value value="player.module != 'x4ep1_gamestart_dlc_mini_02'"/>
+          </conditions>
+        </cue>
+        <cue name="End">
+          <actions>
+            <signal_cue cue="md.Setup_DLC_Mini_02.Activate_Envoy"/>
+            <cancel_cue cue="GS_Case"/>
+          </actions>
+        </cue>
+      </cues>
+    </cue>
+  </cues>
+</mdscript>
+'''
 CADET = {'extension': 'ego_dlc_terran', 'file': 'gs_terran1.xml', 'script': 'GS_Terran1', 'cue': 'Start'}
 T1 = 'x4ep1_gamestart_terran1'
 
@@ -462,6 +497,18 @@ def terran_data(folder):
     for name, text in ((libraries / 'ego_dlc_terran/libraries/gamestarts.xml', TERRAN_START),
                        (scripts / 'ego_dlc_terran/md/gs_terran1.xml', GS_TERRAN1),
                        (scripts / 'ego_dlc_terran/md/story_yaki.xml', STORY_YAKI)):
+        name.parent.mkdir(parents=True, exist_ok=True)
+        name.write_text(text, encoding='utf-8')
+    return stock.gamestarts.Catalog(libraries, scripts)
+
+
+def envoy_data(folder):
+    """terran_data and, in the same shape, the Envoy Pack's start, its script and its story."""
+    terran_data(folder)
+    libraries, scripts = stock.stock_tree(folder)
+    for name, text in ((libraries / 'ego_dlc_mini_02/libraries/gamestarts.xml', TERRAN_START.replace(T1, ENVOY)),
+                       (scripts / 'ego_dlc_mini_02/md/gs_dlc_mini_02.xml', GS_ENVOY),
+                       (scripts / 'ego_dlc_mini_02/md/story_unbihexium.xml', STORY_ENVOY)):
         name.parent.mkdir(parents=True, exist_ok=True)
         name.write_text(text, encoding='utf-8')
     return stock.gamestarts.Catalog(libraries, scripts)
@@ -582,6 +629,24 @@ class StoryCopyTests(unittest.TestCase):
         own = self.spec('war_start', 3, {2: T1, 3: T1}, [2, 3], mode='factions')
         self.assertEqual({e['faction'] for k in '23' for e in own['slots'][k]['plots']} , {'x4lan_player2', 'x4lan_player3'})
         self.assertEqual([e['faction'] for e in own['slots']['3']['plots']], ['x4lan_player3', 'x4lan_player3'])
+
+    def test_the_envoy_of_a_friend_begins_in_a_game_of_another_start(self):
+        """The Envoy Pack's start: its story is a script of its own, begun by a step X4 runs for the game's start alone."""
+        self.catalog = envoy_data(Path(self.dir.name) / 'envoy')
+        for base in ('war_start', ENVOY):
+            slot = self.spec(base, 2, {2: ENVOY}, [2])['slots']['2']
+            self.assertEqual([(e['id'], e['copy']) for e in slot['plots']], [('story', 'GS_DLC_Mini_02_P2'), ('envoy', 'Story_Unbihexium_P2')])
+            cues = {c.get('name'): c.attrib for c in copy_tree(slot['plots'][1], self.catalog.scripts).iter('cue')}
+            self.assertEqual(cues['GS_Case'], {'name': 'GS_Case'})   # with module= X4 would run it in a game of that start only
+            self.assertEqual(cues['Other_Case']['module'], T1)       # another start's step stays another start's
+            self.assertNotIn('add_licence', [e.tag for e in copy_tree(slot['plots'][1], self.catalog.scripts).iter()])   # X4's own script gives them
+        own = self.spec('war_start', 2, {2: ENVOY}, [2], mode='factions')['slots']['2']['plots'][1]
+        end = next(c for c in copy_tree(own, self.catalog.scripts).iter('cue') if c.get('name') == 'End').find('actions')
+        self.assertEqual([(e.tag, e.attrib) for e in end][1:3], [('add_licence', {'faction': 'faction.x4lan_player2', 'licencefaction': f'faction.{f}',
+                                                                                  'type': 'envoy_access'}) for f in ('ministry', 'argon')])
+        self.assertEqual([e.tag for e in end], ['signal_cue', 'add_licence', 'add_licence', 'cancel_cue'])
+        alone = self.spec('war_start', 2, {2: ENVOY}, [2], {2: 'world,envoy'})
+        self.assertNotIn('plots', alone['slots']['2'])
 
     def test_three_players_on_the_session_start_each_with_its_story(self):
         """Slot 1 plays the base start's story by X4's own module rule (the stock scripts); slots 2 and 3 on the same

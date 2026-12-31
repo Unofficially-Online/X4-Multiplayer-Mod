@@ -81,7 +81,7 @@ static int lua_bulk_lane(lua_State *L) {
         return 1;
     }
     if (op && !strcmp(op, "status")) {
-        char out[640];
+        char out[960];
         int n = blane_status(out, sizeof(out));
         return bulk_lane_text(L, n ? out : NULL, n > 0 ? (size_t)n : 0u);
     }

@@ -149,6 +149,11 @@ fn flush_trampoline() -> Option<VoidFn> {
     hooks.page.address_at(STRIDE + BACK)?.as_c_fn()
 }
 
+/// Every call of X4's flush comes through our entry (Layer 2 is in).
+pub(crate) fn flush_is_ours() -> bool {
+    INSTALLED.load(Acquire) & BIT_FLUSH_ENTRY != 0 && flush_trampoline().is_some()
+}
+
 /// The flush changes X4's listener tables: under the event lock while a picture or UI helper job is in flight.
 #[inline]
 fn locked(flush: VoidFn) {

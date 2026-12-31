@@ -138,3 +138,57 @@ player in a fighter docked aboard counts for the fighter, as in X4). The same qu
 left. The site is ours from the first park on, too: a player who never took a ship can be the passenger. At the stop
 `hwp_installed` stays 1 when the site could not be put back, so the stop reports it.
 Not covered: a player who walks from a ship that rides a highway into a ship docked aboard it gives nothing back.
+
+## 2026-12-28: a scene is taken down while a player rides in the highway
+With shared sectors a PC looks at another player only near what is nobody's. When it stops, the highway that player rides falls below
+level 8 on that PC, and X4 takes its scene down (0x5ffb60): it lets every ship out (0x5f04a0), and each asks at once (slot 129)
+whether the scene's player is in the highway (HighwayScene slot 684). By our rule the answer was that player, so each went straight
+back into the scene, and then the scene lost its highway (READING, X4 9.00). MEASURED (hl40-loop, kit 0540): ship 16f8a1 hung
+in such a scene on PC 2 at its crossing in 2,735, could not be put where its owner told it, and the scripts of PC 1 alone heard that
+it left; the worlds parted in 2,742. Now that one question has no player for an answer while the highway's level is below 8. Without
+shared sectors every PC looks at every player, a highway with a player in it is at 8 or more, and nothing changes. Counters:
+`sown_tn_ended`, `sown_tn_gone` (perf/sector_owner/tunnels.rs).
+
+## 2026-12-29: the ships X4 puts into a tunnel came to another player's spot
+X4 fills the tunnel around its rider with ships of its own (0x5ef820 decides how many, 0x5f06b0 makes one). A new one comes 10 km
+before or behind the rider's spot, by its speed, and ends at once where that is outside the tunnel (READING, X4 9.00). Whose spot
+that is it asks with a call of its own (0x5f070e to 0x9fc6f0: what steers X4's player's ship along a way), which names no highway
+and was not among the fifteen. So the tunnel of a player 2 to 8 was filled around player 1's spot: with player 1 in no tunnel
+every ship ended in the step it was made, and with player 1 in another one it came to a place far from the rider and ended when
+0x5ef820 next looked (more than 10,050 m away and going). Such a rider saw no ships, and X4 made some in every step for nothing.
+With shared sectors it parted the worlds. MEASURED (loop3-0549f-c, kit 0549, three players): in step 3,134 all three PCs made the
+same small ship for a tunnel; on PC 1 it stayed, on PCs 2 and 3 X4 ended it at once (its row names nothing it hangs on, and it
+lived one step), so it had another ID there, its pilot was a person for the scripts of PC 1 alone in 3,135, and the numbers parted
+in 3,136. That it was player 1's spot that differed is an INFERENCE: his sector was worked out by his own PC, and no row holds the
+spot. Now that call has the rider of its own highway for an answer (`tunnel_rider.rs`, in Rust alone), as the other fifteen.
+With nobody there the answer is nothing, unless X4's own player is aboard a ship there that is not his own.
+The four other calls of 0x9fc6f0 in a scene (0x5eec7e, 0x5eeedf, 0x5ef0a9, 0x5f2233: the tunnel's look at the rider's speed, and
+where the scene stands) stay X4's.
+Counters, in the row of the pathing pass: `tu_asked`, `tu_other` (another answer than X4's), `tu_else` (and X4's player rode
+elsewhere then). The last one unlike between two PCs is what parted that game.
+
+## 2026-12-29: a ship that crosses was put back into the tunnel's scene
+With shared sectors a ship that goes from an owned sector into one that is everybody's crosses on every PC in one step. It leaves its
+tunnel's scene first, then it is hung into the zone its owner told, then its state goes in (session/own_snap/scene_of.h). On a PC
+where it had been in another zone still, that zone was the tunnel with the rider, and X4 hands a ship that comes into such a
+tunnel to the scene at once. So it crossed out of the scene there: X4 told no script that it had left the tunnel, and in the next
+tunnel the scene's controller stayed in front of its own.
+MEASURED in three ring games of three that parted by the script which follows the ships around a player (npc_instantiation:
+OnRemoveSmallObject, StopTrackingObject and RemoveNPCs once more on the owner's PC alone):
+- loop2-0550h-asks (two players, 1,131): ship 83628 crossed in 1,046 from 83bae to 27f1b. PC 1 `hung=-1 sits=2b0b398`, the scene's
+  class; the scripts of PC 2 alone heard that it had left; in 1,100 and in 1,164 PC 1 had the same place and speed for it, in the
+  scene's controller, and PC 2 had it on its way. `sown_tn_taken` 2|0, `sown_tn_crossed` 0|1.
+- loopb-rehearse4-0547h (two players, 1,274): the same ship crossed in 1,257, the same row.
+- one2one-loop3b-d (three players on the owner's two PCs, 783): ship 4ddb6 crossed in that step from 1f115 to a8437, the same row on
+  PCs 1 and 3.
+That it was X4's hand-over behind the hanging is READING: the counter of ships that left a scene before their crossing stayed 0 there,
+and the ship lay in one right behind that. Now it leaves the scene once more before its state goes in. Counter: `sown_tn_again`.
+What the script heard in 1,131 and 1,274, 85 and 17 steps later, is not known; the ship was another one on each PC by then.
+
+## 2026-12-29: a tunnel gets no ship while its sector stands
+Between the hand-over of a sector and its opening the PCs compare what is in it, and the small traffic makes no ship there (craft,
+`gives_none`). A tunnel's filling was not asked, and only the PCs that show the tunnel make its ships. MEASURED (loop3-0562-newborn,
+kit 0562, three players): in 94f, handed over in 4,004, PC 2 lacked five ships PCs 1 and 3 had made from 4,018 on, and the sector had one
+turn more. Now both calls of 0x5f06b0 (0x5efa70 as the tunnel opens, 0x5f01ed later) go through `tunnel_fills.rs`, which makes none
+while the highway's sector stands. X4 fills the tunnel at its next pass behind the opening. Counters: `sown_cf_fills`,
+`sown_cf_unfilled`.

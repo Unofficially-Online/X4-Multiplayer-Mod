@@ -77,7 +77,19 @@ static void ul_cargo(void *container, double now, uint64_t force) {
         }
     }
 }
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_trade_renew(uintptr_t station, uint64_t now);
+#else
+static int32_t x4sown_trade_renew(uintptr_t station, uint64_t now) {
+    (void)station;
+    (void)now;
+    return 0;
+}
+#endif
 static uint64_t ul_trade(void *container, uint64_t force, uint64_t a3, uint64_t a4) {
+    if (x4sown_trade_renew((uintptr_t)container, force)) { /* a script of an owned sector: told to every PC */
+        return 0;
+    }
     const uint64_t replayed_before = ul_replayed;
     if (ul_ui_query(UL_TRADE, container, force & 0xff, a3 & 0xff)) {
         return 0;
@@ -177,6 +189,7 @@ static void ul_map(void *behavior, void *ship) {
     ++ul_map_passed;
     ((ul_map_fn)(void *)ul_trampoline(UL_MAP))(behavior, ship);
 }
+#include "x4/ui_lazy/notes.h"
 /* A waiting build's note of the second since when it lacks each ware. X4 writes it whenever anybody asks a price,
  * and the price rises with that time: only the simulation's question writes it, the same on every client. */
 static void ul_note(void *build, void *wares, double now) {
@@ -184,7 +197,9 @@ static void ul_note(void *build, void *wares, double now) {
     memcpy(&bits, &now, 8);
     read_local((const unsigned char *)build + 8, &id, 8);
     if (!ul_ui_query(UL_NOTE, build, bits, id)) {
+        const uint64_t before = ul_note_is(build);
         ((ul_note_fn)(void *)ul_trampoline(UL_NOTE))(build, wares, now);
+        ul_note_wrote(id, before, ul_note_is(build), stats.issued);
     }
 }
 /* The table of the wares a container needs. The container's update drops every shortage whose ware is not in the

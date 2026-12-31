@@ -163,17 +163,33 @@ pub(crate) fn applied(count: usize) {
     APPLIED.fetch_add(count as u64, Relaxed);
 }
 
-/// The MoveWorker needs what the running UI move holds (the presentation scope's bytes, a UI listener): wait for the
-/// helper now, as slot 10 would. Nothing to do on another thread or without a job. Waiting never changes a result.
+/// The MoveWorker needs what the running UI move holds (the presentation scope's bytes, a UI listener)
+/// from a mid-operation join ((d) ui_delivery, (e) pilot_slots/scope, (f) hud_thread.h): never runs a UI
+/// move inline here; always waits cleanly with `pipe_events::LOCK` released.
 pub(crate) fn join_now() {
-    EARLY.fetch_add(u64::from(wait_here()), Relaxed);
+    EARLY.fetch_add(u64::from(wait_mid_operation()), Relaxed);
 }
 
-/// The wait itself; whether a UI move of this thread was still out. The caller may stand inside a post, whose wrapper
-/// holds the event lock (a player's scope entered for an event: `pilot_death`): the helper may need it to end.
+/// Mid-operation join at (d)/(e)/(f): releases `pipe_events::LOCK` and waits only (never steals inline).
+fn wait_mid_operation() -> bool {
+    let out = ui_thread::pending_here();
+    if out {
+        pipe_sound::turn::joining();
+        pipe_events::unlocked(ui_thread::drain_mid_operation);
+    }
+    out
+}
+
+/// Normal-place join ((c) before sound update): releases `pipe_events::LOCK` and joins or takes inline. The caller may
+/// stand inside a post, whose wrapper holds the event lock (a player's scope entered for an event: `pilot_death`): the
+/// helper may need it to end.
+/// Beside the camera (modes 3 and 4) no way there is known, but the reason is narrow: X4's drawing of the player's camera
+/// does post, 'camera entered / left' (0x982ac0 > 0x9829f0 > 0x97dff0), and no scope is entered for these two. A lock
+/// that is held here shows in no counter: the step stands.
 fn wait_here() -> bool {
     let out = ui_thread::pending_here();
     if out {
+        pipe_sound::turn::joining();
         pipe_events::unlocked(ui_thread::drain_if_pending);
     }
     out

@@ -257,3 +257,14 @@ Now the pilot notes which getting up it has waited for (of two players' the late
 (0x716670 -> 0x70dc50, the same call for a docked ship and a flying one), at its own ship's seat (sit.h) and at another
 ship's (take.h). The undocking still says it once more, as it does behind a landing: X4's player hears nothing there, and
 no script of X4's minds the second word.
+
+## 29 Dec 2026: a docking controller left over on another player's ship
+
+A sharing game (s1-0550h-13-walk): player 2 docked while player 1 was near, and took off alone in his own sector. On
+player 1's PC the copy of his ship is put out of its dock at once (`sector_owner/moors.rs`, X4's 0x5423c0). X4 then gives
+the controls to the ship of its own player only, and leaves its docking controller on any other. `pfslot_ship_docked`
+took that controller for "still docked", so the seat stayed docked for good (`dock2=2c3fdc0/0/1`, `docked=2/0`), the ship
+had no player's controls there, and what player 2's hands did was put on nobody when the two met again: out of step.
+X4 hangs a ship on its bay first and gives it the docking controller then (0x540530), so that controller counts only with
+a docking bay or a container above the ship. Status `dock_left=` counts the left-over ones, too, and the second number of
+`docked=` the take that follows.

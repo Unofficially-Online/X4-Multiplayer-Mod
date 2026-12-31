@@ -135,6 +135,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_look_guard), void (vo
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_turn_owner), unsigned (unsigned k, int entered, unsigned scope)), "c_api.rs function cvo_turn_owner: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_may), int (unsigned slot)), "c_api.rs function cvo_may: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_foreign), int (void)), "c_api.rs function cvo_foreign: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_start_told), void (void)), "c_api.rs function cvo_start_told: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_start_queued), void (unsigned slot)), "c_api.rs function cvo_start_queued: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_start_execute), uint64_t (void *action, void *state, void *frame)), "c_api.rs function cvo_start_execute: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_start_install_at), int (uint8_t *at)), "c_api.rs function cvo_start_install_at: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_start_intact_at), int (const uint8_t *at)), "c_api.rs function cvo_start_intact_at: not the C prototype");

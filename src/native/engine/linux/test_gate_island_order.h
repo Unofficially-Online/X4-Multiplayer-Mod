@@ -99,8 +99,8 @@ static void test_island_order_linux(void) {
         memcpy(&b, tlio_constraints[order[i]] + 0x10, 8);
         assert(a < b);
     }
-    /* a joiner's BodyIDs for the keyed bodies: the same keys; the unkeyed body's: constraint 2 only */
-    for (unsigned b = 0; b < 3; b++) {
+    /* a joiner's BodyIDs for all bodies: the same keys; the unkeyed body elsewhere: constraint 2 only */
+    for (unsigned b = 0; b < 4; b++) {
         uint32_t id = 0x00800030u + b;
         memcpy(tlio_bodies[b] + 0x70, &id, 4);
     }
@@ -112,8 +112,19 @@ static void test_island_order_linux(void) {
     tlio_keys(k2);
     assert(k2[0] == k1[0] && k2[1] == k1[1] && k2[2] == k1[2]);
     {
-        uint32_t id = 0x00800099u;
-        memcpy(tlio_bodies[3] + 0x70, &id, 4);
+        /* the other record of the same nameless owner, its body at the same place: another key, no tie */
+        unsigned char *own = tlio_owners[2], *rec = tlio_records[3], *none = NULL;
+        memcpy(own + LXIO_RECORDS, &none, 8);
+        memcpy(own + LXIO_RECORDS + 8, &rec, 8);
+        lxio_sort(order, order + 3, tlio_manager);
+        tlio_keys(k2);
+        assert(k2[0] == k1[0] && k2[1] == k1[1] && k2[2] != k1[2]);
+        memcpy(own + LXIO_RECORDS, &rec, 8);
+        memcpy(own + LXIO_RECORDS + 8, &none, 8);
+    }
+    {
+        const float x = 12.5f;
+        memcpy(tlio_bodies[3] + 4, &x, 4);
     }
     lxio_sort(order, order + 3, tlio_manager);
     tlio_keys(k2);

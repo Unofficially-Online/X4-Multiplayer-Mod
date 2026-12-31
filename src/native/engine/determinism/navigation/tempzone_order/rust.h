@@ -138,6 +138,8 @@ volatile int64_t *x4tzo_state_tz_rec_named(void);
 #define tz_rec_named (*x4tzo_state_tz_rec_named())
 volatile int64_t *x4tzo_state_tz_rec_nameless(void);
 #define tz_rec_nameless (*x4tzo_state_tz_rec_nameless())
+volatile int64_t *x4tzo_state_tz_rec_owned(void);
+#define tz_rec_owned (*x4tzo_state_tz_rec_owned())
 uint64_t *x4tzo_state_tz_timeout_tick(void);
 #define tz_timeout_tick (*x4tzo_state_tz_timeout_tick())
 uint32_t (*x4tzo_state_tz_unsynced_stack(void))[10];

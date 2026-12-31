@@ -20,6 +20,12 @@ static void ul_display_status(status_row *row) {
         }
         status_append_u64(row, ul_display_target[i]);
     }
+    status_key(row, "notes");
+    status_append_u64(row, ul_note_last(0));
+    status_append_text(row, "/");
+    status_append_u64(row, ul_note_last(1));
+    status_append_text(row, "/");
+    status_append_hex64(row, ul_note_last(2));
     status_key(row, "note");
     status_append_u64(row, ul_lua[UL_NOTE]);
     status_append_text(row, "/");

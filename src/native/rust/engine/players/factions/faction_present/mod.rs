@@ -4,8 +4,11 @@
 //! player faction's people; a player's own ships discover their spaces for its faction; company vision gives each
 //! company its own radar sources, finds and live view. SIMULATION-AFFECTING parts:
 //! the build scope (fpres_sim_enter), the discoveries (SetKnown) and the cast. History: docs/native/history/faction_present.md
-pub(crate) use c_api::slot_faction;
-pub(crate) use scope_apply::needs_scope;
+pub(crate) use answers_resolve::is_a_players;
+pub(crate) use c_api::{owner_of, slot_faction};
+pub(crate) use scope_apply::{companies, needs_scope, sim_enter, sim_leave};
+pub(crate) use types::COMPANIES;
+pub(crate) use vision_apply::{look_anew, look_anew_at};
 
 use crate::determinism::navigation::nav_local_hold;
 

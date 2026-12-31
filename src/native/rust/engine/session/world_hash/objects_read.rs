@@ -3,6 +3,8 @@
 use x4::data::{component, positional, zone};
 use x4::{Address, image};
 
+use crate::perf::sector_owner::{self, Counts};
+
 use super::buffers_write::{add, read};
 use super::c_api::{created_enabled, reader, shield_state_at};
 use super::classes_read::{flags as class_flags, image_start};
@@ -137,7 +139,13 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
         if !in_image(vtable) {
             return false;
         }
+        // What lies in a sector that has an owner reads as absent on every PC: the others hold it as it was at the
+        // last carry.
         let kind = image::rva900_of(Address::new(vtable)) as u32;
+        let counts = sector_owner::counts(object.value(), kind);
+        if counts == Counts::Not {
+            return append_tail(item, data);
+        }
         let mut prefetched_parent = None;
         if kind == zone::global::VTABLE.rva
             && let Some(up) = reader.read::<usize>(object.offset(component::PARENT.offset))
@@ -148,7 +156,8 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
             }
             prefetched_parent = Some(up);
         }
-        if !present(item, data, object, vtable, head[1], kind, prefetched_parent) {
+        let has_level = counts == Counts::Whole;
+        if !present(item, data, object, vtable, head[1], kind, prefetched_parent, has_level) {
             return false;
         }
     }
@@ -156,7 +165,9 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
     append_tail(item, data)
 }
 
-/// A present object's topology, health and motion, its identity checked before and after.
+/// A present object's topology, health and motion, its identity checked before and after; `has_level`: and how near it is
+/// looked at.
+#[expect(clippy::too_many_arguments, reason = "what `record` has read of it")]
 fn present(
     item: &mut Item,
     data: &mut [Data; DOMAINS],
@@ -165,6 +176,7 @@ fn present(
     runtime: u64,
     kind: u32,
     prefetched_parent: Option<usize>,
+    has_level: bool,
 ) -> bool {
     let reader = reader();
     if runtime != item.runtime {
@@ -205,7 +217,7 @@ fn present(
     let [topology, health, motion_data, timing] = data;
     if !add(topology, &mode.to_le_bytes())
         || !read(topology, reader, object.offset(component::LIFECYCLE), 1)
-        || !read(timing, reader, object.offset(component::ATTENTION.offset), 4)
+        || has_level && !read(timing, reader, object.offset(component::ATTENTION.offset), 4)
     {
         return false;
     }

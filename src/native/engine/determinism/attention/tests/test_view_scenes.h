@@ -256,6 +256,147 @@ static void test_vsc_walk_clients(unsigned char *a, unsigned char *fpc, unsigned
     test_vsc_fresh(a);
     test_vsc_world();
 }
+/* A player whose view this PC leaves out still holds a scene (left_out.h): the ship they walk in keeps its bodies. All is put
+ * back as it was. */
+#ifndef X4_RUST_BRIDGE /* there the Rust half says who is left out (left_out_tests.rs) */
+static void test_vsc_left_out(void *b, void *c, void *d) {
+    static __declspec(align(16)) unsigned char scene_a[0x80];
+    vsc_entry_t held[VSC_ENTRIES];
+    int view_entry[VIEW_MAX];
+    uint64_t view_id[VIEW_MAX];
+    const uint64_t assigns = vsc_assigns, releases = vsc_releases, follows = vsc_follows, t = 5000;
+    const uint64_t pins = vsc_pins, unpins = vsc_unpins, later = t + 2u * VSC_GRACE;
+    memcpy(held, vsc_entries, sizeof(held));
+    memcpy(view_entry, vsc_view_entry, sizeof(view_entry));
+    memcpy(view_id, vsc_view_id, sizeof(view_id));
+    for (unsigned k = 0; k < VSC_ENTRIES; k++) {
+        vsc_entries[k].sector = NULL;
+        vsc_entries[k].released = 0;
+    }
+    test_vsc_place(1, 1);
+    test_vsc_views(0, 1, 2, 3);
+    vsc_latch(t);
+    assert(vsc_entries[0].sector == test_vsc_sectors[1] && vsc_entries[1].sector == test_vsc_sectors[2] &&
+           vsc_entries[2].sector == test_vsc_sectors[3]);
+    /* The views of 1 and 3 go: their sectors keep their scenes, that of 2, who is gone, does not. */
+    view_count = 1;
+    test_vsc_out.points[0] = test_vsc_ships[3];
+    test_vsc_out.points[1] = test_vsc_ships[1];
+    test_vsc_out.told = 0;
+    vsc_latch(t + 1u);
+    assert(vsc_entries[0].sector == test_vsc_sectors[1] && !vsc_entries[1].sector &&
+           vsc_entries[2].sector == test_vsc_sectors[3] && vsc_releases == releases + 1u);
+    assert(test_vsc_out.told == 2 && test_vsc_out.scenes[0] == d && test_vsc_out.scenes[1] == b);
+    /* Their ship takes the scene along, although they stand at another place of the list than their view point did. */
+    test_vsc_place(3, 4);
+    vsc_latch(t + 2u);
+    assert(vsc_entries[2].sector == test_vsc_sectors[4] && vsc_follows == follows + 1u &&
+           test_vsc_out.scenes[0] == d && vsc_assigns == assigns + 3u);
+    /* The views come back: the same scenes. */
+    test_vsc_out.points[0] = test_vsc_out.points[1] = NULL;
+    test_vsc_views(0, 1, 3, 0);
+    vsc_latch(t + 3u);
+    assert(vsc_entries[0].sector == test_vsc_sectors[1] && vsc_entries[2].sector == test_vsc_sectors[4] &&
+           vsc_assigns == assigns + 3u && vsc_releases == releases + 1u && test_vsc_out.told == 4);
+    /* In A's sector: A stays with who is left out when view point 1 goes, and is X4's own again when they go too. */
+    void *const saved_a = vsc_a.scene, *const zone = test_vsc_zones[0];
+    memset(scene_a, 0, sizeof(scene_a));
+    memcpy(scene_a + 0x40, &zone, 8);
+    vsc_a.scene = scene_a;
+    test_vsc_place(4, 2);
+    test_vsc_place(5, 0);
+    test_vsc_views(4, 4, 4, 4);
+    view_count = 1;
+    test_vsc_out.points[0] = test_vsc_ships[5];
+    assert(vsc_a_pin_from(scene_a, test_vsc_sectors[2]) && vsc_a.sector == test_vsc_sectors[0] &&
+           vsc_a.point == test_vsc_ships[5] && vsc_pins == pins + 1u);
+    vsc_latch_home(later, test_vsc_sectors[2]);
+    assert(vsc_a.sector == test_vsc_sectors[0] && test_vsc_out.scenes[0] == scene_a &&
+           vsc_entries[1].sector == test_vsc_sectors[2] && vsc_entries[1].scene == c);
+    test_vsc_out.points[0] = NULL;
+    /* What stands in it keeps it there first, held by nobody. */
+    test_vsc_out.rests = 1;
+    vsc_latch_home(later + 1u, test_vsc_sectors[2]);
+    assert(vsc_a.sector == test_vsc_sectors[0] && !vsc_a.point && vsc_unpins == unpins);
+    test_vsc_out.rests = 0;
+    vsc_latch_home(later + 1u, test_vsc_sectors[2]);
+    assert(!vsc_a.sector && vsc_unpins == unpins + 1u);
+    /* With nobody left there it goes along with view point 1, but not while another PC works the sector out and something
+     * stands in it: then it stays, held by nobody, until it is empty. */
+    assert(!vsc_a_pin_from(scene_a, test_vsc_sectors[2]) && !vsc_a.sector && vsc_pins == pins + 1u);
+    test_vsc_out.rests = test_vsc_out.homes = 1;
+    assert(!vsc_a_pin_from(scene_a, test_vsc_sectors[0]) && !vsc_a.sector);
+    assert(vsc_a_pin_from(scene_a, test_vsc_sectors[2]) && vsc_a.sector == test_vsc_sectors[0] && !vsc_a.point &&
+           vsc_pins == pins + 2u);
+    vsc_latch_home(later + 1u, test_vsc_sectors[2]);
+    assert(vsc_a.sector == test_vsc_sectors[0] && !vsc_a.point && vsc_unpins == unpins + 1u &&
+           vsc_entries[1].sector == test_vsc_sectors[2]);
+    /* The scenes something stands in without a player in their sector are counted for the log: A is one of them. */
+    const uint32_t resting = test_vsc_out.resting;
+    assert(resting && resting == vsc_resting());
+    test_vsc_out.rests = test_vsc_out.homes = 0;
+    vsc_latch_home(later + 1u, test_vsc_sectors[2]);
+    assert(!vsc_a.sector && vsc_unpins == unpins + 2u && test_vsc_out.resting == resting - 1u);
+    /* A scene of the table does not go along with a player either while something stands in it: it is given back and the
+     * new sector gets another one. An empty one goes along as ever. */
+    const uint64_t returns = vsc_returns, last = later + 2u * VSC_GRACE;
+    test_vsc_place(5, 3);
+    test_vsc_out.points[0] = test_vsc_ships[5];
+    vsc_latch_home(last, test_vsc_sectors[2]);
+    assert(vsc_entries[0].sector == test_vsc_sectors[3] && test_vsc_out.scenes[0] == b);
+    test_vsc_out.rests = 1;
+    test_vsc_place(5, 4);
+    vsc_latch_home(last + 1u, test_vsc_sectors[2]);
+    assert(!vsc_entries[0].sector && vsc_entries[0].left == test_vsc_sectors[3] &&
+           vsc_entries[2].sector == test_vsc_sectors[4] && test_vsc_out.scenes[0] == d &&
+           vsc_follows == follows + 1u);
+    test_vsc_out.rests = 0;
+    test_vsc_place(5, 1);
+    vsc_latch_home(last + 2u, test_vsc_sectors[2]);
+    assert(vsc_entries[2].sector == test_vsc_sectors[1] && test_vsc_out.scenes[0] == d &&
+           vsc_follows == follows + 2u);
+    /* A scene given back long ago that is not empty is taken last: behind one never used, and only when none can be made. */
+    const int spare = vsc_spare_on;
+    const uint64_t again = last + 2u * VSC_GRACE;
+    vsc_spare_on = 0;
+    test_vsc_out.points[0] = NULL;
+    vsc_latch_home(again, test_vsc_sectors[2]);
+    assert(!vsc_entries[0].sector && !vsc_entries[2].sector);
+    vsc_entries[2].released = 0;
+    test_vsc_out.picks = 1;
+    test_vsc_place(5, 4);
+    test_vsc_out.points[0] = test_vsc_ships[5];
+    vsc_latch_home(again + 1u, test_vsc_sectors[2]);
+    assert(vsc_entries[2].sector == test_vsc_sectors[4] && !vsc_entries[0].sector && !test_vsc_out.full);
+    test_vsc_out.points[0] = NULL;
+    vsc_latch_home(again + 2u, test_vsc_sectors[2]);
+    test_vsc_out.points[0] = test_vsc_ships[5];
+    vsc_latch_home(again + 3u, test_vsc_sectors[2]);
+    assert(vsc_entries[0].sector == test_vsc_sectors[4] && test_vsc_out.full == 1u && !vsc_blocked_now);
+    vsc_spare_on = spare;
+    test_vsc_place(5, 0);
+    vsc_returns = returns;
+    /* Nobody at all: who is left out is no view point 1. */
+    view_count = 0;
+    test_vsc_out.points[0] = test_vsc_ships[5];
+    void *points[VIEW_MAX];
+    uint64_t ids[VIEW_MAX];
+    assert(!vsc_holders(points, ids));
+    memset(&test_vsc_out, 0, sizeof(test_vsc_out));
+    vsc_a.scene = saved_a;
+    vsc_pins = pins;
+    vsc_unpins = unpins;
+    vsc_assigns = assigns;
+    vsc_releases = releases;
+    vsc_follows = follows;
+    memcpy(vsc_entries, held, sizeof(held));
+    memcpy(vsc_view_entry, view_entry, sizeof(view_entry));
+    memcpy(vsc_view_id, view_id, sizeof(view_id));
+    test_vsc_world();
+    test_vsc_place(1, 4);
+    test_vsc_views(0, 1, 2, 3);
+}
+#endif
 /* Scenes whose sector is gone, but which no new sector may take yet, and scenes at all. */
 static unsigned test_vsc_count(uint64_t tick, int resting) {
     unsigned n = 0;
@@ -346,14 +487,14 @@ static void test_view_scenes_spare(void *b) {
             const unsigned free = test_vsc_count(t, 0) - test_vsc_count(t, 1) - (vsc_blocked_now ? 1u : 2u);
             assert(test_vsc_count(t, 0) <= was + 1u && (free || test_vsc_count(t, 0) == VSC_ENTRIES));
         }
-        assert(vsc_grown == VSC_ENTRIES - 6u && vsc_mock.ctors == VSC_EXTRA && vsc_extra[VSC_EXTRA - 1u]);
+        assert(vsc_grown == VSC_ENTRIES - 6u && vsc_mock.ctors == VSC_TABLE && vsc_extra[VSC_TABLE - 1u]);
         vsc_latch(t + VSC_GRACE); /* rested: no more are made */
-        assert(!vsc_blocked_now && vsc_mock.ctors == VSC_EXTRA);
+        assert(!vsc_blocked_now && vsc_mock.ctors == VSC_TABLE);
         InterlockedExchange(&vsc_active, 1);
         vsc_steps = 0;
         vsc_step(b, 15.0);
         InterlockedExchange(&vsc_active, 0);
-        assert(vsc_steps == VSC_EXTRA);
+        assert(vsc_steps == VSC_TABLE);
         /* X4 makes none: as without spare ones, and the next step tries again. */
         memset(vsc_entries, 0, sizeof(vsc_entries));
         vsc_entries[0].scene = b;
@@ -547,15 +688,18 @@ static void test_view_scenes(void) {
         assert(vsc_entries[0].view == 3 && vsc_entries[1].view == 2 && vsc_entries[2].view == 1 &&
                vsc_assigns == 3 && !vsc_releases && !vsc_blocked_now);
     }
-    /* A sector left gives its scene back, which waits: a new sector finds none free and is counted; then it moves in. */
+    /* A sector left gives its scene back, which waits: a new sector finds none free and is counted; then it moves in. Who
+     * held the scene is gone here: going there themselves they would take it along, wherever they stand in the list. */
+    test_vsc_views(0, 0, 2, 3);
+    vsc_latch(100);
+    assert(!vsc_entries[0].sector && vsc_entries[0].released == 100 && vsc_releases == 1 && !vsc_blocked_now);
     test_vsc_place(1, 4);
     test_vsc_views(0, 1, 2, 3);
-    vsc_latch(100);
-    assert(!vsc_entries[0].sector && vsc_entries[0].released == 100 && vsc_releases == 1);
+    vsc_latch(101);
     assert(vsc_blocked_now == 1 && vsc_blocked_ticks == 1 && vsc_entries[1].sector == test_vsc_sectors[2] &&
            vsc_entries[2].sector == test_vsc_sectors[3]);
     vsc_latch(100 + VSC_GRACE - 1u);
-    assert(!vsc_entries[0].sector && vsc_blocked_now == 1 && vsc_blocked_ticks == 2);
+    assert(!vsc_entries[0].sector && vsc_blocked_now == 1 && vsc_blocked_ticks == 2 && vsc_follows == 2);
     vsc_latch(100 + VSC_GRACE);
     assert(vsc_entries[0].sector == test_vsc_sectors[4] && vsc_entries[0].view == 1 &&
            !vsc_entries[0].released && !vsc_blocked_now && vsc_assigns == 4);
@@ -607,6 +751,9 @@ static void test_view_scenes(void) {
         assert(vsc_entries[2].sector == test_vsc_sectors[3] && vsc_early == early + 2u);
         memcpy(scene + 0x20, &saved, 8);
     }
+#ifndef X4_RUST_BRIDGE
+    test_vsc_left_out(sb, sc, sd);
+#endif
     /* Anchors: first set without a rebase; in the same cluster with one; across clusters without; the same zone not at all. */
     {
         LONG before = *(LONG *)(test_vsc_zones[4] + 0x40);
@@ -947,7 +1094,7 @@ static void test_view_scenes(void) {
         pilot_slot_count = 3;
         assert(vsc_extra_count() == 2);
         pilot_slot_count = 8;
-        assert(vsc_extra_count() == 6 && VSC_EXTRA == 15u);
+        assert(vsc_extra_count() == 6 && VSC_TABLE == 15u && VSC_EXTRA == 23u);
         test_vsc_world();
         for (unsigned i = 0; i < 5; i++) {
             view_points[i] = x4_component_from_pointer(test_vsc_ships[i]);
@@ -1532,6 +1679,82 @@ static void test_view_scenes(void) {
         InterlockedExchange(&vsc_active, 0);
         vsc_armed = 0;
     }
+#ifndef X4_RUST_BRIDGE
+    /* A super highway lies in no sector. While a player flies on it, it has a scene of its own (rides.h): made with the others,
+     * asked for at every latch, be there a view point 1 or not, answered to X4 by the highway's entry, stepped while it is in
+     * use. And A stays with those who stay when player 1 flies off on one. */
+    {
+        static __declspec(align(16)) unsigned char scene_a[0x80];
+        unsigned char *const highway = test_vsc_zones[4], *const given = scene_a;
+        void *saved_a;
+        memcpy(&saved_a, X4P(VSC_SCENE_A), 8);
+        memcpy(X4P(VSC_SCENE_A), &given, 8);
+        memset(scene_a, 0, sizeof(scene_a));
+        test_vsc_world();
+        test_vsc_link(highway, test_vsc_clusters[1]);
+        test_vsc_place(1, 0);
+        test_vsc_place(2, 4);
+        test_vsc_views(0, 1, 2, 3);
+        vsc_ctor_native = test_vsc_ctor;
+        vsc_anchor_native = test_vsc_anchor;
+        vsc_step_native = test_vsc_step;
+        vsc_zone_native = vsc_highway_native = test_vsc_native;
+        rid_allocate_native = test_vsc_allocate_more;
+        memset((void *)vsc_extra, 0, sizeof(vsc_extra));
+        memset(vsc_mock.more_store, 0, sizeof(vsc_mock.more_store));
+        vsc_mock.ctors = vsc_mock.more_next = 0;
+        vsc_mock.ctor_fail = 0;
+        vsc_mock.native_answer = scene_a; /* what X4 says of a highway into its player's sector */
+        vsc_created = 0;
+        vsc_armed = vsc_anchor_latch = 1;
+        InterlockedExchange(&vsc_active, 0);
+        memset(&test_vsc_ride, 0, sizeof(test_vsc_ride));
+        test_vsc_ride.highway = highway;
+        test_vsc_ride.point = test_vsc_ships[2];
+        assert(vsc_frame(300) && test_vsc_ride.makes == 1 && test_vsc_ride.latches == 1 &&
+               test_vsc_ride.points == 4 && !test_vsc_ride.joins);
+        void *const own = test_vsc_ride.scene;
+        assert(own && vsc_extra[VSC_TABLE] == own && vsc_mock.ctors == vsc_extra_count() + 1u);
+        assert(test_vsc_anchor_zone(own) == highway && test_vsc_anchor_zone(scene_a) == test_vsc_zones[0]);
+        assert(vsc_highway_scene(highway) == own && vsc_scene_of(highway) == own &&
+               vsc_zone_scene(test_vsc_zones[0]) == scene_a);
+        vsc_mock.step_count = 0;
+        vsc_step(scene_a, 15.0);
+        assert(vsc_mock.step_count == vsc_extra_count() + 2u && vsc_mock.steps[vsc_mock.step_count - 1u] == own);
+        /* No view point 1: the others are latched all the same. */
+        const uint64_t id = view_ids[0], pre = vsc_pre;
+        view_ids[0] = id + 1u;
+        vsc_before_refresh(301);
+        view_ids[0] = id;
+        assert(vsc_pre == pre && test_vsc_ride.latches == 2 && test_vsc_ride.points == 3);
+        /* The world goes, and the view points with it: nothing is asked of the highway they were on. */
+        const LONG gone = InterlockedExchange(&rc_gone, 1);
+        view_ids[0] = id + 1u;
+        vsc_before_refresh(301);
+        view_ids[0] = id;
+        InterlockedExchange(&rc_gone, gone);
+        assert(test_vsc_ride.latches == 2);
+        /* Player 1 flies off on it, and ship 1 stays. */
+        test_vsc_place(0, 4);
+        vsc_before_refresh(302);
+        assert(vsc_pre == pre + 1 && vsc_a.sector == test_vsc_sectors[0] &&
+               test_vsc_anchor_zone(scene_a) == test_vsc_zones[0]);
+        /* Nobody flies there any more: not stepped, and X4's own answer does not count. */
+        test_vsc_ride.scene = NULL;
+        vsc_mock.step_count = 0;
+        vsc_step(scene_a, 16.0);
+        assert(vsc_mock.step_count == vsc_extra_count() + 1u && !vsc_highway_scene(highway));
+        /* Any other highway, and all of them without the rule: X4's own. */
+        test_vsc_ride.highway = NULL;
+        vsc_a.sector = NULL;
+        assert(vsc_highway_scene(highway) == scene_a);
+        memset(&test_vsc_ride, 0, sizeof(test_vsc_ride));
+        memcpy(X4P(VSC_SCENE_A), &saved_a, 8);
+        vsc_mock.native_answer = NULL;
+        InterlockedExchange(&vsc_active, 0);
+        vsc_armed = 0;
+    }
+#endif
     vsc_anchor_latch = saved_latch;
     vsc_anchor_camera = vsc_anchor_home = vsc_table_camera = vsc_table_camera_tick = 0;
     vsc_ctor_native = NULL;

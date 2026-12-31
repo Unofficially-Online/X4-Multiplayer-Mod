@@ -24,5 +24,6 @@ pub mod ship_fittings;
 pub mod ship_health;
 pub mod ship_hold;
 pub mod ship_lost;
+pub(crate) mod ship_put;
 pub mod turret_assist;
 pub mod virtual_players;

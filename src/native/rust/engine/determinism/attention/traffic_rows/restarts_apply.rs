@@ -6,6 +6,7 @@ use super::c_api as c;
 use super::networks_read::Objects;
 use super::queues_log::{self, Source};
 use super::{notes_set, views_apply, watch_log, x4_needs};
+use crate::perf::sector_owner::craft;
 
 /// Always make one attempt. Only a positive wait budget permits a second one.
 fn switch_on(object: Address) -> bool {
@@ -105,8 +106,13 @@ pub fn check(network: Address, zone: Address) -> i8 {
     if watched {
         watch_log::note(watch_log::BEFORE, 0);
     }
-    if c::quiet(c::issued()) != 0 {
+    let sector_quiet = craft::is_quiet(zone);
+    if c::quiet(c::issued()) != 0 || sector_quiet {
         quiet(network);
+        if sector_quiet {
+            let objects = Objects::read(network);
+            objects.entries().iter().for_each(|own| own.offset(CAMERA_STEP_TIME).store_plain(-1.0_f64));
+        }
         return 0;
     }
     let ready = c::ready(network);

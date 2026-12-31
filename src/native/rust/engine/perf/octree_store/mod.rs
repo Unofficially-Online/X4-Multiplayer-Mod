@@ -119,7 +119,12 @@ fn helpers() -> bool {
     if WORK.get().is_none() || DONE.get().is_none() {
         return false;
     }
-    let count = number(HELPERS).unwrap_or(thread::logical_processor_count() / 4).clamp(1, HELPERS_MAX);
+    let auto = if crate::perf::helpers::budget_configured() {
+        crate::perf::helpers::budget().octree_workers
+    } else {
+        thread::logical_processor_count() / 4
+    };
+    let count = number(HELPERS).unwrap_or(auto).clamp(1, HELPERS_MAX);
     for _ in 0..count {
         RUNNING.fetch_add(1, Relaxed); // before it runs: it counts itself out
         match thread::start(STACK, helper, Address::NULL, thread::STACK_RESERVATION) {

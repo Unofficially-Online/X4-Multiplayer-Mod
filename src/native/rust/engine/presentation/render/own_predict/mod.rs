@@ -39,3 +39,5 @@ mod suit_models;
 mod sums_compute;
 mod types;
 mod views_read;
+
+pub use blocks_restore::engines_block;

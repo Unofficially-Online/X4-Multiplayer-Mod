@@ -393,7 +393,49 @@ static int test_gsort_marks(unsigned char *w, unsigned count, unsigned char *mar
     marks[test_gsort_fixture.mark] = 1;
     return 1;
 }
+#ifndef X4MP_RUST_GRAVIDAR_WIDE
+static uint64_t test_gsort_no_key(uint64_t runtime, unsigned *klass) {
+    (void)runtime;
+    *klass = WORLD_KEY_NONE;
+    return 0;
+}
+static uint64_t test_gsort_place(uint64_t runtime) {
+    static const uint64_t places[5] = {70, 20, 20, 90, 40};
+    return places[runtime & 0xfu];
+}
+/* The zones of an asteroid field that was made while its sector had an owner: the same places on both PCs, another
+ * number each, and they stand in one order. Two at one place go by their numbers, one that is there twice is a tie. */
+static void test_gravidar_wide_places(void) {
+    static const uint64_t numbers[2][5] = {{0x10, 0x21, 0x32, 0x43, 0x54}, {0x90, 0x11, 0x22, 0x43, 0x34}};
+    static const uint32_t expected[5] = {1, 2, 4, 0, 3};
+    uint32_t perm[5];
+    gwide_key_test = test_gsort_no_key;
+    gwide_place_test = test_gsort_place;
+    for (unsigned pc = 0; pc < 2; pc++) {
+        for (unsigned i = 0; i < 5; i++) {
+            unsigned klass = WORLD_KEY_SAVED;
+            gwide_now_runtime[i] = numbers[pc][i];
+            gwide_keys[i] = gwide_key_of(numbers[pc][i], &klass);
+            gwide_classes[i] = (uint8_t)klass;
+            perm[i] = i;
+        }
+        assert(gwide_keys[1] == gwide_keys[2]);
+        gwide_part_equals(5);
+        gwide_sort_perm(perm, 5);
+        assert(!memcmp(perm, expected, sizeof(perm)) && gwide_keys[2] == 21);
+    }
+    gwide_keys[2] = gwide_keys[1];
+    gwide_now_runtime[2] = gwide_now_runtime[1];
+    gwide_part_equals(5);
+    assert(gwide_keys[1] == gwide_keys[2]);
+    gwide_key_test = NULL;
+    gwide_place_test = NULL;
+}
+#endif
 static void test_gravidar_wide_sort(void) {
+#ifndef X4MP_RUST_GRAVIDAR_WIDE
+    test_gravidar_wide_places();
+#endif
     world_identity_entry *prior = world_identities;
     unsigned prior_count = world_identity_count;
     LONG prior_sealed = world_identity_sealed;

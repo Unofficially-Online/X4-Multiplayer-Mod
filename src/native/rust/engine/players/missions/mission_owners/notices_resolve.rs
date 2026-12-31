@@ -5,6 +5,7 @@ use x4::Address;
 use x4::data::{cue, md_cue, md_event, script_value};
 
 use super::c_api::{self, FRAME_SOURCE_CUE, NAME_BYTES, sample_u32, sample_u64};
+use super::name;
 use super::owners_find::{self, script_of};
 use super::place_resolve;
 use super::state::{STATE, count};
@@ -213,7 +214,7 @@ pub fn notice_slot(cue_at: Address) -> u32 {
     let object = component_value(cue_at, cue::EVENT_OBJECT_KIND, cue::EVENT_OBJECT);
     let param = component_value(cue_at, cue::EVENT_PARAM_KIND, cue::proposed::EVENT_PARAM);
     let scoped = (2..=SLOTS_U32).contains(&scope);
-    let deed1 = scope < 2 && STATE.notices_on.get() != 0 && first_player_collection();
+    let deed1 = scope < 2 && STATE.notices_on.get() != 0 && name::is_pick_up();
     if object.is_none() && param.is_none() && !deed1 && !scoped {
         return 0;
     }
@@ -284,7 +285,7 @@ fn first_player_source(p1: Address, event: Address, source: Address, forward: u3
 }
 
 /// A pickup event sent directly to player one, without an object or an active guest scope.
-fn first_player_collection() -> bool {
+pub(super) fn first_player_collection() -> bool {
     let event = c_api::current_event();
     first_player_source(c_api::slot_p1(), event, c_api::current_source(), c_api::forward_slot())
         && c_api::collect_event(event) != 0

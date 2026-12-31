@@ -157,6 +157,8 @@ pub fn status_write(row: &mut Row<'_>) {
         if x4::perf_hooks::satt_mode() != 0 {
             let mark = row.mark();
             row.u64("satt_would_split", super::viewpoints_latch::satt_would_split());
+            let [deep, deepest] = crate::determinism::creation::runtime_ids::frames_read::deep();
+            row.u64("satt_deep", deep).append_text("/").append_u64(deepest);
             row.keep_whole_or_clear(mark, 0);
         }
         super::kept_end::status_write(row);

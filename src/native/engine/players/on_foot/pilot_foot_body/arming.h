@@ -42,6 +42,34 @@ static void pfbody_restore_cameras(unsigned char *universe, unsigned char *const
     }
     InterlockedIncrement64(&pfbody_camera_reverted);
 }
+static void crash_note_write(const char *text, int length); /* diagnostics/crash_note.h */
+/* Record the first guarded Player::ChangeParent caller (canonical 9.00 RVA when inside X4's image). */
+static void pfbody_note_camera_caller(uintptr_t ret) {
+    if (!ret || InterlockedCompareExchange64(&pfbody_camera_caller, 0, 0)) {
+        return;
+    }
+    const uintptr_t base = (uintptr_t)pnat_base;
+    const uint64_t caller = (base && ret >= base && ret - base < VPL_IMAGE_SPAN)
+                                    ? (uint64_t)X4RB(pnat_base, (const unsigned char *)ret)
+                                    : (uint64_t)ret;
+    if (caller) {
+        (void)InterlockedCompareExchange64(&pfbody_camera_caller, (LONG64)caller, 0);
+    }
+}
+/* Count and log the first pfbody_parent_install(1) failure so a missed hook is never silent. */
+static void pfbody_parent_install_fail(const char *why) {
+    const LONG64 fails = InterlockedIncrement64(&pfbody_camera_install_fails);
+    if (fails != 1) {
+        return;
+    }
+    char line[160];
+    const int n = snprintf(line, sizeof(line),
+                           "[X4LAN] NATIVE_GATE PFBODY_CAMERA_GUARD install_failed why=%s entry=%x fails=%lld\r\n",
+                           why, (unsigned)PFBODY_PARENT_ENTRY, (long long)fails);
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        crash_note_write(line, n);
+    }
+}
 /* U::Player vtable +0x1380 (Player::ChangeParent, 0x702f40) wrapper:
  * For synthetic slot players P_2..P_N without a camera (+0x4e8 == NULL), temporarily place the zeroed
  * pfbody_no_camera stand-in in +0x4e8 for the duration of 0x702f40 and remove it afterwards. X4 runs the
@@ -68,6 +96,7 @@ static void pfbody_parent_change(void *self, void *old_parent, void *old_conn, v
         *(unsigned char *volatile *)(p + PFBODY_CAMERA) = pfbody_no_camera;
         placed_standin = 1;
         InterlockedIncrement64(&pfbody_camera_guarded);
+        pfbody_note_camera_caller((uintptr_t)__builtin_return_address(0));
     }
     __try {
         native(self, old_parent, old_conn, new_parent, new_conn, flag);
@@ -93,10 +122,12 @@ static void pfbody_parent_change(void *self, void *old_parent, void *old_conn, v
 static void pfbody_parent_install(int on) {
     if (on && !pfbody_parent_installed) {
         if (!image || !pnat_base) {
+            pfbody_parent_install_fail("image");
             return;
         }
         unsigned char *const handler = X4P(PFBODY_PARENT_HANDLER);
         if (!hash_ok(handler, x4_fn_player_change_parent.size, x4_fn_player_change_parent.sha900)) {
+            pfbody_parent_install_fail("pin");
             return;
         }
         pfbody_parent_native = (pfbody_parent_change_fn)(void *)handler;
@@ -107,6 +138,8 @@ static void pfbody_parent_install(int on) {
         }
         if (script_rng_slot_swap(PFBODY_PARENT_ENTRY, handler, (void *)pfbody_parent_change)) {
             pfbody_parent_installed = 1;
+        } else {
+            pfbody_parent_install_fail("swap");
         }
     } else if (!on && pfbody_parent_installed) {
         if (script_rng_slot_swap(PFBODY_PARENT_ENTRY, (void *)pfbody_parent_change,
@@ -128,6 +161,7 @@ static void pfbody_moves_install(int on) {
     pfdoor_install(on && pfbody_room_installed);
     pfagent_install(on && pfbody_room_installed);
     pfppl_install(on && pfbody_room_installed);
+    pftold_install(on && pfbody_room_installed);
 }
 /* An abnormal stop, before the seats' release: the bodies off on the frame thread outside any scope, else
  * kept and said so (the seats stay as well). */
@@ -201,7 +235,7 @@ static int pfbody_arm_using(void) {
     pfbody_returns = pfbody_roomless = 0;
     pfbody_kill_installed = 0;
     pfbody_kill_off = pfbody_kill_spared = pfbody_kill_late = 0;
-    pfbody_camera_guarded = pfbody_camera_reverted = 0;
+    pfbody_camera_guarded = pfbody_camera_reverted = pfbody_camera_caller = pfbody_camera_install_fails = 0;
     pfbody_held = 0;
     memset(pfbody_no_camera, 0, sizeof(pfbody_no_camera));
     pfbody_moves_scoped = pfbody_moves_parked = pfbody_moves_plain = 0;

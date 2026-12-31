@@ -1,11 +1,13 @@
 /* Gate, part: the relay link's end (close_connection) and the sites the gate owns (gate_sites_owned,
  * gate_sites_unowned: the same terms in the same order, each with its text). */
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (links_close, terms_check) */
+#include "core/ahead.h"
 /* The relay's socket, closed once, with the peer links. */
 static void close_connection(void) {
     peer_close();
     SOCKET owned = (SOCKET)InterlockedExchange64((volatile LONG64 *)&connection, (LONG64)INVALID_SOCKET);
     if (owned != INVALID_SOCKET) {
+        x4_ahead_settle(X4_AHEAD_SENDS); /* it may send with this socket still (core/net/bulk_lane.h) */
         closesocket(owned);
         WSACleanup();
     }

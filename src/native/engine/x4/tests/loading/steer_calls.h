@@ -119,6 +119,15 @@ static void test_lstr_passthrough(unsigned char *model) {
     test_lstr_word = 0x4444;
     lstr_dispatch(model, 0xf, NULL, NULL);
     assert(test_lstr_seen == 0x4444 && !lstr_counts.calls && lstr_counts.passed == 1);
+    assert(test_lstr_word != 0x4444);
+    /* Where sectors have owners: THE FAULT, docks406-0582, step 4,982: one PC made one more, and the step's word was one throw on. */
+    lstr_own_test = 0x5a5a00000000ULL;
+    test_lstr_word = 0x4444;
+    lstr_dispatch(bare, 0xf, NULL, NULL);
+    assert(test_lstr_seen == (0x5a5a00000000ULL ^ 0x9999u ^ 0xfu) && test_lstr_word == 0x4444);
+    lstr_dispatch(nothing, 0x10, NULL, NULL);
+    assert(test_lstr_seen == (0x5a5a00000000ULL ^ 0x10u) && test_lstr_word == 0x4444);
+    lstr_own_test = 0;
     boot_phase = 2;
     stats.active = 0;
     test_lstr_word = 0x4444;

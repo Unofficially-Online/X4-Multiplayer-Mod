@@ -169,6 +169,53 @@ static void *test_animc_pick_native(void *targets) {
     test_animc_word ^= 0x55;
     return targets;
 }
+/* A state that is picked for an event begins now also when the part has played it last (sector_owner/stages.rs): what has ended
+ * goes out of the sequence's list. Not while it runs, nor for the first of two picks; the second pick may find nothing, X4
+ * returns NULL then (0x1169ef4) and the first one stands. */
+static void test_animc_named(unsigned char *unit, unsigned char *sequence) {
+#ifdef X4_RUST_BRIDGE
+    static uint64_t state[16], leads_on[16];
+    static __declspec(align(16)) unsigned char stage[0xb0];
+    const uint64_t name = 0x5703e5d0u;
+    const float length = 13.37f;
+    const double long_ago = 100.0, just_now = 240.0;
+    void *next = state, *first = leads_on, *const own = stage;
+    unsigned char kept[ANIMC_SEQUENCE], kept_unit[8];
+    uint64_t count = 1;
+    memcpy(kept, sequence, sizeof(kept));
+    memcpy(kept_unit, unit + ANIMC_UNIT_NEXT, 8);
+    memset(state, 0, sizeof(state));
+    memcpy(leads_on, state, sizeof(state));
+    state[0] = leads_on[0] = name;
+    state[3] = leads_on[3] = 1;                 /* it plays something, */
+    state[10] = leads_on[7] = 1;                /* answers events; the other one only leads on */
+    memcpy(stage, &name, 8);
+    memcpy(stage + 0xa0, &length, 4);
+    memcpy(sequence + 0x10, &own, 8);
+    const uint64_t inside = 4;
+    memcpy(sequence + 0x30, &inside, 8);
+    memset(sequence + ANIMC_SEQ_OWNER, 0, 8); /* nobody's: it is not asked whose it is */
+    for (unsigned i = 0; i < 5; i++) {
+        memcpy(sequence + 8, i == 1 ? &just_now : &long_ago, 8); /* the time is 250.25: that one runs */
+        memcpy(sequence + 0x38, &(uint64_t){1}, 8);
+        memcpy(unit + ANIMC_UNIT_NEXT, &next, 8);
+        if (i < 2) {
+            assert(animc_pick_a(&next, unit, 0) == &next);
+        } else if (i == 2) {
+            assert(animc_pick_a(&first, unit, 1) == &first);
+        } else {
+            void *const found = i == 3 ? &next : NULL;
+            assert(animc_pick_b(found, unit) == found);
+        }
+        memcpy(&count, sequence + 0x38, 8);
+        assert(count == (i == 1 || i == 2 ? 1u : 0u));
+    }
+    memcpy(sequence, kept, sizeof(kept));
+    memcpy(unit + ANIMC_UNIT_NEXT, kept_unit, 8);
+#else
+    (void)unit, (void)sequence;
+#endif
+}
 static void test_anim_clock_catch_up(void) {
     double *(*sn)(void) = animc_now;
     uint32_t (*sc)(const void *) = animc_class;
@@ -324,24 +371,26 @@ static void test_anim_clock_catch_up(void) {
         test_animc_word = 0xabcdef;
         uint64_t tbits;
         memcpy(&tbits, &test_animc_time, 8);
-        void *targets = (void *)0x77;
-        assert(animc_pick_a(targets, u_takes) == targets && test_animc_word == 0xabcdef);
+        static void *no_state;
+        void *targets = &no_state;
+        assert(animc_pick_a(targets, u_takes, 0) == targets && test_animc_word == 0xabcdef);
         assert(test_animc_pick_seen ==
                lockstep_seed(ANIMC_PICK_DOMAIN, 1, 0x665ad, WORLD_KEY_SAVED, 1, tbits));
         assert(animc_pick_b(targets, u_takes) == targets &&
                test_animc_pick_seen ==
                        lockstep_seed(ANIMC_PICK_DOMAIN, 2, 0x665ad, WORLD_KEY_SAVED, 1, tbits));
         test_animc_key_class = WORLD_KEY_NONE;
-        assert(animc_pick_a(targets, u_takes) == targets && test_animc_pick_seen == 0xabcdef &&
+        assert(animc_pick_a(targets, u_takes, 0) == targets && test_animc_pick_seen == 0xabcdef &&
                test_animc_word == (0xabcdefull ^ 0x55));
         assert(animc_picks == 3 && animc_picks_local == 1);
         test_animc_key_class = WORLD_KEY_SAVED;
         test_animc_owner = NULL;
         test_animc_word = 1;
-        animc_pick_a(targets, u_takes); /* owner gone: index 0xffff */
+        animc_pick_a(targets, u_takes, 0); /* owner gone: index 0xffff */
         assert(test_animc_pick_seen ==
                        lockstep_seed(ANIMC_PICK_DOMAIN, 1, 0x665ad, WORLD_KEY_SAVED, 0xffff, tbits) &&
                test_animc_word == 1);
+        test_animc_named(u_takes, seqs + ANIMC_SEQUENCE);
         animc_key_test = NULL;
         animc_pick_native_test = NULL;
         event_rng_word = sw;
@@ -430,13 +479,14 @@ static void test_anim_clock_catch_up(void) {
         assert(animc_forwarded == 2); /* weight 1: no draw */
         animc_forwarded = animc_loops_skipped = 0;
     }
-    /* the pick stub: mov rdx,rdi; mov rax,handler; jmp rax */
+    /* the pick stub: mov rdx,rdi; mov r8,r14; mov rax,handler; jmp rax */
     {
         unsigned char stub[32];
         void *h = (void *)0x1122334455667788ull;
-        assert(animc_write_pick_stub(stub, h) == 15);
-        assert(stub[0] == 0x48 && stub[1] == 0x89 && stub[2] == 0xfa && stub[3] == 0x48 && stub[4] == 0xb8 &&
-               !memcmp(stub + 5, &h, 8) && stub[13] == 0xff && stub[14] == 0xe0);
+        assert(animc_write_pick_stub(stub, h) == 18);
+        assert(stub[0] == 0x48 && stub[1] == 0x89 && stub[2] == 0xfa && !memcmp(stub + 3, "\x4d\x89\xf0", 3) &&
+               stub[6] == 0x48 && stub[7] == 0xb8 && !memcmp(stub + 8, &h, 8) && stub[16] == 0xff &&
+               stub[17] == 0xe0);
     }
     memset(animc_definitions, 0, sizeof(animc_definitions));
     animc_definition_count = 0;
@@ -987,7 +1037,7 @@ static void test_anim_clock_image(const char *path) {
             assert(*(uint32_t *)(image + c2) == 1 && *(uint32_t *)(image + c2 + 4) == 0 &&
                    !strcmp((const char *)image + t2 + 16, more[i].name));
         }
-        /* the two pick calls of 0x1169dd0 are X4's (e8 to the pick) with the unit in rdi */
+        /* the two pick calls of 0x1169dd0 are X4's (e8 to the pick) with the unit in rdi, the fourth argument in r14 */
         {
             unsigned char b[5];
             assert(animc_pick_site_native(0, b) && animc_pick_site_native(1, b));

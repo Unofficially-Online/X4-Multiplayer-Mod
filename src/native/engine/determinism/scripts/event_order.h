@@ -27,6 +27,8 @@
  *   event_order_row(index, out, size)       one census row
  *   event_order_scope_enter/leave/forward   set by pilot_death.h: a slot player's events in its scope
  *   event_order_catch_up                    set by anim_clock.h: its units caught up first
+ *   event_order_ahead                       set when armed: the next events' objects into the cache
+ *   event_order_clock                       set when armed: the times of a delivery by the event's kind
  *   event_order_word                        set by mission_owners.h: player 1's own word to a mod's scripts
  *   event_order_tls()                       also scan_mode.h: the delivering thread's TLS block */
 
@@ -338,6 +340,20 @@ static uint64_t event_order_find(const unsigned char *batch, uint64_t count, con
 /* ---- Delivery ---- */
 
 #include "determinism/scripts/event_order/c_shared_hooks.h"
+/* perf/v3_events/ahead.rs (X4MP_V3_EVENTS_AHEAD): the place behind the one delivered now, and the batch's count. */
+typedef void (*event_order_ahead_fn)(const unsigned char *batch, uint64_t next, uint64_t count);
+static event_order_ahead_fn event_order_ahead;
+/* perf/v3_events/kinds.rs (X4MP_V3_EVENTS): one delivery's clock, kept here. stage 0 our code begins, 1 X4's begins,
+ * 2 X4's has ended, 3 ours has ended. Left 0 by stage 0: no clock, nothing more is asked. */
+typedef void (*event_order_clock_fn)(uint64_t clock[3], const void *event, uint32_t stage);
+static event_order_clock_fn event_order_clock;
+#ifdef X4_RUST_BRIDGE
+extern void x4v3ev_ahead(const unsigned char *batch, uint64_t next, uint64_t count);
+extern void x4v3ev_clock(uint64_t clock[3], const void *event, uint32_t stage);
+#else
+#define x4v3ev_ahead NULL
+#define x4v3ev_clock NULL
+#endif
 /* X4's delivery of one event: native unless native_gate_event_rng is armed. */
 static void event_order_hand_out(event_order_deliver_fn native, void *source, void *event, double due) {
     const int word = event_order_word.begin && event_order_word.begin(source, event);
@@ -355,6 +371,10 @@ static void event_order_deliver_with(event_order_deliver_fn native, unsigned cha
     if (!event_order_armed || !stats.active || event_order_failures) {
         native(source, event, time);
         return;
+    }
+    uint64_t clock[3] = {0};
+    if (event_order_clock) {
+        event_order_clock(clock, NULL, 0);
     }
     uint64_t bits, count = *count_slot, j;
     memcpy(&bits, &time, 8);
@@ -375,6 +395,9 @@ static void event_order_deliver_with(event_order_deliver_fn native, unsigned cha
     event_order_entry e = event_order_read(batch, j);
     event_order_marks[j].event = NULL;
     event_order_next = j + 1;
+    if (event_order_ahead) {
+        event_order_ahead(batch, event_order_next, count);
+    }
     double due;
     memcpy(&due, &e.time, 8);
     if (e.source) {
@@ -386,7 +409,13 @@ static void event_order_deliver_with(event_order_deliver_fn native, unsigned cha
         unsigned char *const outer_event = event_order_now_event;
         event_order_now_source = e.source;
         event_order_now_event = e.event;
+        if (clock[0]) {
+            event_order_clock(clock, e.event, 1);
+        }
         event_order_hand_out(native, e.source, e.event, due);
+        if (clock[0]) {
+            event_order_clock(clock, e.event, 2);
+        }
         if (scope && event_order_scope_forward) {
             event_order_scope_forward(scope, e.event, due);
         }
@@ -397,6 +426,9 @@ static void event_order_deliver_with(event_order_deliver_fn native, unsigned cha
         }
         if (event_order_scope_after) {
             event_order_scope_after(e.source, e.event, due);
+        }
+        if (clock[0]) {
+            event_order_clock(clock, e.event, 3);
         }
     }
 }
@@ -466,6 +498,8 @@ static int event_order_arm(void) {
         return 0;
     }
     event_order_installed = 1;
+    event_order_ahead = x4v3ev_ahead;
+    event_order_clock = x4v3ev_clock;
     event_order_read_switch();
     InterlockedExchange(&event_order_armed, 1);
     return 1;

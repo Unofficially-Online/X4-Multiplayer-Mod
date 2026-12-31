@@ -167,6 +167,10 @@ pub struct State {
     pub unkeyed: AtomicI64,
     /// Pairs with an ownerless body.
     pub bodyid: AtomicI64,
+    /// Those of them with two: nothing but their BodyIDs orders these, and they are each process's own.
+    pub nobodys: AtomicI64,
+    /// Why the bodies of those pairs are ownerless: the bits of `why_ownerless`, all that were seen.
+    pub nobodys_why: AtomicI64,
     /// The agree digest over the cache lookups (a wrapping sum of hashes).
     pub agree: AtomicI64,
     /// The last runtime-keyed owner's runtime ID.
@@ -190,6 +194,8 @@ pub static STATE: State = State {
     flips: [const { AtomicI64::new(0) }; SITES],
     unkeyed: AtomicI64::new(0),
     bodyid: AtomicI64::new(0),
+    nobodys: AtomicI64::new(0),
+    nobodys_why: AtomicI64::new(0),
     agree: AtomicI64::new(0),
     last_owner: AtomicI64::new(0),
     last_vtable: AtomicI64::new(0),

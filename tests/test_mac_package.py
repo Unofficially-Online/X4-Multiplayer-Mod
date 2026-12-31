@@ -91,6 +91,7 @@ class Package(unittest.TestCase):
             package.build(odd, self.root / 'dist')
         self.assertEqual(package.build(odd, self.root / 'dist', version='v0.26.6-pre1')[0].name,
                          'X4-Online-0.26.6-pre1-mac-crossover.zip')
+        self.assertEqual(package.version_of(odd, 'v0.29.9.9-experimental'), '0.29.9.9-experimental')
         with self.assertRaises(SystemExit):
             package.version_of(odd, 'latest')
         with self.assertRaises(SystemExit):

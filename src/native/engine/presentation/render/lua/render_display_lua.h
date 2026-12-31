@@ -31,7 +31,7 @@ static int lua_render_display_rows(lua_State *L) {
     return 1;
 }
 static int lua_render_display_status(lua_State *L) {
-    char out[2048];
+    char out[2560]; /* its widest row is just over 2 KB */
     out[0] = 0;
     int n = srow_done("render_display_status", out, sizeof(out),
                       accept_ui() ? rdisp_status(out, sizeof(out)) : 0);

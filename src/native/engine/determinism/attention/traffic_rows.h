@@ -55,9 +55,30 @@ static int tp_ours(void) {
 static int tp_skip(int ours) {
     return ours ? tp_mode == TP_OBSERVE : tp_mode == TP_VIEW;
 }
+/* X4MP_PICTURE_STILL, read at the arm (c_shared.h): "0" holds the times, anything else writes nothing; 't' and a
+ * number up to 255 behind it: the milliseconds of tp_stretch. */
+static void tp_switch(void) {
+    char text[8];
+    const DWORD got = GetEnvironmentVariableA("X4MP_PICTURE_STILL", text, sizeof(text));
+    const unsigned length = got < sizeof(text) ? (unsigned)got : 0;
+    unsigned at = 0, ms = 0;
+    text[length] = 0;
+    while (at < length && text[at] != 't') {
+        at++;
+    }
+    tp_still = at == 1 && text[0] == '0' ? 0 : 2;
+    if (at < length) {
+        at++;
+    }
+    while (text[at] >= '0' && text[at] <= '9') {
+        ms = ms * 10 + (unsigned)(text[at++] - '0');
+    }
+    tp_stretch = (!text[at] || text[at] == 't') && ms <= 255 ? ms : 0;
+}
 static void tp_members_reset(void); /* members.h */
 static void tp_lanes_reset(void);   /* lanes.h */
 static void tp_reset(void) {
+    tp_switch();
     tp_members_reset();
     tp_lanes_reset();
     tp_mode = TP_OFF;

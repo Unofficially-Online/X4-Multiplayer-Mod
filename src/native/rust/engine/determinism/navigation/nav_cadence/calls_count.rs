@@ -7,6 +7,7 @@ use super::deadlines_set::{set_params, set_probe};
 use super::state::STATE;
 use super::states_log::{log_fixture, log_watched};
 use super::types::{Counts, MID_LIMIT_S, SampleCells};
+use crate::perf::sector_owner::older;
 
 /// The frame counts back to zero when the tick changed (C's nav_cadence_roll).
 fn roll() {
@@ -53,6 +54,7 @@ pub fn enter(controller: Address, time: f64, c: &SampleCells) {
     if STATE.active.load(Ordering::SeqCst) == 0 {
         return;
     }
+    older::takes_newer(controller);
     if STATE.probe.armed.get() != 0 {
         set_probe(controller, time);
     }
@@ -110,6 +112,7 @@ pub fn leave(controller: Address, c: &SampleCells, other: u32, actor: u32) {
     // A refresh rewrites its deadline; this frame's time is the base of the new one.
     if c.params_on.get() != 0 && a.params.get() != c.params.get() {
         count_refresh(k, 0, c.time.get(), a.params.get());
+        older::worked_out(controller);
     }
     if c.probe_on.get() != 0 && a.probe_on.get() != 0 && a.probe.get() != c.probe.get() {
         count_refresh(k, 1, c.time.get(), a.probe.get());

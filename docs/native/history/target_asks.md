@@ -96,6 +96,18 @@ this took, rows of objects without a key, rows about things without one, rows by
 build, rows overwritten before they had a key. They are written at a desync and at the stop only, without a step, so nothing
 compares them.
 
+## 29 Dec: what scripts asked about people (`people`)
+
+`DESYNC_PEOPLE_ASK`, one line for each question of a script every PC runs, from 90 steps before the first unlike step to 10
+behind it, the newest first, 900 at most. `kind=` 1 a property of a person (`question=` its number, `answer=` how everybody has
+the person, `more=` where), 2 a way or a lift (`of=` the question's number, `answer=` a number's bits), 3 how many are at a place
+(`of=` the room, `question=` which place), 4 the rooms a search goes through (`of=` the first, `question=` how many, `answer=`
+one number of them all, the same on every PC, `more=` the same in this PC's own order: not to be compared), 5 the nearest rock
+with ore for a miner (`of=` the rock, `question=` how many records of the fields' cells have ore and how far X4 was to look, `answer=`
+one number of those records, `more=` the sector's level and the ore in the rock). `owner=` and `name=`
+the script. All other fields are the same on every PC while a game is in step. Why: s1-0550h-07-battle3 parted by a script that
+moves people, and nothing in its logs named one.
+
 ## 27 Dec: what the radar was told of a large ship (`looks`, taken out)
 
 For some hours each entry the radar makes of an object (0x10caef0) was looked at here too, and a large ship's kept as a row

@@ -314,11 +314,11 @@ pub(super) fn record(slot: usize, call: &Call) -> bool {
     true
 }
 
-/// Merge the queues of `slots` by key into ORDER; the number of entries. Each queue is in key order already.
-pub(super) fn merge(slots: Range<usize>) -> usize {
+/// Merge the queues of `slots` by key into ORDER; the number of entries. Each queue is in key order already. `is_common`: it
+/// goes into the digest.
+pub(super) fn merge(slots: Range<usize>, is_common: bool) -> usize {
     let mut at = [0usize; SLOTS];
     let lens: [usize; SLOTS] = core::array::from_fn(|slot| LEN[slot].load(Acquire).min(entries(slot).len()));
-    let section = slots.start == 0;
     let mut count = 0;
     loop {
         let mut best: Option<(u64, usize)> = None;
@@ -336,7 +336,7 @@ pub(super) fn merge(slots: Range<usize>) -> usize {
         count += 1;
     }
     MOST.fetch_max(count as u64, Relaxed);
-    if section {
+    if is_common {
         keep_digest(SECTIONS.fetch_add(1, Relaxed) + 1, count);
     }
     count
@@ -560,7 +560,7 @@ mod tests {
         write(2, 3, &[40]);
         write(5, 0, &[10]);
         write(5, 2, &[30, 31]);
-        let count = merge(0..PARTICIPANTS);
+        let count = merge(0..PARTICIPANTS, true);
         let ids: [u64; 6] = core::array::from_fn(|i| call(i).map_or(0, |c| c.id));
         assert_eq!((count, ids), (6, [10, 20, 21, 30, 31, 40]));
         let first = call(0).expect("a stored call");
@@ -570,7 +570,7 @@ mod tests {
         );
         assert_ne!(digest(), SEED);
         clear(0..SLOTS);
-        assert_eq!(merge(PARTICIPANTS..PARTICIPANTS + 1), 0);
+        assert_eq!(merge(PARTICIPANTS..PARTICIPANTS + 1, false), 0);
 
         // A full queue: the call runs at once, so its place depends on the threads. The session must end for it.
         let on_a_full_queue = |slot: usize| {
@@ -588,7 +588,7 @@ mod tests {
         let lane = SLOTS - 1;
         assert!((0..PER_LANE as u64).all(|n| record(lane, &bare(Kind::Add, n))));
         assert!(!record(lane, &bare(Kind::Add, 0)));
-        assert_eq!(merge(lane..SLOTS), PER_LANE);
+        assert_eq!(merge(lane..SLOTS, false), PER_LANE);
         assert!((0..PER_LANE).all(|i| call(i).is_some_and(|call| call.id == i as u64)));
         clear(lane..SLOTS);
     }

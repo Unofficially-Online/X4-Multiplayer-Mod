@@ -35,7 +35,9 @@ static uint64_t rid_assign(void *object, void *caller) {
         assign = join_ids_route(assign,
                                 count ? frames[0] : 0u); /* a hot joiner's load (session/join/join_ids.h) */
     }
-    const uint64_t result = created_assign_execute(assign, object);
+    (void)created_assign_execute(assign, object);
+    uint64_t result; /* X4's AssignNewID answers nothing: the ID stands in the object */
+    memcpy(&result, (const unsigned char *)object + 8, sizeof(result));
     const DWORD after = GetLastError();
     const uint64_t key = rid_note_caller_cue(frames, count, route, thread, cue[0] ? cue : NULL);
     rid_row_note(key, thread, route, result);

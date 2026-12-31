@@ -1,11 +1,28 @@
 /* Region camera, part: the stand-ins' answers behind the call stubs (camera zone and sector, controllables, the
  * effects' camera, active camera, scenes, context events) and the effect deferral rows. */
+#include "x4/keeping_entry.h"
 #ifndef X4MP_RUST_REGION_CAMERA
 /* Forward declarations for the C parts. Rust declares these in its generated shell. */
 static void *rc_fv_highway_zone(void);
 static void *rc_ancestor(void *object, int klass);
 static void rc_gtr(void *self, float out[16], double time, void *ancestor);
 static void rc_hw_others(void *first); /* highway.h, C in this build too */
+static int rc_hw_follow(unsigned char *controllable, unsigned char *highway);
+
+/* While the PCs share the sectors out (perf/sector_owner, the rule 'near') the view points are each PC's own: its rides.rs
+ * then lays the frame of every highway somebody flies on, the same on every PC in the same step, through this function. 0: the
+ * rule does not hold; else X4's own block is told that nobody is on one. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_rides_lay(int32_t (*put)(void *flies, void *highway));
+#else
+static void *test_rc_rides[2]; /* tests: who flies, and on what; the rule holds while there is one */
+static int32_t x4sown_rides_lay(int32_t (*put)(void *flies, void *highway)) {
+    return test_rc_rides[1] ? (put(test_rc_rides[0], test_rc_rides[1]), 1) : 0;
+}
+#endif
+static int32_t rc_ride_put(void *flies, void *highway) {
+    return rc_hw_follow(flies, highway);
+}
 
 /* Replacements reached through the stubs: the stand-in's answer while it is set. */
 static int rc_is_class(void *object, int klass);
@@ -95,6 +112,10 @@ static unsigned char *rc_controllable_of(void *camera) {
 static void **rc_controllable(unsigned call, void *unused, void **out) {
     InterlockedIncrement64(&rc_stub_calls[call]);
     void *camera = rc_standin(rc_manager_camera());
+    if (camera && call == 4u && x4sown_rides_lay(rc_ride_put)) {
+        *out = NULL;
+        return out;
+    }
     /* every further stand-in's highway, before X4's block sets view point 1's */
     if (camera && call == 4u && rc_two_sectors()) {
         rc_hw_others(camera);
@@ -294,21 +315,7 @@ static void *rc_scene_active8(void) {
 }
 /* Call 8's entry. X4's function writes rax alone, and X4 counts on it: it holds the player's own camera in rcx across the
  * call and compares the answer with it. */
-static void *const rc_active8_keep[1] __attribute__((used)) = {(void *)rc_scene_active8};
-__asm__(".text\n.p2align 4\n.def rc_active8_entry; .scl 3; .type 32; .endef\n"
-        ".seh_proc rc_active8_entry\nrc_active8_entry:\n"
-        " subq $0xb8,%rsp\n .seh_stackalloc 0xb8\n .seh_endprologue\n"
-        " movaps %xmm0,0x20(%rsp)\n movaps %xmm1,0x30(%rsp)\n movaps %xmm2,0x40(%rsp)\n"
-        " movaps %xmm3,0x50(%rsp)\n movaps %xmm4,0x60(%rsp)\n movaps %xmm5,0x70(%rsp)\n"
-        " movq %rcx,0x80(%rsp)\n movq %rdx,0x88(%rsp)\n movq %r8,0x90(%rsp)\n"
-        " movq %r9,0x98(%rsp)\n movq %r10,0xa0(%rsp)\n movq %r11,0xa8(%rsp)\n"
-        " call *rc_active8_keep(%rip)\n"
-        " movaps 0x20(%rsp),%xmm0\n movaps 0x30(%rsp),%xmm1\n movaps 0x40(%rsp),%xmm2\n"
-        " movaps 0x50(%rsp),%xmm3\n movaps 0x60(%rsp),%xmm4\n movaps 0x70(%rsp),%xmm5\n"
-        " movq 0x80(%rsp),%rcx\n movq 0x88(%rsp),%rdx\n movq 0x90(%rsp),%r8\n"
-        " movq 0x98(%rsp),%r9\n movq 0xa0(%rsp),%r10\n movq 0xa8(%rsp),%r11\n"
-        " addq $0xb8,%rsp\n ret\n.seh_endproc\n");
-extern char rc_active8_entry[];
+X4_KEEPING_ENTRY(rc_active8_entry, rc_scene_active8)
 static void **rc_scene_sector9(void *unused, void **out) {
     return rc_scene_ancestor(9, unused, out, &rc_vp2_sector);
 }

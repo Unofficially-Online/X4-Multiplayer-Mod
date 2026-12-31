@@ -46,7 +46,10 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import awake, console, dlcs, extension, game, hoststarts, instance, joinchoice, loadguard, loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog, priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines, waitroom
+from . import (awake, console, dlcs, extension, game, hangstacks, hoststarts, instance, joinchoice, loadguard, loadview, lobby,
+               menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog,
+               priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines,
+               waitroom)
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -3633,6 +3636,7 @@ def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None, to_pa
                 return 'X4 exited on its way to the start menu'
             now = time.time()
             if now > end:
+                stuck_evidence(path, lobby_game.proc.pid, log)
                 return f'X4 was not at its start menu after {wait_s} s'
             if already_at_start and now - began >= INPLACE_PAGE_AGAIN_S:
                 return "its start menu still holds the ended game's settings"
@@ -3641,6 +3645,7 @@ def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None, to_pa
                 why = leave_stuck(path, start, now - began)
                 if why:
                     log(f'resync in place: {why}')
+                    stuck_evidence(path, lobby_game.proc.pid, log)
                     return why
             if now - began >= told + INPLACE_PAGE_EVERY_S:   # the page's line: what happens, how long it took so far
                 told = now - began
@@ -3687,6 +3692,20 @@ def leave_stuck(path, start, waited):
     if waited >= INPLACE_MENU_ROW_S:
         return f'X4 did not start leaving the game within {INPLACE_MENU_ROW_S} s'
     return None
+
+
+def stuck_evidence(path, pid, log, take=None):
+    """X4LS_HANG_STACKS (a test option; hangstacks.py): where every thread of X4 `pid` stands while it does not reach its
+    start menu, into a file beside its log `path`, before it is closed. Read-only for X4; evidence not taken is a line,
+    never the Resync's end."""
+    if not hangstacks.option():
+        return
+    out = Path(path).with_name(f'hang-stacks-menu-{int(time.time())}.txt')
+    try:
+        (take or hangstacks.take)(pid, out=str(out), note='on its way to the start menu')
+        log(f'resync in place: the stacks of its threads in {out.name}')
+    except Exception as error:   # noqa: BLE001 - see above
+        log(f'resync in place: the stacks of its threads were not taken ({error})')
 
 
 def both(first, second):

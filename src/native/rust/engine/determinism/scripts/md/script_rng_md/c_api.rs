@@ -98,8 +98,17 @@ pub fn thunk_slot_ready() -> bool {
 
 /// X4's call through thunk slot MD_TIMED_THUNK (C's script_rng_md_check): X4's check, the thread's RNG word.
 fn check_enter(cue: Opaque, back: Address) {
-    let original = cue::function::CHECK_CONDITIONS.entry().as_c_fn::<EventFn>().expect("cue condition check");
-    check_apply(back.value(), original, interrupt_rng_c(), cue);
+    check_apply(back.value(), conditions(), interrupt_rng_c(), cue);
+}
+
+/// X4's check of a cue's conditions.
+fn conditions() -> EventFn {
+    cue::function::CHECK_CONDITIONS.entry().as_c_fn::<EventFn>().expect("cue condition check")
+}
+
+/// Check the conditions of the mission script `cue` now, as X4's scheduler does.
+pub(crate) fn check(cue: Address) {
+    event_run(super::types::SOURCE_TIMED, conditions(), interrupt_rng_c(), Opaque::of_value(cue.value()));
 }
 
 x4::c_api! {

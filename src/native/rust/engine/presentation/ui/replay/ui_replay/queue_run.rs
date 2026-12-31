@@ -189,7 +189,7 @@ fn number_create(slot: u32, ctl: u64, predicted: u32, real: u32) {
     STATE.orders.alias_count.set(count.wrapping_add(1));
     let applied = STATE.orders.applied.get()[slot as usize - 1].wrapping_add(1);
     STATE.orders.applied.set_at(slot as usize - 1, applied);
-    let alias = QueueAlias { slot, pad: 0, ctl, predicted, real, seq: applied, tail: 0 };
+    let alias = QueueAlias { slot, pad: 0, ctl, predicted, real, seq: applied, tail: 0, name: 0 };
     STATE.orders.aliases.set_at(count as usize % Q_ALIASES, alias);
     STATE.orders.creates.fetch_add(1, Ordering::SeqCst);
     if real != predicted {

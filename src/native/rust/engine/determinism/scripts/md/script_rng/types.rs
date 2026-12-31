@@ -174,6 +174,23 @@ x4::cell_struct!(Identity {
 });
 
 impl Identity {
+    /// An empty identity of the owner at `local`.
+    pub fn of_local(local: usize) -> Self {
+        Self {
+            owner: Cell::new(0),
+            script: Cell::new(0),
+            program: Cell::new(0),
+            detail: Cell::new(0),
+            stream: Cell::new(0),
+            local: Cell::new(local),
+            kind: Cell::new(0),
+            instance: Cell::new(0),
+            created: Cell::new(0),
+            name: Cell::new([0; NAME_BYTES]),
+            pad: Cell::new(0),
+        }
+    }
+
     /// C's memset of the identity to zero, field by field.
     pub fn clear(&self) {
         self.owner.set(0);

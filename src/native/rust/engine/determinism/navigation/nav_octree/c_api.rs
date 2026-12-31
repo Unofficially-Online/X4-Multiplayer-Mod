@@ -183,10 +183,9 @@ fn pop(original: extern "C" fn(Opaque, *mut u8) -> u64, cache: Opaque, flag: *mu
     builds_track::pop(|| original(cache, flag), || Word::from_c(flag).expect("request flag").get())
 }
 
-/// Track a creation after the native caller has returned its pointer.
+/// Track a creation after the native caller has returned its pointer. X4 gets no octree of a dropped request.
 fn made(octree: Opaque) -> Opaque {
-    results_track::created(Address::new(octree.value()));
-    octree
+    Opaque::of_value(results_track::created(Address::new(octree.value())).value())
 }
 
 /// Capture the root lookup's actual return value even when it differs from the out parameter.

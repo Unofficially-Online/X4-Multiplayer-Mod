@@ -9,6 +9,9 @@ pub const ORPHAN: u64 = 1;
 pub const TICK_SHIFT: u32 = 40;
 /// The last tick an ID can carry (C's CREATED_TICK_LIMIT).
 pub const TICK_LIMIT: u64 = 0x7f_ffff;
+/// The step in the ID of what has its ID from the place it is made out of (`live_find::by_place`), and of what hangs on it: no
+/// step of a session, for each PC makes it in one of its own.
+pub const PLACE_TICK: u64 = TICK_LIMIT;
 /// The hash bits of an ID (C's CREATED_HASH_MASK).
 pub const HASH_MASK: u64 = 0xff_ffff_ffff;
 /// Notes a frame's list holds at first and grows by, and the new Components one frame may keep (C's CREATED_PENDING).

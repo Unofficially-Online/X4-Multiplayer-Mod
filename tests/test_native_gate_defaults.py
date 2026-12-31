@@ -675,8 +675,10 @@ class LoudTests(unittest.TestCase):
         lua = lua_runtime('nil')
         lua.execute('W=X4LAN_NATIVE_GATE_DEFAULTS.watcher()')
         line = lua.globals().W.line
-        self.assertEqual(len(line('PERF_ENGINE', 60, 'octs=2 octs_offered=291 octs_apart=0 octs_refused=2')), 0)
+        for row in ('PERF_ENGINE', 'PERF_REST', 'PERF_MODULES'):
+            self.assertEqual(len(line(row, 60, 'octs=2 octs_offered=291 octs_apart=0 octs_refused=2')), 0)
         self.assertEqual(len(line('PERF_ENGINE', 120, 'octs=2 octs_refused=2 par_refused=1')), 1)   # every other one is
+        self.assertEqual(len(line('PERF_ENGINE', 180, 'pe=on sown_nw_refused=1 pe_left_out=3')), 1)
 
     def test_a_skipped_load_set_is_an_error_row(self):
         # More objects at load than the gate notes: no load-created object gets an identity (16 Nov: parted from tick 23).

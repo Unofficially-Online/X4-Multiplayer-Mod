@@ -52,6 +52,7 @@ class FormTests(unittest.TestCase):
         for k in range(2, 9):   # every slot's copies of the plots with mentors (native_gate_plot_copies.py)
             self.assertIn(f'@md.Story_Yaki_P{k}.Start', text)
             self.assertIn(f'@md.X4Ep1_Mentor_Subscriptions_P{k}.Start', text)
+            self.assertIn(f'@md.Story_Unbihexium_P{k}.Start', text)
             self.assertIn(f'exact="{k}"', text)
         sets = [e for e in guard.iter('set_value') if e.get('name') == 'md.$X4LAN_MentorSpeak.{$X4LAN_Slot}']
         self.assertEqual([e.get('exact') for e in sets], ['player.age'])
@@ -61,7 +62,7 @@ class FormTests(unittest.TestCase):
         import native_gate_plot_copies as plot_copies
         # the Terran way to the headquarters names no mentor: its talks stand in the headquarters' script
         scripts = {p['script'] for name, p in plot_copies.PLOTS.items() if name != plot_copies.TERRAN_WAY}
-        self.assertEqual(scripts, {'Story_Yaki', 'X4Ep1_Mentor_Subscriptions'})
+        self.assertEqual(scripts, {'Story_Yaki', 'X4Ep1_Mentor_Subscriptions', 'Story_Unbihexium'})
 
 
 @unittest.skipUnless(GAMEDATA, 'needs X4LAN_GAMEDATA (the unpacked game data of X4 9.00, read only)')

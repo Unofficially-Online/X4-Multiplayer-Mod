@@ -5,6 +5,7 @@ use x4::{AtomicI64, Ordering, Row};
 
 use super::c_api;
 use super::dots_resolve::own_slot;
+use super::ship_place_resolve;
 use super::state::STATE;
 use super::types::{EDGES, ENTRIES, SLOTS};
 
@@ -132,6 +133,9 @@ pub fn status(row: &mut Row<'_>, capacity: usize) -> i32 {
     let [ship, target, spot] = STATE.cone_parts.get();
     row.append_text(" cone_parts=").append_hex_u64(ship).append_text("/").append_hex_u64(target);
     row.append_text("/").append_hex_u64(spot);
+    if fits(row) {
+        ship_place_resolve::fields(row, fits);
+    }
     let count = STATE.edge_count.get();
     if fits(row) && count != 0 {
         row.append_text(" edges=");

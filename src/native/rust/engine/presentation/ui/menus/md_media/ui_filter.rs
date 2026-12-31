@@ -6,6 +6,7 @@ use x4::Address;
 
 use super::c_api;
 use super::pictures_find::{live, running, valid};
+use super::questions_told::is_held;
 use super::state::STATE;
 
 /// StartCutscene(descriptor): the running cutscene's ID; 0 one of ours that runs no more, so nothing starts; -1
@@ -48,6 +49,9 @@ pub fn ui_keep(cutscene: i32) -> bool {
 pub fn ui_note(id: i32, release: bool) -> i32 {
     if !live() || id == 0 {
         return 0;
+    }
+    if is_held(id) {
+        return 1 | 2; // no monitor hears of it before its step
     }
     let Some(picture) = STATE.pictures.iter().find(|e| e.used.get() != 0 && e.id.get() == id) else {
         return 0;

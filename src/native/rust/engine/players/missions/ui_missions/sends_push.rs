@@ -13,7 +13,7 @@ use super::types::{
 };
 use super::{managers_read, names_find};
 use crate::players::factions::{company_books, players_property};
-use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};
+use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost, ship_put};
 use crate::presentation::ui::menus::md_media;
 use crate::presentation::ui::replay::ui_replay;
 
@@ -40,6 +40,10 @@ impl Wire for Game {
         };
         c_api::note_refusal(what, CText::of(why));
     }
+
+    fn content(&self, reference: &[u8; REF]) -> u32 {
+        names_find::content(Name::from_reference(reference))
+    }
 }
 
 /// The other players' slots (bit k - 1) that are in the game now.
@@ -63,7 +67,12 @@ pub fn send(op: u32, data: &[u8], reference: Option<&[u8; REF]>) -> bool {
         Game.refuse(op, data, c"person_not_everywhere");
     }
     let data = if refused { &CANCEL[..] } else { data };
+    // When sectors have owners every PC has the people near a player, and their talks: only an offer is asked for, and a
+    // talk's click just waits for its turn.
+    let reference = reference
+        .filter(|_| names_find::loading() || op != OP_CONVERSATION || data.first() == Some(&C_OFFER));
     let talk = op == OP_CONVERSATION
+        && names_find::loading()
         && c_api::conversation_owners() != 0
         && matches!(data.first(), Some(&(C_START | C_ANSWER | C_OFFER)));
     ASKS.with_mut(|asks| asks[0].send(&mut Game, (op, data), reference, talk, others(), c_api::issued()))
@@ -153,6 +162,8 @@ pub fn step() {
     if names_find::on() {
         talk_done(c_api::talk_clicked_since(TALK.get().step), None);
         ASKS.with_mut(|asks| asks[0].step(&mut Game, others(), c_api::issued()));
+    }
+    if names_find::loading() {
         let push = |data: &[u8]| c_api::push(OP_MISSION, data) != 0;
         let live = ui_replay::is_live().then_some(&push as &dyn Fn(&[u8]) -> bool);
         let there = (c_api::played_slots() & ((1 << PLAYER_SLOTS) - 1)) as u8;
@@ -177,6 +188,7 @@ pub fn forget() {
     ship_hold::forget();
     ship_fittings::forget();
     ship_lost::forget();
+    ship_put::forget();
 }
 
 /// Questions sent, actions sent after their answers, actions refused.

@@ -6,20 +6,22 @@ use x4::{Address, lockstep, os};
 use super::c_api::{self, PassRef};
 use super::types::{OBSERVE, OFF, STALL_MS, SYNC};
 use super::{join_apply, stalls_sample};
+use crate::perf::sector_owner::pictures;
 
 /// The two callers have different fallbacks for an unavailable performance frequency.
 pub fn microseconds(start: i64, now: i64, frequency: i64) -> Option<i64> {
     (frequency != 0).then(|| now.wrapping_sub(start).wrapping_mul(1_000_000).wrapping_div(frequency))
 }
 
-/// Record the distance from the previous seed or observation, preserving draws on unknown distances.
-fn count_draws(pass: PassRef, sync: bool, word: u64) {
+/// Record the distance from the previous seed or observation, preserving draws on unknown distances. `zones`: how often the
+/// zones drew, each from a word of its own; `u64::MAX`: they had none.
+fn count_draws(pass: PassRef, sync: bool, word: u64, zones: u64) {
     let from = if sync { pass.fields().seed.get() } else { pass.fields().word.get() };
     let previous = if sync { pass.fields().seeded.get() } else { pass.fields().sampled.get() };
     if previous == 0 {
         return;
     }
-    let distance = c_api::distance(from, word);
+    let distance = if zones == u64::MAX { c_api::distance(from, word) } else { zones };
     if distance == u64::MAX {
         pass.fields().draws_unknown.bump();
     } else {
@@ -41,11 +43,12 @@ pub fn rng_point(pass: PassRef, tick: u64) -> bool {
     let Some(word) = slot.offset(thread_state::RNG_STATE).read::<u64>() else {
         return !sync || c_api::fail(if pass.is_region() { c"region_thread_word" } else { c"thread_word" });
     };
-    count_draws(pass, sync, word);
+    let seed = if sync { lockstep::seed(pass.fields().domain.get(), tick, 0, 0, 0, 0) } else { 0 };
+    let zones = if pass.is_region() { u64::MAX } else { pictures::next(seed, word) };
+    count_draws(pass, sync, word, zones);
     pass.fields().word.set(word);
     pass.fields().sampled.set(1);
     if sync {
-        let seed = lockstep::seed(pass.fields().domain.get(), tick, 0, 0, 0, 0);
         pass.fields().seed.set(seed);
         pass.fields().slot.get().offset(thread_state::RNG_STATE).store_plain(seed);
         pass.fields().seeded.set(1);

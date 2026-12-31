@@ -8,6 +8,7 @@ use x4::thunk::Slot;
 use x4::{Address, CText, Ordering, gate, image, patch};
 
 use super::c_api;
+use super::passage_note;
 use super::state::STATE;
 use super::types::{
     CTOR, CTOR_DISPATCH_OFFSET, CTOR_SHA, CTOR_SIZE, CTOR_TAIL_SHA, CTOR_THUNK, DIRECTION, DIRECTION_SHA,
@@ -132,6 +133,7 @@ pub fn arm(mode: i32) -> bool {
     STATE.posters.fill(Poster::ZERO);
     STATE.framed.store(0, Ordering::SeqCst);
     STATE.frames.fill(FrameNote::ZERO);
+    passage_note::arm();
     STATE.frame_ok.set(i32::from(pinned(FRAME_BLOCK, FRAME_BLOCK_SIZE, FRAME_BLOCK_SHA)));
     STATE.gtrt_ok.set(i32::from(pinned(GTRT, GTRT_SIZE, GTRT_SHA)));
     if !ctor_install() {

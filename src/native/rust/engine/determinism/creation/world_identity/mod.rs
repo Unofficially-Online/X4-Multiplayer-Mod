@@ -22,9 +22,14 @@ mod types;
 
 pub(crate) use keys_compute::PassKeyReader;
 pub(crate) use reverse_find::{
-    Found as PortableFound, Matches as PortableMatches, find_by_portable_check, visit_sorted,
+    Found as PortableFound, Matches as PortableMatches, find_by_portable_check, runtime_of, visit_sorted,
 };
 pub(crate) use steps_find::{proof, report};
+
+/// The save's key of `runtime`, 0 when it has none; takes no lock of the created identities.
+pub(crate) fn saved_key(runtime: u64) -> u64 {
+    ids_record::lookup(runtime)
+}
 
 /// Portable key of `runtime` (saved ID, else created ID, else 0 — matching C's `world_identity_portable`)
 /// without a C FFI round-trip.

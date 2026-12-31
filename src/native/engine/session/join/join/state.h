@@ -23,6 +23,9 @@ static int (*join_script_name)(uintptr_t, char[96]) = join_script_name_native;
 
 /* ---- The saver's state: the UI thread arms it, the main thread fills it at the boundary ---- */
 
+/* What the last portable digest was made of, for the saver's own log: "HEALTH=497081:ac0fa9c5,POSE=...". Two savers
+ * whose digests differ are unlike in the kinds that differ here. */
+static char join_kinds[1024];
 static struct {
     int state, mode;
     unsigned why, slot_k, mask;
@@ -94,7 +97,7 @@ static struct {
             flight_shape, flight_alloc, flight_word;
     /* version 6 (session/join/join_world.h join_admit_agent): per field, the records whose field differed
      * (JOIN_AGENT_FIELDS order) */
-    uint64_t agent_applied, agent_fixed, agent_missing, agent_shape, agent_state, agent_field[39];
+    uint64_t agent_applied, agent_fixed, agent_missing, agent_shape, agent_state, agent_field[43];
     /* version 7 (session/join/join_world.h join_admit_route): */
     uint64_t route_applied, route_rebuilt, route_fixed, route_missing, route_other, route_unmapped,
             route_shape;
@@ -110,7 +113,7 @@ static struct {
     /* version 10 (join_admit_solver): created: the Agent had no solver yet; kind: the model is another class
      * than the session's */
     uint64_t solver_applied, solver_fixed, solver_created, solver_missing, solver_shape, solver_kind,
-            solver_heap, solver_unknown; /* unknown: refused, a place of X4 this PC's map does not know */
+            solver_heap, solver_unknown; /* unknown: refused, its tables of X4 are not those of the solver here */
     /* version 11 (join_admit_grav): units applied, written, not found, another kind, shape (a list that does
      * not fit, no worker), contacts written, contacts without a joiner object, lists rebuilt in a new buffer;
      * sources (lists written, entries missing), sectors; gravs_cursor 1 set, 2 no record or no ai_schedule, 3
@@ -212,13 +215,29 @@ static void join_row(const char *format, ...) {
 }
 #endif /* X4MP_RUST_JOIN */
 
+/* ---- A part of the world ----
+ * An admission of one sector (session/own_snap: the identities are those under it) still meets references that lead
+ * out of it: a ship on its way to a gate, a target elsewhere. Only references ask here, never the object a record is
+ * for. NULL: the identities are the whole world's, what they do not hold is not there. */
+static uint64_t (*join_ref_outside)(uint64_t portable);
+static unsigned join_refs_outside; /* references found this way since the caller's 0 */
+__attribute__((unused)) static uint64_t join_ref_find(uint64_t portable) {
+    const uint64_t runtime = join_ref_outside ? join_ref_outside(portable) : 0;
+    join_refs_outside += runtime != 0;
+    return runtime;
+}
+
 /* ---- Small helpers ---- */
 
+/* The first room is for few records: a capture of one ship (own_snap/sums.h) makes some twenty lists, most for one to thirty.
+ * Room for 256 was 200 to 320 KB in each list of long records, which the heap may fetch from the system and give back each time
+ * (INFERENCE). MEASURED in the rows about sectors: 0.3 to 0.5 ms for 7 objects, and 2 to 4 microseconds for each one more. */
+#define JOIN_FIRST_ROOM 16u
 static int join_grow(void **items, uint32_t *count, uint32_t *cap, size_t size) {
     if (*count < *cap) {
         return 1;
     }
-    uint32_t next = *cap ? *cap * 2u : 256u;
+    uint32_t next = *cap ? *cap * 2u : JOIN_FIRST_ROOM;
     if (next > JOIN_MAX_RECORDS) {
         return 0;
     }

@@ -11,10 +11,10 @@ static void *join_flight_alloc_native(size_t bytes) {
 }
 static void *(*join_flight_alloc)(size_t) = join_flight_alloc_native; /* tests replace it */
 /* in Rust: session/join/join_world/admit/flight_routes.rs */
+static void (*join_door_free)(void *, size_t); /* X4's free (capture/containers_1.h) */
 /* One spline vector of the joiner's model holding the session's n elements: its own buffer when it has the
- * room, else a new one from the engine's allocator when the load left the vector empty. The capacity is n:
- * the engine's free derives the size class from it. 1 done, 0 a smaller buffer of its own (shape), -1 the
- * allocator failed. */
+ * room, else a new one from the engine's allocator (the old one goes back to it). The capacity is n: the
+ * engine's free derives the size class from it. 1 done, 0 no vector (shape), -1 the allocator failed. */
 static int join_flight_put(unsigned char *at, unsigned element, const unsigned char *data, uint32_t n,
                            int *allocated, int *changed) {
     uintptr_t v[3];
@@ -23,10 +23,7 @@ static int join_flight_put(unsigned char *at, unsigned element, const unsigned c
         return 0;
     }
     if (n > room) {
-        if (v[0]) {
-            return 0;
-        }
-        unsigned char *p = join_flight_alloc((size_t)n * element);
+        unsigned char *p = join_flight_alloc((size_t)n * element), *old = (unsigned char *)v[0];
         if (!p) {
             return -1;
         }
@@ -34,6 +31,13 @@ static int join_flight_put(unsigned char *at, unsigned element, const unsigned c
         v[2] = v[0] + (uintptr_t)n * element;
         memcpy(at, &v[0], 8);
         memcpy(at + 16, &v[2], 8);
+        if (old) {
+            const size_t bytes = (size_t)room * element;
+            if (bytes >= 0x1000u) { /* X4's own rule: the block begins before the first element */
+                memcpy(&old, old - 8, 8);
+            }
+            join_door_free(old, bytes);
+        }
         *allocated = 1;
 #ifdef JW_PLANT_FRALLOC
         *allocated = 0;

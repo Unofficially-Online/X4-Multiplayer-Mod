@@ -425,6 +425,12 @@ static void test_hitn_through(void *zone, void *weapon, unsigned char *own, unsi
     test_hitn_bodies[0] = (test_hitn_body){own, {0, 0, 0}, 0};
     --test_hitn_body_count;
 }
+#ifndef X4MP_RUST_HIT_NATIVE /* the C module's; the Rust twin asks its crate */
+/* The room a record of this PC's sectors wants at step 20. */
+static size_t test_hitn_room(uint64_t tick) {
+    return tick == 20 ? 9 : 0;
+}
+#endif
 /* X4MP_HIT_KEPT: a bullet meets the own ship, which then flies out of its way, and an NPC ship stands behind it.
  * On: one new end, once, and the NPC's hit is left out. Off, with X4MP_HIT_THROUGH=2, the own ship's bullet on the own
  * ship, and a bullet of the load: X4's end stays and the NPC is hit. */
@@ -905,6 +911,33 @@ static void test_hit_native(void) {
         hitn_unkeyed = unkeyed;
     }
 #endif
+#ifndef X4_RUST_BRIDGE /* there perf/sector_owner answers itself */
+    /* In a sector one PC works out (own_place.h): X4's hit on the own ship stands and nobody claims it, but the shot has
+     * its name; and a claim for a shot that lies in such a sector finds none. */
+    {
+        static test_hitn_bullet mine;
+        const uint64_t blanked = hitn_suppressed_in, claims = hitn_claims_in;
+        test_hitn_bullet_make(&mine, 0xb0fe, zone, weapon_npc, (const float[3]){0, 0, 20}, -1200.0f, 100.0);
+        memset(result, 0, sizeof(result));
+        *(float *)(result + 0x20) = -1.0f;
+        casts = test_hitn_casts;
+        call = test_hitn_caller(X4P(0x1000), mine.object, zone, stub_target);
+        test_hitn_moves_now = 1;
+        call((void *)0x5157, result, origin, ray);
+        test_hitn_moves_now = 0;
+        assert(*(float *)(result + 0x20) >= 0.0f && *(void **)(result + 0x28) == own.object &&
+               test_hitn_casts == casts + 1 && hitn_suppressed_in == blanked && hitn_claims_in == claims &&
+               hitn_place_hits == 1);
+        const hitn_projectile *e = hitn_by_key(hit_projectile_key(10, 0x7001, 0, 2));
+        hitn_world_context world = {.tick = 10, .now = 100.0};
+        hit_projectile seen;
+        assert(e && e->object == mine.object && !(e->flags & HITN_CLAIMED));
+        assert(hitn_world_projectile(&world, e->key, &seen) && !hitn_place_claims);
+        test_hitn_object_owned = 1;
+        assert(!hitn_world_projectile(&world, e->key, &seen) && !world.bullet && hitn_place_claims == 1);
+        test_hitn_object_owned = 0;
+    }
+#endif
     /* The claimed bullet is cast again later in the tick: suppressed again, never claimed twice. */
     memset(result, 0, sizeof(result));
     *(float *)(result + 0x20) = -1.0f;
@@ -977,6 +1010,18 @@ static void test_hit_native(void) {
     assert(hitn_proposal(11 + HIT_WINDOW, small, sizeof(small), &length) && !length && !hitn_queue_count &&
            hitn_queue_expired == 1); /* seen at 10, one tick too long ago */
     assert(hitn_claims_in == 3);
+#ifndef X4MP_RUST_HIT_NATIVE
+    /* What this PC tells about its sectors has waited too long: one hit fewer goes, and it goes in the next message. */
+    unsigned char both[HIT_LOT_BYTES(1, 2)];
+    hitn_room_override = test_hitn_room;
+    hitn_candidate_add(HIT_INCOMING, b1.object, 0x9003, 0x5001, q, 20);
+    hitn_candidate_add(HIT_INCOMING, b1.object, 0x9004, 0x5001, q, 20);
+    assert(hitn_proposal(20, both, sizeof(both), &length) && length == HIT_LOT_BYTES(1, 1) &&
+           hitn_queue_count == 1);
+    assert(hitn_proposal(20, both, 9, &length) && !length && hitn_queue_count == 1); /* no room at all */
+    assert(hitn_proposal(21, both, sizeof(both), &length) && length == HIT_LOT_BYTES(1, 1) && !hitn_queue_count);
+    hitn_room_override = NULL;
+#endif
     /* A burst of 150 hits in one tick, 6 a tick as beside a long order: nothing is dropped, and all leave
      * within the window, the oldest first. */
     for (unsigned i = 0; i < 150; i++) {
@@ -994,6 +1039,22 @@ static void test_hit_native(void) {
         sent += due;
     }
     assert(!hitn_queue_count && hitn_queue_expired == 1);
+    /* X4MP_HIT_HOLD=3: two wait, the third lets all go one after the other; a lone one goes after half the window. */
+    unsigned char one[HIT_LOT_BYTES(1, 1)];
+    hitn_hold = 3;
+    for (unsigned i = 0; i < 3; i++) {
+        assert(hitn_proposal(60, one, sizeof(one), &length) && !length && hitn_queue_count == i);
+        hitn_candidate_add(HIT_INCOMING, b1.object, 0xc001 + i, 0x5001, q, 60);
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        assert(hitn_proposal(60 + i, one, sizeof(one), &length) && length && hitn_queue_count == 2 - i);
+    }
+    assert(hitn_proposal(63, one, sizeof(one), &length) && !length);
+    hitn_candidate_add(HIT_INCOMING, b1.object, 0xc004, 0x5001, q, 64);
+    assert(hitn_proposal(63 + HIT_WINDOW / 2, one, sizeof(one), &length) && !length && hitn_queue_count == 1);
+    assert(hitn_proposal(64 + HIT_WINDOW / 2, one, sizeof(one), &length) && length && !hitn_queue_count);
+    hitn_hold = 0;
+    assert(hitn_queue_expired == 1);
     /* More than the list holds is counted, never written past its end. */
     for (unsigned i = 0; i < HITN_QUEUE + 3; i++) {
         hitn_candidate_add(HIT_INCOMING, b1.object, 0xb001 + i, 0x5001, q, 30);

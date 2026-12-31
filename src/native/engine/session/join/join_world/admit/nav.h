@@ -61,6 +61,9 @@ static uint64_t join_nav_runtime(const join_tables *mine, uint64_t portable, int
     }
     uint64_t runtime = join_runtime_of(mine, portable);
     if (!runtime) {
+        runtime = join_ref_find(portable);
+    }
+    if (!runtime) {
         *ok = 0;
     }
     return runtime;

@@ -9,6 +9,7 @@ use super::pins_verify::pins_verify;
 use super::state::STATE;
 use super::stubs_write::{far_site_bytes, far_stub, zone_site_bytes, zone_stub};
 use super::types::*;
+use crate::perf::sector_owner;
 
 /// gate.ship_bodies(): before the snapshot load and the first admitted frame, on the UI thread; true armed. Once
 /// installed: whether a session runs.
@@ -65,7 +66,7 @@ pub fn install() -> bool {
     let base = c_api::image_base();
     let written = page.write(|writer| {
         writer.fill_int3(0, PAGE_BYTES as u32)
-            && writer.copy(0, &zone_stub(base))
+            && writer.copy(0, &zone_stub(base, sector_owner::is_near()))
             && writer.copy(FAR_STUB_OFFSET, &far_stub(base))
     });
     if !written {

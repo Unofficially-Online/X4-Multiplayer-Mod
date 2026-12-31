@@ -1,6 +1,19 @@
 /* Region camera, part: the policy thunks (rc_pick and its bytes) and rc_ancestor. */
 #ifndef X4MP_RUST_REGION_CAMERA /* this part's C; Rust: src/native/rust/engine */
 
+/* X4 lays a super highway's frame (+0x560) at the end its player is at, and that highway lies in no sector: view point 1
+ * answers. Where one PC works a sector out for all (perf/sector_owner, the rule 'near'), view point 1 is each PC's own player:
+ * perf/sector_owner/highways.rs shows X4 a world whose player is in the same sector on every PC; NULL, and X4's own stands. */
+#define RC_HIGHWAY_PLAYER 0x5f4a85u /* Highway's Move (0x5f4a40) reads its world for the player */
+#ifdef X4_RUST_BRIDGE
+extern void *x4sown_highway_world(void *highway);
+#else
+static void *test_rc_highway, *test_rc_highway_world; /* tests: the highway that is shown one, and which */
+static void *x4sown_highway_world(void *highway) {
+    return highway && highway == test_rc_highway ? test_rc_highway_world : NULL;
+}
+#endif
+
 /* Reached from a policy thunk: the value the site's load would read, for the object's viewpoint. */
 static void *rc_pick(void *object, uint64_t site) {
     InterlockedIncrement64(&rc_picks);
@@ -14,6 +27,12 @@ static void *rc_pick(void *object, uint64_t site) {
     InterlockedIncrement64(&rc_site_picks[site]);
     if (rc_pick_rows_ticks) {
         rc_pick_note((uint32_t)site, object, rc_sites[site].object, k);
+    }
+    if (rc_sites[site].rva == RC_HIGHWAY_PLAYER) {
+        void *world = x4sown_highway_world(object);
+        if (world) {
+            return world;
+        }
     }
     if (rc_sites[site].slot == RC_SLOT_UNIVERSE) {
         return rc_page + rc_k_shadow[k];

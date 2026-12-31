@@ -3,9 +3,24 @@
  * frame.h and status.h reach it then through the shell (region_camera/rust.h). */
 #ifndef X4MP_RUST_REGION_CAMERA
 
+/* While sectors have owners: X4 has just filled the cell of `entry`, and perf/sector_owner/spun.rs gives its new rocks the
+ * moment they turn since, the same on every PC. On the region thread. */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_cell_filled(void *entry);
+/* X4 is about to fill a cell (perf/sector_owner/cell_rows.rs). */
+extern void x4sown_cell_rows_begin(void);
+#else
+static void x4sown_cell_rows_begin(void) {
+}
+static void *test_rc_filled; /* tests: the cell that was filled last */
+static void x4sown_cell_filled(void *entry) {
+    test_rc_filled = entry;
+}
+#endif
 static uint64_t rc_fs_generate(void *entry, void *centre, void *list, void *sector, void *regions,
                                uint32_t size, unsigned char flag) {
     InterlockedIncrement64(&rc_stub_calls[RC_FS_GENERATE_CALL]);
+    x4sown_cell_rows_begin();
     rc_fs_reader_yield();
     rc_fs_generate_fn native =
             rc_fs_generate_test ? rc_fs_generate_test
@@ -38,6 +53,9 @@ static uint64_t rc_fs_generate(void *entry, void *centre, void *list, void *sect
         r = native(entry, centre, list, sector, regions, size, flag);
     }
     if (*(void *volatile *)(e + 0x8e0)) {
+        if (!quiet) {
+            x4sown_cell_filled(e);
+        }
         rc_fs_cell_t *const c = rc_fs_slot(holder, size, (const int32_t *)e, 1);
         if (c && c->owner < 0) {
             c->owner = rc_fs_current;
@@ -108,6 +126,23 @@ static int rc_fs_holds(unsigned char *store, int32_t chunk, const float *pos) {
     }
     return 0;
 }
+/* While sectors have owners: X4 has put `object` back into its cell in `store`, the one of the level `chunk` that holds `pos`,
+ * and perf/sector_owner/strewn.rs notes which one it was, so that it has its name again when X4 makes it out of that. */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_rock_back(void *store, void *field, void *object, const float *pos, int32_t chunk);
+#else
+static void *test_rc_back_store; /* tests: the store it came back into last, its level, and how often one did */
+static int32_t test_rc_back_chunk;
+static unsigned test_rc_backs;
+static void x4sown_rock_back(void *store, void *field, void *object, const float *pos, int32_t chunk) {
+    (void)field;
+    (void)object;
+    (void)pos;
+    test_rc_back_store = store;
+    test_rc_back_chunk = chunk;
+    ++test_rc_backs;
+}
+#endif
 static char rc_fs_return(void *store, void *field, void *object, void *cluster) {
     InterlockedIncrement64(&rc_stub_calls[RC_FS_RETURN_CALL]);
     rc_fs_return_fn native = rc_fs_return_test
@@ -120,10 +155,12 @@ static char rc_fs_return(void *store, void *field, void *object, void *cluster) 
     read_local((unsigned char *)cluster + 8, &id, 8);
     /* First the store whose cell with content holds the object (its record goes back where it came from: X4's
      * store would take it into an entry it holds without content, the record lost), then X4's order. */
-    if (field && object && id) {
-        __declspec(align(16)) float pos[16];
+    const int is_known = field && object && id;
+    __declspec(align(16)) float pos[16];
+    int32_t chunk = 0;
+    if (is_known) {
         rc_gtr(object, pos, rc_thread_time(), cluster);
-        const int32_t chunk = rc_fill_chunk((unsigned char *)field);
+        chunk = rc_fill_chunk((unsigned char *)field);
         for (unsigned s = 0; chunk > 0 && s < VIEW_MAX; s++) {
             unsigned char *const holder = rc_fs_store_of(s);
             if (!holder || (s && !rc_fs_owner[s]) || rc_fs_holder(holder) != id ||
@@ -132,6 +169,7 @@ static char rc_fs_return(void *store, void *field, void *object, void *cluster) 
             }
             const char r = native(holder, field, object, cluster);
             if (r) {
+                x4sown_rock_back(holder, field, object, pos, chunk);
                 if (s) {
                     InterlockedIncrement64(&rc_fs_returns);
                 }
@@ -143,12 +181,18 @@ static char rc_fs_return(void *store, void *field, void *object, void *cluster) 
     if (!id || rc_fs_holder(store) == id) {
         const char r = native(store, field, object, cluster);
         if (r) {
+            if (is_known) {
+                x4sown_rock_back(store, field, object, pos, chunk);
+            }
             return r;
         }
     }
     for (unsigned s = 1; s < VIEW_MAX; s++) {
         unsigned char *const other = rc_fs_store[s];
         if (other && rc_fs_owner[s] && rc_fs_holder(other) == id && native(other, field, object, cluster)) {
+            if (is_known) {
+                x4sown_rock_back(other, field, object, pos, chunk);
+            }
             InterlockedIncrement64(&rc_fs_returns);
             return 1;
         }
@@ -188,13 +232,16 @@ static void rc_fs_removed(void *manager) {
 }
 static volatile LONG64
         rc_fs_abandoned; /* stops after the world went: the extra stores left to X4's teardown */
-static void rc_fs_unload(unsigned i) {
+static void rc_fs_empty(void *store) {
     rc_fs_store_fn unload =
             rc_fs_unload_test ? rc_fs_unload_test : (rc_fs_store_fn)(void *)(X4P(RC_FS_STORE_UNLOAD));
+    unload(store);
+    InterlockedIncrement64(&rc_fs_unloads);
+}
+static void rc_fs_unload(unsigned i) {
     if (i && i < VIEW_MAX && rc_fs_store[i] && rc_fs_owner[i]) {
-        unload(rc_fs_store[i]);
+        rc_fs_empty(rc_fs_store[i]);
         rc_fs_owner[i] = NULL;
-        InterlockedIncrement64(&rc_fs_unloads);
     }
 }
 static unsigned char *rc_fs_new(void) {
@@ -288,6 +335,41 @@ static void rc_fs_relist(void) {
     }
     LeaveCriticalSection((LPCRITICAL_SECTION)(g + 0x68));
 }
+/* While sectors have owners the active list is in one order on every PC behind each pass (perf/sector_owner/cells.rs): the
+ * fill and the miners' search make rocks along it. */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_cells_in_order(void *const *stores, uint32_t many);
+#else
+static void x4sown_cells_in_order(void *const *stores, uint32_t many) {
+    (void)stores;
+    (void)many;
+}
+#endif
+/* And at times all PCs empty their cells and fill them anew in one step (perf/sector_owner/cells_anew.rs): asked before
+ * the passes, before each, and told behind them. */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_cells_before(void *const *stores, uint32_t many, void (*empties)(void *));
+extern void x4sown_cells_begin(uint32_t at, void *store);
+extern void x4sown_cells_behind(void);
+#else
+static void x4sown_cells_before(void *const *stores, uint32_t many, void (*empties)(void *)) {
+    (void)stores;
+    (void)many;
+    (void)empties;
+}
+static void x4sown_cells_begin(uint32_t at, void *store) {
+    (void)at;
+    (void)store;
+}
+static void x4sown_cells_behind(void) {
+}
+#endif
+/* X4's store and those of the further view points, NULL for one not in use. */
+static void rc_fs_stores(void *stores[VIEW_MAX]) {
+    for (unsigned s = 0; s < VIEW_MAX; s++) {
+        stores[s] = s && !rc_fs_owner[s] ? NULL : rc_fs_store_of(s);
+    }
+}
 /* RegionManager::Run's pass of X4's store, then one of each further latched view point's (region thread,
  * MoveWorker parked). */
 static void rc_fs_pass_stores(void *store) {
@@ -305,7 +387,11 @@ static void rc_fs_pass_stores(void *store) {
     if (reader) {
         rc_fs_read(1);
     }
+    void *stores[VIEW_MAX];
+    rc_fs_stores(stores);
+    x4sown_cells_before(stores, VIEW_MAX, rc_fs_empty);
     rc_fs_table();
+    x4sown_cells_begin(0, store);
     native(store);
     rc_fs_relist();
     for (unsigned i = 1; i < VIEW_MAX; i++) {
@@ -323,6 +409,7 @@ static void rc_fs_pass_stores(void *store) {
         rc_fs_cluster_id = 0;
         rc_rsim_view = p;
         qc_new_pass();
+        x4sown_cells_begin(i, rc_fs_store[i]);
         native(rc_fs_store[i]);
         rc_rsim_view = NULL;
         rc_fs_current = 0;
@@ -333,6 +420,9 @@ static void rc_fs_pass_stores(void *store) {
         rc_fs_read(0);
         InterlockedIncrement64(&rc_fs_reader_passes);
     }
+    rc_fs_stores(stores);
+    x4sown_cells_in_order(stores, VIEW_MAX);
+    x4sown_cells_behind();
 }
 static void rc_fs_pass(void *store) {
     rc_fs_pass_stores(store);

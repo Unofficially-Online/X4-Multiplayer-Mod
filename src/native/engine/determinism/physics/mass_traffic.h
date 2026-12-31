@@ -44,6 +44,7 @@
  *   determinism/physics/mass_traffic/join.h          the gate tick's join, the quiet window, the stride
  *   determinism/physics/mass_traffic/patches.h       install and removal of the shared calls, the quit site
  *   determinism/physics/mass_traffic/pose.h          the view points' poses latched for the pass threads
+ *   determinism/physics/mass_traffic/early.h         after this file (core/gate.c): the traffic pass begun inside the step
  *   determinism/physics/mass_traffic/install.h       arming, the tick check, restore
  *   determinism/physics/mass_traffic/rows.h          the camera hash and the two status rows */
 

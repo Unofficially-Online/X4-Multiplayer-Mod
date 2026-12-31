@@ -89,8 +89,8 @@ UI_FILES = ('ui/native_gate_defaults.lua', 'ui/native_gate_inputs_core.lua', 'ui
             'ui/native_gate_timelines.lua', 'ui/native_gate_transfer_core.lua',
             'ui/native_gate_transfer.lua')
 MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', 'md/native_gate_ui_replay.xml',
-            'md/native_gate_pilot_respawn.xml', 'md/native_gate_transfer.xml', 'md/native_gate_mod_options.xml',
-            'md/native_gate_talk.xml', 'md/native_gate_guilds.xml') + BOT_MD_FILES
+            'md/native_gate_pilot_respawn.xml', 'md/native_gate_transfer.xml', 'md/native_gate_far_rest.xml',
+            'md/native_gate_mod_options.xml', 'md/native_gate_talk.xml', 'md/native_gate_guilds.xml') + BOT_MD_FILES
 # Patches of stock MD scripts (X4's own diff loading: the overlay's file has the stock file's name; our lines only):
 # a start's standings arrive quietly (native_gate_player_identity.xml's relation steps) and no autosave runs in a session
 # (native_gate_quiet_notifications.xml: each PC's own option, issue 120's audit); the new-game hint box leaves
@@ -143,6 +143,9 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # that player's relay (native_gate_company_upkeep.xml); and two stock AI scripts answer a company ship's halt by the police
 # or pirates and an attack on it by its company's standing orders, as the player faction's ships answer
 # (native_gate_company_halt.xml, native_gate_company_attacked.xml; the companies listed by native_gate_player_identity.xml).
+# And, only in a session that names native_gate_far_rest (md/native_gate_far_rest.xml sets its two globals), two stock AI
+# scripts act more cheaply in sectors no player is in: a ship that idles stands still (native_gate_far_rest_idle.xml), a
+# trader that found no trade looks again later (native_gate_far_rest_trader.xml).
 # And X4's three scripts of the diplomacy serve every player and every company (native_gate_company_agents.xml,
 # native_gate_company_diplomacy.xml, native_gate_company_representative.xml).
 # And aiscripts/lib.boost.relations.xml swaps boosts against a company ship onto the NPC object toward that company
@@ -199,6 +202,8 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/npc_factionrepresentative.xml': 'native_gate_company_representative.xml',
               'aiscripts/lib.respond.inspected.xml': 'native_gate_company_halt.xml',
               'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
+              'aiscripts/move.idle.xml': 'native_gate_far_rest_idle.xml',
+              'aiscripts/trade.find.free.xml': 'native_gate_far_rest_trader.xml',
               'aiscripts/lib.boost.relations.xml': 'native_gate_company_boost.xml',
               'md/fleet_reconstitution.xml': 'native_gate_company_lost_ships.xml',
               'md/job_helper.xml': 'native_gate_company_yard_jobs.xml',
@@ -206,6 +211,7 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'aiscripts/order.repair.xml': 'native_gate_company_yard_repairs.xml',
               'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
               'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml',
+              'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
               'extensions/ego_dlc_mini_02/md/story_unbihexium.xml': 'native_gate_envoy_article.xml',
               'extensions/ego_dlc_terran/md/story_hq_discovery.xml': 'native_gate_hq_story_players.xml',
               'extensions/ego_dlc_terran/md/story_terraforming.xml': 'native_gate_crew_talk.xml',

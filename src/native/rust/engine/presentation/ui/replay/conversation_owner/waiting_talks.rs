@@ -6,7 +6,7 @@
 //! History: docs/native/history/conversation_owner.md
 use core::ffi::CStr;
 
-use x4::{Address, Row};
+use x4::{Address, Cell, Row};
 
 use super::c_api;
 use super::owner_take::manager_idle;
@@ -25,6 +25,7 @@ pub const LINE: usize = 64;
 type Person = [u64; 3];
 
 /// Who waits in X4's line, the next one first (cvo_line).
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct Line {
     /// How many of them.
@@ -138,6 +139,20 @@ pub fn before(manager: Address) -> Before {
 /// Player 1's own click runs in nobody's frame while player 1 holds the talk.
 fn asker(frame: u32, holder: u32, started: bool) -> u32 {
     if frame == 0 && holder == 1 && !started { 1 } else { frame }
+}
+
+/// The line before a talk that was told to every PC (cvo_told_line); None: not noted.
+static TOLD: Cell<Option<Line>> = Cell::new(None);
+
+/// Such a talk goes into the line of `manager` next (starts_queue::told); null: we are not armed.
+pub fn note(manager: Address) {
+    TOLD.set(if manager.is_null() { None } else { before(manager).0 });
+}
+
+/// It has: it is `owner`'s.
+pub fn queue_noted(manager: Address, owner: u32) {
+    queue(&Before(TOLD.get()), manager, owner);
+    TOLD.set(None);
 }
 
 /// The action put one more talk in the line that was `before`: it is `owner`'s.

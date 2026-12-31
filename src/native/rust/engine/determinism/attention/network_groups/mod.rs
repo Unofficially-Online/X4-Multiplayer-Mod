@@ -22,6 +22,7 @@ use x4::{Address, Component, Row, call, gate, image, os, registry, require, tls}
 
 use crate::determinism::threads::area_jobs::at_step;
 use crate::diagnostics::crash_note::{note_aside, note_write};
+use crate::perf::sector_owner::name_for_all;
 use groups::{Sums, with};
 
 /// Not set: the cure. Else the sum of `CURE` and `ROWS`, for a test, the same on every PC.
@@ -103,7 +104,7 @@ fn prepared() -> bool {
 
 /// A zone or highway with a place for traffic.
 struct Place {
-    /// Its runtime ID,
+    /// What every PC calls it (its runtime ID where sectors have no owners),
     id: u64,
     /// where it is,
     zone: Address,
@@ -147,7 +148,8 @@ fn places(mut see: impl FnMut(&Place)) {
         if found == MOST {
             return count("noroom", 1);
         }
-        room.set_at(found, [object.runtime_id().unwrap_or(0) as usize, zone.value(), container.value()]);
+        let id = object.runtime_id().and_then(name_for_all).unwrap_or(0) as usize;
+        room.set_at(found, [id, zone.value(), container.value()]);
         found += 1;
     });
     for [id, zone, at] in (0..found).map(|i| room.at(i)) {

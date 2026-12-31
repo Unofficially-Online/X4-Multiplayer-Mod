@@ -8,6 +8,7 @@ use super::pieces_install::{install_on, install_shipless, uninstall};
 use super::pieces_verify::check;
 use super::types::SUPPRESS_LEAD_TICKS;
 use super::{fail, on, stock};
+use crate::perf::sector_owner;
 
 /// The slot modules before the window's steps, in C's order; false when one refused (its stage set).
 fn slot_modules(tick: u64, controller: Address) -> bool {
@@ -184,6 +185,7 @@ fn replays(tick: u64) -> bool {
     if (stock_slot_mask() & !1u32) != 0 && tick >= stock_first_apply() && !on(slots_replay(tick)) {
         return fail(if on(foot_failed()) { foot_why() } else { slots_why() });
     }
+    sector_owner::players_came(); // whom the replay took into a sector one PC works out, before their word is made
     if on(foot_slots_armed()) {
         foot_slots_frame(); // slots 2..N on foot: this tick's receipt part
     }

@@ -231,13 +231,13 @@
 #define RC_SETTINGS_SHADOW 0x40ull
 #endif
 #ifndef RC_THUNKS
-#define RC_THUNKS 0x1120ull
+#define RC_THUNKS 0x1180ull
 #endif
 #ifndef RC_JUMP_STUBS
-#define RC_JUMP_STUBS 0x1780ull
+#define RC_JUMP_STUBS 0x1800ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 222ull
+#define RC_PINS 228ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,7 +255,7 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 137u
+#define RC_CALLS 140u
 #endif
 #ifndef RC_JUMPS
 #define RC_JUMPS 12u
@@ -423,13 +423,19 @@
 #define RC_REPAIR_BOX_CALL 103u
 #endif
 #ifndef RC_PLACE_CALL
-#define RC_PLACE_CALL 104u
+#define RC_PLACE_CALL 107u
 #endif
 #ifndef RC_PLACE_CALLS
 #define RC_PLACE_CALLS 33u
 #endif
 #ifndef RC_PLACE_KINDS
 #define RC_PLACE_KINDS 8ull
+#endif
+#ifndef RC_TRADE_PLACE_CALL
+#define RC_TRADE_PLACE_CALL 104u
+#endif
+#ifndef RC_BAY_PLACE
+#define RC_BAY_PLACE X4_RVA_DOCKING_BAY_SHIP_PLACE
 #endif
 #ifndef RC_MT_WP_TREE_ALLOC
 #define RC_MT_WP_TREE_ALLOC X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_ALLOC
@@ -724,11 +730,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[137];
+rc_call_t (*x4rc_state_rc_calls(void))[140];
 #define rc_calls (*x4rc_state_rc_calls())
 rc_jump_t (*x4rc_state_rc_jumps(void))[12];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[222];
+rc_pin_t (*x4rc_state_rc_pins(void))[228];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -884,6 +890,10 @@ void *(*(*x4rc_state_rc_lane_camera_native(void)))(void *, float *, void *);
 #define rc_lane_camera_native (*x4rc_state_rc_lane_camera_native())
 void *(*(*x4rc_state_rc_traffic_rel_native(void)))(void *, float *, void *, uint8_t);
 #define rc_traffic_rel_native (*x4rc_state_rc_traffic_rel_native())
+void (*(*x4rc_state_rc_trade_place_native(void)))(void *, float *, void *);
+#define rc_trade_place_native (*x4rc_state_rc_trade_place_native())
+void (*(*x4rc_state_rc_bay_place_native(void)))(void *, float *, void *, void *, char, char, double);
+#define rc_bay_place_native (*x4rc_state_rc_bay_place_native())
 void (*(*x4rc_state_rc_mt_wp_filter_native(void)))(void *, void **);
 #define rc_mt_wp_filter_native (*x4rc_state_rc_mt_wp_filter_native())
 rc_mt_emplace_result_t *(*(*x4rc_state_rc_mt_wp_emplace_native(void)))(void *, rc_mt_emplace_result_t *, void *, const void *);
@@ -1036,6 +1046,14 @@ volatile int64_t *x4rc_state_rc_place_x4(void);
 #define rc_place_x4 (*x4rc_state_rc_place_x4())
 volatile int64_t *x4rc_state_rc_place_ours(void);
 #define rc_place_ours (*x4rc_state_rc_place_ours())
+volatile int64_t *x4rc_state_rc_trade_bays(void);
+#define rc_trade_bays (*x4rc_state_rc_trade_bays())
+volatile int64_t *x4rc_state_rc_trade_apart(void);
+#define rc_trade_apart (*x4rc_state_rc_trade_apart())
+volatile int64_t *x4rc_state_rc_trade_x4(void);
+#define rc_trade_x4 (*x4rc_state_rc_trade_x4())
+volatile int64_t *x4rc_state_rc_trade_rest(void);
+#define rc_trade_rest (*x4rc_state_rc_trade_rest())
 volatile int64_t *x4rc_state_rc_place_none(void);
 #define rc_place_none (*x4rc_state_rc_place_none())
 volatile int64_t *x4rc_state_rc_place_helper(void);
@@ -1401,6 +1419,12 @@ void *x4rc_rc_place31(void *thing, float *out, void *space, uint8_t flag);
 #define rc_place31 x4rc_rc_place31
 void *x4rc_rc_place32(void *thing, float *out, void *space, uint8_t flag);
 #define rc_place32 x4rc_rc_place32
+void x4rc_rc_trade_place0(void *ship, float *out, void *space);
+#define rc_trade_place0 x4rc_rc_trade_place0
+void x4rc_rc_trade_place1(void *ship, float *out, void *space);
+#define rc_trade_place1 x4rc_rc_trade_place1
+void x4rc_rc_trade_place2(void *ship, float *out, void *space);
+#define rc_trade_place2 x4rc_rc_trade_place2
 void x4rc_rc_activate_pass(void *traffic);
 #define rc_activate_pass x4rc_rc_activate_pass
 void x4rc_rc_activate_update_a(void *traffic);

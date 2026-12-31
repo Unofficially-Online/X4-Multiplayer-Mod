@@ -136,6 +136,7 @@ pub fn step(original: TickFn, frame: Opaque, loading: u8, begin: i64) {
         c_api::park_step_c(c_api::issued()); // a parked host: this step's picture or none
     }
     original_once(original, frame, loading);
+    crate::perf::step_end();
     c_api::present_step_mark_c();
     c_api::spline_frame_close_c();
     let end = os::performance_counter();

@@ -181,7 +181,10 @@ static int nmesh_status(char *out, size_t cap) {
     status_append_i64(&row, nmesh_req_rows);
     status_append_text(&row, ":");
     status_append_i64(&row, nmesh_geom_rows);
-    status_text(&row, "release_mode", nmesh_agreed ? "agreed" : "model");
+    status_text(&row, "release_mode",
+                nmesh_agreed == NMESH_APART ? "apart"
+                : nmesh_agreed              ? "agreed"
+                                            : "model");
     status_key(&row, "agreed");
     status_append_u64(&row, nmesh_agreements);
     status_append_text(&row, ":");
@@ -195,6 +198,36 @@ static int nmesh_status(char *out, size_t cap) {
     status_u64(&row, "admissions", nmesh_agree_admissions);
     status_u64(&row, "reports", nmesh_agree_reports);
     status_hex(&row, "silent", nmesh_agree_silent);
+    status_key(&row, "owned");
+    status_append_u64(&row, nmesh_owned_builds);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_owned_first);
+    status_key(&row, "plans_shared");
+    status_append_u64(&row, nmesh_shared_builds);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shared_late);
+    status_key(&row, "plans_hurried");
+    status_append_u64(&row, nmesh_hurried_out);
+    status_key(&row, "aside");
+    status_append_u64(&row, nmesh_asides);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_set_asides);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_aside_skipped);
+    status_key(&row, "aside_back");
+    status_append_u64(&row, nmesh_asides_back);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_asides_dropped);
+    status_u64(&row, "aside_full", nmesh_aside_full);
+    status_u64(&row, "plans_handed", nmesh_handed);
+    status_key(&row, "turns");
+    status_append_u64(&row, nmesh_shuts);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shut_steps);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shut_most);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shut_capped);
     status_key(&row, "slow");
     status_append_int(&row, nmesh_slow_ms);
     status_append_text(&row, ":");

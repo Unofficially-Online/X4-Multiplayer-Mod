@@ -262,6 +262,8 @@ static int rc_pins_ok(unsigned groups) {
         }
         /* determinism/navigation/highway_players.h: its sites inside the flight model's pins read as X4's */
         hwp_original_view(rva, copy, size);
+        /* perf/traffic_early: its two calls inside 0x831440 read as X4's */
+        x4te_original_view(rva, copy, size);
         if (!hash_ok(copy, size, rc_pins[p].sha)) {
             rc_note_pin_fail(p, rva, rc_pins[p].group, size, 4, copy, size);
             return 0;

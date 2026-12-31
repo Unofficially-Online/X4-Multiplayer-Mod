@@ -97,10 +97,12 @@ pub fn macro_of(object: Address, name: &mut [u8; MACRO_NAME], hash: &mut u64) ->
 /// The name hash of the parent connection `object` hangs on (X4 sets it at every parent change); 0 when it has none
 /// or its name is not 1..95 bytes of [a-z0-9_] (C's created_connection).
 pub fn connection_of(object: Address) -> u64 {
-    let Some(record) = read_address(object.offset(component::PARENT_CONNECTION)).filter(|r| !r.is_null())
-    else {
-        return 0;
-    };
+    let record = read_address(object.offset(component::PARENT_CONNECTION)).filter(|r| !r.is_null());
+    record.map_or(0, record_name)
+}
+
+/// The name hash of the connection record `record`, as `connection_of` has it.
+pub fn record_name(record: Address) -> u64 {
     let text = record.offset(connection::NAME);
     let Some(length) = read_u64(text.offset(std_string::SIZE)).filter(|n| *n != 0 && *n < MACRO_NAME as u64)
     else {

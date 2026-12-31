@@ -4,8 +4,8 @@
 //! follow. The picture shows this step's UI, as X4's order does.
 //! - All of it is inside slot 10's scopes, so the helper sees what the walk sees on every client: clients 2 and up share
 //!   the open presentation scope (`pres_ui_share`), nothing is swapped while two threads look.
-//! - The sound slot has run, or its update follows the UI move on the helper (`pipe_sound`); nothing of the simulation
-//!   runs beside the two.
+//! - The sound slot has run, or its update follows the UI move on the helper or the walk here (`pipe_sound`); nothing of
+//!   the simulation runs beside the two.
 //! - The picture window (perf/background/window.rs), which draws slot 10 on a pool helper after the UI move, stays shut in
 //!   such a step (`waits`): its picture begins with X4's UI render, so it only ever followed the UI move.
 //! - The other cameras (map, target monitor), which the UI makes, changes and drops, are drawn after it has ended.
@@ -172,7 +172,8 @@ extern "C" fn ui_render(handler: Opaque) -> usize {
 
 /// X4's own render behind entry `which`.
 fn x4_render(which: usize, object: Opaque) -> usize {
-    entries()[which].1.as_c_fn::<Render>().map_or(0, |render| render(object))
+    let Some(render) = entries()[which].1.as_c_fn::<Render>() else { return 0 };
+    if which == 1 { crate::perf::ui_render_fast::time_ui_render(|| render(object)) } else { render(object) }
 }
 
 /// X4's render of a camera; the player's camera takes this step's UI move along. Not on a server's step without a picture.
@@ -196,6 +197,7 @@ extern "C" fn camera_render(object: Opaque) -> usize {
     let ends = effect_ends(at);
     EFFECT.fetch_add(u64::from(ends), Relaxed);
     pipe_sound::listen();
+    pipe_sound::place(choice::UI.get(), choice::WALK.get());
     WALKING.store(true, Release); // the helper reads it from its first instruction on
     let beside = ui_thread::beside_camera(due.object, !ends && !pipe_sound::alone());
     if !beside {
@@ -206,8 +208,11 @@ extern "C" fn camera_render(object: Opaque) -> usize {
     let answer = guard::finally(
         || x4_render(0, object),
         || {
-            walk_stands();
             let walked = os::now_ns().saturating_sub(start);
+            if beside {
+                pipe_sound::after_walk(); // it asks the emitters for their places: no view changes before its end
+            }
+            walk_stands();
             choice::WALK.took(walked);
             if beside {
                 BESIDE.fetch_add(1, Relaxed);

@@ -92,10 +92,14 @@ static const uirep_call_spec *uirep_queue_spec_of(unsigned hook) {
     }
     return NULL;
 }
-/* hook, seen (2), the arguments, the predicted index (4) of a create; 0 = not a valid queue event. */
+/* In a queue event's first byte, beside its hook: names of orders follow (queue.h). */
+#define UIREP_Q_NAMED 0x80u
+_Static_assert(UIREP_HOOKS <= UIREP_Q_NAMED, "a hook's number and the bit beside it");
+/* hook, seen (2), the arguments, the predicted index (4) of a create, and with UIREP_Q_NAMED a name (8) for each
+ * order index; 0 = not a valid queue event. */
 static unsigned uirep_queue_length(const unsigned char *data, unsigned n) {
-    const uirep_call_spec *c = n >= 3 ? uirep_queue_spec_of(data[0]) : NULL;
-    unsigned at = 3;
+    const uirep_call_spec *c = n >= 3 ? uirep_queue_spec_of(data[0] & ~UIREP_Q_NAMED) : NULL;
+    unsigned at = 3, places = 0;
     if (!c) {
         return 0;
     }
@@ -116,12 +120,19 @@ static unsigned uirep_queue_length(const unsigned char *data, unsigned n) {
             return 0;
         }
         at += need;
+        places += c->spec[i] == 'q';
     }
     if (c->returns == UIREP_RET_ORDER) {
         if (n - at < 4) {
             return 0;
         }
         at += 4;
+    }
+    if (data[0] & UIREP_Q_NAMED) {
+        if (!places || n - at < 8 * places) {
+            return 0;
+        }
+        at += 8 * places;
     }
     return at;
 }

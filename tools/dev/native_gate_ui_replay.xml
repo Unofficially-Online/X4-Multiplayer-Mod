@@ -241,6 +241,51 @@
     </do_else>
    </actions>
   </cue>
+  <!-- Test only (script op rare_box, in every client's plan at the same tick): a locked box METRES from a ship. It is a rare one,
+       for of a common one a ship says nothing: X4's pilot asks its player from rarity 2 on (lib.respond.foundlockbox). -->
+  <cue name="Lockbox" instantiate="true" namespace="this">
+   <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'Lockbox'"/></conditions>
+   <actions>
+    <set_value name="$near" exact="event.param3.$near"/>
+    <do_if value="@$near.isoperational">
+     <create_lockbox name="$box" macro="macro.sm_gen_lockbox_rare_01_macro" zone="$near.zone">
+      <safepos object="$near" min="event.param3.$metres" max="event.param3.$metres + 300"/>
+     </create_lockbox>
+     <debug_text text="'[X4LAN] UI_REPLAY_LOCKBOX rarity=%s locks=%s near=%s distance=%s time=%s'.[@$box.rarity, @$box.locks.operational.count, $near.idcode, @$box.distanceto.{$near}, player.age]"/>
+    </do_if>
+    <do_else>
+     <debug_text text="'[X4LAN] UI_REPLAY_LOCKBOX_REFUSED time=%s'.[player.age]"/>
+    </do_else>
+   </actions>
+  </cue>
+  <!-- Test only (script op module_hull, in every client's plan at the same tick; the percentage may be another one on each): the
+       hull of one module that makes wares, in the sector a ship is in. It is the same module each time, the first one found, for
+       X4 stops a module whose hull is too low, and a fight or a repair takes too long to hit one. -->
+  <cue name="ModuleHull" instantiate="true" namespace="this">
+   <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'ModuleHull'"/></conditions>
+   <actions>
+    <set_value name="$near" exact="event.param3.$near"/>
+    <do_if value="not @md.$X4LAN_TestModule.exists and @$near.isoperational">
+     <find_station name="$stations" space="$near.sector" multiple="true">
+      <match_child class="class.production" min="1"/>
+     </find_station>
+     <do_if value="$stations.count">
+      <find_object_component name="$modules" object="$stations.{1}" class="class.production" checkoperational="true" multiple="true"/>
+      <do_if value="$modules.count">
+       <set_value name="md.$X4LAN_TestModule" exact="$modules.{1}"/>
+      </do_if>
+     </do_if>
+    </do_if>
+    <do_if value="@md.$X4LAN_TestModule.exists">
+     <set_value name="$module" exact="md.$X4LAN_TestModule"/>
+     <debug_text text="'[X4LAN] UI_REPLAY_MODULE_HULL module=%s station=%s before=%s percent=%s time=%s'.[$module.macro.id, @$module.container.idcode, $module.hullpercentage, event.param3.$percent, player.age]"/>
+     <set_object_hull object="$module" exact="event.param3.$percent"/>
+    </do_if>
+    <do_else>
+     <debug_text text="'[X4LAN] UI_REPLAY_MODULE_HULL_REFUSED time=%s'.[player.age]"/>
+    </do_else>
+   </actions>
+  </cue>
   <cue name="Abandoned" instantiate="true" namespace="this">
    <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'Abandoned'"/></conditions>
    <actions>
@@ -1557,6 +1602,26 @@
      <set_value name="$Did" exact="$Did + '+goto_' + $Target.macro.id"/>
     </do_if>
     <debug_text text="'[X4LAN] HYP_BOT slot=%s stage=%s did=%s ship=%s sector=%s acc=%s ch=%s trig=%s start=%s inv=%s isec=%s gate=%s hyp=%s tsta=%s gen=%s choice=%s genown=%s hypown=%s dauown=%s time=%s'.[event.param3.$slot, $Stage, $Did, @$Ship.idcode, @$Ship.sector.macro.id, @$H.$MissionAccepted, @$H.$CurrentChapter, md.Story_Hyperion.Hyperion_Sighting_Triggers.state, md.Story_Hyperion.Hyperion_Sighting_Start.state, md.Story_Hyperion.Ch1_3_Investigate_Gates.state, @$H.$Sector_Investigation.macro.id, @$H.$Investigation_CorrectGate.idcode, @$H.$HyperionOriginalShip.idcode, @$H.$TargetStation.idcode, @$H.$ShipHyperionGeneric.idcode, @$H.$ParanidFactionChoice.id, @$H.$ShipHyperionGeneric.owner.id, @$H.$HyperionOriginalShip.owner.id, @$H.$ShipDaughterGeneric.owner.id, player.age]"/>
+   </actions>
+  </cue>
+  <!-- Test fixture (script op station_recycle, canonical by its UI event; share-docks): a station is taken down with the actions
+       of X4's own faction logic once a factory it gives up is empty (its people in charge first, then the order to its building
+       place). Ships may still be docked there: take a station without. -->
+  <cue name="StationRecycle" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'StationRecycle'"/></conditions>
+   <actions>
+    <set_value name="$Station" exact="event.param3.$station"/>
+    <set_value name="$Did" exact="'refused'"/>
+    <do_if value="@$Station.isoperational and @$Station.isclass.station and @$Station.buildstorage.exists">
+     <get_control_entities name="$People" object="$Station"/>
+     <do_for_each name="$One" in="$People">
+      <abort_scripts entity="$One"/>
+      <destroy_object object="$One"/>
+     </do_for_each>
+     <add_build_to_recycle_station object="$Station.buildstorage" buildobject="$Station"/>
+     <set_value name="$Did" exact="'ordered'"/>
+    </do_if>
+    <debug_text text="'[X4LAN] UI_REPLAY_STATION_RECYCLE station=%s did=%s people=%s time=%s'.[@$Station.idcode, $Did, @$People.count, player.age]"/>
    </actions>
   </cue>
   <cue name="SectorWarp" instantiate="true">

@@ -3,8 +3,8 @@
 //! (perf/background/window.rs) draws slot 10 beside slots 7..9 and saves their time (never more than the picture, which
 //! holds the walk: where slots 7..9 are the longer ones the window wins either way). In a battle the camera wins, in a
 //! busy, quiet sector the window does (first A/B there, 23 Dec: the camera's way made the step 0.6 ms longer).
-//! With `X4MP_PIPE_SOUND=2` the sound update goes along with the UI move: beside the camera it saves both (as far as the
-//! walk is long enough), beside the window it is part of slots 7..9.
+//! With `X4MP_PIPE_SOUND` 2 or 3 the sound update goes along with the UI move (3: or with the walk, whichever is shorter):
+//! beside the camera the step saves the shorter side, beside the window the update is part of slots 7..9.
 //! What the window saves is a mean over the steps that went its way: one in which none opened saved nothing and counts
 //! as 0. (Until 24 Dec only open windows counted: at a client whose windows opened in the heavy first 38 steps and never
 //! again, 24 ms stood there for the whole game, and no step went beside the camera.)
@@ -112,7 +112,8 @@ pub(super) fn camera(tick: u64) -> bool {
     let unknown = window == 0 && window::requested() && WAITED.fetch_add(1, Relaxed) < PATIENCE;
     let look = tick.is_multiple_of(LOOK) && window::requested();
     let now = CAMERA.load(Relaxed);
-    let way = !unknown && better(now, UI.get() + pipe_sound::typical(), WALK.get(), window);
+    let (helper, here) = pipe_sound::sides(UI.get(), WALK.get());
+    let way = !unknown && better(now, helper, here, window);
     if way != now {
         CAMERA.store(way, Relaxed);
         FLIPS.fetch_add(1, Relaxed);

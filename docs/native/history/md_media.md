@@ -173,3 +173,14 @@ after twelve): `step:player/reason/ship/company/order/script`.
 The owner's monitor that takes the notification up after its ready event (it shows the caption over noise), a joiner
 during a call (the join package does not carry notifications), the answer of slots 2+ without conversation owners.
 A mission's full-screen cutscene is md_fullscreen's (its owner is noted in the action here).
+
+## A call of a script that runs on one PC alone (27 Dec, 0.30.0 line, sharing)
+
+READING: with shared sectors the script of a ship that calls its player (player.interaction) runs on the owner's PC alone, so
+the picture was made there alone. A player whose ship asked in another player's sector saw no question, and on the owner's PC
+the picture ended a mission's call to the same player that every PC had. The owner tells the call now
+(`perf/sector_owner/questions.rs`): its own notification is made at once, for the script needs the number, and waits
+(`questions_told.rs`: no monitor hears of it); the other PCs make theirs in the record's step, and in that step the picture
+starts on all of them. Its number for the answer is made of the call's name in the place of the caller's. The end of the call
+is told as well, and the answer is heard on every PC at once (`perf/sector_owner/clicks.rs`). The voice is still the owner's
+PC's alone. No game has shown it yet.

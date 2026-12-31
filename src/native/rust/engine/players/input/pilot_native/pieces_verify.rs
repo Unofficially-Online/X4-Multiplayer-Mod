@@ -1,5 +1,5 @@
 //! Every piece in place, and the check of a live pass: the invariants the pieces rely on (frame thread).
-use x4::c::is;
+use x4::c::{c_int, is};
 use x4::{Address, CText, image};
 
 use super::c_api::{self, *};
@@ -8,6 +8,7 @@ use super::types::{
     AUTOPILOT, CONTEXTS_REQUESTED, DEACTIVATIONS, FLIGHT, HIGHWAY, PATCH_COUNT, ROUTED_SLOTS, STOP_IN_MENU,
 };
 use super::{fail, load_byte, read_input, read_ship, stock};
+use crate::perf::sector_owner::{self, compared};
 
 /// pnat_intact: the routers, the entry patches and our SPACE entry in place (found again: the vector may grow).
 pub fn intact() -> bool {
@@ -60,6 +61,14 @@ fn flight_left_on(foot: i32, seen: u32, replayed: u32) -> bool {
     foot == 2 && replayed != 0 && seen == 0
 }
 
+/// Whether slot 1's new controls keep the flight control that was replayed last. In the same ship's chair: where one PC
+/// alone moves slot 1 in this step. In another ship's (`foot` 2): wherever the sectors are shared, one answer for the
+/// whole session, for the other PCs give slot 1 that chair some steps later, maybe behind a change of the
+/// sector's owner.
+fn keeps_flight(foot: i32, are_shared: impl FnOnce() -> bool, is_apart: impl FnOnce() -> bool) -> bool {
+    if foot == 2 { are_shared() } else { is_apart() }
+}
+
 /// Stock mode's part of a live pass: slot 1 on foot, the replayed flight control, the held objects.
 fn check_stock(controller: Address, controls: &Controls) -> bool {
     // A dead slot 1 has neither flight control nor its controller (players/slots/pilot_death.h).
@@ -83,14 +92,15 @@ fn check_stock(controller: Address, controls: &Controls) -> bool {
         // docked NPC conversation close): TakeControl -> ResetBank zeroes *PNAT_U8(PNAT_FLIGHT) on every
         // client identically without firing a SPACE callback when SPACE is already registered. Reconcile
         // flight control to 0 identically across all peers (as pveh_adopt does across ships) and re-edge
-        // SPACE on Client 1 when local controls remain active. The same where another ship's chair finds the
+        // SPACE on Client 1 when local controls remain active. Not where one PC alone moves slot 1, for the others
+        // adopt it later: pilot_stock/c_kept_space.h pstk_adopts. The same where another ship's chair finds the
         // replayed flight control still on.
         if adopted_same_ship_controller(foot, controller, prev_controller, c_api::controller())
             || flight_left_on(foot, flight_seen(), stock_flight())
         {
-            image::store_value_in::<u8>(base(), &FLIGHT, 0);
-            set_flight_seen(0);
-            stock_flight_clear();
+            let keeps = keeps_flight(foot, sector_owner::owners_change, || compared::is_apart(1));
+            stock_adopts(c_int::from(keeps));
+            set_flight_seen(u32::from(load_byte(&FLIGHT)));
             stock_reedge_space();
         }
     }
@@ -170,7 +180,15 @@ pub fn ui_hold() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Address, adopted_same_ship_controller, flight_left_on};
+    use super::{Address, adopted_same_ship_controller, flight_left_on, keeps_flight};
+
+    #[test]
+    fn another_ships_chair_asks_the_session_and_not_the_step() {
+        for step in [false, true] {
+            assert!(keeps_flight(2, || true, || step) && !keeps_flight(2, || false, || step));
+            assert_eq!(keeps_flight(0, || !step, || step), step);
+        }
+    }
 
     #[test]
     fn follows_x4_only_in_another_ships_chair_with_flight_control_left_on() {

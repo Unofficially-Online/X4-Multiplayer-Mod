@@ -250,6 +250,42 @@ static void actor_all_count(unsigned path, unsigned field) {
 
 /* ---- The five scopes: ship, agent, and the steering, navigation and weapon fallbacks ---- */
 
+/* Crash note SHIP_UNNAMED, the first eight times: a ship without a portable ID moves, so it draws from the
+ * thread's common word. Its class (9.00 RVA of its table), its runtime ID and X4's callers, innermost first. */
+#if !defined(_WIN32)
+static void actor_all_unnamed(const void *ship) {
+    (void)ship;
+}
+#else
+static void crash_note_write(const char *text, int length); /* diagnostics/crash_note.h */
+static void actor_all_unnamed(const void *ship) {
+    static volatile long told;
+    const uintptr_t low = (uintptr_t)image, high = low + 0x6fa9000u;
+    uint64_t words[2] = {0, 0}; /* its table, its runtime ID */
+    void *stack[24];
+    char row[400];
+    if (!image || InterlockedIncrement(&told) > 8) {
+        return;
+    }
+    if (!actor_all_read(ship, words, sizeof(words))) {
+        words[0] = words[1] = 0;
+    }
+    int n = snprintf(row, sizeof(row), "[X4LAN] NATIVE_GATE SHIP_UNNAMED tick=%llu id=%llx class=%x frames=",
+                     (unsigned long long)stats.issued, (unsigned long long)words[1],
+                     words[0] >= low && words[0] < high ? (unsigned)X4R(words[0]) : 0u);
+    const USHORT got = unwind_capture(1, 24, stack, NULL);
+    for (USHORT i = 0; i < got; i++) {
+        if ((uintptr_t)stack[i] >= low && (uintptr_t)stack[i] < high) {
+            n += snprintf(row + n, sizeof(row) - (size_t)n, "%x,", (unsigned)X4R(stack[i]));
+        }
+    }
+    n += snprintf(row + n, sizeof(row) - (size_t)n, "\r\n");
+    if (n > 0 && n < (int)sizeof(row)) {
+        crash_note_write(row, n);
+    }
+}
+#endif
+
 /* Ship Move, sim thread, no fixture match. */
 static void actor_all_ship_execute(actor_all_ship_fn original, void *self, uint64_t *rng) {
     int timed = actor_all_timed();
@@ -263,6 +299,7 @@ static void actor_all_ship_execute(actor_all_ship_fn original, void *self, uint6
     uint64_t id = rng ? actor_all_identity(self, &klass) : 0;
     if (!id) {
         actor_all_count(ACTOR_ALL_SHIP, AA_UNMAPPED);
+        actor_all_unnamed(self);
         original(self);
         return;
     }
@@ -282,6 +319,16 @@ static void actor_all_ship_execute(actor_all_ship_fn original, void *self, uint6
         }
     }
 }
+
+/* The number of the step an autopilot is flown on by outside its pass, for a ship that makes up for steps it missed
+ * (navigation/path_parallel/alone.rs): its word is the one that step had. 0: a pass of the step the game is in. */
+#ifdef X4_RUST_BRIDGE
+extern uint64_t x4ppar_flown_step(void);
+#else
+static uint64_t x4ppar_flown_step(void) {
+    return 0;
+}
+#endif
 
 /* Pathing Agent update, any thread, no fixture match. */
 /* path_lean: the identity of the agent whose update follows on this thread, as the parallel pathing pass's
@@ -329,10 +376,10 @@ static void actor_all_agent_execute(actor_all_agent_fn original, void *self, voi
     uint64_t time_bits;
     memcpy(&dt_bits, &dt, 4);
     memcpy(&time_bits, &time, 8);
+    const uint64_t flown = x4ppar_flown_step(), tick = flown ? flown : stats.issued;
     actor_all_scope c;
     actor_all_open(&c, ACTOR_ALL_AGENT, rng,
-                   actor_all_key(ACTOR_ALL_AGENT, stats.issued, id, dt_bits, 0, time_bits), id, klass, t0,
-                   timed);
+                   actor_all_key(ACTOR_ALL_AGENT, tick, id, dt_bits, 0, time_bits), id, klass, t0, timed);
     ++actor_all_agent_depth;
     __try {
         original(self, commands, dt, time, cheap);

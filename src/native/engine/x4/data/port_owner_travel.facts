@@ -1,0 +1,41 @@
+# Owners a player can travel with (perf/sector_owner/travel.rs): the scripts of the people at a post, and how far two sectors are apart.
+
+class ai_director
+function find_script  0x106d0a0  status=proposed  -- (director, name as a string view): the script with this name, 0 for none; pinned whole
+function start_script  0x106eac0  status=proposed  -- (director, name as a string view, person): starts the script without parameters, as X4 does for the person at a post; pinned whole
+function start_script_with  0x106ebb0  status=proposed  -- (director, name as a string view, person, parameters, who calls): ends the person's scripts and starts this one with the parameters, a map from a name to a value, which X4 copies (0x10652c0); pinned whole
+const person_stack  0x320  status=proposed  -- in a person: the call stack of its scripts, 0 for none (start_pilot reads it)
+const stack_first  0xc0  status=proposed  -- in that call stack: the first script's context
+
+class gate
+function jumps_between  0x5ccb00  status=proposed  -- (galaxy, sector or what is in it, the same, 0, the rule, 0): gates and accelerators on the way, -1 for no way; X4 keeps each answer in the galaxy; pinned whole
+global any_way  0x2f55108  status=proposed  -- the rule X4's scripts give jumps_between: every way counts
+
+# What a script asks for that is the same on every PC between two turns of a sector with an owner (perf/sector_owner/flow.rs).
+class class_id
+const gate  0x30  status=proposed  -- class id of 'gate' in X4's class-name table 0x22c6790
+const ship_xs  0x5a  status=proposed  -- class id of 'ship_xs' in X4's class-name table 0x22c6790: drones, pods, laser towers
+const station  0x62  status=proposed  -- class id of 'station' in X4's class-name table 0x22c6790
+
+area script_property_number -- the numbers of X4's script properties (keyword table; the property's value holds it at +8)
+const bbox_distance_to  0x53  status=proposed  -- .bboxdistanceto
+const cluster  0xc2  status=proposed  -- .cluster
+const container  0xde  status=proposed  -- .container: the first container on the way up from the parent, as 0x487370 climbs
+const distance_to  0x131  status=proposed  -- .distanceto
+const dock  0x132  status=proposed  -- .dock: the parent when it is a dock (0x7cfc50)
+const has_context  0x1bc  status=proposed  -- .hascontext.{x}: x is on the way up from the parent (0x3d8af0)
+const next_order  0x3be  status=proposed  -- .nextorder: X4 has no answer for what takes no orders, a station (0xcf8ba4)
+const object  0x3cd  status=proposed  -- .object: the first object on the way up from the parent (0x487490)
+const order  0x3e0  status=proposed  -- .order: the order a ship is at (0xcf8b5a); as next_order for a station
+const orders  0x3e2  status=proposed  -- .orders: the list of all orders of a ship (0xcf8c38); as next_order for a station
+const parent  0x3f3  status=proposed  -- .parent: the parent itself (0xb3780)
+const position  0x40b  status=proposed  -- .position
+const relative_position  0x44a  status=proposed  -- .relativeposition
+const relative_rotation  0x44c  status=proposed  -- .relativerotation
+const relative_speed  0x44f  status=proposed  -- .relspeed
+const relative_velocity  0x450  status=proposed  -- .relvelocity
+const rotation  0x478  status=proposed  -- .rotation
+const sector  0x48d  status=proposed  -- .sector
+const speed  0x4c4  status=proposed  -- .speed
+const velocity  0x540  status=proposed  -- .velocity
+const zone  0x56e  status=proposed  -- .zone: the first zone on the way up from the parent (0xcd130)

@@ -102,7 +102,8 @@ pub(crate) fn step_begin() {
         x4::guard_small::live(live != 0);
         let lane = |on: bool, at: usize| u32::from(live != 0 && on) << at;
         let motion = lane(mode(MOTION) != 0, ahead::MOTION) | lane(mode(MOTION) == 2, ahead::MOTION_TWO);
-        ahead::allow(motion | lane(mode(CENSUS) == 2, ahead::CENSUS));
+        let sends = lane(true, ahead::SENDS); // asked for by X4MP_V3_PROBE alone
+        ahead::allow(motion | lane(mode(CENSUS) == 2, ahead::CENSUS) | sends);
     }
 }
 
@@ -124,6 +125,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         ("pchk_motion", ahead::MOTION),
         ("pchk_census", ahead::CENSUS),
         ("pchk_motion_two", ahead::MOTION_TWO),
+        ("pchk_sends", ahead::SENDS),
     ];
     for (name, at) in lanes {
         // beside, taken back, us worked, us waited, differing

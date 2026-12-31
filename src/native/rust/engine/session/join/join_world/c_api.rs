@@ -244,7 +244,7 @@ pub fn flight_buffers(segments: usize, pairs: usize) -> (&'static mut [u8], &'st
 
 /// The AGENT field names (C's join_agent_field_names): the values, the flags, then the waypoints, the pending
 /// state, the group's members, the formation, the updates since the last flag was set and the limits of its making.
-pub const AGENT_FIELD_NAMES: [&CStr; 39] = [
+pub const AGENT_FIELD_NAMES: [&CStr; 43] = [
     c"a340",
     c"a344",
     c"a348",
@@ -284,6 +284,10 @@ pub const AGENT_FIELD_NAMES: [&CStr; 39] = [
     c"a4ec",
     c"a510",
     c"a514",
+    c"a4f8",
+    c"a4fc",
+    c"a500",
+    c"a50c",
 ];
 
 /// The PARAM slot roles (C's join_param_roles).
@@ -3364,6 +3368,12 @@ pub fn shoot_weapon_vt() -> [u32; 5] {
     ]
 }
 
+/// The two turret classes among them, the ones with a time for the next weapon-mode update.
+pub fn turret_vt() -> [u32; 2] {
+    use x4::data::{missile_turret, turret};
+    [turret::global::VTABLE.rva, missile_turret::global::VTABLE.rva]
+}
+
 /// The shoot controller's state words SHOOT carries (C's join_shoot_ctl_off).
 pub fn shoot_ctl_off() -> [u32; 5] {
     x4::data::shoot_controller::proposed::STATE_WORDS
@@ -3484,6 +3494,14 @@ pub fn read_selector() -> u32 {
 pub fn agtt_at(k: u32) -> u32 {
     use x4::data::agent::proposed::{LOAD_TIME, TRAVEL_DECISION_TIME, TRAVEL_POST_TIME};
     [LOAD_TIME, TRAVEL_DECISION_TIME, TRAVEL_POST_TIME][k as usize] as u32
+}
+
+/// C's JOIN_AGTT_FLY_AT: where the Agent has the kind of flight behaviour it falls back to.
+pub const AGTT_FLY_AT: usize = x4::data::agent::proposed::FLIES_BY_DEFAULT;
+
+/// C's join_agtt_flag_at[k]: an AGTT flag byte's offset in the Agent.
+pub fn agtt_flag_at(k: usize) -> usize {
+    x4::data::agent::proposed::WAY_FLAG_BYTES[k] as usize
 }
 
 /// C's join_t1.armed.
@@ -4612,6 +4630,9 @@ x4::c_api! {
         join_forced_ref_on: c_int = state::JOIN_FORCED_REF_ON;
         join_fence_ticks_on: c_int = state::JOIN_FENCE_TICKS_ON;
         join_storage_ticks_on: c_int = state::JOIN_STORAGE_TICKS_ON;
+        join_world_walk_only: c_int = state::JOIN_WORLD_WALK_ONLY;
+        join_world_skip_path: c_int = state::JOIN_WORLD_SKIP_PATH;
+        join_world_narrow: c_int = state::JOIN_WORLD_NARROW;
         join_undk_equal: u64 = state::JOIN_UNDK_EQUAL;
         join_undk_missing: u64 = state::JOIN_UNDK_MISSING;
         join_undk_unmapped: u64 = state::JOIN_UNDK_UNMAPPED;
@@ -5210,6 +5231,7 @@ x4::c_api! {
         fn join_capture_engr(t: *mut JoinTables) = objects_reset::capture_engr(Tables(t));
         fn join_admit_engr(s: *const JoinTables, mine: *const JoinTables) =
             objects_reset::admit_engr(Tables(s.cast_mut()), Tables(mine.cast_mut()));
+        fn join_turt_is(o: Address) -> c_int = flag(objects_reset::turt_type(o));
         fn join_turt_cmp(a: *const void, b: *const void) -> c_int = order(a, b, objects_reset::turt_order);
         fn join_capture_turt(t: *mut JoinTables) = objects_reset::capture_turt(Tables(t));
         fn join_admit_turt(s: *const JoinTables, mine: *const JoinTables) =
@@ -6438,6 +6460,7 @@ x4::c_api! {
         fn set_door_count_c(t: *mut JoinTables, n: u32) = "t->ndoor = n";
         fn acct_known_c(handle: u64) -> c_int = "join_acct_known(handle)";
         fn door_free_c(p: Address, bytes: usize) = "join_door_free(p, bytes)";
+        fn ref_outside_c(portable: u64) -> u64 = "join_ref_find(portable)";
         fn children_copy_c(at: Address, src: *const void, bytes: usize) = "memcpy(at, src, bytes)";
         fn push_dkey_c(t: *mut JoinTables, cap: &mut u32, r: &DkeyRecord) -> c_int =
             "JOIN_PUSH(t->dkey, t->ndkey, *cap, *r)";
@@ -7483,6 +7506,8 @@ x4::c_api! {
         #[c_define = "0x2c4f480u"] JOIN_SPLINE_VTABLE = agent_state::SPLINE_VTABLE;
         #[c_define = "0x218u"] JOIN_SPLINE_STATE = agent_state::SPLINE_STATE;
         JOIN_AGTT_FIELDS = AGTT_FIELDS;
+        JOIN_AGTT_FLAGS = AGTT_FLAGS;
+        JOIN_AGTT_WAY = AGTT_WAY;
         #[c_define = "0x8000000000000007ull"] JOIN_SOLVER_HEAP = solver_capture::SOLVER_HEAP;
         JOIN_SOLVER_ACTIVE = solver_capture::SOLVER_ACTIVE;
         JOIN_SOLVER_DORMANT = solver_capture::SOLVER_DORMANT;
@@ -7830,7 +7855,7 @@ x4::c_api! {
         type join_param_rec = ParamRecord { portable: portable, flags: flags, reserved: reserved, slot: slot };
         type join_dock_rec = DockRecord { portable: portable, kind: kind, flags: flags, time: time,
                                           animation: animation, option: option, reserved: reserved, xyz: xyz };
-        type join_agtt_rec = AgttRecord { portable: portable, v: v };
+        type join_agtt_rec = AgttRecord { portable: portable, v: v, fly: fly, flag: flag };
         type join_agcb_rec = AgcbRecord { portable: portable, block: block };
         type join_pbnk_rec = PbnkRecord { portable: portable, flags: flags, pad: pad, bank: bank, tail: tail };
         type join_pend_rec = PendRecord { portable: portable, word: word, pad: pad };

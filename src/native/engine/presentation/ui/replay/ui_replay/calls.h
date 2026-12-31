@@ -215,7 +215,23 @@ static int uirep_call_other_ship(const char *spec, unsigned hook, const uint64_t
     }
     return 0;
 }
+#ifdef X4_RUST_BRIDGE
+extern uint64_t x4sown_lays(uirep_forward_fn call, const uint64_t *a); /* perf/sector_owner/laid_out.rs */
+#else
+static uint64_t x4sown_lays(uirep_forward_fn call, const uint64_t *a) {
+    return call(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+}
+#endif
+/* The ship lays something out: from the same place on every client, also where one of them works that place out. */
+static int uirep_call_lays(unsigned hook) {
+    return hook == UIREP_H_LAUNCH_LASERTOWER || hook == UIREP_H_LAUNCH_MINE ||
+           hook == UIREP_H_LAUNCH_NAVBEACON || hook == UIREP_H_LAUNCH_PROBE ||
+           hook == UIREP_H_LAUNCH_SATELLITE;
+}
 static uint64_t uirep_forward(unsigned hook, const uint64_t a[UIREP_ARGS]) {
+    if (uirep_call_lays(hook)) {
+        return x4sown_lays(uirep_fn.forward[hook], a);
+    }
     return uirep_fn.forward[hook](a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
 }
 /* The cinematic camera's target and location: the cutscene manager may set them again and again while a
@@ -394,6 +410,8 @@ extern void x4step_move_finish(int skipped);
 extern void x4step_move_cancel(void);
 extern void x4step_move_reset(void);
 extern uint64_t x4step_count(int which);
+extern int x4mprof_enter(int outer);
+extern void x4mprof_leave(void);
 #else /* a C build has no driver: every Move runs and the step stays in onUpdate */
 static int x4step_move_begin(void) {
     return 0;
@@ -411,6 +429,12 @@ static void x4step_move_reset(void) {
 static uint64_t x4step_count(int which) {
     (void)which;
     return 0;
+}
+static int x4mprof_enter(int outer) {
+    (void)outer;
+    return 0;
+}
+static void x4mprof_leave(void) {
 }
 #endif
 /* X4's UI move; what its menus ask of a container's needs lies in copies of their own until it ends. */
@@ -437,15 +461,24 @@ static void uirep_ui_move(void *self) {
         scf_frame_top();
     } /* the station editor's ID draws stay local (presentation/ui/menus/ui_construct.h) */
     const int driver = outer && x4step_move_begin();
+    int profiled = 0;
     __try {
         const int skipped = driver && x4step_move_skip();
         if (!skipped) {
+            profiled = x4mprof_enter(outer);
             uirep_x4_move(self, outer);
+            if (profiled) {
+                profiled = 0;
+                x4mprof_leave();
+            }
         }
         if (driver) {
             x4step_move_finish(skipped);
         }
     } __finally {
+        if (profiled) {
+            x4mprof_leave();
+        }
         if (driver) {
             x4step_move_cancel();
         }

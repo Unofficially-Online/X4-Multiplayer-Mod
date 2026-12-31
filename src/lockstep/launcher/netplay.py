@@ -29,7 +29,7 @@ import sys
 import threading
 import time
 
-from . import armclock, hoststarts, joinchoice, loadingchoice, lobby, mapchoice, savereport, session, shop
+from . import (armclock, hoststarts, hostswitches, joinchoice, loadingchoice, lobby, mapchoice, savereport, session, shop)
 
 PLAYERS_MIN = 2
 PLAYERS_MAX = 8
@@ -1969,6 +1969,8 @@ def checked_start(start):
     window = relay.get('lookahead')
     return {'mode': mode, 'host': str(relay.get('host') or ''), 'port': port, 'token': token, 'load_at': int(load_at),
             'adaptive': relay.get('adaptive') is True,
+            # sectors_as_the_relay_can; the older word also lets a friend into a running game (late_over_old_server)
+            'sector_bytes': relay.get('sector_bytes') is True or relay.get('lane_bytes') is True,
             # 'vlan' (16 Dec, a master since then): a direct game over the host's virtual-LAN address
             'path': ('vlan' if mode == 'direct' and start.get('path') == 'vlan'
                      else 'turn' if mode == 'relay' and start.get('path') == 'turn' else ''),
@@ -1994,6 +1996,25 @@ def start_adaptive(start, overlay):
     if not session.adaptive_window(overlay):
         return False
     return start['mode'] == 'direct' or start.get('adaptive') is True
+
+
+# The log's row of a game that starts without them; the Host form says it beforehand (loadingchoice.page_view).
+SECTORS_OFF_ROW = 'netplay: Dynamic sectors are off here: the lobby server is too old for them'
+
+
+def sectors_as_the_relay_can(start, network, log):
+    """A master game's sectors are shared out between the PCs only over a relay that carries what the PCs then tell each
+    other: the host's own (one release per game; behind Cloudflare it is the host's too), or a master's that says it takes
+    the bulk lane's records as bytes (sector_bytes, or the older lane_bytes). An older one takes a tenth as much. MEASURED (25 Dec, the server's files of 0.29.1, two
+    games): a Resync took 836 and 952 steps to bring the sectors together, 138 and 142 over our own, and after 960 it is
+    given up. All PCs get the same start, so all decide the same. `network`: the state's, with 'sectors_off' in such a game
+    (the page's Connection row says it)."""
+    network.pop('sectors_off', None)
+    if start['mode'] == 'direct' or start.get('path') == 'turn' or start.get('sector_bytes') is True:
+        return
+    if hostswitches.share_none():
+        network['sectors_off'] = True
+        log(SECTORS_OFF_ROW)
 
 
 # ---- the flow ----
@@ -2233,7 +2254,7 @@ class Flow:
 
     # the Host form's Dynamic Sector Loading (loadingchoice.py): state 'loading' and LOADING|<0/1>
     def show_loading(self):
-        self.state.stick(loading=loadingchoice.page_view())
+        self.state.stick(loading=loadingchoice.page_view(old_server=getattr(self, 'old_server', False)))
 
     def set_loading(self, on):
         """Keep the choice for the games made or continued here from now on, and show it."""
@@ -5058,13 +5079,14 @@ class Flow:
         client = module.MasterClient(url)
         client.while_busy, client.on_refused = self.while_busy, self.refusals.note
         try:
-            if ask:
-                ask(client, client.health)
-            else:
-                client.health()
+            health = ask(client, client.health) if ask else client.health()
         except master_error_types(self.net) as error:
             self.log(f'netplay: the master server does not answer: {error_why(error)}')
             return None, MASTER_SILENT
+        old = isinstance(health, dict) and not (health.get('sector_bytes') or health.get('lane_bytes'))   # sectors_as_the_relay_can
+        if old != getattr(self, 'old_server', False):
+            self.old_server = old
+            self.show_loading()
         return client, ''
 
     def while_busy(self, seconds):

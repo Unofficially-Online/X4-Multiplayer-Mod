@@ -4,6 +4,7 @@ use x4::Address;
 use x4::math::sqrtf;
 
 use super::c_api;
+use super::ship_place_resolve;
 use super::state::{STATE, count_loud};
 use super::types::{EPSILON, SLOTS};
 
@@ -33,9 +34,9 @@ pub fn cone_cosine(slot: u32, q: &[f32; 3], target: Address, gun: Address, space
         count_loud(&STATE.counts.cone_unread);
         return None;
     }
-    let t = c_api::frame_of(target, space);
+    let t = ship_place_resolve::frame(slot, ship, target, space);
     let at = c_api::apply_at(&t, point);
-    let o = c_api::frame_of(ship, space);
+    let o = ship_place_resolve::frame(slot, ship, ship, space);
     let mut a = [0.0f32; 3];
     let mut b = [0.0f32; 3];
     for i in 0..3 {

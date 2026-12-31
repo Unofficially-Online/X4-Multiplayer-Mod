@@ -1,6 +1,7 @@
 /* Path transforms, part: row text and the call of a site. */
 
 #include "diagnostics/row_hex.h"
+#include "x4/keeping_entry.h"
 
 /* ---- Row text ---- */
 
@@ -309,6 +310,14 @@ static void **ptf_hook27(void *a, void **out, void *b, uint8_t inc_a, uint8_t in
 static void **ptf_hook28(void *a, void **out, void *b, uint8_t inc_a, uint8_t inc_b, void *stop_at) {
     return ptf_call_common_ancestor(28, a, out, b, inc_a, inc_b, stop_at);
 }
+static const void *ptf_hook29(void *comp, const void *part) {
+    return ptf_call_part_pose(29, comp, part);
+}
+/* X4 holds the wave's speed in xmm2 across this call and divides the distance by it. */
+X4_KEEPING_ENTRY(ptf_entry29, ptf_hook29)
+static void ptf_hook30(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(30, a, out, vel, b, flag, include_vel);
+}
 /* The hook of site i (the last one for any other index). */
 static const ptf_hier_fn ptf_hooks[15] = {ptf_hook0,  ptf_hook1,  ptf_hook2,  ptf_hook3,  ptf_hook4,
                                           ptf_hook5,  ptf_hook6,  ptf_hook7,  ptf_hook8,  ptf_hook9,
@@ -340,8 +349,12 @@ static void *ptf_hook(unsigned i) {
         return (void *)ptf_hook26;
     case 27u:
         return (void *)ptf_hook27;
-    default:
+    case 28u:
         return (void *)ptf_hook28;
+    case 29u:
+        return (void *)ptf_entry29;
+    default:
+        return (void *)ptf_hook30;
     }
 }
-_Static_assert(PTF_SITES == 29u, "one hook per site");
+_Static_assert(PTF_SITES == 31u, "one hook per site");

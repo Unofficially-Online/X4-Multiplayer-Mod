@@ -6,7 +6,7 @@
 use x4::data::{pathing_batch, pathing_list_node};
 use x4::guard::{self, Filter};
 use x4::mem::prefetch;
-use x4::{Address, Cell, Ordering, gate, lockstep, os};
+use x4::{Address, Cell, Ordering, lockstep, os};
 
 use super::c_api;
 use super::keyed_turns::period;
@@ -14,6 +14,7 @@ use super::sleep;
 use super::state::{STATE, stage_set};
 use super::tables_make::{TOKEN_AUX, token_index, us};
 use super::types::{KIND1_KEPT, List, MAX_BATCHES, MAX_TASKS, TRAVEL_DOMAIN, Task};
+use crate::perf::pipe_path::early;
 
 /// A list node's next.
 pub(super) const NODE_NEXT: usize = 8;
@@ -105,7 +106,7 @@ pub(super) fn heads_and_rounds_unguarded(tick: u64) -> Option<u32> {
 /// The batches' heads laid out (first task, count, start node, chain) and compact active cursors built;
 /// false when one does not fit the tables.
 fn heads(cursors: &mut [BatchCursor]) -> (bool, u32, usize) {
-    heads_with_tick(cursors, gate::tick())
+    heads_with_tick(cursors, early::tick())
 }
 
 /// Inner implementation of `heads` parameterized by `tick` for unit tests.

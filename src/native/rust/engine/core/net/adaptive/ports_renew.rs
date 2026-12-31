@@ -7,7 +7,7 @@
 //! only; the wait's row LINE_PORT says how it went. Nothing simulated reads any of it.
 use x4::net::{self, INVALID_SOCKET, Socket};
 
-use super::c_api::{line_open, line_swap};
+use super::c_api::{line_open, line_swap, sends_settled};
 use super::state::STATE;
 use crate::diagnostics::crash_note::note_aside;
 
@@ -72,10 +72,11 @@ impl Ports {
         Ports { resting: INVALID_SOCKET, is_new: false, turn_ms: 0, opened: 0, deaf_ms: 0, heard_by: "none" }
     }
 
-    /// Closes the port that rests: the frame thread alone sends, and it is here.
+    /// Closes the port that rests, once no lane sends by it still (core/net/bulk_lane.h).
     fn close_resting(&mut self) {
         let socket = core::mem::replace(&mut self.resting, INVALID_SOCKET);
         if socket != INVALID_SOCKET {
+            sends_settled();
             net::close(socket);
         }
     }

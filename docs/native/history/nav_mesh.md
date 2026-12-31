@@ -227,6 +227,60 @@ flag at +0x20; the session sends that one too), for a plan the session did not h
 portable key, when the same plan is asked for once more inside the window, and after the window. Not covered: a plan
 the session itself finished in the save's own step, whose event the session still sends one step later.
 
+## 2026-12-27: agreed where sectors are loaded by need
+With sector loading on, each PC asks for the plans of what is near its own player, so 'agreed' was off there: a plan only
+one PC makes would have waited for its cap. Released at T + K instead, a plan held the step of T + K up until the slowest
+PC had it, and most of a first build is loading the meshes, which K has no term for. Measured in games of kits 0514 to
+0516: single steps stood 0.1 to 1.1 seconds in most of them, one 3.0 and one 11.4.
+
+- 'apart' (`NMESH_APART`, chosen by the probe when `native_gate_nav_mesh_release` is 'agreed' and sector loading is on): a
+  report is the last step whose plans this client is through with: the last join's, or the step before the take of a plan
+  that is not built yet. It goes out in every step (4 bytes), also from a client that has nothing.
+- A plan taken at T is released at the first admission at which every playing slot is through with T, in one step on every
+  client that has it, and on one that has it alone some eight to thirteen steps behind its take, once it is built.
+- A plan of a sector this client alone works out is left out of the report and released when it is built, as before. One
+  of a sector between its hand-over and its opening is agreed on like those of everybody's.
+- Still a stall: a client's own plan in hand when one of everybody's is asked for (`owned=N:M`, M), and a build longer than
+  the cap of 900 steps. The first of them went a kit later, see below.
+- Green: `stalls=0`, `release_mode=apart`, `agreed=` above 0, `capped=0`.
+
+## No step waits for a client's own plan ('apart')
+
+In kit 0519 three games stood 6 to 13 seconds in one step: docks19-walk in 902 on both PCs, docks19-own1 in 2,061 and
+docks19-start1 in 2,072 on one. A client had a station's plan in hand (338 tiles, 14 to 16 seconds to build) as its own, and
+the station's sector opened. Seven games stood 0.1 to 1.2 seconds as the players met, for the plan of a player's own ship.
+
+- A plan in hand as a client's own is agreed on from the step on in which its sector is handed over, or opens without that:
+  all clients that have one in hand then release it at one admission (`plans_handed=`).
+- The 4 bytes of the report have the highest bit set while the cache's thread has a plan in hand. Everybody's plans are set
+  aside on every client in the step they are asked for, and go back into X4's sets at the first admission at which no playing
+  slot has one in hand; from then on they follow each other as before, and nobody begins one of its own before the last is
+  out (`turns=runs:steps:longest:capped`). While no sector has an owner nothing waits.
+- A plan a client took as its own does not hold a run, though its sector has opened since: the others have it not in hand.
+- X4's rebuilds take the same turns: a node leaves X4's list and comes back to its end.
+- The cost: the first plan of such a run comes the steps later that a word takes to all clients.
+- Still a stall: a plan the other clients had before, in a sector that opens before it is built here (`owned=N:M`, M).
+- Green: `stalls=0`, `turns=` with runs and `capped` 0, the same on every client; `aside_full=0`.
+
+## 2026-12-28: where the PCs have other plans of a sector two players meet in
+
+MEASURED (kit 0521, near21-fly-shot, both logs): at the look at step 2,060 76 plans were under way on one PC and 88 on the
+other. A plan takes some six steps, and one row was some twelve plans ahead of the other for good. The sector waited 178
+steps, until its patience was over (kit 0520: 423), opened with 40 and more plans to come, and those came in other steps on
+each PC until step 3,600. X4's scripts put people on a floor when its plan comes, so the people parted from step 3,200 on.
+
+The PCs told each other of 64 bits what they had. With 76 plans nearly every bit was set, and only one plan was found that
+the other PC did not have.
+
+- From the step in which every PC knows that the plans are not the same, none of the handed-over sectors goes on
+  (`nmesh_handed_rests`), and each PC tells its whole row: for each interior a number of its key, the set it waits in and how
+  many rebuilds of it wait (`nmesh_row_of`, `perf/sector_owner/plans.rs`).
+- What not every PC has so hurries: it goes at once, before this PC's own, and is let out as it is built.
+- The sector opens when nobody has one of those left. All that is left is the same on every PC, and goes on as everybody's.
+- Counters: `sown_fp_rows`, `sown_fp_common` (alike), `sown_fp_odd` (each PC's own), `sown_fp_unsent`, `sown_fp_stale` (0).
+- FORECAST: some 60 steps instead of 178. Not covered: X4 asks again for a plan that hurries on one PC and was made on the
+  other already.
+
 ## 2026-12-26: an object that ends while its mesh is made
 A players' game on 0.29.4 (new game, two Windows PCs) went out of sync at step 3,753 with the navmesh part of the digest
 alone: all 33 builds of both PCs were alike (step, object, take, tiles, geometry, input), and motion, runtime IDs and world

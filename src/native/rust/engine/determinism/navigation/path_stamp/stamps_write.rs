@@ -1,7 +1,7 @@
 //! Step two: the plain stamps, right after the pathing join (C: pstamp_plain, pstamp_joined): a controller whose refresh
 //! would only store its time and bank gets both here; the others are queued for X4's refresh.
 use x4::c::Opaque;
-use x4::data::{navigation_controller, pathing_manager, thread_state, timer};
+use x4::data::{navigation_controller, pathing_manager, thread_state};
 use x4::guard::finally;
 use x4::{Address, Ordering};
 
@@ -12,6 +12,7 @@ use super::list_compute::{drop_list, identities_same, make_list, us_since};
 use super::state::{STATE, TABLES};
 use super::types::{ENTRY_BYTES, FNV_BASIS, Kind, MODE_CHECK, MODE_ON, PREFETCH_BANK, PREFETCH_CONTROLLER};
 use crate::perf::pipe_far::lists;
+use crate::perf::pipe_path::early;
 
 /// A controller refresh as X4's RefreshFromPathingState(controller) (or the hold's direct entry to it).
 pub type Refresh = Option<extern "C" fn(Opaque)>;
@@ -36,9 +37,9 @@ struct Pass {
     plain: u64,
 }
 
-/// X4's sync of the thread's game time, as path_determinism calls it.
+/// X4's sync of the thread's game time, as path_determinism calls it (X4MP_PATH_EARLY: the early pass's time after it).
 pub fn sync_fn() -> Sync {
-    Some(timer::function::SYNC_THREAD_GAME_TIME.as_c_fn::<extern "C" fn()>())
+    Some(early::sync_fn())
 }
 
 /// The pathing manager's read bank word in the running image.
@@ -362,6 +363,7 @@ fn pass_publish(pass: &Pass, now: f64, bank: u32) {
         pass.restamped,
     );
     c_api::path_det_publish(pass.order, pass.stamp, now.to_bits(), STATE.step.count.get(), bank);
+    walk::riders_add();
     c_api::path_det_stage_set(c"late");
     STATE.counts.steps.bump();
     STATE.counts.plain_sum.set(STATE.counts.plain_sum.get().wrapping_add(pass.plain));

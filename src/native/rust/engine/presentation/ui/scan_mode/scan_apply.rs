@@ -6,10 +6,15 @@ use x4::data::{component, player};
 use super::c_api;
 use super::state::STATE;
 use super::types::{GRACE_NONE, GRACE_NONE_BELOW, GRACE_SECONDS, RATE};
+use crate::perf::sector_owner::scans;
 
 /// One player's scan step at `now` (game seconds); answers 1 as C (C: scm_scan_step).
 pub fn scan_step(player_object: Address, now: f64) -> i32 {
     if !c_api::scan_on() || player_object.is_null() {
+        return 1;
+    }
+    if let Some(end) = scans::end_of(player_object) {
+        over(player_object, end);
         return 1;
     }
     let target = match player_object.offset(player::SCAN_TARGET).read::<usize>() {
@@ -28,8 +33,11 @@ pub fn scan_step(player_object: Address, now: f64) -> i32 {
     STATE.scan_ticks.set(STATE.scan_ticks.get() + 1);
     let alive = target.offset(component::IN_UNIVERSE.offset).read::<u8>();
     if alive.is_none_or(|alive| alive == 0) {
-        c_api::abort(player_object);
+        scans::as_everybodys(player_object, || c_api::abort(player_object));
         STATE.scan_lost.set(STATE.scan_lost.get() + 1);
+        return 1;
+    }
+    if scans::rests(player_object) {
         return 1;
     }
     // X4's test is "can this scan start": it says no for a target the player already scans, so the field is
@@ -41,10 +49,8 @@ pub fn scan_step(player_object: Address, now: f64) -> i32 {
         progress += (c_api::step_dt() * RATE) as f32; // the step's game time (SETA: session/seta)
         player_object.offset(player::SCAN_PROGRESS).store_plain::<f32>(progress);
         player_object.offset(player::SCAN_GRACE_UNTIL).store_plain::<f64>(GRACE_NONE);
-        if progress >= 1.0 {
-            c_api::finish(player_object, target, level);
-            STATE.scan_finished.set(STATE.scan_finished.get() + 1);
-            c_api::hud_finish_c(player_object);
+        if progress >= 1.0 && !scans::says_over(player_object, target, Some(level)) {
+            finish(player_object, target, level);
         }
         return 1;
     }
@@ -52,11 +58,31 @@ pub fn scan_step(player_object: Address, now: f64) -> i32 {
         player_object.offset(player::SCAN_GRACE_UNTIL).store_plain::<f64>(now + GRACE_SECONDS);
         return 1;
     }
-    if now > grace {
-        c_api::abort(player_object);
-        STATE.scan_aborted.set(STATE.scan_aborted.get() + 1);
+    if now > grace && !scans::says_over(player_object, target, None) {
+        abort(player_object);
     }
     1
+}
+
+/// The player at `player_object` knows `target` by `level` from now on.
+fn finish(player_object: Address, target: Address, level: i32) {
+    c_api::finish(player_object, target, level);
+    STATE.scan_finished.set(STATE.scan_finished.get() + 1);
+    c_api::hud_finish_c(player_object);
+}
+
+/// The scan of the player at `player_object` is broken off.
+fn abort(player_object: Address) {
+    c_api::abort(player_object);
+    STATE.scan_aborted.set(STATE.scan_aborted.get() + 1);
+}
+
+/// The PC that works out the player's place has told that the scan is over: every PC ends it in this step.
+fn over(player_object: Address, end: scans::End) {
+    scans::as_everybodys(player_object, || match end {
+        Some((target, level)) => finish(player_object, target, level),
+        None => abort(player_object),
+    });
 }
 
 /// This client's player starts the scan of its soft target through the wrapper the UI's scan action ends in; the

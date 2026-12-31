@@ -16,3 +16,14 @@ mod status_write;
 mod types;
 mod waiting_talks;
 mod x4_needs;
+
+/// A talk that was told to every PC goes into the queue next: the line as it is before (perf::sector_owner::talks).
+pub(crate) fn told_next() {
+    c_api::start_told_c();
+}
+
+/// A talk that was told to every PC has gone into the queue: it is the player's in `slot` (perf::sector_owner::talks). By C, for
+/// that half has the mark in the library.
+pub(crate) fn queued_for(slot: u32) {
+    c_api::start_queued_c(slot);
+}

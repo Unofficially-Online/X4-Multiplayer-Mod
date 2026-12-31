@@ -1194,6 +1194,15 @@ fn package_parse_c(data: *const u8, size: usize, t: *mut JoinTables, why: *mut *
     flag(ok)
 }
 
+/// join_package_parse_own for C: the same for a package another PC of this game made (packages_read::parse_own).
+fn package_parse_own_c(data: *const u8, size: usize, t: *mut JoinTables, why: *mut *const c_char) -> c_int {
+    assert!(!t.is_null() && !why.is_null(), "join_package_parse_own: tables and why");
+    let mut reason = CText::NULL;
+    let ok = packages_read::parse_own(slice(data, size), TablesOut(t), &mut reason);
+    put(why, reason.as_ptr());
+    flag(ok)
+}
+
 /// The sections a package of this build holds (JOIN_SECTIONS(JOIN_PACKAGE_VERSION)).
 pub fn sections_count() -> u32 {
     sections_count_c()
@@ -3117,6 +3126,10 @@ x4::c_api! {
             flag(packages_build::build(TablesOut(t), PackageBuf(b)));
         fn join_package_parse(data: *const u8, size: usize, t: *mut JoinTables, why: *mut *const c_char) -> c_int =
             package_parse_c(data, size, t, why);
+        fn join_package_build_own(t: *mut JoinTables, b: *mut JoinBuf) -> c_int =
+            flag(packages_build::build_own(TablesOut(t), PackageBuf(b)));
+        fn join_package_parse_own(data: *const u8, size: usize, t: *mut JoinTables, why: *mut *const c_char) -> c_int =
+            package_parse_own_c(data, size, t, why);
         fn join_admit_ai(e: *const JoinEngine) -> c_int = flag(contexts_admit::admit_ai(Engine(e)));
         fn join_admit_md(e: *const JoinEngine) -> c_int = flag(cues_admit::admit_md(Engine(e)));
         fn join_cue_detail(e: *const JoinEngine, cue: usize, out: *mut c_char, cap: usize) =
@@ -4351,6 +4364,8 @@ x4::c_api! {
         JOIN_LDC_ACCEL = LDC_ACCEL;
         JOIN_NAVT_VECTORS = NAVT_VECTORS;
         JOIN_AGTT_FIELDS = AGTT_FIELDS;
+        JOIN_AGTT_FLAGS = AGTT_FLAGS;
+        JOIN_AGTT_WAY = AGTT_WAY;
         JOIN_AGCB_BYTES = AGCB_BYTES;
         JOIN_GRAVB_ROLES = GRAVB_ROLES;
         JOIN_IKV_STATE = IKV_STATE;
@@ -4418,7 +4433,7 @@ x4::c_api! {
         type join_ldc_rec = LdcRecord { portable: portable, state: state, kind: kind, pad: pad };
         type join_navt_rec = NavtRecord { portable: portable, xyz: xyz };
         type join_nmesh_rec = NmeshRecord { v: v };
-        type join_agtt_rec = AgttRecord { portable: portable, v: v };
+        type join_agtt_rec = AgttRecord { portable: portable, v: v, fly: fly, flag: flag };
         type join_agcb_rec = AgcbRecord { portable: portable, block: block };
         type join_pbnk_rec = PbnkRecord { portable: portable, flags: flags, pad: pad, bank: bank, tail: tail };
         type join_pend_rec = PendRecord { portable: portable, word: word, pad: pad };

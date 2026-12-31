@@ -75,6 +75,11 @@ pub fn call_leave(k: u32) -> bool {
     true
 }
 
+/// The player whose scope is open on this thread, as `as_player` opens it; 0: none.
+pub(crate) fn open_scope() -> u32 {
+    c_api::scope_slot()
+}
+
 /// `body` with X4's words about its player set to player `k`'s: inside slot k's scope, or for player 1 outside every
 /// scope and with this client's presentation paused. None: refused, or the scope did not close.
 pub(crate) fn as_player<R>(k: u32, body: impl FnOnce() -> R) -> Option<R> {

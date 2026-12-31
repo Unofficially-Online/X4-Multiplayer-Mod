@@ -5,7 +5,7 @@ use x4::CText;
 
 use super::state::STATE;
 use super::types::{PROBE_SITE, SITES};
-use super::{c_api, saves_note};
+use super::{c_api, probe_scans, saves_note};
 use crate::perf::probe_helpers;
 
 /// Why a site is not in: its pins differ (C's areaj_pin_why).
@@ -55,8 +55,8 @@ pub fn sites_arm() -> bool {
     installed_count() == SITES as i32
 }
 
-/// gate.area_jobs_defer(on), after gate.area_jobs(1): true when the post site is ours and PostEvent is the known
-/// one (on), or deferral is off (C's areaj_defer_set).
+/// gate.area_jobs_defer(on), after gate.area_jobs(1): true when the post sites of the area job and of a probe's scan are
+/// ours and PostEvent is the known one (on), or deferral is off (C's areaj_defer_set).
 pub fn defer_set(on: bool) -> bool {
     saves_note::saves_forget(); // a session before this one asked for them
     if !on {
@@ -65,6 +65,10 @@ pub fn defer_set(on: bool) -> bool {
     }
     let answers = x4::require::pin_ok(&x4::data::event_source::function::POST_EVENT);
     if installed_count() != SITES as i32 || !answers || !c_api::post_install() {
+        return false;
+    }
+    if !probe_scans::post_set(true) {
+        STATE.defer_why.set(CText::of(c"probe_post"));
         return false;
     }
     STATE.defer_on.set(1);

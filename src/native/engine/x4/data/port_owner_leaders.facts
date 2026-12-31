@@ -1,0 +1,47 @@
+# Who leads a ship of an owned sector (perf/sector_owner/leaders.rs): X4's action that sets or takes a commander, what it
+# asks for, and the two answers a script gets about it.
+
+class set_object_commander_action
+const sets  0x8f5  status=proposed  -- the action's kind: it sets a commander
+const takes  0x82d  status=proposed  -- the action's kind: it takes the commander away
+field kind  0x8  status=proposed  -- what the action does, `sets` or `takes`
+field object  0x28  status=proposed  -- the expression of the object it is for; each expression here is a value of 16 bytes, of type 0 when the script gives none
+field commander  0x38  status=proposed  -- the expression of the commander
+field assignment  0x48  status=proposed  -- the expression of the assignment
+field group  0x58  status=proposed  -- the expression of the group's number, asked for when there is no assignment
+field inform  0x68  status=proposed  -- the expression of whether X4's fleet lists hear of it; none: yes
+
+class script_ask
+function assignment  0xcc7880  status=proposed  -- (expression, frame): the assignment it names, by address, 0 for none
+function number  0xd347d0  status=proposed  -- (expression, frame): the whole number it gives, 0 for none
+function flag  0xcc7da0  status=proposed  -- (expression, frame, the answer when there is no expression): a byte
+
+class controllable
+function commander  0x44c3d0  status=proposed  -- (object, where the answer goes): its commander by address, 0 for none; the answer's place
+function assignment_of  0x4621e0  status=proposed  -- (object): the assignment of its group at its commander, by address, 0 for none
+function can_have  0x354160  status=proposed  -- (commander, object, assignment): a byte, the commander's kind of object can have the object for that
+function can_follow  0x45eaa0  status=proposed  -- (commander, object, 1: also look for a free place): a byte, X4 would let the object follow; no when it does already
+function can_join  0x461150  status=proposed  -- (commander, group's number, object): a byte, the group is there (0: always) and the object can have its assignment
+function leave_commander  0x45faa0  status=proposed  -- (object, not used, 1: X4's fleet lists hear of it): it has no commander any longer; nothing when it has none
+slot default_assignment  1084  status=proposed  -- (commander): the assignment a new follower gets when the script names none, by address
+field groups  0x458  status=proposed  -- the groups of its followers, by address, 0: none yet
+const group_bytes  0x50  status=proposed  -- one group
+const group_count  11  status=proposed  -- the groups, number 0 stands for none
+const group_assignment  0x8  status=proposed  -- in a group: its assignment by address, 0: the group is not used
+
+class macro_properties
+field follows_without_role  0x8e8  status=proposed  -- a byte: an object of this kind gets no assignment when a script gives it a commander and names none
+field follows_without_role_too  0x8b0  status=proposed  -- another byte that says the same
+
+class assignment_table
+global instance  0x6cf17a0  status=proposed  -- X4's assignments
+const tree_anchor  0x10  status=proposed  -- the anchor of the tree of all, by the hash of their name (laid out like the factions' tree); the assignment stands in the node
+const node_value  0x28  status=proposed  -- in a node: the assignment itself
+
+class value
+const type_integer  0x1  status=proposed  -- a value's type: a whole number of 4 bytes, which also says yes or no
+const type_assignment  0x4e  status=proposed  -- a value's type: an assignment, by address
+
+class script
+site commander_call  0xcfb971  in=component_evaluator  kind=call  target=controllable.commander  status=proposed  -- call rel32: `.commander` of an object
+site assignment_call  0xcfb9ca  in=component_evaluator  kind=call  target=controllable.assignment_of  status=proposed  -- call rel32: `.assignment` of an object

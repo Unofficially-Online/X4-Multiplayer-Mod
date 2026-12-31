@@ -120,6 +120,29 @@ class MotionPartTests(unittest.TestCase):
         self.lua.execute('for tick=41,43 do state.issued=tick;update() end')
         self.assertEqual(list(self.lua.globals().asked.values())[1:], ['41,41,36,38,36,39', '42,42,36,38,36,39', '43,43,36,38,36,39'])
 
+    def test_the_row_of_the_ways_has_only_what_every_pc_counts_alike(self):
+        rows = [line for line in self.run_ticks(120, """X4LAN_CONFIG.native_gate_spline_phase=true
+          beside_gate=function(gate)
+            gate.spline_phase=function() return 1 end
+            gate.spline_calc_watch_status=function() return 'installed=1 us=5:6 obs=1:0 ways=3:a:b:c last=9:7:2>4/1:d:e:f' end
+          end
+        """) if 'SPLINE_WAYS' in line]
+        self.assertEqual([row[row.index('SPLINE_WAYS'):] for row in rows],
+                         [f'SPLINE_WAYS tick={tick} ways=3:a:b:c last=9:7:2>4/1:d:e:f' for tick in range(1, 121)])   # the stand-in's every step is one of status
+
+    def test_the_bodies_are_written_at_the_same_steps_whenever_a_pc_hears(self):
+        written = {}
+        for heard in (10, 35):   # the stand-in game ends at step 120
+            self.setUp()
+            self.run_ticks(heard, 'X4LAN_CONFIG.native_gate_motion_digest=true;X4LAN_CONFIG.native_gate_desync_record=true\n'
+                                  "BODY_ROWS=function() return 'BODY_PARTS key=01\\nBODY_PARTS_END scenes=1 moving=1 written=1\\n' end\n")
+            self.lua.execute('package.loadlib("gate")().body_parts_rows=BODY_ROWS;X4LAN_SYNCVIEW={out_first=8};X4LAN_STATUS_ROWS("desync")')
+            self.lua.execute(f'for tick={heard + 1},120 do state.issued=tick;update() end')
+            lines = [line for call in self.lua.globals().logs.values() for line in call.split('\n')]
+            written[heard] = [int(re.search(r'tick=(\d+)', line)[1]) for line in lines if 'DESYNC_BODIES' in line]
+            self.assertEqual(sum('BODY_PARTS key=01' in line for line in lines), 3)
+        self.assertEqual(written, {10: [30, 60, 90], 35: [60, 90, 120]})
+
     def test_a_far_ships_other_looks_go_out_whole(self):
         # The part holds a far ship in one step of 64: the look before the first differing step and the two behind it.
         self.run_ticks(110, 'X4LAN_CONFIG.native_gate_motion_digest=true;X4LAN_CONFIG.native_gate_desync_record=true\n')

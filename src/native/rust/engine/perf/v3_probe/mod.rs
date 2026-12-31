@@ -3,7 +3,7 @@
 //! what is counted of them: x4::v3_probe. Each sits at its own place: 1 determinism/physics/hit_native/access.h (C),
 //! 2 players/factions/research_owner (lists_kept.rs), 4 the probe's looks for the log, every fourth step, and its
 //! texts made for a number (Lua; nothing to compare), 8 x4/diagnostics/motion_spaces.h (C), 16
-//! diagnostics/lua/motion_beside.h (C; nothing is compared under 1).
+//! diagnostics/lua/motion_beside.h (C; nothing is compared under 1), 32 core/net/bulk_lane.h (C; the same).
 //!
 //! X4MP_AB with X4MP_AB_OF=v3_probe turns all of it off and on between two steps.
 use core::ffi::CStr;
@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::Row;
 use x4::lua::Lua;
-use x4::v3_probe::{self, BAYS, Count, HITS, LOOKS, PIECES, RESEARCH};
+use x4::v3_probe::{self, BAYS, Count, HITS, LOOKS, PIECES, RESEARCH, SENDS};
 
 use super::ab::{self, Change};
 use super::pipe_checks::state_of;
@@ -75,7 +75,7 @@ pub(crate) fn lua_looks(lua: &mut Lua) -> i32 {
     }
     let rested = lua.number(2);
     if (1.0..=1e6).contains(&rested) {
-        v3_probe::count(LOOKS, Count::Done, rested as u64);
+        v3_probe::count(LOOKS, Count::Done, x4::float::to_u64_c(rested));
     }
     lua.push_number(f64::from(u8::from(v3_probe::on(LOOKS))));
     1
@@ -95,6 +95,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         ("v3p_looks", LOOKS),
         ("v3p_bays", BAYS),
         ("v3p_pieces", PIECES),
+        ("v3p_sends", SENDS),
     ];
     for (name, part) in shown {
         let [compared, rest @ ..] = v3_probe::counts(part);
@@ -115,7 +116,7 @@ mod tests {
     fn the_switch_picks_the_parts() {
         assert_eq!(parts(state_of(b"", b""), true), (0, 0));
         assert_eq!(parts(state_of(b"0", b"3"), true), (0, 0));
-        assert_eq!((parts(state_of(b"1", b""), true), ALL), ((0, ALL), 31));
+        assert_eq!((parts(state_of(b"1", b""), true), ALL), ((0, ALL), 63));
         assert_eq!(parts(state_of(b"1", b"2"), false), (0, 2));
         assert_eq!(parts(state_of(b"2", b""), true), (ALL, 0));
         assert_eq!(parts(state_of(b"2", b"4"), true), (LOOKS, 0));

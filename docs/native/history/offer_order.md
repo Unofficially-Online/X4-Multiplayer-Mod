@@ -35,6 +35,24 @@ in the steps before (measured); X4 makes offers for that page. In all other roun
 - `keys.list`, `keys.random`, `keys.first` and `keys.last` still follow the numbers. No script of X4 uses them with
   offers as keys (read; a mod may).
 
+## Where sectors have owners
+
+There the numbers are each PC's own by design: an owned sector takes its offers' numbers from a part of the store that
+only this PC uses. A trader in a sector without an owner runs on every PC and sorts its home's offers, and the home often
+lies in an owned sector. So there this order is the only answer.
+
+- `oo_*` counts the lists every PC makes, so all that is said to be alike below holds there, too. The lists that a script
+  of an owned sector makes stand in `oo_own` (lists:ties:nanoseconds:longest).
+- Objects as keys have the same fault there: what an owned sector made has another runtime ID on every PC, and a table's
+  keys stand by it. Lists of objects (`keys.list`, `keys.sorted`) and the n-th of them (`keys.{$n}`) go by the key all
+  PCs share (`objects.rs`, the fields `ob_*`). Read in X4's scripts, the order of such keys matters at few places: the
+  stand-by ships of a defended area (sorted by the time each was sent there, often the same), the ships a supply ship
+  repairs one after the other, a boarding's marines, a job's shipyards of equal cost.
+- Known and not told apart: the cues of a player's own course run on that player's PC alone. A list such a cue makes
+  counts as everybody's, and the sums are unlike from then on although nothing is wrong.
+- `ob_nameless` is to be 0: an object that a list of every PC holds and that has no shared key.
+- Left as X4 does it: the building tasks of a terraforming project, which stand by their numbers when it is called off.
+
 ## What it does not mend
 
 The store itself still runs apart when a menu makes offers on one PC, or when a client joins later: its store is laid

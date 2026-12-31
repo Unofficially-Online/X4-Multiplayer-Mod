@@ -25,6 +25,8 @@ use super::types::{
     FINDERS, FRAMES, Finder, LocalFn, PAGE_BYTES, STAMP_HEAD_BYTES, STAMP_STUB, STAMP_STUB_HEAD_BYTES,
     STAMP_TRAMPOLINE, StampFn,
 };
+use crate::perf::sector_owner::put_down;
+use crate::perf::sector_owner::safe::{does_not_keep, makes_none, own_zone};
 
 /// N bytes of one of the C module's byte arrays, by its byte reader.
 fn bytes_of<const N: usize>(byte: extern "C" fn(c_uint) -> u8) -> [u8; N] {
@@ -137,14 +139,27 @@ fn create_impl(
 ) -> *mut i64 {
     match create_filter(Address::new(from), Address::new(sector as usize), Word::from_c(zone)) {
         Answer::Own => zone,
-        Answer::X4 => original(sector, zone, pose),
+        Answer::X4 if makes_none(from, sector as usize) => {
+            if let Some(zone) = Word::from_c(zone) {
+                zone.set(0);
+            }
+            zone
+        }
+        Answer::X4 => {
+            let to = own_zone(sector as usize, || original(sector, zone, pose).expose_provenance());
+            put_down::made(from, sector as usize, to, pose.expose_provenance());
+            core::ptr::with_exposed_provenance_mut(to)
+        }
     }
 }
 
-/// C's tzl_stamp_impl: the decision, then X4's stamp (or the test's) where it is X4's call.
+/// C's tzl_stamp_impl: the decision, then X4's stamp (or the test's) where it is X4's call. FindZoneAt's stamp of a
+/// zone that an owned sector's work found outside is left out.
 fn stamp_impl(original: StampFn, from: usize, zone: *mut c_void, slot: *mut i64) -> u64 {
+    let found = image::address(sector::proposed::FIND_ZONE_AT_RETURN_STAMP);
     match stamp_filter(Address::new(from), Address::new(zone as usize), Word::from_c(slot)) {
         Answer::Own => 0,
+        Answer::X4 if Address::new(from) == found && does_not_keep(zone as usize) => 0,
         Answer::X4 => {
             holds::touched(Address::new(zone as usize), Address::new(from));
             original(zone)
@@ -243,8 +258,8 @@ x4::c_api! {
         fn stamp_hook_c() -> Address = "(unsigned char *)(void *)tzl_stamp_hook";
         fn runtime_ids_local_on_c() -> c_long = "InterlockedCompareExchange(&rid_local_on, 0, 0)";
         fn runtime_ids_sealed_c() -> c_int = "(rid_sealed != 0)";
-        fn frames_of_c(frames: &mut [u32; 62]) -> c_uint =
-            "({ _Static_assert(RID_STACK == 62u, \"RID_STACK\"); rid_frames_of(NULL, *frames); })";
+        fn frames_of_c(frames: &mut [u32; 126]) -> c_uint =
+            "({ _Static_assert(RID_STACK == 126u, \"RID_STACK\"); rid_frames_of(NULL, *frames); })";
         fn ui_thread_c() -> c_ulong = "ui_thread";
         fn presentation_open_c() -> c_long = "InterlockedCompareExchange(&pres_open, 0, 0)";
         fn replay_dispatch_depth_c() -> c_long = "InterlockedCompareExchange(&uirep_dispatch_depth, 0, 0)";

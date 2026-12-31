@@ -37,8 +37,12 @@ pub fn row_write(row: &mut Row<'_>, tail: i64) -> c_int {
     row.uint("posted", u32::from(r.posted));
     row.uint("failed", u32::from(r.failed));
     row.hex64("hash", r.hash);
+    if r.is_probe {
+        row.text("of", "probe");
+    }
     row.key("q");
-    for byte in r.result {
+    let bytes = if r.is_probe { size_of::<f32>() } else { r.result.len() };
+    for &byte in &r.result[..bytes] {
         if !row.has_room(2) {
             break;
         }

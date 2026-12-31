@@ -19,6 +19,7 @@ mod missions_apply;
 mod missions_arm;
 mod names_compute;
 mod names_find;
+mod offers_log;
 mod persons_hand;
 mod pins_verify;
 mod references_encode;

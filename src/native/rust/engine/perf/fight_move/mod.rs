@@ -20,6 +20,7 @@ pub(crate) mod bullets;
 mod events;
 pub(crate) mod later;
 pub(crate) mod numbers;
+pub(crate) mod owned;
 mod sites;
 pub(crate) mod stations;
 
@@ -48,7 +49,7 @@ const UNREAD: u32 = u32::MAX;
 /// The first step that may be threaded: the boot's frame thread is settled long before.
 const FIRST_TICK: u64 = 30;
 
-/// 0 off, 1 alone, 2 with helpers, 3 alone on the odd players and with helpers on the even ones.
+/// 0 off, 1 alone, 2 with helpers, 3 alone on the odd players and with helpers on the even ones (`owned`, too).
 static MODE: AtomicU32 = AtomicU32::new(UNREAD);
 /// Helpers asked for (`helpers` says how many this client uses).
 static HELPERS: AtomicU32 = AtomicU32::new(0);
@@ -59,7 +60,7 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 /// This step's walk is ours (`step_begin`).
 static ON: AtomicBool = AtomicBool::new(false);
 /// Effects spawned inside batches.
-static EFFECTS: AtomicU64 = AtomicU64::new(0);
+static EFFECTS: batch::Both = batch::Both::new();
 /// Steps with the switch on.
 static STEPS: AtomicU64 = AtomicU64::new(0);
 
@@ -94,13 +95,14 @@ fn mode() -> u32 {
     mode
 }
 
-/// The helpers this client's batches use.
+/// The test of unlike PCs, on an odd player's: no batch here has a helper, neither the common one nor an owned sector's.
+fn goes_without() -> bool {
+    mode() == 3 && !local_slot().is_multiple_of(2)
+}
+
+/// The helpers this client's common batches use.
 fn helpers() -> u32 {
-    match mode() {
-        2 => HELPERS.load(Relaxed),
-        3 if local_slot().is_multiple_of(2) => HELPERS.load(Relaxed),
-        _ => 0,
-    }
+    if mode() < 2 || goes_without() { 0 } else { HELPERS.load(Relaxed) }
 }
 
 /// The switch is on and arming failed, or there are no event queues to keep the ships' events in order.
@@ -112,6 +114,11 @@ pub(crate) fn refused() -> bool {
 /// The switch is on (the row's fields are written).
 pub(crate) fn requested() -> bool {
     mode() != 0
+}
+
+/// The sound's two entries are ours and ask `pipe_sound::turn` too.
+pub(crate) fn asks_for_voices() -> bool {
+    sites::hold_voices()
 }
 
 /// Frame thread, between two steps: arm once, then say whether this step's walk is ours.
@@ -138,7 +145,7 @@ pub(crate) fn step_begin(tick: u64) {
 
 /// `body` (an effect's spawn) in the order of the walk; for present_rng, which owns that entry.
 pub(crate) fn effect_in_order(body: impl FnOnce() -> u64) -> u64 {
-    EFFECTS.fetch_add(1, Relaxed);
+    EFFECTS.add(1);
     batch::in_order(body)
 }
 
@@ -165,7 +172,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("fm_armed", u64::from(ARMED.load(Relaxed)));
     row.u64("fm_failed", u64::from(FAILED.load(Relaxed)));
     row.u64("fm_steps", STEPS.load(Relaxed));
-    row.u64("fm_o_effect", EFFECTS.load(Relaxed));
+    row.u64("fm_o_effect", EFFECTS.common());
     batch::fields(row);
     later::fields(row);
     sites::fields(row);

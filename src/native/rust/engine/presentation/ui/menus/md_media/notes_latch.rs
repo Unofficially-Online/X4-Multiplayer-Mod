@@ -8,7 +8,9 @@ use super::c_api;
 use super::calls_write::{self, Why};
 use super::pictures_apply::begin;
 use super::pictures_find::live;
+use super::questions_told::Whose;
 use super::state::STATE;
+use crate::perf::sector_owner::questions::{self, Runs};
 
 /// Cutscenes::PlayCutsceneAction's execute: X4's, with md_fullscreen's mark around it, then the picture of the
 /// notification it made (C: mdv_action).
@@ -17,6 +19,23 @@ pub fn action(node: Address, exec: Address, frame: Address) {
         c_api::action(node, exec, frame);
         return;
     }
+    let runs = questions::runs_of(node);
+    if runs == Runs::Elsewhere {
+        return; // its owner's PC tells it
+    }
+    let (made, whose, why) = made_by(node, exec, frame);
+    if !made.is_null() {
+        calls_write::note(made, whose.show, why);
+    }
+    let is_told = runs == Runs::Here && !made.is_null() && questions::tells(node, frame, made, &whose);
+    if !made.is_null() && !is_told {
+        begin(made, &whose);
+    }
+}
+
+/// X4's action, with md_fullscreen's mark around it: the notification it made, null: none, whose it is, and why it is
+/// shown to that player.
+pub(super) fn made_by(node: Address, exec: Address, frame: Address) -> (Address, Whose, Why) {
     let outer = STATE.made.get();
     STATE.made.set(Address::NULL);
     STATE.actions.fetch_add(1, SeqCst);
@@ -27,10 +46,7 @@ pub fn action(node: Address, exec: Address, frame: Address) {
     c_api::fullscreen_after(marked, show);
     let made = STATE.made.get();
     STATE.made.set(outer);
-    if !made.is_null() {
-        calls_write::note(made, show, why);
-        begin(made, owner, show);
-    }
+    (made, Whose { owner, show, scope: c_api::scope_slot(), caller: None }, why)
 }
 
 /// A conversation's call of the add (header, talk): X4's add, then its picture starts as an action's does, owned
@@ -45,7 +61,8 @@ pub fn conv_add(note: Address, person: Address, third: Address, fourth: usize, f
     let made_by = if owner != 0 { owner } else { c_api::show_slot() };
     let (show, why) = present(made_by);
     calls_write::note(note, show, if owner != 0 { Why::Talk } else { why });
-    begin(note, made_by, show);
+    let whose = Whose { owner: made_by, show, scope: c_api::scope_slot(), caller: None };
+    begin(note, &whose);
 }
 
 /// The action's call of the Notification's constructor: X4's, and the notification it made is latched (C:

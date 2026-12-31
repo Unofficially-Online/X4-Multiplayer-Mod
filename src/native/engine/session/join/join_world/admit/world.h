@@ -13,6 +13,11 @@
 #endif
 
 #ifndef X4MP_RUST_JOIN_WORLD
+/* 1 while own snap's narrow admission runs (session/own_snap/own_snap.h): the per-object sections only. Every other
+ * step stays off: its section is empty in a narrow package, and a step such as EVQT treats an empty section as the
+ * session's word (it removes all the joiner's events of the rebuilt classes and posts none). */
+static int join_world_narrow;
+
 /* Every world record into the joiner's objects, in a fixed order: boot phase 3, main thread, the MoveWorker
  * and the pathing thread idle. HEALTH, POSE, GRAVD, VIEWF, JOBE and BUPD are written here; every other
  * section by its own join_admit_<x>. 0: a strict refusal. */
@@ -171,7 +176,9 @@ static int join_admit_world(void) {
         join_stay_begin(&mine); /* a ship that wakes stays where it is, as in a load */
         join_admit_attn(s, &mine);
         join_stay_end(s->gate.tick);
-        join_admit_keys(s);
+        if (!join_world_narrow) {
+            join_admit_keys(s);
+        }
     }
 #ifdef JW_PLANT_WOFLIGHT
     if (s->version >= 6) {
@@ -194,11 +201,23 @@ static int join_admit_world(void) {
     if (s->version >= 9) {
         join_admit_steer(s, &mine);
     }
-    if (s->version >= 13) {
+    if (s->version >= 13 && (!join_world_narrow || s->nundk)) {
         join_admit_undk_in_line(s, &mine); /* the undocking behaviours, after STEER */
     }
     if (s->version >= 10) {
         join_admit_solver(s, &mine); /* the Agents' motion solvers */
+    }
+    if (join_world_narrow) { /* the per-object sections only: PCSV and SPLM last, nothing global */
+        if (s->version >= 13) {
+            join_admit_agtt(s, &mine);
+            join_admit_pcsv(s, &mine);
+            join_admit_pbnk(s, &mine); /* own_snap/solvers_of.h: where a player's ship is, for its autopilot */
+        }
+        if (s->version >= 12) {
+            join_admit_splm(s, &mine); /* own_snap/bends_of.h: their models are empty */
+        }
+        join_tables_free(&mine);
+        return 1;
     }
     if (s->version >= 11) {
         join_admit_grav(s, &mine); /* the radar */

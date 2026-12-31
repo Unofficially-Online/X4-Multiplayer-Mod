@@ -7,7 +7,7 @@ mod c_api;
 mod lua_export;
 mod removals_apply;
 mod repairs_apply;
-mod ships_check;
+pub mod ships_check;
 mod state;
 mod status_write;
 mod trees_walk;

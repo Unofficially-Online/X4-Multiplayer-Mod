@@ -39,6 +39,8 @@ pub struct Walk {
     pub hash: Cell<u64>,
     /// Players' controllers in the last walk.
     pub players: Cell<u32>,
+    /// Ships in the last walk that ride as a highway's traffic.
+    pub riders: Cell<u32>,
     /// path_stamp.h's cursor the pass leaves in a batch (NULL: the batch's own).
     pub cursor_after: Cell<CursorAfter>,
 }
@@ -109,6 +111,8 @@ pub struct Stamping {
     pub players_last: Cell<u32>,
     /// Players' controllers summed over the stamping frames.
     pub players_total: Cell<u64>,
+    /// Ships that ride as a highway's traffic, summed over the stamping frames.
+    pub riders_total: Cell<u64>,
     /// Frames refreshed through the hold's trampoline.
     pub direct: Cell<u64>,
     /// Frames that could have (check mode).
@@ -214,6 +218,7 @@ pub static STATE: State = State {
         manager: Cell::new(Address::NULL),
         hash: Cell::new(0),
         players: Cell::new(0),
+        riders: Cell::new(0),
         cursor_after: Cell::new(None),
     },
     keys: Keys {
@@ -249,6 +254,7 @@ pub static STATE: State = State {
         last_bank: Cell::new(x4::data::navigation_controller::proposed::REFRESHED_BANK_NONE),
         players_last: Cell::new(0),
         players_total: Cell::new(0),
+        riders_total: Cell::new(0),
         direct: Cell::new(0),
         direct_would: Cell::new(0),
         scope_changed: Cell::new(0),

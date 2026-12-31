@@ -129,6 +129,11 @@ pub fn line_swap(socket: usize) -> usize {
     line_swap_c(socket)
 }
 
+/// Waits until no lane sends by a socket taken away (as links_close.rs before it closes the gate's).
+pub fn sends_settled() {
+    x4::ahead::settle(x4::ahead::SENDS);
+}
+
 /// ioctlsocket(connection, FIONREAD, &queued) on the relay's socket: 0 with the bytes waiting, or SOCKET_ERROR.
 pub fn relay_bytes_queued(queued: &mut u32) -> i32 {
     x4::net::bytes_queued(relay_socket(), queued)

@@ -16,11 +16,13 @@ pair 274d50 26d060 a component's text for the crash report: one word of the text
 pair 64a340 642200 reading a number out of XML: other registers, the same steps
 pair 703f40 6fbf80 the camera's teleport view: the achievement
 pair 7fea8e 7f6a8e a paid building plot changed: the achievement
+pair 7602d0 758250 what a module makes, by how worn it is: other registers; the call at our place and what it is given are the same
 pair 9f0dd0 9e8d40 GameClass::Save
 pair c1e8d0 c178f0 the script's word that unlocks an achievement: the achievement
 pair d528f0 d4b860 ApplyHit: the achievement, other stack places and registers, the same sums in the same order
 pair d7f0c0 d77fd0 on foot, the look step: the question whether Steam's overlay is open is not there
 pair d88a10 d81900 cursor steering: the question whether Steam's overlay is open is not there
+pair f51360 f4a220 the picture's lookup of a mesh: one word less for a function called before our place
 pair 1223ce0 121ccc0 GameClient::Init
 pair 1226980 121f820 GameClient's shutdown: Steam's part is not taken down, other registers
 pair 12ad7d0 12a5300 named by a test only
@@ -69,7 +71,6 @@ near 64c7c0 6446f0 the way back
 near 64c8a0 644810 the way back
 near 64cbc0 644b60 the way back
 near 720260 718230 the way back
-near 7602d0 758250 the way back
 near 8cfd40 8c7ce0 the way back
 near a017f0 9fa860 the way back
 near a0180e 9fa87e the way back
@@ -83,7 +84,6 @@ near b056a4 afe796 the way back
 near b0f500 b085f0 the way back
 near b13e40 b0ce70 the way back
 near c1ebc0 c17b90 the way back
-near f51360 f4a220 the way back
 near f64430 f5d2e0 the way back
 near fff510 ff8490 the way back
 near 11d25f0 11cb570 the way back

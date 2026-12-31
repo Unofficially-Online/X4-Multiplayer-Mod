@@ -5,7 +5,6 @@
 use core::ffi::{c_int, c_uint};
 use core::sync::atomic::Ordering;
 
-use x4::guard::{self, Filter};
 use x4::{Address, CText, Cell, math, os};
 
 use super::c_api::{self, PILOT_SLOTS};
@@ -15,6 +14,7 @@ use super::state::STATE;
 use super::types::{BLOCK_BYTES, BLOCK_MIN, MODE_PRESENT, MODE_SWAP, SPEED_RESUME};
 use super::{poses_compute, views_read};
 use crate::perf::background::window::{self, Refusal};
+use crate::perf::pipe_path::drawn;
 
 /// What slot 10 reads of a slot before it swaps (C reads them through `p` as it goes; nothing writes them on
 /// this thread meanwhile).
@@ -147,11 +147,9 @@ fn frame_note(p: &mut Slot, shown: &[f32; 12]) {
 }
 
 /// Swaps the word at `at` from X4's `block` to ours (`mine`); false when X4's pointer was not there or the word
-/// faulted.
+/// faulted. Behind the lock an early pathing pass reads X4's places under.
 fn swap_in(at: Address, block: Address, mine: Address) -> bool {
-    let expected = block.value() as u64;
-    guard::catch(Filter::AccessViolation, || at.compare_exchange_u64(expected, mine.value() as u64))
-        .is_ok_and(|previous| previous == expected)
+    drawn::change(at, block, mine) == block
 }
 
 /// One slot's swap; true when it is open.
@@ -219,13 +217,13 @@ fn slot_enter(i: usize, hud: bool, offset: f64) -> bool {
     if !hud && p.own {
         STATE.slots.with_mut(|slots| frame_note(&mut slots[i], &shown));
     }
+    STATE.open.saved.set_at(i, view.block); // before the word: `engines_block` finds X4's by it
     if !swap_in(view.at, view.block, c_api::block_at(i as c_uint)) {
         present.refused.bump();
         refusal(hud, Refusal::OwnSwap);
         return false;
     }
     c_api::open_at_set(i as c_uint, view.at);
-    STATE.open.saved.set_at(i, view.block);
     STATE.open.object.set_at(i, p.object);
     if !hud {
         present.applied.bump();

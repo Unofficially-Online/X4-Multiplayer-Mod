@@ -1,0 +1,12 @@
+# What X4 looks at when an event names the next state of an animated part (perf/sector_owner/stages.rs).
+
+class named_animation_unit
+field sequence  0x8  status=proposed  -- a SequenceControlUnit's sequence, which has the unit at 0x50
+
+class named_animation_state
+field stage  0x18  status=proposed  -- what it plays; 0: nothing, the list of the sequence stays as it is (0x116a1f0)
+field again  0x28  status=proposed  -- a byte: X4 goes on to it also when a stage of the same state is still in the list (slot 6)
+field transitions  0x30  status=proposed  -- the states behind it {begin, end}
+field transitions_end  0x38  status=proposed  -- see transitions
+field responses  0x48  status=proposed  -- the events it answers directly {begin, end}
+field responses_end  0x50  status=proposed  -- see responses

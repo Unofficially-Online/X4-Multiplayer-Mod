@@ -9,6 +9,7 @@
  *   join_arm(T, k, mask, folder[, mode])   a saver: save and capture after step T (session/join/join.h),
  *                                          2+ ticks ahead; mode 0 strict, 1 report
  *   join_result()                          the last arming: state|T|k|bytes|package_sha|portable|why|detail
+ *                                          (done: join_kinds, what the portable digest was made of)
  *   join_load(package, sha[, mode])        a joiner, before the load request: verify and keep the package
  *   join_handover(H), join_base()          a joiner: its handover tick; its tick base T after the admission
  *   join_lua(T, text), join_lua_state()    the probe's state providers' text, saver in, joiner out
@@ -57,7 +58,7 @@ static int lua_join_arm(lua_State *L) {
 }
 static int lua_join_result(lua_State *L) {
     static const char *const states[] = {"idle", "armed", "done", "failed", "writing"};
-    char out[640], pkg[65], port[33];
+    char out[640 + sizeof(join_kinds)], pkg[65], port[33];
     if (!accept_ui()) {
         p_lua_pushnil(L);
         return 1;
@@ -69,7 +70,9 @@ static int lua_join_result(lua_State *L) {
     int n = snprintf(out, sizeof(out), "%s|%llu|%u|%llu|%s|%s|%u|%s", states[join_cap.state],
                      (unsigned long long)join_cap.tick, join_cap.slot_k,
                      (unsigned long long)join_cap.package_bytes, pkg, port, join_cap.why,
-                     join_cap.detail[0] ? join_cap.detail : "-");
+                     join_cap.detail[0]                                ? join_cap.detail
+                     : join_cap.state == JOIN_DONE && join_kinds[0] ? join_kinds
+                                                                    : "-");
     if (n > 0 && (size_t)n < sizeof(out)) {
         p_lua_pushlstring(L, out, (size_t)n);
     } else {

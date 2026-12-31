@@ -1,7 +1,7 @@
 //! The delivery scope: X4's delivery of one due event runs with the thread's word set to the event's key.
 use x4::c::{Opaque, Word};
 use x4::data::update_trade_offers_event;
-use x4::{Cell, Ordering, gate, guard, os};
+use x4::{Address, Cell, Ordering, gate, guard, os};
 
 use super::c_api;
 use super::identity_find::{Identity, identity_find};
@@ -9,6 +9,7 @@ use super::rows_log::row_log;
 use super::state::STATE;
 use super::steps_count::steps_count;
 use super::types::{DOMAIN, Mode, UNKNOWN_DRAWS};
+use crate::perf::sector_owner::{late, local, wreck_ends};
 
 /// X4's delivery of one event (DeliverEvent's call, through event_order's loop).
 pub type Deliver = extern "C" fn(Opaque, Opaque, f64);
@@ -43,7 +44,22 @@ pub fn deliver(native: Deliver, source: Opaque, event: Opaque, due: f64) {
         STATE.counts.unreadable.bump();
         return run();
     };
-    frame_deliver(word, found, due.to_bits(), run);
+    frame_deliver(word, found, due.to_bits(), || {
+        // Whose event it is (perf/sector_owner), as C's event_rng_deliver says it.
+        let outer = local::event(source.value());
+        let before = late::begins(event.value(), due);
+        let run = || {
+            // The end of a wreck in a sector with an owner goes by that one's word.
+            let [source, event] = [source, event].map(|own| Address::new(own.value()));
+            if !wreck_ends::waits(source, event, due) {
+                run();
+            }
+        };
+        guard::finally(run, || {
+            late::over(before);
+            local::event(outer);
+        });
+    });
 }
 
 /// A delivery before the frames (boot, loading): keyed at tick 0 in 'key' mode, the word put back after.

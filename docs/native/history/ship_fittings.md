@@ -65,3 +65,15 @@ the module stayed off without a word. The C tests look at X4's file, where nothi
 - The check now puts X4's own targets back into the two calls, in a copy, and compares that.
 - `slot_walk` goes on: it gives a walk its own random numbers and puts the thread's word back, on every PC the same way.
 - A module that wants to work and must not says `ship_fittings=not_known` in the status row, so that a game shows it at once.
+
+## 28 Dec: it held up what a PC tells of its sectors
+
+Measured in four games of kit 0521 with shared sectors, 150 ms between the PCs. One ship's sets are 45 parts, a part 128 bytes, and
+a step's message has 240, 47 of them the stick's. With a part in each step hardly one record had room beside it: 191 records of
+that PC's sectors waited, the longest 73 steps, and that for some 50 steps of every 960. When a player teleported into a sector of
+that PC just then, the people of the sector took 92 to 105 steps to stop instead of 32 to 40.
+
+- A part leaves the step to a record that may go, as it does to a hit: three steps in a row at most.
+- Not when the set would come too late then: what is 512 steps old is thrown away. With 45 parts it can wait until step 400.
+- `sown_rec_left_us` in the row PERF_LATEST counts the steps left.
+- Not done: telling only the mark of what has not changed. That would need an answer from a PC that has something else.

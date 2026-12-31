@@ -1,7 +1,8 @@
 /* ---- The m5 record ---- */
 /* 3 (6 Dec 2026): what a continued session's slots still start at (pstart); 4 (27 Dec 2026): vehicle_until;
- * 5 (27 Dec 2026): vehicle_suit; 6 (28 Dec 2026): dropped, drop_from */
-#define PJOIN_M5_VERSION 6u
+ * 5: the name of the order a create of the queue made, or vehicle_suit; 6 (28 Dec 2026): both, or vehicle_suit with
+ * dropped and drop_from; 7 (28 Dec 2026): all of them */
+#define PJOIN_M5_VERSION 7u
 typedef struct {
     uint32_t leased, count, empty;
     int32_t group;

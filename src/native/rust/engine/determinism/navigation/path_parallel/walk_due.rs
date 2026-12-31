@@ -3,7 +3,7 @@
 //! pass's hash, as `walk_finish` makes them for every ship; a ship nobody visited has no update and joins no group.
 use core::mem::offset_of;
 
-use x4::{Address, Cell, gate};
+use x4::{Address, Cell};
 
 use super::keyed_turns::keyed_cheap_fast;
 use super::map_find::{map_get, union_at};
@@ -11,6 +11,8 @@ use super::state::STATE;
 use super::types::{Group, MAX_BATCHES, MAX_TASKS, Task};
 use super::walk_finish::{End, batch_hashes, batch_hashes_by};
 use crate::perf::pipe_far::lists;
+use crate::perf::pipe_path::early;
+use crate::perf::sector_owner::paused::{HELD, Paused, may_sleep};
 use crate::perf::v3_register::{self, Turns};
 
 /// By task, the visited one that stands for it in this pass's groups: the pass's number and that task (itself; for a
@@ -63,7 +65,7 @@ pub(super) fn finish(t: u32) -> Option<End> {
         return None;
     }
     let now = u64::from(STATE.now.get());
-    let (members, full) = turns_and_leaders(order, n, pass, now, gate::tick() % now.max(1));
+    let (members, full) = turns_and_leaders(order, n, pass, now, early::tick() % now.max(1));
     super::dock_group::merge(t);
     let (groups, largest) = groups_of(order, n);
     let hash = if lists::as_before(n) { batch_hashes_by(v3_register::hash) } else { batch_hashes() };
@@ -99,10 +101,12 @@ fn turns_and_leaders(order: Option<Address>, n: u32, pass: u32, now: u64, turn: 
     }
     let (mut members, mut full) = (0u64, 0u32);
     let mut turns = Turns::begin();
+    let mut paused = Paused::begin();
     for s in 0..n {
         let i = v3_register::task_of(order, s);
         let at = task(i);
         let leader = entry(tables.leaders.get(), i).load_plain::<usize>();
+        let in_wing = leader != 0;
         let leader = match leader {
             0 => None,
             own if own == at.load_plain::<usize>() => Some(i),
@@ -118,10 +122,19 @@ fn turns_and_leaders(order: Option<Address>, n: u32, pass: u32, now: u64, turn: 
         } else {
             0
         };
-        let cheap = if far { keyed_cheap_fast(key, 1, now, turn) } else { 0 };
+        let agent = at.load_plain::<usize>();
+        let waits = if far { keyed_cheap_fast(key, 1, now, turn) } else { 0 };
+        let cheap = if far && paused.holds(agent) {
+            HELD
+        } else if far {
+            u8::from(waits != 0 || paused.keeps(agent) || paused.rests(agent, key, in_wing))
+        } else {
+            paused.near(agent)
+        };
         at.offset(offset_of!(Task, cheap)).store_plain::<u8>(cheap);
         full += u32::from(cheap == 0);
-        let left = turns.leaves(i, far, key, cheap != 0);
+        // By its own turn: a sleeper is visited then, wherever its ship lies. One that stays as it is does not sleep.
+        let left = turns.leaves(i, far, key, may_sleep(waits != 0, cheap));
         if let Some(leader) = leader
             && leader != i
             && !left
@@ -130,6 +143,7 @@ fn turns_and_leaders(order: Option<Address>, n: u32, pass: u32, now: u64, turn: 
         }
     }
     turns.done();
+    paused.done();
     (members, full)
 }
 

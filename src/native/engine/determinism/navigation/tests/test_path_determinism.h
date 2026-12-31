@@ -131,6 +131,72 @@ static void test_pd_collect(unsigned char *manager, test_pd_ship *ships, unsigne
     path_det_seq_valid = path_det_items_valid = 0;
     printf("path collect cached sequence, cursor and changed links PASS\n");
 }
+/* A ship that rides as a highway's traffic: X4 has a HighwayShipController in front of the ship's own (+0x80). On one
+ * client the ride began with the ship refreshed behind the swap, on the other in its Move, before it. Without the walk
+ * X4's rule keeps each where it is, one pass apart, for the whole ride; walked, both take the same pass. */
+static void test_pd_riders(unsigned char *tls) {
+    static test_pd_ship ship;
+    static unsigned char manager[0x220], batch[0x20], sentinel[0x18], front[0x90];
+    static world_identity_entry identities[WORLD_IDENTITY_CAPACITY];
+    world_identity_entry *prior = world_identities;
+    const LONG64 prior_count = world_identity_count;
+    uint64_t hash[2][2];
+    world_identities = identities;
+    world_identity_count = 0;
+    assert(world_identity_record(10, 990));
+    *(uint64_t *)(batch + 8) = 1;
+    *(unsigned char **)(batch + 0x10) = sentinel;
+    *(unsigned char **)(sentinel + 8) = ship.node;
+    *(unsigned char **)(manager + 0x180) = batch;
+    *(unsigned char **)(manager + 0x188) = batch + 0x20;
+    *(unsigned char **)front = X4P(X4_RVA_HIGHWAY_SHIP_CONTROLLER_VTABLE_2C3F090);
+    *(unsigned char **)(front + 0x80) = ship.controller;
+    test_pd_tls = tls;
+    for (unsigned walked = 0; walked < 2; walked++) {
+        for (unsigned client = 0; client < 2; client++) {
+            test_pd_link(&ship, 10, sentinel, sentinel);
+            *(unsigned char **)(ship.object + 0x200) = front;
+            *(uint32_t *)(ship.controller + 0xc8) = client; /* the second one's stamp is old: the ship slept */
+            path_det_seq_valid = path_det_items_valid = 0;
+            path_det_skipped = 0;
+            uint32_t behind = 0; /* the bank the ship has behind the swap, by step */
+            for (unsigned step = 0; step < 6; step++) {
+                double t = 10.0 + step;
+                memcpy(tls + 0x300, &t, 8);
+                test_pd_bank = step & 1u;
+                test_pd_calls = 0;
+                test_pd_refresh(ship.controller); /* its Move */
+                test_pd_bank ^= 1u; /* the swap */
+                if (walked) {
+                    test_pd_now = t + 1.0;
+                    assert(path_det_refresh_frame(test_pd_refresh, test_pd_sync, manager, tls,
+                                                  X4P(PATH_DET_NAV_VTABLE), &test_pd_bank));
+                }
+                test_pd_refresh(ship.controller); /* whoever draws it */
+                behind |= (uint32_t)(*(uint32_t *)(ship.controller + 0xc8) == test_pd_bank) << step;
+            }
+            hash[walked][client] = walked ? path_det_stamp_hash : 0;
+            assert(behind == (walked || !client ? 0x3fu : 0u));
+            assert(!path_det_skipped);
+        }
+    }
+    assert(hash[1][0] == hash[1][1]);
+    char status[3200];
+    assert(path_det_status(status, sizeof(status)) && strstr(status, " riders=1/"));
+    /* The ride is over: the ship's own controller is the ship's again, and the list is as it was. */
+    *(unsigned char **)(ship.object + 0x200) = ship.controller;
+    unsigned count = 0;
+    uint64_t skipped = 1;
+    assert(path_det_collect(manager, X4P(PATH_DET_NAV_VTABLE), &count, &skipped) && count == 1 && !skipped);
+    /* Nothing behind it: left out, as every ship without a path. */
+    *(unsigned char **)(ship.object + 0x200) = front;
+    *(unsigned char **)(front + 0x80) = NULL;
+    assert(path_det_collect(manager, X4P(PATH_DET_NAV_VTABLE), &count, &skipped) && !count && skipped == 1);
+    world_identities = prior;
+    world_identity_count = prior_count;
+    path_det_seq_valid = path_det_items_valid = 0;
+    printf("path determinism: a highway's riding ship is walked, one pass on every client PASS\n");
+}
 #endif
 
 static void test_path_determinism(void) {
@@ -244,6 +310,7 @@ static void test_path_determinism(void) {
     *(uint64_t *)(ships[5].object + 8) = 20;
 #ifdef X4MP_RUST_PATH_DETERMINISM
     test_pd_collect(manager, ships, batches[0], nav);
+    test_pd_riders(tls);
 #endif
     world_identities = prior;
     world_identity_count = prior_count;

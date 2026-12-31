@@ -2,12 +2,13 @@
 //! SyncThreadGameTime does (C's gravidar_thread_prepare).
 use x4::data::{gravidar, thread, thread_state, timer, timer_base};
 use x4::sync::X4Lock;
-use x4::{Address, Ordering, gate, image};
+use x4::{Address, Ordering, image};
 
 use super::c_api;
 use super::state::STATE;
 use super::types::FRAME_DOMAIN;
 use crate::determinism::scripts::radar::radar_walk;
+use crate::perf::pipe_path::early;
 
 /// One more clock failure (C's InterlockedIncrement64(&gravidar_time_failures)).
 fn time_failure_count() {
@@ -32,7 +33,7 @@ pub fn thread_prepare() -> bool {
         }
     }
     if thread.key_all.load(Ordering::Relaxed) != 0 && !thread.rng.get().is_null() {
-        thread.rng.get().store_plain::<u64>(c_api::lockstep_seed(FRAME_DOMAIN, gate::tick(), 0, 0, 0, 0));
+        thread.rng.get().store_plain::<u64>(c_api::lockstep_seed(FRAME_DOMAIN, early::tick(), 0, 0, 0, 0));
     }
     if thread.time_sync.load(Ordering::Relaxed) != 0 {
         let lock = X4Lock::at(image::address(timer_base::global::LOCK.rva));
@@ -40,6 +41,7 @@ pub fn thread_prepare() -> bool {
         let slot: Address = thread.slot.get();
         let before_bits = slot.offset(thread_state::GAME_TIME).load_plain::<u64>();
         let mut before = f64::from_bits(before_bits);
+        let now = early::clock(now, before);
         if thread.time_syncs.get() == 0 {
             let (ahead, lead) = c_api::threads_ahead(now);
             thread.threads_ahead.set(ahead);
@@ -62,6 +64,7 @@ pub fn thread_prepare() -> bool {
         slot.offset(thread::GAME_TIME_PREVIOUS).store_plain::<u64>(before.to_bits());
         slot.offset(thread_state::GAME_TIME).store_plain::<u64>(now.to_bits());
         thread.time_syncs.bump();
+        early::view_into(slot);
     }
     true
 }

@@ -54,6 +54,7 @@ import zlib
 from . import perflog
 
 SAVED = re.compile(r'NATIVE_GATE PERIODIC_SAVE saved tick=(\d+) file=(\S+) bytes=(\d+) sha256=([0-9a-f]{64}) ms=(\d+)')
+OPENING = re.compile(r'NATIVE_GATE PERIODIC_SAVE armed tick=(\d+) at=\d+ for=opening ')   # a test's save (native_gate_sector_open_saves)
 FAILED = re.compile(r'NATIVE_GATE ERROR PERIODIC_SAVE_FAILED tick=(\d+) state=(\S+) why=(\S+)')
 NAME = re.compile(r'c(\d+)-t(\d+)\.xml(?:\.gz)?$')
 SAVE_XML_NAME = re.compile(rb'(<save\b[^>]*?\bname=")([^"]*)(")')
@@ -882,6 +883,7 @@ class Collector:
         self.folder, self.keep, self.tick_hz, self.log = Path(folder), max(1, int(keep)), tick_hz, log
         self.pending, self.kept, self.failed, self.frozen_before = [], {}, 0, None   # kept: tick -> {client: path}
         self.made, self.refused, self.uneven = {}, {}, set()                         # tick -> clients; ticks already named
+        self.openings = set()                              # ticks of a test's saves behind an opened sector
         self.context = context or {}
         self.game = game_of(self.context, saved_game)
         self.release = own_release()   # who made these saves: savedgames.keep_start
@@ -1195,6 +1197,10 @@ class Collector:
         """A client's log line: queues a save it announces; True when the line was a periodic or milestone save row."""
         if ('MILESTONE' in line or 'SAVE_SLOT' in line or 'PLAYER_SAVE' in line or 'LOCAL_SAVE' in line) and                 self.milestone_line(client, line, save_folder):
             return True
+        match = OPENING.search(line)
+        if match:
+            self.openings.add(int(match.group(1)))
+            return True
         match = SAVED.search(line)
         if match:
             tick, name, size, digest, ms = int(match.group(1)), match.group(2), int(match.group(3)), match.group(4), int(match.group(5))
@@ -1207,6 +1213,9 @@ class Collector:
                 if not self.trouble:
                     self.tell(None)
             self.uneven_check(tick)
+            if tick in self.openings:
+                self.take_opening(client, tick, Path(save_folder) / name)
+                return True
             self.pending.append({'client': client, 'tick': tick, 'source': Path(save_folder) / name, 'bytes': size,
                                  'sha256': digest, 'ms': ms, 'tries': 0})
             return True
@@ -1220,6 +1229,18 @@ class Collector:
                 self.game_not_written(Path(save_folder))
             return True
         return False
+
+    def take_opening(self, client, tick, source):
+        """A test's save behind an opened sector: into RUN/saves/openings, all of them, without a record. It is there to be compared
+        with the other PC's; it is no saved game, so no list shows it and nothing makes room at its cost."""
+        target = self.folder / 'openings' / f"c{client}-t{tick}{'.xml.gz' if source.name.endswith('.gz') else '.xml'}"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _move_replace(source, target)
+        except OSError as error:
+            self.log(f'client {client}: the save of tick {tick} behind an opened sector was not collected ({error})')
+            return
+        self.log(f'client {client}: save of tick {tick}, behind an opened sector: openings/{target.name}')
 
     def uneven_check(self, tick):
         """A tick some clients saved and others did not: said once (a save has effects on the world that made it)."""

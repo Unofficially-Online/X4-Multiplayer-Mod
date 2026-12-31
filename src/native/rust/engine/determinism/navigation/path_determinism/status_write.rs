@@ -4,6 +4,17 @@ use x4::{Ordering, Row};
 use super::hashes_compute::HASH_V;
 use super::state::STATE;
 
+/// The ships walked while they ride as a highway's traffic, in the last walk and in all (0 while players fly on
+/// highways: they are left out again): whole or not at all.
+fn riders(row: &mut Row<'_>) {
+    let mark = row.mark();
+    row.key("riders");
+    row.append_uint(STATE.walk.riders.get());
+    row.append_text("/");
+    row.append_u64(STATE.stamping.riders_total.get());
+    row.keep_whole_or_clear(mark, 0);
+}
+
 /// The players walked and the fast steps' counters: a part whole or not at all.
 fn players(row: &mut Row<'_>) {
     let mark = row.mark();
@@ -73,6 +84,7 @@ pub fn status(row: &mut Row<'_>) {
     row.u64("early_refreshed", STATE.early.refreshed.get());
     if row.fits() {
         players(row);
+        riders(row);
         crate::determinism::creation::world_identity::report(row);
     }
 }

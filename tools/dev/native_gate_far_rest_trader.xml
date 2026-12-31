@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A far trader that found no trade looks again later (prototype, native_gate_far_rest bit 2; off unless set).
+     aiscripts/trade.find.free.xml asks one sector after another for offers, idles 10 to 120 s when none was good, and begins
+     again from the first sector. Here a ship in a sector no player is in idles 20 to 240 s: the same single draw, half as
+     many rounds. The ships of player 1 (5 to 10 s, X4's next line) and of the players' companies keep their time. The switch
+     is global.$X4LAN_FarTrade (native_gate_far_rest.xml). Our own expressions only; X4's diff loading patches the stock script
+     in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_if/set_value[@name='$idleduration']/@min">if (@global.$X4LAN_FarTrade == true) and (@global.$X4LAN_Companies.{'$' + this.ship.trueowner.id} != true) and this.ship.attention lt attention.insector then 20s else 10s</replace>
+ <replace sel="/aiscript/attention/actions/do_if/set_value[@name='$idleduration']/@max">if (@global.$X4LAN_FarTrade == true) and (@global.$X4LAN_Companies.{'$' + this.ship.trueowner.id} != true) and this.ship.attention lt attention.insector then 240s else 120s</replace>
+</diff>

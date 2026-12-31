@@ -177,3 +177,18 @@ against the other's:
 - X4 tells its scripts at once, between two steps. The thread's random word is every PC's common one there, so it is kept.
 - Not covered: a copy that stays in a dock its pilot's ship has left (row `docked`), and a ship its player is only aboard.
 - `places_docks=<switch>/<copies put in>/<times X4 said no>`; the row of such a message is `known Place(..)=put in dock`.
+
+## 29 Dec: a ship on a highway (row 71)
+
+- MEASURED in hl45f-loop (0545f, sectors shared): from step 831 to 1,533 player 2 rode the ring highways of two sectors their own
+  PC worked out. On PC 1 the copy of that ship stood at the far end of the first ring for some 160 steps, and in the second it was
+  at the end in every third to fourth look, else 270 to 1,460 m from the ship. The rows said "moved" with 94 to 289 km.
+- READING: on a highway X4 keeps how much of the way is done, 0 to 1, where a place's third number stands. The told place was
+  turned into the highway's frame and set as metres; X4 cuts that to 1. X4's own controllers make two calls more when a ship comes
+  onto a highway (slots 677 and 679 of the space; 676 and 678 lead back), which do nothing in a zone.
+- Now ours make them too, on a stand-in of the highway whose frame lies at the beginning of the way, so that a place that every PC
+  sets (a sector that opens) has the same bits on all of them.
+- What a PC tells of its ship while that rides (`sector_owner/flown.rs`) is in the highway's numbers and was seen as metres when a
+  sector opened. No game has shown what that did.
+- `sown_hw_put=<ships put on a highway>/<the farthest from where it was told to be, in metres>`, `sown_hw_told=<places told from
+  one>`. A game proves it when the first is above 0 and the ship's place is within a kilometre on both PCs in every look.

@@ -504,7 +504,7 @@ fn open() {
         SHUT.fetch_add(1, Relaxed);
         return;
     }
-    if pipe_hud::holds_picture() {
+    if !crate::perf::helpers::allow_queue() || pipe_hud::holds_picture() {
         SHUT_MASK.fetch_or(SHUT_HUD, Relaxed);
         SHUT.fetch_add(1, Relaxed);
         return;

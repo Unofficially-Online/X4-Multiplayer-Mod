@@ -171,3 +171,9 @@ step's others, below its sector. A sweep's zones are noted by sector and place, 
 rec_named= counts them. rec_nameless= counts zones that joined their sector without a name (no identities recorded, or a
 region request took the zone out of the record first): should stay 0 in a session.
 NOT PLAYED when written.
+
+Where sectors have owners (the same day): a zone whose sector has an owner while the record holds it keeps no name, on
+any PC (rec_owned= counts them, also one that a region request took out first). The event that puts a zone into its sector waits while the sector stands still, so the
+owner would name it steps before the others, by another name. And the owner makes zones for its ships in the same sector
+and step, which count in the same row of names: another PC's field zone could get the name of the owner's zone. Every PC
+marks such a zone while it waits, so one that joins its sector after the hand-over is left out on all of them as well.

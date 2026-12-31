@@ -469,6 +469,17 @@ static rc_mt_emplace_result_t *rc_mt_wp_emplace1(void *tree, rc_mt_emplace_resul
 static rc_mt_emplace_result_t *rc_mt_wp_emplace2(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp) {
     return rc_mt_wp_emplace(RC_MT_WP_EMPLACE_CALL + 2u, tree, out, hint, wp);
 }
+/* A trade's traffic flies between two places X4 works out once, when the trade starts, and keeps. For a docked ship that
+ * is 0x7d3030: where the ship will be when its ride into the bay is over. X4 takes the ride's length and the platform's
+ * movement from the platform as it stands at this moment, which two PCs need not have alike. The place here is the bay's with the platform at rest (0x53f280, not animated), the very end X4
+ * gives the ride itself, taken from the parents' places alone: equal on every PC. rc_trade_apart: how often X4's answer
+ * was more than 1 cm from it. rc_trade_x4 and rc_trade_rest: sums over both answers, any order of the calls; X4's may
+ * differ between two PCs, ours must not. */
+typedef void (*rc_trade_place_fn)(void *, float *, void *);
+typedef void (*rc_bay_place_fn)(void *, float *, void *, void *, char, char, double);
+static rc_trade_place_fn rc_trade_place_native; /* tests only: replaces 0x7d3030 */
+static rc_bay_place_fn rc_bay_place_native; /* tests only: replaces 0x53f280 */
+static volatile LONG64 rc_trade_bays, rc_trade_apart, rc_trade_x4, rc_trade_rest;
 /* When a repair begins, the drones' behaviour (0x8985b0) keeps one box for each part to be mended, in the ship's frame,
  * and the drones' lanes later end at a point sought inside it. The part's place on the ship came from the picture's
  * copy, the one 0x3dde10 of the mass traffic without a rule of ours. Here it is the same answer as calls 75..90.
@@ -513,7 +524,55 @@ static void *rc_repair_box(void *part, float *out, void *ship, unsigned char fla
     }
     return answer;
 }
-/* Where a place or a thing that a script asks about lies in another space (calls 104..136): the search for a free place,
+static void rc_trade_place(unsigned call, void *ship, float *out, void *space) {
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    (rc_trade_place_native ? rc_trade_place_native
+                           : (rc_trade_place_fn)(void *)(X4P(rc_calls[call].target)))(ship, out, space);
+    if (!rc_policy || rc_world_gone() || !ship || !out || !space) {
+        return;
+    }
+    void *const bay = *(void *volatile *)((unsigned char *)ship + 0x70);
+    if (!rc_is_class(bay, 0x28)) {
+        return;
+    }
+    const rc_bay_place_fn bay_place =
+            rc_bay_place_native ? rc_bay_place_native : (rc_bay_place_fn)(void *)(X4P(RC_BAY_PLACE));
+    const double now = rc_thread_time();
+    __declspec(align(16)) float rest[16], at[16], place[16];
+    bay_place(bay, rest, ship, bay, 0, 0, now);
+    rc_gtr(bay, at, now, space);
+    rc_pose_forward(place, rest, at);
+    const uint64_t runtime = *(volatile uint64_t *)((unsigned char *)ship + 8);
+    unsigned klass;
+    const uint64_t key = runtime ? world_identity_key(runtime, &klass) : 0;
+    const float dx = out[0] - place[0], dy = out[1] - place[1], dz = out[2] - place[2];
+    InterlockedIncrement64(&rc_trade_bays);
+    if (!(dx * dx + dy * dy + dz * dz <= 1.0e-4f)) {
+        InterlockedIncrement64(&rc_trade_apart);
+    }
+    InterlockedExchangeAdd64(&rc_trade_x4, (LONG64)rc_place_hash(key, out));
+    InterlockedExchangeAdd64(&rc_trade_rest, (LONG64)rc_place_hash(key, place));
+    if (rc_pick_rows_ticks) {
+        /* X4's place, ours, and how far the platform is from its rest (in the bay's own frame). */
+        __declspec(align(16)) float moved[16];
+        bay_place(bay, moved, ship, bay, 1, 0, now);
+        const float away[3] = {moved[0] - rest[0], moved[1] - rest[1], moved[2] - rest[2]};
+        rc_pick_note_pos(0x120u, ship, RC_OBJ_R12, (int)(call - RC_TRADE_PLACE_CALL), out);
+        rc_pick_note_pos(0x121u, ship, RC_OBJ_R12, (int)(call - RC_TRADE_PLACE_CALL), place);
+        rc_pick_note_pos(0x122u, bay, RC_OBJ_R12, (int)(call - RC_TRADE_PLACE_CALL), away);
+    }
+    memcpy(out, place, sizeof(place));
+}
+static void rc_trade_place0(void *ship, float *out, void *space) {
+    rc_trade_place(RC_TRADE_PLACE_CALL, ship, out, space);
+}
+static void rc_trade_place1(void *ship, float *out, void *space) {
+    rc_trade_place(RC_TRADE_PLACE_CALL + 1u, ship, out, space);
+}
+static void rc_trade_place2(void *ship, float *out, void *space) {
+    rc_trade_place(RC_TRADE_PLACE_CALL + 2u, ship, out, space);
+}
+/* Where a place or a thing that a script asks about lies in another space (calls 107..139): the search for a free place,
  * a place reserved, a line of sight, a point on a surface, the flight orders, places to dock and to park, the rest, and
  * the things a drop's place keeps clear of.
  * X4 asked 0x3dde10, which answers from the picture's copy: it holds a new zone, or a far ship's turn, on the PC that has
@@ -525,8 +584,8 @@ static void *rc_repair_box(void *part, float *out, void *ship, unsigned char fla
  * another one is writing. */
 static volatile LONG64 rc_place_asked[RC_PLACE_KINDS], rc_place_apart[RC_PLACE_KINDS], rc_place_x4, rc_place_ours;
 static volatile LONG64 rc_place_none, rc_place_helper;
-/* The scripts get the simulation's places; X4MP_SCRIPT_PLACE=0 gives them X4's own, counted (all clients alike). */
-static int rc_place_on;
+/* On in every session; X4MP_SCRIPT_PLACE=0 gives the scripts X4's own answers, still counted (all clients alike). */
+static int rc_place_on = 1;
 static void rc_place_prepare(void) { /* when the policy group arms, before the load */
     char value[4];
     rc_place_on = !(GetEnvironmentVariableA("X4MP_SCRIPT_PLACE", value, sizeof(value)) == 1 && value[0] == '0');

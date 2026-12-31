@@ -735,8 +735,8 @@ class MdScriptTests(unittest.TestCase):
         self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/interrupt.restock.xml', 'aiscripts/lib.boost.relations.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
                                                        'aiscripts/lib.target.selection.xml', 'aiscripts/masstraffic.generic.xml',
                                                        'aiscripts/masstraffic.police.xml', 'aiscripts/masstraffic.watchdog.xml',
-                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/order.repair.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml', 'aiscripts/player.interaction.xml',
-                                                       'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'extensions/ego_dlc_mini_02/md/story_unbihexium.xml',
+                                                       'aiscripts/move.idle.xml', 'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.move.recon.xml', 'aiscripts/order.plunder.xml', 'aiscripts/order.repair.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml', 'aiscripts/player.interaction.xml',
+                                                       'aiscripts/trade.find.free.xml', 'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'extensions/ego_dlc_mini_02/md/story_unbihexium.xml',
                                                        'extensions/ego_dlc_split/md/story_split.xml',
                                                        'extensions/ego_dlc_terran/md/story_hq_discovery.xml', 'extensions/ego_dlc_terran/md/story_terraforming.xml',
                                                        'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml',
@@ -919,7 +919,7 @@ class MdScriptTests(unittest.TestCase):
                         'extensions/ego_dlc_terran/md/story_terraforming.xml',   # test_native_gate_crew_talk.py
                         'md/mc_management.xml', 'md/x4ep1_pirates_subscriptions.xml', 'md/x4ep1_trade_subscriptions.xml',
                         'md/x4ep1_war_subscriptions.xml',   # test_native_gate_guilds.py
-                        'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml') or name in COMBAT_AI_PATCHES:
+                        'aiscripts/move.idle.xml', 'aiscripts/trade.find.free.xml', 'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml') or name in COMBAT_AI_PATCHES:
                 # the combat AI's: test_native_gate_player_combat_ai.py; md/cover.xml's: test_native_gate_cover_slots.py (npc_instantiation: _npc_spaces;
                 # encounters: _encounter_players; lib_generic: _approach_players; conversations: _player_askway;
                 # rml_barterwares: test_native_gate_barter_throttle.py; story_hyperion: test_native_gate_hyperion_quiet.py;
@@ -927,6 +927,7 @@ class MdScriptTests(unittest.TestCase):
                 # order.build.equip: test_native_gate_player_yard_queue.py;
                 # orders.base, move.undock, npc_state_machines: test_native_gate_player_waiting.py; order.move.recon, player.interaction: _player_police_order;
                 # upkeep_management, lib.boost.relations, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_boost.py, test_native_gate_company_orders.py;
+                # move.idle, trade.find.free: test_native_gate_far_rest.py;
                 # fleet_reconstitution: test_native_gate_company_lost_ships.py;
                 # job_helper, interrupt.restock, order.repair: test_native_gate_company_yard_prices.py;
                 # story_hq_discovery: test_native_gate_hq_story_players.py; x4ep1_mentor_subscription: _hq_usual_way;

@@ -1,4 +1,8 @@
 /* native_gate_nav_octree: builds wait for the gate's join in 'sync'. */
+#ifdef X4_RUST_BRIDGE
+extern void x4ppar_flies_on(int on); /* navigation/path_parallel/alone.rs */
+extern uint64_t x4ppar_octrees_lacked(void);
+#endif
 /* A cache with the two request counts (+0x338, +0x378) and a builder thread
  * that runs the native loop's shape: pop, build, Sleep(1) and retry on 0. */
 static __attribute__((aligned(16))) unsigned char test_noct_cache[0x400];
@@ -395,7 +399,8 @@ static void test_nav_octree_deadline(void) {
     uint64_t saved_issued = stats.issued;
     uint32_t saved_active = stats.active;
     int saved_phase = boot_phase;
-    DWORD saved_ui = ui_thread;
+    DWORD saved_ui = ui_thread, saved_main = main_thread;
+    main_thread = 0; /* this thread plays the builder's as well: only its builds can be dropped */
     stats.active = 1;
     boot_phase = 3;
     ui_thread = GetCurrentThreadId();
@@ -419,6 +424,14 @@ static void test_nav_octree_deadline(void) {
     uirep_ui_depth = 1;
     assert(!test_nd_lookup(&a, 1, 1) && !test_nd_requests && !noct_requested && !noct_live && noct_view_asks == 1);
     assert(!test_nd_lookup(&a, 1, 0) && noct_view_asks == 1);
+#if defined(X4_RUST_BRIDGE) && !defined(X4MP_RUST_NAV_OCTREE)
+    /* So does a ship that is flown on through steps it missed; that it found none is counted, and of nobody else. */
+    const uint64_t lacked = x4ppar_octrees_lacked();
+    x4ppar_flies_on(1);
+    assert(!test_nd_lookup(&a, 1, 1) && !test_nd_requests && x4ppar_octrees_lacked() == lacked + 1);
+    x4ppar_flies_on(0);
+    assert(!test_nd_lookup(&a, 1, 1) && x4ppar_octrees_lacked() == lacked + 1);
+#endif
     uirep_ui_depth = 0;
     /* A request at tick 10 is due at 40: built at 12, hidden until the join of 40. */
     stats.issued = 10;
@@ -487,7 +500,9 @@ static void test_nav_octree_deadline(void) {
     assert(noct_join_with(test_nd_cache, test_nd_build, 91, 1000) && noct_published == 3 && noct_inline == 3);
     stats.issued = 92;
     assert(test_nd_lookup(&c, 1, 0));
-    /* Popped before an invalidation: its octree stays hidden until a new request's build replaces it. */
+    /* Popped before an invalidation: X4 dropped the request where the invalidation came first, so nothing is built and
+     * the thread takes the next one. Asked again before the build: its octree stays hidden until the new request's
+     * build replaces it. */
     stats.issued = 100;
     noct_request_with(test_nd_request, test_nd_cache, 0x800, 0);
     EnterCriticalSection(&noct_lock);
@@ -495,13 +510,21 @@ static void test_nav_octree_deadline(void) {
     LeaveCriticalSection(&noct_lock);
     noct_invalidate_with(test_nd_invalidate, 4, &d);
     assert(noct_invalidations == 1 && !noct_find(0x800 * 2) && !noct_live);
+    const unsigned made = test_nd_builds;
+    const uint64_t deferred = noct_deferrals, built = noct_builds;
+    char undone[1536];
+    noct_held = noct_deferred = 1;
+    assert(noct_build_with(test_nd_build, test_nd_cache, 0x800, 0) == 1 && test_nd_builds == made &&
+           noct_deferrals == deferred && noct_builds == built && !noct_held && !noct_deferred && !noct_busy &&
+           !noct_stale && !noct_hidden_count);
+    assert(noct_status(undone, sizeof(undone)) && strstr(undone, " snap_live=0 snap_unwanted=1 "));
+    noct_request_with(test_nd_request, test_nd_cache, 0x800, 0);
     test_nd_ignore_busy = 1;
     assert(noct_build_with(test_nd_build, test_nd_cache, 0x800, 0));
     test_nd_ignore_busy = 0; /* it passed the busy check first */
     assert(noct_stale == 1 && noct_hidden_count == 1);
     stats.issued = 101;
-    assert(!test_nd_lookup(&d, 0, 1) && test_nd_last_request == 0x800 * 2 &&
-           noct_live == 1); /* the miss asks again */
+    assert(!test_nd_lookup(&d, 0, 1) && test_nd_last_request == 0x800 * 2 && noct_live == 1);
     assert(noct_join_with(test_nd_cache, test_nd_build, 131, 1000) && noct_postponed == 2 &&
            noct_hidden_count == 1); /* still busy at 131 */
     test_nd_busy_count = 0;
@@ -597,6 +620,7 @@ static void test_nav_octree_deadline(void) {
     stats.active = saved_active;
     boot_phase = saved_phase;
     ui_thread = saved_ui;
+    main_thread = saved_main;
     printf("nav octree deadline hide/publish/inline/postpone/stale/unrecorded/stop tests PASS\n");
 }
 /* 'agreed': three slots' reports through the wire decide when an octree shows; no join builds. */
@@ -622,6 +646,190 @@ static const char *test_na_report_now(void) {
     test_na_report[n > 0 ? n : 0] = 0;
     return test_na_report;
 }
+#ifndef X4MP_RUST_NAV_OCTREE
+/* What is this PC's own while a sector has an owner (own.h). */
+static int test_no_alone;
+static int test_no_is_alone(uint64_t id) {
+    (void)id;
+    return test_no_alone;
+}
+static void **test_no_lookup(void **out, uint64_t id) {
+    (void)id;
+    *out = NULL; /* nothing is known of its model */
+    return out;
+}
+static unsigned test_no_taken;
+static void test_no_take(void *cache, void *map, uint64_t id) {
+    const int flag = map == test_nd_cache + X4_OFF_NAV_OCTREE_CACHE_BY_OBJECT_FLAG1;
+    assert(cache == test_nd_cache && (flag || map == test_nd_cache + X4_OFF_NAV_OCTREE_CACHE_BY_OBJECT));
+    ++test_no_taken;
+    for (unsigned i = test_nd_map_count; i-- > 0;) {
+        if (test_nd_map[i].key == id * 2 + (unsigned)flag) {
+            test_nd_map[i] = test_nd_map[--test_nd_map_count];
+        }
+    }
+}
+/* While the thread works on this PC's own one everybody asks for it, and the join gives it up. */
+static uint8_t test_no_build_met(void *cache, uint64_t id, uint32_t flag) {
+    test_nd_octree lost;
+    memset(&lost, 0, sizeof(lost));
+    test_no_alone = 0;
+    noct_request_with(test_nd_request, cache, id, flag);
+    noct_own_join(cache);
+    return noct_octree_with(test_nd_make, &lost) != NULL;
+}
+/* While the thread works on everybody's one this PC gives up its own one with the other flag. */
+static uint8_t test_no_build_other(void *cache, uint64_t id, uint32_t flag) {
+    noct_own_give(cache, id * 2 + (flag ^ 1u));
+    return test_nd_build(cache, id, flag);
+}
+static void test_nav_octree_own(test_nd_object *a1, test_nd_object *a2, test_nd_object *a3) {
+    char row[2048], receipt[160], reports[160];
+    const noct_lookup_fn lookup = noct_lookup_original;
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    test_nd_pool_used = test_nd_map_count = test_nd_busy_count = 0;
+    noct_alone_test = test_no_is_alone;
+    noct_own_take_test = test_no_take;
+    noct_join_request_test = test_nd_request;
+    noct_lookup_original = test_no_lookup;
+    test_no_taken = 0;
+    /* Asked for in a sector with an owner: no number and no report, and there it is seen once it is built. */
+    test_no_alone = 1;
+    stats.issued = 60;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa01, 0);
+    assert(noct_join_with(test_nd_cache, test_nd_build, 60, 1000) && !noct_next_index && !*test_na_report_now());
+    assert(!test_nd_lookup(a1, 0, 0) && test_nd_builder(0xa01, 0) &&
+           test_nd_lookup(a1, 0, 1) == *test_nd_slot(0xa01 * 2) && noct_own_looks == 1);
+    /* Where everybody works it out it is not there; a look that only reads changes nothing. */
+    test_no_alone = 0;
+    assert(!test_nd_lookup(a1, 0, 0) && !noct_meet_count);
+    /* One that asks: X4 is not asked in the step, the next join gives the own one up, asks and numbers it. */
+    unsigned asked = test_nd_requests;
+    assert(!test_nd_lookup(a1, 0, 1) && !test_nd_lookup(a1, 0, 1) && noct_meet_count == 1 && test_nd_requests == asked);
+    stats.issued = 61;
+    assert(noct_join_with(test_nd_cache, test_nd_build, 61, 1000) && test_no_taken == 1 && !test_nd_slot(0xa01 * 2) &&
+           test_nd_requests == asked + 1 && noct_next_index == 1 && !noct_meet_count && !noct_hidden_count);
+    /* From here on it is like any other: seen by all once all have it. */
+    assert(test_nd_builder(0xa01, 0) && !test_nd_lookup(a1, 0, 0));
+    const char *report = test_na_report_now();
+    assert(*report && snprintf(reports, sizeof(reports), "%s,%s,%s", report, report, report) > 0);
+    assert(noct_agree_text(62, 3, reports, 0, receipt, sizeof(receipt)));
+    stats.issued = 62;
+    assert(noct_join_with(test_nd_cache, test_nd_build, 62, 1000) && noct_shown_index == 1 &&
+           test_nd_lookup(a1, 0, 0) == *test_nd_slot(0xa01 * 2));
+    /* Asked for by everybody while the thread works on the own one: that build is thrown away. */
+    test_no_alone = 1;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa02, 1);
+    EnterCriticalSection(&noct_lock);
+    noct_ctx.pop_serial = noct_serial;
+    LeaveCriticalSection(&noct_lock);
+    noct_build_with(test_no_build_met, test_nd_cache, 0xa02, 1);
+    assert(noct_own_thrown == 1 && !noct_hidden_count && !test_nd_slot(0xa02 * 2 + 1));
+    stats.issued = 63;
+    assert(noct_join_with(test_nd_cache, test_nd_build, 63, 1000) && noct_next_index == 2 &&
+           test_nd_builder(0xa02, 1) && !test_nd_lookup(a2, 1, 0));
+    assert(noct_status(row, sizeof(row)) && strstr(row, " own=2:1:2:1"));
+    /* Everybody asks for one of its own, and the object changes before the join: nothing is left to ask for on any PC. */
+    test_no_alone = 1;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0);
+    assert(test_nd_builder(0xa03, 0));
+    test_no_alone = 0;
+    assert(!test_nd_lookup(a3, 0, 1) && noct_meet_count == 1);
+    noct_invalidate_with(test_nd_invalidate, 4, a3);
+    test_nd_busy_count = 0;
+    asked = test_nd_requests;
+    stats.issued = 64;
+    assert(!noct_meet_count && noct_join_with(test_nd_cache, test_nd_build, 64, 1000) && noct_next_index == 2 &&
+           !noct_find(0xa03 * 2) && test_nd_requests == asked);
+    noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0); /* asked for once more: one number */
+    stats.issued = 65;
+    assert(noct_join_with(test_nd_cache, test_nd_build, 65, 1000) && noct_next_index == 3 &&
+           test_nd_requests == asked + 1);
+    noct_invalidate_with(test_nd_invalidate, 4, a3);
+    test_nd_busy_count = 0;
+    /* It is given up while the thread has yet to put it into X4's map: it stays hidden, and goes when somebody asks. */
+    test_no_alone = 1;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0);
+    assert(test_nd_builder(0xa03, 0));
+    test_no_alone = 0;
+    noct_held = 1;
+    noct_held_id = 0xa03;
+    noct_held_flag = 0;
+    noct_own_give(test_nd_cache, 0xa03 * 2);
+    noct_held = 0;
+    asked = test_nd_requests;
+    assert(test_nd_slot(0xa03 * 2) && !noct_find(0xa03 * 2) && !test_nd_lookup(a3, 0, 1) && noct_meet_count == 1);
+    stats.issued = 66;
+    assert(noct_join_with(test_nd_cache, test_nd_build, 66, 1000) && noct_next_index == 4 &&
+           !test_nd_slot(0xa03 * 2) && test_nd_requests == asked + 1);
+    /* The thread has taken that request, and X4 has none for it any more. This PC gives up its own octree of the same object,
+     * the one with the other flag, while the thread is at work: that one goes at once, and everybody's is kept. */
+    test_no_alone = 1;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa03, 1);
+    assert(test_nd_builder(0xa03, 1) && test_nd_slot(0xa03 * 2 + 1) && !noct_own_spared);
+    test_no_alone = 0;
+    EnterCriticalSection(&noct_lock);
+    noct_held = 1;
+    noct_ctx.pop_serial = noct_serial;
+    LeaveCriticalSection(&noct_lock);
+    const uint64_t stale = noct_stale;
+    assert(noct_build_with(test_no_build_other, test_nd_cache, 0xa03, 0) && !noct_held && noct_own_spared == 1);
+    assert(noct_stale == stale && noct_find(0xa03 * 2)->state == NOCT_R_BUILT && noct_index_done(3) &&
+           !noct_find(0xa03 * 2 + 1) && !test_nd_slot(0xa03 * 2 + 1));
+    assert(noct_status(row, sizeof(row)) && strstr(row, " own=") && strstr(row, ":0:0:0:1:0"));
+    noct_invalidate_with(test_nd_invalidate, 4, a3);
+    test_nd_busy_count = 0;
+    /* Before somebody joins every PC gives up what is there and its own; what is only asked for stays its own. */
+    test_no_alone = 1;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0);
+    noct_request_with(test_nd_request, test_nd_cache, 0xa05, 0);
+    assert(test_nd_builder(0xa03, 0) && test_nd_slot(0xa03 * 2));
+    noct_own_out(test_nd_cache);
+    assert(!test_nd_slot(0xa03 * 2) && !noct_find(0xa03 * 2) && noct_is_own(noct_find(0xa05 * 2)));
+    /* That request waits in X4's queue still. It is given up, for its sector opens without a proof: when the thread comes to it
+     * nothing is worked out, or this PC alone would have an octree there. Asked for again it is built like any other. */
+    const DWORD builds_too = main_thread;
+    const uint64_t without = noct_unrecorded;
+    const unsigned built = test_nd_builds;
+    main_thread = 0; /* this thread plays the builder's */
+    assert(!noct_left_dropped);
+    noct_told_drop_with(test_nd_cache, 0xa05 * 2);
+    assert(!noct_find(0xa05 * 2) && test_nd_builder(0xa05, 0) && !test_nd_slot(0xa05 * 2) && test_nd_builds == built);
+    assert(noct_left_dropped == 1 && noct_unrecorded == without && !noct_held && !noct_busy);
+    noct_request_with(test_nd_request, test_nd_cache, 0xa05, 0);
+    assert(test_nd_builder(0xa05, 0) && test_nd_slot(0xa05 * 2) && noct_find(0xa05 * 2)->state == NOCT_R_BUILT);
+    assert(noct_left_dropped == 1 && noct_unrecorded == without);
+    /* One that is built is no request any more: given up it leaves nothing to drop. */
+    const uint64_t left = noct_left_count;
+    noct_told_drop_with(test_nd_cache, 0xa05 * 2);
+    assert(noct_left_count == left && !test_nd_slot(0xa05 * 2));
+    main_thread = builds_too;
+    /* One of its own, of parts everybody has: it is hidden like everybody's. A moment after an opening, and for a look that
+     * only reads, nothing changes. When everybody asks for it, this PC asks and numbers it with them at the next join. */
+    test_no_alone = 1;
+    noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0);
+    assert(test_nd_builder(0xa03, 0) && noct_hidden_find(*test_nd_slot(0xa03 * 2)) >= 0);
+    noct_hidden[noct_hidden_find(*test_nd_slot(0xa03 * 2))].due = NOCT_NEVER;
+    const uint64_t numbers = noct_next_index;
+    asked = test_nd_requests;
+    test_no_alone = 2;
+    assert(!test_nd_lookup(a3, 0, 1) && !noct_meet_count);
+    test_no_alone = 0;
+    assert(!test_nd_lookup(a3, 0, 0) && !noct_meet_count && !noct_own_shared_met);
+    assert(!test_nd_lookup(a3, 0, 1) && noct_meet_count == 1 && noct_own_shared_met == 1 && test_nd_requests == asked);
+    stats.issued = 67;
+    assert(noct_join_with(test_nd_cache, test_nd_build, 67, 1000) && noct_next_index == numbers + 1 &&
+           test_nd_requests == asked + 1 && !noct_is_own(noct_find(0xa03 * 2)));
+    noct_invalidate_with(test_nd_invalidate, 4, a3);
+    test_nd_busy_count = 0;
+    noct_alone_test = NULL;
+    noct_own_take_test = NULL;
+    noct_join_request_test = NULL;
+    noct_lookup_original = lookup;
+}
+#endif
 static void test_nav_octree_agreed(void) {
     uint64_t saved_issued = stats.issued;
     uint32_t saved_active = stats.active;
@@ -1020,6 +1228,9 @@ static void test_nav_octree_agreed(void) {
         LeaveCriticalSection(&noct_lock);
         assert(noct_status(row, sizeof(row)) && !strstr(row, " apart="));
     }
+#ifndef X4MP_RUST_NAV_OCTREE
+    test_nav_octree_own(&a1, &a2, &a3);
+#endif
     EnterCriticalSection(&noct_lock);
     noct_reset_counters();
     LeaveCriticalSection(&noct_lock);
@@ -1168,6 +1379,101 @@ static DWORD WINAPI test_ns_drain_builder(LPVOID unused) {
     noct_busy = 0;
     LeaveCriticalSection(&noct_lock);
     return 0;
+}
+/* The thread works a request out: X4's build, tree maker and parts collector in one. While it waits for the join (what
+ * 0) or right after the parts (what 1) its object is invalidated. */
+static int test_nw_what;
+static volatile LONG test_nw_taken, test_nw_go, test_nw_done, test_nw_parts;
+static test_nd_octree test_nw_octree;
+static void *test_nw_make(void *builder_) {
+    test_ns_builder *builder = builder_;
+    noct_slot1_with(test_ns_slot1, test_ns_append, builder->b);
+    InterlockedExchange(&test_nw_parts, (LONG)test_ns_count(builder));
+    if (test_nw_what) {
+        InterlockedExchange(&test_nw_taken, 1);
+        while (!InterlockedCompareExchange(&test_nw_go, 0, 0)) {
+            Sleep(1);
+        }
+    }
+    return &test_nw_octree;
+}
+static uint8_t test_nw_build(void *cache, uint64_t id, uint32_t flag) {
+    test_ns_builder builder;
+    (void)cache;
+    assert(id == 0x702);
+    test_ns_make(&builder, &test_ns_b, flag);
+    void *const made = noct_octree_with(test_nw_make, &builder);
+    test_ns_free(&builder);
+    return made != NULL; /* X4 answers 0 without an octree */
+}
+static DWORD WINAPI test_nw_thread(LPVOID unused) {
+    (void)unused;
+    EnterCriticalSection(&noct_lock);
+    noct_ctx.pop_serial = noct_serial;
+    noct_held = 1;
+    LeaveCriticalSection(&noct_lock);
+    InterlockedExchange(&test_nw_done, 1 + noct_build_with(test_nw_build, test_nd_cache, 0x702, 0));
+    return 0;
+}
+static void test_nw_until(const volatile LONG64 *counter, const volatile LONG *flag) {
+    const ULONGLONG until = GetTickCount64() + 60000; /* by the clock: a loaded PC */
+    while (!(counter ? *counter : *flag) && GetTickCount64() < until) {
+        Sleep(1);
+    }
+}
+/* A request dropped after the thread took it leaves nothing behind, whether the drop finds the thread waiting for the
+ * join or working; asked again in the same step it is worked out from that request's join. */
+static void test_nav_octree_unwanted(void) {
+    const char *const wanted[3] = {" snap_used=0 snap_live=0 snap_unwanted=1 ", " snap_used=1 snap_live=0 snap_unwanted=1 ",
+                                   " snap_used=1 snap_live=0 snap_unwanted=0 "};
+    test_ns_object *object = &test_ns_b;
+    noct_mode = NOCT_DEADLINE;
+    memset(&test_nw_octree, 0, sizeof(test_nw_octree));
+    test_nw_octree.refs = 1;
+    test_nw_octree.begin = test_nw_octree.cells;
+    test_nw_octree.end = test_nw_octree.cap = test_nw_octree.cells + sizeof(test_nw_octree.cells);
+    for (int round = 0; round < 3; round++) {
+        EnterCriticalSection(&noct_lock);
+        noct_reset_counters();
+        LeaveCriticalSection(&noct_lock);
+        test_ns_init(&test_ns_b, 0x702, 20, 2);
+        test_nw_what = round == 1;
+        test_nw_taken = test_nw_go = test_nw_done = 0;
+        test_nw_parts = -1;
+        stats.issued = 60;
+        noct_request_with(test_ns_request, NULL, 0x702, 0);
+        if (round == 1) {
+            noct_snap_capture(60);
+        }
+        const LONG calls = test_ns_slot1_calls;
+        HANDLE thread = CreateThread(NULL, 0, test_nw_thread, NULL, 0, NULL);
+        assert(thread);
+        if (round == 1) {
+            test_nw_until(NULL, &test_nw_taken);
+        } else {
+            test_nw_until((const volatile LONG64 *)&noct_snap_waits, NULL);
+        }
+        EnterCriticalSection(&noct_lock); /* the thread sees both or none */
+        noct_invalidate_with((void (*)(void *))(void *)test_ns_destroy, 4, object);
+        if (round == 2) {
+            noct_request_with(test_ns_request, NULL, 0x702, 0);
+        }
+        LeaveCriticalSection(&noct_lock);
+        if (round == 2) {
+            noct_snap_capture(60);
+        }
+        InterlockedExchange(&test_nw_go, 1);
+        assert(WaitForSingleObject(thread, 60000) == WAIT_OBJECT_0);
+        CloseHandle(thread);
+        char status[1536];
+        assert(noct_status(status, sizeof(status)) && strstr(status, wanted[round]));
+        assert(test_nw_done == 2 && !noct_held && !noct_busy && !noct_deferrals);
+        assert(test_nw_parts == (round ? 2 : 0) && test_ns_slot1_calls == calls + (round == 2));
+        /* The one asked for again is there and hidden (its thread took an older request). */
+        assert(noct_builds == (round == 2) && noct_stale == (round == 2) && noct_hidden_count == (unsigned)(round == 2));
+    }
+    noct_mode = NOCT_OBSERVE;
+    printf("nav octree dropped request tests PASS\n");
 }
 /* Hot join, the joiner's own load requests (jsn15, 25 Nov): records without an index, not held hidden by the
  * session, show when built (one built shows at once); the first join waits until X4's cache holds the rest
@@ -1485,6 +1791,481 @@ static void test_nav_octree_leave(void) {
     test_nav_octree_extras();
     DeleteCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK));
 }
+#ifndef X4MP_RUST_NAV_OCTREE
+static uint8_t test_nm_build_octree(void *cache, uint64_t id, uint32_t flag) {
+    static test_nd_octree made;
+    test_nm_build(cache, id, flag);
+    return noct_octree_with(test_nd_make, &made) != NULL;
+}
+/* The same for a station: it shares its octree with nobody. */
+static uint8_t test_nm_build_station(void *cache, uint64_t id, uint32_t flag) {
+    static test_nd_octree made;
+    (void)cache;
+    (void)id;
+    (void)flag;
+    noct_model_request = 0;
+    return noct_octree_with(test_nd_make, &made) != NULL;
+}
+/* The same, and the join comes while the thread works on it. */
+static uint8_t test_nm_build_behind(void *cache, uint64_t id, uint32_t flag) {
+    static test_nd_octree made;
+    test_nm_build(cache, id, flag);
+    noct_held = 1;
+    noct_held_id = id;
+    noct_own_join(test_nl_cache);
+    noct_mode = NOCT_OBSERVE;
+    assert(noct_join_with(NULL, NULL, 74, 1000) && noct_model_count == 1 && !noct_origins[0].own &&
+           noct_origins[0].key == 0x712 * 2);
+    noct_mode = NOCT_AGREED;
+    return noct_octree_with(test_nd_make, &made) != NULL;
+}
+/* The thread builds the octree of 0x712. */
+static void test_nm_builds(noct_build_fn build) {
+    EnterCriticalSection(&noct_lock);
+    noct_ctx.pop_serial = noct_serial;
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_AGREED;
+    assert(noct_build_with(build, NULL, 0x712, 0));
+}
+/* The model's parts are those of 0x711, which this PC has asked for alone and which is not built yet. Everybody asks for
+ * 0x712, and the thread takes that one first; is_behind: it is through with it behind the join that gives those parts up. */
+static void test_nav_octree_own_parts(int is_behind) {
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    test_nl_map(0);
+    test_nm_there = NULL;
+    noct_mode = NOCT_AGREED;
+    EnterCriticalSection(&noct_lock);
+    noct_note_request_of(0x711, 0, 1);
+    noct_snap_note(0x711, 0);
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_OBSERVE;
+    assert(noct_join_with(NULL, NULL, 73, 1000) && noct_origins[0].own);
+    noct_mode = NOCT_AGREED;
+    noct_request_with(test_ns_request, NULL, 0x712, 0);
+    test_nm_builds(is_behind ? test_nm_build_behind : test_nm_build_octree); /* not kept, and asked for once more */
+    assert(noct_own_thrown == 1 && noct_meet_count == 1 && !noct_hidden_count &&
+           noct_find(0x712 * 2)->state == NOCT_R_REQUESTED);
+    noct_own_join(test_nl_cache);
+    noct_mode = NOCT_OBSERVE;
+    assert(noct_join_with(NULL, NULL, 75, 1000) && noct_model_count == 1 && !noct_origins[0].own &&
+           noct_origins[0].key == 0x712 * 2);
+    test_nm_builds(test_nm_build_octree);
+    assert(noct_own_thrown == 1 && !noct_meet_count && noct_hidden_count == 1 &&
+           noct_find(0x712 * 2)->state == NOCT_R_BUILT);
+    /* A joiner builds it at a step's end, on another thread than X4's: what it gave up before has nothing to do with it. */
+    EnterCriticalSection(&noct_lock);
+    noct_show(NULL, 0x712 * 2);
+    noct_record *r = noct_find(0x712 * 2);
+    r->state = NOCT_R_REQUESTED;
+    r->octree = NULL;
+    noct_next_index = 1;
+    noct_order[0] = (noct_order_entry){.key = r->key, .gen = r->gen, .assigned = 74, .agreed = 1};
+    ++noct_own_given;
+    noct_tls_given = 0;
+    LeaveCriticalSection(&noct_lock);
+    InitializeCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BUILD_LOCK));
+    noct_replay_build(test_nl_cache, test_nm_build_octree, 75);
+    DeleteCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BUILD_LOCK));
+    assert(noct_own_thrown == 1 && !noct_meet_count && noct_find(0x712 * 2)->state == NOCT_R_BUILT);
+    noct_mode = NOCT_OBSERVE;
+}
+/* The join at tick, whose number i all PCs have reported before it. */
+static void test_nt_join(uint64_t tick, uint64_t i) {
+    noct_mode = NOCT_OBSERVE; /* the captures alone */
+    assert(noct_join_with(NULL, NULL, tick, 1000));
+    noct_mode = NOCT_AGREED;
+    noct_enumerated = 1; /* no X4 here to ask */
+    noct_entry(i)->agreed = i < noct_next_index;
+    assert(noct_agreed_join(NULL, tick));
+}
+/* An owner tells the octree of 0x711, and the first join gives it a number on its own PC and on another one. */
+static void test_nav_octree_told(void) {
+    uint64_t keys[4] = {0};
+    noct_told own, gone;
+    unsigned klass = WORLD_KEY_NONE;
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    test_nl_map(0);
+    test_nm_there = NULL;
+    noct_mode = NOCT_AGREED;
+    EnterCriticalSection(&noct_lock);
+    noct_note_request_of(0x711, 0, 1);
+    noct_snap_note(0x711, 0);
+    LeaveCriticalSection(&noct_lock);
+    assert(noct_told_own(keys, 4) == 1 && keys[0] == 0x711 * 2 && noct_told_about(keys[0], &own) == 2);
+    noct_mode = NOCT_OBSERVE;
+    assert(noct_join_with(NULL, NULL, 80, 1000));
+    noct_mode = NOCT_AGREED;
+    assert(noct_build_with(test_nm_build_octree, NULL, 0x711, 0) && noct_told_about(keys[0], &own) == 1);
+    const uint64_t portable = world_identity_key(0x711, &klass);
+    assert(own.object == 0x711 && own.origin == 0x711 && own.content && own.portable == portable && own.klass == klass &&
+           !own.flag);
+    /* The owner keeps it. Another one, whose object is not here, gets a number all the same. */
+    gone = (noct_told){.portable = 0x999, .klass = klass, .flag = 1, .content = 5};
+    const noct_told both[2] = {own, gone};
+    noct_tell_with(test_nl_cache, both, 2);
+    assert(noct_told_kept == 1 && noct_told_absent == 1 && !noct_origins[0].own && !noct_told_own(keys, 4) &&
+           noct_find(0x711 * 2)->state == NOCT_R_BUILT && noct_hidden_count == 1 && noct_hidden[0].due == NOCT_NEVER &&
+           noct_requested == 2);
+    test_nt_join(81, 0);
+    assert(noct_next_index == 2 && !noct_shown_index && noct_index_done(0) && noct_index_done(1));
+    test_nt_join(82, 0);
+    test_nt_join(83, 1);
+    uint64_t numbers[11];
+    noct_told_numbers(numbers);
+    assert(numbers[0] == 2 && numbers[1] == 2 && !noct_hidden_count && !noct_told_unlike);
+    /* Another PC has none, and hears of 0x712: it builds one of the parts of the object its owner's are from, not of those of
+     * the lowest key, and compares what is in it. */
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    own = (noct_told){.object = 0x712, .origin = 0x711, .content = 1, .klass = klass};
+    own.portable = world_identity_key(0x712, &klass);
+    noct_mode = NOCT_AGREED;
+    noct_tell_with(test_nl_cache, &own, 1);
+    assert(!noct_told_kept && !noct_is_own(noct_find(0x712 * 2)));
+    test_nt_join(84, 0);
+    assert(noct_next_index == 1 && noct_model_count == 1 && noct_origins[0].key == 0x711 * 2 && !noct_origins[0].own &&
+           noct_models[0].state == NOCT_S_CAPTURED && noct_models[0].count == test_nm_objects[0].ns.parts);
+    test_nm_builds(test_nm_build_octree);
+    test_nt_join(85, 0);
+    assert(noct_shown_index == 1 && noct_told_unlike == 1 && !noct_told_missing && !noct_shown_sum);
+    /* All had it, and its owner has thrown it away since and built it again. The first object of its model is gone here. */
+    const unsigned old = test_nl_own[0];
+    own.origin = 0;
+    own.flag = 2;
+    noct_tell_with(test_nl_cache, &own, 1);
+    assert(noct_told_missing == 1 && test_nl_own[0] == old + 1 && noct_find(0x712 * 2)->state == NOCT_R_REQUESTED);
+    test_nt_join(86, 0);
+    assert(noct_next_index == 2);
+    /* The model's first object died while the record was on its way: the owner does not keep its own either. */
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    noct_note_request_of(0x712, 0, 1);
+    noct_snap_note(0x712, 0);
+    noct_own_keys[noct_own_count - 1] = 0x712 * 2;
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_OBSERVE;
+    assert(noct_join_with(NULL, NULL, 86, 1000));
+    test_nm_builds(test_nm_build_octree);
+    assert(noct_told_about(0x712 * 2, &gone) == 1 && gone.content);
+    gone.origin = 0;
+    gone.flag = 2;
+    noct_tell_with(test_nl_cache, &gone, 1);
+    assert(!noct_told_kept && noct_told_missing == 1 && noct_find(0x712 * 2)->state == NOCT_R_REQUESTED);
+    /* A third PC did not have the object when it was told, and has it now: it builds one, which shows at the join behind that
+     * without another number, and nobody asks for one again, not even while it is built. */
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_AGREED;
+    own.origin = 0x711;
+    own.flag = 0;
+    gone = own;
+    gone.object = 0;
+    noct_tell_with(test_nl_cache, &gone, 1);
+    assert(noct_told_has_with(test_nl_cache, &gone, 1) == 1);
+    test_nt_join(87, 0);
+    assert(noct_next_index == 1 && noct_requested == 1);
+    assert(!noct_told_has_with(test_nl_cache, &own, 0) && !noct_find(0x712 * 2));
+    noct_told other = own;
+    other.content = 5; /* something else was told of it than this PC builds */
+    for (unsigned i = 0; i < 2; i++) { /* the second time it has shown, and its object has changed since on every PC */
+        assert(noct_told_content_here(&other) == 5);
+        assert(!noct_told_has_with(test_nl_cache, &own, 1) && !noct_told_has_with(test_nl_cache, &own, 1) &&
+               noct_late_count == 1 && !noct_is_own(noct_find(0x712 * 2)) && noct_origins[0].key == 0x711 * 2);
+        noct_note_request(0x712, 0);
+        test_nt_join(88 + 3 * i, 0);
+        test_nm_builds(test_nm_build_octree);
+        assert(noct_hidden_count == 1 && !noct_told_has_with(test_nl_cache, &own, 0));
+        test_nt_join(89 + 3 * i, 0);
+        assert(noct_told_has_with(test_nl_cache, &own, 1) == 1 && noct_find(0x712 * 2)->state == NOCT_R_VISIBLE &&
+               noct_told_after == i + 1 && !noct_late_count && !noct_hidden_count && !noct_shown_sum);
+        assert(noct_told_content_here(&other) != 5 && noct_told_content_here(&other) == noct_find(0x712 * 2)->content);
+        noct_note_request(0x712, 0);
+        test_nt_join(90 + 3 * i, 0);
+        assert(noct_next_index == 1 && noct_requested == 1);
+        noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+        assert(!noct_find(0x712 * 2) && !noct_told_has_with(test_nl_cache, &own, 0));
+    }
+    /* It was not here when it was told, and everybody asks: no number, for the others do not. Once it has changed all do. */
+    noct_tell_with(test_nl_cache, &gone, 1);
+    test_nt_join(93, 0);
+    noct_note_request(0x712, 0);
+    test_nt_join(94, 0);
+    assert(noct_next_index == 2 && noct_requested == 2 && noct_find(0x712 * 2)->index == NOCT_LATE);
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+    noct_tell_with(test_nl_cache, &gone, 1);
+    test_nt_join(94, 1);
+    assert(noct_next_index == 3 && noct_absent_count == 1);
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+    noct_note_request(0x712, 0);
+    test_nt_join(94, 2);
+    assert(noct_next_index == 4 && noct_requested == 4 && !noct_absent_count && noct_find(0x712 * 2)->index == 4);
+    assert(noct_told_content_here(&other) == 5 && noct_told_content_here(&gone) == gone.content); /* it has a number */
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+    /* The sector opens and nobody has proved anything. One PC has it, another one has thrown it away since: both get one
+     * number for it in that step, build it anew, and nobody asks once more. */
+    for (unsigned i = 0; i < 2; i++) {
+        EnterCriticalSection(&noct_lock);
+        noct_reset_counters();
+        LeaveCriticalSection(&noct_lock);
+        noct_tell_with(test_nl_cache, &own, 1);
+        test_nt_join(94, 0);
+        test_nm_builds(test_nm_build_octree);
+        test_nt_join(94, 0);
+        assert(noct_next_index == 1 && noct_find(0x712 * 2)->state == NOCT_R_VISIBLE);
+        if (i) {
+            noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+        }
+        noct_tell_with(test_nl_cache, &own, 1);
+        assert(noct_find(0x712 * 2)->state == NOCT_R_REQUESTED && !noct_told_kept);
+        noct_note_request(0x712, 0);
+        test_nt_join(94, 1);
+        noct_note_request(0x712, 0);
+        test_nt_join(94, 1);
+        assert(noct_next_index == 2 && noct_requested == 2 && noct_find(0x712 * 2)->index == 2 && !noct_shown_sum);
+    }
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+    noct_next_index = noct_shown_index = 1;
+    noct_requested = 1;
+    /* The owner has it built as its own again: it is told once more. When the sector goes before that it stays, and shows. */
+    assert(!noct_told_has_with(test_nl_cache, &own, 2) && noct_is_own(noct_find(0x712 * 2)) &&
+           noct_told_about(0x712 * 2, &gone) == 2);
+    test_nt_join(95, 0);
+    test_nm_builds(test_nm_build_station);
+    assert(noct_told_about(0x712 * 2, &gone) == 1 && !noct_told_has_with(test_nl_cache, &gone, 1) &&
+           noct_find(0x712 * 2)->state == NOCT_R_BUILT && noct_hidden[0].due == NOCT_NEVER);
+    test_nt_join(96, 0);
+    assert(noct_told_has_with(test_nl_cache, &gone, 0) == 1 && noct_next_index == 1 && noct_requested == 1);
+    /* It has changed and is asked for again: it stands in the owner's list once. */
+    noct_own_count = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+        noct_told_has_with(test_nl_cache, &own, 2);
+    }
+    assert(noct_own_count == 1 && noct_told_own(keys, 4) == 1);
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nm_objects[1]);
+    /* A late one shows the octree of its model, which waits for the number of 0x713: it shows with that one, not before. */
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    noct_note_request(0x713, 0);
+    LeaveCriticalSection(&noct_lock);
+    test_nt_join(97, 0);
+    assert(noct_next_index == 1 && !noct_told_has_with(test_nl_cache, &own, 1));
+    EnterCriticalSection(&noct_lock);
+    noct_models_clear();
+    noct_model_count = 1;
+    noct_record *of[2] = {noct_find(0x713 * 2), noct_find(0x712 * 2)};
+    of[1]->octree = test_nl_octree[0];
+    of[1]->state = NOCT_R_BUILT;
+    of[1]->content = noct_origins[0].content = 77;
+    noct_hide(test_nl_octree[0], NOCT_NEVER, 0x712 * 2);
+    LeaveCriticalSection(&noct_lock);
+    /* The thread has not come to 0x713 yet: nobody knows that it is of the same model. */
+    test_nt_join(98, 1);
+    noct_entry(0)->agreed = 0;
+    assert(noct_hidden_count == 1 && !noct_told_has_with(test_nl_cache, &own, 0) && !noct_told_after);
+    EnterCriticalSection(&noct_lock);
+    noct_models_clear();
+    of[0]->octree = test_nl_octree[0];
+    of[0]->state = NOCT_R_NOOP;
+    LeaveCriticalSection(&noct_lock);
+    test_nt_join(98, 1);
+    noct_entry(0)->agreed = 0;
+    assert(noct_hidden_count == 1 && noct_told_has_with(test_nl_cache, &own, 1) == 1 && !noct_told_after);
+    test_nt_join(99, 0);
+    assert(!noct_hidden_count && noct_told_after == 1 && noct_find(0x712 * 2)->state == NOCT_R_VISIBLE);
+    noct_mode = NOCT_OBSERVE;
+}
+/* X4 shows this one to whoever asks. */
+static void *test_nk_octree;
+static void **test_nk_get(void *cache, void **out, void *object, uint32_t flag, uint32_t ask) {
+    (void)cache;
+    (void)object;
+    (void)flag;
+    (void)ask;
+    InterlockedIncrement((volatile LONG *)test_nk_octree);
+    *out = test_nk_octree;
+    return out;
+}
+static void test_nk_request(void *cache, uint64_t id, uint32_t flag) {
+    (void)cache;
+    (void)id;
+    (void)flag;
+}
+/* All have the station 0x712's. Its sector gets an owner, it leaves the physics on the PCs that do not work the place out any
+ * more, and later the sector is everybody's again. */
+static void test_nav_octree_stays(void) {
+    uint64_t keys[4] = {0};
+    noct_told own;
+    void *station = &test_nm_objects[1];
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    test_nl_map(0);
+    test_nm_there = NULL;
+    noct_alone_test = test_no_is_alone;
+    test_no_alone = 0;
+    noct_mode = NOCT_AGREED;
+    assert(noct_told_stands(0x712, 0, &own) == 0 && own.object == 0x712 && own.portable && !own.content);
+    assert(noct_told_stands(0x7fff, 0, &own) == -1); /* without a key nobody can ask for it */
+    noct_note_request(0x712, 0);
+    noct_snap_note(0x712, 0);
+    test_nt_join(100, 0);
+    assert(noct_told_stands(0x712, 0, &own) == 2 && noct_told_waits(keys, 4) == 1 && keys[0] == 0x712 * 2);
+    test_nm_builds(test_nm_build_station);
+    assert(noct_told_stands(0x712, 0, &own) == 2 && !own.content);
+    test_nt_join(101, 0);
+    assert(noct_told_stands(0x712, 0, &own) == 1 && own.content && !noct_told_waits(keys, 4) &&
+           noct_told_stands(0x712, 1, &own) == 0);
+    /* Another PC works the place out: it keeps it and its number, however often the place changes hands. */
+    test_no_alone = 1;
+    const uint64_t dropped = noct_invalidations;
+    for (unsigned i = 1; i < 3; i++) {
+        noct_invalidate_with(test_nd_invalidate, NOCT_SITE_LEAVES, station);
+        assert(noct_told_stands(0x712, 0, &own) == 1 && noct_own_stays == i && noct_invalidations == dropped);
+    }
+    noct_invalidate_with(test_nd_invalidate, NOCT_SITE_LEAVES, &test_nm_objects[0]); /* nobody has asked for this one's */
+    assert(noct_own_stays == 2 && noct_invalidations == dropped + 1);
+    /* Something of the station changes there: on this PC alone it goes, and what it makes of its own is nobody else's. */
+    noct_invalidate_with(test_nd_invalidate, 8, station);
+    assert(noct_told_stands(0x712, 0, &own) == 0 && noct_own_stays == 2);
+    noct_note_request_of(0x712, 0, 1);
+    noct_snap_note(0x712, 0);
+    assert(noct_is_own(noct_find(0x712 * 2)) && noct_told_stands(0x712, 0, &own) == 0 && noct_next_index == 1);
+    noct_invalidate_with(test_nd_invalidate, NOCT_SITE_LEAVES, station); /* it goes with the sector, as before */
+    assert(!noct_find(0x712 * 2) && noct_own_stays == 2);
+    /* The sector opens. For a moment what is asked for there is this PC's own, and nobody sees it nor asks for more. */
+    void *octree = NULL;
+    test_no_alone = 2;
+    noct_request_with(test_nk_request, test_nl_cache, 0x712, 0);
+    test_nm_builds(test_nm_build_station);
+    test_nk_octree = noct_find(0x712 * 2)->octree;
+    assert(test_nk_octree);
+    const uint64_t hides = noct_hides, asked = noct_rerequests, looks = noct_own_looks;
+    noct_get_with(test_nk_get, test_nk_request, 0, test_nl_cache, &octree, station, 0, 1);
+    assert(!octree && noct_hides == hides + 1 && noct_rerequests == asked && !noct_meet_count);
+    test_no_alone = 1; /* as long as one PC works the place out it sees it */
+    noct_get_with(test_nk_get, test_nk_request, 0, test_nl_cache, &octree, station, 0, 1);
+    assert(octree == test_nk_octree && noct_own_looks == looks + 1);
+    for (int who = 1; who < 4; who += 2) { /* but not while every PC flies what is there, the owner's or another one */
+        test_no_alone = who | NOCT_FLIES;
+        noct_get_with(test_nk_get, test_nk_request, 0, test_nl_cache, &octree, station, 0, 1);
+        assert(!octree && noct_own_looks == looks + 1 && noct_own_unseen == (who + 1u) / 2);
+        assert(noct_rerequests == asked && !noct_meet_count);
+    }
+    test_no_alone = 2;
+    test_nt_join(99, 0);
+    assert(noct_is_own(noct_find(0x712 * 2)) && noct_told_stands(0x712, 0, &own) == 0 && noct_next_index == 1);
+    /* Then every PC asks for it in one step, whatever it has of it, and it gets one number. */
+    test_no_alone = 0;
+    for (unsigned i = 1; i < 3; i++) { /* the second time as on a PC that has it still */
+        const uint64_t requested = noct_requested;
+        noct_told_ask_with(test_nl_cache, 0x712, 0);
+        noct_note_request(0x712, 0); /* X4 asks as well, here: the station has just come into the physics */
+        assert(!noct_is_own(noct_find(0x712 * 2)) && noct_requested == requested + 1);
+        test_nt_join(100 + 2 * i, i);
+        assert(noct_next_index == i + 1 && noct_told_stands(0x712, 0, &own) == 2);
+        test_nm_builds(test_nm_build_station);
+        test_nt_join(101 + 2 * i, i);
+        assert(noct_told_stands(0x712, 0, &own) == 1 && noct_shown_index == i + 1 && !noct_hidden_count);
+    }
+    /* Not all have the same: it goes on every PC, and nobody asks. */
+    const uint64_t requested = noct_requested;
+    noct_told_drop_with(test_nl_cache, 0x712 * 2);
+    noct_told_drop_with(test_nl_cache, 0x712 * 2 + 1);
+    assert(noct_told_stands(0x712, 0, &own) == 0 && noct_requested == requested && !noct_hidden_count);
+    noct_told_ask_with(test_nl_cache, 0x712, 0);
+    test_nt_join(106, 3);
+    test_nm_builds(test_nm_build_station);
+    assert(noct_told_stands(0x712, 0, &own) == 2 && noct_hidden_count == 1); /* the same for one that waits for the others */
+    noct_told_drop_with(test_nl_cache, 0x712 * 2);
+    assert(noct_told_stands(0x712, 0, &own) == 0 && !noct_hidden_count);
+    /* In a sector that is everybody's all throw it away in the same step, as X4 does. */
+    noct_told_ask_with(test_nl_cache, 0x712, 0);
+    assert(noct_told_stands(0x712, 0, &own) == 2);
+    noct_invalidate_with(test_nd_invalidate, NOCT_SITE_LEAVES, station);
+    assert(noct_told_stands(0x712, 0, &own) == 0 && noct_own_stays == 2);
+    noct_mode = NOCT_OBSERVE;
+    noct_alone_test = NULL;
+}
+/* A model's octree is this PC's own, from 0x711's parts, and 0x713 shows it too. Then everybody asks for 0x712's. */
+static void test_nav_octree_own_model(void) {
+    const unsigned taken = test_nl_taken;
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    InitializeCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK));
+    test_nl_map(1);
+    for (unsigned i = 0; i < 4; i++) {
+        test_nm_objects[i].ns.alive = 2;
+    }
+    noct_own_take_test = test_nl_take;
+    noct_join_request_test = test_ns_request;
+    noct_mode = NOCT_AGREED;
+    EnterCriticalSection(&noct_lock);
+    noct_note_request_of(0x711, 0, 1);
+    noct_note_request_of(0x713, 0, 1);
+    noct_snap_note(0x711, 0);
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_OBSERVE;
+    assert(noct_join_with(NULL, NULL, 70, 1000) && noct_model_count == 1 && noct_origins[0].own &&
+           noct_origins[0].key == 0x711 * 2);
+    EnterCriticalSection(&noct_lock);
+    noct_find(0x711 * 2)->state = NOCT_R_BUILT;
+    noct_find(0x713 * 2)->state = NOCT_R_NOOP;
+    noct_find(0x711 * 2)->octree = noct_find(0x713 * 2)->octree = test_nl_octree[0];
+    noct_hide(test_nl_octree[0], NOCT_OWN, 0x711 * 2);
+    noct_meet(0x712 * 2);
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_AGREED;
+    noct_own_join(test_nl_cache);
+    noct_mode = NOCT_OBSERVE;
+    assert(test_nl_taken == taken + 1 && test_nl_last == (uint64_t)(uintptr_t)test_nm_first && !noct_model_count &&
+           !noct_hidden_count && noct_own_given == 3);
+    EnterCriticalSection(&noct_lock);
+    assert(!noct_find(0x711 * 2) && !noct_find(0x713 * 2) && noct_find(0x712 * 2) &&
+           !noct_is_own(noct_find(0x712 * 2)) && noct_fresh_count == 1);
+    LeaveCriticalSection(&noct_lock);
+    assert(noct_join_with(NULL, NULL, 71, 1000) && noct_model_count == 1 && !noct_origins[0].own &&
+           noct_origins[0].key == 0x712 * 2);
+    /* Of those parts one is built for 0x711 alone, before 0x712's number is agreed. When everybody asks for 0x711 it stays
+     * hidden, as it is on the PCs that have not built it, until 0x712 is shown. */
+    EnterCriticalSection(&noct_lock);
+    noct_note_request_of(0x711, 0, 1);
+    noct_find(0x711 * 2)->state = NOCT_R_BUILT;
+    noct_find(0x711 * 2)->octree = test_nl_octree[0];
+    noct_hide(test_nl_octree[0], NOCT_NEVER, 0x711 * 2);
+    noct_meet(0x711 * 2);
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_AGREED;
+    noct_own_join(test_nl_cache);
+    noct_mode = NOCT_OBSERVE;
+    EnterCriticalSection(&noct_lock);
+    assert(test_nl_taken == taken + 1 && noct_hidden_count == 1 && noct_hidden[0].octree == test_nl_octree[0] &&
+           noct_hidden[0].due == NOCT_NEVER && noct_hidden[0].key == 0x712 * 2 && noct_model_count == 1 &&
+           !noct_is_own(noct_find(0x711 * 2)));
+    noct_find(0x712 * 2)->state = NOCT_R_NOOP;
+    noct_find(0x712 * 2)->octree = test_nl_octree[0];
+    noct_publish(noct_find(0x712 * 2), 72, 71, 0);
+    assert(!noct_hidden_count);
+    LeaveCriticalSection(&noct_lock);
+    test_nav_octree_own_parts(0);
+    test_nav_octree_own_parts(1);
+    test_nav_octree_told();
+    test_nav_octree_stays();
+    DeleteCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK));
+    noct_own_take_test = NULL;
+    noct_join_request_test = NULL;
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+}
+#endif
 static void test_nav_octree_model(void) {
     world_identity_entry *prior_identities = world_identities;
     LONG64 prior_count = world_identity_count;
@@ -1540,6 +2321,9 @@ static void test_nav_octree_model(void) {
     assert(noct_status(status, sizeof(status)) && strstr(status, " models=1/5/3/0 trees="));
     test_nav_octree_leave();
     assert(noct_status(status, sizeof(status)) && !strstr(status, " models=")); /* none is known any more */
+#ifndef X4MP_RUST_NAV_OCTREE
+    test_nav_octree_own_model();
+#endif
     test_ns_free(&test_nm_out);
     memset(&test_nm_out, 0, sizeof(test_nm_out));
     /* A moving part is taken at rest. */
@@ -1627,7 +2411,11 @@ static void test_nh_end(void) {
 typedef struct {
     unsigned char before[NOCT_GEOMETRY_NAME];
     const char *name;
+#ifdef NPC_STRING_LIBSTDCXX /* native Linux: the address first, then the length */
+    uint64_t length, rest, room;
+#else
     uint64_t rest, length, room;
+#endif
 } test_nh_geometry;
 /* Which parts there are does not depend on their order, nor on where they are; two long names that begin alike are two. */
 static void test_nh_marks(void) {
@@ -1721,7 +2509,7 @@ static void test_nav_octree_shapes(void) {
 }
 /* A station that gets another part while the PCs agree on their octrees. X4's map holds one octree for it; the first cell
  * of each says how many parts the copy had it was worked out from. */
-static test_nd_octree test_nh_trees[8];
+static test_nd_octree test_nh_trees[16];
 static test_nd_octree *test_nh_there;
 static unsigned test_nh_made, test_nh_requests;
 static uint64_t test_nh_during; /* during the next build a part comes, X4 asks, and the join of this tick runs */
@@ -1750,7 +2538,7 @@ static void test_nh_ask(void) {
 }
 static uint8_t test_nh_build(void *cache, uint64_t id, uint32_t flag) {
     (void)cache;
-    assert(test_nh_made < 8);
+    assert(test_nh_made < 16);
     test_nd_octree *o = &test_nh_trees[test_nh_made++];
     memset(o, 0, sizeof(*o));
     o->cells[0] = (unsigned char)noct_snap_find(id * 2 + flag)->count;
@@ -1903,6 +2691,352 @@ static void test_nav_octree_renewal(void) {
     noct_join_request_test = NULL;
     test_nh_end();
 }
+#ifndef X4MP_RUST_NAV_OCTREE
+/* X4's two request sets, and its pop with them (NOCT_POP): trees whose first node X4 keeps, not balanced here. */
+typedef struct {
+    void *parent, *left, *right;
+    uint64_t flags, key;
+    int is_there;
+} test_nq_node;
+static test_nq_node test_nq_nodes[2][8];
+static __attribute__((aligned(16))) unsigned char test_nq_cache[0x3a0];
+/* The set's tree anew, of the nodes that are there; its first node stays as it is. */
+static void test_nq_link(unsigned flag) {
+    unsigned char *set = noct_requests(test_nq_cache, flag);
+    uint64_t count = 0;
+    memset(set + X4_OFF_X4_TREE_NODE_LEFT, 0, 8);
+    for (unsigned i = 0; i < 8; i++) {
+        test_nq_node *own = &test_nq_nodes[flag][i];
+        if (!own->is_there) {
+            continue;
+        }
+        void *at = set, **to = (void **)(void *)(set + X4_OFF_X4_TREE_NODE_LEFT);
+        while (*to) {
+            test_nq_node *next = at = *to;
+            to = own->key < next->key ? &next->left : &next->right;
+        }
+        own->parent = at;
+        own->left = own->right = NULL;
+        *to = own;
+        ++count;
+    }
+    memcpy(set + X4_OFF_X4_POOLED_TREE_COUNT, &count, 8);
+}
+static test_nq_node *test_nq_first(unsigned flag) {
+    test_nq_node *first = NULL;
+    memcpy(&first, noct_requests(test_nq_cache, flag) + X4_OFF_X4_POOLED_TREE_FIRST, 8);
+    return first;
+}
+static void test_nq_set_first(unsigned flag, const void *first) {
+    memcpy(noct_requests(test_nq_cache, flag) + X4_OFF_X4_POOLED_TREE_FIRST, &first, 8);
+}
+/* X4's sets have these requests; each has a record and the next number. */
+static void test_nq_ask(const uint64_t *keys, unsigned count) {
+    for (unsigned i = 0; i < count; i++) {
+        const unsigned flag = keys[i] & 1u;
+        test_nq_node *own = test_nq_nodes[flag];
+        while (own->is_there) {
+            ++own;
+        }
+        *own = (test_nq_node){.key = keys[i] >> 1, .is_there = 1};
+        test_nq_link(flag);
+        const void *first = noct_requests(test_nq_cache, flag);
+        const test_nq_node *at = NULL;
+        for (memcpy(&at, (const unsigned char *)first + X4_OFF_X4_TREE_NODE_LEFT, 8); at; at = at->left) {
+            first = at;
+        }
+        test_nq_set_first(flag, first);
+        test_nl_record_of(keys[i], NOCT_R_REQUESTED);
+        noct_find(keys[i])->gen = ++noct_gen; /* as noct_note_request: an earlier number of this key is done */
+        *noct_entry(noct_next_index++) = (noct_order_entry){.key = keys[i], .gen = noct_gen};
+    }
+}
+static uint64_t test_nq_pop(void *cache, uint8_t *flag) {
+    assert(cache == test_nq_cache);
+    uint64_t counts[2];
+    for (unsigned i = 0; i < 2; i++) {
+        memcpy(&counts[i], noct_requests(test_nq_cache, i) + X4_OFF_X4_POOLED_TREE_COUNT, 8);
+    }
+    if (!counts[0] && !counts[1]) {
+        return 0;
+    }
+    *flag = !counts[0];
+    test_nq_node *own = test_nq_first(*flag);
+    void *next = own->right;
+    if (next) {
+        while (((test_nq_node *)next)->left) {
+            next = ((test_nq_node *)next)->left;
+        }
+    } else { /* the set itself stands behind the last one */
+        for (void *child = own; next = ((test_nq_node *)child)->parent, ((test_nq_node *)next)->left != child;) {
+            child = next;
+        }
+    }
+    test_nq_set_first(*flag, next);
+    own->is_there = 0;
+    test_nq_link(*flag);
+    return own->key;
+}
+/* The builder thread takes and builds one: its request key, or 0. */
+static uint64_t test_nq_turn(void) {
+    uint8_t flag = 0;
+    const uint64_t id = noct_pop_with(test_nq_pop, test_nq_cache, &flag), key = id * 2 + flag;
+    if (id) {
+        EnterCriticalSection(&noct_lock);
+        noct_find(key)->state = NOCT_R_BUILT;
+        LeaveCriticalSection(&noct_lock);
+    }
+    return id ? key : 0;
+}
+/* X4 takes the flag 0 requests first, the smallest number first. What a waiting sector lacks goes before them, and so does the
+ * number this PC's report stands on when half of what a report can tell lies behind it; before both, when more does. */
+static void test_nav_octree_turns(void) {
+    enum { a0 = 0x20, a1 = 0x21, b0 = 0x40, b1 = 0x41, c0 = 0x60, c1 = 0x61, gone = 0x90 };
+    static const uint64_t all[] = {a1, b0, b1, c0, c1, a0}, waits[] = {gone, c1, b0, a1};
+    test_nh_begin(NOCT_AGREED);
+    InitializeCriticalSection((CRITICAL_SECTION *)(test_nq_cache + X4_OFF_NAV_OCTREE_CACHE_REQUESTS_LOCK));
+    memset(test_nq_nodes, 0, sizeof(test_nq_nodes));
+    test_nq_link(0);
+    test_nq_link(1);
+    for (unsigned flag = 0; flag < 2; flag++) {
+        test_nq_set_first(flag, noct_requests(test_nq_cache, flag));
+    }
+    assert(!test_nq_turn());
+    test_nq_ask(all, 6);
+    assert(test_nq_turn() == a0 && !noct_first_taken && !noct_oldest_taken); /* nobody waits: as X4 does */
+    test_nl_record_of(gone, NOCT_R_REQUESTED);
+    noct_told_first(waits, 4); /* the one X4 has no request for is passed over */
+    assert(test_nq_turn() == c1 && test_nq_turn() == b0 && test_nq_turn() == a1 && noct_first_taken == 3);
+    assert(test_nq_turn() == c0 && test_nq_turn() == b1 && !test_nq_turn() && noct_first_taken == 3);
+    /* X4's own order goes on behind each of these: the first, one in the middle, the last. */
+    test_nl_erase(gone);
+    for (unsigned i = 0; i < 6; i++) {
+        test_nl_erase(all[i]);
+    }
+    static const uint64_t five[] = {0x20, 0x40, 0x60, 0x80, 0xa0}, some[] = {0x20, 0x60, 0xa0};
+    test_nq_ask(five, 5);
+    noct_told_first(some, 3);
+    assert(test_nq_turn() == 0x20 && test_nq_turn() == 0x60 && test_nq_turn() == 0xa0 && noct_first_taken == 6);
+    assert(test_nq_turn() == 0x40 && test_nq_turn() == 0x80 && !test_nq_turn() &&
+           test_nq_first(0) == (void *)noct_requests(test_nq_cache, 0));
+    for (unsigned i = 0; i < 5; i++) {
+        test_nl_erase(five[i]);
+    }
+    /* A report stands on the oldest one, of flag 1: the numbers behind it are built, and the thread takes X4's next one until
+     * they are half of what a report tells. A waiting sector goes first until they are more than all of it. */
+    static const uint64_t old[] = {c1, b1, a0, 0x80, b0};
+    noct_told_first(waits, 0);
+    test_nq_ask(old, 5);
+    const uint64_t oldest = noct_next_index - 5;
+    noct_next_index = oldest + NOCT_REPORT_BITS / 2; /* numbers without a record are done */
+    assert(noct_report_at() == oldest && test_nq_turn() == a0 && !noct_oldest_taken);
+    noct_next_index = oldest + NOCT_REPORT_BITS + 1;
+    noct_told_first(old + 3, 1);
+    assert(!noct_is_short(oldest) && test_nq_turn() == 0x80 && noct_first_taken == 7 && !noct_oldest_taken);
+    noct_told_first(old + 4, 1);
+    ++noct_next_index;
+    assert(noct_is_short(oldest) && test_nq_turn() == c1 && noct_oldest_taken == 1);
+    assert(noct_report_at() == oldest + 1 && !noct_is_short(oldest + 1));
+    noct_told_first(waits, 0);
+    assert(test_nq_turn() == b1 && noct_oldest_taken == 2 && noct_report_at() == oldest + 4);
+    /* The players are in different sectors, each PC for itself: as X4 does. */
+    noct_apart = 1;
+    noct_told_first(old + 4, 1);
+    assert(test_nq_turn() == b0 && !test_nq_turn() && noct_first_taken == 7);
+    noct_apart = 0;
+    uint64_t numbers[11];
+    noct_told_numbers(numbers);
+    assert(numbers[8] == 7 && numbers[9] == 2 && !numbers[10]);
+    for (unsigned i = 0; i < 5; i++) {
+        test_nl_erase(old[i]);
+    }
+    DeleteCriticalSection((CRITICAL_SECTION *)(test_nq_cache + X4_OFF_NAV_OCTREE_CACHE_REQUESTS_LOCK));
+    test_nh_end();
+}
+static void test_nh_take(void *cache, void *map, uint64_t id) {
+    (void)cache;
+    (void)map;
+    assert(id == 0x711);
+    test_nh_there = NULL;
+}
+/* The station changes while one PC works its sector out: that PC renews its octree alone, without a number, and finds the old
+ * one until X4 has the new one. */
+static void test_nav_octree_alone(void) {
+    static unsigned char cache[0x400];
+    const uint64_t key = 0x711 * 2;
+    noct_told own;
+    test_nh_begin(NOCT_AGREED);
+    noct_enumerated = 1;
+    noct_join_get_test = test_nh_get;
+    noct_join_request_test = test_nh_request;
+    noct_own_take_test = test_nh_take;
+    noct_alone_test = test_no_is_alone;
+    test_no_alone = 0;
+    test_nh_there = NULL;
+    test_nh_made = test_nh_requests = 0;
+    test_nh_ask();
+    test_nh_step(10);
+    test_nh_builder();
+    test_nh_agree(11);
+    assert(test_nh_finds() == 3 && noct_next_index == 1 && noct_requested == 1);
+    test_no_alone = 1;
+    for (unsigned parts = 4; parts < 6; parts++) { /* first everybody's, then this PC's own gives way */
+        test_nh_station.parts = parts;
+        test_nh_ask();
+        assert(test_nh_requests == parts - 3);
+        test_nh_step(10 * parts);
+        assert(test_nh_requests == parts - 2 && noct_shape_alone == parts - 3 && !noct_shape_asks);
+        assert(noct_is_own(noct_find(key)) && test_nh_finds() == parts - 1);
+        test_no_alone = 1 | NOCT_FLIES; /* in flight all find the one all had, and nobody one of its own */
+        assert(test_nh_finds() == (parts == 4 ? 3u : 0u) && noct_own_unseen == (parts - 4) * 2);
+        test_no_alone = 1;
+        assert(noct_told_about(key, &own) == 2 && noct_told_stands(0x711, 0, &own) == 0);
+        test_nh_ask(); /* one more look when it is built */
+        test_nh_step(10 * parts + 1);
+        assert(noct_shape_asks == 1 && test_nh_requests == parts - 2);
+        test_no_alone = 0; /* as if the sector opened now: nobody else has the old one any more */
+        assert(!test_nh_finds());
+        test_no_alone = 1;
+        test_nh_builder();
+        assert(test_nh_finds() == parts && noct_hidden_count == 1 && !test_nh_refs());
+        test_no_alone = 1 | NOCT_FLIES;
+        assert(!test_nh_finds() && noct_own_unseen == (parts - 4) * 2 + 1 && !test_nh_refs());
+        test_no_alone = 1;
+        assert(noct_told_about(key, &own) == 1 && own.content == noct_find(key)->content);
+        test_nh_step(10 * parts + 2);
+        assert(!noct_shape_asks && noct_shape_alone == parts - 3);
+    }
+    assert(noct_next_index == 1 && noct_requested == 1 && !noct_shape_renewed && !noct_shape_changed && !noct_shape_same);
+    test_no_alone = 3; /* another PC's sector: that one tells it */
+    test_nh_station.parts = 6;
+    test_nh_ask();
+    test_nh_step(70);
+    assert(test_nh_requests == 3 && noct_shape_alone == 2 && test_nh_finds() == 5);
+    /* The sector is everybody's again, and all ask for it. */
+    test_no_alone = 0;
+    noct_told_ask_with(cache, 0x711, 0);
+    assert(!test_nh_there && !noct_shape_count);
+    test_nh_step(80);
+    test_nh_builder();
+    test_nh_agree(81);
+    assert(test_nh_finds() == 6 && noct_next_index == 2 && !noct_hidden_count);
+    /* Another PC works it out, and here something of it comes and goes outside the physics: its octree and the number of that
+     * stay, nobody asks anew when the sector is everybody's again and its parts are the same. */
+    test_no_alone = 3;
+    noct_invalidate_with(test_nd_invalidate, NOCT_SITE_TAIL, &test_nh_station);
+    test_nh_step(82);
+    assert(test_nh_finds() == 6 && noct_shape_asks == 1 && noct_find(key) && noct_find(key)->index == 2);
+    test_no_alone = 0;
+    test_nh_step(83);
+    assert(test_nh_finds() == 6 && !noct_shape_asks && noct_next_index == 2 && !noct_shape_renewed);
+    /* It changes a moment after its sector was opened: it is not in the physics on every PC yet, and all wait. */
+    test_no_alone = 2;
+    test_nh_station.parts = 7;
+    noct_invalidate_with(test_nd_invalidate, NOCT_SITE_TAIL, &test_nh_station);
+    test_nh_step(84);
+    assert(test_nh_finds() == 6 && noct_shape_asks == 1 && noct_next_index == 2 && !noct_shape_renewed);
+    test_no_alone = 0;
+    test_nh_step(85);
+    assert(test_nh_finds() == 6 && !noct_shape_asks && noct_next_index == 3 && noct_shape_renewed == 1);
+    test_nh_builder();
+    test_nh_agree(86);
+    assert(test_nh_finds() == 7 && !test_nh_refs() && !noct_hidden_count && noct_shape_alone == 2);
+    /* A new one all have asked for is on its way, somebody joins late, so nobody finds the old one, and then the sector gets
+     * an owner: that PC finds what is there, the new one as soon as it is built, and renews it alone when a part comes. */
+    test_nh_station.parts = 8;
+    test_nh_ask();
+    test_nh_step(90);
+    const noct_shape *s = noct_shape_find(key);
+    assert(noct_shape_held == 1 && s && s->old && test_nh_finds() == 7);
+    noct_shapes_leave(NULL);
+    assert(s->gone && !test_nh_finds());
+    test_no_alone = 1;
+    assert(test_nh_finds() == 7);
+    test_nh_builder();
+    assert(test_nh_finds() == 8);
+    noct_entry(noct_next_index - 1)->agreed = 1;
+    test_nh_step(91);
+    test_nh_station.parts = 9;
+    test_nh_ask();
+    test_nh_step(92);
+    s = noct_shape_find(key);
+    assert(noct_shape_alone == 3 && s && !s->old && !noct_shape_held && test_nh_finds() == 8);
+    test_nh_builder();
+    assert(test_nh_finds() == 9 && !test_nh_refs());
+    /* A net: an owner who renews while an old one is held for all lets that one go. At a late join, the only time all are
+     * looked at whether one is to come or not, no sector has an owner. */
+    test_no_alone = 0;
+    noct_told_ask_with(cache, 0x711, 0);
+    test_nh_step(93);
+    test_nh_builder();
+    test_nh_agree(94);
+    test_nh_station.parts = 10;
+    test_nh_ask();
+    test_nh_step(95);
+    assert(noct_shape_held == 1 && test_nh_finds() == 9);
+    test_no_alone = 1;
+    test_nh_station.parts = 11;
+    noct_shapes_leave(NULL);
+    assert(noct_shape_alone == 4 && !noct_shape_held && test_nh_finds() == 9);
+    test_nh_builder();
+    assert(test_nh_finds() == 11 && !test_nh_refs());
+    /* The sector flies, the others have one all agreed on, and this PC alone builds it still: it finds it as soon as it is
+     * there, and a look before that is counted. */
+    assert(!noct_told_stands(0x711, 0, &own));
+    test_no_alone = 3 | NOCT_FLIES;
+    const uint64_t unseen = noct_own_unseen;
+    assert(!noct_told_has_with(cache, &own, 1) && !noct_own_lacked);
+    test_nh_step(96);
+    assert(!test_nh_finds() && noct_own_lacked == 1);
+    test_nh_builder();
+    assert(test_nh_finds() == 11 && noct_own_lacked == 1 && noct_own_unseen == unseen && !test_nh_refs());
+    test_nh_step(97);
+    assert(test_nh_finds() == 11 && !noct_hidden_count);
+    /* The sector was opened a moment ago, and all look at its stations: where nothing is new nobody asks for a number. What is
+     * new and X4 never asked for here gets one, as on the PCs where it did. */
+    test_no_alone = 0;
+    const uint64_t numbers = noct_next_index, renewed = noct_shape_renewed;
+    assert(noct_told_look(0x711, 0) == 1 && !noct_told_look(0x711, 1) && !noct_told_look(0, 0) && noct_shape_asks == 1);
+    test_nh_step(98);
+    assert(!noct_shape_asks && noct_next_index == numbers && noct_shape_renewed == renewed);
+    test_nh_station.parts = 12;
+    test_nh_step(99);
+    assert(!noct_shape_asks && noct_next_index == numbers);
+    assert(noct_told_look(0x711, 0) == 1 && noct_told_look(0x711, 0) == 1 && noct_shape_asks == 1);
+    test_nh_step(100);
+    assert(!noct_shape_asks && noct_next_index == numbers + 1 && noct_shape_renewed == renewed + 1);
+    assert(test_nh_finds() == 11);
+    test_nh_builder();
+    test_nh_agree(101);
+    assert(test_nh_finds() == 12 && !test_nh_refs() && !noct_hidden_count);
+    /* The sector got an owner, was handed over and is looked at: this PC, its owner's, has said what it has of the station. What
+     * comes there now is looked at by all together, a moment behind the opening, whether X4 asks again or throws away. */
+    const uint64_t alone = noct_shape_alone;
+    test_nh_station.parts = 13;
+    test_no_alone = 1 | NOCT_RESTS;
+    test_nh_ask();
+    test_nh_step(102);
+    noct_invalidate_with(test_nd_invalidate, NOCT_SITE_TAIL, &test_nh_station);
+    test_nh_step(103);
+    test_no_alone |= NOCT_FLIES;
+    test_nh_step(104);
+    assert(noct_shape_asks == 1 && noct_shape_alone == alone && noct_shape_rested == 1 && test_nh_finds() == 12);
+    test_no_alone = 2;
+    test_nh_step(105);
+    assert(noct_shape_asks == 1 && noct_told_stands(0x711, 0, &own) == 1 && noct_next_index == numbers + 1);
+    test_no_alone = 0;
+    test_nh_step(106);
+    assert(!noct_shape_asks && noct_next_index == numbers + 2 && noct_shape_renewed == renewed + 2);
+    test_nh_builder();
+    test_nh_agree(107);
+    assert(test_nh_finds() == 13 && !test_nh_refs() && !noct_hidden_count && noct_shape_alone == alone);
+    noct_join_get_test = NULL;
+    noct_join_request_test = NULL;
+    noct_own_take_test = NULL;
+    noct_alone_test = NULL;
+    test_nh_end();
+}
+#endif
 static void test_nav_octree_snapshot(void) {
     uint64_t saved_issued = stats.issued;
     uint32_t saved_active = stats.active;
@@ -2089,8 +3223,13 @@ static void test_nav_octree_snapshot(void) {
     test_ns_free(&mainb);
     free(room);
     test_nav_octree_model();
+    test_nav_octree_unwanted();
     test_nav_octree_shapes();
     test_nav_octree_renewal();
+#ifndef X4MP_RUST_NAV_OCTREE
+    test_nav_octree_alone();
+    test_nav_octree_turns();
+#endif
     EnterCriticalSection(&noct_lock);
     noct_reset_counters();
     LeaveCriticalSection(&noct_lock);

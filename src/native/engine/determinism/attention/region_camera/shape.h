@@ -40,13 +40,17 @@ static uint64_t rc_shape_record_key(uint64_t key, const unsigned char *owner, co
     const uint64_t k = lockstep_mix(key * 4u + which);
     return k ? k : 1;
 }
-/* 1 when the key is new (now recorded), 0 when seen, -1 when the table is full. */
+/* 1 when the key is new (now recorded), 0 when seen, -1 when the table is full. A look first: a slot once filled
+ * keeps its key, so only an empty one needs the locked exchange (each body asks in each of its steps). */
 static int rc_shape_key_first(uint64_t key) {
     unsigned h = (unsigned)(lockstep_mix(key) & (RC_SHAPE_KEYS - 1));
     for (unsigned n = 0; n < RC_SHAPE_KEYS / 2; n++, h = (h + 1) & (RC_SHAPE_KEYS - 1)) {
-        LONG64 seen = InterlockedCompareExchange64(&rc_shape_keys[h], (LONG64)key, 0);
+        LONG64 seen = rc_shape_keys[h];
         if (!seen) {
-            return 1;
+            seen = InterlockedCompareExchange64(&rc_shape_keys[h], (LONG64)key, 0);
+            if (!seen) {
+                return 1;
+            }
         }
         if ((uint64_t)seen == key) {
             return 0;

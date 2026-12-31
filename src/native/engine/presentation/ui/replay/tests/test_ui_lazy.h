@@ -116,6 +116,61 @@ static void test_ul_note_native(void *build, void *wares, double now) {
     ++test_ul_note_calls;
     test_ul_note_now = now;
 }
+/* An entry of a note as X4 writes it (0x8f1200): the ware hidden by the entry's address, the second by that. */
+static void test_ul_note_put(void *entry, uint64_t ware, uint32_t since) {
+    const uint64_t hidden = (uint64_t)(uintptr_t)entry ^ ware;
+    const uint32_t second = ((uint32_t)hidden & 0x7fffffffu) ^ since;
+    memcpy(entry, &hidden, 8);
+    memcpy((unsigned char *)entry + 8, &second, 4);
+}
+/* The sum of the notes the simulation wrote: the same whatever the order of the wares and of two builds in a step, and
+ * wherever a note lies in memory, by whole windows of steps. */
+static void test_ul_note_sum(void) {
+    static unsigned char build[0x400];
+    uint64_t wares[6] = {0}, list[6] = {0, 0, 0, 0, 2, 0}, *at = list;
+    const uint64_t issued = stats.issued;
+    memset(build, 0, sizeof(build));
+    assert(!ul_note_is(build)); /* no note */
+    memcpy(build + UL_NOTE_LIST, &at, 8);
+    assert(!ul_note_is(build)); /* an empty one */
+    test_ul_note_put(list, 0x1234567890u, 40349);
+    test_ul_note_put(list + 2, 0x1234567990u, 40351);
+    list[5] = 2;
+    const uint64_t here = ul_note_is(build);
+    assert(here == lockstep_mix(40350u) + lockstep_mix(40352u));
+    test_ul_note_put(wares, 0x2234567990u, 40351); /* another PC: other addresses, another order */
+    test_ul_note_put(wares + 2, 0x2234567890u, 40349);
+    test_ul_note_put(wares + 4, 0x2234567a90u, 40351);
+    const void *const elsewhere = &wares[0];
+    memcpy(list, &elsewhere, 8);
+    list[4] = 8;
+    assert(ul_note_is(build) == here);
+    list[5] = 3;
+    const uint64_t more = ul_note_is(build);
+    assert(more != here);
+    list[5] = UL_NOTE_MOST + 1u;
+    assert(!ul_note_is(build));
+    uint64_t sums[2];
+    for (unsigned i = 0; i < 2; i++) {
+        ul_note_clear();
+        ul_note_wrote(i ? 8 : 7, 0, i ? more : here, UL_NOTE_STEPS + 5);
+        ul_note_wrote(i ? 7 : 8, 0, i ? here : more, UL_NOTE_STEPS + 5);
+        ul_note_wrote(7, here, here, UL_NOTE_STEPS + 6); /* nothing changed */
+        stats.issued = 2 * UL_NOTE_STEPS - 1u;
+        assert(!ul_note_last(1) && !ul_note_last(2));
+        stats.issued = 2 * UL_NOTE_STEPS;
+        assert(ul_note_last(0) == UL_NOTE_STEPS && ul_note_last(1) == 2);
+        sums[i] = ul_note_last(2);
+    }
+    assert(sums[0] == sums[1] && sums[0]);
+    ul_note_wrote(7, here, more, 3 * UL_NOTE_STEPS - 1u);
+    stats.issued = 3 * UL_NOTE_STEPS;
+    assert(ul_note_last(0) == 2 * UL_NOTE_STEPS && ul_note_last(1) == 1 && ul_note_last(2) != sums[0]);
+    stats.issued = 5 * UL_NOTE_STEPS; /* a whole window without any */
+    assert(ul_note_last(0) == 4 * UL_NOTE_STEPS && !ul_note_last(1) && !ul_note_last(2));
+    ul_note_clear();
+    stats.issued = issued;
+}
 /* A waiting build's note of the second since when it lacks each ware (0x3ad660): a menu's or the map's price question
  * leaves it alone, a replayed click's too; the simulation writes it, also inside a replayed trade update. */
 static void test_ul_note(void) {
@@ -793,8 +848,8 @@ static void test_ui_lazy(void) {
         ul_rows = 0;
         assert(!ul_row(0, line, sizeof(line)) && !strcmp(line, "old"));
         ul_rows = UL_RING + 1;
-        assert(ul_row(0, line, sizeof(line)) > 0 && !strcmp(line, "index=0 evicted=1"));
-        assert(!ul_row(UL_RING, line, sizeof(line)) && !strcmp(line, "index=0 evicted=1"));
+        assert(ul_row(0, line, sizeof(line)) > 0 && !strcmp(line, "index=0 evicted=1 next=1"));
+        assert(!ul_row(UL_RING, line, sizeof(line)) && !strcmp(line, "index=0 evicted=1 next=1"));
         ul_ring[0].target = ul_ring[0].klass = 255;
         for (unsigned i = 0; i < UL_CHAIN; i++) {
             ul_ring[0].chain[i] = 10 + i;
@@ -951,6 +1006,7 @@ static void test_ui_lazy(void) {
         memset(ul_callers, 0, sizeof(ul_callers));
     }
     test_ul_note();
+    test_ul_note_sum();
     test_ul_need();
     test_ul_need_copies();
     test_ul_money();

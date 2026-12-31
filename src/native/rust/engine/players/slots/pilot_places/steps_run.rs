@@ -11,8 +11,9 @@ use super::drift::Seen;
 use super::message::Told;
 use super::place::{Landing, Place, Three, dot};
 use super::world::Done;
-use super::{message, world};
-use crate::perf::switches;
+use super::{message, road, world};
+use crate::perf::{sector_owner, switches};
+use crate::players::slots::ship_put;
 
 /// Puts an event into this PC's input; false when it had no room.
 type Push<'a> = &'a dyn Fn(&[u8]) -> bool;
@@ -78,6 +79,10 @@ struct Counts {
     plans: [u64; 4],
     /// Copies put into the dock their pilot's ship lies in, and those X4 did not put in when asked.
     docks: [u64; 2],
+    /// Copies left to the record that takes a ship from one sector to the next (perf/sector_owner).
+    borders: u64,
+    /// Messages of before the ship was put anew on every PC (`ship_put`).
+    old: u64,
 }
 
 impl Counts {
@@ -96,6 +101,8 @@ impl Counts {
         lines: 0,
         plans: [0; 4],
         docks: [0; 2],
+        borders: 0,
+        old: 0,
     };
 }
 
@@ -233,6 +240,11 @@ pub(crate) fn apply(me: u32, from: u32, data: &[u8], row: &mut Row<'_>) -> bool 
     if me != from && message.asks_for(me) {
         with_book(|book| book.anew.ask(u64::from(step)));
     }
+    if ship_put::is_before(from, u64::from(step)) {
+        count(|counts| counts.old += 1);
+        row.append_text("put since");
+        return true;
+    }
     let now = if me == from { None } else { world::place_of_key(from, told.ship) };
     let planned = now.is_some_and(|now| now.planned);
     let docked = now.and_then(|now| dock(from, u64::from(step), &told, &now));
@@ -275,6 +287,12 @@ pub(crate) fn apply(me: u32, from: u32, data: &[u8], row: &mut Row<'_>) -> bool 
             });
             row.append_text("right");
             Some(Seen::Right)
+        }
+        // Every PC takes it over that border in one step, or has done so since the message was told.
+        Taken::Set(new) if now.is_some_and(|now| sector_owner::is_told_border(now.sector, new.sector)) => {
+            count(|counts| counts.borders += 1);
+            row.append_text("at a border");
+            Some(Seen::Nothing)
         }
         Taken::Set(new) => {
             let metres = now.filter(|now| now.sector == new.sector).map(|now| way(now.at, new.at));
@@ -358,10 +376,21 @@ pub(crate) fn told(player: u32) -> Option<(u64, Three)> {
     with_book(|book| book.told(player).map(|place| (place.sector, place.at)))
 }
 
+/// Every PC, in the step the ship of player `player` was put anew from a piece (`carry`): where it was before says nothing
+/// any more. Where this PC had it at the head of that step, None: nobody noted it.
+pub(super) fn was_put(player: u32) -> Option<Place> {
+    with_book(|book| {
+        let was = book.newest_of(player);
+        book.was_put(player);
+        was
+    })
+}
+
 /// A new world: nothing is told, nothing was anywhere.
 pub(crate) fn forget() {
     with_book(Book::clear);
     COUNTS.fill(Counts::NONE);
+    road::forget();
 }
 
 /// The status row's fields. `places`: the switch, X4's functions are known (1); messages sent, refused for want of
@@ -373,7 +402,9 @@ pub(crate) fn forget() {
 /// for, then each player whose ship is not where they are, with the metres, or "away" for another sector or no ship.
 /// `places_plans`: copies left alone though they were ahead or behind on the same way; fresh plans for all this PC
 /// told; those it planned with all the others, and those that found no planned way here. `places_docks`: the switch;
-/// copies put into the dock their pilot's ship lies in; times X4 did not take one.
+/// copies put into the dock their pilot's ship lies in; times X4 did not take one. `places_borders`: copies in another
+/// sector left to the record that takes them there, by the owners' rule `near`. `places_old`: messages of before the ship
+/// was put anew on every PC (`ship_put`).
 pub(crate) fn fields(row: &mut Row<'_>) {
     if mode() == 0 {
         return;
@@ -406,6 +437,12 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.key("places_docks").append_uint(u32::from(docks()));
     for count in now.docks {
         row.append_text("/").append_u64(count);
+    }
+    if now.borders != 0 {
+        row.key("places_borders").append_u64(now.borders);
+    }
+    if now.old != 0 {
+        row.key("places_old").append_u64(now.old);
     }
     row.key("places_apart").append_u64(now.lines);
     with_book(|book| {

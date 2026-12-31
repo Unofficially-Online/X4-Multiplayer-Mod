@@ -71,6 +71,12 @@ pub fn pool_faction(faction_at: Address) -> bool {
         && bytes_equal(faction_at.offset(faction::proposed::ID), POOL_PREFIX)
 }
 
+/// `object`, a ship or a station, belongs to a player, whoever it is.
+pub fn is_a_players(object: Opaque) -> bool {
+    let owner = c_api::owner_of(object);
+    !owner.is_null() && (owner == Address::new(true_player().value()) || pool_faction(owner))
+}
+
 /// The "info unlocked" entry: a player's own faction's property is unlocked; the rest is X4's answer (fpres_info).
 pub fn info(manager: Opaque, kind: c_int, component: Address) -> u8 {
     asked(Asked::Info);

@@ -1,5 +1,5 @@
 /* Island order (determinism/physics/island_order.h), synthetic: three contact constraints between keyed and unkeyed bodies. The keys
- * do not depend on keyed bodies' BodyIDs, do on their owners, records, normals and points; an unkeyed body adds its BodyID;
+ * do not depend on any BodyID, do on the owners, records, normals and points; an unkeyed body adds where it stands;
  * the stub rekeys the range and then calls the original sort; the layout counters see a pointer and a bad point count. */
 static _Alignas(16) unsigned char tio_constraints[3][IORDER_STRIDE], tio_bodies[4][0x80],
         tio_records[4][0x20], tio_owners[3][0x280];
@@ -96,8 +96,8 @@ static void test_island_order(void) {
         memcpy(&b, tio_constraints[order[i]] + 0x10, 8);
         assert(a < b);
     }
-    /* other BodyIDs for the keyed bodies (a joiner's): the same keys; another BodyID for the unkeyed body: constraint 2 only */
-    for (unsigned b = 0; b < 3; b++) {
+    /* other BodyIDs for all bodies (a joiner's, another PC's): the same keys; the unkeyed body elsewhere: constraint 2 only */
+    for (unsigned b = 0; b < 4; b++) {
         uint32_t id = 0x00800030u + b;
         memcpy(tio_bodies[b] + 0x70, &id, 4);
     }
@@ -109,12 +109,30 @@ static void test_island_order(void) {
     tio_keys(k2);
     assert(k2[0] == k1[0] && k2[1] == k1[1] && k2[2] == k1[2]);
     {
-        uint32_t id = 0x00800099u;
-        memcpy(tio_bodies[3] + 0x70, &id, 4);
+        /* its place and its turn count, the fourth word between them does not */
+        const float x = 12.5f, none = 0.0f;
+        for (unsigned at = 0; at < 0x20; at += 4) {
+            memcpy(tio_bodies[3] + at, &x, 4);
+            iorder_sort(order, order + 3, tio_manager);
+            tio_keys(k2);
+            assert(k2[0] == k1[0] && k2[1] == k1[1] && (k2[2] == k1[2]) == (at == 0xc));
+            memcpy(tio_bodies[3] + at, &none, 4);
+        }
+    }
+    {
+        /* the other record of the same nameless owner, its body at the same place: another key, no tie */
+        unsigned char *own = tio_owners[2], *rec = tio_records[3], *none = NULL;
+        memcpy(own + 0x260, &none, 8);
+        memcpy(own + 0x260 + 8, &rec, 8);
+        iorder_sort(order, order + 3, tio_manager);
+        tio_keys(k2);
+        assert(k2[0] == k1[0] && k2[1] == k1[1] && k2[2] != k1[2]);
+        memcpy(own + 0x260, &rec, 8);
+        memcpy(own + 0x260 + 8, &none, 8);
     }
     iorder_sort(order, order + 3, tio_manager);
     tio_keys(k2);
-    assert(k2[0] == k1[0] && k2[1] == k1[1] && k2[2] != k1[2]);
+    assert(k2[2] == k1[2]);
     /* the other record of the same owner, another normal, another point: other keys */
     {
         unsigned char *c = tio_constraints[0], *p = tio_bodies[1];
@@ -135,10 +153,6 @@ static void test_island_order(void) {
     {
         float x = 7.0f;
         memcpy(tio_constraints[2] + 0x40 + IORDER_POINT * 2u, &x, 4);
-    }
-    {
-        uint32_t id = 0x00800013u;
-        memcpy(tio_bodies[3] + 0x70, &id, 4);
     }
     iorder_sort(order, order + 3, tio_manager);
     tio_keys(k2);
@@ -168,11 +182,11 @@ static void test_island_order(void) {
     {
         char status[512];
         assert(iorder_status(status, sizeof(status)) && strstr(status, "installed=0 sorts=") &&
-               strstr(status, " failures=1"));
+               strstr(status, " failures=1 nameless=place"));
     }
     iorder_failures = 0;
     iorder_owner_key = owner_key;
     iorder_original = NULL;
     iorder_rekey = 0;
-    puts("island order: keys from owners, records, normals and points (not BodyIDs, golden as on Linux), unkeyed bodies by BodyID, layout counters, the CONSTRAINT trace PASS");
+    puts("island order: keys from owners, records, normals and points (not BodyIDs, golden as on Linux), unkeyed bodies by their place, layout counters, the CONSTRAINT trace PASS");
 }

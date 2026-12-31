@@ -7,10 +7,12 @@ use x4::data::{ai_script_context, component, sector};
 use x4::hook::Code;
 use x4::{Address, Cell, Component, Row, gate, net, os, tls};
 
+use crate::perf::sector_owner::{self, Decides};
+
 use super::sites::{
     self, Eco4Fn, IDX_BODY_PASS, IDX_CLUSTER_MOVE, IDX_CONV_MOVE, IDX_DUE_EVENTS, IDX_ECO1, IDX_ECO2,
     IDX_ECO3, IDX_ECO4, IDX_END_UFU, IDX_PHYS_STEP, IDX_POST_BC, IDX_POST_PC, IDX_RELEASE_LIST,
-    IDX_SECTOR_MOVE, IDX_WAKE_TREE_INSERT, NullaryFn, PhysStepFn, UnaryPtrFn, WakeInsertFn,
+    IDX_SECTOR_MOVE, IDX_WAKE_TREE_INSERT, NullaryFn, PhysStepFn, UnaryPtrFn, WakeEraseFn, WakeInsertFn,
 };
 
 /// Default fixed 60 Hz step duration fallback when `gate_step_dt()` is `<= 0` or non-finite.
@@ -426,9 +428,9 @@ fn resolve_entity_sector_cached(pass_gen: u64, entity_ptr: usize) -> (u64, bool)
             .and_then(|c| c.is_class(sector::CLASS_ID))
             .unwrap_or(false);
         if !is_self_sector {
-            let sector_key = portable_key(entity_sector_rid(parent_ptr));
-            let is_player = sector_key != 0
-                && crate::determinism::attention::view_points::is_player_sector_key(sector_key);
+            let sector_rid = entity_sector_rid(parent_ptr);
+            let sector_key = portable_key(sector_rid);
+            let is_player = has_player(sector_key, sector_rid);
             PARENT_SECTOR_CACHE.with_mut(|tbl| {
                 tbl[idx] = ParentSectorSlot {
                     gen_id: pass_gen,
@@ -440,10 +442,17 @@ fn resolve_entity_sector_cached(pass_gen: u64, entity_ptr: usize) -> (u64, bool)
             return (sector_key, is_player);
         }
     }
-    let sector_key = portable_key(entity_sector_rid(entity_ptr));
-    let is_player =
-        sector_key != 0 && crate::determinism::attention::view_points::is_player_sector_key(sector_key);
-    (sector_key, is_player)
+    let sector_rid = entity_sector_rid(entity_ptr);
+    let sector_key = portable_key(sector_rid);
+    (sector_key, has_player(sector_key, sector_rid))
+}
+
+/// Whether a player is in the sector `sector_key` with the runtime ID `sector_rid`, for the scripts' budget: by where their own
+/// PC says they are, or by X4's answer where that is alike on all PCs.
+fn has_player(sector_key: u64, sector_rid: u64) -> bool {
+    sector_key != 0
+        && (crate::determinism::attention::view_points::is_player_sector_key(sector_key)
+            || sector_owner::full_pace::has_player(sector_key, sector_rid))
 }
 
 /// Choose a deterministic deferral spread window (`8` normally, `16` during severe bursts `> 2 * budget`).
@@ -472,6 +481,91 @@ pub(super) fn deferred_wake_time(now_s: f64, step_dt_s: f64, excess_idx: usize) 
     deferred_wake_time_spread(now_s, step_dt_s, excess_idx, AI_DEFER_SPREAD_TICKS)
 }
 
+/// Move the wake at `node` of `context` to `wake` in X4's own tree and in the context.
+fn move_wake(tree: usize, erase_fn: WakeEraseFn, context: usize, node: usize, wake: f64) -> bool {
+    let mut out_iter: usize = 0;
+    let _ = erase_fn(tree, &raw mut out_iter as usize, node);
+    let mut wake_val: f64 = wake;
+    let mut ctx_slot: usize = context;
+    let mut ins_iter: usize = 0;
+    let ret = sites::original_wake_insert()(
+        tree,
+        &raw mut ins_iter as usize,
+        &raw mut wake_val as usize,
+        &raw mut ctx_slot as usize,
+    );
+    if ret == 0 || ins_iter == 0 {
+        return false;
+    }
+    let context = Address::new(context);
+    context.offset(ai_script_context::WAKE_NODE).store_plain::<usize>(ins_iter);
+    context.offset(ai_script_context::WAKE_TIME).store_plain::<f64>(wake);
+    true
+}
+
+/// A new pass over scripts' entities with the hierarchy unchanged: what `entity_sector_key` remembers holds for it.
+pub(in crate::perf) fn sector_pass() -> u64 {
+    BUDGET_PASS_GEN.fetch_add(1, Relaxed).wrapping_add(1).max(1)
+}
+
+/// The portable key of the sector the object at `entity` lies in (0: none), remembered for the pass.
+pub(in crate::perf) fn entity_sector_key(pass: u64, entity: usize) -> u64 {
+    resolve_entity_sector_cached(pass, entity).0
+}
+
+/// What becomes of a wake in X4's tree (`WakeTree::renew`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::perf) enum Wake {
+    /// It stays, and none behind it is looked at.
+    Ends,
+    /// It stays.
+    Stays,
+    /// It moves to this game time.
+    At(f64),
+}
+
+/// X4's tree of timed script wakes.
+pub(in crate::perf) struct WakeTree {
+    /// The tree's head, which ends every walk.
+    tree: usize,
+    /// X4's erase, checked with the sites.
+    erase: WakeEraseFn,
+    /// The game time of the step.
+    now: f64,
+}
+
+impl WakeTree {
+    /// The tree at `tree`; None while the sites or the game time are not there.
+    pub(in crate::perf) fn at(tree: Address) -> Option<Self> {
+        Some(Self { tree: tree.value(), erase: sites::wake_tree_erase()?, now: read_tls_game_time()? })
+    }
+
+    /// Go through the wakes, the earliest first, and do with each what `to` says of its context, its time and now; how many
+    /// moved.
+    pub(in crate::perf) fn renew(&self, mut to: impl FnMut(usize, f64, f64) -> Wake) -> u64 {
+        let mut moved = 0;
+        let mut node = Address::new(self.tree).offset(OFF_TREE_BEGIN).read::<usize>().unwrap_or(0);
+        while node != 0 && node != self.tree {
+            let at = Address::new(node);
+            let Some(wake) = at.offset(OFF_NODE_WAKE_TIME).read::<f64>() else { break };
+            // Read before the node goes. The walk may meet the moved one again.
+            let next = wake_tree_next(self.tree, node).unwrap_or(0);
+            let context = at.offset(OFF_NODE_CTX).read::<usize>().unwrap_or(0);
+            let linked = context != 0
+                && Address::new(context).offset(ai_script_context::WAKE_NODE).read::<usize>() == Some(node);
+            match to(context, wake, self.now) {
+                Wake::Ends => break,
+                Wake::At(time) if linked => {
+                    moved += u64::from(move_wake(self.tree, self.erase, context, node, time));
+                }
+                Wake::At(_) | Wake::Stays => (),
+            }
+            node = next;
+        }
+        moved
+    }
+}
+
 /// Inspect `g_AIDirector->wake_tree` before `AIDirector::Move` and defer excess OOS wakes beyond `budget`.
 fn apply_ai_wake_budget(mode: u32, budget: usize) {
     if mode == 0 || budget == 0 || !gate::active() || gate::boot_phase() != 3 || !gate::on_frame_thread() {
@@ -491,14 +585,16 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
         return;
     }
 
-    let pass_gen = BUDGET_PASS_GEN.fetch_add(1, Relaxed).wrapping_add(1).max(1);
+    let pass_gen = sector_pass();
     let mut oos_count = 0usize;
     let mut total_oos_due = 0u64;
     WAKE_CANDS.with_mut(|cands| {
-        for _ in 0..MAX_WAKE_WALK {
+        let mut walked = 0;
+        while walked < MAX_WAKE_WALK {
             if node == 0 || node == tree {
                 break;
             }
+            walked += 1;
             let Some(wake_time) = Address::new(node).offset(OFF_NODE_WAKE_TIME).read::<f64>() else {
                 break;
             };
@@ -514,7 +610,10 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
                 let entity = Address::new(entity_ptr);
                 if let Some(entity_rid) = entity.offset(component::RUNTIME_ID.offset).read::<u64>() {
                     let (sector_key, is_player_sec) = resolve_entity_sector_cached(pass_gen, entity_ptr);
-                    if sector_key != 0 && !is_player_sec {
+                    if sector_owner::decides(sector_key) != Decides::Everyone {
+                        // Due on the owner only: the budget of all PCs, and how far this walk gets, must not see it.
+                        walked -= 1;
+                    } else if sector_key != 0 && !is_player_sec {
                         let entity_key = portable_key(entity_rid);
                         if entity_key != 0
                             && Address::new(ctx_ptr).offset(ai_script_context::WAKE_NODE).read::<usize>()
@@ -558,7 +657,6 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
         sort_wake_candidates(&mut cands[..oos_count]);
         let step_dt = read_step_dt_s();
         let spread = adaptive_defer_spread(excess, budget);
-        let insert_fn = sites::original_wake_insert();
         let mut deferred = 0u64;
         for (excess_idx, cand) in cands[budget..oos_count].iter().enumerate() {
             let ctx_addr = Address::new(cand.ctx_ptr);
@@ -569,20 +667,7 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
             if !new_wake.is_finite() || new_wake <= now {
                 continue;
             }
-            let mut out_iter: usize = 0;
-            let _ = erase_fn(tree, &raw mut out_iter as usize, cand.node_ptr);
-            let mut wake_val: f64 = new_wake;
-            let mut ctx_slot: usize = cand.ctx_ptr;
-            let mut ins_iter: usize = 0;
-            let ret = insert_fn(
-                tree,
-                &raw mut ins_iter as usize,
-                &raw mut wake_val as usize,
-                &raw mut ctx_slot as usize,
-            );
-            if ret != 0 && ins_iter != 0 {
-                ctx_addr.offset(ai_script_context::WAKE_NODE).store_plain::<usize>(ins_iter);
-                ctx_addr.offset(ai_script_context::WAKE_TIME).store_plain::<f64>(new_wake);
+            if move_wake(tree, erase_fn, cand.ctx_ptr, cand.node_ptr, new_wake) {
                 deferred += 1;
             }
         }
@@ -626,12 +711,17 @@ extern "C" fn wake_insert_hook(
                     // Which wakes move is asked of the session's list of players' sectors (oos_stagger_wake), not of
                     // this PC's attention.
                     let entity_key = portable_key(entity_rid);
-                    let sector_key = portable_key(entity_sector_rid(entity_ptr));
+                    let sector_rid = entity_sector_rid(entity_ptr);
+                    let sector_key = portable_key(sector_rid);
                     if entity_key != 0 && sector_key != 0 {
                         let step_dt = read_step_dt_s();
-                        let next_wake = x4::perf_hooks::oos_stagger_wake(
-                            orig_wake, step_dt, sector_key, entity_key, attention,
-                        );
+                        let next_wake = if sector_owner::full_pace::has_player(sector_key, sector_rid) {
+                            orig_wake
+                        } else {
+                            x4::perf_hooks::oos_stagger_wake(
+                                orig_wake, step_dt, sector_key, entity_key, attention,
+                            )
+                        };
                         if next_wake.to_bits() != orig_wake.to_bits() {
                             OOSH_W_STAG.fetch_add(1, Relaxed);
                             wake_addr.store_plain::<f64>(next_wake);
@@ -659,8 +749,16 @@ extern "C" fn wake_insert_hook(
 /// and saves/restores the sim thread's natural RNG word around split-owned player sectors so high-attention
 /// local impulses never shift the natural RNG stream seen by outside sectors.
 extern "C" fn sector_move_hook(sector_ptr: usize) {
+    sector_owner::by_sector::moved(sector_ptr, || move_sector(sector_ptr));
+}
+
+/// See `sector_move_hook`: the Move itself, by whoever decides for the sector.
+fn move_sector(sector_ptr: usize) {
     let mut is_oos = false;
     let mut isolate_rng = false;
+    let mut decides = Decides::Everyone;
+    let mut owned_key = 0;
+    let mut flies = false;
     if gate::active() && gate::boot_phase() == 3 && gate::on_frame_thread() && sector_ptr != 0 {
         let base = Address::new(sector_ptr);
         if let (Some(attention), Some(sector_rid)) = (
@@ -669,17 +767,53 @@ extern "C" fn sector_move_hook(sector_ptr: usize) {
         ) {
             is_oos = attention < HIGH_ATTENTION_MIN;
             let sector_key = portable_key(sector_rid);
-            if sector_key != 0 && !x4::perf_hooks::oos_should_tick_sector(gate::tick(), sector_key, attention)
+            if sector_key != 0
+                && !x4::perf_hooks::oos_should_tick_sector(gate::tick(), sector_key, attention)
+                && !sector_owner::full_pace::moves(sector_key, sector_rid)
             {
                 OOSH_S_SKIP.fetch_add(1, Relaxed);
                 return;
             }
+            decides = sector_owner::decides(sector_key);
+            sector_owner::count_move(decides);
+            // One that was handed over and flies moves on every PC, as its owner's own work (`flies`).
+            // Where its ships have yet to make up for the steps they missed it stands, and that Move is one of them
+            // (`missed`).
+            let is_so = decides != Decides::Everyone && sector_owner::flies::is_so(sector_key);
+            flies = is_so && !sector_owner::missed::stands(sector_key);
+            let stands = match decides {
+                Decides::Everyone => false,
+                Decides::Here if !flies && sector_owner::turns::is_still(sector_key) => {
+                    let goes_on = sector_owner::flies::closes(sector_key);
+                    if goes_on {
+                        sector_owner::flies::moves_on();
+                    }
+                    !goes_on
+                }
+                Decides::Here => false,
+                Decides::Elsewhere => !flies,
+            };
+            let somebody_dies =
+                decides != Decides::Everyone && sector_owner::leave::somebody_dies(sector_key);
+            if is_so && !somebody_dies {
+                sector_owner::flies::moves(sector_key);
+            }
+            if stands || somebody_dies {
+                return;
+            }
+            owned_key = sector_key;
             if crate::perf::bubble_remerge::split_routing_active()
                 && crate::determinism::attention::view_points::is_player_sector_rid(sector_rid)
             {
                 isolate_rng = true;
             }
         }
+    }
+    if decides == Decides::Here || flies {
+        sector_owner::spent::moved(decides, || {
+            sector_owner::local::owned_move(owned_key, || sites::original_unary(IDX_SECTOR_MOVE)(sector_ptr));
+        });
+        return;
     }
     let saved_rng = if isolate_rng {
         let block = tls::x4_block();
@@ -738,6 +872,9 @@ extern "C" fn release_list_hook(list_ptr: usize) {
     let spike_on = super::spike_threshold_now() != 0;
     let t0 = if spike_on { os::now_ns() } else { 0 };
     sites::original_unary(IDX_RELEASE_LIST)(list_ptr);
+    if sector_owner::requested() {
+        sector_owner::clock::count(sector_owner::clock::Part::Hold, sector_owner::hold::before_scripts);
+    }
     let (ai_mode, ai_budget) = super::ai_budget_now();
     if ai_mode != 0 {
         apply_ai_wake_budget(ai_mode, ai_budget);
@@ -842,7 +979,7 @@ extern "C" fn phys_step_hook(scene: usize, dt: f64) {
         return;
     }
     let t0 = os::now_ns();
-    sites::original_phys_step()(scene, dt);
+    sector_owner::by_sector::stepped(scene, || sites::original_phys_step()(scene, dt));
     let t1 = os::now_ns();
     SLOT_NS[SLOT_PHYS].fetch_add(t1.saturating_sub(t0), Relaxed);
     PHYS_END_NS.store(t1, Relaxed);

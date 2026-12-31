@@ -95,17 +95,47 @@ static __attribute__((noinline)) uintptr_t spawn_rng_resarea(uintptr_t area, uin
                                      yield_def, sector, randomize_yield, transform);
 }
 typedef uintptr_t (*spawn_rng_mt_fn)(uintptr_t, uintptr_t, uintptr_t);
+/* perf/sector_owner/craft.rs: in a sector with an owner X4 may not take one of the ships it keeps for use again, and in
+ * one that was handed over and is not open yet it gets no ship at all. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_craft_gives_none(uintptr_t traffic);
+extern int32_t x4sown_craft_hides(uintptr_t traffic);
+extern void x4sown_craft_shows(void);
+#else
+static int32_t spawn_rng_test_none;
+static int32_t x4sown_craft_gives_none(uintptr_t traffic) {
+    (void)traffic;
+    return spawn_rng_test_none;
+}
+static int32_t x4sown_craft_hides(uintptr_t traffic) {
+    (void)traffic;
+    return 0;
+}
+static void x4sown_craft_shows(void) {
+}
+#endif
 static uintptr_t spawn_rng_mt_execute(spawn_rng_mt_fn original, uintptr_t site_rva, uintptr_t network,
                                       uintptr_t out_ship, uintptr_t member) {
     spawn_rng_scope scope;
     DWORD saved_error = GetLastError();
+    /* Only where Zone::Move asks: 0x8be450 goes on to the next one when there is no ship, and asks again in the next
+     * step. A script that asks (the other call) wants its ship. */
+    if (out_ship && site_rva - SPAWN_RNG_MT_CALL_MOVE <= 5 && x4sown_craft_gives_none(network)) {
+        *(uintptr_t *)out_ship = 0;
+        SetLastError(saved_error);
+        return out_ship;
+    }
     spawn_rng_begin_mt(network, site_rva, &scope);
     SetLastError(saved_error);
     uintptr_t result = 0;
+    const int hidden = x4sown_craft_hides(network);
     __try {
         result = original(network, out_ship, member);
     } __finally {
         saved_error = GetLastError();
+        if (hidden) {
+            x4sown_craft_shows();
+        }
         spawn_rng_end(&scope, !AbnormalTermination());
         SetLastError(saved_error);
     }

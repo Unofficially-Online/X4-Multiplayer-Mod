@@ -1,0 +1,28 @@
+# The orders of a ship that leaves an owned sector (perf/sector_owner/orders.rs): how X4 takes them away and makes them.
+
+class controllable
+function create_order  0x463400  status=proposed  -- (ship, {name, its length}, 3 = the default order, override): an order with its default parameters, at the end of the queue or in place of the planned default order
+function remove_orders  0x463d10  status=proposed  -- (ship, 0, 0): every order of the queue goes, the last one first
+function remove_order  0x463a70  status=proposed  -- (ship, the order, 0, 0): it goes, wherever the ship has it
+field planned_default_order  0x500  status=proposed  -- a default order that is being planned in a menu; create_order puts a new default order here
+field orders_loop_end  0x4e8  status=proposed  -- orders before this one are done again and again; ~0: none
+
+class ai_order
+field active  0x25  status=proposed  -- byte: its turn has come
+field looped  0x26  status=proposed  -- byte: it is one of those done again and again
+field failed  0x27  status=proposed  -- byte: the ship's list of failures names it by its number
+field marks  0x28  status=proposed  -- four bytes: what CreateOrder and its kin say of it
+field trade  0x60  status=proposed  -- the number of the trade it is about, 0: none; ended with it
+field build_task  0x68  status=proposed  -- the number of the build task it is about, 0: none; ended with it
+field operation  0x70  status=proposed  -- the number of the operation it belongs to, 0: none
+
+class value
+function set_position  0xcd3d60  status=proposed  -- (value, four floats): the value lets go what it held and holds a new counted position
+function set_rotation  0xcd3e30  pin=0  status=proposed  -- (value, three rows of four floats): the value lets go what it held and holds a new counted rotation
+function set_empty_table  0xcd3c90  status=proposed  -- (value): the value lets go what it held and holds a new counted table with nothing in it
+
+class blackboard
+function entry  0x10c35e0  status=proposed  -- (the map, {hash, std::string}): where the pointer to the value of this name stands; a new name has none
+function remove  0x1074950  status=proposed  -- (the map, {hash, std::string}): the name and its value go
+function hold  0xd19ae0  status=proposed  -- (the place of the pointer, a value): the name holds this value from now on; the one given is nothing afterwards
+field node_name  0x28  status=proposed  -- a blackboard tree node's name, a std::string; node_key is its hash

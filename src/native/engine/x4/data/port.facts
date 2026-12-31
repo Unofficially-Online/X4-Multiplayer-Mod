@@ -163,6 +163,7 @@ const connection_type_pilot  0x7  status=proposed  -- the type index connection_
 class class_id
 const room  0x54  status=proposed  -- class id of 'room' in X4's class-name table 0x22c6790 (name to id 0x315080)
 const npc  0x48  status=proposed  -- class id of 'npc' in X4's class-name table 0x22c6790 (name to id 0x315080)
+const computer  0x17  status=proposed  -- class id of 'computer' in X4's class-name table 0x22c6790: a person that is no npc, as the pilot of a Xenon ship
 
 area movement_controller_kind -- the kind ids a movement controller's is_class (slot 3) answers: a controller is kind k when it says so
 const any  0x1a  status=proposed  -- every movement controller answers 0x1a: PlayerController 0xd63960, NavigationController 0xe84e80, StaticMovementController 0x10b5b0

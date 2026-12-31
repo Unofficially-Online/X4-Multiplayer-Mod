@@ -2,8 +2,8 @@
 extern crate std;
 use std::{boxed::Box, vec::Vec};
 
-use x4::Address;
 use x4::data::component;
+use x4::{Address, registry};
 
 use super::told::clean;
 use super::words::HANDED;
@@ -65,6 +65,17 @@ fn finder(objects: &[&Object]) -> impl Fn(u64) -> Address + use<> {
         let is_it = |at: &&Address| at.offset(component::RUNTIME_ID.offset).load_plain::<u64>() == id;
         known.iter().find(is_it).copied().unwrap_or(Address::NULL)
     }
+}
+
+/// Whom every PC holds for its scripts is found by them until all let go, also dead and off the world.
+#[test]
+fn who_is_held_is_not_gone() {
+    let id = 0x7a_1234;
+    let object = Object::new(id, true, 0);
+    assert!(registry::keeps(id, 0));
+    let held = is_gone(object.at());
+    registry::keeps_no_more(id);
+    assert_eq!((held, is_gone(object.at())), (false, true));
 }
 
 /// Dead alone is not gone (X4 tells the scripts of a death then), nor is one that has no place yet.

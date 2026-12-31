@@ -11,6 +11,7 @@ use super::orders_compute::compute_batch_order;
 use super::payloads_verify::verify_payload;
 use super::state::STATE;
 use super::types::{DOMAIN, FNV_OFFSET, PHASE_ADMITTED};
+use crate::perf::pipe_path::early;
 
 /// The job thread context a batch job sees: X4's thread-state words saved, set, restored.
 #[derive(Clone, Copy)]
@@ -37,7 +38,7 @@ fn read_context(tls_block: Address) -> Context {
 
 /// A new pass at this tick: its counters reset and its first QPC taken.
 fn apply_new_pass() {
-    STATE.tick.set(gate::tick());
+    STATE.tick.set(early::tick());
     STATE.ordinal.set(0);
     STATE.pass_agents.set(0);
     STATE.pass_hash.set(FNV_OFFSET);
@@ -52,7 +53,7 @@ pub fn apply_inline(job: JobFn, payload: Address, tls_block: Address) -> bool {
         STATE.stage.set(CText::of(c"tls"));
         return false;
     }
-    if gate::tick() != STATE.tick.get() {
+    if early::tick() != STATE.tick.get() {
         apply_new_pass();
     }
     let batch = payload.offset(job_payload::proposed::BATCH).load_plain::<Address>();
@@ -62,7 +63,7 @@ pub fn apply_inline(job: JobFn, payload: Address, tls_block: Address) -> bool {
     };
     let ordinal = STATE.ordinal.get().wrapping_add(1);
     STATE.ordinal.set(ordinal);
-    let key = seed(DOMAIN, gate::tick(), u64::from(ordinal));
+    let key = seed(DOMAIN, early::tick(), u64::from(ordinal));
     let saved = read_context(tls_block);
     let start = os::performance_counter();
     guard::finally(
@@ -70,7 +71,7 @@ pub fn apply_inline(job: JobFn, payload: Address, tls_block: Address) -> bool {
             // A JobThread never syncs TLS game time and reads the published view.
             tls_block.offset(thread_state::GAME_TIME).store_plain::<u64>(0);
             tls_block.offset(thread_state::PREVIOUS_TIME).store_plain::<u64>(0);
-            tls_block.offset(thread_state::VIEW_SELECTOR).store_plain::<u32>(0);
+            tls_block.offset(thread_state::VIEW_SELECTOR).store_plain::<u32>(early::view());
             tls_block.offset(thread_state::RNG_STATE).store_plain::<u64>(key);
             job(payload.as_c().cast(), core::ptr::null_mut());
         },

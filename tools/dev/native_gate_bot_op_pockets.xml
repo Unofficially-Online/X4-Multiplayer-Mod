@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sharing games' pockets fixture (plan op 'pockets', tools/dev/native_gate_bot_op_pockets.lua; canonical: every
+     client signals the galaxy at the same tick). Pilots who fly where their own faction is the police get a ware it
+     forbids into their pockets and are told to halt as the police does (order.move.recon signals 'halt', interrupt.inspected
+     answers), so that the game's own script has them throw it out (lib.respond.inspected, drop_illegal_inventory). Nobody
+     is chosen by a place in a list: all who fit are taken, so it is the same on every client. Test only.
+     Each is halted in the name of its own ship. It was player 1's, and whoever a player halts calls that player: 260 pilots
+     at once for one line, those of an owned sector on its owner's PC alone, so another one got through on each PC and the
+     game parted by it (near11-box, step 1,741). A player halts one ship at a time.
+     event.param3: [faction id, slot 1's ship, not used any more].
+     Rows: MT_POCKETS halted= of= ; a minute later, when they are let go, MT_POCKETS_END there= left= (left: who still has
+     the ware: they fled, or were busy). -->
+<mdscript name="X4LAN_BotPockets" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Pockets" instantiate="true" namespace="this">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_pockets'"/>
+   </conditions>
+   <actions>
+    <set_value name="$FactionId" exact="@event.param3.{1}"/>
+    <set_value name="$Faction" exact="null"/>
+    <create_list name="$Ships"/>
+    <create_list name="$Halted"/>
+    <do_all exact="lookup.faction.count" counter="$i">
+     <do_if value="lookup.faction.{$i}.id == $FactionId">
+      <set_value name="$Faction" exact="lookup.faction.{$i}"/>
+     </do_if>
+    </do_all>
+    <do_if value="$Faction">
+     <find_ship_by_true_owner name="$Ships" faction="$Faction" class="[class.ship_m, class.ship_s]" space="player.galaxy" hascontrolentity="controlpost.aipilot" multiple="true"/>
+     <do_all exact="$Ships.count" counter="$i">
+      <set_value name="$One" exact="$Ships.{$i}"/>
+      <do_if value="@$One.pilot.exists and not $One.isplayerowned and @$One.zone.policefaction == $Faction">
+       <add_inventory entity="$One.pilot" ware="ware.inv_unstablecrystal" exact="2"/>
+       <signal_objects object="$One" param="'halt'" param2="$One" param3="'policehalt'"/>
+       <append_to_list name="$Halted" exact="$One"/>
+      </do_if>
+     </do_all>
+    </do_if>
+    <debug_text text="'[X4LAN] MT_POCKETS faction=%s halted=%s of=%s time=%s'.[$FactionId, $Halted.count, $Ships.count, player.age]"/>
+   </actions>
+   <cues>
+    <cue name="Pockets_LetGo">
+     <delay exact="60s"/>
+     <actions>
+      <set_value name="$There" exact="0"/>
+      <set_value name="$Left" exact="0"/>
+      <do_all exact="$Halted.count" counter="$i">
+       <set_value name="$One" exact="$Halted.{$i}"/>
+       <do_if value="@$One.exists">
+        <set_value name="$There" operation="add"/>
+        <do_if value="@$One.pilot.inventory.{ware.inv_unstablecrystal}.count">
+         <set_value name="$Left" operation="add"/>
+        </do_if>
+        <signal_objects object="$One" param="'proceed'" param2="$One"/>
+       </do_if>
+      </do_all>
+      <debug_text text="'[X4LAN] MT_POCKETS_END faction=%s there=%s left=%s time=%s'.[$FactionId, $There, $Left, player.age]"/>
+      <cancel_cue cue="Pockets"/>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+ </cues>
+</mdscript>

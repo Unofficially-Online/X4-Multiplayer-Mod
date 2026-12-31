@@ -1,3 +1,5 @@
+#include "x4/id_maps/banks.h"
+
 /* Platform interface shared by the C and Rust builds. Validate each map, hold its native lock and
  * run the selected canonicalization once after the load's original world reset. The call site's
  * argument clears, destination and aligned compare-and-swap must all match to install the hook. */
@@ -7,6 +9,53 @@ static unsigned char *idm_map(unsigned k) {
     }
     unsigned char *m = NULL;
     return image && read_local(X4P(idm_map_rva[k]), &m, 8) ? m : NULL;
+}
+/* What outlives its world keeps no number, under the map's lock: each PC has other such things, so each would
+ * count on from another list, or not begin anew at all (a used slot above bank 0 refuses). MEASURED,
+ * s76-fight: a deal whose goods had come and whose order a hand-over had taken away was still there at the next
+ * load, with a number of perf/sector_owner/numbers; every order had another one on each PC from then on. All that has
+ * a number of the orders' map belongs to a world; of the accounts one in bank 0 is X4's own and stays. The
+ * object, when it is there and has the number, has none from now on, as X4's destructor leaves it: its end
+ * takes none away from an object of the new world. */
+static void idm_let_go(unsigned char *map, unsigned k) {
+    idm_outlived_t *o = &idm_outlived[k];
+    memset(o, 0, sizeof(*o));
+    for (unsigned b = k ? 1u : 0u; b < IDM_BANKS; b++) {
+        unsigned char *bank = idm_bank(map, b);
+        for (uint32_t i = 0; bank && i < idm_bank_slots(b); i++) {
+            if (!idm_used(bank, i)) {
+                continue;
+            }
+            unsigned e;
+            unsigned char *g = idm_group(bank, i, &e);
+            const uint64_t id = ((uint64_t)idm_generation(bank, i) << 18) | (b * IDM_BANK_SLOTS + i + 1u);
+            uint64_t *object = *(uint64_t *volatile *)(g + (size_t)e * 8u);
+            uint64_t now[2]; /* its vtable, its number */
+            if (object && read_local(object, now, sizeof(now)) && now[1] == id) {
+                object[1] = 0;
+                if (!o->objects++) {
+                    o->vtable = (uint32_t)(now[0] - (uint64_t)(uintptr_t)image);
+                }
+            }
+            *(volatile uint32_t *)(g + 0x1c) &= ~(0xfu << (16u + 4u * e));
+            ++o->numbers;
+        }
+    }
+}
+/* The orders' map, when nothing in it is left: as in an X4 that has just begun, without a bank (X4 makes one for
+ * the first order; what is let go of here is not freed, as nothing is of the banks above). So a PC whose X4 was
+ * started anew for a load that the others make in place gives every order the same number as they do. MEASURED,
+ * lg-never-0293a3-p2: 0x7054 there and 0x47054 here for the next order, all through that round. */
+static void idm_as_new(unsigned char *map, idm_result_t *r) {
+    static const unsigned char left[] = {IDM_F_LIVE,       IDM_F_FREE, IDM_F_PEAK,
+                                         IDM_F_GENERATION, IDM_F_HEAD, IDM_F_TAIL};
+    void *none = NULL;
+    memcpy(map + IDM_F_BANKS, &none, 8);
+    for (unsigned i = 0; i < sizeof(left); i++) {
+        *(volatile uint32_t *)(map + left[i]) = 0;
+    }
+    r->next_after = idm_next(map);
+    r->why = "as_new";
 }
 /* Each map: its vtable as GameClient::Init made it, then idm_canon under its lock. */
 static void idm_canon_all(void) {
@@ -27,11 +76,46 @@ static void idm_canon_all(void) {
         }
         CRITICAL_SECTION *lock = (CRITICAL_SECTION *)(map + 0x10);
         EnterCriticalSection(lock);
+        idm_let_go(map, k);
         const int ok = idm_canon(map, &idm_result[k]);
+        if (ok && k == 0 && !idm_result[k].used) {
+            idm_as_new(map, &idm_result[k]);
+        }
         LeaveCriticalSection(lock);
         InterlockedIncrement64(ok ? &idm_resets : &idm_refusals);
     }
 }
+/* A joining PC's load gives each order, trade and build task the number it has in the file, and so on the PCs that
+ * play (perf/sector_owner/filed.rs): armed before the load, begun when the maps are empty, ended behind it. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_filed_arm(void);
+extern void x4sown_filed_begin(void);
+extern int32_t x4sown_filed_end(void); /* 1: every loaded thing has its number, and nothing else has one */
+/* Around the save for somebody who joins (perf/sector_owner/joiners.rs): the free numbers come in one order on every PC
+ * before step T + 1, in which numbers are given back and taken again. */
+extern void x4sown_join_even(uint64_t tick);     /* every PC that plays, right before the save, behind all that ends an order */
+extern uint32_t x4sown_join_word(uint64_t tick); /* for the save's package; 0: none */
+extern void x4sown_join_admitted(uint32_t word); /* the joiner is admitted, its first step comes next */
+#else
+static __attribute__((unused)) int32_t x4sown_filed_arm(void) {
+    return 0;
+}
+static void x4sown_filed_begin(void) {
+}
+static __attribute__((unused)) int32_t x4sown_filed_end(void) {
+    return 0;
+}
+static __attribute__((unused)) void x4sown_join_even(uint64_t tick) {
+    (void)tick;
+}
+static __attribute__((unused)) uint32_t x4sown_join_word(uint64_t tick) {
+    (void)tick;
+    return 0;
+}
+static __attribute__((unused)) void x4sown_join_admitted(uint32_t word) {
+    (void)word;
+}
+#endif
 /* A player joins, and the list of orders' and trades' numbers is made the same on every PC
  * (determinism/creation/own_numbers/evened.rs): behind the save's step on those that play, around the load on the one that
  * joins. A C build has none of it. */
@@ -70,6 +154,7 @@ static void idm_world_reset(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     InterlockedIncrement64(&idm_loads);
     if (InterlockedExchange(&idm_armed, 0)) {
         idm_canon_all();
+        x4sown_filed_begin();
     }
     x4own_join_begin();
 }
@@ -214,6 +299,11 @@ static int idm_status(char *out, size_t capacity) {
                       (unsigned long long)r->used_digest, r->unused, r->dropped, r->why_bank, r->live_before,
                       r->free_before, r->head_before, r->tail_before, (unsigned long long)r->next_before,
                       (unsigned long long)r->next_after, (unsigned long long)(map ? idm_next(map) : 0));
+    }
+    for (unsigned k = 0; k < IDM_MAPS && n > 0 && (size_t)n < capacity; k++) {
+        const idm_outlived_t *o = &idm_outlived[k];
+        n += snprintf(out + n, capacity - (size_t)n, " %s_outlived=%u/%u/%x", idm_names[k], o->numbers,
+                      o->objects, o->vtable);
     }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }

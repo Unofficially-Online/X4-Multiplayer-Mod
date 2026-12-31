@@ -389,7 +389,8 @@ def main(argv=None):
                     help="slots whose start's own story (its missions) runs for that slot's player; for a start x4ls starts lists "
                          'as player-start=ship+story, taken with --omit K=world. Several players may take one start (also '
                          "the session's): each plays the story as its own copy. The Terran cadet's story brings the Terran "
-                         'story after it (Story_Yaki) as its own copy too (--omit K=yaki leaves it out)')
+                         'story after it (Story_Yaki) as its own copy too (--omit K=yaki leaves it out), and the Envoy '
+                         "Pack's start The Envoy (--omit K=envoy)")
     ns.add_argument('--story-if', default='', metavar='K[,K...]',
                     help="as --story for a start that has a story of the game's own, always as the slot's own copy; a start without "
                          'one gives none and is not refused (the starts players pick on the Host page)')

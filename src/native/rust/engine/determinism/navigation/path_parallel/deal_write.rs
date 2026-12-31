@@ -3,13 +3,14 @@
 //! kind byte and count, per task its portable key, batch, place after the cursor and cheap flag. Pathing
 //! thread, after the pass; nothing of the simulation. The file is made new at the first write and appended to
 //! at each later one (C held it open: the bytes are the same).
+use x4::Address;
 use x4::crt::CBlock;
 use x4::os::File;
-use x4::{Address, gate};
 
 use super::c_api;
 use super::state::{DEAL_FAILED, DEAL_NONE, DEAL_OPEN, DEAL_PATH, STATE};
 use super::tables_make::{id, job, task};
+use crate::perf::pipe_path::early;
 
 /// The census record prefix's room in units (C's MAX_PATH).
 const PREFIX_ROOM: usize = 260;
@@ -96,7 +97,7 @@ fn failed() {
 /// file.
 pub fn deal_write() {
     let every = u64::from(STATE.deal_every.get());
-    let tick = gate::tick();
+    let tick = early::tick();
     if every == 0 || !tick.is_multiple_of(every) || !prefix_set() {
         return;
     }

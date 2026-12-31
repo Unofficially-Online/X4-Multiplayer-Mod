@@ -6,12 +6,12 @@ use x4::data::exec_state;
 use x4::{Address, os};
 
 use super::c_api;
-use super::keys_compute::steps;
 use super::memory_read::read_word;
 use super::self_time_count::{count_spent, tsc};
 use super::state::STATE;
-use super::tallies_count::{count_keyed, count_row, count_unkeyed, draw_entry};
+use super::tallies_count::{count_keyed, count_row, count_unkeyed, draw_entry, draws_of};
 use super::types::*;
+use crate::perf::sector_owner;
 
 /// Leave frame `f` (at `at`) entered with `entered`; always restores the caller's word of a seeded frame, also when
 /// X4 unwinds (`abnormal`, counted as a failure).
@@ -35,6 +35,7 @@ pub fn restore_scope(f: &Frame, at: Opaque, entered: bool, rng: Address, abnorma
         STATE.restores.bump();
     }
     c_api::set_current_frame(f.parent.get());
+    sector_owner::script_ends(at.value(), exit);
     if abnormal {
         STATE.failures.fetch_add(1, Ordering::SeqCst);
     }
@@ -52,7 +53,7 @@ pub fn restore_scope(f: &Frame, at: Opaque, entered: bool, rng: Address, abnorma
         // Evidence only, outside every tally; its draws are counted out only where a row may be kept.
         let trace = STATE.rows.get() != 0 && options & OPTION_TRACE != 0;
         if trace || (STATE.draw_ring.get() != 0 && f.source.get() == SOURCE_RANGE) {
-            let draws = steps(f.seed.get(), exit);
+            let draws = draws_of(f, exit);
             if trace || draw_entry(draws, SOURCE_RANGE, STATE_SAME, f.id.kind.get()) {
                 count_row(f, exit, draws);
             }

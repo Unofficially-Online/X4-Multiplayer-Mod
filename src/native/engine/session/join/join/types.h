@@ -278,4 +278,5 @@ typedef struct {
     unsigned char *data;
     size_t size, cap;
     int failed;
+    int one_sum; /* a package with one sum and no hashes (join_package_build_own); in what was room before */
 } join_buf;

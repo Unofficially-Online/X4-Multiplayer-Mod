@@ -406,7 +406,7 @@ static int lx_uirep_resolve(const unsigned char ref[LX_UIREP_REF], uint64_t *run
     uint32_t want = 0;
     memcpy(&runtime, ref, 8);
     memcpy(&want, ref + 8, 4);
-    if (!runtime) {
+    if (!runtime || want == 2u) { /* 2: only the sender may have it (ui_replay/capture.h's UIREP_NAMELESS) */
         return 0;
     }
     unsigned char *comp = lx_uirep_component(runtime);

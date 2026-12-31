@@ -1524,6 +1524,24 @@ x4::hub! {
     pub static JOIN_STORAGE_TICKS_ON: Cell<c_int> = Cell::new(0) => "join_storage_ticks_on";
 }
 
+// ---- capture/pool.h, admit/world.h: own snap's scoped capture and narrow admission ----
+
+x4::hub! {
+    /// 1 around one capture by own snap: the object walk, its sorts and PATH only (a join's saver never sees it set).
+    pub static JOIN_WORLD_WALK_ONLY: Cell<c_int> = Cell::new(0) => "join_world_walk_only";
+}
+
+x4::hub! {
+    /// 1 around one capture by own snap: no PATH either (its index hashes the per-object sections only).
+    pub static JOIN_WORLD_SKIP_PATH: Cell<c_int> = Cell::new(0) => "join_world_skip_path";
+}
+
+x4::hub! {
+    /// 1 around own snap's admission: the per-object sections only. Every other step stays off, because its section
+    /// is empty in such a package and a step such as EVQT reads an empty section as the session's word.
+    pub static JOIN_WORLD_NARROW: Cell<c_int> = Cell::new(0) => "join_world_narrow";
+}
+
 x4::hub! {
     /// Tests: a synthetic switch.
     pub static JOIN_JOBE_SWITCH_TEST: Cell<Address> = Cell::new(Address::NULL) => "join_jobe_switch_test";

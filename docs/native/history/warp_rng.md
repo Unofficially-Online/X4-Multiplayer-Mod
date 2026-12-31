@@ -62,3 +62,12 @@ the direction block from `0x836ff3` to `0x837131`.
 ## 8 Dec
 
 The module became an umbrella and four parts (poster, watch, dispatch, rows), text only.
+
+## 26 Dec
+
+A test with sector sharing parted when one ship went into a highway a step earlier on one PC. X4 moves a ship along its
+path in the ship's own update and also when somebody asks for its place at a later time, and it posts the warp from
+there. `X4MP_PASSAGES=1` (off by default, a test's) writes a row for each warp of the whole game, `PASSAGE_ROW tick= key=
+space= posted= site= thread= place= held= chain=`: `place` is the sum of the transform the event was made with, `held` a
+warp that another PC's word decides, `chain` the callers of the constructor in X4, innermost first (5cf1cb the gate's
+poster; further out ea786b the ship's update, ea5af5 a question for its place). All but `chain` must be alike on two PCs.

@@ -12,3 +12,6 @@ mod state;
 mod status_write;
 mod types;
 mod words_apply;
+
+pub(crate) use c_api::pctl_offset;
+pub(crate) use types::WORDS;

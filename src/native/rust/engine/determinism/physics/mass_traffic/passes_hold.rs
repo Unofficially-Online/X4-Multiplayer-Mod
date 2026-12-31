@@ -6,6 +6,7 @@ use x4::{Address, image};
 use super::c_api::{self, PassRef};
 use super::types::SYNC;
 use super::{join_apply, x4_needs};
+use crate::perf::sector_owner::region_rests;
 
 impl PassRef {
     /// Load the task pointer each time the C code asks for it, even within the same frame.
@@ -123,12 +124,17 @@ fn start_locked(region: PassRef, task: Address, tick: u64) -> bool {
         c_api::OUTSIDE_TICK.set(tick);
         return false;
     }
-    let work = task.offset(region_manager::STORE_PASS_ARMED).load_plain::<i32>();
-    let removals = task.offset(region_manager::DELETIONS_PENDING).load_plain::<i32>();
     let suspended = task.offset(region_manager::SUSPENDED).load_plain::<i32>();
     let wake = task.offset(region_manager::WAKE_EVENT).load_plain::<Address>();
     let stride = u64::from(join_apply::stride_now());
-    if (stride > 1 && !tick.is_multiple_of(stride)) || (work == 0 && removals == 0) || suspended != 0 {
+    if (stride > 1 && !tick.is_multiple_of(stride)) || suspended != 0 {
+        return false;
+    }
+    // Where sectors have owners a region that is new on one PC alone does not put the pass off there.
+    region_rests::pass_due(task);
+    let work = task.offset(region_manager::STORE_PASS_ARMED).load_plain::<i32>();
+    let removals = task.offset(region_manager::DELETIONS_PENDING).load_plain::<i32>();
+    if work == 0 && removals == 0 {
         return false;
     }
     region.clear_hold();

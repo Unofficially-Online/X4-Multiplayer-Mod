@@ -73,7 +73,7 @@ fn place_allows(entry: Address) -> bool {
 }
 
 /// The player's offer memory has the entry's offer (C's memory vtable `has`; false when a read fails).
-fn remembered(player: Address, entry: Address) -> bool {
+pub(super) fn remembered(player: Address, entry: Address) -> bool {
     let memory = player.offset(MEMORY);
     let mut vtable = Address::NULL;
     let mut has = Address::NULL;
@@ -88,7 +88,7 @@ fn remembered(player: Address, entry: Address) -> bool {
 
 /// The routine's answer without its changes: X4's checks in X4's order, with this client's slot's own owner filter
 /// and offer memory during local presentation.
-fn listed(entry: Address) -> u8 {
+pub(super) fn listed(entry: Address) -> u8 {
     let mut valid: u64 = 0;
     if entry.is_null() || !c_api::read_local(entry.offset(ENTRY_VALID), &mut valid) || valid == 0 {
         return 0;

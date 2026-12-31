@@ -163,6 +163,24 @@ static int lua_ui_replay_bypass(lua_State *L) {
     }
     return 0;
 }
+#ifdef X4_RUST_BRIDGE
+/* perf/sector_owner/compared.rs: one PC works out the place player `slot` is in; what is compared of that player: 0 nothing, else
+ * *target is the number every PC knows the soft target by */
+extern int32_t x4sown_player_apart(uint32_t slot);
+extern int32_t x4sown_compares(uint32_t slot, uint64_t *target);
+#else
+#ifndef X4SOWN_PLAYER_APART_IS_HERE /* players/on_foot/pilot_foot/receipt.h */
+static int32_t x4sown_player_apart(uint32_t slot) {
+    (void)slot;
+    return 0;
+}
+#endif
+static int32_t x4sown_compares(uint32_t slot, uint64_t *target) {
+    (void)slot;
+    (void)target;
+    return 1;
+}
+#endif
 /* gate.ui_replay_mute(slot|0|-1, first, nobodys): this client's calls are that slot's PC's to make (a mod's
  * one answer); how many so far, and how many rules this client's pages have made. -1: this client gives the
  * answer, its own calls count; before its window opens they wait. first: the answer has run already, and
@@ -180,11 +198,18 @@ static int lua_ui_replay_mute(lua_State *L) {
     p_lua_pushnumber(L, (double)uirep_mute_creates());
     return 3;
 }
-/* gate.ui_replay_result(tick, ok): what X4 made of a Lua-run event; joins the receipt. */
+/* gate.ui_replay_result(tick, ok, slot): what X4 made of player slot's Lua-run event; joins the receipt, but not where one PC
+ * works out that player's place: a person or a crate of there may be on that PC alone, and 'gone' on the others. */
 static int lua_ui_replay_result(lua_State *L) {
-    double tick = p_lua_tonumber(L, 1), ok = p_lua_tonumber(L, 2);
+    double tick = p_lua_tonumber(L, 1), ok = p_lua_tonumber(L, 2), slot = p_lua_tonumber(L, 3);
     if (accept_ui() && uirep_armed && isfinite(tick) && tick >= 1) {
-        uirep_result((uint64_t)tick, ok == 1);
+        if (slot >= 1 && slot <= PILOT_SLOTS && x4sown_player_apart((uint32_t)slot)) {
+            if (ok != 1) {
+                InterlockedIncrement64(&uirep_lua_errors);
+            }
+        } else {
+            uirep_result((uint64_t)tick, ok == 1);
+        }
     }
     return 0;
 }
@@ -332,13 +357,31 @@ static int lua_ui_replay_queue_run(lua_State *L) {
     p_lua_pushlstring(L, what, strlen(what));
     return 2;
 }
-/* gate.ui_replay_queue_seen(): this client's slot's applied creates, carried by its queue events. */
+/* gate.ui_replay_queue_seen([decimal controllable, index]): this client's slot's applied creates, carried by its
+ * queue events; where the order at that index has a name (queue.h) a text "<seen>:<name, 16 hex digits>". */
 static int lua_ui_replay_queue_seen(lua_State *L) {
-    p_lua_pushnumber(L, accept_ui() && uirep_armed ? (double)uirep_q_own_applied() : 0.0);
+    const uint32_t seen = accept_ui() && uirep_armed ? uirep_q_own_applied() : 0;
+#ifndef X4MP_RUST_UI_REPLAY /* the Rust twin has no names yet */
+    size_t length = 0;
+    const char *text = p_lua_tolstring(L, 1, &length);
+    double index = p_lua_tonumber(L, 2);
+    uint64_t ctl = text && length && length < 21 ? strtoull(text, NULL, 10) : 0;
+    uint64_t name = accept_ui() && uirep_armed && ctl && isfinite(index) && index >= 1 && index <= 65535 &&
+                                    floor(index) == index
+                            ? uirep_q_name(ctl, (uint64_t)index)
+                            : 0;
+    if (name) {
+        char out[40];
+        int n = snprintf(out, sizeof(out), "%u:%016llx", seen, (unsigned long long)name);
+        p_lua_pushlstring(L, out, (size_t)n);
+        return 1;
+    }
+#endif
+    p_lua_pushnumber(L, (double)seen);
     return 1;
 }
-/* gate.ui_replay_queue_index(slot, decimal controllable, index, seen): the order index a Lua-run event
- * meant. */
+/* gate.ui_replay_queue_index(slot, decimal controllable, index, seen[, name]): the order index a Lua-run event
+ * meant; -1: that order is over. */
 static int lua_ui_replay_queue_index(lua_State *L) {
     double slot = p_lua_tonumber(L, 1), index = p_lua_tonumber(L, 3), seen = p_lua_tonumber(L, 4);
     size_t length = 0;
@@ -350,7 +393,19 @@ static int lua_ui_replay_queue_index(lua_State *L) {
         p_lua_pushnumber(L, isfinite(index) ? index : 0.0);
         return 1;
     }
+#ifdef X4MP_RUST_UI_REPLAY
     p_lua_pushnumber(L, (double)uirep_q_map((unsigned)slot, ctl, (uint32_t)index, (uint32_t)seen));
+#else
+    size_t digits = 0;
+    const char *hex = p_lua_tolstring(L, 5, &digits);
+    int over = 0;
+    uint32_t place = uirep_q_place((unsigned)slot, ctl, (uint32_t)index, (uint32_t)seen,
+                                   hex && digits == 16 ? strtoull(hex, NULL, 16) : 0, &over);
+    if (over) {
+        InterlockedIncrement64(&uirep_q_over);
+    }
+    p_lua_pushnumber(L, over ? -1.0 : (double)place);
+#endif
     return 1;
 }
 /* gate.ui_replay_ship_refused(decimal runtime ID, slot[, apply]): 1 when no order of that slot may change the ship.
@@ -372,16 +427,58 @@ static int lua_ui_replay_ship_refused(lua_State *L) {
 
 /* ---- Rows ---- */
 
-/* gate.ui_replay_frame(): this frame's row, nil when the replay is not armed. */
-static int lua_ui_replay_frame(lua_State *L) {
-    char out[512];
-    int n = accept_ui() && uirep_armed ? uirep_frame_text(out, sizeof(out)) : 0;
-    if (n) {
-        p_lua_pushlstring(L, out, (size_t)n);
-    } else {
-        p_lua_pushnil(L);
+static int32_t (*uirep_compares)(uint32_t slot, uint64_t *target) = x4sown_compares; /* a test has its own */
+/* `text`, a row of uirep_frame_text's with `length` characters, as the PCs compare it with sector sharing: `own` for a player
+ * whose place one PC works out, and a target by the number every PC knows it by. 0: as `text` is. */
+static int uirep_frame_compared(const char *text, int length, char *out, size_t capacity) {
+    const char *end = text + length, *at = memchr(text, '|', (size_t)length);
+    int n = at ? (int)(at - text) : 0, other = 0;
+    if (!at || (size_t)n >= capacity) {
+        return 0;
     }
-    return 1;
+    memcpy(out, text, (size_t)n);
+    for (uint32_t k = 1; at < end; k++) { /* at: the mark in front of player k's "activity/target..." */
+        const char *next = memchr(at + 1, ',', (size_t)(end - at - 1));
+        next = next ? next : end;
+        const char *slash = memchr(at + 1, '/', (size_t)(next - at - 1));
+        char *rest = NULL;
+        const uint64_t target = slash ? strtoull(slash + 1, &rest, 16) : 0;
+        uint64_t same = target;
+        const int all = uirep_compares(k, &same);
+        int more;
+        if (!all) {
+            more = snprintf(out + n, capacity - (size_t)n, "%cown", *at);
+        } else if (same != target) {
+            more = snprintf(out + n, capacity - (size_t)n, "%.*s%llx%.*s", (int)(slash + 1 - at), at,
+                            (unsigned long long)same, (int)(next - rest), rest);
+        } else {
+            more = snprintf(out + n, capacity - (size_t)n, "%.*s", (int)(next - at), at);
+        }
+        if (more < 0 || (size_t)more >= capacity - (size_t)n) {
+            return 0;
+        }
+        other |= !all || same != target;
+        n += more;
+        at = next;
+    }
+    return other ? n : 0;
+}
+/* gate.ui_replay_frame(): this frame's row, nil when the replay is not armed. Behind it, with sector sharing, the row as the
+ * PCs compare it, when that is another one. */
+static int lua_ui_replay_frame(lua_State *L) {
+    char out[512], compared[1024];
+    int n = accept_ui() && uirep_armed ? uirep_frame_text(out, sizeof(out)) : 0;
+    if (!n) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    p_lua_pushlstring(L, out, (size_t)n);
+    n = uirep_frame_compared(out, n, compared, sizeof(compared));
+    if (!n) {
+        return 1;
+    }
+    p_lua_pushlstring(L, compared, (size_t)n);
+    return 2;
 }
 /* gate.ui_replay_status(): the status row, nil when the replay is not armed. */
 static int lua_ui_replay_status(lua_State *L) {

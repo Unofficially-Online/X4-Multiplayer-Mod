@@ -9,7 +9,9 @@ use x4::{Address, CText, Ordering, Row};
 use super::items_read::{changed_at, fault_at, item_at};
 use super::state::STATE;
 use super::texts_write::text_bytes;
-use super::types::{FLAG_MOTION, Item, PATH_UNITS, RECORD_KEEP_MAX, RECORD_ROW, RECORD_ROWS_MAX};
+use super::types::{
+    FLAG_MOTION, FLAG_PRESENT, Item, PATH_UNITS, RECORD_KEEP_MAX, RECORD_ROW, RECORD_ROWS_MAX,
+};
 
 /// Bytes of the record's header line at most.
 const HEAD_BYTES: usize = 1024;
@@ -79,6 +81,45 @@ fn record_two_has_fixed_width_even_without_shields() {
     assert_eq!(&out[119..], b" 000000000000face 0000000000000000 0000000000000000\n");
 }
 
+/// The table rows of the last capture's record out of its `changes` changed ones, `most` at most. When there are more, the
+/// objects that are there come first: a big save has some 600,000 keys of objects long gone, and a second capture lists
+/// them all as changed (MEASURED, q69-first, step 3,600: 583,928 changed rows, the file held 131,072 of absent objects and
+/// named none of those that differed).
+fn kept(
+    changes: u32,
+    most: u32,
+    at: impl Fn(u32) -> u32 + Copy,
+    is_there: impl Fn(u32) -> bool + Copy,
+) -> impl Iterator<Item = u32> {
+    let cut = changes > most;
+    let first = (0..changes).map(at).filter(move |&row| !cut || is_there(row));
+    let rest = (0..changes).map(at).filter(move |&row| cut && !is_there(row));
+    first.chain(rest).take(most as usize)
+}
+
+/// Table row `index` is an object that is there.
+fn is_there(index: u32) -> bool {
+    item_at(index).flags & FLAG_PRESENT != 0
+}
+
+/// With room for all the order stays; without, the objects that are there come first and none twice.
+#[test]
+fn a_record_without_room_keeps_what_is_there() {
+    let rows = |changes, most| {
+        let mut out = [0; 6];
+        let mut count = 0;
+        for (to, row) in out.iter_mut().zip(kept(changes, most, |i| 10 + i, |row| row % 2 == 1)) {
+            *to = row;
+            count += 1;
+        }
+        (count, out)
+    };
+    assert_eq!(rows(5, 5), (5, [10, 11, 12, 13, 14, 0]));
+    assert_eq!(rows(6, 4), (4, [11, 13, 15, 10, 0, 0]));
+    assert_eq!(rows(6, 2), (2, [11, 13, 0, 0, 0, 0]));
+    assert_eq!(rows(0, 4), (0, [0; 6]));
+}
+
 /// The header line into `out`: tick, objects, changed rows, rows kept and the state text; snprintf's count.
 fn head_write(out: &mut [u8], total: u32, rows: u32) -> i32 {
     let state = text_bytes(&STATE.tables.state_text);
@@ -103,9 +144,9 @@ pub fn text_write(out: &mut [u8], rows: Option<&mut u32>) -> usize {
         return 0;
     }
     let head = head as usize;
-    for i in 0..n {
-        let at = head + i as usize * RECORD_ROW;
-        row_write(&item_at(changed_at(i)), &mut out[at..at + RECORD_ROW]);
+    for (i, index) in kept(changes, RECORD_ROWS_MAX, changed_at, is_there).enumerate() {
+        let at = head + i * RECORD_ROW;
+        row_write(&item_at(index), &mut out[at..at + RECORD_ROW]);
     }
     match rows {
         Some(rows) => *rows = n,
@@ -176,9 +217,11 @@ fn job_run() {
     let buffer = job.buffer.get().expect("world_record_job");
     buffer.with_mut(|room| {
         let mut row = [0u8; RECORD_ROW];
-        for i in 0..rows {
-            row_write(&item_at(if full { i } else { changed_at(i) }), &mut row);
-            let at = head + i as usize * RECORD_ROW;
+        let changes = if full { 0 } else { STATE.census.changes.get() };
+        let all = 0..if full { rows } else { 0 };
+        for (i, index) in all.chain(kept(changes, rows, changed_at, is_there)).enumerate() {
+            row_write(&item_at(index), &mut row);
+            let at = head + i * RECORD_ROW;
             room[at..at + RECORD_ROW].copy_from_slice(&row);
         }
     });

@@ -200,6 +200,13 @@ static void jcw_finish(void) {
 
 /* ---- join_capture_world: the saver's capture ---- */
 
+/* Own snap's scoped capture (session/own_snap/own_snap.h): the walk, its sorts and PATH only. The 16 per-object
+ * sections it hashes and cuts all come from the walk; the pool's sections, the main thread's GRAV / JOBE / ZREF /
+ * VIEWK and KEYS stay empty. Set and cleared around one capture by own snap only. */
+static int join_world_walk_only;
+/* As above, no PATH either: a client's index hashes the 16 per-object sections only. */
+static int join_world_skip_path;
+
 /* The world side table at the stop of step T: the walk and the main thread's sections, the other sections on
  * the pool beside them, then the sorts that wait for the workers. 0: a fault (join_note). */
 static int join_capture_world(join_tables *t, double now) {
@@ -209,9 +216,12 @@ static int join_capture_world(join_tables *t, double now) {
     join_cap.bullet_blocks = 0;
     join_cap.bullet_live = 0;
     join_cap.bullet_unkeyed = 0;
-    jcw_start(t);
+    const int walk_only = join_world_walk_only;
+    if (!walk_only) {
+        jcw_start(t);
+    }
     const int walked = join_capture_objects(t, now);
-    if (walked) { /* the main thread's sections */
+    if (walked && !walk_only) { /* the main thread's sections */
         join_capture_grav(t);
         JCW_MARK(grav); /* version 11 */
         join_capture_jobe(t);
@@ -222,11 +232,13 @@ static int join_capture_world(join_tables *t, double now) {
         JCW_MARK(viewk); /* version 13 */
     }
 #ifdef JW_PLANT_WKFINISH
-    if (walked) {
+    if (walked && !walk_only) {
         jcw_finish();
     }
 #else
-    jcw_finish(); /* always: the workers write into t */
+    if (!walk_only) {
+        jcw_finish(); /* always when started: the workers write into t */
+    }
 #endif
     if (!walked) {
         return 0;
@@ -262,9 +274,9 @@ static int join_capture_world(join_tables *t, double now) {
 #endif
     }
     {
-        int ok = join_capture_keys(t);
+        int ok = walk_only || join_capture_keys(t);
         JCW_MARK(keys);
-        ok = ok && join_capture_path(t);
+        ok = ok && (join_world_skip_path || join_capture_path(t));
         JCW_MARK(path);
         return ok;
     }

@@ -38,6 +38,7 @@ static void uirep_status_counts(status_row *row) {
     status_i64(row, "lua", uirep_applied_lua);
     status_i64(row, "lua_errors", uirep_lua_errors);
     status_i64(row, "stale", uirep_stale);
+    status_i64(row, "line_full", uirep_line_full); /* sections that had to wait and found no room (wait.h) */
     status_i64(row, "ended", uirep_ended_refs); /* of them: X4 had ended the object, this PC still had it */
     if (uirep_elsewhere) { /* the IDs of two PCs have parted, or sector loading is on; each PC's own number */
         status_i64(row, "elsewhere", uirep_elsewhere);
@@ -68,6 +69,10 @@ static void uirep_status_counts(status_row *row) {
     status_append_i64(row, uirep_cine_calls[4]);
     status_append_text(row, "/");
     status_append_i64(row, uirep_cine_repeats);
+    status_key(row, "cine_view"); /* hooks.h: signals not raised, and those of them inside a replay */
+    status_append_i64(row, uirep_cine_view_dropped);
+    status_append_text(row, "/");
+    status_append_i64(row, uirep_cine_view_replayed);
     status_key(row, "other_ship");
     status_append_i64(row, uirep_other_ship_refused);
     status_append_text(row, "/");
@@ -86,6 +91,7 @@ static int uirep_status(char *out, size_t capacity) {
         status_i64(&row, "creates", uirep_q_creates);
         status_i64(&row, "mapped", uirep_q_mapped);
         status_i64(&row, "moved", uirep_q_moved);
+        status_i64(&row, "over", uirep_q_over);
     }
     if (status_fits(&row) && (uirep_families & UIREP_FAMILY_TARGET)) {
         /* the soft target outside the local phases: the UI's own, MD's, the last UI route (image RVAs) */

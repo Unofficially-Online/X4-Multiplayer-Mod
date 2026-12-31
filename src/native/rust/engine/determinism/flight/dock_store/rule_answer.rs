@@ -6,15 +6,20 @@ use x4::{Address, Ordering};
 use super::c_api;
 use super::keeper_find::keeper;
 use super::state::{Refusal, STATE};
+use crate::perf::sector_owner;
 
 /// X4's arguments after the container and the ship: three flags passed through.
 pub type Flags = [u8; 3];
 
-/// X4's answer for (container, ship, flags), then 0 when a player keeps the ship (observe: X4's answer, counted).
+/// X4's answer for (container, ship, flags), then 0 when a player keeps the ship (observe: X4's answer, counted). Where a sector has
+/// an owner, the answer for a dead ship is that of every PC (`sector_owner::is_stored`).
 pub fn answer(pick: bool, container: *mut c_void, ship: *mut c_void, flags: Flags) -> u8 {
     let may = c_api::may(container, ship, flags);
     STATE.calls.fetch_add(1, Ordering::SeqCst);
     let ship = Address::new(ship as usize);
+    let holder = Address::new(container as usize);
+    let is_asked = !ship.is_null() && !holder.is_null();
+    let may = if is_asked { sector_owner::is_stored(holder, ship, may != 0).into() } else { may };
     if may == 0 || STATE.installed.get() == 0 || ship.is_null() {
         return may;
     }

@@ -7,11 +7,13 @@
  * their scope, so both reached P_k: connected, P_k was X4's (stop 222 or 185); stood up by X4, its seat's records were
  * wrong. X4's own player has neither.
  *
- * Both are only noted for P_k. At the head of the next step, the same one on every client, whether its PC is there or not:
- * out of the seat as the key does it (pfslot_owner_pass, nothing asked, as X4's move asks nothing), then X4's own connect in
- * the slot's scope inside the bodies' guard (ptele_enter_room): the room's events as for player 1, no teleport event. A
- * player in a suit boards (board.h). A move that cannot be done yet (dead, dying, leaving the suit) waits PTELE_STORY_WAIT
- * steps, then it is given up: the story goes on without them, as the session does. Nobody else's move is touched.
+ * On foot P_k moves at once, as player 1 does (a script may begin a talk right behind its move): X4's own connect in
+ * the slot's scope inside the bodies' guard (ptele_enter_room), the room's events as for player 1, no teleport event. From
+ * a seat both are only noted: at the head of the next step, the same one on every client, whether its PC is there or not,
+ * out of the seat as the key does it (pfslot_owner_pass, nothing asked, as X4's move asks nothing), then the move. A
+ * stand-up needs the bodies off the tree, and they are taken off between two steps only. A player in a suit boards
+ * (board.h). A move that cannot be done yet (dead, dying, leaving the suit) waits PTELE_STORY_WAIT steps, then it is given
+ * up: the story goes on without them, as the session does. Nobody else's move is touched.
  * Status story=installed/asked/moved/boarded/left: 1/0/0/0/0 where no such story ran, 2/... where leave_control_position's
  * entry is held by the pathing pass beside the scripts, which asks ours (x4ppath_leave_over). A late joiner whose save falls
  * between the note and the move does not know of it: not covered. The Linux gate has none of this. */
@@ -50,6 +52,7 @@ static void ptele_story_rise(unsigned k) {
         InterlockedExchangePointer(&pfslot_story_due[k], s->ship);
     }
 }
+static void ptele_story_do(unsigned k);
 /* The call at PTELE_STORY_CALL. */
 static uint64_t ptele_story_connect(void *actor, void *room, void *place) {
     static const float identity[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
@@ -66,6 +69,9 @@ static uint64_t ptele_story_connect(void *actor, void *room, void *place) {
     m->due = 1; /* the last one of a step counts */
     ptele_story_rise(k);
     InterlockedIncrement64(&ptele_story_asked);
+    if (pslots[k].walking && pstk_scope_slot == k && pslot_frame_thread()) {
+        ptele_story_do(k);
+    }
     return 1;
 }
 /* leave_control_position: X4 asks whether its player may stand up, then stands them up. */
@@ -93,37 +99,42 @@ static const char *ptele_story_apply(unsigned k, ptele_story_move *m) {
     if (!pnat_fn.time(&now)) {
         return "time";
     }
+    const int outer = ptele_connect_only; /* the room's events can start a script that moves a player again */
     ptele_connect_only = 1;
     const char *held = ptele_apply(k, now, m->room, m->place, 0, 1, 0);
-    ptele_connect_only = 0;
+    ptele_connect_only = outer;
     InterlockedAdd64(&ptele_story_moved, !held);
     return held;
+}
+/* A due move: done, left, or still due. In slot k's scope or outside every one. */
+static void ptele_story_do(unsigned k) {
+    ptele_story_move *m = &ptele_story[k];
+    unsigned char *old = NULL;
+    uint64_t id = 0;
+    char what[48];
+    (void)read_local(pslots[k].player + 0x70, &old, 8);
+    const int gone = !read_local(m->room + 8, &id, 8) || !id || id != m->id;
+    const char *held = gone ? "gone" : ptele_story_apply(k, m);
+    if (ptele_failed) {
+        return;
+    }
+    if (held && !gone && stats.issued - m->tick < PTELE_STORY_WAIT) {
+        ptele_story_rise(k); /* seated all the same: out of the seat in the next step */
+        return;
+    }
+    m->due = 0;
+    InterlockedAdd64(&ptele_story_left, held != NULL);
+    snprintf(what, sizeof(what), "story:%s", held ? held : "done");
+    ptele_row(k, gone ? NULL : m->room, old, m->place, 0, 1, 0, what);
 }
 /* Every step behind pfslot_owner_pass (pilot_native/pass.h), outside every scope: 0 stops the game, as any failed move. */
 static int ptele_story_pass(void) {
     for (unsigned k = 2; ptele_armed && k <= PILOT_SLOTS; k++) {
-        ptele_story_move *m = &ptele_story[k];
-        unsigned char *old = NULL;
-        uint64_t id = 0;
-        char what[48];
-        if (!m->due) {
-            continue;
+        if (ptele_story[k].due) {
+            ptele_story_do(k);
         }
-        (void)read_local(pslots[k].player + 0x70, &old, 8);
-        const char *held = !read_local(m->room + 8, &id, 8) || !id || id != m->id ? "gone" : ptele_story_apply(k, m);
-        if (ptele_failed) {
-            return 0;
-        }
-        if (held && strcmp(held, "gone") && stats.issued - m->tick < PTELE_STORY_WAIT) {
-            ptele_story_rise(k); /* seated all the same: out of the seat in the next step */
-            continue;
-        }
-        m->due = 0;
-        InterlockedAdd64(&ptele_story_left, held != NULL);
-        snprintf(what, sizeof(what), "story:%s", held ? held : "done");
-        ptele_row(k, held && !strcmp(held, "gone") ? NULL : m->room, old, m->place, 0, 1, 0, what);
     }
-    return 1;
+    return !ptele_armed || !ptele_failed;
 }
 
 /* ---- Its install ---- */

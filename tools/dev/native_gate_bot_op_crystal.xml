@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sharing games' crystals (plan op 'crystal', tools/dev/native_gate_bot_op_crystal.lua; canonical: every client raises
+     the same event at the same tick). Test only. No random choice anywhere: among equals the first X4 names is taken.
+     In a sector with an owner a script of all PCs finds nothing that one PC has alone, and a crystal is such a thing. Mark and
+     Look are let through by their names (engine/perf/sector_owner/told.rs, CRYSTALS): each finds what its own PC has.
+     Rows: MT_CRYSTAL what= slot= ship= rocks= crystals= (what this PC has there) found= (the rock's macro) distance=. -->
+<mdscript name="X4LAN_BotCrystal" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <!-- The place 'mark' kept, for 'bring': the same on every client ('face' keeps none). -->
+  <cue name="Kept">
+   <conditions><event_cue_signalled/></conditions>
+  </cue>
+  <!-- The crystals within $M metres of $Ship: $Rocks, $Crystals (a group). -->
+  <library name="X4LAN_CrystalsNear" purpose="include_actions">
+   <actions>
+    <create_group groupname="$Crystals"/>
+    <find_object name="$Rocks" class="[class.asteroid]" space="$Ship.sector" multiple="true">
+     <match_distance object="$Ship" max="$M"/>
+    </find_object>
+    <do_all exact="$Rocks.count" counter="$I">
+     <find_object_component groupname="$Crystals" object="$Rocks.{$I}" class="[class.crystal]" multiple="true" append="true"/>
+    </do_all>
+   </actions>
+  </library>
+  <cue name="Mark" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_BotCrystal'" control="'Mark'"/></conditions>
+   <actions>
+    <set_value name="$Ship" exact="event.param3.$ship"/>
+    <set_value name="$M" exact="event.param3.$m * 1m"/>
+    <set_value name="$Best" exact="null"/>
+    <set_value name="$BestSouth" exact="0.0"/>
+    <do_if value="@$Ship.isoperational and @$Ship.sector.exists">
+     <include_actions ref="X4LAN_CrystalsNear"/>
+     <!-- How far south of its rock's middle a crystal sits, of its distance from there: -1 is the south pole, where nothing
+          of the rock is between it and the ship. -->
+     <do_all exact="$Crystals.count" counter="$I">
+      <set_value name="$One" exact="$Crystals.{$I}"/>
+      <set_value name="$Off" exact="$One.relativeposition.{$Ship.sector}.z - $One.object.relativeposition.{$Ship.sector}.z"/>
+      <set_value name="$Far" exact="$One.distanceto.{$One.object}"/>
+      <do_if value="$Far gt 1m and (not $Best or ($Off / $Far)f lt $BestSouth)">
+       <set_value name="$Best" exact="$One"/>
+       <set_value name="$BestSouth" exact="($Off / $Far)f"/>
+      </do_if>
+     </do_all>
+     <do_if value="$Best">
+      <!-- Whole tens of metres: a last bit that is otherwise on one PC moves no ship there. -->
+      <set_value name="$At" exact="$Best.relativeposition.{$Ship.sector}"/>
+      <set_value name="$X" exact="($At.x / 10m)i * 10m"/>
+      <set_value name="$Y" exact="($At.y / 10m)i * 10m"/>
+      <set_value name="$Z" exact="($At.z / 10m)i * 10m"/>
+      <do_if value="event.param3.$keep">
+       <set_value name="Kept.$Sector" exact="$Ship.sector"/>
+       <set_value name="Kept.$X" exact="$X"/>
+       <set_value name="Kept.$Y" exact="$Y"/>
+       <set_value name="Kept.$Z" exact="$Z"/>
+      </do_if>
+      <warp object="$Ship" sector="$Ship.sector">
+       <position x="$X" y="$Y" z="$Z - event.param3.$away * 1m"/>
+       <rotation yaw="0deg" pitch="0deg" roll="0deg"/>
+      </warp>
+      <raise_lua_event name="'X4LAN_BotCrystal.Found%s'.[event.param3.$slot]" param="$Best"/>
+     </do_if>
+    </do_if>
+    <debug_text text="'[X4LAN] MT_CRYSTAL what=%s slot=%s ship=%s rocks=%s crystals=%s found=%s south=%s place=%s/%s/%s time=%s'.[if event.param3.$keep then 'mark' else 'face', event.param3.$slot, @$Ship.idcode, @$Rocks.count, @$Crystals.count, @$Best.object.macro.id, $BestSouth, @$X, @$Y, @$Z, player.age]"/>
+   </actions>
+  </cue>
+  <cue name="Bring" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_BotCrystal'" control="'Bring'"/></conditions>
+   <actions>
+    <set_value name="$Ship" exact="event.param3.$ship"/>
+    <do_if value="@$Ship.isoperational and @Kept.$Sector.exists">
+     <warp object="$Ship" sector="Kept.$Sector">
+      <position x="Kept.$X + event.param3.$x * 1m" y="Kept.$Y + event.param3.$y * 1m" z="Kept.$Z + event.param3.$z * 1m"/>
+      <rotation yaw="0deg" pitch="0deg" roll="0deg"/>
+     </warp>
+     <debug_text text="'[X4LAN] MT_CRYSTAL what=bring slot=%s ship=%s sector=%s time=%s'.[event.param3.$slot, $Ship.idcode, Kept.$Sector.macro.id, player.age]"/>
+    </do_if>
+    <do_else>
+     <debug_text text="'[X4LAN] MT_CRYSTAL what=bring slot=%s ship=%s refused=no_place time=%s'.[event.param3.$slot, @$Ship.idcode, player.age]"/>
+    </do_else>
+   </actions>
+  </cue>
+  <cue name="Look" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_BotCrystal'" control="'Look'"/></conditions>
+   <actions>
+    <set_value name="$Ship" exact="event.param3.$ship"/>
+    <set_value name="$M" exact="event.param3.$m * 1m"/>
+    <set_value name="$Best" exact="null"/>
+    <do_if value="@$Ship.isoperational and @$Ship.sector.exists">
+     <include_actions ref="X4LAN_CrystalsNear"/>
+     <do_all exact="$Crystals.count" counter="$I">
+      <do_if value="not $Best or $Crystals.{$I}.distanceto.{$Ship} lt $Best.distanceto.{$Ship}">
+       <set_value name="$Best" exact="$Crystals.{$I}"/>
+      </do_if>
+     </do_all>
+     <do_if value="$Best">
+      <raise_lua_event name="'X4LAN_BotCrystal.Found%s'.[event.param3.$slot]" param="$Best"/>
+     </do_if>
+    </do_if>
+    <debug_text text="'[X4LAN] MT_CRYSTAL what=look slot=%s ship=%s rocks=%s crystals=%s found=%s distance=%s time=%s'.[event.param3.$slot, @$Ship.idcode, @$Rocks.count, @$Crystals.count, @$Best.object.macro.id, @$Best.distanceto.{$Ship}, player.age]"/>
+   </actions>
+  </cue>
+ </cues>
+</mdscript>

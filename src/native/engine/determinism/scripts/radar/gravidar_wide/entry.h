@@ -91,6 +91,9 @@ static int gwide_sort_record(uintptr_t record, unsigned index, int plans) {
         }
         gwide_unmapped += unnamed;
         gwide_unnamed_now += unnamed;
+        if (unnamed > 1) {
+            gwide_part_equals(n);
+        }
         gwide_sort_perm(perm, n);
         for (unsigned i = 0; i < n; i++) {
             if (i && !gwide_before(perm[i - 1], perm[i])) {

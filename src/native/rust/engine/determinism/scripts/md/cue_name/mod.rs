@@ -17,3 +17,9 @@ pub fn path_key(read: types::ReadFn, vtable: usize, s: usize) -> Option<u64> {
     let mut path = types::Path::default();
     paths_walk::path_with(read, vtable, s, None, &mut path).then_some(path.key)
 }
+
+/// The static cue `s`'s path in words into `out`: its length, None when a level is refused or it does not fit.
+pub fn path_text(read: types::ReadFn, vtable: usize, s: usize, out: &mut [u8]) -> Option<usize> {
+    let mut path = types::Path::default();
+    paths_walk::path_with(read, vtable, s, Some(out), &mut path).then_some(path.length)
+}

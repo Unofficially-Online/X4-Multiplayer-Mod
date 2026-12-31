@@ -166,6 +166,20 @@ trigger, given the ship shoots.
 
 Status: `yielded=` how often a slot let go. Not in the native Linux gate yet.
 
+## 25 Dec: the guns of a player whose place one PC works out
+
+Sector sharing by the rule `near` gives the place around a player who is alone there to that player's own PC. The first game
+of that rule (near90-first, two players, 1,580 steps) parted at 736 in this receipt alone: motion, the world's hash, identity
+and paths were equal to the end. MEASURED: the aims folded (`PILOT_AIM_STATUS` `fold=`) stood at 574 on both PCs at 620, then
+at 689 and 1,174 at 1,220; last shot, magazine and controller of the guns were equal in every row. PC 1 stopped aiming player
+2's guns in the step in which that place went to PC 2, as it should: it works nothing out there.
+
+So such a player's guns are not compared, on any PC, in the same steps (`shots::guns_compared`: the ship's sector has an owner):
+neither their aims, asked at the aim itself, so that none is left over in the step in which the place gets or loses its owner,
+nor the guns' state, nor the launchers. Those would have been next: which missile a launcher holds, and whether the target is
+there, only the owner knows. The magazines are filled as before. In the first step behind the opening they are compared again.
+`sown_sh_uncompared` (row PERF_UNLIKE) counts one for each such player and step: the same on every PC, 0 by the rule `far`.
+
 ## The guns of a ship its player left are its captain's (2026-12-29)
 
 A player's report on 0.29.6: a miner with a mining laser as main gun, told to mine, looks at its asteroid and stalls. By

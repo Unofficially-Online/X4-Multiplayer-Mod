@@ -4,11 +4,11 @@ use x4::c::Opaque;
 use x4::data::{cluster, physics_scene, sector, zone};
 use x4::{Address, CText, Cell};
 
-use super::c_api::{EXTRA_SCENES, VIEW_POINTS_MAX};
+use super::c_api::{TABLE_SCENES, VIEW_POINTS_MAX};
 
 /// Table entries: B and the new scenes, one per sector other than view point 1's and as many again that rest
 /// (C's VSC_ENTRIES).
-pub const ENTRIES: usize = EXTRA_SCENES + 1;
+pub const ENTRIES: usize = TABLE_SCENES + 1;
 /// Ticks a released scene waits before another sector may take it, unless it is empty (C's VSC_GRACE).
 pub const GRACE_TICKS: u64 = 600;
 /// The three sizes X4 passes when it makes a scene, used for the new ones (C's VSC_BODIES).
@@ -138,5 +138,7 @@ impl Ask {
     };
 }
 
-/// A scene for every other view point and one more for each that moves away (contact.h's new scenes C, D, E..).
+/// The table size as C's arrays declare it: B and the table's new scenes C, D, E...
+const _: () = assert!(TABLE_SCENES == ENTRIES - 1);
+/// A scene for every other view point and one more for each that moves away.
 const _: () = assert!(ENTRIES >= 2 * (VIEW_POINTS_MAX - 1));

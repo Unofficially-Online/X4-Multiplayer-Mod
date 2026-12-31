@@ -7,6 +7,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_install), int (void))
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_restore), void (void)), "c_api.rs function ofd_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_intact), int (void)), "c_api.rs function ofd_intact: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_pass), void (uint64_t tick)), "c_api.rs function ofd_pass: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ofd_find_out), int (unsigned k, uint64_t id)), "c_api.rs function ofd_find_out: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_pins), int (void)), "c_api.rs function ofd_pins: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_player), uint8_t *(void)), "c_api.rs function ofd_player: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_status), int (char *out, size_t cap)), "c_api.rs function ofd_status: not the C prototype");

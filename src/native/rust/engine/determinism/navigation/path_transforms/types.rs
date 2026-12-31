@@ -12,8 +12,9 @@ pub const DEPTH: usize = 32;
 /// five dock/undock SteeringBehaviour calls, BigFightBehaviour, ChaseBehaviour, three AvoidanceCacheRefresh
 /// FrameTransform (`0x3df3f0`) calls, TargetPoint::GetTransformInSpace, PTF_WALK's two velocity-transform
 /// `0x3df3f0` calls, Space::ContainsPoint_ViewCache, Component::GetPartLocalTransform, two
-/// WalkToNextObject_ViewCache calls, and three FindCommonAncestor_ViewCache calls.
-pub const SITES: usize = 29;
+/// WalkToNextObject_ViewCache calls, three FindCommonAncestor_ViewCache calls, the part a region's wave runs from, and
+/// the call for a ship that lets go.
+pub const SITES: usize = 31;
 /// The route calculator's first call; it and the next are on the calculator's thread, outside any pass.
 pub const SITE_ROUTE: u32 = 5;
 /// The first dock site; sites 7..=19 are the Steering step's, SteeringBehaviours', AvoidanceCacheRefresh's,
@@ -35,6 +36,9 @@ pub const SITE_PART_POSE: u32 = 23;
 pub const SITE_WALK_OBJ: u32 = 24;
 /// Pathing FindCommonAncestor_ViewCache calls (`0xe8a520`, `0xe8a94b`, `0xe9487f -> 0x3d8f90`).
 pub const SITE_COMMON_ANCESTOR: u32 = 26;
+/// A ship lets go of the one it followed (`0xe94cc2 -> 0x3df3f0`, in the setter of its reference): X4's own answer, to a
+/// helper of an early pass (X4MP_PATH_EARLY) without a drawn place; then `left_leader`'s.
+pub const SITE_LET_GO: u32 = 30;
 /// The formation call, whose calls of the window's ticks are rows.
 pub const SITE_FORMATION: u32 = 4;
 /// The pathing walk's own hop between two frames (0xe8a221), a few calls a step.
@@ -154,12 +158,16 @@ static PART_POSE_SITE: Site = Site::new(0x0074_c545, &[], None, PART_POSE_RVA, S
 static WALK_NEXT_OBJ_SITE: Site = Site::new(0x00e8_a170, &[], None, WALK_OBJ_RVA, SiteKind::Call, 0);
 /// PTF_WALK second WalkToNextObject_ViewCache `call 0xf231e0` (`0xe8a365`).
 static WALK_NEXT_OBJ_2_SITE: Site = Site::new(0x00e8_a365, &[], None, WALK_OBJ_RVA, SiteKind::Call, 0);
+/// The setter of a ship's reference, `call 0x3df3f0` from the old one to the new (`0xe94cc2`).
+static LET_GO_SITE: Site = Site::new(0x00e9_4cc2, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
 /// Agent::GetTransformBetween FindCommonAncestor_ViewCache `call 0x3d8f90` (`0xe8a520`).
 static FCA_BETWEEN_SITE: Site = Site::new(0x00e8_a520, &[], None, COMMON_ANCESTOR_RVA, SiteKind::Call, 0);
 /// Agent::GetTransform FindCommonAncestor_ViewCache `call 0x3d8f90` (`0xe8a94b`).
 static FCA_TRANSFORM_SITE: Site = Site::new(0x00e8_a94b, &[], None, COMMON_ANCESTOR_RVA, SiteKind::Call, 0);
 /// Agent::OnSpaceChanged FindCommonAncestor_ViewCache `call 0x3d8f90` (`0xe9487f`).
 static FCA_SPACE_SITE: Site = Site::new(0x00e9_487f, &[], None, COMMON_ANCESTOR_RVA, SiteKind::Call, 0);
+/// A region's strength where a wave runs out from a part, `call 0x74ccb0` (`0xede103`).
+static WAVE_PART_SITE: Site = Site::new(0x00ed_e103, &[], None, PART_POSE_RVA, SiteKind::Call, 0);
 /// Rows kept in the ring.
 pub const RING: usize = 4096;
 /// Rows written in one tick at most.
@@ -280,7 +288,7 @@ pub struct SiteCall {
     pub target: SiteTarget,
 }
 
-/// The twenty-nine redirected calls, in C's order (ptf_sites).
+/// The thirty-one redirected calls, in C's order (ptf_sites).
 pub const SITE_CALLS: [SiteCall; SITES] = [
     SiteCall {
         site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_NEXT,
@@ -363,6 +371,8 @@ pub const SITE_CALLS: [SiteCall; SITES] = [
     SiteCall { site: &FCA_BETWEEN_SITE, name: "fca_between", target: SiteTarget::CommonAncestor },
     SiteCall { site: &FCA_TRANSFORM_SITE, name: "fca_transform", target: SiteTarget::CommonAncestor },
     SiteCall { site: &FCA_SPACE_SITE, name: "fca_space", target: SiteTarget::CommonAncestor },
+    SiteCall { site: &WAVE_PART_SITE, name: "wave_part", target: SiteTarget::PartPose },
+    SiteCall { site: &LET_GO_SITE, name: "let_go", target: SiteTarget::Frame },
 ];
 
 /// One call of a site as X4 made it: GetWorldTransform-like (a, out, b, flag); `out` is 16 floats.

@@ -391,11 +391,13 @@ fn capture_agent(t: Tables, agent: Address, portable: u64, caps: &mut Caps<'_>) 
     route_capture::capture_param(t, agent, portable, caps.param)
 }
 
-/// A highway model's words with the ship it follows by its portable ID; none when that ship has no such ID.
+/// A highway model's words, the ship it follows by its portable ID and the byte X4 never writes as 0.
+/// None when that ship has no such ID.
 fn highway_words(model: Address) -> Option<[u8; FLIGHT_STATE]> {
     let mut state = [0; FLIGHT_STATE];
     let words: [u8; HIGHWAY_WORDS] = c_api::reader().read(model.offset(highway_model::TARGET))?;
     state[..HIGHWAY_WORDS].copy_from_slice(&words);
+    state[HIGHWAY_UNWRITTEN] = 0;
     let place = &mut state[HIGHWAY_LEADER..HIGHWAY_LEADER + 8];
     let leader = u64::from_le_bytes(place.try_into().ok()?);
     if leader != 0 {
@@ -766,7 +768,7 @@ pub fn admit_ares(s: Tables, mine: Tables) {
     }
 }
 
-/// Restore every nonzero time slot, counting a changed Agent just once.
+/// Restore every nonzero time slot and how a script told the Agent to fly, counting a changed Agent just once.
 pub fn admit_agtt(s: Tables, mine: Tables) {
     for r in s.agtt() {
         let Some((_, agent)) = local_agent(mine, r.portable) else {
@@ -779,6 +781,10 @@ pub fn admit_agtt(s: Tables, mine: Tables) {
             if at != 0 {
                 changed |= c_api::poke(agent.offset(at as usize), &value.to_ne_bytes());
             }
+        }
+        changed |= c_api::poke(agent.offset(c_api::AGTT_FLY_AT), &r.fly.to_ne_bytes());
+        for (k, flag) in r.flag[..AGTT_WAY].iter().enumerate() {
+            changed |= c_api::poke(agent.offset(c_api::agtt_flag_at(k)), &[*flag]);
         }
         add(if changed != 0 { &c_api::agtt_written } else { &c_api::agtt_equal });
     }

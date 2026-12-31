@@ -46,7 +46,7 @@ pub fn path_transforms(lua: &mut Lua) -> i32 {
 
 /// gate.path_transforms_status(): the module's status row, or nil.
 pub fn path_transforms_status(lua: &mut Lua) -> i32 {
-    // Room for all 29 site counts even with large counters.
+    // Room for all 31 site counts even with large counters.
     let mut out = [0u8; 2048];
     lua.push_status_row(c"path_transforms_status", &mut out, |row| {
         if c_api::accept_ui() { status_write(row) } else { 0 }

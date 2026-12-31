@@ -123,6 +123,10 @@ static void rdisp_status_camera(status_row *row) {
     status_u64(row, "stale", rdisp_stale);
     status_u64(row, "snaps", rdisp_snaps);
     status_u64(row, "reparented", rdisp_reparented);
+    status_uint(row, "glides", rdisp_glide_count);
+    status_u64(row, "glided", rdisp_glided);
+    status_u64(row, "glide_full", rdisp_glide_full);
+    status_general(row, "glide_m", rdisp_glide_m, 4);
 }
 /* rdisp_status's fields disp_m= to cam_m= */
 static void rdisp_status_disp_m(status_row *row) {

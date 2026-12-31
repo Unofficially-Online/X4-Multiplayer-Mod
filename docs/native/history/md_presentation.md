@@ -102,6 +102,16 @@ the menu itself on the clients that do not own the conversation. The same holds 
 conversation menu (the passenger and specialist transports, the mad scientist, dead drops, the build and fleet
 requests, the stories' and tutorials' menus).
 
+## A ship's message out of a sector another client works out (24 Dec 2026)
+
+With sector owners a ship's script runs on one client only, so show_notification ran there alone: the owner rule held
+the message of another player's ship back, and on that player's own client no script said it. X4's ship scripts say 13
+of these (a trade done or failed, a found lockbox, an inspection, a recon find). Now the owner's client asks the rule
+of this module for every slot and tells the message, with its values worked out, to the clients whose players would
+have seen it (perf/sector_owner/player_news.rs); those run X4's own action with these values in the places of the
+script's expressions. The owner sees its own at once, as before. The text is in the owner's language. Not covered: what
+somebody says aloud (speak), and a notification that asks for an answer. Read in X4's code and scripts, not played yet.
+
 ## A notice of another company's standing (27 Dec)
 
 Two players of 0.29.5 with a company each: player 2 read in their ticker how player 1's reputation rose. The notice

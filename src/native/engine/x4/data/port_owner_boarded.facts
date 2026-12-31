@@ -1,0 +1,14 @@
+# Which ships and stations are being boarded (perf/sector_owner/boarded.rs): where X4 keeps its running boardings.
+
+class operations_manager
+global instance  0x6cf1820  status=proposed  -- X4's operations: boardings and those of diplomacy (CreateBoardingOperation, 0x217ea0)
+field boardings  0x48  status=proposed  -- a vector of the numbers of all boardings that run (added at 0x6f4a10); their objects are in the order registry
+
+class boarding_operation
+field phase  0x30  type=u32  status=proposed  -- how far it is: 1 setup, 2 pre_approach, 3 approach, 4 pre_infiltration, 5 infiltration, then the fight inside (written by set_boarding_phase, 0xc15c40; the names at 0x3945c50)
+field target  0x38  status=proposed  -- runtime ID of the ship or station that is boarded (0x6f63e0)
+field pods  0x40  status=proposed  -- a vector of the runtime IDs of the pods that are on their way (add_boarding_pod_to_operation, 0xc13640)
+
+class hull_connection
+function filter_by_tag  0x884010  status=proposed  -- (tag, 0, 0): X4's filter for the connections with a tag, made once for each; attach_object_to_target (0xb916e0) asks connect_by_filter with it
+global limpet_tag  0x395ccec  status=proposed  -- the number of the tag by which a pod sticks to a hull; X4 logs it as 'limpet'

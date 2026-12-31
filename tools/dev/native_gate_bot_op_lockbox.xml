@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sharing games' lock boxes (plan op 'lockbox', tools/dev/native_gate_bot_op_lockbox.lua; canonical: every client
+     signals the galaxy at the same tick). Each ship named by its code gets a lock box 8 to 12 km off, in its own sector,
+     with a list of the game in it that has crates of money, wares for the pockets and wares for a hold, and the game's own
+     order to open it and collect that (order.collect.ship.lockbox). The codes are gone through in the order they were
+     named in, so the boxes are the same on every client. Test only.
+     event.param3: [slot 1's ship (its company is meant), how many codes, code, code, ...].
+     Rows: MT_LOCKBOX sent= codes= money= ; five minutes later MT_LOCKBOX_END there= (ships that are left) busy= (still at
+     it) shut= (boxes nobody opened or broke) money= (the company's account, in cents). -->
+<mdscript name="X4LAN_BotLockbox" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+ <cues>
+  <cue name="Lockbox" instantiate="true" namespace="this">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_lockbox'"/>
+   </conditions>
+   <actions>
+    <set_value name="$Company" exact="@event.param3.{1}.trueowner"/>
+    <set_value name="$Named" exact="@event.param3.{2}"/>
+    <create_list name="$Ships"/>
+    <create_list name="$Sent"/>
+    <create_list name="$Boxes"/>
+    <do_if value="$Company and $Named">
+     <find_ship_by_true_owner name="$Ships" faction="$Company" class="[class.ship_m, class.ship_s]" space="player.galaxy" hascontrolentity="controlpost.aipilot" multiple="true"/>
+     <do_all exact="$Named" counter="$c">
+      <set_value name="$Code" exact="event.param3.{$c + 2}"/>
+      <set_value name="$One" exact="null"/>
+      <do_all exact="$Ships.count" counter="$i">
+       <do_if value="$Ships.{$i}.idcode == $Code">
+        <set_value name="$One" exact="$Ships.{$i}"/>
+       </do_if>
+      </do_all>
+      <do_if value="@$One.sector and not $One.zone.isclass.highway">
+       <create_lockbox name="$Box" macro="macro.sm_gen_lockbox_common_01_macro" sector="$One.sector" owner="faction.ownerless">
+        <safepos object="$One" min="8km" max="12km"/>
+       </create_lockbox>
+       <do_if value="@$Box.exists">
+        <set_drop_object object="$Box" drop="'exploration_drops'"/>
+        <create_order id="'CollectLockbox'" object="$One" immediate="true" override="true">
+         <param name="target" value="$Box"/>
+        </create_order>
+        <append_to_list name="$Sent" exact="$One"/>
+        <append_to_list name="$Boxes" exact="$Box"/>
+       </do_if>
+       <remove_value name="$Box"/>
+      </do_if>
+     </do_all>
+    </do_if>
+    <debug_text text="'[X4LAN] MT_LOCKBOX sent=%s codes=%s money=%s time=%s'.[$Sent.count, $Named, @$Company.money, player.age]"/>
+   </actions>
+   <cues>
+    <cue name="Lockbox_End">
+     <delay exact="300s"/>
+     <actions>
+      <set_value name="$There" exact="0"/>
+      <set_value name="$Busy" exact="0"/>
+      <set_value name="$Shut" exact="0"/>
+      <do_all exact="$Sent.count" counter="$i">
+       <do_if value="@$Sent.{$i}.isoperational">
+        <set_value name="$There" operation="add"/>
+        <do_if value="@$Sent.{$i}.order.id == 'CollectLockbox'">
+         <set_value name="$Busy" operation="add"/>
+        </do_if>
+       </do_if>
+       <do_if value="@$Boxes.{$i}.locks.operational.count">
+        <set_value name="$Shut" operation="add"/>
+       </do_if>
+      </do_all>
+      <debug_text text="'[X4LAN] MT_LOCKBOX_END there=%s busy=%s shut=%s money=%s time=%s'.[$There, $Busy, $Shut, @$Company.money, player.age]"/>
+      <cancel_cue cue="Lockbox"/>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+ </cues>
+</mdscript>

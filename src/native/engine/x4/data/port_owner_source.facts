@@ -1,0 +1,4 @@
+# What an offer of an owned sector comes from (perf/sector_owner/trade/deal.rs).
+
+class production_spawn_source
+global vtable  0x2abdb58  status=proposed  -- vtable of U::ProductionSpawnSource: a trade's ware comes from a station's production; the object is its table and no more

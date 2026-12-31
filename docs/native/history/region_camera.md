@@ -642,15 +642,50 @@ to that copy by one call gave 31 such calls: the search for a free place (3), a 
 (2), a point on a surface (3), the flight orders `move_to`, `move_docking` and `move_approach_path` (11), places to
 dock and to park (5), and attach, detach, quadrant, obstructed area, free building place and a place in the traffic
 (6). With them go the two calls of the search for a free place in a zone (`0x835b80`) that a drop, a pod or a wreck
-makes. They are calls 104 to 136 and answer from the simulation's transforms, by way of the nearest parent both things
+makes. They are calls 107 to 139 and answer from the simulation's transforms, by way of the nearest parent both things
 share, so a sector's far place in its cluster costs no precision. Read, not proven to be that game's cause. Left as
 they were: two calls that name no space (`0xbb2854`, `0xbe42e1`), and X4's choice between two zones of one place
+(`0x7858e0` asks `0x3e0960` for a cached distance). On in every session; `X4MP_SCRIPT_PLACE=0` (the host's choice, for
+all) gives the scripts X4's own answers, still counted: a test game's twin. `script_place=` for each kind in this
+order: asked / X4's place more than 1 cm elsewhere, then the sum of our answers and `on` or `off`. A desync's damage
 (`0x7858e0` asks `0x3e0960` for a cached distance). At first it only counted, for no game had shown the fault.
 `script_place=` for each kind in this order: asked / X4's place more than 1 cm elsewhere, then the sum of X4's
 answers, the sum of ours, and `on` or `off`. Where the sum of X4's is another one on two PCs that asked as often and whose
 sums of ours are the same, the fault is shown. A desync's damage
 file ends with the last 4,096 of these questions (rows `P`: step, which of the 33 calls, whose script and its name,
 the thing, the space, the place given, our answer, X4's where it was another), so two players' reports name the first
+question or answer that was not the same. The thunks on the stub page moved from 0x1000 to 0x1180, the jump thunks from
+0x1700 to 0x1800.
+
+## 2026-12-24: a trade's traffic: where a docked ship stands
+
+Found while looking for the cause of two repair drones that were 17 m apart (that was another place: they flew along
+their own ship, and no dock was near). No game has shown this one; it is closed because X4's answer hangs on something
+two PCs need not have alike.
+
+Read in X4: a trade makes a traffic network of its own (`0x83cd60`) and works out the seller's and the buyer's place
+once, at that moment; the lanes are laid between these two kept places. For a docked ship that is `0x7d3030`: the
+ship's place at the time its ride into the bay is over. The ride's length comes from comparing the bay's platform as it
+stands with the platform at rest (`0x53ff50`), and the ride's own place adds the platform's movement at the thread's
+clock. So the platform's state in this one step goes into a place that is kept. The rows below say whether two PCs'
+platforms ever stand apart in such a step.
+
+The three calls of `0x7d3030` now answer the bay's place with the platform at rest (`0x53f280`, not animated, in the
+bay's own frame, then the bay's place in the zone). That is the end X4 itself gives the ride, and what X4 answers for a
+docked ship without a ride. It needs neither the platform nor the ride. X4's own answer is still asked and compared:
+`trade_place=` asked / X4's more than 1 cm away, and the sums over both answers (`x4:`, `rest:`; the order of the calls
+does not matter). `x4:` may differ between two PCs, `rest:` must not. With the policy's rows on, three rows per
+question: 120 X4's place, 121 ours, 122 how far the platform is from its rest (`two` = seller, buyer, put right).
+
+## 2026-12-27: whose highway frame while the PCs share the sectors out
+
+With shared sectors (the rule `near`) the view points, and so the stand-ins, are each PC's own. A player on a super
+highway is in no sector and gets no stand-in unless they are view point 1, so the first stub laid their highway's frame
+on some PCs only, and on the rider's own PC one step before all others. Measured with four players (sr11b-ride,
+sr12-ride): the frames parted as player 2 entered the highway, and a ship on that highway was a last bit apart some 90
+steps later. While that rule holds the first stub now asks `perf/sector_owner/rides.rs`, which lays every ridden
+highway's frame through `rc_hw_follow`, the same on every PC in the same step; X4's block is then told of no
+controllable and sets nothing. Status: `sown_hy_laid=`, `sown_hy_laid_sum=` (PERF_HANDS).
 question or answer that was not the same. The thunks on the stub page moved from 0xd00 to 0x1120, the jump thunks from
 0x1400 to 0x1780.
 

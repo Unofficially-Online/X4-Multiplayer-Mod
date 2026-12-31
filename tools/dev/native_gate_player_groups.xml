@@ -303,31 +303,32 @@
  <!-- Each player's own last mentor line (hyperion-2, 11 Dec): md.$LastMentorSpeak is one value for the game, set for every
       mentor of every story, and story calls wait 300 s after it (md/story_hyperion.xml's sighting: player 3's cadet
       instructor kept the Hyperion call away from everybody for three games). Beside it, the time per slot: a mentor of a
-      slot's copy of a plot (Story_Yaki_P<k>, X4Ep1_Mentor_Subscriptions_P<k>: tools/dev/native_gate_plot_copies.py) counts
+      slot's copy of a plot (Story_Yaki_P<k>, X4Ep1_Mentor_Subscriptions_P<k>, Story_Unbihexium_P<k>:
+      tools/dev/native_gate_plot_copies.py) counts
       for slot k, every other story's for slot 1 (the stock scripts are the first player's). Read by
       native_gate_hyperion_quiet.xml. The same on every client (MD state, in saves). -->
  <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='LastSpeak_Manager']/cues/cue[@name='AddStoryMentor']/cues/cue[@name='LastSpeak_Update']/actions">
   <do_if value="global.$X4LAN_Players? and parent.$story">
    <set_value name="$X4LAN_Slot" exact="1"/>
-   <do_if value="parent.$story == @md.Story_Yaki_P2.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P2.Start">
+   <do_if value="parent.$story == @md.Story_Yaki_P2.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P2.Start or parent.$story == @md.Story_Unbihexium_P2.Start">
     <set_value name="$X4LAN_Slot" exact="2"/>
    </do_if>
-   <do_elseif value="parent.$story == @md.Story_Yaki_P3.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P3.Start">
+   <do_elseif value="parent.$story == @md.Story_Yaki_P3.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P3.Start or parent.$story == @md.Story_Unbihexium_P3.Start">
     <set_value name="$X4LAN_Slot" exact="3"/>
    </do_elseif>
-   <do_elseif value="parent.$story == @md.Story_Yaki_P4.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P4.Start">
+   <do_elseif value="parent.$story == @md.Story_Yaki_P4.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P4.Start or parent.$story == @md.Story_Unbihexium_P4.Start">
     <set_value name="$X4LAN_Slot" exact="4"/>
    </do_elseif>
-   <do_elseif value="parent.$story == @md.Story_Yaki_P5.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P5.Start">
+   <do_elseif value="parent.$story == @md.Story_Yaki_P5.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P5.Start or parent.$story == @md.Story_Unbihexium_P5.Start">
     <set_value name="$X4LAN_Slot" exact="5"/>
    </do_elseif>
-   <do_elseif value="parent.$story == @md.Story_Yaki_P6.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P6.Start">
+   <do_elseif value="parent.$story == @md.Story_Yaki_P6.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P6.Start or parent.$story == @md.Story_Unbihexium_P6.Start">
     <set_value name="$X4LAN_Slot" exact="6"/>
    </do_elseif>
-   <do_elseif value="parent.$story == @md.Story_Yaki_P7.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P7.Start">
+   <do_elseif value="parent.$story == @md.Story_Yaki_P7.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P7.Start or parent.$story == @md.Story_Unbihexium_P7.Start">
     <set_value name="$X4LAN_Slot" exact="7"/>
    </do_elseif>
-   <do_elseif value="parent.$story == @md.Story_Yaki_P8.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P8.Start">
+   <do_elseif value="parent.$story == @md.Story_Yaki_P8.Start or parent.$story == @md.X4Ep1_Mentor_Subscriptions_P8.Start or parent.$story == @md.Story_Unbihexium_P8.Start">
     <set_value name="$X4LAN_Slot" exact="8"/>
    </do_elseif>
    <do_if value="not md.$X4LAN_MentorSpeak?">

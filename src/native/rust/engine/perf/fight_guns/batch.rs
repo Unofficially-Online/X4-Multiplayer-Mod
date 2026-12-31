@@ -14,6 +14,7 @@ use x4::{Address, Cell, Row, gate, guard, os, registry};
 
 use super::{escape, pool};
 use crate::determinism::random::move_rng::c_api::world_identity_key;
+use crate::perf::sector_owner::local::stays_in_walk;
 
 /// Objects a step can hold (more run X4's Move in the walk, counted: never seen).
 pub(super) const CAP: usize = 16384;
@@ -231,9 +232,14 @@ impl Batch {
         self.listing.store(1, Release);
     }
 
+    /// The walk goes on, and what is not kept out of the list is listed.
+    pub(super) fn is_open(&self) -> bool {
+        self.listing.load(Relaxed) != 0
+    }
+
     /// An object's Move was called, on any thread: listed (true: nothing more to do now), or X4's as ever.
     pub(super) fn list(&self, object: Opaque) -> bool {
-        if self.listing.load(Acquire) == 0 {
+        if self.listing.load(Acquire) == 0 || stays_in_walk() {
             return false;
         }
         let at = Address::new(object.value());

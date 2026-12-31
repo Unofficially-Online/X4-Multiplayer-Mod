@@ -26,6 +26,7 @@ use super::types::{
     CARRY_MAX, DRAIN_MAX, FWD_TOP_MAX, HEAD_BYTES, PONG_BYTES, PONG_HELD_MAX_US, STOP_CLOCK_DRIFT,
     STOP_DROPPED, STOP_RELAY, STOP_SOCKET, STOP_TIMEOUT, STOP_WINDOW_CLOSED,
 };
+use crate::perf::sector_owner::in_wait;
 
 /// Whether `text` is exactly `<kind>|5|<token>|<slot>|<decimal>` (C's adapt_matches); the decimal into `value` when
 /// it has digits.
@@ -47,6 +48,10 @@ fn matches(text: &[u8], kind: &str, value: &mut u64) -> bool {
 pub fn read_datagram(reply: &mut [u8], count: usize, held_us: u64) -> u32 {
     if count >= 24 && &reply[..4] == b"X4SA" {
         crate::perf::bubble_remerge::on_x4sa_datagram(&reply[..count]);
+        return 0;
+    }
+    if reply[..count].starts_with(b"NGBRF|") {
+        receive_bulk_lane(&reply[..count]); // bytes as they are (core/net/bulk_lane.h): no text, a 0 may stand in it
         return 0;
     }
     let mut value = 0;
@@ -253,6 +258,10 @@ fn wait_by(reply: &mut [u8], ports: &mut Ports) -> u32 {
         }
         resend_overdue(completed_tick(), now_ms);
         blocked = true;
+        // An owner of sectors has something to read (perf/sector_owner/in_wait): a portion of it, then the queue again.
+        if in_wait::read(u64::MAX) {
+            continue;
+        }
         // The queue was just found empty: what this receive returns arrived while it blocked (held 0).
         step_watch_wait();
         // With peer-to-peer paths a direct copy wakes the wait too; off, Ready::Relay at once (the receive as before).

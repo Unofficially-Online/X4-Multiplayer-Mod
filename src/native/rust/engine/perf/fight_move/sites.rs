@@ -15,12 +15,13 @@ use x4::data::event_source::function::POST_EVENT;
 use x4::data::{component, destructible};
 use x4::hook::Code;
 use x4::patch::{self, CodePage};
-use x4::{Address, Cell, Row, image, mem, os, thread};
+use x4::{Address, Cell, Row, gate, image, mem, os, thread};
 
-use super::batch::{collecting, in_order, participating};
+use super::batch::{Both, in_order, participating, walks};
 use super::later::{Kind, TIMED_EVERY, later, timed};
 use crate::determinism::attention::attention::refresh_now;
 use crate::determinism::navigation::nav::upkeep_now;
+use crate::perf::pipe_sound;
 use crate::perf::pose_guard;
 
 /// Up to eight integer arguments, handed through (X4's take fewer; a double among them stands on the stack).
@@ -151,14 +152,14 @@ static INSTALLED: AtomicU32 = AtomicU32::new(0);
 /// The entry (1-based) that was not X4's when it was needed; 0 none.
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 /// Zone checks inside a batch with other arguments than the Move's (they run in order).
-static ODD_ZONE: AtomicU64 = AtomicU64::new(0);
+static ODD_ZONE: Both = Both::new();
 /// Calls that ran in order, by entry.
-static ORDERED: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
+static ORDERED: [Both; SITES] = [const { Both::new() }; SITES];
 
 /// Bodies given up and made after a batch.
-static BODIES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static BODIES: [Both; 2] = [const { Both::new() }; 2];
 /// Listed ships that needed neither when their turn came (a call before it had seen to them).
-static BODY_SAME: AtomicU64 = AtomicU64::new(0);
+static BODY_SAME: Both = Both::new();
 
 /// X4MP_FIGHT_MOVE_SOUND_TEST (tests): each change of the sound trees takes a millisecond longer; 1 with the turn, 2 as
 /// before it (only a new voice's place waits: r2e's crash).
@@ -225,7 +226,8 @@ static TURNED_NS: AtomicU64 = AtomicU64::new(0);
 /// What the seven bytes at `at` name, if they begin as expected: `at`, the instruction's length, its distance.
 fn named(at: usize, bytes: [u8; 7], begin: [u8; 3]) -> Option<usize> {
     let [a, b, c, distance @ ..] = bytes;
-    ([a, b, c] == begin).then(|| (at + bytes.len()).wrapping_add_signed(i32::from_le_bytes(distance) as isize))
+    ([a, b, c] == begin)
+        .then(|| (at + bytes.len()).wrapping_add_signed(i32::from_le_bytes(distance) as isize))
 }
 
 /// `KEPT` from X4's code: the two instructions name the same place.
@@ -450,6 +452,12 @@ pub fn image_test(on: bool) -> u32 {
     0
 }
 
+/// The two entries a sound's start and an object's end come by hold our jump (`pipe_sound::turn` asks in them).
+pub(super) fn hold_voices() -> bool {
+    let both = (1 << SOUND_ASK) | (1 << VOICES_GONE);
+    INSTALLED.load(Acquire) & both == both
+}
+
 /// X4's own code of entry `i`.
 fn original(i: usize) -> Address {
     let (page, _) = HOOKS.get().expect("fight_move page");
@@ -460,7 +468,7 @@ fn original(i: usize) -> Address {
 fn ordered8(i: usize, a: [usize; 8]) -> usize {
     let call = original(i).as_c_fn::<Raw8>().expect("entry");
     if participating() {
-        ORDERED[i].fetch_add(1, Relaxed);
+        ORDERED[i].add(1);
     }
     in_order(|| call(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]))
 }
@@ -472,7 +480,7 @@ extern "C" fn zone_hook(a: usize, b: usize, c: usize, d: usize, e: usize, f: usi
         if b as u8 == 0 && c as u8 == 0 && later(Kind::Zone, a, 0) {
             return 0;
         }
-        ODD_ZONE.fetch_add(1, Relaxed);
+        ODD_ZONE.add(1);
         return ordered8(ZONE, [a, b, c, d, e, f, g, h]);
     }
     original(ZONE).as_c_fn::<Raw8>().expect("zone check")(a, b, c, d, e, f, g, h)
@@ -492,7 +500,7 @@ fn body(i: usize, object: usize, back: Address, after: u32) {
         if image::rva900_of(back) == after as usize && later(Kind::Body, object, 0) {
             return;
         }
-        ORDERED[i].fetch_add(1, Relaxed);
+        ORDERED[i].add(1);
         return in_order(|| body_change(i, object, test != 0));
     }
     body_change(i, object, false);
@@ -533,10 +541,10 @@ fn body_now(object: usize) {
     let wants = slot.load_plain::<Address>().as_c_fn::<extern "C" fn(usize) -> u8>().expect("wants a body");
     let has = ship.offset(destructible::PHYSICS_RECORDS).load_plain::<usize>() != 0;
     let Some(i) = due(wants(object) != 0, has) else {
-        BODY_SAME.fetch_add(1, Relaxed);
+        BODY_SAME.add(1);
         return;
     };
-    BODIES[i - BODY_OFF].fetch_add(1, Relaxed);
+    BODIES[i - BODY_OFF].add(1);
     body_change(i, object, BODY_TEST.get() != 0);
 }
 
@@ -558,8 +566,8 @@ extern "C" fn claim_hook(a: usize, b: usize, c: usize, d: usize, e: usize, f: us
 extern "C" fn turned_hook(part: usize, place: usize, time: f64) -> f64 {
     let call = original(TURNED).as_c_fn::<TurnedFn>().expect("turned part");
     if participating() {
-        ORDERED[TURNED].fetch_add(1, Relaxed);
-    } else if !collecting() {
+        ORDERED[TURNED].add(1);
+    } else if !(walks() && gate::on_frame_thread()) {
         return pose_guard::locked(|| call(part, place, time));
     }
     let start = if timed() { os::now_ns() } else { 0 };
@@ -587,7 +595,7 @@ extern "C" fn create_hook(a: usize, b: usize, c: usize, d: usize, e: usize, f: u
     j: usize, k: usize, l: usize, m: usize, n: usize, o: usize, p: usize, q: usize) -> usize {
     let create = original(CREATE).as_c_fn::<Raw17>().expect("create");
     if participating() {
-        ORDERED[CREATE].fetch_add(1, Relaxed);
+        ORDERED[CREATE].add(1);
     }
     in_order(|| create(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q))
 }
@@ -599,7 +607,7 @@ extern "C" fn voice_hook(a: usize, b: usize, c: usize, d: usize, e: usize, f: us
     j: usize, k: usize, l: usize, m: usize, n: usize, o: usize, p: usize) -> usize {
     let make = original(VOICE).as_c_fn::<Raw16>().expect("voice");
     if participating() {
-        ORDERED[VOICE].fetch_add(1, Relaxed);
+        ORDERED[VOICE].add(1);
     }
     in_order(|| make(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p))
 }
@@ -630,12 +638,15 @@ ordered_hook! {
 
 /// A change of the sound trees (or the look-up before a walk through them) in the order of the walk.
 fn sound(i: usize, a: [usize; 8]) -> usize {
+    if i == SOUND_ASK || i == VOICES_GONE {
+        pipe_sound::turn::touch(); // X4's UI move on its helper, beside the sound update
+    }
     let call = original(i).as_c_fn::<Raw8>().expect("entry");
     let call = || call(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
     if !participating() {
         return call();
     }
-    ORDERED[i].fetch_add(1, Relaxed);
+    ORDERED[i].add(1);
     let test = SOUND_TEST.get();
     // The object's end calls its voices' ends one by one: those are the changes.
     let change = || match i {
@@ -700,31 +711,31 @@ pub(super) fn run(kind: Kind, object: usize, extra: u64) {
 pub(super) fn fields(row: &mut Row<'_>) {
     row.uint("fm_sites", INSTALLED.load(Relaxed));
     row.uint("fm_site_bad", REFUSED.load(Relaxed));
-    row.u64("fm_odd_zone", ODD_ZONE.load(Relaxed));
-    row.u64("fm_o_create", ORDERED[CREATE].load(Relaxed));
-    row.u64("fm_o_voice", ORDERED[VOICE].load(Relaxed) + ORDERED[VOICE_TREE].load(Relaxed));
-    row.u64("fm_o_voice_ask", ORDERED[SOUND_ASK].load(Relaxed));
-    row.u64("fm_o_voice_end", ORDERED[VOICE_END].load(Relaxed));
-    row.u64("fm_o_voices_gone", ORDERED[VOICES_GONE].load(Relaxed));
+    row.u64("fm_odd_zone", ODD_ZONE.common());
+    row.u64("fm_o_create", ORDERED[CREATE].common());
+    row.u64("fm_o_voice", ORDERED[VOICE].common() + ORDERED[VOICE_TREE].common());
+    row.u64("fm_o_voice_ask", ORDERED[SOUND_ASK].common());
+    row.u64("fm_o_voice_end", ORDERED[VOICE_END].common());
+    row.u64("fm_o_voices_gone", ORDERED[VOICES_GONE].common());
     row.u64("fm_sound_two", TREES.two.load(Relaxed));
     if SOUND_TEST.get() != 0 {
         row.uint("fm_sound_test", SOUND_TEST.get());
     }
-    row.u64("fm_o_zone", ORDERED[ZONE_MAKE].load(Relaxed));
-    row.u64("fm_o_attacked", ORDERED[ATTACKED].load(Relaxed));
-    row.u64("fm_o_recent", ORDERED[RECENT].load(Relaxed) + ORDERED[RECENT_TWO].load(Relaxed));
-    row.u64("fm_body_off", BODIES[0].load(Relaxed));
-    row.u64("fm_body_on", BODIES[1].load(Relaxed));
-    row.u64("fm_body_same", BODY_SAME.load(Relaxed));
-    row.u64("fm_o_body", ORDERED[BODY_OFF].load(Relaxed) + ORDERED[BODY_ON].load(Relaxed));
+    row.u64("fm_o_zone", ORDERED[ZONE_MAKE].common());
+    row.u64("fm_o_attacked", ORDERED[ATTACKED].common());
+    row.u64("fm_o_recent", ORDERED[RECENT].common() + ORDERED[RECENT_TWO].common());
+    row.u64("fm_body_off", BODIES[0].common());
+    row.u64("fm_body_on", BODIES[1].common());
+    row.u64("fm_body_same", BODY_SAME.common());
+    row.u64("fm_o_body", ORDERED[BODY_OFF].common() + ORDERED[BODY_ON].common());
     row.u64("fm_body_two", SCENE.two.load(Relaxed));
     if BODY_TEST.get() != 0 {
         row.uint("fm_body_test", BODY_TEST.get());
     }
-    row.u64("fm_turned", ORDERED[TURNED].load(Relaxed));
+    row.u64("fm_turned", ORDERED[TURNED].common());
     row.u64("fm_turned_ns", TURNED_NS.load(Relaxed));
     if super::stations::requested() {
-        row.u64("fm_o_mesh", ORDERED[MESH].load(Relaxed));
+        row.u64("fm_o_mesh", ORDERED[MESH].common());
     }
 }
 

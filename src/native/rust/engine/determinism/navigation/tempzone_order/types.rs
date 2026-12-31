@@ -162,15 +162,15 @@ pub struct Record {
     pub sector: u64,
     /// The cell centre's bits.
     pub position: [u32; 3],
-    /// Padding (C's pad).
-    pub pad: u32,
+    /// 1: a sweep found its sector with an owner while it was here.
+    pub owned: u32,
     /// The zone (0: a free slot), held with a reference.
     pub zone: i64,
 }
 
 impl Record {
     /// A free slot (C's memset to 0).
-    pub const EMPTY: Record = Record { sector: 0, position: [0; 3], pad: 0, zone: 0 };
+    pub const EMPTY: Record = Record { sector: 0, position: [0; 3], owned: 0, zone: 0 };
 }
 
 /// C's tz_find_fn: FUN_140785db0(sector, &zone, position, create).

@@ -46,6 +46,7 @@
  *   presentation/ui/replay/ui_replay/section.h  the section: event and section rules, take, stage
  *   presentation/ui/replay/ui_replay/apply.h    the tick's native events (path_release)
  *   presentation/ui/replay/ui_replay/queue.h    the queue editor; the ship-slot rules of orders
+ *   presentation/ui/replay/ui_replay/wait.h     the sections that wait for a shared sector's owner
  *   presentation/ui/replay/ui_replay/frame.h    the tick's frame, Lua-run events, results; the receipt
  *   presentation/ui/replay/ui_replay/install.h  install, check, uninstall; pass, restore, arming
  *   presentation/ui/replay/ui_replay/status.h   the refusal rows and the status row */

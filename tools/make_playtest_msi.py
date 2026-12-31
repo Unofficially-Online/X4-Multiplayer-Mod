@@ -111,12 +111,14 @@ def release_version(text):
     leading 'v' is dropped; checked against the installer's limits (255.255.65535.65535). X4 Online counts
     0.<release line>.<patch>: the release line rk23 is 0.23.0. A hotfix's fourth field is shown (Apps, the installed
     window) but Windows Installer compares only three: 0.26.5.1 is 0.26.5 to it. That is safe because the Upgrade row
-    has no upper bound (add_properties): every install replaces any other X4 Online, the same three fields included."""
-    m = re.fullmatch(r'v?(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:\.(\d{1,5}))?', str(text).strip())
+    has no upper bound (add_properties): every install replaces any other X4 Online, the same three fields included.
+    An experimental pre-release keeps its ending ('0.29.9.9-experimental') in the installer's comments; Windows Installer
+    itself takes numbers alone (build), and the launcher reads the ending from the kit's release.json."""
+    m = re.fullmatch(r'v?(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:\.(\d{1,5}))?(-experimental\d*)?', str(text).strip())
     if not m or int(m[1]) > 255 or int(m[2]) > 255 or int(m[3]) > 65535 or int(m[4] or 0) > 65535:
         raise SystemExit(f'{text!r} is no version number MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.HOTFIX '
-                         '(at most 255.255.65535.65535), e.g. 0.23.0 or 0.26.5.1')
-    return '.'.join(str(int(part)) for part in m.groups() if part is not None)
+                         '(at most 255.255.65535.65535), e.g. 0.23.0 or 0.26.5.1, a pre-release with -experimental')
+    return '.'.join(str(int(part)) for part in m.groups()[:4] if part is not None) + (m[5] or '')
 
 
 def version_of_release(built):
@@ -768,6 +770,7 @@ def build(kit, out, name=None, version=None):
         product, release = release_product(kit, name)
         if version is not None:
             product = product._replace(comments=f'{product.name} {version}, {product.comments}')
+            version = version.partition('-')[0]   # ProductVersion: numbers alone, the ending of a pre-release is no part of it
         version = version or version_of_release(release['built'])
     else:
         product, release = playtest_product(kit, name)

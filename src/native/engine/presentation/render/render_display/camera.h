@@ -275,7 +275,7 @@ static void rdisp_cam_leave(void) {
 static void rdisp_swaps_leave(void) {
     for (unsigned i = rdisp_swap_count; i-- > 0;) {
         rdisp_swap *w = &rdisp_swaps[i];
-        if (InterlockedCompareExchangePointer((void *volatile *)w->slot, w->engine, w->mine) != w->mine) {
+        if (x4ppath_place_change(w->slot, w->mine, w->engine) != w->mine) {
             ++rdisp_foreign;
             rdisp_fail("block_foreign");
         } else {
@@ -327,7 +327,8 @@ static int rdisp_enter(void) {
         fpred_frame(rdisp_s_camera + fpred_shift, rdisp_s_time + fpred_shift);
         wsm_item_pose();
     }
-    int items = rdisp_motion_mode && rdisp_items_valid && (rdisp_s_world != 0 || rahead_count);
+    int items = rdisp_motion_mode && rdisp_items_valid &&
+                (rdisp_s_world != 0 || rahead_count || rdisp_glide_count);
     int camera = rdisp_camera_mode && (rdisp_s_camera != 0 || fpred_leads());
     if (!items && !camera && !rdisp_override_count) {
         return 0;

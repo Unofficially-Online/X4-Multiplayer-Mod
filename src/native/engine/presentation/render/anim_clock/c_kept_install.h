@@ -30,12 +30,16 @@ static unsigned char animc_patched[5];
 
 /* ---- Stubs, install, check, restore ---- */
 
-/* mov rdx,rdi; mov rax,handler; jmp rax (15 bytes): a pick call's stub, the unit as second argument. */
+/* mov rdx,rdi; mov r8,r14; mov rax,handler; jmp rax (18 bytes): a pick call's stub, the unit as second
+ * argument, and as third X4's word that it may pick again. */
 static unsigned animc_write_pick_stub(unsigned char *p, const void *handler) {
     unsigned n = 0;
     p[n++] = 0x48;
     p[n++] = 0x89;
     p[n++] = 0xfa;
+    p[n++] = 0x4d;
+    p[n++] = 0x89;
+    p[n++] = 0xf0;
     p[n++] = 0x48;
     p[n++] = 0xb8;
     memcpy(p + n, &handler, 8);
@@ -51,12 +55,14 @@ static int animc_pick_site_native(unsigned i, unsigned char out[5]) {
     const int32_t rel = (int32_t)((intptr_t)(X4P(ANIMC_PICK)) - (intptr_t)(X4P(animc_pick_sites[i]) + 5));
     out[0] = 0xe8;
     memcpy(out + 1, &rel, 4);
-    /* the unit stays in rdi from 0x1169ded (mov rdi,rcx) through both calls */
-    static const unsigned char keep[3] = {0x48, 0x8b, 0xf9};
-    unsigned char held[3];
+    /* the unit stays in rdi and the fourth argument, a byte, in r14 through both calls (from 0x1169de2 on:
+     * movzx r14d,r9b; movzx r15d,r8b; mov rbx,rdx; mov rdi,rcx) */
+    static const unsigned char keep[14] = {0x45, 0x0f, 0xb6, 0xf1, 0x45, 0x0f, 0xb6,
+                                           0xf8, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0xf9};
+    unsigned char held[14];
     unsigned char now[5];
     return read_local(X4P(animc_pick_sites[i]), now, 5) && !memcmp(now, out, 5) &&
-           read_local(X4P(0x1169dedu), held, 3) && !memcmp(held, keep, 3);
+           read_local(X4P(0x1169de2u), held, 14) && !memcmp(held, keep, 14);
 }
 /* movq r9,xmm1; mov r8,[rax+0x30]; mov rdx,rdi; mov r10,back; push r10; mov rax,animc_advance; jmp rax (36 bytes, no frame) */
 static unsigned animc_write_stub(unsigned char *p, const void *handler, const void *back) {
@@ -234,6 +240,14 @@ static int animc_check(void) {
     }
     return 0;
 }
+/* Parts that turn for ever begin in one row of moments on every PC (perf/sector_owner/loops.rs): it is by this clock that each
+ * round begins where the last one ended. */
+#ifdef X4_RUST_BRIDGE
+void x4sown_loops_arm(void);
+#else
+static void x4sown_loops_arm(void) {
+}
+#endif
 /* gate.anim_clock([rule]): before the snapshot load and the first admitted frame, on the UI thread; 1 armed.
  * local_rule as animc_local_rule. */
 static int animc_arm(int local_rule) {
@@ -264,5 +278,6 @@ static int animc_arm(int local_rule) {
         return 0;
     }
     animc_armed = 1;
+    x4sown_loops_arm();
     return 1;
 }

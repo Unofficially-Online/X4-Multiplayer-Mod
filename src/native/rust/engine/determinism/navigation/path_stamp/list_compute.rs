@@ -71,6 +71,7 @@ pub fn identities_same() -> bool {
 pub fn before_release() {
     c_api::traffic_settle();
     crate::perf::pipe_far::lists::before_release();
+    crate::perf::sector_owner::paused::before_pass();
     STATE.step.listed.set(false);
     STATE.step.open.set(false);
     STATE.step.recorded.set(false);

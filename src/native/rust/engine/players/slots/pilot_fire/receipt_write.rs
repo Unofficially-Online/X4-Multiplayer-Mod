@@ -11,6 +11,8 @@ use super::lease_apply::controller_of;
 use super::object_find::{find, is_class, under};
 use super::state::STATE;
 use super::types::{DOMAIN, GROUP_ID_BYTES, MISSILE_DOMAIN_MIX};
+use crate::perf::sector_owner::shots;
+use crate::players::input::pilot_aim::ship_place_resolve;
 
 /// Bytes of one weapon group (a vector of runtime IDs).
 const GROUP_BYTES: usize = ship::proposed::WEAPON_GROUP_SIZE as usize;
@@ -278,6 +280,12 @@ fn gun_state(gun: Address) -> Option<(u8, u64, u32)> {
     Some((active, last_bits, magazine))
 }
 
+/// The guns and launchers of slot `i` (0-based) are compared in this step: not while one PC works its place out for all.
+fn compared(i: usize) -> bool {
+    let s = c_api::slot_at(i as u32);
+    !c_api::slot_resolved(s) || shots::guns_compared(c_api::slot_object(s))
+}
+
 /// The leased guns' fold and firing count; None when a gun could not be read (the receipt fails).
 fn guns_fold(now: Option<f64>) -> Option<(u64, u32)> {
     let mut fold = 0u64;
@@ -285,6 +293,11 @@ fn guns_fold(now: Option<f64>) -> Option<(u64, u32)> {
     let mut i = 0;
     while i < c_api::slot_count() as usize {
         let f = &STATE.slots[i];
+        let compared = compared(i);
+        ship_place_resolve::note(i, c_api::issued(), compared);
+        if !compared {
+            shots::guns_left_out();
+        }
         let mut refilled = [Address::NULL; SEEN_GUNS];
         let mut refilled_count = 0usize;
         let mut g = 0;
@@ -298,6 +311,9 @@ fn guns_fold(now: Option<f64>) -> Option<(u64, u32)> {
             }
             if let Some(now) = now {
                 refill_once(i, runtime, object, now, &mut refilled, &mut refilled_count);
+            }
+            if !compared {
+                continue;
             }
             let Some((active, last_bits, magazine)) = gun_state(object) else {
                 STATE.stage.set(CText::of(c"receipt"));
@@ -335,12 +351,17 @@ fn guns_fold(now: Option<f64>) -> Option<(u64, u32)> {
     Some((fold, firing))
 }
 
-/// The missiles' part of the fold: per slot shooting, target, launchers.
+/// The missiles' part of the fold: per slot shooting, target, launchers. Nothing for a slot that is not compared: which
+/// missile its launchers hold, and whether the target is there, only the owner of its place knows.
 fn missiles_fold() -> u64 {
     let mut fold = 0u64;
     let mut i = 0;
     while c_api::replay_missiles() && i < c_api::slot_count() as usize {
         let m = &STATE.missiles[i];
+        if !compared(i) {
+            i += 1;
+            continue;
+        }
         let shooting = m.shooting.get();
         let target = if shooting != 0 { m.target.get() } else { 0 };
         let seed = lockstep::seed(
@@ -380,7 +401,8 @@ pub fn frame_text(row: &mut Row) -> bool {
     while !row.is_empty() && row.fits() && c_api::replay_missiles() && i < c_api::slot_count() as usize {
         row.append_text(if i > 0 { "/" } else { ":M" });
         let m = &STATE.missiles[i];
-        row.append_uint(m.shooting.get()).append_text(".").append_uint(m.count.get());
+        let [shooting, count] = if compared(i) { [m.shooting.get(), m.count.get()] } else { [0; 2] };
+        row.append_uint(shooting).append_text(".").append_uint(count);
         i += 1;
     }
     true

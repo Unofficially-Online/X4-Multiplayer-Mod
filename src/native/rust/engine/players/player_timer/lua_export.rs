@@ -5,8 +5,8 @@ use super::c_api;
 use super::status_write::status;
 use super::timer_arm::arm;
 
-/// Bytes of the status row's buffer. MEASURED: in games of up to 12,000 steps the row filled 469 of 512; one that is cut is an
-/// error row in the log.
+/// Bytes of the status row's buffer. MEASURED: the row filled 469 of 512 in games of up to 12,000 steps (kit 0562), and with five
+/// more numbers (kit 0563) it was cut from step 37 on, which is an error row in the log.
 const STATUS_BYTES: usize = 2048;
 
 /// gate.player_timer(): arming, before the first admitted frame; 1 armed.
@@ -42,7 +42,7 @@ mod tests {
         let mut row = x4::Row::begin(&mut out);
         status_write::timer(&mut row);
         fleet_pass::written(&mut row);
-        memory_pass::written(&mut row);
+        memory_pass::written(&mut row, [0; 5]);
         let length = row.finish();
         let numbers = out[..length].iter().filter(|&&letter| letter == b'=').count();
         assert!(numbers > 30, "{numbers}: the row is not whole");

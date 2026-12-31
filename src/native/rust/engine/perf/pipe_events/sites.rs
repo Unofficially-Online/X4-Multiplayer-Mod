@@ -16,6 +16,7 @@ use x4::{Address, Cell, Row, guard, image, mem, tls};
 
 use super::queue::{self, Call, Kind};
 use super::{apply, schedule, ui_delivery, wrong_thread};
+use crate::perf::v3_events::touches;
 
 /// PostEvent (source, event, time in the third register, immediate).
 pub(super) type Post = extern "C" fn(usize, usize, f64, u8) -> usize;
@@ -524,7 +525,11 @@ pub(super) fn flush_now() {
 
 /// Asked by the owner of FlushCommandQueue's entry before its own rule. True: done here. A scope never applies
 /// X4's pending commands (the main thread does, at its next event call); the MoveWorker does it under the lock.
+/// While the path pass is out nobody does (`pass_out`).
 pub(crate) fn flush(original: extern "C" fn()) -> bool {
+    if super::pass_holds() {
+        return true;
+    }
     if !super::owns() || !super::contended() {
         return false;
     }
@@ -603,6 +608,7 @@ fn hand_over(site: Site, call: impl Fn() -> Call, run: impl Fn() -> usize) -> us
 
 /// PostEvent.
 extern "C" fn on_post(source: usize, event: usize, time: f64, immediate: u8) -> usize {
+    touches::posts(source);
     hand_over(
         Site::Post,
         || Call::new(Kind::Post, source, apply::event_type(event)).event(event, time, immediate != 0),
@@ -612,6 +618,7 @@ extern "C" fn on_post(source: usize, event: usize, time: f64, immediate: u8) -> 
 
 /// PostEventDeferred: thread-safe in X4, but its order would be the threads'.
 extern "C" fn on_defer(source: usize, event: usize, time: f64) {
+    touches::posts(source);
     let run = || original::<Defer>(Site::Defer)(source, event, time);
     if event == 0 || queue::mine().is_none() {
         // Legal from every thread: never reported.
@@ -629,6 +636,7 @@ extern "C" fn on_defer(source: usize, event: usize, time: f64) {
 
 /// The deferred cancel, as `on_defer`.
 extern "C" fn on_defer_cancel(source: usize, kind: usize, c: usize, d: usize) -> usize {
+    touches::cancels(source);
     let run = || original::<Raw>(Site::DeferCancel)(source, kind, c, d);
     if queue::mine().is_none() {
         return run();
@@ -652,6 +660,7 @@ extern "C" fn on_deliver(source: usize, event: usize, time: f64) {
 
 /// CancelPendingEvents.
 extern "C" fn on_cancel(source: usize, kind: usize, time: f64, home: f64) -> usize {
+    touches::cancels(source);
     hand_over(
         Site::Cancel,
         || Call { time, ..Call::new(Kind::Cancel, source, kind as u32) },
@@ -661,6 +670,7 @@ extern "C" fn on_cancel(source: usize, kind: usize, time: f64, home: f64) -> usi
 
 /// A component leaves the schedule.
 extern "C" fn on_unlink(source: usize, b: usize, c: usize, d: usize) -> usize {
+    touches::cancels(source);
     hand_over(
         Site::Unlink,
         || Call::new(Kind::Unlink, source, 0),

@@ -52,6 +52,18 @@ pub fn capture_rvas(skip: u32, out: &mut [u32]) -> usize {
     image_rvas(&raw[..found], out)
 }
 
+/// The window of `capture_whole`: as far as the walk itself goes (UNWIND_DEPTH, 128).
+pub const WINDOW_WHOLE: usize = 126;
+
+/// As `capture_rvas`, for a question the outermost frames may answer: the window is `WINDOW_WHOLE`, and a frame of the
+/// gate's own counts in it as X4's do. The count, and how many frames there were before X4's were picked out.
+#[inline(always)]
+pub fn capture_whole(skip: u32, out: &mut [u32; WINDOW_WHOLE]) -> (usize, usize) {
+    let mut raw = [core::ptr::null_mut::<c_void>(); WINDOW_WHOLE];
+    let found = capture(skip, &mut raw);
+    (image_rvas(&raw[..found], out), found)
+}
+
 /// unwind_capture of `window` frames (at most WINDOW_MAX) when the image is known (none otherwise), `skip` frames
 /// above the caller left out; the frames with image <= frame < X4P(end900) as 9.00 RVAs (X4R) into `out`, innermost
 /// first, until `out` is full; the count (view_scenes' ask rows: their X4 frames below the code's end).

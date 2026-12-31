@@ -35,6 +35,7 @@
 #define TZ_LOCK X4_RVA_ZONE_TEMP_PENDING_LOCK
 /* g_ComponentViewCacheIndex: the published view the jobs read */
 #define TZ_VIEW X4_RVA_COMPONENT_VIEW_CACHE_INDEX
+#define TZ_VIEW_LATEST X4_RVA_COMPONENT_VIEW_CACHE_LATEST_INDEX
 #define TZ_PATH_CREATE 0xe910a6u /* return addresses of the four request calls */
 #define TZ_PATH_FIND 0xe91241u
 #define TZ_SWITCH_CREATE 0xe890a6u
@@ -108,7 +109,7 @@ typedef struct {
 typedef struct {
     uint64_t sector;
     uint32_t position[3];
-    uint32_t pad;
+    uint32_t owned; /* 1: a sweep found its sector with an owner while it was here */
     int64_t zone;
 } tz_record_t;
 /* A thread's TLS game time and random word, kept around a call made in the jobs' context. */

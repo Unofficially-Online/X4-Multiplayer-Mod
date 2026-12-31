@@ -67,7 +67,10 @@ static int64_t *tz_find_run(tz_find_fn original, uintptr_t ret, void *sector, in
             return out;
         }
     }
-    int64_t *result = original(sector, out, position, create);
+    const int apart = create && tz_request_site(tz_site(ret)) && InterlockedCompareExchange(&tz_active, 0, 0) &&
+                      path_thread_class() != PATH_THREAD_PASS;
+    int64_t *result = apart ? tz_ask_apart(original, sector, out, position)
+                            : original(sector, out, position, create);
     if (!InterlockedCompareExchange(&tz_active, 0, 0)) {
         return result;
     }
@@ -163,6 +166,7 @@ static int tz_arm(int mode, unsigned options) {
     tz_near = 0;     /* and without 'near'; tz_near_arm likewise */
     tz_record_clear();
     tz_record_reset(); /* and without the record; tz_record_arm likewise */
+    InterlockedExchange(&tz_apart_count, 0);
     memcpy(&tz_original_word, X4P(TZ_FIND), 8);
     tz_patched_word = tz_original_word;
     unsigned char *patch = (unsigned char *)&tz_patched_word;
@@ -231,6 +235,7 @@ static void tz_restore(void) {
     InterlockedExchange(&tz_active, 0);
     tz_pending_clear();
     tz_record_clear(); /* the record's zones give their references back */
+    InterlockedExchange(&tz_apart_count, 0);
     tz_record = 0;
     tz_unpark(); /* a slot changed meanwhile stays as it is */
     if (!tz_installed) {

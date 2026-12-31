@@ -28,17 +28,19 @@ fn write_what(what: &mut [u8], text: &str) {
 fn apply_question(slot: u32, data: &[u8], what: &mut [u8]) {
     let mut row = Row::begin(what);
     if data[0] != HAVE {
-        let mut key = [0u8; 8];
-        let mut alike = [0u8; 4];
-        key.copy_from_slice(&data[2..10]);
-        alike.copy_from_slice(&data[10..2 + REF]);
-        let name = Name { key: u64::from_le_bytes(key), alike: u32::from_le_bytes(alike) };
+        let name = Name::from_reference(data[2..2 + REF].try_into().expect("a question's shape is checked"));
         let talk = matches!(data[0], ASK_TALK | ASK_PERSON);
         let (id, have) = match data[0] {
             ASK_PERSON => sends_push::asked_person(slot, data[1], &data[2..]),
             // An offer without its person here is not to be accepted.
             ASK_OFFER if !STATE.offer_person.get() => {
                 sends_push::give(slot, data[1], NO);
+                (0, NO)
+            }
+            // An offer that holds something else here: every PC would play a mission of its own.
+            ASK_OFFER if data[2 + REF..] != names_find::content(name).to_le_bytes() => {
+                sends_push::give(slot, data[1], NO);
+                row.append_text("other content ");
                 (0, NO)
             }
             ASK_HANDOVER if !persons_hand::all_here(&data[2 + REF..]) => {

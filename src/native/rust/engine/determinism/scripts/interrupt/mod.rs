@@ -13,3 +13,5 @@ mod range_observe;
 mod sample_begin;
 mod state;
 mod types;
+
+pub(crate) use event_observe::hand_to_script;

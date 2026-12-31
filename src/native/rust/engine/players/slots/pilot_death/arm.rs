@@ -5,6 +5,7 @@ use x4::{Address, CText, Ordering};
 
 use super::c_api;
 use super::pins_verify::pins;
+use super::scan;
 use super::state::STATE;
 use super::suit_state;
 use super::types::{CREATING, TICK_MAX};
@@ -19,6 +20,7 @@ pub fn arm(delay: u32, suit: i32) -> bool {
         if !pins() {
             return c_api::arm_refuse_pin(CText::of(c"pins_death")) != 0;
         }
+        scan::body_look();
         suit_state::kit_use_image();
         suit_state::suit_use_image();
     }

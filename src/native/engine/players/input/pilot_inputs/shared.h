@@ -146,6 +146,7 @@ static int rid_ui_move_here(void) {
 #if !defined(X4MP_RUST_PILOT_INPUTS) || !defined(X4MP_RUST_PILOT_NATIVE)
 static int uirep_pass(uint64_t tick);
 static int uirep_frame(uint64_t tick, const char **why);
+static int uics_arrivals_go(const char **why); /* presentation/ui/menus/ui_compslot/decide.h */
 static void uirep_restore(void);
 #endif
 #ifndef X4MP_RUST_UI_REPLAY

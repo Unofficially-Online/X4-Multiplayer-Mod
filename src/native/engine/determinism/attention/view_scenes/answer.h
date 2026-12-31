@@ -12,10 +12,12 @@ static void *vsc_lazy_scene(void *sector) {
     }
     void *point = NULL;
     unsigned view = 0;
-    for (unsigned i = 0; !point && i < view_count && i < VIEW_MAX; i++) {
-        void *const candidate = x4_component_pointer(view_points[i]);
-        if (vsc_read_ok(candidate, view_ids[i]) && rc_ancestor(candidate, 0x58) == sector) {
-            point = candidate;
+    void *points[VIEW_MAX];
+    uint64_t ids[VIEW_MAX];
+    const unsigned count = vsc_holders(points, ids);
+    for (unsigned i = 0; !point && i < count; i++) {
+        if (vsc_read_ok(points[i], ids[i]) && rc_ancestor(points[i], 0x58) == sector) {
+            point = points[i];
             view = i;
         }
     }
@@ -28,8 +30,8 @@ static void *vsc_lazy_scene(void *sector) {
         return NULL;
     }
     int free = 0;
-    const unsigned k = vsc_first_free(sector, stats.issued, &free);
-    if (k == VSC_ENTRIES) {
+    unsigned k = vsc_first_free(sector, stats.issued, &free);
+    if (k == VSC_ENTRIES && (k = vsc_last_free(stats.issued, &free)) == VSC_ENTRIES) {
         return NULL;
     }
     vsc_entry_t *const e = &vsc_entries[k];
@@ -112,9 +114,11 @@ static int vsc_a_keeps_sector(void *sector) {
     if (!now || rc_ancestor(now, 0x58) != sector) {
         return 0;
     }
-    for (unsigned i = 0; i < view_count && i < VIEW_MAX; i++) {
-        if (vsc_read_ok(x4_component_pointer(view_points[i]), view_ids[i]) &&
-            rc_ancestor(x4_component_pointer(view_points[i]), 0x58) == sector) {
+    void *points[VIEW_MAX];
+    uint64_t ids[VIEW_MAX];
+    const unsigned count = vsc_holders(points, ids);
+    for (unsigned i = 0; i < count; i++) {
+        if (vsc_read_ok(points[i], ids[i]) && rc_ancestor(points[i], 0x58) == sector) {
             return 1;
         }
     }
@@ -167,7 +171,7 @@ static void *vsc_answer(void *zone, vsc_zone_fn native) {
 static void *vsc_scene_of(void *zone) {
     void *const sector = zone ? rc_ancestor(zone, 0x58) : NULL;
     if (!sector) {
-        return NULL;
+        return x4sown_ride_scene(zone);
     }
     for (unsigned k = 0; k < VSC_ENTRIES; k++) {
         if (vsc_entries[k].sector == sector) {
@@ -190,6 +194,10 @@ static void *vsc_zone_scene(void *zone) {
     return vsc_answer(zone, vsc_zone_native ? vsc_zone_native : (vsc_zone_fn)(void *)(X4P(VSC_ZONE)));
 }
 static void *vsc_highway_scene(void *zone) {
-    return vsc_answer(zone,
-                      vsc_highway_native ? vsc_highway_native : (vsc_zone_fn)(void *)(X4P(VSC_HIGHWAY)));
+    const vsc_zone_fn native = vsc_highway_native ? vsc_highway_native : (vsc_zone_fn)(void *)(X4P(VSC_HIGHWAY));
+    void *scene = NULL;
+    if (InterlockedCompareExchange(&vsc_active, 0, 0) && x4sown_ride_answer(zone, native, &scene)) {
+        return scene;
+    }
+    return vsc_answer(zone, native);
 }

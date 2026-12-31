@@ -297,6 +297,12 @@ function's entry, must agree with its owner first)
                                                                                                                   seat goes on (hwp_park)
   0xeb09a4
   0xeb1048
+  0x5f070e   a ship X4 puts into a tunnel itself (0x5f06b0):  determinism/navigation/highway_players/tunnel_rider.rs  call re-pointed (own page near the
+             whose spot it comes to, 0x9fc6f0                 (Rust alone; on with the rules above)            image): what steers the ship of
+                                                                                                                  that highway's player along the way
+  0x5efa70   a tunnel gets a ship of X4's own (0x5f06b0),      determinism/navigation/highway_players/tunnel_fills.rs  calls re-pointed (own page near the
+  0x5f01ed   as it opens and later                            (Rust alone; on with the rules above)            image): none while the sector stands
+                                                                                                                  between hand-over and opening
   0x6d0f19   a ship's travel drive routines: start 0x6d8bf0     players/slots/pilot_travel.h ptrv_    call / jmp / je re-pointed (own
   0xbe4182   (the StartTravelMode event's je, ForceStartTravel   rule_* (native_gate_pilot_       page near the image, jmp [rip]
   0x6d0f36   ModeAction), stop 0x6d9190 (the StopTravelMode      travel, every client)            to the rule): a seated slot
@@ -838,7 +844,9 @@ tick). Mirrors: tools/dev/native_gate_inputs_core.lua K.KIND, tools/dev/native_g
                   (native_gate_join_core.lua)                      HANDOVER/ABORT in an absent slot's relay stand-in blob,
                                                                    SAVED/FAILED in a saving client's own blob
   0x4e  navmesh   determinism/navigation/nav_mesh.h (native_gate_nav_mesh_      build report (4 bytes: u32 little endian, the take tick
-                  release 'agreed')                                of the build this client has done; only while one waits)
+                  release 'agreed')                                of the build this client has done; only while one waits;
+                                                                   with sector loading the step it is through with, always,
+                                                                   the highest bit set while it has a plan in hand)
   0x4f  octree    determinism/navigation/nav_octree.h ('agreed')                 build report (20 bytes)
   0x50  orders    native_gate_player_orders                        player orders v1 (alone: legacy form)
   0x53  stock     players/input/pilot_stock.h                           stock piloting record (version byte 3)

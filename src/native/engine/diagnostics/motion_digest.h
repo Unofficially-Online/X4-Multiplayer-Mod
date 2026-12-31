@@ -39,7 +39,7 @@ typedef struct {
     uint32_t type, ctl, flags, count; /* count: a marker row's children */
     uint32_t words
             [18]; /* six vectors' x/y/z bits; a dock controller: its state's 64-bit hash in words[0..1] */
-    uint64_t aux; /* a docked row: its bay's platform hash (0 otherwise) */
+    uint64_t aux; /* a docked row: its bay's platform hash; a ship that flies by a formula: its clock's (0 otherwise) */
     uint64_t hash;
 } mdg_row;
 typedef struct {
@@ -117,7 +117,7 @@ static uint64_t mdg_row_hash(const mdg_row *r) {
     for (unsigned i = 0; i < 18; i += 2) {
         h = mdg_mix(h, (uint64_t)r->words[i] | (uint64_t)r->words[i + 1] << 32);
     }
-    if (r->flags & MDG_FLAG_DOCKED) {
+    if ((r->flags & MDG_FLAG_DOCKED) || mdg_by_formula(r->ctl)) {
         h = mdg_mix(h, r->aux);
     }
     return h;
@@ -219,6 +219,7 @@ typedef struct {
     mdg_walk *out; /* whose rows it writes */
     uint64_t space;
     unsigned flags, children, ships, dock_children, dock_capped;
+    int no_docks; /* near, but its sector had an owner once: what lies in docks there was not compared since */
 } mdg_space_walk;
 /* One ship's row: space is the near space's key, or a docked ship's bay key (with its platform hash). */
 static int mdg_ship_row(mdg_space_walk *w, unsigned char *ship, uint64_t runtime, uint32_t type,
@@ -260,6 +261,20 @@ static int mdg_ship_row(mdg_space_walk *w, unsigned char *ship, uint64_t runtime
         }
     }
     return 1;
+}
+#ifdef X4_RUST_BRIDGE
+extern int x4sown_left_out(uint64_t key);
+extern int32_t x4sown_near_left_out(uintptr_t space);
+extern int32_t x4sown_object_left_out(uintptr_t object);
+#endif
+/* The sector `space` lies in had an owner, or has one (perf/sector_owner). */
+static int mdg_was_owned(unsigned char *space) {
+#ifdef X4_RUST_BRIDGE
+    return x4sown_object_left_out((uintptr_t)space) != 0;
+#else
+    (void)space;
+    return 0;
+#endif
 }
 #include "x4/diagnostics/motion_spaces.h"
 static int mdg_alloc_walk(mdg_walk *o) {
@@ -303,6 +318,11 @@ static unsigned char *mdg_near_tasks(void) {
         if (!space) {
             continue;
         }
+#ifdef X4_RUST_BRIDGE
+        if (x4sown_near_left_out((uintptr_t)space)) { /* a script put the player into a sector that has an owner still */
+            continue;
+        }
+#endif
         unsigned seen = 0;
         for (unsigned j = 0; j < nheld; j++) {
             seen |= held[j] == space;
@@ -332,6 +352,11 @@ static void mdg_tasks_make(uint64_t tick) {
         mdg_list_build(galaxy, tick);
     }
     for (unsigned i = (unsigned)(tick % MDG_PERIOD); i < mdg.nentries; i += MDG_PERIOD) {
+#ifdef X4_RUST_BRIDGE
+        if (x4sown_left_out(mdg.entries[i].key)) { /* one PC decides for it (perf/sector_owner) */
+            continue;
+        }
+#endif
         mdg.tasks[mdg.ntasks++] = (mdg_task){NULL, mdg.entries[i].runtime, mdg.entries[i].key};
     }
 }
@@ -534,6 +559,16 @@ static int mdg_frame(uint64_t tick, char *out, size_t capacity) {
     return mdg_finish(tick, out, capacity);
 }
 #include "x4/diagnostics/motion_pins.h"
+/* Of the sectors and highways in the list, those whose ships are left out now. The same on every PC. */
+static unsigned mdg_entries_out(void) {
+    unsigned n = 0;
+#ifdef X4_RUST_BRIDGE
+    for (unsigned i = 0; i < mdg.nentries; i++) {
+        n += x4sown_left_out(mdg.entries[i].key) != 0;
+    }
+#endif
+    return n;
+}
 static uint64_t mdg_near_average(void) {
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency(&frequency);
@@ -548,16 +583,16 @@ static int mdg_status(char *out, size_t capacity) {
             "children=%u entries=%u "
             "period=%u us=%llu max_us=%llu avg_us=%llu capped=%llu nokey=%llu unread=%llu "
             "unknown=%llu overflows=%llu galaxy_missing=%u "
-            "docked=%u dock_capped=%llu bays=%llu bays_read=%llu dock_children=%llu near_avg_us=%llu",
+            "docked=%u dock_capped=%llu out=%u bays=%llu bays_read=%llu dock_children=%llu near_avg_us=%llu",
             mdg.armed, mdg_stage, (unsigned long long)mdg.calls, (unsigned long long)mdg.last_tick,
             (unsigned long long)mdg.last_hash, mdg.last_near, mdg.last_slice, mdg.last_spaces,
             mdg.last_children, mdg.nentries, MDG_PERIOD, (unsigned long long)mdg.us,
             (unsigned long long)mdg.max_us, (unsigned long long)(mdg.calls ? mdg.sum_us / mdg.calls : 0),
             (unsigned long long)mdg.capped, (unsigned long long)mdg.nokey, (unsigned long long)mdg.unread,
             (unsigned long long)mdg.unknown, (unsigned long long)mdg.overflows, mdg.galaxy_missing,
-            mdg.last_docked, (unsigned long long)mdg.dock_capped, (unsigned long long)mdg.bays,
-            (unsigned long long)mdg.bays_read, (unsigned long long)mdg.dock_children,
-            (unsigned long long)mdg_near_average());
+            mdg.last_docked, (unsigned long long)mdg.dock_capped, mdg_entries_out(),
+            (unsigned long long)mdg.bays, (unsigned long long)mdg.bays_read,
+            (unsigned long long)mdg.dock_children, (unsigned long long)mdg_near_average());
     if (!mdg.index || n < 0 || (size_t)n >= capacity) {
         return n;
     }
@@ -586,8 +621,8 @@ static size_t mdg_raw_rows(const mdg_step *s, uint64_t t, char *out, size_t capa
         }
         at += (size_t)n;
         at += (size_t)hex_words(out + at, capacity - at, r->words, 18);
-        if (r->flags & (MDG_FLAG_DOCKED | MDG_FLAG_OTHER)) {
-            /* a docked row: its bay's platform hash; a watch's OTHER row: the reference */
+        if ((r->flags & (MDG_FLAG_DOCKED | MDG_FLAG_OTHER)) || mdg_by_formula(r->ctl)) {
+            /* a docked row: its bay's platform hash; a watch's OTHER row: the reference; a formula's clock */
             n = snprintf(out + at, capacity - at, " aux=%016llx", (unsigned long long)r->aux);
             if (n < 0 || (size_t)n + 2u >= capacity - at) {
                 out[at] = 0;

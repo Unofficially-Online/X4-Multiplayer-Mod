@@ -49,10 +49,11 @@ impl Turn {
         let mut waited = None;
         if !self.try_take(me) {
             let start = os::now_ns();
+            let limit = crate::perf::helpers::spin_limit(256);
             let mut spins = 0u32;
             while !self.try_take(me) {
                 spins = spins.wrapping_add(1);
-                if spins.is_multiple_of(256) {
+                if limit == 0 || spins.is_multiple_of(limit) {
                     thread::switch_to_thread();
                 } else {
                     thread::yield_processor();

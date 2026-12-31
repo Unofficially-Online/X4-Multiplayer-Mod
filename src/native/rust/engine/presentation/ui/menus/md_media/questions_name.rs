@@ -30,8 +30,8 @@ fn number_of(time: f64, scope: u32, caller: u64, taken: &[u32]) -> u32 {
     }
 }
 
-/// The picture that has just started gets its number.
-pub fn give(picture: &Picture) {
+/// The picture that has just started gets its number; `caller`: who calls, when that was told (`questions_told`).
+pub fn give(picture: &Picture, caller: Option<u64>) {
     let Some(at) = STATE.pictures.iter().position(|p| core::ptr::eq(p, picture)) else {
         return;
     };
@@ -41,7 +41,8 @@ pub fn give(picture: &Picture) {
             *own = NUMBERS.at(i);
         }
     }
-    let caller = super::x4_needs::actor(picture.note.get()).map_or(0, |id| c_api::portable_of(id));
+    let own = || super::x4_needs::actor(picture.note.get()).map_or(0, |id| c_api::portable_of(id));
+    let caller = caller.unwrap_or_else(own);
     let time = c_api::now().unwrap_or(0.0);
     NUMBERS.set_at(at, number_of(time, u32::from(picture.scope.get()), caller, &taken));
 }

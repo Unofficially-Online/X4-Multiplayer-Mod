@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use x4::{Cell, Row, perf_hooks};
 
+use super::asked;
 use super::message::Message;
 use super::world::{self, End};
 use crate::players::slots::pilot_death;
@@ -90,6 +91,7 @@ pub(crate) fn step(me: u32, there: u8, now: u64, push: Option<Push<'_>>) {
         HELD.set_at(at, runtime);
         let Some((ship, runtime)) = ship else { continue };
         world::hold(ship);
+        asked::stands();
         if player == me {
             down = world::is_down(ship, runtime);
         }
@@ -168,6 +170,12 @@ pub(crate) fn lift() {
     HELD.fill(0);
 }
 
+/// The gate stops: no floor of ours is left, and X4 has its function back.
+pub(crate) fn restore() -> bool {
+    lift();
+    asked::restore()
+}
+
 /// A new world: no floor of ours is in it, nothing is told.
 pub(crate) fn forget() {
     HELD.fill(0);
@@ -186,6 +194,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     for count in COUNTS.get() {
         row.append_text("/").append_u64(count);
     }
+    asked::fields(row);
 }
 
 /// What session/join asks before X4 writes a save.

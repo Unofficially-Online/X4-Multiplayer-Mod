@@ -27,6 +27,7 @@ mod wide_sample;
 mod wide_write;
 mod x4_needs;
 
+pub use blocks_apply::engines_block;
 pub use frame_sample::step_point;
 #[cfg(test)]
 pub(crate) use samples_ring::switch as ring_switch;

@@ -13,24 +13,21 @@ use x4::patch::{self, CodePage};
 use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, mem};
 
-use super::bank::Bank;
+use super::bank::{self, Bank};
 use super::{exchange, watch};
 use crate::determinism::creation::id_maps::x4_needs::BANK_BYTES;
 use crate::determinism::navigation::nav_local_hold;
-use crate::perf::fight_move::batch;
+use crate::perf::{fight_move::batch, sector_owner::numbers};
 use crate::players::factions::faction_present;
 
 /// X4's lists: orders and what shares their numbers, accounts.
-pub(super) static LISTS: [&Global; 2] = [&order_registry::global::INSTANCE, &account_table::global::INSTANCE];
+pub(crate) static LISTS: [&Global; 2] = [&order_registry::global::INSTANCE, &account_table::global::INSTANCE];
 /// The place of the first in what is kept for each.
-pub(super) const ORDERS: usize = 0;
+pub(crate) const ORDERS: usize = 0;
 /// That of the second.
 pub(super) const ACCOUNTS: usize = 1;
 /// A list's critical section.
-pub(super) const LOCK: usize = 0x10;
-
-/// This PC's own numbers in each.
-static BANKS: [Bank; 2] = [const { Bank::new() }; 2];
+pub(crate) const LOCK: usize = 0x10;
 
 /// How often a page asked for the offers of an exchange.
 static PAGES: AtomicU64 = AtomicU64::new(0);
@@ -198,28 +195,34 @@ fn original(i: usize) -> Address {
 }
 
 /// Which of the lists `map` is; None: another one of X4's.
-fn list_of(map: Address) -> Option<usize> {
+pub(crate) fn list_of(map: Address) -> Option<usize> {
     LISTS.iter().position(|list| image::load_global(list) == map)
 }
 
 /// Memory for a bank, from X4; 0: none.
-pub(super) fn new_bank() -> usize {
+pub(crate) fn new_bank() -> usize {
     memory::function::ALLOCATE.as_c_fn::<AllocateFn>()(BANK_BYTES, 0, 0, 0, 16)
 }
 
 /// This thread draws or runs a page: no other PC does the same in this step. What an apply does, and what the gate's
-/// own frame asks for, is the simulation's.
+/// own frame asks for, is the simulation's. Asked inside the list's lock, so by the plain name of the thread: nobody
+/// waits for a turn there.
 fn is_look() -> bool {
     if exchange::is_open() || gate::on_hud_thread() {
         return true;
     }
-    nav_local_hold::own_phase() && !(gate::on_frame_thread() && faction_present::step_works())
+    nav_local_hold::own_phase() && !(gate::is_frame_thread() && faction_present::step_works())
 }
 
 /// A step runs, and this thread neither runs it nor moves ships for it: nobody but a look is known to want a number there,
-/// and `is_look` did not know this one.
+/// and `is_look` did not know this one. Asked inside the same lock.
 fn is_elsewhere() -> bool {
-    gate::boot_phase() == 3 && !gate::on_frame_thread() && !batch::participating()
+    gate::boot_phase() == 3 && !gate::is_frame_thread() && !batch::participating()
+}
+
+/// This PC's own numbers in the list `list`: those of looks and those of owned sectors.
+fn bank_in(list: usize) -> &'static Bank {
+    &numbers::own(list).bank
 }
 
 /// The own bank is in the list `list` at `map`, and has a free number. Under the list's lock.
@@ -227,18 +230,22 @@ fn is_ready(list: usize, map: Address) -> bool {
     if LEFT.load(Relaxed) {
         return false;
     }
-    let bank = &BANKS[list];
+    let bank = bank_in(list);
     if !bank.is_in(map) && list == ORDERS {
         exchange::forget(); // their numbers were of a bank that is gone
     }
     bank.put_in(map, new_bank) && bank.has_free()
 }
 
-/// Before an insert X4 makes sure that the list has free numbers, and adds a bank when it has few. A look never makes the
-/// shared list longer; it makes sure of the own one.
-extern "C" fn grow(map: Address) -> u8 {
+/// Before an insert X4 makes sure that the list has free numbers, and adds a bank when it has few. Owned work and a look
+/// never make the shared list longer; they make sure of the own one.
+pub(crate) extern "C" fn grow(map: Address) -> u8 {
+    let list = list_of(map);
+    if list.is_some_and(|list| numbers::has_one(list, map)) {
+        return 1;
+    }
     if super::is_on()
-        && let Some(list) = list_of(map).filter(|_| is_look())
+        && let Some(list) = list.filter(|_| is_look())
     {
         if is_ready(list, map) {
             return 1;
@@ -248,22 +255,27 @@ extern "C" fn grow(map: Address) -> u8 {
     original(GROW).as_c_fn::<GrowFn>().expect("grow")(map)
 }
 
-/// X4 gives `object` the number at `place`, the first free one of the shared list; a look gets an own one.
-extern "C" fn take(map: Address, object: usize, number: u32, place: usize) -> u64 {
+/// X4 gives `object` the number at `place`, the first free one of the shared list; owned work and a look get an own one.
+pub(crate) extern "C" fn take(map: Address, object: usize, number: u32, place: usize) -> u64 {
     let insert = original(TAKE).as_c_fn::<TakeFn>().expect("take");
     let Some(list) = list_of(map) else {
         return insert(map, object, number, place);
     };
+    let own =
+        |number: u32, place: &bank::Place| insert(map, object, number, core::ptr::from_ref(place) as usize);
+    if let Some(handle) = numbers::take(list, map, object, own) {
+        return handle;
+    }
     let look = is_look();
-    if look && super::is_on() {
-        let own = BANKS[list]
-            .take(map, |number, place| insert(map, object, number, core::ptr::from_ref(place) as usize));
-        if let Some(handle) = own {
-            watch::own_taken(handle, exchange::is_open());
-            return handle;
-        }
+    if look
+        && super::is_on()
+        && let Some(handle) = bank_in(list).take(map, own)
+    {
+        watch::own_taken(handle, exchange::is_open());
+        return handle;
     }
     let handle = insert(map, object, number, place);
+    numbers::given(list, handle);
     watch::shared(list, watch::TAKEN, handle, look);
     if !look && is_elsewhere() {
         watch::elsewhere(handle);
@@ -271,20 +283,21 @@ extern "C" fn take(map: Address, object: usize, number: u32, place: usize) -> u6
     handle
 }
 
-/// An object gives its number back: to the list it came from, whoever does it.
-extern "C" fn remove(map: Address, handle: u64) -> u8 {
+/// An object gives its number back: to the list it came from, whoever does it. A shared one is laid aside while sectors
+/// have owners: it is back in its list when every PC has told it.
+pub(crate) extern "C" fn remove(map: Address, handle: u64) -> u8 {
     let remove = original(REMOVE).as_c_fn::<RemoveFn>().expect("remove");
     let Some(list) = list_of(map) else {
         return remove(map, handle);
     };
+    let aside = numbers::lays_aside(list);
     X4Lock::at(map.offset(LOCK)).plain(|| {
-        if let Some(removed) = BANKS[list].give_back(map, handle, || remove(map, handle)) {
-            watch::own_given();
-            return removed;
-        }
-        let removed = remove(map, handle);
-        if removed != 0 {
-            watch::shared(list, watch::GIVEN, handle, is_look());
+        let removed = numbers::own(list).give_back(map, handle, aside, || remove(map, handle));
+        match (removed != 0, bank::is_own(handle), is_look()) {
+            (false, ..) | (_, true, false) => {}
+            (_, true, true) => watch::own_given(),
+            (_, _, look) if !aside => watch::shared(list, watch::GIVEN, handle, look),
+            (.., look) => watch::by_look(watch::GIVEN, handle, look),
         }
         removed
     })
@@ -316,10 +329,11 @@ pub(super) fn leave() {
         remove(orders, number);
     });
     exchange::forget();
-    for ((list, bank), left) in LISTS.iter().zip(&BANKS).zip(&OWN_LEFT) {
-        let map = image::load_global(list);
+    for (list, at) in LISTS.iter().enumerate() {
+        let map = image::load_global(at);
         if !map.is_null() {
-            left.store(X4Lock::at(map.offset(LOCK)).plain(|| bank.take_out(map)).into(), Relaxed);
+            let used = X4Lock::at(map.offset(LOCK)).plain(|| bank_in(list).take_out(map));
+            OWN_LEFT[list].store(used.into(), Relaxed);
         }
     }
 }

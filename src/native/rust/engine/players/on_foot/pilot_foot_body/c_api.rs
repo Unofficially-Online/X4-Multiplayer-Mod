@@ -133,6 +133,11 @@ pub fn slot_page() -> Option<CodePage<PAGE_BYTES>> {
     CodePage::from_c(slot_page_c().as_c())
 }
 
+/// Write one diagnostic line to the crash note / debug log (C's crash_note_write).
+pub fn note_write(line: &[u8]) {
+    crash_note_write(line.as_ptr().cast(), line.len() as c_int);
+}
+
 /// pfbody_status: the row continued in C's buffer, answering C's status_end (0 when it is cut, failed or empty;
 /// the C ends with status_end, not the part length).
 fn status_at(out: *mut c_char, capacity: usize) -> c_int {
@@ -181,6 +186,8 @@ x4::c_api! {
         pfbody_parent_installed: c_int = STATE.parent_installed;
         pfbody_camera_guarded: Volatile<i64> = STATE.camera_guarded;
         pfbody_camera_reverted: Volatile<i64> = STATE.camera_reverted;
+        pfbody_camera_caller: Volatile<i64> = STATE.camera_caller;
+        pfbody_camera_install_fails: Volatile<i64> = STATE.camera_install_fails;
         pfbody_mark: Option<extern "C" fn(*mut void, u8)> = STATE.mark;
         pfbody_attention: Option<extern "C" fn(*mut void, c_int)> = STATE.attention;
         pfbody_marks: Volatile<i64> = STATE.marks;
@@ -225,7 +232,7 @@ x4::c_api! {
         fn pfbody_move_parked(object: *mut void, out: *mut *mut void, capacity: c_uint) -> c_uint = moves_apply::parked(Address::new(object as usize), capacity, |i, player| x4::ffi::put(out.wrapping_add(i as usize), player.as_c().cast()));
         fn pfbody_move_drive(object: *mut void, now: f64) = rooms_apply::drive(Address::new(object as usize), now);
         #[hook] fn pfbody_room(object: *mut void, target: *mut void, time: f64, room: *mut void, extra: *mut void, a: u8, b: u8) = rooms_apply::room(Address::new(object as usize), Address::new(target as usize), time, Address::new(room as usize), Address::new(extra as usize), a, b);
-        #[hook] fn pfbody_parent_change(object: *mut void, old_parent: *mut void, old_conn: *mut void, new_parent: *mut void, new_conn: *mut void, flag: u8) = parent_guard::parent_change(Address::new(object as usize), old_parent, old_conn, new_parent, new_conn, flag);
+        #[return_address] fn pfbody_parent_change(object: *mut void, old_parent: *mut void, old_conn: *mut void, new_parent: *mut void, new_conn: *mut void, flag: u8, ret: Address) = parent_guard::parent_change(Address::new(object as usize), old_parent, old_conn, new_parent, new_conn, flag, ret);
         fn pfbody_parent_install(on: c_int) = parent_guard::install(on != 0);
         fn pfbody_pins() -> c_int = flag(pins_verify::pins());
         fn pfbody_status(out: *mut c_char, capacity: usize) -> c_int = status_at(out, capacity);
@@ -315,6 +322,8 @@ x4::c_api! {
         fn slot_swap(rva: c_uint, expected: Address, value: Address) -> c_int = "script_rng_slot_swap(rva, expected, value)";
         fn room_hook() -> Address = "(unsigned char *)(void *)pfbody_room";
         fn parent_hook() -> Address = "(unsigned char *)(void *)pfbody_parent_change";
+        fn rva_at_base(pointer: Address) -> u64 = "(unsigned long long)(X4RB(pnat_base, pointer))";
+        fn crash_note_write(text: *const c_char, length: c_int) = "crash_note_write(text, length)";
         fn slot_page_c() -> Address = "pslot_page";
         fn kill_site_swap_in() -> c_int = "pview_cas(PFBODY_KILL_SITE, pfbody_kill_bytes, pfbody_kill_patched, 5)";
         fn kill_site_swap_out() -> c_int = "pview_cas(PFBODY_KILL_SITE, pfbody_kill_patched, pfbody_kill_bytes, 5)";

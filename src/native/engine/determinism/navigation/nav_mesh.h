@@ -40,7 +40,8 @@
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_nav_mesh            on: 'async'; 'sync' builds inside the join; 'observe' only writes rows
  *   native_gate_nav_mesh_pose       on: 'sim' (simulation poses in the gather); 'stock' X4's published poses
- *   native_gate_nav_mesh_release    on: 'agreed' (protocol 3 input wire); 'model' releases at T + K
+ *   native_gate_nav_mesh_release    on: 'agreed' (protocol 3 input wire), with sector loading 'apart' of it; 'model' releases
+ *                                   at T + K
  *   native_gate_nav_mesh_model      'base:geom:tile:safety:kmin:kmax:sync:coalesce[:pair]'; unset: built in
  *   native_gate_nav_mesh_watch      diagnostic: NAV_MESH_REQ_ROW and NAV_MESH_GEOM_ROW
  *   native_gate_nav_mesh_slow_ms    test only, with _slow_slot: that slot's background builds wait longer
@@ -61,6 +62,8 @@
  *   determinism/navigation/nav_mesh/release.h       tiles, publish and event at the release
  *   determinism/navigation/nav_mesh/build.h         a build
  *   determinism/navigation/nav_mesh/agreed.h        the 'agreed' release
+ *   determinism/navigation/nav_mesh/owned.h         the plans of a sector one PC works out for all
+ *   determinism/navigation/nav_mesh/in_turn.h       and that everybody's have their turn before them
  *   determinism/navigation/nav_mesh/join.h          the join
  *   determinism/navigation/nav_mesh/install.h       sites, stubs, pins, arm, check, restore
  *   determinism/navigation/nav_mesh/rows.h          rows and status */
@@ -77,6 +80,8 @@
 #include "determinism/navigation/nav_mesh/release.h"
 #include "determinism/navigation/nav_mesh/build.h"
 #include "determinism/navigation/nav_mesh/agreed.h"
+#include "determinism/navigation/nav_mesh/owned.h"
+#include "determinism/navigation/nav_mesh/in_turn.h"
 #include "determinism/navigation/nav_mesh/join.h"
 #include "determinism/navigation/nav_mesh/install.h"
 #include "determinism/navigation/nav_mesh/rows.h"

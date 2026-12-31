@@ -200,6 +200,17 @@ pub fn give_back() -> bool {
     DOOR.give_back(door)
 }
 
+/// Our jump stands in the `bytes` at `source` (core/gate/originals_restore).
+pub fn overlaps(source: Address, bytes: usize) -> bool {
+    DOOR.overlaps(door, source, bytes)
+}
+
+/// `copy` holds the bytes read at `source`: X4's own again where our jump stands. X4's function is asked for by its bytes
+/// elsewhere too, in a later step (perf/sector_owner/gives and yards, players/slots/ship_fittings).
+pub fn unpatch_copy(source: Address, copy: &mut [u8]) {
+    DOOR.show_x4(door, source, copy);
+}
+
 /// The part of the COMPANY_ACCOUNTS row.
 pub fn fields(row: &mut Row<'_>) {
     let [orders, given, taken, paints] =

@@ -9,6 +9,7 @@ use core::sync::atomic::AtomicU32;
 use x4::data::{navigation_agent, thread_state};
 use x4::guard;
 use x4::mem::prefetch;
+use x4::thread::{switch_to_thread, yield_processor};
 use x4::{Address, Ordering, gate, lockstep, os, perf_hooks};
 
 use super::c_api;
@@ -28,6 +29,9 @@ use super::types::{
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
 use super::{leavers, leavers_alone, posts_keep, sleep, thrown, writes_probe};
+use crate::perf::pipe_path::early;
+use crate::perf::sector_owner::paused::{self, HELD};
+use crate::perf::sector_owner::spent;
 use crate::perf::{pipe_far, v3_register};
 
 /// Maximum coalesced claim width for full-update singletons under `X4MP_OWN_PATH=2`.
@@ -71,11 +75,11 @@ impl ThreadContext {
         }
     }
 
-    /// The inline mode's JobThread context: no synced game time, the published view.
+    /// The inline mode's JobThread context: no synced game time, the published view (an early pass: the latest).
     pub fn clear(tls: Address) {
         tls.offset(thread_state::GAME_TIME).store_plain::<u64>(0);
         tls.offset(thread_state::PREVIOUS_TIME).store_plain::<u64>(0);
-        tls.offset(thread_state::VIEW_SELECTOR).store_plain::<u32>(0);
+        tls.offset(thread_state::VIEW_SELECTOR).store_plain::<u32>(early::view());
     }
 
     /// The block's words put back.
@@ -144,7 +148,7 @@ impl WorkCtx {
         let actor_all = c_api::actor_all_on() != 0;
         let mut batch_seeds = [0u64; MAX_BATCHES];
         if actor_all {
-            let tick = gate::tick();
+            let tick = early::tick();
             let batches = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
             for (b, slot) in batch_seeds.iter_mut().enumerate().take(batches) {
                 let ordinal = STATE.jobs.at(b).ordinal;
@@ -227,8 +231,11 @@ fn chain_at(b: u16) -> Address {
         .offset(usize::from(b) * size_of::<Job>() + offset_of!(Job, chain))
 }
 
+/// What a task says of a ship X4 updates cheaply.
+const CHEAP: u8 = 1;
+
 /// The agent update the groups call: a test's, the agent module's when it is installed, else X4's.
-fn agent_update() -> Option<AgentFn> {
+pub(super) fn agent_update() -> Option<AgentFn> {
     STATE.tests.agent.get().or_else(|| {
         if c_api::agent_installed() != 0 {
             c_api::agent_update_entry().as_c_fn::<AgentFn>()
@@ -241,6 +248,10 @@ fn agent_update() -> Option<AgentFn> {
 /// Execute one task `i` through X4's `(ctx.update)(...)` using hoisted `ctx`; returns 1 if path_lean hint was issued.
 #[inline]
 fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap: u8) -> i64 {
+    if cheap == HELD {
+        paused::stays(Address::new(agent));
+        return 0;
+    }
     if ctx.undock_last != leavers::OFF && leavers::waits(ctx.undock_last, i, agent) {
         return 0; // `work_leavers` has it
     }
@@ -319,7 +330,7 @@ fn run_one_task_now(
     cheap: u8,
     stats: &mut WorkerStats,
 ) -> i64 {
-    if cheap != 0 && ctx.fast_cheap.enabled {
+    if cheap == CHEAP && ctx.fast_cheap.enabled {
         match try_fast_cheap_linear(
             &ctx.fast_cheap,
             ctx_cache,
@@ -344,6 +355,17 @@ fn run_one_task_now(
     run_one_task_slow(ctx, i, k_addr, agent, cheap)
 }
 
+/// The same as `run_tasks`, counted by whose sector the group's first ship lies in when the step is (`spent`).
+#[inline]
+fn run_group(ctx: &WorkCtx, ctx_cache: &mut ContextCache, group: Group, stats: &mut WorkerStats) -> i64 {
+    let since = spent::begins();
+    let hinted = run_tasks(ctx, ctx_cache, group, stats);
+    if since.is_some() {
+        spent::flown(since, ctx.task_at(group.first).load_plain::<usize>(), group.count, group.pad);
+    }
+    hinted
+}
+
 /// The tasks of one group updated in turn (keyed: in key order) using hoisted `ctx`; returns hints issued.
 #[inline]
 fn run_tasks(ctx: &WorkCtx, ctx_cache: &mut ContextCache, group: Group, stats: &mut WorkerStats) -> i64 {
@@ -352,7 +374,7 @@ fn run_tasks(ctx: &WorkCtx, ctx_cache: &mut ContextCache, group: Group, stats: &
         let k_addr = ctx.task_at(i);
         let agent = k_addr.load_plain::<usize>();
         let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
-        if cheap != 0 && ctx.fast_cheap.enabled {
+        if cheap == CHEAP && ctx.fast_cheap.enabled {
             match try_fast_cheap_linear(
                 &ctx.fast_cheap,
                 ctx_cache,
@@ -494,7 +516,7 @@ pub fn work(t: Address) -> u32 {
                         let g = schedule.offset(idx as usize * size_of::<u32>()).load_plain::<u32>();
                         let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
                         tier = advance_tier(tier, group);
-                        local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
+                        local_hinted += run_group(&ctx, &mut ctx_cache, group, &mut local_stats);
                         watch.ran(group);
                     }
                     local_ran += (end - start) as u32;
@@ -512,7 +534,7 @@ pub fn work(t: Address) -> u32 {
                     }
                     let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
                     let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
-                    local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
+                    local_hinted += run_group(&ctx, &mut ctx_cache, group, &mut local_stats);
                     watch.ran(group);
                     local_ran += 1;
                     done_at.increment_i32();

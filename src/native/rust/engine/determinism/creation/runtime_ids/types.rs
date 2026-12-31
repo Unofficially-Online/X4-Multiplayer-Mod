@@ -44,8 +44,10 @@ pub const CALLERS: usize = 2048;
 pub const CALLERS_LATE: usize = 256;
 /// The X4 return addresses a caller entry keeps, innermost first.
 pub const FRAMES: usize = 8;
-/// The deepest stack an allocation walks.
-pub const STACK: usize = 62;
+/// The deepest stack an allocation walks, the gate's own frames counted.
+pub const STACK: usize = x4::stack::WINDOW_WHOLE;
+/// It was this many, and a deeper one lost its outer end (`frames_read::DEEP`).
+pub const STACK_BEFORE: usize = 62;
 /// The buckets of the saved map's fold.
 pub const BUCKETS: usize = 48;
 /// The bytes of a cue or AI script name with its NUL.

@@ -3,6 +3,7 @@
 //! the groups once built (largest first), the joins, the walk checked again, the splices, the deal file, the
 //! cursors and the barrier; path_pass's own pass instead hands the write lock back and runs the tail stage.
 //! Then the timings, the keyed turns' and the travel module's join timing.
+use crate::perf::pipe_path::early;
 use crate::win_ffi::c_ulong;
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -10,7 +11,7 @@ use core::sync::atomic::fence;
 
 use x4::data::{job_thread_manager, pathing_batch, pathing_manager};
 use x4::float::to_u32_c;
-use x4::{Address, CText, Ordering, gate, image, os, perf_hooks};
+use x4::{Address, CText, Ordering, image, os, perf_hooks};
 
 use super::c_api;
 use super::deal_write::deal_write;
@@ -150,7 +151,7 @@ fn turn_timings(us: u64) {
     let t = &STATE.timings;
     let now = STATE.now.get();
     let a = alt_now() as usize;
-    let turn = if now != 0 { (gate::tick() % u64::from(now)) as usize } else { KEYED_MAX };
+    let turn = if now != 0 { (early::tick() % u64::from(now)) as usize } else { KEYED_MAX };
     t.alt_passes.bump_at(a);
     t.alt_us.set_at(a, t.alt_us.at(a).wrapping_add(us));
     t.alt_full.set_at(a, t.alt_full.at(a).wrapping_add(u64::from(t.last_full.get())));
@@ -224,7 +225,7 @@ fn register_begin(known: Option<u8>, own_pass: bool, ntasks: u32) -> bool {
         let j = STATE.jobs.at(b);
         pipe_far::lists::Start { batch: j.batch, node: j.start, first: j.first, count: j.count }
     });
-    v3_register::begin(known, gate::tick(), own_pass, keys, ntasks, starts)
+    v3_register::begin(known, early::tick(), own_pass, keys, ntasks, starts)
 }
 
 /// The pass over the recorded batches. path_pass's own pass (its manager set): false when it did not run
@@ -246,7 +247,7 @@ pub fn pass(manager: Address) -> bool {
             return false;
         }
         run_inline(manager, n);
-        m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+        m2_notify_pass(early::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
         return true;
     }
     let fast_mode = perf_hooks::m2_own_path_mode() == 2;
@@ -258,7 +259,7 @@ pub fn pass(manager: Address) -> bool {
                 return false;
             }
             run_inline(manager, n);
-            m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+            m2_notify_pass(early::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
             return true;
         };
         quick = STATE.now.get() != 0 && register_begin(known, own_pass, ntasks_par);
@@ -273,7 +274,7 @@ pub fn pass(manager: Address) -> bool {
                     return false;
                 }
                 run_inline(manager, n);
-                m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+                m2_notify_pass(early::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
                 return true;
             }
             true
@@ -284,7 +285,7 @@ pub fn pass(manager: Address) -> bool {
                 return false;
             }
             run_inline(manager, n);
-            m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+            m2_notify_pass(early::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
             return true;
         }
         true
@@ -316,7 +317,9 @@ pub fn pass(manager: Address) -> bool {
     dock_group::reset_pass_tracking();
     let starts = STATE.counters.helper_starts.load(Ordering::SeqCst);
     let want = visits.saturating_sub(1);
-    let helpers = if t.value() == token_at(TOKENS).value() { 0 } else { STATE.helpers.get().min(want) };
+    let want_h = if t.value() == token_at(TOKENS).value() { 0 } else { STATE.helpers.get().min(want) };
+    // Determinism: per-agent RNG, key-ordered groups, and canonical splice keep k = 0 and k = max equal.
+    let helpers = crate::perf::helpers::borrow_helpers(want_h);
     let mut queued = 0u32;
     if !walked_serial {
         if helpers > 0 {
@@ -330,7 +333,7 @@ pub fn pass(manager: Address) -> bool {
                     return false;
                 }
                 run_inline(manager, n);
-                m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+                m2_notify_pass(early::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
                 return true;
             }
         } else if !walk_lists() {
@@ -339,7 +342,7 @@ pub fn pass(manager: Address) -> bool {
                 return false;
             }
             run_inline(manager, n);
-            m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+            m2_notify_pass(early::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
             return true;
         }
     }
@@ -389,19 +392,20 @@ pub fn pass(manager: Address) -> bool {
             return false;
         }
         run_inline(manager, n);
-        m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+        m2_notify_pass(early::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
         return true;
     }
     if !told && (own_pass || pipe_path::late_layout()) {
         lists_ready(); // no agent moves to another batch any more
     }
-    let tick = gate::tick();
+    let tick = early::tick();
     m2_stage_own_path(tick, ntasks, dt_us);
     make_schedule(STATE.order.get());
     let t1 = os::performance_counter();
     pipe_path::jitter::path(true);
     pipe_path::stand::here();
     readers_enter();
+    crate::perf::battle_avoid::on_pass_begin(ntasks);
     reset_spliced();
     let ngroups = groups_to_run(STATE.order.get());
     set(t, offset_of!(Token, total), ngroups as i32);
@@ -413,6 +417,7 @@ pub fn pass(manager: Address) -> bool {
     let t2 = os::performance_counter();
     wait_for(t, offset_of!(Token, done), ngroups as i32);
     work_leavers();
+    crate::perf::battle_avoid::on_pass_end();
     let t3 = os::performance_counter();
     timings.last_joined.set(STATE.counters.helper_starts.load(Ordering::SeqCst).wrapping_sub(starts) as u64);
     if fast_mode && own_pass && queued != 0 && !quick {

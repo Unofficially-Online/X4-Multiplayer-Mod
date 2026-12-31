@@ -365,16 +365,16 @@ _Static_assert(sizeof(join_flight_rec) == 232 && sizeof(join_spline_rec) == 176,
  * since it waits for a transition (the last flag), above 10 of which X4 gives up and tells the ship. */
 #define JOIN_AGENT_VALUES 18u
 #define JOIN_AGENT_FLAGS 12u
-#define JOIN_AGENT_MADE 6u
+#define JOIN_AGENT_MADE 10u
 typedef struct {
     uint64_t portable;
     uint32_t value[JOIN_AGENT_VALUES];
     unsigned char flag[JOIN_AGENT_FLAGS];
     uint16_t waypoints, pending, members, formation;
     uint32_t waited;
-    uint32_t made[JOIN_AGENT_MADE]; /* its limits when X4 made it: how far it looks for obstacles */
+    uint32_t made[JOIN_AGENT_MADE]; /* its limits when X4 made it: how far it looks for obstacles, how it turns in a dogfight */
 } join_agent_rec;
-_Static_assert(sizeof(join_agent_rec) == 128, "join v6 record layout (native_gate_join.py)");
+_Static_assert(sizeof(join_agent_rec) == 144, "join v6 record layout (native_gate_join.py)");
 
 /* ---- Version 7: ROUTE ---- */
 
@@ -809,10 +809,15 @@ typedef struct {
     uint8_t flag, kind, agreed, shown;
 } join_noct_rec;
 static int join_noct_shape(const join_noct_rec *r, uint32_t n); /* in admit.h */
-/* AGTT: per AGENT record, the Agent's times the loader resets. */
+/* AGTT: per AGENT record, the Agent's times the loader resets, and how a script told it to fly: the kind of behaviour it
+ * falls back to and flag bytes (the last ones 0). */
 #define JOIN_AGTT_FIELDS 3u
+#define JOIN_AGTT_FLAGS 12u
+#define JOIN_AGTT_WAY 5u /* of them in use */
 typedef struct {
     uint64_t portable, v[JOIN_AGTT_FIELDS];
+    uint32_t fly;
+    unsigned char flag[JOIN_AGTT_FLAGS];
 } join_agtt_rec;
 /* Package flag bit 1 (native_gate_join_probe_roles): AGCB's two probe banks are in read/write order, their
  * targets are portable and the last vector belongs to NAV or PBNK. The section size stays fixed. */
@@ -1306,7 +1311,7 @@ _Static_assert(
                 sizeof(join_livef_rec) == 16 && sizeof(join_spec_rec) == 40 && sizeof(join_navc_rec) == 104 &&
                 sizeof(join_jobs_rec) == 24 && sizeof(join_gone_rec) == 8 && sizeof(join_body_rec) == 208 &&
                 sizeof(join_bupd_rec) == 16 && sizeof(join_ldc_rec) == 128 && sizeof(join_navt_rec) == 128 &&
-                sizeof(join_nmesh_rec) == 8 && sizeof(join_noct_rec) == 40 && sizeof(join_agtt_rec) == 32 &&
+                sizeof(join_nmesh_rec) == 8 && sizeof(join_noct_rec) == 40 && sizeof(join_agtt_rec) == 48 &&
                 sizeof(join_agcb_rec) == 1032 && sizeof(join_pbnk_rec) == 376 &&
                 sizeof(join_pend_rec) == 16 && sizeof(join_gravb_rec) == 24 && sizeof(join_viewl_rec) == 16 &&
                 sizeof(join_ikv_rec) == 40 && sizeof(join_rcnt_rec) == 16 && sizeof(join_ecos_rec) == 24 &&
@@ -1336,7 +1341,7 @@ typedef struct {
     char digest[64];
     unsigned char portable[16];
     uint64_t save_us, capture_us;
-    uint32_t ambiguous, flags; /* flags: the numbers' list after T (x4own_join_word); 0: not carried */
+    uint32_t ambiguous, flags; /* flags: the numbers' list right after T (x4sown_join_word); 0: not carried */
     unsigned char fixture[12]; /* the session's view of each snapshot fixture actor at T; all 0: none bound */
     unsigned char flight[12]; /* each fixture actor's flight sample init generation at T; 0 before */
     uint64_t cid; /* X4's construction ID counter at T; 0: not carried */

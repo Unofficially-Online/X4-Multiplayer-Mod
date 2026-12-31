@@ -101,6 +101,29 @@ static unsigned char tofd_original(void *entry) {
     ++tofd_events[i];
     return 1;
 }
+/* Sectors shared out: the offers this PC tells all of, and X4's own add into a player's memory. */
+static uint64_t tofd_told[8];
+static unsigned tofd_told_n, tofd_told_k;
+static void tofd_tell(unsigned k, const uint64_t *ids, unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        assert(tofd_told_n < 8);
+        tofd_told[tofd_told_n++] = ids[i];
+        tofd_told_k = k;
+    }
+}
+static unsigned char tofd_add(void *player, const void *offer, unsigned char says) {
+    const unsigned i = tofd_index(player);
+    uint64_t id = 0;
+    memcpy(&id, offer, 8);
+    assert(says == 1);
+    if (tofd_has((unsigned char *)player + OFD_MEMORY, id)) {
+        return 0;
+    }
+    assert(tofd_known_n[i] < 8);
+    tofd_known[i][tofd_known_n[i]++] = id;
+    ++tofd_events[i];
+    return 1;
+}
 static void tofd_forget(void) {
     memset(tofd_known_n, 0, sizeof(tofd_known_n));
     memset(tofd_events, 0, sizeof(tofd_events));
@@ -289,6 +312,37 @@ static void test_offer_discovery(void) {
     assert(tofd_original_calls == 4 && tofd_events[2] == 1 && !tofd_known_n[0] && !tofd_known_n[1]);
     tofd_owner_of_a1 = 0;
     pslots[3].player = pslots[8].player = NULL;
+    tofd_forget();
+    tofd_original_calls = 0;
+    /* sectors shared out: the PC that looks for slot 3's player tells of what is new and changes nothing ... */
+    pslots[3].player = tofd_player[1];
+    ofd_add_test = tofd_add;
+    ofd_tell_test = tofd_tell;
+    ofd_teller_test = 1;
+    tofd_owner_of_a1 = 3;
+    ofd_pass(4 * OFD_PERIOD + OFD_PHASE);
+    assert(tofd_told_n == 1 && tofd_told[0] == 0xa1 && tofd_told_k == 3 && !tofd_known_n[1] &&
+           !tofd_events[1]);
+    /* ... another PC does not look, though the player would have come near the offer there ... */
+    tofd_original_calls = tofd_told_n = 0;
+    ofd_teller_test = 2;
+    ofd_pass(4 * OFD_PERIOD + OFD_PHASE);
+    assert(!tofd_original_calls && !tofd_told_n && !tofd_known_n[1] && !tofd_events[1]);
+    /* ... every PC finds it in the step of the word, in the slot's scope, and once ... */
+    assert(ofd_find_out(3, 0xa1) == 1 && tofd_known[1][0] == 0xa1 && tofd_events[1] == 1 &&
+           !tofd_events[0]);
+    assert(ofd_find_out(3, 0xa1) == 0 && tofd_events[1] == 1 && !tofd_scope);
+    assert(ofd_find_out(2, 0xa1) == -1 && ofd_find_out(0, 0xa1) == -1 && ofd_find_out(9, 0xa1) == -1);
+    /* ... and the PC that looks lets X4 renew what is known, and tells nothing of it. */
+    ofd_teller_test = 1;
+    tofd_original_calls = 0;
+    ofd_pass(4 * OFD_PERIOD + OFD_PHASE);
+    assert(tofd_original_calls >= 1 && !tofd_told_n && tofd_events[1] == 1);
+    ofd_teller_test = -1;
+    ofd_add_test = NULL;
+    ofd_tell_test = NULL;
+    tofd_owner_of_a1 = 0;
+    pslots[3].player = NULL;
     tofd_forget();
     tofd_original_calls = 0;
     /* not inside a scope, a presentation or an a1 frame, not off the frame thread, not unarmed or uninstalled */

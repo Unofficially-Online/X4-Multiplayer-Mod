@@ -21,6 +21,11 @@
 #define NOCT_APPEND X4_RVA_PTR_TRANSFORM_VECTOR_EMPLACE_REALLOCATE /* the parts vector's grow-and-append */
 /* The call sites the stubs take over: the builder thread loop's two pops and build always; the rest with
  * 'deadline' or 'agreed', the requests and invalidations also for the snapshot. op: X4's call or jump. */
+/* The object in the builder that collects, for our own builder and in X4's; another build has it elsewhere. */
+#ifndef NOCT_B_OBJECT
+#define NOCT_B_OBJECT 0x10
+#define NOCT_B_OBJECT_READ X4_OFF_OBJECT_NAV_OCTREE_BUILDER_OBJECT
+#endif
 #define NOCT_SITES 19u
 #define NOCT_BASE_SITES 3u
 enum {

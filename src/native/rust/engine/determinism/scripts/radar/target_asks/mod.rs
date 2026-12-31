@@ -9,11 +9,13 @@
 //! the answers around its first unlike step. `isclass` needs no hook: its answer is that mark.
 //! Who had a ship's place written that a radar goes by is `orders`; up to which step both PCs were alike, `marks`. What the
 //! radars were told is summed where they ask for it (`navigation/copy_counts/radar`).
+//! What scripts asked about people is kept beside it, for the same use: `people`.
 //! History: docs/native/history/target_asks.md
 mod callers;
 pub(crate) mod died;
 mod marks;
 pub(crate) mod orders;
+pub(crate) mod people;
 mod ring;
 mod rows;
 mod told;
@@ -145,6 +147,7 @@ pub(crate) fn step_begin() {
             told::forget();
             orders::forget();
             marks::forget();
+            people::forget();
             let is_taken = codes().into_iter().enumerate().all(|(n, code)| take(n, code));
             if !is_taken {
                 put_back();
@@ -184,7 +187,7 @@ pub(crate) fn restore() -> bool {
 }
 
 /// `gate.created_identities_status(3)`, asked at a desync and at the stop: `ta_armed` 1 ours, 2 refused; then the counts
-/// of `told` and `orders`. With a second number from 1 on a row, nil when there is none or it is no longer kept.
+/// of `told`, `orders` and `people`. With a second number from 1 on a row, nil when there is none or it is no longer kept.
 pub(crate) fn lua_status(lua: &mut Lua) -> i32 {
     let mut out = [0u8; STATUS_BYTES];
     let wanted = lua.number(2);
@@ -194,6 +197,8 @@ pub(crate) fn lua_status(lua: &mut Lua) -> i32 {
             orders::write
         } else if list == 2.0 {
             marks::write
+        } else if list == 3.0 {
+            people::write
         } else {
             ring::write
         };
@@ -206,6 +211,7 @@ pub(crate) fn lua_status(lua: &mut Lua) -> i32 {
         row.uint("ta_armed", ARMED.load(Relaxed));
         told::fields(row);
         orders::fields(row);
+        people::fields(row);
         row.end()
     });
     1

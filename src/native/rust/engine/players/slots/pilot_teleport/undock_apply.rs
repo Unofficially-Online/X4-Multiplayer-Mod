@@ -7,6 +7,7 @@ use super::c_api;
 use super::fail;
 use super::state::STATE;
 use super::types::TREE_DEPTH;
+use crate::perf::sector_owner::key_aboard;
 
 /// The first container from a component up, the component itself included: X4's IsClass on each, a fault or an
 /// unreadable link ends with NULL (ptele_container).
@@ -70,7 +71,8 @@ fn conversation_busy(slot: u32) -> bool {
 }
 
 /// X4's may-teleport and, on its yes, the UI's notice (client k's own UI only) and TeleportTo, inside C's one
-/// guard; X4's answer (ptele_undock_key's __try block).
+/// guard; X4's answer (ptele_undock_key's __try block). In a sector one PC works out the TeleportTo waits for the word of
+/// the slot's own PC (`key_aboard`).
 fn teleport_home(slot: u32, ship: Address, now: f64) -> i32 {
     let player = c_api::slot_player(slot);
     let may = c_api::call_may(player, ship);
@@ -89,7 +91,10 @@ fn teleport_home(slot: u32, ship: Address, now: f64) -> i32 {
                 empty,
             );
         }
-        c_api::call_teleport_to(c_api::slot_player(slot), ship, now);
+        let player = c_api::slot_player(slot);
+        if key_aboard::is_now(slot, player, ship) {
+            c_api::call_teleport_to(player, ship, now);
+        }
     }
     may
 }

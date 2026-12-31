@@ -22,6 +22,7 @@ pub(super) fn clear() {
 
 /// The userdata's __gc, including lua_close.
 extern "C" fn forget(raw: *mut lua_State) -> i32 {
+    crate::perf::map_profile::on_state_close(raw);
     let mark = api::lua_touserdata(Opaque::of_value(raw as usize), 1);
     if !mark.is_null() && mark.load_plain::<u64>() == GENERATION.get() {
         clear();
@@ -74,6 +75,11 @@ extern "C" fn invoke(raw: *mut lua_State) -> i32 {
         SUCCESS.set(true);
     }
     0
+}
+
+/// Live bound UI `lua_State *` when the hold and sentinel are valid, else `None`.
+pub(super) fn live_state() -> Option<*mut lua_State> {
+    available().then(|| STATE.get().value() as *mut lua_State)
 }
 
 /// Require a live main state with the hold still installed.

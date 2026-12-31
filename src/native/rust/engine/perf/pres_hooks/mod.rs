@@ -67,13 +67,24 @@ pub(crate) fn refused_total() -> u64 {
     sites::refused_count() + mid::refused_count()
 }
 
-/// Atomically install all 36 hooks (20 entry + 16 mid-function) when enabled; fails closed (all or none).
+/// Whether hooks refused `refused` times are tried again: never. A set that was refused once is not used any more
+/// (`active_for_client2`), and each try stops every other thread of the game and writes X4's code to and fro. It was
+/// asked for in every step: with owners of sectors (`X4MP_SECTOR_OWNER`) one of the 20 entries belonged to
+/// `sector_owner::told` alone, and the try was made and refused in each. Now ours stands behind it (`prh_behind`).
+pub(super) const fn is_tried(refused: u64) -> bool {
+    refused == 0
+}
+
+/// Atomically install all 36 hooks (20 entry + 16 mid-function) when enabled; fails closed (all or none), once.
 pub(crate) fn install() -> bool {
     if mode() == 0 {
         return true;
     }
     if sites::all_installed() && mid::all_installed() {
         return true;
+    }
+    if !is_tried(refused_total()) {
+        return false;
     }
     if !sites::install() {
         return false;
@@ -142,6 +153,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("prh_mask", u64::from(sites::installed_mask()));
     row.u64("prh_mid_mask", u64::from(mid::installed_mask()));
     row.u64("prh_refused", refused);
+    row.u64("prh_behind", sites::behind());
     row.u64("prh_served", dispatch::served_total());
     let vscopes = view_scope::view_scopes_total();
     let vlost = view_scope::view_scope_lost_total();

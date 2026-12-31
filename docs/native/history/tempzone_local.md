@@ -117,5 +117,12 @@ OPEN: when the list of missions moves in memory in a step, the course's record m
 hold and a letting go on this client alone (`zh_held` and `zh_let_go` one more each): the count is right again at once,
 the time of the last touch is not. Not seen yet.
 
+2026-12-30, with shared sectors (kit 0569, rope-0569-26walk, parted at 3,460): the two doors on X4's list stood in the way
+of the zones another client tells of. `own_snap_make` asks for the untouched sum of X4's `reference_add` before it makes
+one, found the door, and refused each ('unmade=..:pins', 119 times, `sown_zb_made` 0). A ship whose way named such a zone
+came over without its way and flew otherwise 25 steps later. The question knows the door now (`own_snap_zref_add_ok`: the
+jump leads to our code, and with X4's first instruction put back the sum is X4's). What our own code writes to the list
+goes to X4's list always (`is_ours_calling`): it says there what the other client's list says.
+
 ## 2026-12-02: both X4 builds
 The module's sites are on the per-build map; the build table has rows for its pins.

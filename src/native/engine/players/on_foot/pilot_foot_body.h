@@ -49,6 +49,7 @@
  *   players/on_foot/pilot_foot_body/pass.h        the pass and the park
  *   players/on_foot/pilot_foot_body/moves.h       X4's per-frame Move, in the slot's scope
  *   players/on_foot/pilot_foot_body/rooms.h       a walking slot's controller step and its room
+ *   players/on_foot/pilot_foot_body/told_place.h  a player on foot whom one PC moves for all (C only)
  *   players/on_foot/pilot_foot_body/arming.h      the parts' state; install, restore and arming
  *   players/on_foot/pilot_foot_body/status.h      the status part */
 
@@ -84,7 +85,8 @@ static int pfbody_kill_installed;
 static pfbody_parent_change_fn pfbody_parent_native;
 static pfbody_set_camera_fn pfbody_set_camera;
 static int pfbody_parent_installed;
-static volatile LONG64 pfbody_camera_guarded, pfbody_camera_reverted;
+static volatile LONG64 pfbody_camera_guarded, pfbody_camera_reverted, pfbody_camera_caller,
+        pfbody_camera_install_fails;
 
 /* ---- The "in the universe" mark ---- */
 
@@ -146,6 +148,7 @@ static const struct {
 #include "players/on_foot/pilot_foot_body/moves.h"
 #include "players/on_foot/pilot_foot_body/c_shared.h" /* the parts' state, declared for the status row */
 #include "players/on_foot/pilot_foot_body/rooms.h"
+#include "players/on_foot/pilot_foot_body/told_place.h" /* C only */
 #include "players/on_foot/pilot_foot_body/arming.h"
 #include "players/on_foot/pilot_foot_body/status.h"
 #else

@@ -29,6 +29,10 @@ const SLOW: f32 = 10.0;
 const FAR: f32 = 1_000.0;
 /// Seconds a told place is carried on at its speed, at most.
 const LONGEST: f64 = 2.0;
+/// Steps a ship is flown on (`Place::flown_on`), at most: about two seconds.
+const STEPS_MOST: u64 = 64;
+/// Of those the first ones, in which it goes on flying faster, or slower, from step to step: nobody brakes for ever.
+const GAIN_STEPS: u64 = 20;
 /// No place in a sector is farther out, no speed higher.
 const MOST: f32 = 1.0e8;
 
@@ -107,6 +111,18 @@ fn straight(turn: Turn) -> Option<Turn> {
     Some([right, cross(ahead, right), ahead])
 }
 
+/// The turn about the axis `half` by twice the angle whose tangent is its length: for a small one half the angle, along
+/// the axis. By plain arithmetic, no sine: every PC gets the same bits. As X4 turns a ship on by its spin (0xd8a680).
+fn small_turn(half: Three) -> Turn {
+    let whole = 1.0 / sqrtf(1.0 + dot(half, half));
+    let ([x, y, z], w) = (half.map(|part| part * whole), whole);
+    [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * w), 2.0 * (x * z - y * w)],
+        [2.0 * (x * y - z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * w)],
+        [2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y)],
+    ]
+}
+
 impl Place {
     /// Every number can be one of X4's, and the turn is one.
     pub(super) fn is_possible(&self) -> bool {
@@ -114,6 +130,31 @@ impl Place {
         let known = numbers.iter().flatten().all(|&part| part.is_finite() && fabsf(part) <= MOST);
         let turns = straight(self.turn).is_some_and(|own| is_same_turn(own, self.turn, SAME_TURN));
         known && turns && self.time.is_finite() && self.ship != 0 && self.sector != 0
+    }
+
+    /// The same ship `steps` steps of `step` seconds later, `STEPS_MOST` at most, when it flies and turns on as it does now,
+    /// as a ship is flown round a curve: its speed turns with it. In each step it flies `gain` metres a second faster than in
+    /// the one before, slower when that is below 0, until it stands. None: its numbers are none.
+    pub(super) fn flown_on(&self, steps: u64, step: f32, gain: f32) -> Option<Self> {
+        let turn = small_turn(self.spin.map(|part| part * step * 0.5));
+        let mut new = *self;
+        let mut fast = length(self.speed);
+        for nth in 0..steps.min(STEPS_MOST) {
+            [new.speed, ..] = turned([new.speed; 3], turn);
+            // Who stands has no way to go faster on.
+            if fast > 0.0 && gain != 0.0 && nth < GAIN_STEPS {
+                let next = (fast + gain).max(0.0);
+                // in between it flew as fast as in the middle of the two
+                new.at = plus(new.at, new.speed, step * (fast + next) * 0.5 / fast);
+                new.speed = new.speed.map(|part| part * (next / fast));
+                fast = next;
+            } else {
+                new.at = plus(new.at, new.speed, step);
+            }
+            new.turn = turned(new.turn, turn);
+        }
+        new.turn = straight(new.turn)?;
+        new.is_possible().then_some(new)
     }
 
     /// The same ship in the same place, but for what nobody sees.
@@ -278,6 +319,56 @@ mod tests {
     /// What the message means while nobody plans anew.
     fn answer(told: &Place, then: &Place, now: &Place, step: f32) -> Answer {
         super::answer(told, then, now, step, false)
+    }
+
+    /// A ship that turns to its right flies on round that curve and points along it; one that does not turn flies straight,
+    /// and one that is told in no step stays as it is.
+    #[test]
+    fn a_ship_flies_on_round_its_curve() {
+        let own = ship(10.0, [1.0, 2.0, 3.0]);
+        let straight = own.flown_on(30, STEP, 0.0).expect("a place");
+        assert!(way(straight.at, [1.0, 2.0, 53.0]) < 0.01 && straight.turn == STRAIGHT);
+        assert_eq!(own.flown_on(0, STEP, 0.0), Some(own));
+        // a quarter turn in a second about its own up, right handed: from ahead to its right, on a circle of 64 m
+        let quarter = core::f32::consts::FRAC_PI_2;
+        let turning = Place { spin: [0.0, quarter, 0.0], ..own };
+        let new = turning.flown_on(60, STEP, 0.0).expect("a place");
+        let round = 100.0 / quarter;
+        assert!(way(new.at, [1.0 + round, 2.0, 3.0 + round]) < 1.5, "{:?}", new.at);
+        assert!(way(new.speed, [100.0, 0.0, 0.0]) < 0.1 && way(new.turn[2], [1.0, 0.0, 0.0]) < 0.001);
+        assert!(way(new.turn[0], [0.0, 0.0, -1.0]) < 0.001 && way(new.turn[1], [0.0, 1.0, 0.0]) < 0.001);
+        // not for ever, and no number is no place
+        assert_eq!(turning.flown_on(STEPS_MOST, STEP, 0.0), turning.flown_on(9_999, STEP, 0.0));
+        assert_eq!(Place { speed: [f32::NAN, 0.0, 0.0], ..own }.flown_on(1, STEP, 0.0), None);
+    }
+
+    /// One that brakes is not as far as one that flies on as fast, one that speeds up is farther; who has stopped stays, and
+    /// who stands does not set out. In a curve the way is the same, only slower.
+    #[test]
+    fn a_ship_that_brakes_flies_on_braking() {
+        // 100 m/s, 5 less in each step of a tenth of a second: 0.1 * (97.5 + 92.5 + ...) in ten steps
+        let own = ship(10.0, [0.0; 3]);
+        let slower = own.flown_on(10, 0.1, -5.0).expect("a place");
+        assert!(way(slower.at, [0.0, 0.0, 75.0]) < 0.01 && way(slower.speed, [0.0, 0.0, 50.0]) < 0.01);
+        let faster = own.flown_on(10, 0.1, 5.0).expect("a place");
+        assert!(way(faster.at, [0.0, 0.0, 125.0]) < 0.01 && way(faster.speed, [0.0, 0.0, 150.0]) < 0.01);
+        // never backwards
+        let stops = own.flown_on(15, 0.1, -30.0).expect("a place");
+        assert!(stops.speed == [0.0; 3] && way(stops.at, [0.0, 0.0, 17.0]) < 0.01, "{:?}", stops.at);
+        assert_eq!(own.flown_on(60, 0.1, -30.0).map(|own| own.at), Some(stops.at));
+        let stands = Place { speed: [0.0; 3], ..own };
+        assert_eq!(stands.flown_on(30, 0.1, 5.0), Some(stands));
+        // no faster behind the last step of it
+        let long = own.flown_on(STEPS_MOST, 0.1, 5.0).expect("a place");
+        assert!(way(long.speed, [0.0, 0.0, 100.0 + 5.0 * GAIN_STEPS as f32]) < 0.01);
+        let turning = Place { spin: [0.0, 1.0, 0.0], ..own };
+        let [even, slow] = [0.0, -5.0].map(|gain| turning.flown_on(10, 0.1, gain).expect("a place"));
+        assert!(way(even.speed.map(|part| part * 0.5), slow.speed) < 0.01 && even.turn == slow.turn);
+    }
+
+    /// Metres between two.
+    fn way(from: Three, to: Three) -> f32 {
+        length(minus(to, from))
     }
 
     /// The new place stood when the ship flew on from there; X4 kept the old one when it flew on from that.

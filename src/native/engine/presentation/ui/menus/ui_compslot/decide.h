@@ -240,6 +240,38 @@ static int uics_teleport_decide(unsigned index, const uint64_t *frame, uint64_t 
     *ret = 1;
     return 1;
 }
+/* A teleport into a sector one PC works out for all waits until everybody does (perf/sector_owner/arrivals.rs says
+ * when): uics_arrivals_go does it again every step, as a click of that step. The newest one counts; after a minute it
+ * is over. */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_arrives(uint32_t slot, uint64_t object); /* 1: now; 0: not yet; -1: the ship is not here */
+#else
+static int32_t x4sown_arrives(uint32_t slot, uint64_t object) {
+    (void)slot;
+    (void)object;
+    return 1;
+}
+#endif
+#define UICS_ARRIVAL_STEPS 1800u
+typedef struct {
+    uint64_t ship, until; /* 0: none waits; the last step */
+    unsigned char force;
+} uics_arrival;
+static uics_arrival uics_arrivals[PILOT_SLOTS + 1];
+static int32_t (*uics_arrival_test)(uint32_t, uint64_t); /* tests: in place of x4sown_arrives */
+/* Slot `slot` may go to `ship` now; 0: it waits, or never will. */
+static int uics_arrival_opens(unsigned slot, uint64_t ship, unsigned char force) {
+    uics_arrival *a = &uics_arrivals[slot];
+    const int32_t opens = (uics_arrival_test ? uics_arrival_test : x4sown_arrives)(slot, ship);
+    const uint64_t until = a->ship == ship ? a->until : stats.issued + UICS_ARRIVAL_STEPS;
+    const int waits = !opens && stats.issued < until;
+    if (opens < 1 && !waits) {
+        InterlockedIncrement64(&uics_stale);
+        InterlockedIncrement64(&uics_goto_stale);
+    }
+    *a = waits ? (uics_arrival){ship, until, force} : (uics_arrival){0};
+    return opens == 1;
+}
 /* The apply: X4's export, slot 1 canonical, slot k inside its scope; a slot that sits by then: stale. */
 static int uics_goto_run(unsigned slot, uint64_t runtime, unsigned char force, const char **why) {
     uics_teleport_fn go = uics_teleport_test ? uics_teleport_test
@@ -250,6 +282,10 @@ static int uics_goto_run(unsigned slot, uint64_t runtime, unsigned char force, c
     if (!go || !uics_goto_may(slot, 0) || (slot >= 2 && pstk_scope_slot != slot)) {
         InterlockedIncrement64(&uics_stale);
         InterlockedIncrement64(&uics_goto_stale);
+        uics_arrivals[slot] = (uics_arrival){0};
+        return 1;
+    }
+    if (!uics_arrival_opens(slot, runtime, force)) {
         return 1;
     }
     /* The walking way first, as uics_goto_may. */
@@ -269,6 +305,35 @@ static int uics_goto_run(unsigned slot, uint64_t runtime, unsigned char force, c
     InterlockedIncrement64(&uics_goto_applied);
     if (suited) {
         InterlockedIncrement64(&uics_goto_suits);
+    }
+    return 1;
+}
+
+/* Every step, after the slots' own clicks: the teleports that wait. 1, or 0 and `*why`. */
+static int uics_arrivals_go(const char **why) {
+    for (unsigned k = 1; k <= PILOT_SLOTS; k++) {
+        const uics_arrival a = uics_arrivals[k];
+        if (!a.ship) {
+            continue;
+        }
+        if (pdeath_armed && (pdeath_dead >> (k - 1) & 1u)) {
+            uics_arrivals[k] = (uics_arrival){0};
+            continue;
+        }
+        if (k >= 2 && !uirep_fn.enter(k)) {
+            *why = "ui_scope";
+            return 0;
+        }
+        InterlockedExchange(&uirep_replaying, 1);
+        const int ran = uics_goto_run(k, a.ship, a.force, why);
+        InterlockedExchange(&uirep_replaying, 0);
+        if (k >= 2 && !uirep_fn.leave(k)) {
+            *why = "ui_scope_leave";
+            return 0;
+        }
+        if (!ran) {
+            return 0;
+        }
     }
     return 1;
 }

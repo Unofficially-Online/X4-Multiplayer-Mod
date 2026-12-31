@@ -14,6 +14,8 @@ use super::{c_api, links_close, sites_swap, state};
 
 /// The stop for X4's closed window (core stop 6): an armed save is made first (C's finish).
 const STOP_WINDOW_CLOSED: u32 = 6;
+/// X4 loads another world already (`frames_tick`), or this is not its main thread.
+const STOP_LOADS: u32 = 2;
 
 /// One step of the stop, in C's order.
 #[derive(Clone, Copy)]
@@ -372,6 +374,8 @@ pub fn finish(reason: u32) {
     if reason == STOP_WINDOW_CLOSED && os::thread_id() == c_api::main_thread.get() {
         // X4's window closed in a gate wait (the MoveWorker parked): an armed save is made now, its jobs waited
         c_api::psave_quit_c(1);
+    } else if reason != STOP_WINDOW_CLOSED && reason != STOP_LOADS {
+        crate::perf::sector_owner::world_ends();
     }
     run(OPENING);
     let transport_owned = c_api::portable_wire_enabled_c() != 0;
@@ -400,6 +404,9 @@ pub fn finish(reason: u32) {
     sites_swap::restore_dt();
     if !crate::perf::restore() {
         c_api::stats_unrestored_c();
+    }
+    if reason != STOP_WINDOW_CLOSED && reason != STOP_LOADS {
+        crate::perf::sector_owner::stopped::behind_the_end();
     }
     if c_api::portable_wire_draining_c() == 0 {
         links_close::close_connection();

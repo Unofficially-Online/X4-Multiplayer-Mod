@@ -9,7 +9,30 @@
  * attention 7, and before a change of space. Between the two, and for a load below attention 5, which has no
  * step at all, X4 answers from the stored state although the tug is at 7: a question gets a copy made from the
  * tug there as well (tow_stale), and so does the "time until it leaves a box".
- * On in every session; X4MP_TOW_STATE=0 is X4 as it was (all clients alike). X4MP_TOW_ASK=N, a test: client N
+ * THE STATE A LOAD FLIES ON FROM HAS NO SPIN (tow_still). A tug's controller keeps a speed and a spin of its
+ * last change of space, and answers with those until its flight state is of the new space. X4 takes them from
+ * the flight state when that is of the old one, else it adds to what stands there (0xea8730, READING), and that is
+ * each PC's own where sectors have owners. MEASURED (s4-0557b-20-starts, 7,530): tug and load came into a
+ * highway in one step, the load's place, turn and speed alike on both PCs, and its spin 5.03 and 5.02 radians
+ * a second, where no ship of 517 rows turned with 0.3; 0.87 and 0.005 in s4-0557b-19-mods. A tug that flies
+ * has next to none (0.002 and 0.007 there), so a load begins as X4 has it but for what was left over.
+ * A CROSSING THAT EVERY PC DELIVERS (tow_begins_anew) has the load begin from its tug in the next step, whatever
+ * it did before. X4 puts the load where it was beside the tug, with this moment in its clock, and leaves it its
+ * speed and spin; slot 0x110 is not asked, that is for a way without a place, inside one sector (Component's
+ * connect 0x3d6e50, 0x748790 and the place's setter 0x4700c0, READING). So behind it the load flew on from what
+ * each PC had. MEASURED (s5-0562-13-walk, 7,603): it had flown 36 steps through a highway at its owner, and
+ * elsewhere it had been put on the rope in that very crossing; 19 steps on it was turned otherwise by some
+ * hundredths, and the worlds parted.
+ * X4 ITSELF DOES THE SAME AT EVERY GATE AND HIGHWAY (tow_place_hook). A load that hung on a tug below attention 7
+ * is put into the new space with this moment in its clock, and then flies on with a speed and a spin it had
+ * long before. MEASURED (ring12-0582, 9,757): tug and load, in everybody's sector for 281 steps and near nobody,
+ * came onto a highway; place and turn alike on the three PCs, the spin (2.0, -0.7, -2.3) on the PC that had flown
+ * the load before the tug crossed out of its sector, (3.0, -0.5, -2.5) on the others (READING for whose it was). The
+ * highway sets the speed anew in each step and only slows the spin, and in 9,807 the worlds were parted. So a load
+ * that answers from its tug when it is put somewhere goes on answering from it, and begins from it when it flies.
+ * A rope that was just made is X4's: its clock is 0, and the load lies where the ship took hold of it.
+ * On in every session; X4MP_TOW_STATE=1 is without this last rule, 0 X4 as it was (all clients alike).
+ * X4MP_TOW_ASK=N, a test: client N
  * asks every load once more for its state of 0.1 s ago, as a late question would.
  * The motion digest reads the state of every load that flew in the step (tow_step_time).
  * Counted in the SOLVER_INIT row (tow_*). History: docs/native/history/solver_init.md */
@@ -17,6 +40,7 @@
 /* ---- X4 facts ---- */
 
 #define TOW_VTABLE 0x2b96cc8u /* TowingMovementController, primary */
+#define TOW_PLACE_VTABLE 0x2b96c88u /* what of it takes a place (TOW_PLACE) */
 #define TOW_GET_TUG 0x494bf0u /* (id field): the tug, or NULL; tow_tug_pin */
 #define TOW_TRANSFORM 0x3db8a0u /* Component::GetTransformRelativeTo */
 #define TOW_VELOCITY 0x3dc040u /* a component's velocity (component, out 8 floats, time, space, 0, 1, NULL) */
@@ -27,7 +51,10 @@
 #define TOW_LOAD 0x70u
 #define TOW_SPEED 0x80u /* velocity, spin */
 #define TOW_SPEED_BYTES 0x20u
+#define TOW_SPIN 0x90u /* the second half of TOW_SPEED: about the load's three axes */
+#define TOW_SPIN_BYTES 0x10u
 #define TOW_TUG 0xb0u
+#define TOW_PLACE 0xc8u /* what takes a place, with a table of its own; four bytes ahead of it, how far X4 moved it */
 #define TOW_ROPE 0xb8u
 #define TOW_PARENT 0x70u /* Component: parent */
 #define TOW_ATTENTION 0x1ecu /* Component: attention */
@@ -37,6 +64,8 @@
 #define TOW_ZONE_POSE_SLOT 0x1528u /* a highway's own coordinates; nothing in a zone */
 #define TOW_ZONE_SPEED_SLOT 0x1538u
 #define TOW_ZONE_HIGHWAY_SLOT 0x1d00u
+/* In the clock: it begins from its tug. Long ago, and not the 0 of a rope that was just made. */
+#define TOW_BEGINS 0x1p-20
 #define TOW_TLS_TIME 0x300u
 #define TOW_TLS_PREVIOUS 0x328u
 
@@ -45,12 +74,13 @@ typedef uintptr_t (*tow_speed_fn)(void *, float *, double, uint8_t, uint64_t);
 typedef double (*tow_box_fn)(void *, const void *, double);
 typedef uintptr_t (*tow_step_fn)(void *, double);
 typedef uintptr_t (*tow_space_fn)(void *, void *, void *);
+typedef uintptr_t (*tow_place_fn)(void *, const float *, double);
 typedef void (*tow_transform_fn)(void *, float *, double, void *, uint8_t);
 typedef void (*tow_velocity_fn)(void *, float *, double, void *, uint8_t, uint8_t, void *);
 
-enum { TOW_SLOT_POSE, TOW_SLOT_SPEED, TOW_SLOT_BOX, TOW_SLOT_STEP, TOW_SLOT_SPACE, TOW_SLOTS };
+enum { TOW_SLOT_POSE, TOW_SLOT_SPEED, TOW_SLOT_BOX, TOW_SLOT_STEP, TOW_SLOT_SPACE, TOW_SLOT_PLACE, TOW_SLOTS };
 static const struct {
-    uint32_t slot, function, size;
+    uint32_t slot, function, size; /* in tow_table */
     const char *sha;
 } tow_slots[TOW_SLOTS] = {
         {0x30u, 0x8c1630u, 0x61u, "9b221cf038be45943b49ab20a3c0b36731d9745789e4a6db518f3f136857bbba"},
@@ -58,6 +88,7 @@ static const struct {
         {0xf8u, 0xe28bd0u, 0x33au, "817ca17b012b89d293aebca365b125f17bedcc1f4f54f44564bb8fefd6bf4bfd"},
         {0x108u, 0x8c1ab0u, 0x7cu, "ac67c627ce22ae76861c5d5c305bf9ebdf4854e869e0a1c257ffbce657e22706"},
         {0x110u, 0x8c2420u, 0xb3u, "22f1eb4c50490d5d4a1b3d37ded084733756a6eeef6d9ad7346ee2febeda5a27"},
+        {0x18u, 0x96da38u, 0x10u, "4f8c3614e7880baa9b12daade13a3df655fa406bcf1e9adc4add0a8da6642bbe"},
 };
 /* The tug's look-up. Address, length and hash in one row: tools/dev/x4_build_table.py finds a pin by them. */
 static const struct {
@@ -67,13 +98,14 @@ static const struct {
 
 /* ---- State ---- */
 
-/* X4's five functions, and the three calls the state is made of (tests put stand-ins there). */
+/* X4's six functions, and the three calls the state is made of (tests put stand-ins there). */
 static struct {
     tow_pose_fn pose;
     tow_speed_fn speed;
     tow_box_fn box;
     tow_step_fn step;
     tow_space_fn space;
+    tow_place_fn place;
     void *(*tug)(void *);
     tow_transform_fn transform;
     tow_velocity_fn velocity;
@@ -87,6 +119,9 @@ static volatile LONG64 tow_asked, tow_kept, tow_starts, tow_spaces, tow_boxes, t
 /* X4's own getters, asked at the same time, answered otherwise (must stay 0); steps of a load whose thread's
  * previous time was not tow_last_time (none but in the first step after a load). */
 static volatile LONG64 tow_differ, tow_clock;
+/* The digest's: loads read, and loads passed over that have tow_step_time and did not fly in the step
+ * (x4/diagnostics/motion_controller.h). */
+static volatile LONG64 tow_read, tow_idle;
 
 /* ---- The state from the tug ---- */
 
@@ -132,6 +167,31 @@ static void tow_from_tug(void *self, void *tug, double now, void *space) {
     memcpy((unsigned char *)self + TOW_POSE, pose, TOW_POSE_BYTES);
     memcpy((unsigned char *)self + TOW_SPEED, speed, TOW_SPEED_BYTES);
     memcpy((unsigned char *)self + TOW_CLOCK, &now, 8);
+}
+/* For the row: a load begins here, and the most its tug answered as a spin, in thousandths of a radian a
+ * second (perf/sector_owner/tows.rs). */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_tow_begins(uint32_t spin);
+#else
+static uint32_t test_tow_spin; /* tests: what was told last */
+static void x4sown_tow_begins(uint32_t spin) {
+    test_tow_spin = spin;
+}
+#endif
+/* The most the state turns about one axis, in thousandths of a radian a second. */
+static uint32_t tow_most_spin(const void *self) {
+    float spin[4], most = 0.0f;
+    memcpy(spin, (const unsigned char *)self + TOW_SPIN, TOW_SPIN_BYTES);
+    for (unsigned k = 0; k < 3; k++) {
+        const float own = spin[k] < 0.0f ? -spin[k] : spin[k];
+        most = own > most ? own : most;
+    }
+    return most < 1000.0f ? (uint32_t)(most * 1000.0f) : 1000000u;
+}
+/* The state just set from the tug is the one the load flies on from: without a spin (the head). */
+static void tow_still(void *self) {
+    x4sown_tow_begins(tow_most_spin(self));
+    memset((unsigned char *)self + TOW_SPIN, 0, TOW_SPIN_BYTES);
 }
 /* X4's getters asked at the same time, on a copy: the same bits, or it is counted. Only while they still
  * answer from the tug, and in the space they use. */
@@ -183,6 +243,48 @@ static int tow_due(const void *self, void *tug) {
 static int tow_stale(const void *self, void *tug) {
     return tow_old(self) && tow_active(tug);
 }
+/* How far the load on the rope `self`, which flies by itself, hangs from the place `tug` would give it now, and how
+ * much it is turned otherwise: so much it will jump in the next step (perf/sector_owner/tows.rs measures). */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_tow_jumps(const float *flown, const float *from_tug);
+#else
+static float test_tow_jump; /* tests: how far along the first axis, told last */
+static void x4sown_tow_jumps(const float *flown, const float *from_tug) {
+    test_tow_jump = flown[0] - from_tug[0];
+}
+#endif
+static __attribute__((unused)) void tow_jump(const void *self, void *tug) {
+    const LONG64 bits = InterlockedCompareExchange64(&tow_last_time, 0, 0);
+    void *load = tow_at(self, TOW_LOAD);
+    _Alignas(16) unsigned char copy[TOW_BYTES];
+    float flown[16], from_tug[16];
+    double last;
+    if (!load || !bits) {
+        return;
+    }
+    memcpy(&last, &bits, 8);
+    memcpy(copy, self, sizeof(copy));
+    memcpy(flown, copy + TOW_POSE, TOW_POSE_BYTES);
+    tow_from_tug(copy, tug, last, tow_at(load, TOW_PARENT));
+    memcpy(from_tug, copy + TOW_POSE, TOW_POSE_BYTES);
+    x4sown_tow_jumps(flown, from_tug);
+}
+/* The load on the rope `self` begins from its tug in its next step, whatever it did: until then it answers from
+ * the tug. 1: it would have flown on, 0: it would have begun so anyway, -1: X4 as it was, or no tug. Asked by
+ * own_snap.h, which not every program has. */
+static __attribute__((unused)) int32_t tow_begins_anew(void *self) {
+    static const double long_ago = TOW_BEGINS;
+    void *tug = tow_on ? tow_x4.tug((unsigned char *)self + TOW_TUG) : NULL;
+    if (!tug) {
+        return -1;
+    }
+    const int32_t flies_on = !tow_due(self, tug);
+    if (flies_on) {
+        tow_jump(self, tug);
+    }
+    memcpy((unsigned char *)self + TOW_CLOCK, &long_ago, 8);
+    return flies_on;
+}
 /* A question's copy of the controller, for the time asked (-1: now). */
 static void tow_copy(void *copy, void *self, double time) {
     memcpy(copy, self, TOW_BYTES);
@@ -193,7 +295,7 @@ static void tow_copy(void *copy, void *self, double time) {
     }
 }
 
-/* ---- X4's five calls ---- */
+/* ---- X4's six calls ---- */
 
 /* The test X4MP_TOW_ASK: one question more, for 0.1 s ago, the way X4 asks (it writes when the cure is off). */
 static void tow_late_question(void *self) {
@@ -273,6 +375,7 @@ static uintptr_t tow_step_hook(void *self, double time) {
     void *tug = tow_on ? tow_x4.tug((unsigned char *)self + TOW_TUG) : NULL, *load = tow_at(self, TOW_LOAD);
     if (tug && load && tow_active(tug) && tow_due(self, tug)) {
         tow_from_tug(self, tug, tow_time(TOW_TLS_TIME), tow_at(load, TOW_PARENT));
+        tow_still(self);
         InterlockedIncrement64(&tow_starts);
     }
     const uintptr_t answer = tow_x4.step(self, time);
@@ -294,27 +397,62 @@ static uintptr_t tow_space_hook(void *self, void *from, void *to) {
         tow_from_tug(self, tug, now, from);
         InterlockedIncrement64(&tow_spaces);
         tow_compare(self, tug, now, from);
+        tow_still(self);
     }
     return tow_x4.space(self, from, to);
+}
+
+/* For the row: the load, and the spin it would have flown on with (perf/sector_owner/tows.rs). */
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_tow_put(const void *load, uint32_t spin);
+#else
+static uint32_t test_tow_put, test_tow_put_spin; /* tests: how many, and what was told last */
+static void x4sown_tow_put(const void *load, uint32_t spin) {
+    test_tow_put += load != NULL;
+    test_tow_put_spin = spin;
+}
+#endif
+/* The load is put at a place, by a warp or by its own step and change of space: X4 writes the place and this moment
+ * as the clock. One that answered from its tug until now does so still (the head). */
+static uintptr_t tow_place_hook(void *place, const float *pose, double time) {
+    static const double begins = TOW_BEGINS;
+    int32_t moved;
+    double clock;
+    memcpy(&moved, (unsigned char *)place - 4, 4);
+    unsigned char *const self = (unsigned char *)place - moved - TOW_PLACE;
+    memcpy(&clock, self + TOW_CLOCK, 8);
+    void *tug = tow_on > 1 && clock != 0.0 ? tow_x4.tug(self + TOW_TUG) : NULL;
+    const int waits = tug && tow_due(self, tug);
+    const uintptr_t answer = tow_x4.place(place, pose, time);
+    if (waits) {
+        memcpy(self + TOW_CLOCK, &begins, 8);
+        x4sown_tow_put(tow_at(self, TOW_LOAD), tow_most_spin(self));
+    }
+    return answer;
 }
 
 /* ---- Install, check, restore ---- */
 
 static void *tow_hook(unsigned i) {
     void *const hooks[TOW_SLOTS] = {(void *)tow_pose_hook, (void *)tow_speed_hook, (void *)tow_box_hook,
-                                    (void *)tow_step_hook, (void *)tow_space_hook};
+                                    (void *)tow_step_hook, (void *)tow_space_hook,
+                                    (void *)tow_place_hook};
     return hooks[i];
+}
+/* What takes a place has a table of its own, and another X4 has it elsewhere than the controller's. */
+static unsigned char *tow_table(unsigned i) {
+    return i == TOW_SLOT_PLACE ? X4P(TOW_PLACE_VTABLE) : X4P(TOW_VTABLE);
 }
 /* 0 X4's, 1 ours, -1 anything else. */
 static int tow_slot_state(unsigned i) {
     void *now = NULL;
-    if (!read_local(X4P(TOW_VTABLE) + tow_slots[i].slot, &now, 8)) {
+    if (!read_local(tow_table(i) + tow_slots[i].slot, &now, 8)) {
         return -1;
     }
     return now == (void *)X4P(tow_slots[i].function) ? 0 : now == tow_hook(i) ? 1 : -1;
 }
 static int tow_swap(unsigned i, void *expected, void *value) {
-    unsigned char *p = X4P(TOW_VTABLE) + tow_slots[i].slot;
+    unsigned char *p = tow_table(i) + tow_slots[i].slot;
     DWORD old, ignored;
     if (!VirtualProtect(p, 8, PAGE_READWRITE, &old)) {
         return 0;
@@ -356,12 +494,14 @@ static int tow_arm(unsigned slot) {
     tow_x4.box = (tow_box_fn)(void *)X4P(tow_slots[TOW_SLOT_BOX].function);
     tow_x4.step = (tow_step_fn)(void *)X4P(tow_slots[TOW_SLOT_STEP].function);
     tow_x4.space = (tow_space_fn)(void *)X4P(tow_slots[TOW_SLOT_SPACE].function);
+    tow_x4.place = (tow_place_fn)(void *)X4P(tow_slots[TOW_SLOT_PLACE].function);
     tow_x4.tug = (void *(*)(void *))(void *)X4P(TOW_GET_TUG);
     tow_x4.transform = (tow_transform_fn)(void *)X4P(TOW_TRANSFORM);
     tow_x4.velocity = (tow_velocity_fn)(void *)X4P(TOW_VELOCITY);
     tow_asked = tow_kept = tow_starts = tow_spaces = tow_boxes = tow_differ = 0;
-    tow_step_time = tow_last_time = tow_early = tow_clock = 0;
-    tow_on = tow_switch("X4MP_TOW_STATE", 1u) != 0;
+    tow_step_time = tow_last_time = tow_early = tow_clock = tow_read = tow_idle = 0;
+    tow_on = (int)tow_switch("X4MP_TOW_STATE", 2u);
+    tow_on = tow_on > 2 ? 2 : tow_on;
     tow_ask_late = slot && tow_switch("X4MP_TOW_ASK", 0u) == slot;
     /* Off, and nobody's test: X4 as it was. Off with the test: every client's slots, for the digest. */
     tow_hooked = tow_on || tow_switch("X4MP_TOW_ASK", 0u);

@@ -17,6 +17,22 @@ static volatile LONG64 pfbody_drives, pfbody_drive_skips, pfbody_rooms_held, pfb
         pfbody_rooms_moved, pfbody_rooms_home, pfbody_rooms_sat;
 static uint64_t pfbody_room_asked; /* the runtime ID of the room the last event for a slot's player named */
 static unsigned char *pfslot_walking_fpc(unsigned k); /* players/on_foot/pilot_foot_slots.h */
+static int pfbody_room_hushed; /* no word of a slot's room change to the scripts (told_place.h) */
+#ifdef X4_RUST_BRIDGE
+/* perf/sector_owner/afoot.rs Doors: what each does stands there */
+typedef struct {
+    int32_t (*walking)(uint32_t slot);
+    uint64_t (*stance)(uint32_t slot, uintptr_t player);
+    int32_t (*put)(uint32_t slot, uintptr_t player, uintptr_t room, const float *pose, uint64_t stance);
+    int32_t (*has_ground)(uintptr_t controller);
+} pfbody_told_doors;
+extern void x4sown_afoot_by(const pfbody_told_doors *doors);
+extern void x4sown_player_is_put(uintptr_t object); /* X4 or we took it into another room: a script may have done it */
+#else
+static void x4sown_player_is_put(uintptr_t object) {
+    (void)object;
+}
+#endif
 /* X4's own routine on a walking slot's controller: its pose from one parent's frame into another's. */
 static int pfbody_rebase_call(unsigned char *fpc, unsigned char *from, unsigned char *to) {
     void **vt = NULL;
@@ -67,7 +83,7 @@ static uint64_t pfbody_up_id(unsigned char *c, int cls) {
 static volatile LONG64 pfbody_room_notices;
 static void pfbody_room_notice(unsigned k, unsigned char *old, unsigned char *room) {
     double now = 0;
-    if (!pvehk_events_on || !old || !room || !pnat_fn.time || !pnat_fn.time(&now)) {
+    if (!pvehk_events_on || pfbody_room_hushed || !old || !room || !pnat_fn.time || !pnat_fn.time(&now)) {
         return;
     }
     pvehk_event_post(pslots[k].player, PVEHK_EVENT_OBJECT, pfbody_up_id(old, X4_CLASS_ID_OBJECT),
@@ -150,6 +166,7 @@ static void pfbody_room(void *self, void *target, double time, void *room, void 
                     return;
                 }
                 if (pfbody_walk_to(k, room)) {
+                    x4sown_player_is_put((uintptr_t)self);
                     return;
                 }
             }
@@ -163,6 +180,7 @@ static void pfbody_room(void *self, void *target, double time, void *room, void 
     }
     InterlockedIncrement64(&pfbody_rooms_passed);
     ((pfbody_room_fn)(X4P(PFBODY_ROOM_HANDLER)))(self, target, time, room, extra, a, b);
+    x4sown_player_is_put((uintptr_t)self);
 }
 /* The floor can change while X4 keeps the player in the same room, or vice versa. */
 static void pfground_note(unsigned k, unsigned char *fpc) {

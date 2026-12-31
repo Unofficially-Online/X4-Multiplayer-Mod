@@ -39,6 +39,7 @@ number 5550004 a stand-in of test_mission_owners.h
 number 5550009 a stand-in of test_mission_owners.h
 number 5550011 a stand-in of test_camera.h
 number 5550012 a stand-in of test_camera.h
+number 4030201 a stand-in of rolls_tests.rs
 number 5550013 a stand-in of test_camera.h
 number 5f5e100 a hundred million
 number 6000000 two bits; a test's free address

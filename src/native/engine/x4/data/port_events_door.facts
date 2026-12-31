@@ -1,13 +1,79 @@
-# What the ships and stations of an owned sector hold and who has booked there (perf/sector_owner/trade/holds.rs), and a
-# player's ship (players/slots/ship_hold).
+# The events' door of an owned sector (perf/sector_owner/values.rs): how X4 makes a script value that holds a text or a list.
+
+class value
+function set_text  0xcd3750  status=proposed  -- (value, std::string): the value lets go what it held and holds a new counted text
+const type_text  0x54  status=proposed  -- a value's type: a counted text, its std::string at +0x20
+const type_text_other  0x55  status=proposed  -- a value's type: a counted text of the second kind, laid out and let go like 0x54
+const type_list  0x56  status=proposed  -- a value's type: a counted list
+const type_property  0x16  status=proposed  -- a value's type: a word of the script language, here a property's number
+const type_faction  0x49  status=proposed  -- a value's type: a faction, by address
+const type_purpose  0x4f  status=proposed  -- a value's type: what a ship is for (trade, mine, fight), by address
+
+class purpose_table
+global instance  0x6cf1608  status=proposed  -- what ships are for (U::PurposeDB; read at 0x1a5710)
+const tree_anchor  0x10  status=proposed  -- the anchor of the tree of all, by the hash of their name (laid out like the factions' tree); the purpose stands in the node
+const node_value  0x30  status=proposed  -- in a node: the purpose itself (0xe3baa0 puts it there)
+
+class value_text
+field text  0x20  status=proposed  -- the std::string of a counted text
+
+class value_list
+function construct  0xb58270  status=proposed  -- (0x30 bytes, vector of values): a new list that takes the vector's content over; its count is 0
+field values  0x18  status=proposed  -- the vector of 16-byte values
+const size  0x30  status=proposed  -- bytes X4 allocates for a list
+
+class value_vector
+function resize  0x3134b0  status=proposed  -- (vector of values, count): longer with empty values, or shorter
 
 class ware_tree_node
 field ware  0x28  status=proposed  -- the ware's address in a node of the ware table's tree (links and key as in the faction table's)
+
+class script_event_record
+const speak_finished  0x512  status=proposed  -- the keyword of event_speak_finished (ScriptEventHandler::OnSpeakFinished, 0xcb37f0): who spoke, the page, the line, 1 or 2 when it was cut short
+const conversation_started  0x50e  status=proposed  -- the keyword of event_conversation_started (ScriptEventHandler::OnConversationStarted, 0xcb3610): with whom, the talk's name, what the start was given
+const conversation_next_section  0x50f  status=proposed  -- the keyword of event_conversation_next_section (its handler 0xcb3680): with whom, the section, the choice's value
+const conversation_returned_to_section  0x510  status=proposed  -- the keyword of event_conversation_returned_to_section (its handler 0xcb36f0): with whom first
+const conversation_finished  0x511  status=proposed  -- the keyword of event_conversation_finished (its handler 0xcb3780): with whom first
+const ui_triggered  0x599  status=proposed  -- the keyword of event_ui_triggered (ScriptEventHandler::OnUITriggered, 0xcb83f0): nothing, the menu, what was pressed, a value of the menu's (a table, too)
+const construction_sequence_created  0x4ab  status=proposed  -- the keyword of event_object_construction_sequence_created (ScriptEventHandler::OnConstructionSequenceGenerated, 0xcb9ec0): the station, the plan or nothing, 1 when it has all that was asked for
+const destroyed  0x4ac  status=proposed  -- the keyword of event_object_destroyed (ScriptEventHandler's handler of the killed event, 0xcab700)
+
+# The looks of mission scripts into an owned sector (perf/sector_owner/looks.rs).
+
+class script
+site property_entry  0xcedeb0  in=component_evaluator  kind=entry  bytes=48895c2410  status=proposed  -- (object, property, where the answer goes): every read of an object's property by a script; one position-free instruction
+
+class property_path
+field many  0x8  status=proposed  -- how many properties the path has (its writers of an answer, 0xd10040)
+field next  0x10  status=proposed  -- the number of the one behind the property that is read now; not less than many: that is the last
+field answer  0x28  status=proposed  -- where the value goes that the last property of the path gives
+field done  0x30  status=proposed  -- one byte, 1: the answer stands where it goes (0xd10040)
+field reports  0x31  status=proposed  -- one byte, 1: X4 writes a line into its log when the property is not found (a plain dot; 0: @ and ?), read for that alone (0xcec1a0)
+const bytes  0x38  status=proposed  -- the walk: the properties, how many, the next one, two more places, the answer, done
+
+class cue
+field plan  0xf0  status=proposed  -- the cue's plan, as its script file has it (`cue_plan`)
+site check_conditions_outcome  0x111c435  in=check_conditions  bytes=84db0f84f4000000  status=proposed  -- test bl,bl; je to X4's work when one condition was not true: all conditions are tried, rsi the cue, rax free, rsp 16-aligned; inside one 16-byte block
+
+class md_scheduler
+function unschedule  0x11229f0  status=proposed  -- (scheduler, cue, 0): takes a cue's planned checks away
+
+class cue_plan
+field on_failure  0x48  status=proposed  -- what becomes of a cue whose conditions do not hold: 0 it is cancelled, 1 it is completed, else it is checked again (Cue_CheckConditions)
+
+class check_value_condition
+function check  0xc4d510  status=proposed  -- (condition, event, frame, the cue as a value): tries one check_value among a script's conditions: 1 when it holds; writes nothing of a script's
+site check_slot  0x2c09a88  status=proposed  -- the entry of its virtual table (slot 3) that says so, swapped by a data compare-and-swap
+
+# What the ships and stations of an owned sector hold and who has booked there (perf/sector_owner/trade/holds.rs), and a
+# player's ship (players/slots/ship_hold).
 
 class container
 function cargo_amounts  0x3fa290  status=proposed  -- (container, list of wares with amounts, 1: empty it first): adds what all its holds hold
 function fill_cargo  0x3fb890  status=proposed  -- (container, ware, amount, 1: only ask, 1: only whether it takes the ware, 1: its planned cargo): into its holds, without a row in the log; what went in
 function take_cargo  0x3fc3c0  status=proposed  -- (container, ware, amount, 1: only ask, 1: its planned cargo): out of its holds, without a row in the log; what came out
+function end_booking  0x413300  status=proposed  -- (container, trade): what is booked for this trade is so no longer, and the offers follow
+field bookings  0x980  status=proposed  -- the vector of what is booked here
 
 # The table of the wares a container needs (+0x940) and who fills it on the way (presentation/ui/replay/ui_lazy).
 site storage_for_time_needs_call  0x42428f  kind=call  target=0x420aa0  status=proposed  -- in 0x424240: the needs for another horizon; it takes both tables off the container before the call and puts them and the byte +0x931 back behind it
@@ -19,6 +85,41 @@ field room  0x20  status=proposed  -- how many wares it has room for; 2: they li
 field count  0x28  status=proposed  -- how many it holds
 const size  0x30  status=proposed  -- bytes of the list
 const entry_size  0x10  status=proposed  -- bytes of one: the ware hidden by the entry's own address, the amount hidden by the low 31 bits of that
+
+class booking
+field marks  0x0  status=proposed  -- 1 buys, 2 sells, 4 planned, 8 for a mission, 0x10 for the station's own supply
+field who  0x8  status=proposed  -- the runtime ID of the container that has booked
+field trade  0x10  status=proposed  -- the trade's number, 0: booked by hand
+field ware  0x18  status=proposed  -- the ware's address
+field amount  0x20  status=proposed  -- how much, when there is no trade
+field until  0x28  status=proposed  -- the game time at which it ends by itself, below 0: never
+const size  0x30  status=proposed  -- bytes of one
+
+# What a ship's script outside hears of an owned sector (perf/sector_owner/news.rs).
+
+class ai_script_context
+field call_stack  0x138  status=proposed  -- its AICallStackContext, whose owner (+0xc8) it is; HandleScriptEvent 0x1066750 and 0x1062f70 both go through it
+field variables  0xe0  status=proposed  -- its names and their values, a tree as a blackboard's (root +8, blackboard's node_left, node_right, node_key), the value itself at node_value; 0x10652c0 puts what the caller gave there
+
+class exec_state
+field caller  0x0  status=proposed  -- the entry of the script that called this one, 0 for the first (LaunchTask 0x106f3b0 puts it there)
+field label  0xa0  status=proposed  -- the last label the script has passed, a std::string (LabelAction's Execute 0x109a880 writes it)
+
+# What a script signals for later (perf/sector_owner/late.rs): X4's action signal_objects.
+
+class signal_objects_action
+function execute  0xbc39c0  status=proposed  -- (action, script state, frame): evaluates the values, then one event for the object and one for each of a group
+site post_one_call  0xbc3d22  in=execute  kind=call  target=event_source.post_event  status=proposed  -- call rel32 PostEvent(object, event, game time + delay, 1)
+site post_each_call  0xbc3edd  in=execute  kind=call  target=event_source.post_event  status=proposed  -- the same for each object of a group
+
+# A script X4 starts between two scripts, for a pilot who was interrupted (perf/sector_owner/starts.rs).
+
+class ai_director
+function push_script  0x106eca0  status=proposed  -- (director, call stack, name as a string view, parameters, more of them): starts the script on this call stack, for the ship or station it belongs to; from AIDirector::Move 0x106d250 for an interrupt, from run_script 0x10a5980
+function launch_task  0x106f3b0  status=proposed  -- (director, name as a string view, object, call stack, parameters, more of them): makes the script and its first call stack entry; 0 for none
+function blocking_action  0x109a6a0  status=proposed  -- (call stack entry): the action the script waits in, 0 when it waits in none
+site level_blocking_call  0x106e32b  in=move  kind=call  target=blocking_action  status=proposed  -- call rel32 of AIDirector::Move for a script whose attention level changed: it reads +0x50 of the answer without a look
+site push_launch_call  0x106ed20  in=push_script  kind=call  target=launch_task  status=proposed  -- call rel32 of push_script to launch_task, the object in r8
 
 # The second list of a player's controller, beside transform_cache (perf/pose_guard).
 class player_controller

@@ -5,6 +5,7 @@
  * view for other modules' pins, step chain refused), a call entered through each stub running the real
  * GetTransformRelativeTo over fake components at the pass time, then tamper, restore and refusals. Included
  * by core/tests/test_gate.c. */
+#include "x4/tests/test_keeps.h"
 typedef struct {
     void *vtable;
     uint64_t id;
@@ -680,7 +681,7 @@ static void test_path_transforms(void) {
            strstr(out, " spaces=1 diverted=") &&
            strstr(out, " time=4054900000000000 sites=walk:2,walk_end:") &&
            strstr(out, "point_space:6,agent_space:0,formation:4,route:0,route_obstacle:0,") &&
-           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0,target_point:0,walk_vel:0,walk_end_vel:0,space_box:0,part_pose:0,walk_next_obj:0,walk_next_obj_2:0,fca_between:0,fca_transform:0,fca_space:0") &&
+           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0,target_point:0,walk_vel:0,walk_end_vel:0,space_box:0,part_pose:0,walk_next_obj:0,walk_next_obj_2:0,fca_between:0,fca_transform:0,fca_space:0,wave_part:0") &&
            strstr(out, " dock_agents=2 siblings=4 parents="));
     assert(!ptf_status(out, 40));
     /* The route calculator's two calls (its own thread: no pass class, a view word set): route and
@@ -1055,6 +1056,14 @@ static void test_path_transforms_native_image(const char *path) {
                ptf_outside == out0 + 1 && ptf_diverted == div0 + 1);
         *(uint32_t *)(tls + PTF_TLS_VIEW) = 0;
         assert(ptf_site_calls[PTF_SITE_PART_POSE] == 2 && !ptf_failures);
+        /* Site 29 (wave_part: 0xede103 -> 0x74ccb0): the same rule, its own count. */
+        fake_part[0xe8] = 0x30;
+        pp_stub = (ptf_part_pose_fn)(void *)(ptf_page + 0x10u * PTF_SITE_WAVE_PART);
+        assert(pp_stub(fake_comp, fake_part) == fake_part + PTF_PART_STATIC_POSE &&
+               ptf_diverted == div0 + 2 && ptf_site_calls[PTF_SITE_WAVE_PART] == 1 && !ptf_failures);
+        /* as X4 calls it: the wave's speed, in xmm2, and all the rest is there afterwards */
+        test_keeps_all((const void *)pp_stub, fake_comp, fake_part, (uintptr_t)fake_part + PTF_PART_STATIC_POSE);
+        assert(ptf_diverted == div0 + 3 && ptf_site_calls[PTF_SITE_WAVE_PART] == 2);
     }
     /* Sites 24..25 (walk_next_obj, walk_next_obj_2 -> 0xf231e0): walk live +0x70 ignoring NULL +0xe0,
      * acquire intrusive refcount (+0x44 1->2, +0x40 += 1), honor inc_self and stop_at. */

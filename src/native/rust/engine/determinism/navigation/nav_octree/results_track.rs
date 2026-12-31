@@ -3,7 +3,7 @@ use x4::Address;
 use x4::c::Word;
 
 use super::types::{BUILT, NEVER, NOOP, REQUESTED, Record, VISIBLE};
-use super::{c_api as c, content_hash, models_track, records_apply, visibility_apply};
+use super::{builds_track, c_api as c, content_hash, models_track, records_apply, visibility_apply};
 
 /// A later completed request can take ownership of a stale result from a previous generation.
 fn stale(key: u64, octree: Address, record: Option<Word<Record>>) {
@@ -74,12 +74,23 @@ pub fn looked(root: u64, octree: Address) {
     });
 }
 
-/// Hash the native result outside the lock. A missing result or an unrelated build needs no tracking.
-pub fn created(octree: Address) {
+/// Hash the native result outside the lock. A missing result or an unrelated build needs no tracking. NULL for X4 when
+/// the request was dropped meanwhile; the octree stays allocated, for the store of shapes may hold it.
+pub fn created(octree: Address) -> Address {
+    if builds_track::build_dropped() {
+        return Address::NULL; // without parts
+    }
     if octree.is_null() || c::context.get().valid == 0 || c::lock_ready() == 0 {
-        return;
+        return octree;
     }
     let mut cells = 0;
     let content = content_hash::digest(octree, |value| cells = value);
-    c::locked(|| attach(octree, content, cells));
+    c::locked(|| {
+        if visibility_apply::unwanted(c::context.get().key) {
+            builds_track::drop_build();
+            return Address::NULL;
+        }
+        attach(octree, content, cells);
+        octree
+    })
 }

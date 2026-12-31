@@ -41,7 +41,7 @@ static int lua_ui_lazy_callers(lua_State *L) {
     return 1;
 }
 static int lua_ui_lazy_status(lua_State *L) {
-    char out[1536];
+    char out[2048];
     out[0] = 0;
     int n = srow_done("ui_lazy_status", out, sizeof(out), accept_ui() ? ul_status(out, sizeof(out)) : 0);
     if (n) {

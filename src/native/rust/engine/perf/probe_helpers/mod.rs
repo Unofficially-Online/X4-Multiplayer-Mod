@@ -9,7 +9,8 @@
 //! finished. The world is the same to the bit, on a PC with this beside one without it, however many job
 //! threads there are.
 //! `X4MP_PROBE_HELPERS`: 0 at once on the asking thread, 1 both and compare (the asking thread's answer
-//! counts), 2 or unset: job threads.
+//! counts), 2 or unset: job threads. A probe laid out in play goes the way of `area_jobs::probe_scans` instead when
+//! that one is on (`X4MP_PROBE_SCANS`, the answer ten steps later).
 mod parts;
 mod scans;
 #[cfg(test)]

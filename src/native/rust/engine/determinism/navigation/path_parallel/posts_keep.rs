@@ -86,7 +86,7 @@ static REFUSED: Cell<&'static str> = Cell::new("");
 
 /// One kept post as the join reads it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-struct Kept {
+pub(crate) struct Kept {
     /// The source object.
     source: usize,
     /// Its runtime ID.
@@ -99,6 +99,14 @@ struct Kept {
     rank: u64,
     /// Task index << 32 | slot.
     spot: u64,
+}
+
+impl Kept {
+    /// A post of a pass on one thread (perf/traffic_early): the source, its runtime ID, the event and the time's bits;
+    /// `slot`, its place in the order they were posted.
+    pub(crate) fn new([source, id, event, time]: [u64; 4], slot: usize) -> Self {
+        Self { source: source as usize, id, event: event as usize, time, rank: 0, spot: slot as u64 }
+    }
 }
 
 /// The splice's order: rank, then task, then post order (slot); a total order (slots differ).
@@ -135,6 +143,14 @@ pub(super) fn rank_of(task: u32) -> u64 {
     if STATE.now.get() != 0 { id(task).wrapping_sub(1) } else { 0 }
 }
 
+/// A post's source by its runtime ID (0: none).
+pub(crate) fn source_id(source: usize) -> u64 {
+    if source == 0 {
+        return 0;
+    }
+    Address::new(source).offset(event_source::proposed::ID).load_plain::<u64>()
+}
+
 /// Keep one post in the next slot; false when the slots are full.
 fn keep(task: u32, rank: u64, source: usize, event: usize, time: f64) -> bool {
     let slot = TAKEN.fetch_add(1, AcqRel) as usize;
@@ -142,11 +158,7 @@ fn keep(task: u32, rank: u64, source: usize, event: usize, time: f64) -> bool {
         FULL.fetch_add(1, Relaxed);
         return false;
     }
-    let id = if source == 0 {
-        0
-    } else {
-        Address::new(source).offset(event_source::proposed::ID).load_plain::<u64>()
-    };
+    let id = source_id(source);
     SOURCE[slot].store(source as u64, Relaxed);
     SOURCE_ID[slot].store(id, Relaxed);
     EVENT[slot].store(event as u64, Relaxed);
@@ -158,7 +170,7 @@ fn keep(task: u32, rank: u64, source: usize, event: usize, time: f64) -> bool {
 }
 
 /// X4's post, as the tail jump would have made it.
-fn x4_post(source: usize, event: usize, time: f64) {
+pub(crate) fn x4_post(source: usize, event: usize, time: f64) {
     event_source::function::POST_EVENT_DEFERRED.as_c_fn::<PostFn>()(source, event, time)
 }
 
@@ -217,6 +229,19 @@ fn let_go(event: usize) {
     }
 }
 
+/// These posts made through X4's post in the splice's order (frame thread); (posted, let go).
+pub(crate) fn make(kept: &mut [Kept]) -> (u64, u64) {
+    let map = image::load_global(&universe_id::global::MAP).value();
+    let find = universe_id_map::function::FIND.as_c_fn::<FindFn>();
+    let flag = universe_id_map::proposed::FIND_COMPONENT_FLAG;
+    settle(
+        kept,
+        |id| if map == 0 { 0 } else { find(map, id, flag) },
+        |k| x4_post(k.source, k.event, f64::from_bits(k.time)),
+        let_go,
+    )
+}
+
 /// At a join (frame thread, the pass's token returned, before the late lists): the kept posts made in the
 /// splice's order. Returns at once when nothing was kept.
 pub(crate) fn joined() {
@@ -224,15 +249,7 @@ pub(crate) fn joined() {
         return;
     }
     let (mut kept, n) = take();
-    let map = image::load_global(&universe_id::global::MAP).value();
-    let find = universe_id_map::function::FIND.as_c_fn::<FindFn>();
-    let flag = universe_id_map::proposed::FIND_COMPONENT_FLAG;
-    let (posted, gone) = settle(
-        &mut kept[..n],
-        |id| if map == 0 { 0 } else { find(map, id, flag) },
-        |k| x4_post(k.source, k.event, f64::from_bits(k.time)),
-        let_go,
-    );
+    let (posted, gone) = make(&mut kept[..n]);
     POSTED.fetch_add(posted, Relaxed);
     GONE.fetch_add(gone, Relaxed);
     STEPS.fetch_add(1, Relaxed);

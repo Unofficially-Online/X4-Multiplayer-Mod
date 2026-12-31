@@ -99,6 +99,10 @@ pub fn shape(row: &mut Row<'_>) {
     row.append_text(",none:").append_u64(STATE.place_none.load(Relaxed) as u64);
     row.append_text(",helper:").append_u64(STATE.place_helper.load(Relaxed) as u64);
     row.append_text(if PARTS.place_on.get() != 0 { ",on" } else { ",off" });
+    row.key("trade_place").append_u64(STATE.trade_bays.load(Relaxed) as u64);
+    next(row, STATE.trade_apart.load(Relaxed) as u64);
+    row.append_text(",x4:").append_hex64(STATE.trade_x4.load(Relaxed) as u64);
+    row.append_text(",rest:").append_hex64(STATE.trade_rest.load(Relaxed) as u64);
 }
 
 /// The two booster probes contribute one combined count per thread class.

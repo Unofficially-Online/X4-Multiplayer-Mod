@@ -11,6 +11,7 @@ use super::types::{
 };
 use super::types::{bank_byte_is_slots, fold};
 use super::{armed, base};
+use crate::perf::sector_owner::compared;
 
 /// The swapped bytes of the live bank as they are now (the canonical bank outside a scope; pfslot_bank_hash_live):
 /// each byte by its own RVA, as C reads it.
@@ -41,7 +42,8 @@ fn fold_pose(mut hash: u64, pose: &Pose) -> u64 {
 }
 
 /// After this tick's replay: each walking slot's bank and its FPC's pose, the receipt's hash and its two halves
-/// (pfslot_frame). A fault in X4's pose leaves every byte 0xff.
+/// (pfslot_frame), but the bank alone where one PC works out the slot's place (`compared`). A fault in X4's pose leaves
+/// every byte 0xff.
 pub fn frame() {
     let mut now = 0.0;
     if !armed() || c_api::time_now(&mut now) == 0 {
@@ -72,7 +74,7 @@ pub fn frame() {
         }
         hash = fold_pose(hash, &pose);
         walk.frame_pose.set(fold_pose(RECEIPT_DOMAIN ^ POSE_MARK, &pose));
-        walk.frame_hash.set(hash | 1);
+        walk.frame_hash.set(if compared::is_apart(k) { walk.frame_bank.get() } else { hash } | 1);
     }
 }
 

@@ -3,6 +3,7 @@ use x4::{AtomicI64, Ordering, Row};
 
 use super::c_api;
 use super::state::STATE;
+use super::ways;
 
 /// An interlocked counter's value as the row prints it.
 fn get(count: &AtomicI64) -> i64 {
@@ -40,4 +41,5 @@ pub fn write_status(row: &mut Row<'_>) {
     row.append_text("0:0:0");
     row.key("obs");
     row.append_i64(get(&STATE.obs.sorted)).append_text(":").append_i64(get(&STATE.obs.reordered));
+    ways::write(row);
 }

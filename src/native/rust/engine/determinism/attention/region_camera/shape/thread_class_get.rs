@@ -4,6 +4,7 @@ use x4::Address;
 use x4::data::{component, thread_state};
 
 use super::super::c_api::ui_thread;
+use crate::perf::pipe_path::early;
 
 /// Parents walked before the ancestor test gives up.
 const BELOW_DEPTH: u32 = 17;
@@ -11,7 +12,7 @@ const BELOW_DEPTH: u32 = 17;
 /// The calling thread's class: 0 a MoveWorker (its X4 view selector word set), 1 the gate's thread, 2 any other.
 pub fn thread_class() -> u32 {
     match x4::tls::block_load::<u32>(thread_state::VIEW_SELECTOR) {
-        Some(selector) if selector != 0 => 0,
+        view @ Some(_) if !early::helper(view) => 0,
         _ if x4::os::thread_id() == ui_thread() => 1,
         _ => 2,
     }

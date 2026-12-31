@@ -2,9 +2,9 @@
 //! fallbacks. Each runs X4's own update with the actor's keyed word, or with the thread's word when it is nested in
 //! an open scope or its actor has no portable ID (C's actor_all_*_execute).
 use x4::c::{Opaque, Word};
-use x4::data::{flight_control_model, navigation_agent, navigation_controller};
+use x4::data::{component, flight_control_model, navigation_agent, navigation_controller};
 use x4::guard::{self, Flow};
-use x4::{Address, Ordering, gate, os};
+use x4::{Address, AtomicU32, Ordering, Row, gate, image, os, stack};
 
 use super::c_api;
 use super::identity_find::{guarded_u64, identity_find};
@@ -13,6 +13,8 @@ use super::scope_set::{key_compute, scope_close, scope_open};
 use super::state::STATE;
 use super::tallies_count::{call_count, timed_count};
 use super::types::{field, path};
+use crate::determinism::navigation::path_parallel::alone;
+use crate::diagnostics::crash_note::note_aside;
 
 /// X4's ship or weapon Move.
 pub type MoveFn = extern "C" fn(Opaque);
@@ -127,6 +129,42 @@ fn keyable(rng: Option<Word<u64>>, id: u64) -> Option<Word<u64>> {
     rng.filter(|_| id != 0)
 }
 
+/// Rows of ships without a portable ID written so far (`unnamed_tell`).
+static TOLD: AtomicU32 = AtomicU32::new(0);
+
+/// Crash note SHIP_UNNAMED, the first `UNNAMED_ROWS` times: a ship without a portable ID moves, so it draws from the thread's
+/// common word. Its class and runtime ID, and X4's callers.
+fn unnamed_tell(ship: Address) {
+    const UNNAMED_ROWS: u32 = 8;
+    if TOLD.fetch_add(1, Ordering::Relaxed) >= UNNAMED_ROWS {
+        return;
+    }
+    let mut frames = [0u32; 12];
+    let count = stack::capture_rvas(1, &mut frames);
+    let class = ship.read::<usize>().unwrap_or(0).wrapping_sub(image::base() as usize);
+    let mut buffer = [0u8; 384];
+    let mut row = Row::begin(&mut buffer);
+    row.append_text("[X4LAN] NATIVE_GATE SHIP_UNNAMED tick=").append_u64(gate::tick());
+    row.append_text(" id=")
+        .append_hex_u64(runtime_id(ship))
+        .append_text(" class=")
+        .append_hex_u64(class as u64);
+    row.append_text(" frames=");
+    for (i, frame) in frames.iter().take(count).enumerate() {
+        row.append_text(if i == 0 { "" } else { "," }).append_hex(*frame);
+    }
+    row.append_text("\r\n");
+    let length = row.len();
+    if length < buffer.len() {
+        note_aside::write(&buffer[..length]);
+    }
+}
+
+/// The runtime ID at `ship`; 0: unreadable.
+fn runtime_id(ship: Address) -> u64 {
+    ship.offset(component::RUNTIME_ID.offset).read::<u64>().unwrap_or(0)
+}
+
 /// A ship's Move on the simulation thread, no fixture match: keyed by (tick, ID, ordinal).
 pub fn ship_execute(original: MoveFn, actor: Opaque, rng: Option<Word<u64>>) {
     let start = start_read();
@@ -136,6 +174,7 @@ pub fn ship_execute(original: MoveFn, actor: Opaque, rng: Option<Word<u64>>) {
     let mut key_class = 0u32;
     let id = if rng.is_some() { identity_find(Address::new(actor.value()), &mut key_class) } else { 0 };
     let Some(rng) = keyable(rng, id) else {
+        unnamed_tell(Address::new(actor.value()));
         return plain_apply(path::SHIP, field::UNMAPPED, || original(actor));
     };
     let key = key_compute(path::SHIP, gate::tick(), id, 0, ordinal_count(path::SHIP, id), 0);
@@ -164,7 +203,8 @@ fn hinted_identity(agent: Address, actor: Opaque) -> Option<(u64, u32)> {
     Some((id, key_class))
 }
 
-/// A pathing Agent update on any thread, no fixture match: keyed by (tick, ID, dt, time).
+/// A pathing Agent update on any thread, no fixture match: keyed by (tick, ID, dt, time), the tick that of the step
+/// that is flown (`alone`).
 pub fn agent_execute(
     original: AgentFn,
     actor: Opaque,
@@ -192,7 +232,7 @@ pub fn agent_execute(
     let Some(rng) = keyable(rng, id) else {
         return plain_apply(path::AGENT, field::UNMAPPED, run);
     };
-    let key = key_compute(path::AGENT, gate::tick(), id, u64::from(dt.to_bits()), 0, time.to_bits());
+    let key = key_compute(path::AGENT, alone::step(), id, u64::from(dt.to_bits()), 0, time.to_bits());
     keyed_apply(path::AGENT, Nesting::Agent, rng, key, id, key_class, start, run);
 }
 

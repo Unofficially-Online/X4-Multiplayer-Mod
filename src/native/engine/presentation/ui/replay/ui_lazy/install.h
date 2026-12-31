@@ -92,6 +92,7 @@ static int ul_arm(int mode) {
     ul_restored = 0;
     ul_map_blocked = ul_map_passed = 0;
     ul_need_clear();
+    ul_note_clear();
     ul_money_clear();
     ul_reserved_clear();
     ul_display_blocked = ul_display_passed = 0;

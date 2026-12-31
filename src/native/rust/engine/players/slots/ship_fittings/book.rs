@@ -10,11 +10,21 @@ pub(super) const SETS: usize = 3;
 const EACH: u64 = 32;
 /// Looks kept: longer than the longest message is on its way, unless it was held up (`Book::is_late`).
 const LOOKS: usize = 16;
+/// A message about a step so long ago says nothing (`Book::is_late`).
+const LATE: u64 = EACH * LOOKS as u64;
+/// Steps a part is on its way, at most, and some to spare.
+const WAY: u64 = 64;
 /// Steps after which it is told again though nothing changed: another PC's copy may still lose what it had.
 const AGAIN: u64 = 30 * EACH;
 
 /// The step and the mark of a ship's set on this PC, a ring by look.
 type Past = [Option<(u64, u64)>; LOOKS];
+
+/// The `parts` still to tell of what a ship had `age` steps ago can wait a step more: with one in each step behind that they
+/// come before they are late.
+pub(super) const fn can_wait(age: u64, parts: usize) -> bool {
+    age + parts as u64 + WAY < LATE
+}
 
 /// The book.
 #[derive(Clone, Copy)]
@@ -61,7 +71,7 @@ impl Book {
     /// Whether a message about step `step` was held up so long that this PC no longer knows what it had then: it says
     /// nothing about now, and is thrown away on every PC. Its sender tells again.
     pub(super) fn is_late(&self, step: u64) -> bool {
-        self.newest >= step + EACH * LOOKS as u64
+        self.newest >= step + LATE
     }
 
     /// Whether this PC has to tell in step `step` that set `which` of its player's ship has `mark`.
@@ -111,6 +121,16 @@ mod tests {
         assert!(!book.is_due(1, 32 + AGAIN - 1, 5) && book.is_due(1, 32 + AGAIN, 5));
         book.begin(0b111);
         assert!(book.is_due(1, 64, 5));
+    }
+
+    /// Whoever waits as long as it can, and tells a part a step then, is not late, a full set of each kind neither.
+    #[test]
+    fn what_waits_comes_in_time() {
+        for parts in [1, 45, 147, 3 * 147] {
+            let waited = (0..).find(|&age| !can_wait(age, parts)).unwrap();
+            assert!(waited + parts as u64 + WAY <= LATE.max(parts as u64 + WAY), "{parts}");
+        }
+        assert!(can_wait(400, 45) && !can_wait(404, 45));
     }
 
     /// Together both PCs had the same in that step: nothing is set, whatever happened since. Apart, or without

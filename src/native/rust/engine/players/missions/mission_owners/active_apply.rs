@@ -1,10 +1,10 @@
 //! The active mission per slot: slot k's scopes run on slot k's, client k's presentation scope shows it. A course
 //! a client plotted is its presentation only; the simulation keeps its own. Another player's mission is never
 //! slot k's active one (X4's manager picks the next mission of its list when one ends: such a change is refused).
-use x4::Address;
-use x4::data::{cue, mission_manager, script};
+use x4::data::{cue, mission_entry, mission_manager, script};
+use x4::{Address, lockstep};
 
-use super::c_api::{self, MISSION_ENTRY_BYTES, MODULE_NAME_BYTES, sample_into, sample_u64};
+use super::c_api::{self, MISSION_ENTRY_BYTES, MODULE_NAME_BYTES, sample_into, sample_u32, sample_u64};
 use super::owners_find::slot_of;
 use super::state::{STATE, count};
 use super::types::{MISSIONS_MAX, SLOTS_U32, VECTOR_END};
@@ -132,6 +132,35 @@ pub fn mission_owner(id: u64) -> u32 {
         return test(id);
     }
     if STATE.count.get() != 0 || STATE.first_count.get() != 0 { slot_of(c_api::mission_cue(id)) } else { 0 }
+}
+
+/// What every PC has to know alike of the missions of the player in `slot` and of those that are nobody's: how many there
+/// are, and one number made of their reward, their step and its progress. None: they cannot be read.
+pub(crate) fn missions_look(slot: u32) -> Option<(u32, u64)> {
+    let manager = c_api::mission_manager();
+    if manager.is_null() {
+        return None;
+    }
+    let (begin, count) = missions_of(manager).unwrap_or((Address::NULL, 0));
+    if count > MISSIONS_MAX {
+        return None;
+    }
+    let (mut many, mut all) = (0, 0);
+    for at in (0..count).map(|i| begin.offset(i * MISSION_ENTRY_BYTES)) {
+        if [0, slot].contains(&mission_owner(sample_u64(at)?)) {
+            let step = sample_u32(at.offset(mission_entry::proposed::BRIEFING_STEP))?;
+            let [reward, progress] = [mission_entry::proposed::REWARD, mission_entry::proposed::PROGRESS]
+                .map(|field| sample_u64(at.offset(field)));
+            many += 1;
+            all = with_mission(all, [reward?, u64::from(step), progress?]);
+        }
+    }
+    Some((many, all))
+}
+
+/// The number `all` with one mission more, in whatever order they come: a joiner's list may have another one.
+fn with_mission(all: u64, mission: [u64; 3]) -> u64 {
+    all.wrapping_add(mission.iter().fold(1, |own, &word| lockstep::mix(own ^ word)))
 }
 
 /// Another slot's mission (mpp_active_foreign).
@@ -371,7 +400,21 @@ pub fn remove_notify_keep(mission: Address) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{course_goes_on, should_show_remove_notify};
+    use super::{course_goes_on, should_show_remove_notify, with_mission};
+
+    /// The number does not ask for the order; another reward, step or progress makes another one, and so does a second
+    /// mission like the first.
+    #[test]
+    fn the_missions_number_knows_each_of_them() {
+        let of = |all: &[[u64; 3]]| all.iter().fold(0, |all, &own| with_mission(all, own));
+        let [one, two] = [[5_000, 1, 0], [90_000, 3, 7]];
+        assert_eq!(of(&[one, two]), of(&[two, one]));
+        for other in [[90_001, 3, 7], [90_000, 4, 7], [90_000, 3, 8], [3, 90_000, 7]] {
+            assert_ne!(of(&[one, two]), of(&[one, other]));
+        }
+        assert_ne!(of(&[one]), of(&[one, one]));
+        assert_ne!(of(&[]), of(&[one]));
+    }
 
     #[test]
     fn a_course_goes_on_when_the_mission_under_it_goes() {

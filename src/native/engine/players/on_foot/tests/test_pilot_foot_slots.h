@@ -25,6 +25,27 @@ static int test_pfslot_ship_docked(const unsigned char *ship) {
     (void)ship;
     return test_pfslot_docked;
 }
+static unsigned char test_pfslot_isa_bay(void *c, int cls) {
+    (void)c;
+    return cls == 0x28;
+}
+static unsigned char test_pfslot_isa_none(void *c, int cls) {
+    (void)c;
+    (void)cls;
+    return 0;
+}
+/* X4's docking controller on a ship, asked by the take: no player's, and nothing behind it in the chain. */
+static unsigned test_pfslot_docking_asked;
+static unsigned char test_pfslot_docking_is(void *self, int cls) {
+    (void)self;
+    assert(cls == PSLOT_CONTROLLER_CLASS);
+    ++test_pfslot_docking_asked;
+    return 0;
+}
+static void *test_pfslot_docking_next(void *self) {
+    (void)self;
+    return NULL;
+}
 static unsigned test_pslot_ctl_end_calls, test_pslot_ctl_end_slot;
 static void test_pslot_ctl_end(void *controller) {
     (void)controller;
@@ -175,7 +196,7 @@ typedef struct {
     int trigger;
     unsigned char instant[2], immediate;
     unsigned scope;
-    double time;
+    double time, clock; /* the time it was told for, and X4's own then (pchair_clock) */
 } test_pchair_row;
 static test_pchair_row test_pchair_rows[16];
 static unsigned test_pchair_count, test_pchair_allocs;
@@ -213,6 +234,7 @@ static void test_pchair_post(void *source, void *event, double time, unsigned ch
     r->instant[1] = e[0x41];
     r->immediate = immediate;
     r->time = time;
+    r->clock = pchair_test_clock ? *pchair_test_clock : 0;
     r->scope = pstk_scope_slot;
     r->singleton = test_pslot_singleton();
 }
@@ -376,6 +398,26 @@ static void test_pfslot_owner_after(const pslot_slot *s) {
     pfslot_owner_asked = pfslot_owner_stood = pfslot_owner_left = 0;
 }
 #endif
+/* Whom another PC moves is at the seat as soon as they sit, as X4 has its own player a second later; who stands is left alone. */
+static void test_pfslot_to_seat(unsigned char *player) {
+    static const float seat[16] = {[4] = 1, [9] = 1, [14] = 1};
+    unsigned char fpc[0x3c0] = {0}, was[0x3c0];
+    const int stands = 0x55, sits = 0x4d;
+    const float stood = 12.1f;
+    double since = 0;
+    int position = 0;
+    memcpy(&position, player + PFSLOT_POSITION, 4);
+    memcpy(fpc + PFSLOT_FPC_OWN + 8, &stood, 4);
+    memcpy(was, fpc, sizeof(was));
+    memcpy(player + PFSLOT_POSITION, &stands, 4);
+    pfslot_to_seat(player, fpc, 40.0);
+    assert(!memcmp(fpc, was, sizeof(was)));
+    memcpy(player + PFSLOT_POSITION, &sits, 4);
+    pfslot_to_seat(player, fpc, 40.0);
+    memcpy(&since, fpc + PFSLOT_FPC_SINCE, 8);
+    assert(fpc[PFSLOT_FPC_SEAT] == 1 && since == 39.0 && !memcmp(fpc + PFSLOT_FPC_OWN, seat, sizeof(seat)));
+    memcpy(player + PFSLOT_POSITION, &position, 4);
+}
 static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *input, unsigned char *p1,
                                         unsigned char *p2) {
     unsigned char *agent = test_pslot_agent2, *room = test_pslot_room, *null = NULL;
@@ -441,6 +483,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(region + PFSLOT_CONVERSATION, &c, 8);
     }
     *(int *)(region + PFSLOT_POSITION_NONE) = 0x55;
+    test_pfslot_to_seat(p1);
     {
         int32_t rel = (int32_t)(PFSLOT_FPC_UPDATE - (PFSLOT_CALL_SITE + 5u));
         region[PFSLOT_CALL_SITE] = 0xe8;
@@ -1099,6 +1142,25 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(test_pfslot_fpc + 0x100, &old, 4);
         pfslot_frame();
     }
+    /* One PC alone moved it until now: what X4's update writes in the bank begins anew, the keys it holds stay held. */
+    {
+        unsigned char was[PFOOT_BANK_SIZE];
+        memcpy(was, f->bank, sizeof(was));
+        for (int runs = 0; runs < 2; runs++) {
+            memset(f->bank, 0x5a, sizeof(was));
+            pfslot_bank_anew(2, runs);
+            for (unsigned i = 0; i < PFOOT_BANK_SIZE; i++) {
+                assert(f->bank[i] == (i == 0x39 ? runs : pfoot_bank_moved(i) ? 0 : 0x5a));
+            }
+            assert(pfslot_runs(2) == runs);
+        }
+        /* the sideways and the forward stick, the last press, crouch, the slow key, jump, the held keys */
+        static const unsigned char held[] = {0x1c, 0x28, 0x30, 0x38, 0x3a, 0x3b, 0x44, 0x4a, 0x4b, 0x4c};
+        for (unsigned i = 0; i < sizeof(held); i++) {
+            assert(!pfoot_bank_moved(held[i]));
+        }
+        memcpy(f->bank, was, sizeof(was));
+    }
     /* The eye on client 2 (players/camera/pilot_eye.h): the presented pose is P_2's FPC pose. */
     {
         unsigned saved_pres_slot = pres_slot;
@@ -1407,10 +1469,41 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         assert(test_pchair_count == 4 && pchairs[2].posted == 2 &&
                test_pchair_rows[2].trigger == PCHAIR_CONFIG_DEFAULT &&
                test_pchair_rows[3].trigger == PCHAIR_ACTIVATE);
-        test_pfslot_docked = 0; /* the ship is free: its controls */
-        assert(pfslot_undocked() && !s->docked && s->controller == test_pslot_c2 &&
-               *(void ***)test_pslot_c2 == &s->vt.slots[0] && pfslot_dock_takes == 1 &&
-               test_pslot_count('T') == takes + 1 && test_pslot_singleton() == p1);
+        { /* X4's answers, not a test's (s1-0550h-13-walk): its docking controller, on its bay, says docked. X4 lets the
+           * ship go at once and leaves that controller on it, for it is not its own player's: the ship is free. */
+            static unsigned char bay[0x90], zone[0x90];
+            static void *bay_vt[0x11e8 / 8 + 1], *zone_vt[0x11e8 / 8 + 1], *docking[1];
+            unsigned char *const ship = s->ship, *parent = NULL;
+            const LONG64 left = pfslot_dock_leftovers;
+            void **const docking_vt = (void **)(X4B(pnat_base, PFOOT_DOCK_VTABLE));
+            void *const docking_vt_was[2] = {docking_vt[3], docking_vt[20]};
+            docking_vt[3] = (void *)test_pfslot_docking_is;
+            docking_vt[20] = (void *)test_pfslot_docking_next;
+            test_pfslot_docking_asked = 0;
+            bay_vt[0x11e8 / 8] = (void *)test_pfslot_isa_bay;
+            zone_vt[0x11e8 / 8] = (void *)test_pfslot_isa_none;
+            *(void **)bay = bay_vt;
+            *(void **)zone = zone_vt;
+            *(void **)(bay + 0x70) = zone;
+            docking[0] = docking_vt;
+            memcpy(&parent, ship + 0x70, 8);
+            pfslot_ship_docked_test = NULL;
+            *(void **)(ship + X4_OFF_POSITIONAL_MOVEMENT_CONTROLLER) = docking;
+            *(void **)(ship + 0x70) = bay;
+            assert(pfslot_seat_docked(ship) && pfslot_undocked() && s->docked && !s->controller &&
+                   !pfslot_dock_takes && pfslot_dock_leftovers == left && test_pslot_count('T') == takes);
+            *(void **)(ship + 0x70) = zone;
+            assert(!pfslot_seat_docked(ship) && pfslot_dock_leftovers == left + 1);
+            assert(pfslot_undocked() && !s->docked && s->controller == test_pslot_c2 &&
+                   *(void ***)test_pslot_c2 == &s->vt.slots[0] && pfslot_dock_takes == 1 &&
+                   pfslot_dock_leftovers == left + 2 && test_pslot_count('T') == takes + 1 &&
+                   test_pfslot_docking_asked && !pfslot_giveback_drops && test_pslot_singleton() == p1);
+            docking_vt[3] = docking_vt_was[0];
+            docking_vt[20] = docking_vt_was[1];
+            memcpy(ship + 0x70, &parent, 8);
+            pfslot_ship_docked_test = test_pfslot_ship_docked;
+            test_pfslot_docked = 0;
+        }
         pslot_vector_on = vector_was;
         /* X4 ends C_2 itself: in slot 2's scope, the seat docked, the canonical state back. */
         pslot_ctl_end_original = test_pslot_ctl_end;
@@ -2154,6 +2247,51 @@ static void test_pilot_chair_slots(unsigned char *region, unsigned char *p1) {
                test_pchair_rows[0].trigger == PCHAIR_CONFIG_DEFAULT);
         m = test_pslot_macro;
         memcpy(test_pslot3_p[0] + PCHAIR_MACRO, &m, 8);
+    }
+    /* Between two steps, outside every scope (pfslot_chair_stands): the chair of whoever sits stands at once, and X4 delivers
+     * both events before this returns. It is no sit-down: neither the counts nor the digest know of it. Nobody, a seat
+     * without the tag, chairs that are not armed: nothing. X4 has it as told a second ago, and its time is put right again. */
+    {
+        const uint64_t digest = pchair_digest;
+        const LONG64 posted = pchairs[3].posted;
+        unsigned char *sits = test_pslot3_p[1];
+        double clock = 100.0;
+        test_pchair_count = 0;
+        pchair_test_clock = &clock;
+        assert(pfslot_chair_stands(sits) == *(uint64_t *)(test_pchair_target[1] + 8));
+        assert(test_pchair_count == 2);
+        for (unsigned i = 0; i < 2; i++) {
+            const test_pchair_row *r = &test_pchair_rows[i];
+            assert(r->source == test_pchair_target[1] && !r->scope && r->immediate == 1);
+            assert(r->instant[0] == 1 && r->instant[1] == 1 && r->time == 99.0 && r->clock == 99.0);
+            assert(r->trigger == (i ? PCHAIR_ACTIVATE : pchairs[3].config));
+        }
+        test_pchair_tagged[1] = 0;
+        assert(!pfslot_chair_stands(sits) && !pfslot_chair_stands(NULL));
+        test_pchair_tagged[1] = 1;
+        pchair_armed = 0;
+        assert(!pfslot_chair_stands(sits) && clock == 100.0);
+        assert(!pfslot_chair_kind(NULL) && !pfslot_chair_turns(sits, sits, PCHAIR_CONFIG_DEFAULT, 1));
+        pchair_armed = 1;
+        assert(test_pchair_count == 2 && clock == 100.0);
+        /* What a script said to a chair (pfslot_chair_turns): its kind comes before it faces its desk, and behind its turn
+         * away, for X4 gives a chair a kind only while it is turned away. */
+        assert(pfslot_chair_kind(NULL) == PCHAIR_CONFIG_DEFAULT && pfslot_chair_kind(test_pchair_config[0]) == 0x12 &&
+               pfslot_chair_kind(test_pchair_config[1]) == PCHAIR_CONFIG_DEFAULT);
+        for (int is_active = 0; is_active < 2; is_active++) {
+            unsigned char *const on = test_pchair_target[1];
+            test_pchair_count = 0;
+            assert(pfslot_chair_turns(on, sits, 0x12, is_active) == 1 && test_pchair_count == 2 && clock == 100.0);
+            for (unsigned i = 0; i < 2; i++) {
+                const test_pchair_row *r = &test_pchair_rows[i];
+                assert(r->source == on && r->name == sits && r->immediate == 1 && r->instant[0] == 1);
+                assert(r->time == 99.0 && r->clock == 99.0);
+                assert(r->trigger == (is_active ? (i ? PCHAIR_ACTIVATE : 0x12) : (i ? 0x12 : PCHAIR_DEACTIVATE)));
+            }
+        }
+        pchair_test_clock = NULL;
+        assert(test_pchair_count == 2 && pchair_digest == digest && pchairs[3].posted == posted &&
+               !pchair_failed);
     }
     /* Fail closed (stop 226): outside the slot's scope, and an allocation that fails (nothing posted). */
     pnat_mode = PNAT_MODE_STOCK;

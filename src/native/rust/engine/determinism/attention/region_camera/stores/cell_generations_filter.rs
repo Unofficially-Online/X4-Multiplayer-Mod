@@ -2,6 +2,7 @@
 //! &centre, &list, sector, &regions, size, flag)). quiet_cells answers first where it may: an entry X4's call would
 //! leave as it is is not given to X4 ('skip'; 'check': given and compared). A cell without a zone that another
 //! store owns in the pass's table is skipped (answer 0); a cell this store's call gave a zone is claimed for it.
+//! What X4 has just filled a cell with is shown to `perf/sector_owner/spun` (record_times_apply).
 //! Region thread; plain loads of X4's entry, as C.
 use x4::c::Opaque;
 use x4::data::{region_cell, region_entry};
@@ -10,8 +11,10 @@ use x4::{Address, Ordering};
 use super::super::c_api::{call_target, quiet_generate, quiet_skip, stub_count};
 use super::super::state::{FsGenerateFn, STATE};
 use super::super::types::FS_GENERATE_CALL;
+use super::record_times_apply::filled;
 use super::region_readers_apply::reader_yield;
 use super::store_cells_count::{owner, slot};
+use crate::perf::sector_owner::cell_rows;
 
 /// X4's generation call's arguments after the entry (the pointers as X4 passed them, the size, the flag).
 pub struct Generation {
@@ -48,6 +51,7 @@ fn has_zone(entry: Address) -> bool {
 /// The stub (C's rc_fs_generate): counted; the readers' yield; X4's answer, or 0 for a cell another store owns.
 pub fn generate(entry: Opaque, g: &Generation) -> u64 {
     stub_count(FS_GENERATE_CALL);
+    cell_rows::begins();
     reader_yield();
     let native: FsGenerateFn = STATE
         .fs_generate_test
@@ -78,6 +82,9 @@ pub fn generate(entry: Opaque, g: &Generation) -> u64 {
         r = generate_x4(native, entry, g);
     }
     if has_zone(e) {
+        if !quiet {
+            filled(e);
+        }
         let c = slot(holder, g.size, e, true);
         if !c.is_null() && owner(c).load_plain::<i32>() < 0 {
             owner(c).store_plain(STATE.fs_current.get());

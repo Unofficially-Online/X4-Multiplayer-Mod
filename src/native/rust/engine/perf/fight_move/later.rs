@@ -7,7 +7,8 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::data::component;
 use x4::{Address, Cell, Row, lockstep, os, tls};
 
-use super::batch::{self, CAP, SLOTS};
+use super::batch::{self, Both, CAP, SLOTS};
+use super::owned;
 
 /// What is listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,9 +122,15 @@ static TIME: [AtomicU64; KINDS] = [const { AtomicU64::new(0) }; KINDS];
 /// Walks run so far.
 static TURN: AtomicU64 = AtomicU64::new(0);
 /// Calls whose object was gone when their turn came.
-static GONE: AtomicU64 = AtomicU64::new(0);
+static GONE: Both = Both::new();
 /// Calls that found the list full and were dropped into the open walk (must stay 0: no proof counts otherwise).
-static FULL: AtomicU64 = AtomicU64::new(0);
+static FULL: Both = Both::new();
+/// Calls run behind the batches of owned sectors, by kind: each PC's own.
+static OWN_RUN: [AtomicU64; KINDS] = [const { AtomicU64::new(0) }; KINDS];
+/// Their time (one batch of `TIMED_EVERY`, times that number).
+static OWN_TIME: [AtomicU64; KINDS] = [const { AtomicU64::new(0) }; KINDS];
+/// Such batches so far.
+static OWN_TURN: AtomicU64 = AtomicU64::new(0);
 /// Digest of every (item, kind, ID) run so far: equal on all clients while the walk is the same.
 static DIGEST: AtomicU64 = AtomicU64::new(0);
 
@@ -162,7 +169,7 @@ fn list(kind: Kind, object: usize, extra: u64) -> bool {
     let Some(slot) = batch::slot() else { return false };
     let n = COUNT[slot].get();
     if n as usize >= PER_SLOT {
-        FULL.fetch_add(1, Relaxed);
+        FULL.add(1);
         return false;
     }
     let id = if kind == Kind::Flight { 0 } else { runtime_id(object) };
@@ -177,11 +184,12 @@ fn runtime_id(object: usize) -> u64 {
 }
 
 /// Frame thread, every participant gone: run the calls of items 0..count in order, an item's on the random word `word`
-/// gives it (the caller puts the thread's back).
+/// gives it (the caller puts the thread's back). An owned sector's are counted by themselves: no other PC has them.
 pub(super) fn run(count: usize, word: impl Fn(usize) -> u64) {
+    let is_common = owned::sector() == 0;
     let mut digest = DIGEST.load(Relaxed);
-    let timed = timed();
-    TURN.fetch_add(1, Relaxed);
+    let (runs, times, turn) = if is_common { (&RUN, &TIME, &TURN) } else { (&OWN_RUN, &OWN_TIME, &OWN_TURN) };
+    let timed = turn.fetch_add(1, Relaxed).is_multiple_of(TIMED_EVERY);
     for i in 0..count {
         let span = SPANS.at(i);
         if span.start < span.end {
@@ -191,19 +199,21 @@ pub(super) fn run(count: usize, word: impl Fn(usize) -> u64) {
             let call = CALLS[usize::from(span.slot)].at(k as usize);
             digest = lockstep::mix(digest ^ call.id ^ ((i as u64) << 40) ^ ((call.kind as u64) << 60));
             if call.kind != Kind::Flight && runtime_id(call.object) != call.id {
-                GONE.fetch_add(1, Relaxed);
+                GONE.add(1);
                 continue;
             }
-            RUN[call.kind as usize].fetch_add(1, Relaxed);
+            runs[call.kind as usize].fetch_add(1, Relaxed);
             let start = if timed { os::now_ns() } else { 0 };
             super::sites::run(call.kind, call.object, call.extra);
             if timed {
                 let spent = os::now_ns().saturating_sub(start);
-                TIME[call.kind as usize].fetch_add(spent * TIMED_EVERY, Relaxed);
+                times[call.kind as usize].fetch_add(spent * TIMED_EVERY, Relaxed);
             }
         }
     }
-    DIGEST.store(digest, Relaxed);
+    if is_common {
+        DIGEST.store(digest, Relaxed);
+    }
 }
 
 /// Fields fm_*.
@@ -212,7 +222,30 @@ pub(super) fn fields(row: &mut Row<'_>) {
     for (name, count) in NAMES.iter().zip(&RUN).take(kinds).chain(TIMES.iter().zip(&TIME).take(kinds)) {
         row.u64(name, count.load(Relaxed));
     }
-    row.u64("fm_gone", GONE.load(Relaxed));
-    row.u64("fm_full", FULL.load(Relaxed));
+    row.u64("fm_gone", GONE.common());
+    row.u64("fm_full", FULL.common());
     row.u64("fm_dg", DIGEST.load(Relaxed));
+}
+
+/// Fields sown_oh_*.
+pub(super) fn own_fields(row: &mut Row<'_>) {
+    row.u64("sown_oh_later", OWN_RUN.iter().map(|count| count.load(Relaxed)).sum());
+    row.u64("sown_oh_gone", GONE.own());
+    row.u64("sown_oh_full", FULL.own());
+}
+
+/// The part of the `PERF_NEWER` row, with X4MP_SECTOR_HELPERS alone: `kind:calls:microseconds` of the calls behind the batches of
+/// owned sectors, the kinds by their numbers (`Kind`).
+pub(crate) fn own_kinds(row: &mut Row<'_>) {
+    if !owned::requested() {
+        return;
+    }
+    row.key("sown_oh_kinds");
+    for (kind, (count, time)) in OWN_RUN.iter().zip(&OWN_TIME).enumerate() {
+        if kind != 0 {
+            row.append_char(b',');
+        }
+        row.append_uint(kind as u32).append_char(b':').append_u64(count.load(Relaxed));
+        row.append_char(b':').append_u64(time.load(Relaxed) / 1_000);
+    }
 }

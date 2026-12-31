@@ -196,6 +196,13 @@ def lane_bytes():
     return session.bulk_lane_switch(os.environ)
 
 
+def sector_bytes():
+    """Whether the relays started here carry what the PCs of a game that shares its sectors out tell each other (the bulk
+    lane's records as bytes). The health answer and each game's start say so, whatever lane_bytes says: that older word also
+    opens the fast way into a running game, in every launcher from 0.29.3 on."""
+    return session.bulk_lane_switch(os.environ)
+
+
 def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, stall_drop_s=session.PLAY_STALL_DROP_S,
                   join_catchup=120):
     """The relay's command line: session.relay_command as serve calls it (every slot a remote one, play mode, a stall

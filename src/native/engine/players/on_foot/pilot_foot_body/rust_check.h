@@ -63,6 +63,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_camera_guarded), v
 _Static_assert(_Generic(&(pfbody_camera_guarded), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_camera_guarded: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_camera_reverted), volatile int64_t), "c_api.rs state pfbody_camera_reverted: not the C type");
 _Static_assert(_Generic(&(pfbody_camera_reverted), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_camera_reverted: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_camera_caller), volatile int64_t), "c_api.rs state pfbody_camera_caller: not the C type");
+_Static_assert(_Generic(&(pfbody_camera_caller), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_camera_caller: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_camera_install_fails), volatile int64_t), "c_api.rs state pfbody_camera_install_fails: not the C type");
+_Static_assert(_Generic(&(pfbody_camera_install_fails), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_camera_install_fails: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_mark), void (*)(void *, uint8_t)), "c_api.rs state pfbody_mark: not the C type");
 _Static_assert(_Generic(&(pfbody_mark), void (*volatile (*))(void *, uint8_t): 1, default: 0) == 0, "c_api.rs state pfbody_mark: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_attention), void (*)(void *, int)), "c_api.rs state pfbody_attention: not the C type");

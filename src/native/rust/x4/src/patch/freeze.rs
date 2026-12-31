@@ -6,7 +6,8 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 #[cfg(windows)]
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(windows)]
 use crate::bridge;
@@ -63,10 +64,27 @@ fn table() -> &'static mut Table {
     unsafe { &mut *TABLE.0.get() }
 }
 
+/// Freezes so far, those that gave up too, and the nanoseconds from their first suspend to their last resume.
+static STOPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// See `STOPS`. Hooks go in once: a count that grows in every step of a running game is a try made again and again, and
+/// each one stops the whole game.
+pub fn stops() -> [u64; 2] {
+    STOPS.each_ref().map(|own| own.load(Ordering::Relaxed))
+}
+
 /// Every other thread of the process suspended, the freeze lock held: the freeze. Thawed by `thaw` or
 /// when dropped. Not nested (one table, as C's).
 pub struct Frozen {
-    _private: (),
+    /// When it began (`os::now_ns`).
+    since: u64,
+}
+
+impl Frozen {
+    /// It begins now.
+    fn begin() -> Self {
+        Self { since: crate::os::now_ns() }
+    }
 }
 
 /// C's pmath_freeze: Some(the freeze) with every other thread suspended; None with nothing suspended and the lock
@@ -76,7 +94,7 @@ pub fn freeze() -> Option<Frozen> {
     let next = next_thread()?;
     // SAFETY: the C library's lock pair (reentrant per thread), left in thaw.
     unsafe { bridge::x4c_cprot_enter() };
-    let frozen = Frozen { _private: () };
+    let frozen = Frozen::begin();
     let me = crate::os::thread_id();
     table().count = 0;
     for _ in 0..PASSES {
@@ -291,7 +309,7 @@ mod linux_freeze {
         ACTIVE_GEN.store(frozen_epoch, Ordering::SeqCst);
         table().count = 0;
 
-        let frozen = Frozen { _private: () };
+        let frozen = Frozen::begin();
         // SAFETY: getpid has no preconditions.
         let pid = unsafe { libc::getpid() };
         let me = libc::gettid();
@@ -413,6 +431,8 @@ impl Drop for Frozen {
         {
             linux_freeze::thaw();
         }
+        STOPS[0].fetch_add(1, Ordering::Relaxed);
+        STOPS[1].fetch_add(crate::os::now_ns().saturating_sub(self.since), Ordering::Relaxed);
     }
 }
 

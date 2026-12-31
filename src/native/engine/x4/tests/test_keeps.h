@@ -25,11 +25,13 @@ static void test_keeps_fill(uint64_t regs[TEST_KEEPS]) {
         regs[i] = 0x1111222233334444ull * (i + 1u);
     }
 }
-/* `stub` answers `answer` and leaves all registers but rax as they were. */
-static void test_keeps_all(const void *stub, uint64_t answer) {
+/* `stub`, called with `first` and `second`, answers `answer` and leaves all registers but rax as they were. */
+static void test_keeps_all(const void *stub, const void *first, const void *second, uint64_t answer) {
     uint64_t given[TEST_KEEPS], left[TEST_KEEPS];
     test_keeps_fill(given);
-    test_keeps_fill(left);
+    given[0] = (uintptr_t)first;
+    given[1] = (uintptr_t)second;
+    memcpy(left, given, sizeof(left));
     assert(test_keeps_drive(stub, NULL, left) == answer && !memcmp(left, given, sizeof(left)));
 }
 #endif /* X4_TEST_KEEPS_H */

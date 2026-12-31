@@ -21,6 +21,7 @@ pub fn observation<'a>(index: u64, begin: impl FnOnce() -> Row<'a>) -> i32 {
     }
     if count > RING as i64 && index < (count - RING as i64) as u64 {
         row.u64("index", index).text("evicted", "1");
+        row.u64("next", (count - RING as i64) as u64);
         return row.end();
     }
     let item = c_api::observation(index);
@@ -103,6 +104,8 @@ pub fn write_status(row: &mut Row) -> i32 {
         }
         row.append_u64(STATE.display_target.at(i));
     }
+    row.key("notes").append_u64(c_api::note_last(0)).append_text("/").append_u64(c_api::note_last(1));
+    row.append_text("/").append_hex64(c_api::note_last(2));
     for (name, target) in [("note", TARGET_NOTE as usize), ("need", TARGET_NEED as usize)] {
         row.key(name).append_u64(lua[target]).append_text("/").append_u64(sim[target]).append_text("/");
         row.append_i64(other(target)).append_text("/").append_u64(STATE.display_target.at(target));

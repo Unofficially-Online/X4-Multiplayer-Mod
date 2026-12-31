@@ -106,9 +106,11 @@ static void test_md_presentation(void) {
         mdp_original[i] = stock[i]; /* the test's stand-in for the stock function */
     }
     memset(tmdp.ran, 0, sizeof(tmdp.ran));
-    /* Nobody's frame (the session's story, the world): runs on every client. */
+    /* Nobody's frame (the session's story, the world): runs on every client. X4 calls every action on its own node; the menu's
+     * kind (+8) is read from it before the rules (perf/sector_owner/menus_told.rs). */
+    static __attribute__((aligned(16))) unsigned char some_node[16];
     for (unsigned i = 0; i < MDP_ACTIONS; i++) {
-        mdp_wrappers[i](NULL, NULL, NULL);
+        mdp_wrappers[i](some_node, NULL, NULL);
     }
     for (unsigned i = 0; i < MDP_ACTIONS; i++) {
         assert(tmdp.ran[i] == 1);

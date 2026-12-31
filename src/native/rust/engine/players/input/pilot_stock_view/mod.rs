@@ -16,3 +16,5 @@ mod status_write;
 mod trampoline_bytes;
 mod types;
 mod view_answer;
+
+pub(crate) use sample_replay::soft_target;

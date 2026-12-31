@@ -4,7 +4,9 @@ use x4::Ordering;
 
 use super::ids_compute::home;
 use super::state::{Index, Map, STATE};
-use super::types::{BATCH_MAP, CREATED_BIT, INDEX, Live, MAP_SCRAMBLE, MapSlot};
+use super::types::{
+    BATCH_MAP, CREATED_BIT, HASH_MASK, INDEX, Live, MAP_SCRAMBLE, MapSlot, PLACE_TICK, TICK_LIMIT, TICK_SHIFT,
+};
 
 /// Which key an index holds.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -233,6 +235,65 @@ pub fn runtime_of(id: u64) -> u64 {
         return 0;
     }
     STATE.lock.with_shared(|| find_id(id))
+}
+
+/// The object with the runtime ID `runtime`, which X4 has made in this step, has the ID `id` from now on, which another PC
+/// gave its own one: what hangs on it has its IDs from there too (`frame_resolve::adopts`). False: no room, or one of the
+/// two is in use.
+pub(crate) fn adopt(runtime: u64, id: u64) -> bool {
+    if runtime == 0 || id & CREATED_BIT == 0 || !enabled() {
+        return false;
+    }
+    let is_new = STATE.lock.with_exclusive(|| {
+        find_runtime(runtime) == 0
+            && find_id(id) == 0
+            && super::frame_resolve::adopts(id)
+            && live_add(runtime, id, tick_of(id) as u32)
+    });
+    if is_new {
+        super::c_api::generation_bump();
+    }
+    is_new
+}
+
+/// The ID of what X4 makes out of a place that says all of it, `word`, so that every PC makes the same there, each in a step
+/// of its own.
+pub(crate) const fn by_place(word: u64) -> u64 {
+    CREATED_BIT | PLACE_TICK << TICK_SHIFT | word & HASH_MASK
+}
+
+/// `id` is one of those, or hangs on one.
+pub(crate) const fn is_by_place(id: u64) -> bool {
+    id & CREATED_BIT != 0 && tick_of(id) == PLACE_TICK
+}
+
+/// The object with the runtime ID `runtime`, which X4 has made in this step, has the ID `id` from now on (`by_place`). Any
+/// number of them can come in one frame, for their IDs say themselves what `adopts` keeps. False: one of the two is in use, or
+/// the table is full.
+pub(crate) fn name(runtime: u64, id: u64) -> bool {
+    if runtime == 0 || !is_by_place(id) || !enabled() {
+        return false;
+    }
+    let is_new = STATE.lock.with_exclusive(|| {
+        find_runtime(runtime) == 0 && find_id(id) == 0 && live_add(runtime, id, PLACE_TICK as u32)
+    });
+    if is_new {
+        super::c_api::generation_bump();
+    }
+    is_new
+}
+
+/// What has the runtime ID `runtime` has no ID any more: it is in no world, though X4 may keep it.
+pub(crate) fn lets_go(runtime: u64) {
+    let is_gone = STATE.lock.with_exclusive(|| find_runtime_position(runtime).map(live_remove).is_some());
+    if is_gone {
+        super::c_api::generation_bump();
+    }
+}
+
+/// The step in a created ID.
+pub const fn tick_of(id: u64) -> u64 {
+    id >> TICK_SHIFT & TICK_LIMIT
 }
 
 /// Find a unique live created runtime ID whose portable check (`lockstep::mix(created) as u32 | 1`) equals `check`.

@@ -20,8 +20,10 @@ use super::{
 
 /// view_points' VIEW_MAX: one view point per pilot slot (compared with C at start).
 pub const VIEW_POINTS_MAX: usize = 8;
-/// determinism/physics/contact.h's VSC_EXTRA: the new scenes C, D, E.. (compared with C at start).
-pub const EXTRA_SCENES: usize = 15;
+/// The table's new scenes C, D, E...
+pub const TABLE_SCENES: usize = 15;
+/// determinism/physics/contact.h's VSC_EXTRA: all new scenes (compared with C at start).
+pub const EXTRA_SCENES: usize = TABLE_SCENES + crate::perf::sector_owner::rides::RIDES;
 /// players/input's PILOT_SLOTS (compared with C at start).
 pub const PILOT_SLOTS: u32 = 8;
 /// C's array lengths by their C names.
@@ -165,6 +167,7 @@ x4::c_api! {
         fn ancestor(object: Address, klass: c_int) -> Address = "rc_ancestor(object, klass)";
         fn view_sector() -> Address = "rc_view_sector58";
         fn region_camera_fail(why: CText) = "rc_fail(why)";
+        fn world_gone() -> c_int = "rc_world_gone()";
         fn anchor_call_count() = "InterlockedIncrement64(&rc_stub_calls[RC_VIEW_ANCHOR_CALL])";
         fn step_call_count() = "InterlockedIncrement64(&rc_stub_calls[RC_VIEW_STEP_CALL])";
         fn allocate(size: usize) -> Address = "rid_allocate(size)";

@@ -185,6 +185,30 @@ static void test_eo_own_events(void) {
     event_order_read_switch();
     assert(!event_order_by_source);
 }
+#ifndef X4MP_RUST_EVENT_ORDER
+/* What the look-ahead is handed at each delivery: the place behind it, in the order the events will come. */
+static unsigned test_eo_ahead_calls, test_eo_ahead_next[TEST_EO_SLOTS];
+static void test_eo_ahead(const unsigned char *batch, uint64_t next, uint64_t count) {
+    assert(batch == test_eo_batch && count == 7 && next && next <= count && test_eo_ahead_calls < 7);
+    void *event = NULL;
+    memcpy(&event, batch + next * EVENT_ORDER_STRIDE + 0x28, 8);
+    test_eo_ahead_next[test_eo_ahead_calls++] = next < count ? test_eo_label(event) : 99;
+}
+/* The clock's stages of each delivery, and which event X4's part is timed for. */
+static unsigned test_eo_clock_stages, test_eo_clock_events[TEST_EO_SLOTS];
+static uint64_t test_eo_clock_first;
+static void test_eo_clock(uint64_t clock[3], const void *event, uint32_t stage) {
+    assert(stage == test_eo_clock_stages % 4 && test_eo_clock_stages < 28);
+    if (!stage) {
+        assert(!clock[0] && !event);
+        clock[0] = test_eo_clock_first;
+    } else {
+        assert(clock[0] == test_eo_clock_first && test_eo_seen_count == test_eo_clock_stages / 4 + (stage > 1));
+        test_eo_clock_events[test_eo_clock_stages / 4] = test_eo_label(event);
+    }
+    test_eo_clock_stages += test_eo_clock_first ? 1 : 4;
+}
+#endif
 static void test_event_order(void) {
     if (!world_identities) {
         world_identities = VirtualAlloc(NULL, sizeof(*world_identities) * WORLD_IDENTITY_CAPACITY,
@@ -267,6 +291,31 @@ static void test_event_order(void) {
             memset(test_eo_sources[layout][4], 0, 8);
         }
     }
+#ifndef X4MP_RUST_EVENT_ORDER
+    {
+        test_eo_reset_counters();
+        test_eo_fill(0);
+        event_order_ahead = test_eo_ahead;
+        test_eo_loop(0);
+        event_order_ahead = NULL;
+        assert(test_eo_ahead_calls == 7);
+        for (unsigned i = 0; i < 7; i++) { /* the one delivered next, and none behind the last */
+            assert(test_eo_ahead_next[i] == (i < 6 ? expected[i + 1] : 99));
+        }
+        assert(test_eo_seen_count == 7 && !memcmp(test_eo_seen, expected, sizeof(expected)));
+    }
+    for (test_eo_clock_first = 0; test_eo_clock_first < 2; test_eo_clock_first++) { /* off: only the first stage */
+        test_eo_clock_stages = 0;
+        test_eo_reset_counters();
+        test_eo_fill(0);
+        event_order_clock = test_eo_clock;
+        test_eo_loop(0);
+        event_order_clock = NULL;
+        assert(test_eo_clock_stages == 28 && test_eo_seen_count == 7);
+        assert(!memcmp(test_eo_seen, expected, sizeof(expected)));
+        assert(!test_eo_clock_first || !memcmp(test_eo_clock_events, expected, sizeof(expected)));
+    }
+#endif
     /* A source destroyed mid-pass: its later slot is cleared and skipped; no resort. */
     test_eo_reset_counters();
     test_eo_fill(1);

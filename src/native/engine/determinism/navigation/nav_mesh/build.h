@@ -103,6 +103,7 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
     }
     nmesh_held = 1;
     nmesh_held_id = id;
+    nmesh_held_kind = kind;
     nmesh_held_busy = busy;
     nmesh_deferred = 0;
     nmesh_tstate = NS_BUILD_WAIT;
@@ -137,7 +138,7 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
     nmesh_b.cache = cache;
     nmesh_b.id = id;
     nmesh_b.kind = kind;
-    nmesh_b.take = nmesh_b.release = tick;
+    nmesh_b.take = nmesh_b.release = nmesh_b.from = tick;
     nmesh_b.async = nmesh_mode == NMESH_ASYNC && joined;
     QueryPerformanceCounter(&nmesh_b.t0);
     nmesh_tstate = nmesh_b.async ? NS_SNAPSHOT : NS_RUN;
@@ -229,6 +230,7 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
                 nmesh_fail("join_full");
             } else {
                 nmesh_join_ids[nmesh_join_count] = id;
+                nmesh_join_owned[nmesh_join_count] = (uint8_t)nmesh_b.owned;
                 nmesh_join_keys[nmesh_join_count] = nmesh_b.key;
                 nmesh_join_classes[nmesh_join_count] = (uint8_t)nmesh_b.klass;
                 nmesh_join_here[nmesh_join_count] = nmesh_b.here != 0;

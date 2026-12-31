@@ -211,6 +211,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_pipe_joined), void (
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_pipe_radar), int (void)), "c_api.rs function ppar_pipe_radar: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_radar_joined), void (void)), "c_api.rs function ppar_radar_joined: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_pipe_stop), void (void)), "c_api.rs function ppar_pipe_stop: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_early_taken), int (void)), "c_api.rs function ppar_early_taken: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_install), void (void)), "c_api.rs function ppar_ui_thread_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_restore), void (void)), "c_api.rs function ppar_ui_thread_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_pass), void (uint64_t tick)), "c_api.rs function ppar_ui_thread_pass: not the C prototype");

@@ -14,3 +14,9 @@ mod places_find;
 mod state;
 mod status_write;
 mod types;
+
+/// The base of the first-person controller at `fpc` is its seat's own place now. Where none is found it stays as it is: X4's own
+/// copy would take this PC's camera (`bases_write::copy_needed`).
+pub(crate) fn to_seat(fpc: x4::Address) {
+    bases_write::seat_base(fpc);
+}

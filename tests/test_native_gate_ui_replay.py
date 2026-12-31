@@ -447,6 +447,35 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(values(g.stock_calls), ['SetOrderParam:100:planneddefault:1:nil:true'])
         self.assertIsNone(g.mapped)
 
+    def test_a_parameter_goes_to_the_order_it_was_set_for_and_nowhere_when_that_is_over(self):
+        # A sector has an owner: the order that stood second at the click stands first now, or has ended. The event carries
+        # the order's name beside the creates seen, in one text.
+        lua, g = client()
+        lua.execute('''
+          env.SetOrderParam=function(id,idx,param,list,value)
+            stock_calls[#stock_calls+1]='SetOrderParam:'..tostring(ids[id])..':'..tostring(idx)..':'..param..':'..tostring(value);return true end
+          asked={}
+          gate.ui_replay_queue_seen=function(ctl,idx)
+            asked[#asked+1]=tostring(ctl)..'/'..tostring(idx)
+            return ctl and '3:0200000000078005' or 3 end
+          PLACE=1
+          gate.ui_replay_queue_index=function(slot,ctl,idx,seen,name) mapped=slot..'/'..ctl..'/'..idx..'/'..seen..'/'..tostring(name);return name and PLACE or idx end
+          S=new_session({mask=4+128})
+          env.SetOrderParam(make_id('100'),2,1,nil,true)
+          env.SetOrderParam(make_id('100'),'default',1,nil,true)
+        ''')
+        self.assertEqual(values(g.asked), ['100/2', 'nil/nil'])
+        pushed = values(g.pushed)
+        self.assertEqual(len(pushed), 2)
+        lua.execute(f"DUE={{[50]='2:69:{pushed[0][2]};2:69:{pushed[1][2]}'}};S.apply(50)")
+        self.assertEqual(values(g.stock_calls), ['SetOrderParam:100:1:1:true', 'SetOrderParam:100:default:1:true'])
+        self.assertEqual(g.mapped, '2/100/2/3/0200000000078005')
+        lua.execute(f"stock_calls={{}};PLACE=-1;DUE={{[60]='2:69:{pushed[0][2]}'}};S.apply(60)")
+        self.assertEqual(values(g.stock_calls), [])
+        self.assertEqual(values(g.results), ['50:1', '50:1', '60:1'])   # the same answer as where the order still stands
+        self.assertTrue(any('what=SetOrderParam order_over' in l for l in values(g.logs)))
+        self.assertIsNone(g.FAILED)
+
     # 13 Dec (the blueprint audit): a behaviour's ware list. The stock map sets a list one entry per call (each old entry
     # removed, then each new one set), so a 12-ware list is 12 + 12 events of one ware each; every one is captured and runs
     # on every client in order, and the list is the same everywhere.
@@ -969,6 +998,7 @@ class SessionTests(unittest.TestCase):
                                                                   # teleportation as this client's own player asks it (the teleport and fasttravel scenarios)
                                                                   'tp_why': True, 'picker_pick': True, 'interact_n': True, 'interact_do': True,
                                                                   # this client's own map (the mapvis scenario: the owner's map-vision reports)
+                                                                  'hand_at': True,   # a ship flown by hand at a gate (test_action_tests.HandFlownTests)
                                                                   'mapvis_look': True, 'mapvis_sec': True, 'mapvis_obj': True,
                                                                   'walk_trail': True, 'part_press': True, 'walk_to': True, 'walk_route': True, 'room_mark': True, 'room_changed': True, 'dock_look': True, 'crew_board': True})
 
@@ -1136,6 +1166,26 @@ class SessionTests(unittest.TestCase):
         rows = [line for line in values(g.logs) if 'UI_REPLAY_SLOTS' in line]
         self.assertEqual(rows, ['UI_REPLAY_SLOTS tick=1 0/0,0/0', 'UI_REPLAY_SLOTS tick=3 0/0,1/0', 'UI_REPLAY_SLOTS tick=5 0/0,1/7a8fe'])
         self.assertEqual(g.r, 'PUIREP_1:x|0/0,1/7a8fe')
+
+    def test_what_the_pcs_compare_may_be_another_row_than_the_one_shown(self):
+        # Sector sharing: one PC works out player 2's place. Player 2 still sees and hears its own modes there.
+        lua, g = client()
+        lua.execute('''
+          sounds={}
+          env.PlaySound=function(name) sounds[#sounds+1]=name end
+          column,compared='0/0,0/0',nil
+          gate.ui_replay_frame=function() return 'PUIREP_1:x|'..column,compared end
+          asked={}
+          gate.ui_replay_result=function(tick,ok,slot) asked[#asked+1]=tick..':'..ok..':'..tostring(slot) end
+          S=new_session({own_slot=2})
+          S.frame(1);column='0/0,1/7a8';compared='PUIREP_1:x|0/0,own';r=S.frame(2)
+          DUE={[3]='2:65:0100'};S.frame(3)
+        ''')
+        self.assertEqual(g.r, 'PUIREP_1:x|0/0,own')
+        self.assertIn('UI_REPLAY_SLOTS tick=2 0/0,1/7a8', values(g.logs))
+        self.assertEqual(values(g.sounds), ['ui_modes_travel_on'])
+        # The gate is told whose click it was, and leaves out what X4 answered to one of a place with an owner.
+        self.assertTrue(values(g.asked) and all(line.startswith('3:') and line.endswith(':2') for line in values(g.asked)), values(g.asked))
 
     def test_a_player_2_hears_its_own_mode_sounds_and_nobody_elses(self):
         """0.23.0 report: player 2's modes (the UI replay's adapter, no md/modes.xml) were silent on its own PC."""
@@ -1843,6 +1893,64 @@ class OrderTests(unittest.TestCase):
                                               'Multiplayer: this order could not be sent (unmapped).',
                                               'Multiplayer: a ship that a player flies takes no orders - nothing happened.'])
             self.assertEqual(g.own, 5)          # this player's own refused order, once; another player's: nothing here
+
+
+class NumberTests(unittest.TestCase):
+    """X4's map and menus pass a ship as a plain number, and that number is each PC's own when sectors have owners."""
+    # On the other PC ship 100 is 101 and ship 200 is 201, under the same keys.
+    ELSEWHERE = '''
+      for own,there in pairs({['100']='101',['200']='201'}) do KNOWN[there]=KNOWN[own];KNOWN[own]=nil end
+      gate.ui_replay_resolve=function(h) for d,key in pairs(KNOWN) do if key==h:sub(17,24) then return d end end;return nil,'gone' end'''
+    MOCK = '''
+      gate.ui_replay_queue_seen=function() return 2 end
+      gate.ui_replay_queue_index=function(slot,ctl,idx,seen) return idx end
+      for _,name in ipairs({'SetOrderParam','RemoveOrderListParam','CopyDefaultOrderParamsForPlanning'}) do
+        env[name]=function(ship,...)
+          local out={tostring(ship)};for i=1,select('#',...) do out[i+1]=tostring((select(i,...))) end
+          stock_calls[#stock_calls+1]=name..'('..table.concat(out,';')..')' end end
+      env.SignalObject=function(object,what,value) stock_calls[#stock_calls+1]='SignalObject('..tostring(object)..';'..what..';'..tostring(value)..')' end
+      gate.ui_replay_local=function() return LOCAL or 0 end'''
+    APART = 'gate.split_attention_state=function() return 2,7 end'
+    CALLS = (("env.CreateOrder(100,'Attack',{primarytarget=make_id('200')},false)", 'CreateOrder(101ULL;Attack;{primarytarget=id:201};false)'),
+             ("env.SetOrderParam(100,5,1,nil,true)", 'SetOrderParam(101ULL;5;1;nil;true)'),
+             ("env.SetOrderParam(100,'planneddefault',1,nil,true)", 'SetOrderParam(101ULL;planneddefault;1;nil;true)'),
+             ("env.RemoveOrderListParam(100,5,1,2)", 'RemoveOrderListParam(101ULL;5;1;2)'),
+             ("env.CopyDefaultOrderParamsForPlanning(100)", 'CopyDefaultOrderParamsForPlanning(101ULL)'),
+             ("env.SignalObject(100,'playerownedship_proceed')", 'SignalObject(101ULL;playerownedship_proceed;nil)'))
+
+    def pushed(self, call, apart=True):
+        lua, g = client()
+        lua.execute(f"{self.MOCK};{self.APART if apart else 'LOCAL=0'};S=new_session({{mask=4+128+256,own_slot=1}});LOCAL=1;{call};LOCAL=0")
+        return values(g.pushed), values(g.logs)
+
+    def test_an_order_on_the_map_is_for_the_same_ship_on_every_pc(self):
+        for call, there in self.CALLS:
+            with self.subTest(call=call):
+                pushed, logs = self.pushed(call)
+                self.assertEqual(len(pushed), 1, logs)
+                other, h = client()
+                other.execute(f"{self.MOCK};{self.ELSEWHERE};S=new_session({{mask=4+128+256,own_slot=2}});"
+                              f"DUE={{[50]='1:{pushed[0][1]}:{pushed[0][2]}'}};S.apply(50)")
+                self.assertEqual(values(h.stock_calls), [there], values(h.logs))
+
+    def test_a_ship_that_is_not_there_gets_no_order_while_sectors_are_apart(self):
+        call = "env.CreateOrder(31337,'Attack',{},false)"
+        pushed, logs = self.pushed(call)
+        self.assertEqual(pushed, [])
+        self.assertTrue(any('what=CreateOrder why=unmapped' in line for line in logs), logs)
+        # in every other game a number is the same on all PCs, and goes out as it is
+        pushed, logs = self.pushed(call, apart=False)
+        self.assertEqual(len(pushed), 1, logs)
+        for number, _ in self.CALLS:   # and what has a key travels the same way in both
+            (one,), (other,) = self.pushed(number, apart=False)[0], self.pushed(number)[0]
+            self.assertEqual((one[1], one[2]), (other[1], other[2]))
+
+    def test_only_a_whole_number_is_taken_for_a_thing(self):
+        lua, _ = client()
+        lua.execute('S=new_session()')
+        for value in ('0', '-1', '1.5', "'100'", 'true', 'nil'):
+            self.assertTrue(lua.eval(f'X4LAN_UI_REPLAY_CORE.object({value},S.ctx)=={value}'), value)
+        self.assertEqual(lua.eval("tostring(X4LAN_UI_REPLAY_CORE.object(100,S.ctx))..type(X4LAN_UI_REPLAY_CORE.object(100,S.ctx))"), '100ULLcdata')
 
 
 class OrderPageTests(unittest.TestCase):
@@ -4504,6 +4612,60 @@ class CourseMenuTests(unittest.TestCase):
         lua.execute("ok,err=pcall(IMC2.plotCourse,729,{x=1})")
         self.assertEqual(g.ok, False)
         self.assertIn('boom', g.err)
+
+
+SIGN_MENUS = r"""
+  -- 7 a billboard, 8 one at a highway, 9 a ship; the player's target
+  CLASSES={[7]={destructible=true,adsign=true},[8]={destructible=true,adsignobject=true},[9]={destructible=true}};TARGET=9
+  genv={ConvertIDTo64Bit=function(c) return c end,GetPlayerTarget=function() return TARGET end}
+  gc={IsComponentClass=function(c,class) return CLASSES[c][class]==true end}
+  GMENU={name='InteractMenu',componentSlot={component=9},inserted={}}
+  function GMENU.conditionAttack() return gc.IsComponentClass(GMENU.componentSlot.component,'destructible'),true end
+  function GMENU.conditionTacticalAttack() return true,true,'text',{} end
+  function GMENU.insertInteractionContent(section,entry) GMENU.inserted[#GMENU.inserted+1]=entry.type end
+  -- the menu for a click on this object, as menu_interactmenu.lua makes it
+  function GMENU.open(component)
+    GMENU.componentSlot.component=component;GMENU.inserted={}
+    if GMENU.conditionAttack() then GMENU.insertInteractionContent('selected_orders',{type='attack'}) end
+    GMENU.insertInteractionContent('selected_orders',{type='attackmultiple'})
+    GMENU.insertInteractionContent('playersquad_orders',{type='attackplayertarget'})
+    if GMENU.conditionTacticalAttack() then GMENU.insertInteractionContent('selected_orders',{type='tacticalattack'}) end
+    GMENU.insertInteractionContent('main',{type='info'})
+    return table.concat(GMENU.inserted,' ')
+  end
+  GM=X4LAN_UI_REPLAY_CORE.sign_menus{env=genv,C=gc,menus=function() return {{name='MapMenu'},GMENU} end,log=log}
+"""
+
+
+class SignMenuTests(unittest.TestCase):
+    """Where sectors have owners X4's menu offers no attack on a billboard (K.sign_menus): each PC puts up its own, so no order
+    can name one. Everything else is as X4 has it. Mocked menu: the wrapping and the answers, not the game."""
+
+    ALL = 'attack attackmultiple attackplayertarget tacticalattack info'
+
+    def test_no_attack_is_offered_on_a_billboard(self):
+        lua, g = client()
+        lua.execute(SIGN_MENUS)
+        self.assertEqual(lua.eval('GMENU.open(7)'), self.ALL)           # as X4 has it
+        lua.execute('GM.wrap();GM.wrap()')
+        self.assertTrue(g.GM.wrapped)
+        for sign in (7, 8):
+            self.assertEqual(lua.eval('GMENU.open(%d)' % sign), 'attackplayertarget info')
+        self.assertEqual(g.GM.left_out, 6)
+        self.assertEqual(lua.eval('GMENU.open(9)'), self.ALL)           # a ship
+        lua.execute('TARGET=7')                                         # the wing against a billboard the player has for a target
+        self.assertEqual(lua.eval('GMENU.open(9)'), 'attack attackmultiple tacticalattack info')
+        lua.execute('genv.GetPlayerTarget=function() error("none") end')
+        self.assertEqual(lua.eval('GMENU.open(9)'), self.ALL)
+
+    @unittest.skipUnless((ROOT.parent/'x4-re/gamelua/08/ui/addons/ego_interactmenu/menu_interactmenu.lua').is_file(), 'x4-re stock UI scripts not at hand')
+    def test_read_against_the_stock_menu(self):
+        text = (ROOT.parent/'x4-re/gamelua/08/ui/addons/ego_interactmenu/menu_interactmenu.lua').read_text(encoding='utf-8', errors='replace')
+        for name in ('conditionAttack', 'conditionTacticalAttack'):
+            self.assertIn('function menu.%s()' % name, text)
+            self.assertGreaterEqual(text.count('= menu.%s()' % name), 2, name)
+        for kind in ('attackmultiple', 'attackplayertarget'):
+            self.assertIn('actiontype == "%s" then' % kind, text)
 
 
 class OptionTests(unittest.TestCase):

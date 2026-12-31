@@ -14,7 +14,7 @@ static int lua_spline_calc_delay(lua_State *L) {
     return 1;
 }
 static int lua_spline_calc_watch_status(lua_State *L) {
-    char out[640];
+    char out[1536]; /* the last ways of ships are the row's end */
     int n = accept_ui() ? scw_status(out, sizeof(out)) : 0;
     if (n) {
         p_lua_pushlstring(L, out, (size_t)n);

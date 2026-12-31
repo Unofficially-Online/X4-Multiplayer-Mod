@@ -98,7 +98,9 @@ static volatile LONG64 tz_rec_live, tz_rec_kinds, tz_rec_dropped, tz_rec_unsynce
 /* Zones that joined their sector: given a created identity, or left without one (none recorded, or a request took it
  * out of the record). */
 static volatile LONG64 tz_rec_named, tz_rec_nameless;
-static int created_note_zone(void *zone); /* determinism/creation/world_created.h */
+static volatile LONG64 tz_rec_owned;               /* left without one, their sector has an owner */
+static int created_note_zone(void *zone);          /* determinism/creation/world_created.h */
+static int tz_record_owned(uint64_t sector, int64_t zone); /* determinism/navigation/tempzone_order/c_kept_slot.h */
 static uint64_t tz_timeout_tick; /* the last request whose park was not seen in time */
 /* The first request outside the synced pass (region thread): its image return addresses, count, tick. */
 static uint32_t tz_unsynced_stack[TZ_UNSYNCED_FRAMES];
@@ -121,11 +123,16 @@ static tz_create_fn tz_create_override; /* tests only: in place of the creator 0
 static int tz_zone_kind_ok(unsigned char *zone) {
     return tz_is_class(zone, TZ_CLASS_ZONE) && !tz_is_class(zone, TZ_CLASS_SKIPPED);
 }
+/* X4MP_PATH_EARLY: the pass that runs is the next step's, before X4 publishes this step's view (core/gate/path_early.h). */
+static int tz_view_latest;
+#ifndef TZ_VIEW_LATEST /* the Linux gate makes no early pass */
+#define TZ_VIEW_LATEST TZ_VIEW
+#endif
 /* 0x69ed50 with the published view (as the jobs and RunPass read it), whatever thread asks. */
 static int tz_active_view(const unsigned char *zone) {
     uint32_t flags = 0, view = 0, index = 0;
     if (!zone || !read_local(zone + 0x1e4, &flags, 4) || (flags & 0x20000) ||
-        !read_local(X4P(TZ_VIEW), &index, 4) || index > 3 ||
+        !read_local(tz_view_latest ? X4P(TZ_VIEW_LATEST) : X4P(TZ_VIEW), &index, 4) || index > 3 ||
         !read_local(zone + X4_OFF_COMPONENT_VIEW_BANK_FLAGS + index * 0x80, &view, 4)) {
         return 0;
     }
@@ -454,6 +461,7 @@ static int tz_status(char *out, size_t capacity) {
     status_i64(&row, "rec_wait_max_us", wait_max_us);
     status_i64(&row, "rec_named", tz_rec_named);
     status_i64(&row, "rec_nameless", tz_rec_nameless);
+    status_i64(&row, "rec_owned", tz_rec_owned);
     if (!status_fits(&row)) {
         return 0;
     }

@@ -32,8 +32,8 @@ _Static_assert(VIEW_MAX == 8u && RC_K_BLOCK(VIEW_MAX) == RC_PAGE_SIZE, "one stan
 #endif
 /* policy thunks on the stub page, RC_THUNK_SIZE apart, after the calls' 0x20 bytes each */
 #ifndef X4MP_RUST_REGION_CAMERA
-#define RC_THUNKS 0x1120u
-#define RC_JUMP_STUBS 0x1780u /* jump thunks (rc_jumps) on the stub page, 0x80 apart */
+#define RC_THUNKS 0x1180u
+#define RC_JUMP_STUBS 0x1800u /* jump thunks (rc_jumps) on the stub page, 0x80 apart */
 #define RC_MINING_STOP 166u
 #define RC_XS_STOP 167u
 #define RC_PROBE_STOP 168u
@@ -113,7 +113,7 @@ enum {
 #define RC_EFFECT_DISTANCE 0.5f
 #define RC_SITES 26u
 #include "x4/ui/traffic_hook.h"
-#define RC_CALLS 137u
+#define RC_CALLS 140u
 #define RC_SCAN_CALL 68u /* 0xee92ff in 0xee7290's candidate loop: 0x768f40(region, &position) (field_scan) */
 #define RC_FILL_AREA_CALL 42u /* 0xee6d32 in the refresh 0xee6a80: 0x78a690, a node's resource area */
 #define RC_FILL_REFRESH_CALL 43u /* 0xeeb98a in the render pass 0xeeb650: the refresh 0xee6a80 */
@@ -155,16 +155,20 @@ enum {
 #define RC_MT_RBTREE_REBALANCE 0xb32e0u /* BuildLanes 0x8b38b0 RB-tree insert rebalance leaf */
 /* 0x8987a0 in 0x8985b0 (repair drones' own behaviour): where on the ship the part to be mended is; 0x3dde10 */
 #define RC_REPAIR_BOX_CALL 103u
-/* 104..136: where a place or a thing a script asks about lies in another space; 0x3dde10. The search for a free place
+/* 107..139: where a place or a thing a script asks about lies in another space; 0x3dde10. The search for a free place
  * (3), a place reserved (1), a line of sight (2), a point on a surface (3), the flight orders (11), places to dock and to
  * park (5), the rest (6), things a drop's place in a zone keeps clear of (2): those eight kinds, in this order. */
-#define RC_PLACE_CALL 104u
+#define RC_PLACE_CALL 107u
 #define RC_PLACE_CALLS 33u
 #define RC_PLACE_KINDS 8u
+/* 104 0x83cef7 and 105 0x83cf71 in 0x83cd60 (a trade's own traffic: seller, buyer), 106 0x11ef548: 0x7d3030(ship, out, space) */
+#define RC_TRADE_PLACE_CALL 104u
+/* (bay, out, ship, space, animated, turned, time): where a ship stands in a bay */
+#define RC_BAY_PLACE 0x53f280u
 #define RC_ZONE_TEST_CALL 12u /* 0x83f26f in 0x83ef20: 0x3e35d0, component vs camera (view caches) */
 /* 0x8ab419 in 0x8ab1e0: 0x979ef0, the camera in the frame zone (view caches) */
 #define RC_LANE_CAMERA_CALL 13u
-#define RC_PINS 222u
+#define RC_PINS 228u
 #define RC_THUNK_SITES 10u
 #define RC_CONTEXT_CALL 11u /* index of SetParent's 0x97dff0 call in rc_calls */
 #define RC_EFFECT_ROW_RING 65536u

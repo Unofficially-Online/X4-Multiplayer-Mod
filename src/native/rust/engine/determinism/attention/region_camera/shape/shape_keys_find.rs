@@ -45,17 +45,28 @@ pub fn record_key(key: u64, owner: Address, holder: Address) -> u64 {
     if k != 0 { k } else { 1 }
 }
 
-/// 1 when the key is new (now recorded), 0 when seen, -1 when the table is full (half its slots probed).
+/// 1 when the key is new (now recorded), 0 when seen, -1 when the table is full (half its slots probed). A look
+/// first: a slot once filled keeps its key, so only an empty one needs the exchange.
 pub fn key_first(key: u64) -> i32 {
     let mask = SHAPE_KEYS - 1;
     // C's (unsigned)(lockstep_mix(key) & (RC_SHAPE_KEYS - 1)): the low 18 bits.
     let mut h = (mix(key) & mask as u64) as usize;
     for _ in 0..SHAPE_KEYS / 2 {
         // C's InterlockedCompareExchange64(&rc_shape_keys[h], key, 0): the bits of the key as a LONG64.
-        match SHAPE_KEY_TABLE[h].compare_exchange(0, key.cast_signed(), Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => return 1,
-            Err(seen) if seen.cast_unsigned() == key => return 0,
-            Err(_) => {}
+        let mut seen = SHAPE_KEY_TABLE[h].load(Ordering::SeqCst);
+        if seen == 0 {
+            match SHAPE_KEY_TABLE[h].compare_exchange(
+                0,
+                key.cast_signed(),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => return 1,
+                Err(other) => seen = other,
+            }
+        }
+        if seen.cast_unsigned() == key {
+            return 0;
         }
         h = (h + 1) & mask;
     }

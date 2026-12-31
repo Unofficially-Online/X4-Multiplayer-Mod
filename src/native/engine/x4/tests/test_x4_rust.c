@@ -22,6 +22,11 @@ uint64_t x4_mem_bench(const unsigned char *source, uint64_t count);
 double x4_rust_atan2(double y, double x);
 double x4pm_atan2(double y, double x);
 void x4_thunk_demo_entry(void);
+void x4_thunk_demo_first(void);
+extern unsigned char x4_thunk_demo_when;
+extern uint32_t x4_thunk_demo_calls;
+int x4_patch_selftest_call_first(unsigned char *page, void (*thunk)(void), const unsigned char *stolen,
+                                 size_t length, const unsigned char *resume);
 int x4_test_row(int kind, char *out, size_t capacity, uint64_t a, double b, int c);
 void x4_test_row_ends(char *out, size_t capacity, uint64_t a, int *ends);
 void x4_test_sort(uint32_t (*items)[2], size_t count);
@@ -202,6 +207,33 @@ static void test_rs_thunk(void) {
     assert(floating(1.5, 2.5) == 2.5);
     printf("rust naked entry thunk: volatile registers saved, the hook's changes returned, "
            "the ABI's alignment kept PASS\n");
+}
+
+/* An entry whose callers keep values in the volatile registers: our hook runs first (only while its flag stands), X4's
+ * moved bytes and the rest of the function find every register as the caller left it. */
+static void test_rs_call_first(void) {
+    /* mov r8d,ecx; test ecx,ecx | lea eax,[r8+1]; ret (0x34e430's first two instructions) */
+    static const unsigned char body[] = {0x44, 0x8b, 0xc1, 0x85, 0xc9, 0x41, 0x8d, 0x40, 0x01, 0xc3};
+    unsigned char *const page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(page);
+    memcpy(page + 0x80, body, sizeof(body));
+    assert(x4_patch_selftest_call_first(page, x4_thunk_demo_first, body, 5, page + 0x85));
+    const uint32_t before = x4_thunk_demo_calls;
+    for (unsigned armed = 0; armed < 2; armed++) {
+        x4_thunk_demo_when = (unsigned char)armed;
+        register uint64_t r9 __asm__("r9") = 9, r10 __asm__("r10") = 10, r11 __asm__("r11") = 11;
+        register double x0 __asm__("xmm0") = 0.5, x5 __asm__("xmm5") = 5.5;
+        uint64_t rax = 0, rcx = 41, rdx = 2;
+        __asm__ volatile("call *%[entry]"
+                         : "+a"(rax), "+c"(rcx), "+d"(rdx), "+r"(r9), "+r"(r10), "+r"(r11), "+x"(x0), "+x"(x5)
+                         : [entry] "b"(page)
+                         : "r8", "xmm1", "xmm2", "xmm3", "xmm4", "memory", "cc");
+        assert((uint32_t)rax == 42 && rcx == 41 && rdx == 2 && r9 == 9 && r10 == 10 && r11 == 11);
+        assert(x0 == 0.5 && x5 == 5.5 && x4_thunk_demo_calls == before + armed);
+    }
+    x4_thunk_demo_when = 0;
+    assert(VirtualFree(page, 0, MEM_RELEASE));
+    printf("rust hook before an entry of X4: asked only while its flag stands, every register kept PASS\n");
 }
 
 /* musl's atan2: C (portable_math.c, zig cc -ffp-contract=off) against Rust (x4::float), bit for bit. */
@@ -1427,6 +1459,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     test_rs_guard();
     test_rs_thunk();
+    test_rs_call_first();
     test_rs_float();
     test_rs_rows();
     test_rs_crt();

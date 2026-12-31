@@ -72,6 +72,8 @@ global vtable  0x2c3fdc0  status=audited  -- U::DockMovementController vtable
 class docking_bay
 pin octree_lookup_block_a  0x53f119  len=0x15  status=proposed  -- the 0x15 code bytes around the lookup call 0x53f129
 pin octree_lookup_block_b  0x53fcea  len=0x15  status=proposed  -- the 0x15 code bytes around the lookup call 0x53fcfa
+pin ship_place  0x53f280  len=0x4c  status=proposed  -- (bay, out PosRot, ship, space, animated, turned, time): where a ship stands in the bay, the platform at rest without animated; its first 0x4c bytes
+pin ship_place_compose_block  0x53f627  len=0x109  status=proposed  -- 0x109 bytes of the same function: the ship's own dock offset composed with the bay's place
 function platform_update  0x544cc0  pin=0  status=proposed  -- the docking bay's platform update (comment)
 const class_docking_bay  0x28  status=proposed  -- class ID: docking bay
 field byte_2c5  0x2c5  status=verified  -- read by the dock filter
@@ -372,6 +374,7 @@ function get_transform  0xd6fdf0  pin=0  status=proposed  -- get_transform (slot
 field traffic_level  0xc0  status=audited  -- the traffic level (container +0xa10; 3 for the player's ship): a key into the dock timing table
 field vertical_launch  0xc4  status=audited  -- 1 for a vertical launch (the bay-frame direction's abs(y) > 0.5): the timing table's second key
 global vtable  0x2c3e568  status=audited  -- the undocking movement controller's vtable
+global base_vtable  0x2c3eab8  status=verified  -- vtable of its virtual base subobject (at +0xd8)
 
 class undock_path_behaviour
 field state  0x10  status=proposed  -- state +0x10..+0xd7

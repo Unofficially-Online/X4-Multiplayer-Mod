@@ -3,14 +3,15 @@
 use core::sync::atomic::Ordering;
 
 use x4::Address;
-use x4::data::movement_controller;
+use x4::data::{component, movement_controller};
 
 use super::c_api::{PLAYER_SLOTS, id_native, out_native, seated_ship, site_context, site_kind};
 use super::records_find::find_player;
 use super::records_set::{clear_record, set_record};
 use super::ships_read::{find_highway, find_slot, is_in_highway, read_id};
 use super::state::STATE;
-use super::types::{context, kind};
+use super::types::{SCENE_LEVEL, SITE_IN_SCENE, context, kind};
+use crate::perf::sector_owner;
 
 /// The highway of a site's context: the object's, or for a controller its owner's; None none or unreadable.
 fn resolve_context_highway(context_kind: u32, ctx: Address) -> Option<Address> {
@@ -40,6 +41,16 @@ fn note_local(i: u32, highway: Address, native: Address, player: Address) {
     }
 }
 
+/// X4 takes the scene of the live `highway` down: its level is below 8 already, and every ship is let out of the scene first. Each
+/// asks at once whether the scene's player is in the highway, and would go back into the scene if so. X4's one player never is by
+/// then. But where sectors are shared out a PC no longer looks at a player whose sector another PC works out, and that one flies in
+/// the highway still. MEASURED (hl40-loop, kit 0540, 2,735): a ship hung in a scene that had no highway any more, was not to be put
+/// where its owner told it, and X4's scripts did not hear on that PC that it left.
+fn scene_ends(i: u32, highway: Address) -> bool {
+    i == SITE_IN_SCENE
+        && highway.offset(component::ATTENTION.offset).read::<i32>().is_some_and(|level| level < SCENE_LEVEL)
+}
+
 /// The first slot backs up a missing rider, with X4's answer used until the slot is resolved.
 fn fallback(first: Address, native: Address) -> Address {
     if first.is_null() { native } else { first }
@@ -64,6 +75,11 @@ pub fn resolve_out(i: u32, unused: Address, out: Address, ctx: Address, highway_
             return answer;
         };
         let player = find_player(at);
+        if scene_ends(i, at) {
+            sector_owner::scene_ends(!player.is_null());
+            out.store_plain(Address::NULL);
+            return answer;
+        }
         note_local(i, at, native, player);
         if !player.is_null() && player != native {
             STATE.follow.fetch_add(1, Ordering::SeqCst);

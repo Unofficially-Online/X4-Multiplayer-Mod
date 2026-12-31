@@ -75,7 +75,7 @@ pub fn solver_init_row(lua: &mut Lua) -> i32 {
 
 /// gate.solver_init_status(): the SOLVER_INIT row, or nil.
 pub fn solver_init_status(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 1024];
+    let mut out = [0u8; 1536];
     let n = if gate::accept_frame_thread() {
         let mut row = Row::begin(&mut out);
         status(&mut row);

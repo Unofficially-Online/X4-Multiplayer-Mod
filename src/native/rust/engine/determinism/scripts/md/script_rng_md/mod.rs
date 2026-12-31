@@ -15,3 +15,10 @@ mod sites_verify;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use c_api::check;
+
+/// The checks of the conditions pass through here.
+pub(crate) fn armed() -> bool {
+    state::STATE.armed.get() != 0
+}

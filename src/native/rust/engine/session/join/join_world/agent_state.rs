@@ -279,15 +279,23 @@ pub fn ares_push(t: Tables, agent: Address, portable: u64) -> bool {
     t.push_ares(&r)
 }
 
-/// The saver: the AGTT record of the AGENT record just pushed, read from the same Agent (an unreadable time 0),
+/// The saver: the AGTT record of the AGENT record just pushed, read from the same Agent (an unreadable field 0),
 /// then its ARES record (C's join_agtt_push). False when a table cannot grow.
 pub fn agtt_push(t: Tables, agent: Address, portable: u64) -> bool {
     let reader = c_api::reader();
-    let mut r = AgttRecord { portable, v: [0; AGTT_FIELDS] };
+    let mut r = AgttRecord { portable, v: [0; AGTT_FIELDS], fly: 0, flag: [0; AGTT_FLAGS] };
     for (k, v) in r.v.iter_mut().enumerate() {
         let at = c_api::agtt_at(k as u32) as usize;
         if at != 0 && !read_in_place(reader, agent.offset(at), v) {
             *v = 0;
+        }
+    }
+    if !read_in_place(reader, agent.offset(c_api::AGTT_FLY_AT), &mut r.fly) {
+        r.fly = 0;
+    }
+    for (k, flag) in r.flag[..AGTT_WAY].iter_mut().enumerate() {
+        if !read_in_place(reader, agent.offset(c_api::agtt_flag_at(k)), flag) {
+            *flag = 0;
         }
     }
     t.push_agtt(&r) && ares_push(t, agent, portable)

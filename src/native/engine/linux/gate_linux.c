@@ -1002,10 +1002,12 @@ static int accept_ui(void) {
     }
     return 0;
 }
+#include "core/ahead.h"
 static void close_connection(void) {
     peer_close();
     SOCKET owned = __atomic_exchange_n(&connection, INVALID_SOCKET, __ATOMIC_SEQ_CST);
     if (owned != INVALID_SOCKET) {
+        x4_ahead_settle(X4_AHEAD_SENDS); /* it may send with this socket still (core/net/bulk_lane.h) */
         closesocket(owned);
     }
 }

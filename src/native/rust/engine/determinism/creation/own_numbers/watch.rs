@@ -3,7 +3,7 @@
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::sync::X4Lock;
-use x4::{Cell, Row, gate, image, stack};
+use x4::{Address, Cell, Row, gate, image, stack};
 
 use super::bank::{self, FIRST, LAST, UNUSED, USED};
 use super::doors::{LISTS, LOCK};
@@ -50,7 +50,9 @@ struct Look {
 /// Nothing.
 const NONE: Look = Look { step: 0, kind: 0, handle: 0, callers: [0; CALLERS] };
 
-/// All that was done to each shared list since the first step, in its order.
+/// All that was done to each shared list since the first step, in its order, and the step of each taking: where one PC
+/// takes the same numbers a step later the lists come out alike, and what was made in between has another number
+/// (MEASURED, sells-buys-0500: two orders late, unlike in one row, and 48 steps later the PCs were apart).
 static DONE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Shared numbers looks took and gave back.
 static BY_LOOKS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -94,11 +96,21 @@ fn keep(kind: usize, handle: u64, nth: u64) {
     LOOKS.set_at2(place.0, place.1, Look { step: gate::tick(), kind, handle, callers });
 }
 
+/// `sum`, and `kind` was done with the number `handle` in step `step`. The step counts for a taking only.
+pub(super) fn with(sum: u64, kind: usize, handle: u64, step: u64) -> u64 {
+    let step = if kind == TAKEN { step.rotate_left(40) } else { 0 };
+    (sum ^ (handle << 1 | kind as u64) ^ step).wrapping_mul(PRIME).rotate_left(23)
+}
+
 /// The shared number `handle` of list `list` was taken or given back (`kind`), by a look or the simulation.
 pub(super) fn shared(list: usize, kind: usize, handle: u64, look: bool) {
     let done = &DONE[list];
-    let sum = (done.load(Relaxed) ^ (handle << 1 | kind as u64)).wrapping_mul(PRIME).rotate_left(23);
-    done.store(sum, Relaxed);
+    done.store(with(done.load(Relaxed), kind, handle, gate::tick()), Relaxed);
+    by_look(kind, handle, look);
+}
+
+/// As `shared`, and the number is laid aside: every PC does that at another time.
+pub(super) fn by_look(kind: usize, handle: u64, look: bool) {
     if look {
         keep(kind, handle, BY_LOOKS.iter().map(|count| count.load(Relaxed)).sum());
         BY_LOOKS[kind].fetch_add(1, Relaxed);
@@ -133,8 +145,22 @@ pub(super) fn sum(numbers: impl Iterator<Item = u64>) -> u64 {
     numbers.take(ENDS).fold(0, |sum: u64, number| (sum ^ number).wrapping_mul(PRIME).rotate_left(23))
 }
 
+/// The next free number of a list. It moves when the simulation takes one, and only then: what is given back goes to the end, and
+/// the own ones stand elsewhere.
+pub(super) fn head(map: Address) -> u32 {
+    bank::words(map)[FIRST]
+}
+
+/// `head` of each shared list; 0: there is none.
+pub(super) fn heads() -> [u32; 2] {
+    LISTS.map(|list| {
+        let map = image::load_global(list);
+        if map.is_null() { 0 } else { X4Lock::at(map.offset(LOCK)).plain(|| head(map)) }
+    })
+}
+
 /// Of each list, the same on every PC that began with the others: numbers ever given, in use, free, the next one and the
-/// last one, the sums of the first and the last free ones, and of all that was done to it.
+/// last one, the sums of the first and the last free ones, and of all that was done to it, with the step of each taking.
 /// This PC's own: `own` taken:given back:taken for something else than a page's exchange offers, `full`; `by_looks` shared
 /// numbers taken:given back by looks, 0:0 when all is well; `elsewhere` shared ones taken on a thread that neither runs the
 /// step nor is known to look, 0 as well; `looks` step:what:number:X4's functions of some of these.

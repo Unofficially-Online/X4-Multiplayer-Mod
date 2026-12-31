@@ -40,7 +40,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steam, steamlib, steamwhy, wineplat
+from . import (console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steam,
+               steamlib, steamwhy, wineplat)
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW

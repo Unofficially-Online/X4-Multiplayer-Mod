@@ -1,0 +1,74 @@
+# What a script gives a yard to do for a ship (perf/sector_owner/gives.rs): X4's action, what stands in it, its tables of
+# wares, and the task it makes.
+
+class script_ask
+function station  0xd1d570  status=proposed  -- (expression, where the answer goes, frame, more, more): the station, or whatever else has holds, that the expression names, 0 for none
+function value  0xcc5f80  status=proposed  -- (expression, frame, a value): what the expression gives; a byte, 0: it has none
+
+class add_build_to_modify_object_action
+function execute  0xb97230  status=proposed  -- (action, script state, frame): the station, the ship, what it is to get, the task and the ship's order to go there; without a station nothing
+site station_call  0xb97281  in=execute  kind=call  target=script_ask.station  status=proposed  -- call rel32: whose task it is to be
+const size  0x260  status=proposed  -- bytes of the action: the last expression begins at 0x248
+field station  0x28  status=proposed  -- the expression of the station; each expression here is a value of 16 bytes, of type 0 when the script gives none
+field object  0x48  status=proposed  -- the expression of the ship
+field loadout  0x58  status=proposed  -- the expression of a loadout's name
+field ammunition  0x68  status=proposed  -- the expression of the table of missiles, flares and what else is laid out
+field units  0x78  status=proposed  -- the expression of the table of drones
+field price  0x88  status=proposed  -- the expression of the price
+field extras  0x98  status=proposed  -- the first of the expressions of paint and software, up to `extras_last`
+field extras_last  0x208  status=proposed  -- the last of them
+field immediate  0x218  status=proposed  -- the expression of whether the order comes before all others
+field internal  0x228  status=proposed  -- the expression of whether it is an order X4 hides
+
+class add_build_to_recycle_ship_action
+function execute  0xb94f50  status=proposed  -- (action, script state, frame): the station, the ship, then the task; without a station nothing
+site station_call  0xb94f95  in=execute  kind=call  target=script_ask.station  status=proposed  -- call rel32: whose task it is to be
+field station  0x28  status=proposed  -- the expression of the station
+field object  0x38  status=proposed  -- the expression of the ship
+field faction  0x48  status=proposed  -- the expression of whose task it is
+field price  0x58  status=proposed  -- the expression of the price
+field immediate  0x68  status=proposed  -- the expression of whether the order comes before all others
+field internal  0x78  status=proposed  -- the expression of whether it is an order X4 hides
+field result  0x88  status=proposed  -- the place that says where the task's number goes
+
+class value
+const type_build_task  0xc  status=proposed  -- a value's type: the number of a build task
+const type_table  0x58  status=proposed  -- a value's type: a counted table
+
+class value_table
+field anchor  0x20  status=proposed  -- the anchor of its tree: parent and left are the root
+field first  0x40  status=proposed  -- its first node, the anchor when it is empty
+const size  0x48  status=proposed  -- bytes of the table a script's action reads
+
+class value_table_node
+field parent  0x0  status=proposed  -- the node above, of the root the anchor
+field left  0x8  status=proposed  -- the root of those before it
+field right  0x10  status=proposed  -- the root of those behind it
+field key  0x20  status=proposed  -- its key, a value
+field held  0x30  status=proposed  -- what stands under the key, a value
+
+class container
+function may_cancel_build_task  0x43a6b0  status=proposed  -- (container, a build task's ID): a byte, X4 may still take it back
+function drop_build_task  0x439ca0  status=proposed  -- (container, a build task's ID): takes one that waits out of its lists
+field build_tasks  0xa68  status=proposed  -- where the vector of the numbers of its build tasks is, 0: it takes none
+
+class build_task
+field asked_at  0x40  status=proposed  -- the time it was made at
+field loadout  0x120  status=proposed  -- what the ship is to have
+field parts  0x2b8  status=proposed  -- marks: what of it counts (`units`, `ammunition`)
+const ammunition  0x40  status=proposed  -- in `parts`: missiles, flares and what else is laid out
+const units  0x80  status=proposed  -- in `parts`: the drones
+field price  0x2d0  status=proposed  -- what the ship pays
+
+field by_order  0x330  status=proposed  -- a byte, 1 while the end of the ship's order takes it back
+
+class ai_order
+function end_build_task  0x1079e40  status=proposed  -- (order): the order is over, and its build task is taken back when that may be
+function end_build_task_found  0x1079e98  status=proposed  -- its second part: the order names a task
+site build_task_call  0x1079f10  in=end_build_task_found  kind=call  target=container.may_cancel_build_task  status=proposed  -- call rel32: may it be
+
+class ship_loadout
+field ammunition  0x120  status=proposed  -- the vector of missiles, flares and what else is laid out, `entry` bytes each: the kind, the least and the most of it
+field units  0x138  status=proposed  -- the same of drones
+const entry  0x18  status=proposed  -- bytes of one
+field least  0x8  status=proposed  -- in one: the least

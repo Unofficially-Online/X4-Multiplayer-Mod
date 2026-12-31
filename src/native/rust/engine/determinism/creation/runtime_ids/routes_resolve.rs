@@ -2,8 +2,8 @@
 //! local, a UI element's or a local object's attention change (in the load too), a joiner's physics bodies; and which
 //! list a slot belongs to.
 use x4::c::Opaque;
-use x4::data::{component, destructible, holo_map, ui_element};
-use x4::{Address, Ordering, gate};
+use x4::data::{component, destructible, exec_state, holo_map, md_cue, ui_element};
+use x4::{Address, AtomicU32, AtomicU64, Ordering, gate};
 
 use super::c_api;
 use super::sites::{ASSIGN, SITE_COUNT, SITES};
@@ -13,6 +13,7 @@ use super::types::{
     ROUTE_SHARED, ROUTE_UI, ROUTE_VIEW, SLOT_MASK, STACK, SiteRow,
 };
 use crate::determinism::attention::view_points::c_api as view;
+use crate::perf::sector_owner::local::BESIDE_KINDS;
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
 /// Compact site metadata parallel to `SORTED_LO` for cache-friendly binary search without copying
@@ -154,6 +155,68 @@ pub fn block_of(slot: u32) -> u32 {
     (slot - 1) >> BLOCK_SHIFT
 }
 
+/// This runtime ID is from one of the lists this PC has for itself: no other PC has made that object.
+pub fn is_own(runtime: u64) -> bool {
+    let slot = runtime as u32 & SLOT_MASK;
+    slot != 0 && matches!(block_of(slot), LOCAL_UI_BLOCK | LOCAL_VIEW_BLOCK)
+}
+
+/// The slots of the view list whose object is there for the looks alone (`is_for_looks`), a bit for each.
+static LOOKS: [AtomicU64; (1 << BLOCK_SHIFT) / u64::BITS as usize] =
+    [const { AtomicU64::new(0) }; (1 << BLOCK_SHIFT) / u64::BITS as usize];
+
+/// Where `LOOKS` has the slot of `runtime`: the word and the bit. None: it is not of the view list.
+fn looks_place(runtime: u64) -> Option<(&'static AtomicU64, u64)> {
+    let slot = runtime as u32 & SLOT_MASK;
+    let at = slot.checked_sub(1).filter(|_| block_of(slot) == LOCAL_VIEW_BLOCK)? & ((1 << BLOCK_SHIFT) - 1);
+    LOOKS.get((at / u64::BITS) as usize).map(|word| (word, 1 << (at % u64::BITS)))
+}
+
+/// Of some threads, by their numbers: the thread, and the runtime ID the thing got that X4 began to make on it last.
+static BEGUN: [(AtomicU32, AtomicU64); 4096] = [const { (AtomicU32::new(0), AtomicU64::new(0)) }; 4096];
+
+/// The place in `BEGUN` for the thread that asks, and its number.
+fn begun_here() -> (&'static (AtomicU32, AtomicU64), u32) {
+    let thread = x4::os::thread_id();
+    let own = thread as usize;
+    (&BEGUN[(own ^ own >> 2) % BEGUN.len()], thread) // Windows counts threads in fours, Linux one by one: each has its own
+}
+
+/// X4 begins to make a thing: it is the maker of all things that has got the runtime ID `runtime`, not a part of one.
+pub fn note_begun(frames: &[u32], runtime: u64) {
+    use component::proposed::rva::{CONSTRUCTOR_ASSIGN_RETURN, CONSTRUCTOR_SECOND_ASSIGN_RETURN};
+
+    if matches!(frames.first(), Some(&(CONSTRUCTOR_ASSIGN_RETURN | CONSTRUCTOR_SECOND_ASSIGN_RETURN))) {
+        let ((by, begun), thread) = begun_here();
+        by.store(thread, Ordering::Relaxed);
+        begun.store(runtime, Ordering::Relaxed);
+    }
+}
+
+/// Whether the thing X4 began to make last on this thread has a runtime ID of this PC's own: no other PC makes it in this
+/// step. `None`: another thread has taken this one's place, nothing was begun here, or it has no runtime ID.
+pub fn makes_own() -> Option<bool> {
+    let ((by, begun), thread) = begun_here();
+    let runtime = begun.load(Ordering::Relaxed);
+    (by.load(Ordering::Relaxed) == thread && runtime != 0).then(|| is_own(runtime))
+}
+
+/// The object that has just got the runtime ID `runtime` is there for the looks alone, or it is not (`is_so`).
+pub fn note_looks(runtime: u64, is_so: bool) {
+    if let Some((word, bit)) = looks_place(runtime) {
+        if is_so {
+            word.fetch_or(bit, Ordering::Relaxed);
+        } else {
+            word.fetch_and(!bit, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The object with the runtime ID `runtime` is there for the looks alone.
+pub fn was_for_looks(runtime: u64) -> bool {
+    looks_place(runtime).is_some_and(|(word, bit)| word.load(Ordering::Relaxed) & bit != 0)
+}
+
 /// The local list a slot belongs to: the joiner's load list, the ui or the view list; None for a shared slot
 /// (C's rid_local_of).
 pub fn local_of(slot: u32) -> Option<&'static LocalList> {
@@ -161,7 +224,7 @@ pub fn local_of(slot: u32) -> Option<&'static LocalList> {
         return None;
     }
     let block = block_of(slot);
-    if c_api::join_ids_built() != 0 && block == JOIN_BLOCK {
+    if block == JOIN_BLOCK && c_api::join_ids_built() != 0 {
         return Some(c_api::join_list());
     }
     if STATE.local_built.get() == 0 {
@@ -181,6 +244,9 @@ pub fn local_of(slot: u32) -> Option<&'static LocalList> {
 pub fn ui_element_route(frames: &[u32]) -> u32 {
     if STATE.ui_elements_on.get() == 0 {
         return 0;
+    }
+    if crate::perf::sector_owner::is_near() && is_by_sign_maker(frames) {
+        return ROUTE_VIEW;
     }
     if !frames.contains(&SETATT_HANDLER_RETURN) {
         return 0;
@@ -211,13 +277,71 @@ pub fn ui_element_route(frames: &[u32]) -> u32 {
     // Split-attention isolation: while disjoint high-attention bubbles are active, any SetAttention
     // allocation for an object inside a player's split-owned sector takes the view local list so
     // high/low attention transitions never shift the shared lockstep AutoIDMap FIFO.
-    if route == 0 && crate::perf::bubble_remerge::split_routing_active() && in_split_player_sector(object) {
-        route = ROUTE_VIEW;
+    // Where owners change by the rule `near`, all of them do, wherever the object lies: a super highway is in no sector,
+    // and when two players have met, the place they are in still has its owner, and that PC sees another level earlier.
+    // But not what a script makes that hears of it: see `is_by_attention`.
+    if route == 0 {
+        let is_views = if crate::perf::sector_owner::is_near() {
+            let is_engines = is_by_attention(frames);
+            if !is_engines {
+                crate::perf::sector_owner::made_by_script();
+            }
+            is_engines
+        } else {
+            crate::perf::bubble_remerge::split_routing_active() && in_split_player_sector(object)
+        };
+        if is_views {
+            route = ROUTE_VIEW;
+        }
     }
     if route != 0 {
         STATE.ui_element_allocs.fetch_add(1, Ordering::SeqCst);
     }
     route
+}
+
+/// X4's makers of what stands at a station somebody is near to (9.00): the signs, the mist. When somebody comes near they are called
+/// under SetAttention, but also when a station changes its owner, when a galaxy is made, and by `sector_owner::signs`.
+const SIGN_MAKERS: [core::ops::Range<u32>; 2] = [0x7f_9bc0..0x7f_a4a0, 0x7f_a5c0..0x7f_a880];
+
+/// One of `SIGN_MAKERS` asks for this number.
+fn is_by_sign_maker(frames: &[u32]) -> bool {
+    frames.iter().any(|frame| SIGN_MAKERS.iter().any(|maker| maker.contains(frame)))
+}
+
+/// X4's functions that run a script's actions (9.00).
+const SCRIPT_RUNNERS: [x4::facts::Function; 3] =
+    [exec_state::function::RUN, exec_state::function::RUN_RANGE, exec_state::proposed::pin::STEP_WHOLE];
+
+/// A script does this, or a mission script gets the instance that is to hear of something.
+fn is_script(frame: u32) -> bool {
+    frame == md_cue::proposed::CREATE_INSTANCE_HANDLER_RETURN
+        || SCRIPT_RUNNERS.iter().any(|runner| (runner.rva..=runner.rva + runner.size).contains(&frame))
+}
+
+/// By the rule `near`: X4's engine makes this because an object's attention changes, and not a script that hears of it. By
+/// that rule every PC runs the missions' scripts with what the owner told (`sector_owner::attention`), and what they make
+/// is the world's. MEASURED (share89-near, step 4, before any sector had an owner): both PCs ran npc_instantiation's
+/// PlaceItemTrader eight times, one took the numbers from its own list and the other from the shared one, and they parted
+/// in step 5. Why only one of them had the attention on its stack is not known (it may be cut off at `STACK`): with the
+/// script looked for first that says nothing any more.
+fn is_by_attention(frames: &[u32]) -> bool {
+    let nearest = frames.iter().find(|&&frame| frame == SETATT_HANDLER_RETURN || is_script(frame));
+    nearest == Some(&SETATT_HANDLER_RETURN)
+}
+
+/// The camera of a scene asks for this number, for the double of somebody who calls their player (`sector_owner::call_persons`).
+fn is_double_of_a_scene(frames: &[u32]) -> bool {
+    frames.contains(&super::x4_needs::DOUBLE_OF_A_SCENE)
+}
+
+/// By the rule `near`: X4 makes this for an object somebody came near to, the signs at a station and at a highway. Each PC
+/// has those it saw, made in the step in which it did. So they get no portable ID, which would be another on each PC: a
+/// sector's turn and the look at one that is handed over would find things that the others lack. Nor does who is seen in a call.
+pub fn is_for_looks(route: u32, frames: &[u32]) -> bool {
+    route == ROUTE_VIEW
+        && crate::perf::sector_owner::is_near()
+        && (is_by_attention(frames) || is_by_sign_maker(frames) || is_double_of_a_scene(frames))
 }
 
 /// Return `true` when `object` (or an ancestor within 10 `component::PARENT` hops) is a latched player `U::Sector`.
@@ -473,6 +597,54 @@ fn own_route(frames: &[u32]) -> bool {
     callers.iter().any(|&f| f == COURSE_RETURN || (ROUTE_LO..=ROUTE_HI).contains(&f))
 }
 
+/// A search for a way joins its ends to the highways near them. X4 takes these junctions away again when the search is
+/// over. Who searches, and whether an end needs one, may be another on each PC once sectors have an owner: a move to a
+/// ship there looks at where it is on this PC (MEASURED, s65-fly, step 1,928, and m65q-host, 2,080: the next shared ID was
+/// the only thing in the world that was not the same). A junction that lives on, on a highway, is made elsewhere.
+fn search_junction(frames: &[u32]) -> bool {
+    use super::x4_needs::{JUNCTION, SEARCH_JUNCTION};
+
+    frames.starts_with(&[JUNCTION, SEARCH_JUNCTION])
+}
+
+/// What joins two things. X4 makes one, or none, by the state of the bay a ship leaves, and that of a ship in an owned
+/// sector is another on each PC between two turns.
+fn connection(frames: &[u32]) -> bool {
+    frames.first() == Some(&super::x4_needs::CONNECTION)
+}
+
+/// What X4 makes beside the things of the world, and no script can name: a half of what ties two things together (`Some(0)`),
+/// what waits for an animation to be over (`Some(1)`), a shape of physics (`Some(2)`), or a sensor (`Some(3)`). X4 makes them,
+/// or not, by what is laid out on this PC. Somebody with a body is tied to the place they set out for; without one the walk is
+/// over at once, and there is no tie (MEASURED, near96-first, step 1,559: two shared numbers on the owner's PC alone, and
+/// nothing else in the world was unlike). A thing has a body, and that a shape, where its attention on this PC asks for one,
+/// and X4 makes it behind the frame, when no sector moves (MEASURED, near98-meet, step 785: one shape more on player 1's PC,
+/// and one shared number). By the same change of attention a machine that takes wrecks apart gets its sensor, and a mine or
+/// what can blow up gets one (READING: 0x5769f0, 0x64e3c0, 0x5230d0; no game has shown it).
+/// What moves a ship (`Some(4)`) is made when somebody asks for it first. In an owned sector that is the ship's own Move, on
+/// the owner's PC alone, and a script that every PC runs may ask later, when the others have none yet (READING: 0x6e0160). A
+/// zone's traffic has a listener (`Some(5)`) from when X4 lays it out.
+/// A thing with parts that move has a unit for each (`Some(6)`) from when it is laid out on this PC and is not hidden. X4 lays
+/// it out when somebody comes near, or when it is shown for the first time (READING: 0x754770). MEASURED, docks32-three, step
+/// 1,549, the hand-over of a sector: goods came, a store showed one tank more, and two PCs made its 24 units with shared
+/// numbers. The sector's owner made none (INFERENCE: it had that tank laid out from before), and the next shared number was the
+/// only thing that was unlike. Nearly all units had this PC's own numbers before: those made by a change of attention.
+/// A SCRIPT'S GROUP (`Some(7)`) is no thing either: it holds things, and a script knows it by the name it keeps it under. X4 makes
+/// it when the first thing joins and nobody keeps one there yet (0xd0e4f0). Who keeps it may have had an owner before, and then
+/// one PC has it from that time and the others do not. MEASURED, volley2-0592: in step 1,593 every PC made the same twelve police
+/// ships, but PC 1 four groups and PC 2 six, and the game parted by two shared numbers. In 1,065 PC 1 alone had made three police
+/// ships in one of these zones. READING: each such ship joins a group that an officer of its station keeps in mind.
+/// Nothing goes by a group's number: X4 finds it by its address, writes it as the things it holds and gives it another one in
+/// each load, a hand-over tells it by its things, and so does a join (READING: 0xc9b390, 0xcbf470, `groups`, `listener_groups.h`).
+fn beside_the_world(frames: &[u32]) -> Option<usize> {
+    use super::x4_needs::{GROUPS, LISTENERS, MOVERS, SENSORS, SHAPES, TIES, UNITS, WAITERS};
+
+    let place = frames.first()?;
+    let kinds: [&[u32]; BESIDE_KINDS] =
+        [&TIES, &WAITERS, &SHAPES, &SENSORS, &MOVERS, &LISTENERS, &UNITS, &GROUPS];
+    kinds.iter().position(|places| places.contains(place))
+}
+
 /// Match the full return chain to exclude shared components made by the same allocator.
 fn load_element(frames: &[u32]) -> bool {
     frames.starts_with(&super::x4_needs::DISPLAY_PATH)
@@ -540,6 +712,27 @@ pub fn route_of(frames: &[u32]) -> u32 {
             return own;
         }
     }
+    if route == ROUTE_SHARED && crate::perf::sector_owner::local::id_here() {
+        return ROUTE_VIEW;
+    }
+    if route == ROUTE_SHARED && search_junction(frames) && crate::perf::sector_owner::requested() {
+        return ROUTE_VIEW;
+    }
+    if route == ROUTE_SHARED && connection(frames) && crate::perf::sector_owner::local::joins_by_record() {
+        return ROUTE_VIEW;
+    }
+    if route == ROUTE_SHARED
+        && is_double_of_a_scene(frames)
+        && crate::perf::sector_owner::call_persons::has_own_number()
+    {
+        return ROUTE_VIEW;
+    }
+    if route == ROUTE_SHARED
+        && let Some(kind) = beside_the_world(frames)
+        && crate::perf::sector_owner::local::is_beside_the_world(kind)
+    {
+        return ROUTE_VIEW;
+    }
     route
 }
 
@@ -564,6 +757,65 @@ pub(super) fn table_route(frames: &[u32]) -> u32 {
 mod tests {
     use super::*;
 
+    /// What is there for the looks is known by its number until another object has that; a number of another list never is.
+    #[test]
+    fn what_is_for_the_looks_is_known() {
+        let first = u64::from(LOCAL_VIEW_BLOCK << BLOCK_SHIFT) + 1;
+        let last = first + (1 << BLOCK_SHIFT) - 1;
+        for own in [first, last] {
+            assert!(!was_for_looks(own));
+            note_looks(own, true);
+            assert!(was_for_looks(own) && !was_for_looks(own ^ 3));
+            note_looks(own, false);
+            assert!(!was_for_looks(own));
+        }
+        for other in [0, 1, first - 1, last + 1] {
+            note_looks(other, true);
+            assert!(!was_for_looks(other));
+        }
+    }
+
+    /// Signs and mist are known by X4's functions that make them, whoever calls these; the two that take them away stand between
+    /// them and behind them.
+    #[test]
+    fn signs_are_known_by_their_maker() {
+        for maker in [0x7f_9bc5, 0x7f_a49f, 0x7f_a5c5, 0x7f_a87f] {
+            assert!(is_by_sign_maker(&[0x68_9d60, maker, 0x9e_bfea]), "{maker:#x}");
+        }
+        for other in [0x7f_9bbf, 0x7f_a4a0, 0x7f_a5bf, 0x7f_a880] {
+            assert!(!is_by_sign_maker(&[0x68_9d60, other]), "{other:#x}");
+        }
+        assert!(!is_by_sign_maker(&[]));
+    }
+
+    /// Who is seen in a call is known by the place in X4 that makes them: the stack is the one of the game that parted by it
+    /// (b1-0570-trade3, step 5,197). The same makers under the galaxy's own asker make a thing of the world.
+    #[test]
+    fn the_double_of_a_caller_is_known() {
+        let made = [0x3d_2431, 0x74_29dc, 0x55_1d82, 0x6b_b632, 0x8e_20cd, 0x13_4c37];
+        assert!(is_double_of_a_scene(&[&made[..], &[0x94_b579, 0x10d_6e18, 0x10e_28ae]].concat()));
+        assert!(!is_double_of_a_scene(&[&made[..], &[0x6c_8a68, 0xbe_d64e]].concat()));
+        assert!(!is_double_of_a_scene(&[]));
+    }
+
+    /// What a script makes is not for the looks, though somebody coming near called it; what X4 makes for a thing that script
+    /// brings near is. The first stack is from the game with sharing and loading, which parted by it.
+    #[test]
+    fn a_script_makes_the_worlds() {
+        let cue = md_cue::proposed::CREATE_INSTANCE_HANDLER_RETURN;
+        let signalled = [0xca_ab18, cue, 0x111_c477, 0x111_e50a, 0xb5_8ca9, 0x111_e6ef];
+        let heard = [0xca_ab18, cue, 0x111_c477, 0x9c_1045, 0xc9_d5c8, 0x99_c5b0, 0x99_a4ed];
+        let (single, in_range) = ([0x3d_2431, 0xb5_8b40], [0x3d_2431, 0xb5_8e16]);
+        let made = [0x3d_2431, SETATT_HANDLER_RETURN];
+        for by_script in [&signalled[..], &heard[..], &single[..], &in_range[..]] {
+            assert!(!is_by_attention(by_script));
+            assert!(!is_by_attention(&[by_script, &made[..]].concat()));
+            assert!(is_by_attention(&[&made[..], by_script].concat()));
+        }
+        assert!(is_by_attention(&[0x116_922d, 0x99_c5b0, SETATT_HANDLER_RETURN]), "an engine's own listener");
+        assert!(!is_by_attention(&[]));
+    }
+
     /// The map's endpoints and the course call qualify only underneath a Junction constructor.
     #[test]
     fn load_route_boundaries() {
@@ -576,6 +828,85 @@ mod tests {
         assert!(!own_route(&[JUNCTION, ROUTE_LO - 1]));
         assert!(!own_route(&[JUNCTION + 1, COURSE_RETURN]));
         assert!(!own_route(&[JUNCTION]));
+    }
+
+    /// The two lists' blocks are a PC's own; the generation above the slot says nothing.
+    #[test]
+    fn numbers_of_this_pc_alone() {
+        let of = |block: u32| 7 << 32 | u64::from((block << BLOCK_SHIFT) + 5);
+        assert!(is_own(of(LOCAL_UI_BLOCK)) && is_own(of(LOCAL_VIEW_BLOCK)));
+        assert!(!is_own(of(0)) && !is_own(of(LOCAL_VIEW_BLOCK - 1)) && !is_own(of(JOIN_BLOCK)));
+        assert!(!is_own(0));
+    }
+
+    /// Only the search's own junction, not one a highway keeps, and not something else the search makes.
+    #[test]
+    fn a_junction_of_a_search() {
+        use super::super::x4_needs::{JUNCTION, SEARCH_JUNCTION};
+
+        assert!(search_junction(&[JUNCTION, SEARCH_JUNCTION]));
+        assert!(search_junction(&[JUNCTION, SEARCH_JUNCTION, 0x5c_7d57, 0x5c_8435]));
+        assert!(!search_junction(&[JUNCTION]));
+        assert!(!search_junction(&[JUNCTION, SEARCH_JUNCTION + 1]));
+        assert!(!search_junction(&[JUNCTION, 0, SEARCH_JUNCTION]));
+        assert!(!search_junction(&[SEARCH_JUNCTION, JUNCTION]));
+        assert!(!search_junction(&[]));
+    }
+
+    /// What X4 makes on this thread is this PC's own by the number of the thing itself, whatever its parts got since.
+    #[test]
+    fn a_thing_that_is_begun() {
+        let of = |block: u32| u64::from((block << BLOCK_SHIFT) + 5);
+        note_begun(&[0x3d_2431, SETATT_HANDLER_RETURN], of(LOCAL_VIEW_BLOCK));
+        assert_eq!(makes_own(), Some(true));
+        note_begun(&[super::super::x4_needs::CONNECTION, 0x3d_8919], of(0)); // a tie of it
+        assert_eq!(makes_own(), Some(true));
+        note_begun(&[0x3d_1dd1], of(0));
+        assert_eq!(makes_own(), Some(false));
+        note_begun(&[0xc_0039, 0xb_8601], of(LOCAL_VIEW_BLOCK)); // its body
+        note_begun(&[], of(LOCAL_VIEW_BLOCK));
+        assert_eq!(makes_own(), Some(false));
+        note_begun(&[0x3d_1dd1], 0);
+        assert_eq!(makes_own(), None, "a thing without a number says nothing");
+    }
+
+    /// The number of what joins two things, whoever asks for it; not that of a thing that is made.
+    #[test]
+    fn a_connection() {
+        use super::super::x4_needs::{CONNECTION, LOAD_STACK};
+
+        // s70-new, step 1,905: a ship sets a laser tower out, on one PC through a bay
+        assert!(connection(&[CONNECTION, 0x3d_8919, 0x53_d5a7, 0x41_7c83, 0x7d_0aa9, 0x41_9cf4, 0x4e_b222]));
+        assert!(!connection(&[LOAD_STACK, CONNECTION]) && !connection(&[]));
+    }
+
+    /// Ties, waiters, shapes, sensors, movers, listeners and groups, whoever asks for them; no thing, no cue and no junction.
+    #[test]
+    fn what_is_beside_the_world() {
+        use super::super::x4_needs::{CONNECTION, JUNCTION, LOAD_STACK};
+
+        // near96-first, step 1,559: a story sends somebody off, near player 1 alone
+        assert_eq!(beside_the_world(&[CONNECTION, 0xbf_f6f5, 0xb5_8ca9]), Some(0));
+        assert_eq!(beside_the_world(&[0xbf_f82f, 0xb5_8ca9]), Some(0));
+        assert_eq!(beside_the_world(&[CONNECTION, 0x3d_8882, 0x6b_ead1]), Some(0)); // somebody is put into a room
+        assert_eq!(beside_the_world(&[0xbd_0385, 0xb5_8ca9]), Some(1));
+        // near98-meet, step 785: a thing's body, made behind the frame
+        assert_eq!(beside_the_world(&[0xc_0039, 0xb_8601, 0x51_b85f, 0x84_1060, 0x83_ed8a]), Some(2));
+        // a machine that takes wrecks apart, when a player comes near; what an explosion hurts
+        assert_eq!(beside_the_world(&[0x87_9c88, 0x57_9090, 0x57_69f0]), Some(3));
+        assert_eq!(beside_the_world(&[0x87_9c88, 0x87_b88d, 0x52_325e, 0x51_abab]), Some(3));
+        // a ship's order asks for what moves it; a zone lays out its traffic
+        assert_eq!(beside_the_world(&[0xea_4a77, 0x6e_02c9, 0x6e_1918, 0x109_fc7c]), Some(4));
+        assert_eq!(beside_the_world(&[0x82_ff74, 0x82_d5db, 0x5f_51c8]), Some(5));
+        // docks32-three, step 1,549: a store shows one tank more
+        assert_eq!(beside_the_world(&[0x116_922d, 0x115_e3bc, 0x116_4552, 0x75_529d, 0x75_4fff]), Some(6));
+        // volley2-0592, step 1,593: a police ship joins its station's others; a script asks for a group by itself
+        assert_eq!(beside_the_world(&[0xc9_b0d9, 0xd0_e59b, 0xbe_7b73, 0xb5_8e16]), Some(7));
+        assert_eq!(beside_the_world(&[0xc9_b0d9, 0xbe_7660, 0xb5_8e16]), Some(7));
+        for thing in [LOAD_STACK, JUNCTION, 0xca_ab18, 0xcb_fc5b, 0x3d_2431, 0x3d_1dd1] {
+            assert_eq!(beside_the_world(&[thing, CONNECTION, 0xbd_0385]), None, "{thing:#x}");
+        }
+        assert_eq!(beside_the_world(&[]), None);
     }
 
     /// Both the constructor and the factory are required. Extra callers are immaterial.

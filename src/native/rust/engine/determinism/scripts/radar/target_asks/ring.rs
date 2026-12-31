@@ -7,7 +7,7 @@ use crate::determinism::scripts::md::script_rng;
 /// How many are kept: about two are given a step, in the thick of a big fight about twenty.
 const ROWS: u64 = 8192;
 /// Of a script's name.
-const NAME: usize = 40;
+pub(super) const NAME: usize = 40;
 
 /// One answer.
 #[derive(Clone, Copy)]
@@ -54,7 +54,7 @@ pub(super) fn count() -> u64 {
 /// One more answer, given in this step to the script that runs.
 pub(super) fn keep(mut said: Said) {
     said.tick = gate::tick();
-    if let Some((owner, name)) = script_rng::running() {
+    if let Some((owner, name)) = script_rng::running_as() {
         said.name = core::array::from_fn(|n| name[n]);
         if said.owner == 0 {
             said.owner = owner;
@@ -90,7 +90,7 @@ pub(super) fn write(n: u64, row: &mut Row<'_>) -> bool {
 }
 
 /// A name's bytes that can stand in a row, and how many.
-fn printable(name: &[c_char; NAME]) -> ([u8; NAME], usize) {
+pub(super) fn printable(name: &[c_char; NAME]) -> ([u8; NAME], usize) {
     let bytes = name.map(|c| if (33..127).contains(&(c as u8)) || c == 0 { c as u8 } else { b'_' });
     (bytes, bytes.iter().position(|&byte| byte == 0).unwrap_or(NAME))
 }

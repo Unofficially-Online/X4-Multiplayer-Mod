@@ -145,13 +145,31 @@ pub const fn parse_mode(len: u32, first: u8) -> u8 {
     }
 }
 
+/// Who works out each sector (`perf::sector_owner` in the engine).
+const OWNERS: &CStr = c"X4MP_SECTOR_OWNER";
+
+/// The mode for the texts of `X4MP_SPLIT_ATTENTION` and `X4MP_SECTOR_OWNER`. By the owners' rule `far` all PCs work out a
+/// player's surroundings alike; by `near` that player's alone does, or all do, and the owners say whose view counts.
+pub(super) fn mode_of(loading: &[u8], owners: &[u8]) -> u8 {
+    if owners == b"far" || owners.starts_with(b"far@") {
+        return MODE_OFF;
+    }
+    if owners == b"near" || owners.starts_with(b"near@") {
+        return MODE_ACTIVE;
+    }
+    loading.first().map_or(MODE_ACTIVE, |&first| parse_mode(loading.len() as u32, first))
+}
+
 /// Return cached `X4MP_SPLIT_ATTENTION` mode (experimental build defaults ON = `2` when unset; set `0` to disable).
 pub fn mode() -> u8 {
     match STATE.mode_raw.load(Acquire) {
         UNREAD => {
-            let mut text = [0u8; 4];
-            let len = super::switches::setting(SWITCH, &mut text);
-            let parsed = if len == 0 { MODE_ACTIVE } else { parse_mode(len, text[0]) };
+            let (mut text, mut owners) = ([0u8; 4], [0u8; 32]);
+            let len = super::switches::setting(SWITCH, &mut text) as usize;
+            let owners_len = super::switches::setting(OWNERS, &mut owners) as usize;
+            // A text with no room here is neither a mode nor the rule.
+            let parsed =
+                mode_of(text.get(..len).unwrap_or(b"-"), owners.get(..owners_len).unwrap_or_default());
             STATE.mode_raw.store(parsed, Release);
             parsed
         }

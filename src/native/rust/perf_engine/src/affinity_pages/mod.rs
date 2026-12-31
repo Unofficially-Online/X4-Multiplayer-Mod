@@ -21,6 +21,10 @@ pub use topology::{CoreInfo, CpuTopology, MAX_LOGICAL_CPUS, PlacementPlan, Topol
 
 /// Environment switch for core isolation and large-page planning: 0 off, 1 plan-only, 2 active (default).
 const CORE_ISOLATION: &CStr = c"X4MP_CORE_ISOLATION";
+/// Environment switch for unified helper-pool controls (bit 4 widens affinity masks on `<= 8` logical CPUs).
+const HELPER_POOL: &CStr = c"X4MP_HELPER_POOL";
+/// Bit 4 of `X4MP_HELPER_POOL`: wide few-core placement when `process_mask.count_ones() <= 8`.
+const HELPER_POOL_AFFINITY_FEW: u32 = 4;
 /// Unread sentinel for cached switch state.
 const UNREAD: u32 = u32::MAX;
 /// Maximum distinct group-0 L3 cache masks captured from the host OS: a rented server may name one for each processor,
@@ -68,6 +72,48 @@ fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
         1 if digit <= max => u32::from(digit),
         _ => 0,
     }
+}
+
+/// Parse a decimal or `0x`/`0X`-prefixed bitmask; malformed text fails closed to `0`.
+fn parse_mask(raw: &[u8]) -> u32 {
+    if raw.is_empty() {
+        return 0;
+    }
+    if let Some(hex) = raw.strip_prefix(b"0x").or_else(|| raw.strip_prefix(b"0X")) {
+        if hex.is_empty() {
+            return 0;
+        }
+        let mut out = 0u32;
+        for &b in hex {
+            let digit = match b {
+                b'0'..=b'9' => u32::from(b - b'0'),
+                b'a'..=b'f' => u32::from(b - b'a') + 10,
+                b'A'..=b'F' => u32::from(b - b'A') + 10,
+                _ => return 0,
+            };
+            let Some(next) = out.checked_mul(16).and_then(|v| v.checked_add(digit)) else { return 0 };
+            out = next;
+        }
+        return out;
+    }
+    let mut out = 0u32;
+    for &b in raw {
+        if !b.is_ascii_digit() {
+            return 0;
+        }
+        let Some(next) = out.checked_mul(10).and_then(|v| v.checked_add(u32::from(b - b'0'))) else {
+            return 0;
+        };
+        out = next;
+    }
+    out
+}
+
+/// True when `X4MP_HELPER_POOL` bit 4 (`AFFINITY_FEW`) is enabled at process start.
+fn few_cores_wide_enabled() -> bool {
+    let mut text = [0u8; 16];
+    let k = crate::switches::setting(HELPER_POOL, &mut text) as usize;
+    parse_mask(text.get(..k).unwrap_or(&[])) & HELPER_POOL_AFFINITY_FEW != 0
 }
 
 /// Read and cache `X4MP_CORE_ISOLATION`: 0 off, 1 plan-only / log, 2 active (experimental default; `=0` disables).
@@ -180,7 +226,11 @@ pub(crate) fn init_from_host() -> PlacementPlan {
         record_plan(PlacementPlan::default(), kind, false);
         return PlacementPlan::default();
     }
-    let plan = topo.plan(process_mask);
+    let plan = if few_cores_wide_enabled() && process_mask.count_ones() <= 8 {
+        topo.plan_few_cores(process_mask)
+    } else {
+        topo.plan(process_mask)
+    };
     record_plan(plan, kind, current_mode >= 1 && plan.is_assigned());
     plan
 }

@@ -292,6 +292,26 @@ class OutOfSyncNotice(unittest.TestCase):
         self.g.mp_menu.resync_watch(1, 1900)
         self.assertEqual(self.chat()[-1], 'The restart was called off: the game goes on.')
 
+    def test_a_split_behind_a_called_off_press_asks_its_own_save(self):
+        """25 Dec (the two-player game m70q-host): the host pressed in a game in sync, the resync was called off, the game
+        parted 29 steps later, and nobody asked for a save: the press had counted as the split's. Called off, it does not
+        any more. A press behind a split leaves the split's save asked for, whatever becomes of the resync."""
+        self.slot(1)
+        for before, split, after in (('{}', 'nil', None), ('{desync_asked = 120}', '{out_first = 120}', 120)):
+            with self.subTest(split=split):
+                self.lua.execute("ticklog.desync_save = function() return true end")
+                self.lua.execute(f'X4LAN_SYNCVIEW = {split}; plain_text = plain_text or sync_text; sync_text = plain_text')
+                self.g.mp_menu.watch = self.lua.eval(before)
+                self.g.mp_menu.resync = self.lua.eval('{}')
+                self.assertTrue(self.g.X4LAN_RESYNC_UI.start())
+                self.assertIsNotNone(self.g.mp_menu.watch.desync_asked)
+                self.lua.execute("sync_text = plain_text .. '|ee:5e5c:1'")
+                self.g.mp_menu.resync_watch(1, 1840)
+                self.assertIsNotNone(self.g.mp_menu.watch.desync_asked)      # the restart is under way
+                self.lua.execute('sync_text = plain_text')
+                self.g.mp_menu.resync_watch(1, 1900)
+                self.assertEqual(self.g.mp_menu.watch.desync_asked, after)
+
     def test_an_x4ls_play_game_names_the_chats_resync_and_waiting_for_the_host(self):
         """10 Dec, the owner after a hand-test desync (an x4ls play launch): "i don't see a resync button". That game has no
         session page with a Resync button (no installed app behind it): the notice names what exists, the chat's /resync,

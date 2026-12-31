@@ -48,6 +48,41 @@ class ExplainTests(unittest.TestCase):
         self.assertIn("likely cause: person 8010eb836266bcde's animation (motion 000030) was answered by X4's own camera-dependent "
                       'control on PC 2 from step 4786', text)
 
+    def bodies_of(self, second, second_step=60):
+        """explain() of a ship parting in its motion at step 50, with one more ship; second: PC 2's words of the first one's shape."""
+        com, part = '00000000' * 2 + '3f800000', '3f800000' + '0' * 40
+        row = lambda key, com, raw: (f'BODY_PARTS key={key} id=51/1 rec=0 scene=A m=2 at={"0" * 24} rot={"0" * 32} mass=3a83126f shape=1/8 '
+                                     f'com={com} parts=2 sum={abs(hash(raw)) % 10 ** 16:016d} {raw}')
+        def rows(h, step, com, raw):
+            return ['[X4LAN] NATIVE_GATE ' + r for r in (
+                'SYNCVIEW_OUT first=50 compared=50 mismatches=1 diverged=false digests=1:aa,2:bb',
+                f'DIGEST_PARTS tick=50 sample=11 motion={h} hash={h}', 'MOTION_STEP tick=50 hash=01 near=1 slice=0 spaces=1 rows=1 scope=near',
+                f'MOTION_HASHES tick=50 i=0 1e46f:7a7d5:{h * 8}:1', f'DESYNC_BODIES first=50 tick={step}',
+                row('000000000001e46f', com, raw), row('00000000000c2004', '0' * 24, part), 'BODY_PARTS_END scenes=1 moving=2 written=2')]
+        with tempfile.TemporaryDirectory() as d:
+            for name, lines in (('pc1', rows('11', 60, com, f'{part},{part}')), ('pc2', rows('22', second_step, *(second or (com, f'{part},{part}'))))):
+                (Path(d) / name).mkdir()
+                (Path(d) / name / 'engine-output.log').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            return desync_explain.explain(Path(d) / 'pc1', Path(d) / 'pc2')
+
+    def test_a_ship_whose_shape_is_another_is_the_cause(self):
+        part = '3f800000' + '0' * 40
+        text = self.bodies_of(('00000000' * 2 + '3f820c4a', f'{part},3f820c4a{"0" * 40}'))   # 1.016 m
+        self.assertIn('moving bodies at step 60: 2 on both PCs, 0 on PC 1 only, 0 on PC 2 only; 1 of another shape:', text)
+        self.assertIn("000000000001e46f body 0 (scene A): centre of mass, parts' places; centres of mass 0.016", text)
+        self.assertIn('m apart; part 1', text)
+        self.assertIn('likely cause: the shape of 000000000001e46f is another on the two PCs', text)
+
+    def test_equal_shapes_name_no_body(self):
+        text = self.bodies_of(None)
+        self.assertIn('2 on both PCs, 0 on PC 1 only, 0 on PC 2 only; 0 of another shape:', text)
+        self.assertNotIn('the shape of', text)
+
+    def test_rows_of_different_steps_are_not_compared(self):
+        text = self.bodies_of(('0' * 24, '0' * 48), second_step=90)
+        self.assertIn('moving bodies: no step both PCs wrote', text)
+        self.assertNotIn('the shape of', text)
+
     def test_hash_only_then_parts(self):
         # dr1/dr2's forced desync (native_gate_test_desync): the first step differs in the hash alone (the test's tag), the
         # parts a step later (the world change it signals on PC 2)

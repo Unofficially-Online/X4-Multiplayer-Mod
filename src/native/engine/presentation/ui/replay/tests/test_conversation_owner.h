@@ -128,6 +128,13 @@ static void tcvo_line_ask(unsigned k, unsigned person) {
     assert(cvo_start_execute(NULL, NULL, NULL) == 99);
     pstk_scope_slot = mpp_depth = mpp_depth1 = 0;
 }
+/* A talk that was told to every PC goes into the line, player k's (perf/sector_owner/talks.rs). */
+static void tcvo_line_tell(unsigned k, unsigned person) {
+    cvo_start_told();
+    tcvo_line.person = person;
+    assert(tcvo_line_execute(NULL, NULL, NULL) == 99);
+    cvo_start_queued(k);
+}
 /* X4 takes the first out of the line and begins it: whose it is then. */
 static unsigned tcvo_line_begin(void) {
     memmove(tcvo_line.line[0], tcvo_line.line[1], --tcvo_line.count * sizeof(tcvo_line.line[0]));
@@ -263,6 +270,15 @@ static void tcvo_talk_waits(void) {
     cvo_owner = 0;
     tcvo_line_ask(0, 9);
     assert(cvo_take(3, stats.issued) && cvo_mode_slot() == 3 && tcvo_line_begin() == 3 && cvo_waits_handed == 1);
+    cvo_owner = 0;
+    /* shared sectors: a told talk waits under its player's name too, however late it begins; one X4 dropped leaves nothing */
+    cvo_start_told();
+    tcvo_line_tell(2, 11);
+    tcvo_line_ask(3, 12);
+    stats.issued += CVO_MD_PENDING + 1;
+    assert(cvo_waits_count == 2 && tcvo_line_begin() == 2);
+    cvo_owner = 0;
+    assert(tcvo_line_begin() == 3 && !cvo_waits_count);
     cvo_owner = 0;
     cvo_waits_on = 0;
     cvo_waits_count = 0;

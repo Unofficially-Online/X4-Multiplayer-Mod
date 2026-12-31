@@ -1,5 +1,6 @@
 //! What the radar gets for the place of a thing in its sector, out of X4's published copy (0x10cb052, in the
-//! maker of its scan's entries, 0x10caef0).
+//! maker of its scan's entries, 0x10caef0). With the radar's search beside the menus (X4MP_PATH_EARLY=3) the call is
+//! `radar_beside`'s, and nothing is counted here.
 //!
 //! Whom a pilot can see is decided there, by the distances of these places. X4's answer stands. `cc_radar`
 //! has all of them, `cc_wreck` those of dead ships: nothing steers a dead ship any more, so its copy is as old
@@ -20,6 +21,7 @@ use x4::patch::{Site, Stub};
 use x4::{Address, Cell, Row, float, gate, image, math, tls};
 
 use super::{PAGE, Told, in_step, key_of};
+use crate::perf::pipe_path::early;
 
 /// X4's question for an object's place under a parent, out of the published copy.
 const PLACE_IN: u32 = 0x003d_de10;
@@ -58,7 +60,7 @@ pub(super) fn begin() {
     WRECKS.clear();
     CELLS.iter().flatten().chain(&MM).for_each(|sum| sum.store(0, Relaxed));
     OFF.iter().for_each(|word| word.store(0, Relaxed));
-    if !SITE.installed() {
+    if !SITE.installed() && !early::asks_for_radar_beside() {
         // the row says when it stays X4's
         let _ = super::take(&SITE, &PLACE, &STUB, Code::of(place_in as PlaceIn));
     }

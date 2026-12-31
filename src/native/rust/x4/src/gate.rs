@@ -1,5 +1,11 @@
 //! The gate's own state as modules read it: the tick, whether a session runs, the boot, the frame thread.
-use crate::{bridge, os};
+use core::panic::Location;
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering::{Acquire, Release},
+};
+
+use crate::{Cell, bridge, os};
 
 /// The gate's tick: the last admitted frame (C's `stats.issued`).
 #[inline]
@@ -57,9 +63,38 @@ pub fn lend_ui(id: u32) {
     bridge::set_hud_thread(id);
 }
 
-/// The caller runs on the frame thread (C's `GetCurrentThreadId() == ui_thread`).
+/// Says for a thread that is not the frame thread whether it answers as that, for the place that asks.
+pub type StandIn = fn(&'static Location<'static>) -> bool;
+/// `STAND_IN` is asked.
+static HAS_STAND_IN: AtomicBool = AtomicBool::new(false);
+/// See `set_stand_in`.
+static STAND_IN: Cell<Option<StandIn>> = Cell::new(None);
+
+/// From now on `on_frame_thread` asks `who` on every other thread; None: nobody. Only the frame thread changes it, while no
+/// helper of the one before runs (perf::fight_move::owned).
+pub fn set_stand_in(who: Option<StandIn>) {
+    if who.is_some() {
+        STAND_IN.set(who);
+    }
+    HAS_STAND_IN.store(who.is_some(), Release);
+}
+
+/// The answer of the stand-in.
+#[cold]
+fn stands_in(at: &'static Location<'static>) -> bool {
+    STAND_IN.get().is_some_and(|who| who(at))
+}
+
+/// The caller runs on the frame thread (C's `GetCurrentThreadId() == ui_thread`), or answers as it (`set_stand_in`).
 #[inline]
+#[track_caller]
 pub fn on_frame_thread() -> bool {
+    is_frame_thread() || HAS_STAND_IN.load(Acquire) && stands_in(Location::caller())
+}
+
+/// The same, and nobody answers for another thread: for what only measures.
+#[inline]
+pub fn is_frame_thread() -> bool {
     os::thread_id() == frame_thread()
 }
 

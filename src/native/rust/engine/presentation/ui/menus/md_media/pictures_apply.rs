@@ -8,6 +8,7 @@ use x4::data::{cutscene, cutscene_descriptor, cutscene_manager, notification, st
 
 use super::c_api;
 use super::pictures_find::{find_key, find_listed, listed, manager, shares, shown_here, valid};
+use super::questions_told::Whose;
 use super::state::STATE;
 use super::types::{END_REASON_NEXT_NOTIFICATION, SAME_KEY_MAX};
 
@@ -31,9 +32,9 @@ fn note_read(note: Address) -> Option<(i32, Address, Address, f32)> {
     Some((id, desc, interaction, seconds))
 }
 
-/// The started notification's picture: its cutscene starts now; `owner` is the slot whose client shows it, 0
-/// every client (C: mdv_begin).
-pub fn begin(note: Address, owner: u32, show: u32) {
+/// The started notification's picture: its cutscene starts now, for whom `whose` says (C: mdv_begin).
+pub fn begin(note: Address, whose: &Whose) {
+    let &Whose { owner, show, scope, caller } = whose;
     let Some((id, desc, interaction, seconds)) = note_read(note) else {
         STATE.failed.fetch_add(1, SeqCst);
         return;
@@ -98,7 +99,7 @@ pub fn begin(note: Address, owner: u32, show: u32) {
     entry.cutscene.set(cid);
     entry.owner.set(owner);
     entry.show.set(show);
-    let scope = super::types::Picture::answer_scope(c_api::scope_slot(), c_api::player_slots());
+    let scope = super::types::Picture::answer_scope(scope, c_api::player_slots());
     entry.scope.set(scope as u8);
     let seq = STATE.seq.get().wrapping_add(1);
     STATE.seq.set(seq);
@@ -108,7 +109,7 @@ pub fn begin(note: Address, owner: u32, show: u32) {
     {
         entry.end.set(now + f64::from(seconds));
     }
-    super::questions_name::give(entry);
+    super::questions_name::give(entry, caller);
     entry.used.set(1);
 }
 

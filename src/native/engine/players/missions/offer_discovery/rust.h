@@ -35,6 +35,10 @@ void x4ofd_ofd_pass(uint64_t tick);
 static inline void ofd_pass(uint64_t tick) {
     x4ofd_ofd_pass(tick);
 }
+int x4ofd_ofd_find_out(unsigned k, uint64_t id);
+static inline int ofd_find_out(unsigned k, uint64_t id) {
+    return x4ofd_ofd_find_out(k, id);
+}
 int x4ofd_ofd_pins(void);
 static inline int ofd_pins(void) {
     return x4ofd_ofd_pins();

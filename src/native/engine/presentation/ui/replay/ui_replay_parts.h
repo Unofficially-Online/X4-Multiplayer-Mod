@@ -15,6 +15,7 @@
 #include "presentation/ui/replay/ui_replay/section.h"
 #include "presentation/ui/replay/ui_replay/apply.h"
 #include "presentation/ui/replay/ui_replay/queue.h"
+#include "presentation/ui/replay/ui_replay/wait.h"
 #include "presentation/ui/replay/ui_replay/frame.h"
 #include "presentation/ui/replay/ui_replay/install.h"
 #include "presentation/ui/replay/ui_replay/status.h"

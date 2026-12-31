@@ -357,7 +357,7 @@ function K.session(p)
     local call={n=#spec+1,name}
     for i=1,#spec do
      local kind,text=spec:sub(i,i),fields[i+1]
-     if kind=='I' then call[i+1]=env.ConvertStringTo64Bit(text) elseif kind=='q' then call[i+1]=tonumber(text)
+     if kind=='I' then call[i+1]=core.object(env.ConvertStringTo64Bit(text),R.ctx) elseif kind=='q' then call[i+1]=tonumber(text)
      elseif kind=='b' then call[i+1]=text=='1' else call[i+1]=text end
     end
     calls[#calls+1]=call
@@ -419,6 +419,7 @@ function K.session(p)
   end
   if #wares==0 and money==0 then return end
   if not trader then return refuse('inventory trade','no_trader') end
+  trader,container=core.object(trader,R.ctx),core.object(container,R.ctx)   -- the menus pass this PC's numbers
   if #wares/2>K.TRADE_WARES_MAX then return refuse('inventory trade','too_many_wares') end
   -- Real ware IDs vary in length. Fit the final event (including both component references) and all its preceding
   -- parts BEFORE pushing any, reserving a byte in each for the inventory kind. Keep whole pairs in click order.
@@ -466,6 +467,7 @@ function K.session(p)
    elseif name=='LearnBlueprint' then blueprints[#blueprints+1]=call[2] end
   end
   if #licences==0 and #blueprints==0 then return end
+  container=core.object(container,R.ctx)   -- the menu passes this PC's number
   if #licences>0 and #blueprints>0 then return refuse('purchase','mixed') end
   local items=#licences>0 and licences or blueprints
   local mode=#licences>0 and 'licence' or 'blueprint'
@@ -538,7 +540,7 @@ function K.session(p)
     local container,deal=call[2],call[3]
     for _,r in ipairs(reservations(container)) do
      if r.deal==deal then
-      return push('cancel_deal',{container,env.ConvertStringTo64Bit(r.reserver),r.ware,r.amount,r.buy},5,
+      return push('cancel_deal',{container,core.object(env.ConvertStringTo64Bit(r.reserver),R.ctx),r.ware,r.amount,r.buy},5,
        'cancel deal '..r.ware..' x'..tostring(r.amount))
      end
     end
@@ -782,7 +784,7 @@ function K.session(p)
   if not C.CanControllableHaveControlEntity(ship,post) then return false end
   local seed=decimal(person)
   if not seed:match('^%d+$') then return refuse(what,'seed') or false end
-  local args=oldpilot~=nil and {ship,seed,post,K.ASSIGN_REPLACE} or {ship,seed,post}
+  local args={core.object(ship,R.ctx),seed,post,oldpilot~=nil and K.ASSIGN_REPLACE or nil}
   if not push_parted('assign',args,#args,(oldpilot~=nil and 'replace ' or 'assign ')..seed) then return false end
   if type(menu.empireData)=='table' then menu.empireData.init=true end
   if type(menu.closeContextMenu)=='function' then pcall(menu.closeContextMenu) end

@@ -120,14 +120,24 @@ static void dring_put(dring_out *o, const char *text, int n) {
         o->used += (size_t)n;
     }
 }
+/* A missile's end: the step, which one, why, what it met with its key and its kind, and who ended it. */
+static int mring_entry_text(const kring_entry *k, char *out, size_t cap) {
+    char key[2][24];
+    const int n = snprintf(out, cap, "M %llu %s reason=%d met=%s kvt=%x caller=%x now=%016llx\n",
+                           (unsigned long long)k->tick, dring_key(key[0], k->victim), k->reason,
+                           k->killer ? dring_key(key[1], k->killer) : "-", k->killer_vt, k->caller,
+                           (unsigned long long)k->now);
+    return n > 0 && (size_t)n < cap ? n : 0;
+}
 /* The two rings, oldest first, into `file` (a test passes NULL: only counted); a slot rewritten while
  * copied is skipped (counted torn). rows: the rows written. */
 
-static void dring_write_kills(dring_out *o, LONG64 kills, unsigned *rows, unsigned *torn) {
+static void dring_write_kills(dring_out *o, LONG64 kills, int missiles, unsigned *rows, unsigned *torn) {
     char line[1024];
-    for (LONG64 s = kills > (LONG64)KRING_ENTRIES ? kills - (LONG64)KRING_ENTRIES + 1 : 1; s <= kills;
-         s++) { /* first: never cut by the bound */
-        kring_entry *slot = &kring_ring[(uint64_t)(s - 1) & (KRING_ENTRIES - 1u)];
+    kring_entry *ring = missiles ? mring_ring : kring_ring;
+    const LONG64 kept = missiles ? (LONG64)MRING_ENTRIES : (LONG64)KRING_ENTRIES;
+    for (LONG64 s = kills > kept ? kills - kept + 1 : 1; s <= kills; s++) { /* first: never cut by the bound */
+        kring_entry *slot = &ring[(uint64_t)(s - 1) & (uint64_t)(kept - 1)];
         kring_entry copy;
         if (InterlockedCompareExchange64(&slot->seq, 0, 0) != s) {
             ++*torn;
@@ -139,7 +149,9 @@ static void dring_write_kills(dring_out *o, LONG64 kills, unsigned *rows, unsign
             continue;
         }
         const unsigned cut = o->cut;
-        dring_put(o, line, kring_entry_text(&copy, (uint64_t)s, line, sizeof(line)));
+        dring_put(o, line,
+                  missiles ? mring_entry_text(&copy, line, sizeof(line))
+                           : kring_entry_text(&copy, (uint64_t)s, line, sizeof(line)));
         *rows += o->cut == cut;
     }
 }
@@ -256,7 +268,8 @@ static int dring_write(HANDLE file, uint64_t tick, unsigned *rows, unsigned *tor
         dring_put(o, line, n);
         dring_put(o, "\n", 1);
     }
-    dring_write_kills(o, kills, rows, torn);
+    dring_write_kills(o, kills, 0, rows, torn);
+    dring_write_kills(o, InterlockedCompareExchange64(&mring_claimed, 0, 0), 1, rows, torn);
 #ifndef X4MP_RUST_HIT_NATIVE
     dring_write_shots(o, rows);
 #endif

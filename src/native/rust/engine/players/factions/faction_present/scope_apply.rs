@@ -9,7 +9,7 @@ use super::c_api;
 use super::state::STATE;
 use super::tree_read::{find, hash, holds as tree_holds, listed, named};
 use super::tree_write::exchange;
-use super::types::{LAST_SLOT, PLAYER_ID};
+use super::types::{COMPANIES, LAST_SLOT, PLAYER_ID};
 
 /// The tree's anchor in X4's faction table (or a C test's); null when there is none (fpres_anchor).
 fn anchor() -> Address {
@@ -134,6 +134,15 @@ pub fn needs_scope(slot: u32) -> bool {
     let own = c_api::slot_faction(slot);
     let player = Address::new(super::answers_resolve::true_player().value());
     needs_scope_with(true, slot, own, player)
+}
+
+/// The simulation's player faction, then each later player's own one; null where it has none of its own.
+pub fn companies() -> [Address; COMPANIES] {
+    core::array::from_fn(|n| match n as u32 + 1 {
+        1 => Address::new(super::answers_resolve::true_player().value()),
+        slot if needs_scope(slot) => c_api::slot_faction(slot),
+        _ => Address::NULL,
+    })
 }
 
 /// In pres_enter, last: the slot's faction in the player faction's place; true when it is (fpres_enter).

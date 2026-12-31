@@ -14,6 +14,7 @@ use super::super::radar_capture::{VIEW_SLOTS, view_index};
 use super::super::records::{
     GRAVD_NONE, GRAVD_UNMAPPED, HEALTH_SHIELD, HealthRecord, JOBE_CURSOR, JobeRecord, PoseRecord,
 };
+use super::super::state;
 use super::super::views_weapons::{VIEW_ATTENTION, VIEW_FLAGS};
 use super::super::x4_needs::{
     ATTN_VIEW_STRIDE, BUPD_FIELD, HULL, JOB_CURSOR, JOB_ENABLED, JOB_LAST, JOB_RUNNING, pose_vectors,
@@ -251,6 +252,32 @@ fn pose(mine: Tables, p: PoseRecord, rows: &mut u32) {
         c::count_pose_fixed_c();
     }
     c::count_pose_applied_c();
+}
+
+/// Own snap's narrow admission: the per-object sections in the joiner's order, the players' solvers last, nothing
+/// global (join_world_narrow).
+fn narrow(s: Tables, mine: Tables) {
+    if s.version() >= 3 {
+        s.admit(mine, f::join_admit_shield);
+        s.admit(mine, f::join_admit_nav);
+        s.admit(mine, f::join_admit_attn);
+    }
+    s.admit_since(5, mine, c::world_flight_c);
+    s.admit_since(6, mine, c::world_agent_c);
+    s.admit_since(7, mine, c::world_route_c);
+    if s.version() >= 8 {
+        s.admit(mine, c::world_param_c);
+        s.admit(mine, c::world_dock_c);
+    }
+    s.admit_since(9, mine, c::world_steer_c);
+    if s.undk_count() != 0 {
+        s.admit_since(13, mine, c::world_undk_c);
+    }
+    s.admit_since(10, mine, c::world_solver_c);
+    s.admit_since(13, mine, f::join_admit_agtt);
+    s.admit_since(13, mine, c::world_pcsv_c);
+    s.admit_since(13, mine, f::join_admit_pbnk); // own_snap/solvers_of.h: where a player's ship is, for its autopilot
+    s.admit_since(12, mine, c::world_splm_c); // own_snap/bends_of.h: their models are empty
 }
 
 /// Restore motion before PATH can prime its worker. Undocking precedes the solver even on newer packages.
@@ -617,6 +644,11 @@ pub fn apply(s: Tables, mine: Tables, strict: bool) -> c_int {
     let mut rows = 0;
     for i in 0..s.pose_count() {
         pose(mine, s.pose(i), &mut rows);
+    }
+    if state::JOIN_WORLD_NARROW.get() != 0 {
+        narrow(s, mine);
+        mine.free();
+        return 1;
     }
     motion(s, mine);
     schedules(s, mine);

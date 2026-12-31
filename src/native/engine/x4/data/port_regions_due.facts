@@ -11,3 +11,6 @@ pin attention_reaches  0x369950  len=0x7  -- slot 688: the attention is 3 or mor
 pin no_people  0xb38c0  len=0x3  -- slot 897: a region is nothing one walks on
 pin field_no_turn  0x963b0  len=0x3  -- the turn (slot 8) of a field that has none
 pin influence_turn  0xee4bf0  len=0x6d  -- the turn (slot 8) of an influence field, up to its look at the clock
+# A script's own look for wrecks (perf/sector_owner/offered.rs)
+function things_there  0x7680a0  status=proposed  -- (region, list, place, space, how far, two angles, three marks, class, ware, last): adds what X4 made out of the region and the script may mean to the list
+function things_in_store  0xeee270  status=proposed  -- (store, and as things_there): the same out of the store of the region manager (its +0x60)

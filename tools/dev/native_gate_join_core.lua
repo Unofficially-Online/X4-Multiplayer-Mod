@@ -18,6 +18,8 @@ K.REASONS={'not_armed','not_possible','save_failed','file_missing','capture','un
 K.SIZE={16,63,8,7,8}
 -- A saver's portable key when its world is its own (Dynamic Sector Loading, the players were apart: C.apart): compared with
 -- no other saver's (tools/dev/native_gate_join.py OWN_WORLD). The JOIN_RESULT row keeps the package's real key.
+-- The same where sectors have owners (C.owners): X4 deals a new ship to the next of its pathing batches, and each PC made its
+-- ships at other moments, so that part of the key never agrees again, nor does what a radar had in sight.
 K.OWN_WORLD=string.rep('0',32)
 local function hex_ok(h) return type(h)=='string' and #h%2==0 and not h:find('[^0-9a-f]') end
 local function byte(h,i) return tonumber(h:sub(2*i-1,2*i),16) end
@@ -95,12 +97,20 @@ end
 -- mask and its save_at step runs (5 Dec, a headless server game: slot 2, a joiner handed over at 3313, applied no SAVE_AT of the
 -- second join at 9157 and parted at 9158; without the step its traffic, shapes, cockpit bodies and nav builds stayed as they
 -- were while every other client set them for the save).
+-- Optional, with sectors that have owners (engine/perf/sector_owner/travel.rs): joins(k,on): somebody joins as slot k, or
+-- not after all; whole(tick): true: a save has all there is; false: not yet, the owners still hand their sectors over;
+-- nil: never in this session. Every client gets the same answer in the same step. While it is false no client does
+-- anything for the save; the savers say 'busy' once it is true, or after K.WAIT_STEPS, and the relay asks again.
+K.WAIT_STEPS=1800   -- less than the relay waits for a saver's record (native_gate_join.py SAVED_WAIT_S)
 function K.client(o)
  assert(integer(o.slot,1,8) and type(o.log)=='function' and type(o.arm)=='function' and type(o.result)=='function' and
   type(o.handover)=='function','join client needs slot, log, arm, result and handover')
  -- save_ticks[T]: a SAVE_AT for save tick T was applied here (every client, in the mask or not: native_gate_world_hash_join).
  -- apart: this client's world is its own from here on (the probe's ticklog.satt_part sets it): SAVED tells K.OWN_WORLD.
- local C={armed=nil,outbox=nil,apart=false,handovers={},aborted={},start_picks={},refusals=0,saves=0,save_ticks={}}  -- not 'refused': the multiplexer's optional callback name
+ -- owners: sectors have owners in this session: the same, unless the step's check was unlike once (parted: that step, the
+ -- probe's ticklog.desync_record sets it): then the key is told, and the relay refuses the join. A JOIN_NOT_COMPARED row names
+ -- every saver that told none; what its key was made of stands in its own JOIN_RESULT row.
+ local C={armed=nil,outbox=nil,apart=false,owners=false,parted=nil,handovers={},aborted={},start_picks={},refusals=0,saves=0,save_ticks={}}  -- not 'refused': the multiplexer's optional callback name
  local function refuse(tick,slot,why) C.refusals=C.refusals+1;o.log('JOIN_REFUSED tick='..tick..' slot='..slot..' reason='..why) end
  function C.apply(tick,inputs,clients)
   local receipt={}
@@ -116,12 +126,20 @@ function K.client(o)
      if r.op=='save_at' then
       local mine=math.floor(r.mask/2^(o.slot-1))%2==1
       o.log(string.format('JOIN_SAVE_AT tick=%d k=%d save_tick=%d mask=%d nonce=%s mine=%d',tick,r.slot,r.tick,r.mask,r.nonce,mine and 1 or 0))
-      C.save_ticks[r.tick]=true
       local skip=o.joiner
       if skip and o.joiner_base then local b=o.joiner_base();skip=not b or b<=0 or r.tick<=b end   -- the save it loaded, or before
-      if o.save_at and not skip then o.save_at(r.slot,r.tick,r.mask) end
-      if mine and not skip then
-       if C.armed then
+      if o.joins and not skip then o.joins(r.slot,true) end
+      local whole=true
+      if o.whole and not skip then whole=o.whole(tick);C.owners=whole~=nil end
+      if whole then C.save_ticks[r.tick]=true end
+      if o.save_at and not skip and whole then o.save_at(r.slot,r.tick,r.mask) end
+      if whole==false then
+       if mine then C.waits={k=r.slot,tick=r.tick,since=tick} end
+       o.log('JOIN_WAITS tick='..tick..' k='..r.slot..' save_tick='..r.tick)
+      elseif mine and not skip then
+       if whole==nil then
+        C.outbox={op='failed',slot=r.slot,tick=r.tick,reason='not_possible'}
+       elseif C.armed then
         C.outbox={op='failed',slot=r.slot,tick=r.tick,reason='busy'}
        elseif r.tick<=tick+1 or not o.arm(r.tick,r.slot,r.mask) then
         C.outbox={op='failed',slot=r.slot,tick=r.tick,reason='not_armed'}
@@ -141,11 +159,16 @@ function K.client(o)
       if o.start_pick then o.start_pick(r.slot,r.tick,r.start or '',r.fresh==true) end
      elseif r.op=='abort' then
       C.aborted[r.slot]=r.reason
+      if C.waits and C.waits.k==r.slot then C.waits=nil end
+      if o.joins then o.joins(r.slot,false) end
       o.log(string.format('JOIN_ABORT tick=%d k=%d reason=%s',tick,r.slot,r.reason))
       if o.abort then o.abort(r.slot) end
      else
       o.log(string.format('JOIN_%s tick=%d from=%d k=%d save_tick=%d%s',r.op:upper(),tick,s,r.slot,r.tick,
        r.op=='saved' and (' bytes='..r.bytes..' package='..r.package..' portable='..r.portable) or (' reason='..r.reason)))
+      if r.op=='saved' and r.portable==K.OWN_WORLD then
+       o.log(string.format('JOIN_NOT_COMPARED tick=%d from=%d k=%d save_tick=%d owners=%d',tick,s,r.slot,r.tick,C.owners and 1 or 0))
+      end
      end
     end
    end
@@ -164,7 +187,7 @@ function K.client(o)
    if state=='done' and tonumber(t)==a.tick and tonumber(k)==a.k then
     C.saves=C.saves+1
     C.outbox={op='saved',slot=a.k,tick=a.tick,bytes=tonumber(bytes),package=package,
-     portable=C.apart and K.OWN_WORLD or portable}
+     portable=(C.apart or C.owners and not C.parted) and K.OWN_WORLD or portable}
    else
     C.outbox={op='failed',slot=a.k,tick=a.tick,reason=K.REASONS[tonumber(why or 0) or 0] or 'save_failed'}
     -- An open conversation (X4's 6 and 7) is the world's: no saver could save. Each asked step ends it (o.save_at), its last
@@ -176,6 +199,11 @@ function K.client(o)
     if who and o.cannot_save then o.cannot_save(a.k,a.alone,tonumber(who)) end
    end
    o.log('JOIN_RESULT '..text)
+  end
+  if C.waits and not C.outbox and (o.whole(tick)~=false or tick-C.waits.since>=K.WAIT_STEPS) then
+   C.outbox={op='failed',slot=C.waits.k,tick=C.waits.tick,reason='busy'}
+   o.log('JOIN_WAITED steps='..tick-C.waits.since..' k='..C.waits.k)
+   C.waits=nil
   end
   if not C.outbox then return nil end
   local hex,why=K.encode(C.outbox)

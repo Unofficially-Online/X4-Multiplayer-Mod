@@ -1901,6 +1901,7 @@ class JoinJob(netplay.Job):
             self.flow.log('netplay: a drop-in join over a server that does not read this version\'s join package: not tried')
             raise netplay.JobFailed(*refused)
         game['network'] = dict(game['network'], mode=start['mode'])
+        netplay.sectors_as_the_relay_can(start, game['network'], self.flow.log)
         if start.get('path'):   # 'vlan': over the host's virtual-LAN address (The connection path)
             game['network']['path'] = start['path']
         resync_row(self.flow.log, 'start_told')

@@ -324,6 +324,13 @@ if type(cfg.host_switches)=='table' then
  table.sort(changed)
  DebugError('[X4LAN] NATIVE_GATE HOST_SWITCHES applied='..all..' changed='..#changed..(#changed>0 and ' '..table.concat(changed,' ') or ''))
 end
+-- X4MP_SECTOR_OWNER=far needs no second setting: what the owners tell goes by turns and over the players' own line, each
+-- sector once in 600 steps (ticklog.sector_owner). A setting of its own is taken as it is.
+function X4LAN_OWNERS_SETTING(own,gate)
+ if own==nil and gate.own_snap and tostring(gate.own_snap(23,0,'-')):find(' far=1',1,true) then own={every=600,spread=true,lane=true} end
+ return own
+end
+cfg.native_gate_sector_owner=X4LAN_OWNERS_SETTING(cfg.native_gate_sector_owner,gate)
 -- A second session in the same X4 (native_gate_again = the copies of the gate DLL beside it, x4lan_gate_64_2.dll on; test
 -- only, default off): a gate DLL plays one session per process, so once that is over the next copy takes its place. A copy
 -- that plays is kept through the UI's reloads; a new one is taken at X4's start menu only.
@@ -868,7 +875,7 @@ if cfg.native_gate_join then
  if cfg.native_gate_join_ecos then   -- a joiner takes the session's economy schedules (ECOS)
   assert(gate.join_ecos and gate.join_ecos(1)==1,'join ecos refused')
  end
- if cfg.native_gate_join_rcnt then   -- experiment: a joiner lowers created ships' and bays' reference counts to the session's (RCNT)
+ if cfg.native_gate_join_rcnt then   -- a joiner compares the created objects' reference counts with the session's (RCNT); report only
   assert(gate.join_rcnt and gate.join_rcnt(1)==1,'join rcnt refused')
  end
  if cfg.native_gate_join_pend then   -- a joiner takes the session's pending view cache flags (PEND)
@@ -988,7 +995,37 @@ if cfg.native_gate_join then
    end
   end)
  end
+ -- Sectors with an owner (ticklog.sector_owner below): no sector has one while somebody joins, nor afterwards until every
+ -- client has shown that its numbers are the others' (engine/perf/sector_owner/joiners.rs).
+ local owners=cfg.native_gate_sector_owner and gate.own_snap
+ if owners then
+  core.provide('sector_joins',function() return 'v2|'..tostring(gate.own_snap(23,0,'-')):match(' joins=(%S+)') end,function(text)
+   local slots=tostring(text):match('^v2|(%d+%.%d+%.%d+%.%d*)$')
+   assert(slots and gate.own_snap(22,0,'='..slots),'sector joins: the package has another form ('..tostring(text)..')')
+  end)
+  -- What else the owners need alike on the joining PC (engine/perf/sector_owner/joiners.rs): numbers, a dot behind each.
+  -- (After sector_joins: the providers' texts are read in the order of their names.)
+  core.provide('sector_words',function()
+   local parts,from={},0
+   while true do
+    local part=gate.own_snap(23,0,'words:'..from)
+    assert(type(part)=='string' and part:match('^[%x%.]*$'),'sector words: none come with this join')
+    if part=='' then return 'v1|'..table.concat(parts) end
+    parts[#parts+1],from=part,from+select(2,part:gsub('%.',''))
+   end
+  end,function(text)
+   local words=tostring(text):match('^v1|([%x%.]*)$')
+   local row=words and gate.own_snap(22,0,'words:'..words)
+   assert(row,'sector words: the package has another form ('..tostring(text):sub(1,60)..')')
+   DebugError('[X4LAN] NATIVE_GATE SECTOR_WORDS letters='..#words..' '..row)
+  end)
+ end
  join_client=core.client{slot=own,joiner=join_joiner~=nil,joiner_base=function() return gate.join_base and gate.join_base() end,
+  joins=owners and function(k,on) assert(gate.own_snap(22,0,k..':'..(on and 1 or 0)),'sector joins refused') end,
+  whole=owners and function(tick)
+   local whole=tostring(gate.own_snap(23,tick,'-')):match(' whole=(%-?%d+)')
+   if whole=='1' then return true elseif whole=='0' then return false end
+  end,
   log=function(text) DebugError('[X4LAN] NATIVE_GATE '..text) end,
   arm=function(t,k,mask)
    return gate.join_arm~=nil and gate.join_arm(t,k,mask,savepath,save_mode=='report' and 1 or 0)==1
@@ -1068,6 +1105,8 @@ if cfg.native_gate_join then
   save_at=function(k,t,mask)
    if X4LAN_TALK then X4LAN_TALK.finish(t,'join-t'..t,'join') end
    X4LAN_STREAM.save,X4LAN_STREAM.next=t,nil   -- the streamer's client closes its live stream before T (X4 saves none during one)
+   -- Behind step t, before the save: the free numbers of X4's orders and accounts come in one order on every client.
+   if owners then assert(gate.own_snap(22,0,'at:'..t),'sector joins: the save refused') end
    if X4LAN_MAP_FRESH then X4LAN_MAP_FRESH.hold(t) end   -- every client: no map refresh half published in the save
    -- Every client of the session keeps mass traffic off around the save (determinism/physics/mass_traffic.h mt_quiet_at): no traffic members
    -- in the save, every traffic object off on both sides; the joiner sets the same window at its admission.
@@ -1175,8 +1214,9 @@ end
 -- Nav mesh 'agreed' release (native_gate_nav_mesh_release, determinism/navigation/nav_mesh.h): while a build waits for agreement, a client
 -- that built it reports its take tick (section 'navmesh', kind 0x4e, 4 bytes); every client releases the build at the join of
 -- the admission at which every playing slot reported it, so no join waits for a late build. The receipt (NMA_1) joins the digest.
+-- With sector loading on the PCs ask for different builds: there each reports, in every step, the step it is through with ('apart').
 local satt_boot={mode=gate.split_attention_state and select(1,gate.split_attention_state()) or 0}   -- split: ticklog.satt_part
-if cfg.native_gate_nav_mesh=='async' and cfg.native_gate_nav_mesh_release=='agreed' and satt_boot.mode~=2 then
+if cfg.native_gate_nav_mesh=='async' and cfg.native_gate_nav_mesh_release=='agreed' then
  input_section('navmesh','navmesh',{
   apply=function(tick,inputs,n) return assert(gate.nav_mesh_agree(tick,n,table.concat(inputs,',')),'nav mesh agreement refused') end,
   proposal=function(_,budget) if budget and budget<8 then return '' end return gate.nav_mesh_report() end})
@@ -2181,7 +2221,7 @@ end
 -- .body_before steps before it (the gate's ring of 262,144 answers, determinism/random/move_rng.h), and its frame rate and
 -- whether its window was in front (RENDER_FRAMES). CHARACTER_PLAY_ROW and the census records are in the log already.
 -- tools/dev/desync_explain.py reads two PCs' logs and names the part, the object and the likely cause.
-ticklog.DESYNC={parts=600,after=120,body_before=150,body_max=25000,first_whole=10}   -- fields, not locals: the chunk's local and upvalue limits
+ticklog.DESYNC={parts=600,after=120,body_before=150,body_max=25000,first_whole=10,bodies_every=30,bodies_times=3}   -- fields, not locals: the chunk's local and upvalue limits
 -- Lazy DIGEST_PARTS hashing (own-code cut 1; default 'fast' in default sessions, 'off' in bare gate): 'fast' keeps raw
 -- data + part offsets in the desync ring and hashes parts only when a desync report or explicit DIGEST_PARTS emit runs;
 -- 'verify' compares lazy vs eager rows and counts mismatches.
@@ -2347,6 +2387,17 @@ function ticklog.motion_rows(from,to,first)
  ticklog.motion_cursor=to
  return out
 end
+-- What every moving body is made of (gate.body_parts_rows, determinism/physics/body_parts.h): after the first desync at the next
+-- .bodies_times steps divisible by .bodies_every. Two PCs hear of a desync some steps apart, and turrets turn: only rows of one
+-- step can be compared, so the step is chosen by its number and never by when this PC heard.
+function ticklog.bodies_after(tick,first)
+ local times=ticklog.bodies_written or 0
+ if tick%ticklog.DESYNC.bodies_every~=0 or times>=ticklog.DESYNC.bodies_times or not gate.body_parts_rows then return end
+ ticklog.bodies_written=times+1
+ local out,text={'DESYNC_BODIES first='..first..' tick='..tick},gate.body_parts_rows()
+ if text then for line in text:gmatch('[^\n]+') do out[#out+1]=line end end
+ ticklog.emit(out)
+end
 ticklog.PART_NAMES={'sample','pilot','identity','rid','motion','navmesh','input','test','player','world'}
 function ticklog.parts_buf(tick,shown)
  if shown then
@@ -2402,6 +2453,7 @@ function ticklog.desync_parts(tick,row,pilot)
   ticklog.write(row)
   if pilot and tick>=d then ticklog.write('DIGEST_PILOT tick='..tick..' '..pilot) end
   if ticklog.motion_on and tick>(ticklog.motion_cursor or tick-1) then ticklog.emit(ticklog.motion_rows(tick,tick,d)) end
+  ticklog.bodies_after(tick,d)
  end
 end
 function ticklog.desync_parts_entry(tick,data,parts,hash,pilot)
@@ -2443,6 +2495,7 @@ function ticklog.desync_parts_entry(tick,data,parts,hash,pilot)
   ticklog.write(eager)
   if pilot and tick>=d then ticklog.write('DIGEST_PILOT tick='..tick..' '..pilot) end
   if ticklog.motion_on and tick>(ticklog.motion_cursor or tick-1) then ticklog.emit(ticklog.motion_rows(tick,tick,d)) end
+  ticklog.bodies_after(tick,d)
  else
   local e=r[slot]
   if e then
@@ -2549,6 +2602,19 @@ function ticklog.desync_asks(first,rows)
  for i=math.max(1,#behind-199),#behind do rows[#rows+1]='DESYNC_TARGET_ASK '..behind[i] end
  for _,row in ipairs(asked) do rows[#rows+1]='DESYNC_TARGET_ASK '..row end
  if ticklog.desync_orders then ticklog.desync_orders(first,rows,st,asked) end
+ if ticklog.desync_people then ticklog.desync_people(first,rows,st) end
+end
+-- What the scripts every PC runs asked about people (target_asks/people): from 90 steps before the first unlike step to 10 behind
+-- it, the newest first and 900 at most. The oldest that is not in both logs names the person and the script.
+function ticklog.desync_people(first,rows,st)
+ local n,left=tonumber(st:match('ta_people=(%d+)')) or 0,900
+ while n>0 and left>0 do
+  local row=gate.created_identities_status(3,n,3)
+  local tick=row and tonumber(row:match('tick=(%d+)'))
+  if not tick or tick<first-90 then break end
+  if tick<=first+10 then rows[#rows+1]='DESYNC_PEOPLE_ASK '..row;left=left-1 end
+  n=n-1
+ end
 end
 -- The ships a parting is about, by key, and how many: the last large ones that died, and those that somebody did not see in the 20
 -- steps before the first unlike one.
@@ -2590,6 +2656,8 @@ function ticklog.desync_orders(first,rows,st,asked)
  end
 end
 function ticklog.desync_record(first)
+ -- a save for somebody who joins is compared again (native_gate_join_core.lua), whatever is recorded below
+ if join_client and type(first)=='number' then join_client.parted=join_client.parted or first end
  if not cfg.native_gate_desync_record or ticklog.desync_first or type(first)~='number' then return end
  ticklog.desync_first=first
  ticklog.desync_after=math.max((ticklog.last or first)+ticklog.DESYNC.after,first+ticklog.MOTION_LOOKS[#ticklog.MOTION_LOOKS])
@@ -2672,6 +2740,8 @@ function ticklog.desync_record(first)
   if cfg.native_gate_warp_rng then ticklog.dump_native_ring('WARP_RNG_ROW',gate.warp_rng_row,256) end
   if cfg.native_gate_body_pose then ticklog.dump_native_ring('BODY_POSE_ROW',gate.body_pose_row,512) end
   if cfg.native_gate_path_transforms then ticklog.dump_native_ring('PATH_TRANSFORMS_ROW',gate.path_transforms_row,512) end
+  -- What scripts searched for last, and what each got: the first search that is not the same on two PCs names the cause.
+  if cfg.native_gate_find_order then ticklog.dump_native_ring('FIND_ORDER_ROW',gate.find_order_row,cfg.native_gate_sector_owner and 1536 or 256) end
   ticklog.callers_out()
  end
 end
@@ -2790,6 +2860,31 @@ function ticklog.perf_engine_row()
  local row=gate.path_parallel_status and gate.path_parallel_status('perf')
  if type(row)=='string' and row:sub(1,3)=='pe=' then return row end
 end
+-- A game whose sectors have owners: their counters fill PERF_ENGINE and this row, the other modules' are in PERF_MODULES.
+function ticklog.perf_rest_row(perf)
+ local row=perf and perf:find(' sown_',1,true) and gate.path_parallel_status('rest')
+ if type(row)=='string' and row:sub(1,3)=='pr=' then return row end
+end
+-- The owners' newest counters are in rows of their own: X4's log cuts a line at 8,191 letters. 'say' gets each row's name
+-- and the row.
+ticklog.OWNER_ROWS={{'modules','pq=','PERF_MODULES'},{'more','pm=','PERF_MORE'},{'newer','pw=','PERF_NEWER'},{'last','pl=','PERF_LAST'},{'near','pn=','PERF_NEAR'},{'hands','ph=','PERF_HANDS'},{'unlike','pu=','PERF_UNLIKE'},{'latest','pt=','PERF_LATEST'},{'newest','px=','PERF_NEWEST'},{'young','py=','PERF_YOUNG'},{'fresh','pz=','PERF_FRESH'},{'since','pv=','PERF_SINCE'},{'now','pk=','PERF_NOW'}}
+function ticklog.perf_owner_rows(perf,say)
+ if not (perf and perf:find(' sown_',1,true)) then return end
+ for _,kind in ipairs(ticklog.OWNER_ROWS) do
+  local row=gate.path_parallel_status(kind[1])
+  if type(row)=='string' and row:sub(1,3)==kind[2] then say(kind[3],row) end
+ end
+end
+-- What this PC has of each player (sector_owner/judge.rs), beside the receipt of the same step: whoever reads the rows of all
+-- PCs side by side sees whether each player's ship, holds and missions are the same on them, which the step check does not
+-- compare once the players are apart.
+function ticklog.players_look(tick)
+ local row=cfg.native_gate_sector_owner and gate.path_parallel_status and gate.path_parallel_status('players')
+ if type(row)=='string' and row:sub(1,3)=='pc=' then log('PLAYERS_LOOK tick='..tick..' '..row) end
+end
+function ticklog.perf_owner_stop(perf)
+ ticklog.perf_owner_rows(perf,function(name,row) log(name..'_STOP '..row) end)
+end
 function ticklog.lists_row()   -- the lock on the two lists a player's controller keeps (perf/pose_guard)
  local row=gate.path_parallel_status and gate.path_parallel_status('lists')
  if type(row)=='string' and row:sub(1,6)=='lists=' then return row end
@@ -2815,6 +2910,9 @@ function ticklog.background_status(tick)
  if row then ticklog.status_value('BACKGROUND',tick,row) end
  local perf=ticklog.perf_engine_row()
  if perf then ticklog.status_value('PERF_ENGINE',tick,perf) end
+ local rest=ticklog.perf_rest_row(perf)
+ if rest then ticklog.status_value('PERF_REST',tick,rest) end
+ ticklog.perf_owner_rows(perf,function(name,row) ticklog.status_value(name,tick,row) end)
  local lists=ticklog.lists_row()
  if lists then ticklog.status_value('PLAYER_LISTS',tick,lists) end
  local sb=ticklog.step_breakdown_row()
@@ -3787,10 +3885,54 @@ do
  end
  -- The milestone saves below (native_gate_milestones) take the same gate save: one is armed at a time.
  function ticklog.periodic_busy() return armed~=nil end
+ function ticklog.periodic_waits() return tries>0 end   -- X4 refused one, and it is tried again
  -- The autosave interval in ticks (nil: off). A player's choice on the Multiplayer session page changes it on every
  -- client at one agreed tick (ticklog.set_save_every, from the person's save request path below); one armed finishes.
  function ticklog.save_every_now() return every end
- function ticklog.periodic_on() return every~=nil or armed~=nil or hashing[1]~=nil end
+ function ticklog.periodic_on() return every~=nil or armed~=nil or hashing[1]~=nil or ticklog.openings.every~=nil end
+ -- A TEST of the shared sectors, never on in a game as shipped (native_gate_sector_open_saves=N): X4 writes its save BEHIND
+ -- steps after a step in which a sector was opened to everybody, on every client, for the 1st such step, the N+1st and so on,
+ -- MOST in all. A reader (RESHAPE rigs/tx-build-save/openread.py) lays side by side all X4 wrote of that sector: what is
+ -- otherwise there is what the opening forgot. So nothing is prepared for the save, no sector is told or shut for it, it is
+ -- not tried again, and nobody can go on from it. Who had a sector is read from SECTOR_OWNERS, the same list on every
+ -- client. Not for a game somebody joins late: the joiner's count begins anew.
+ ticklog.openings={every=tonumber(cfg.native_gate_sector_open_saves),BEHIND=3,MOST=12,steps=0,made=0,owners={}}
+ assert(cfg.native_gate_sector_open_saves==nil or (ticklog.openings.every and ticklog.openings.every%1==0 and ticklog.openings.every>=1),
+  'native_gate_sector_open_saves must be a whole number >= 1')
+ -- What no save holds stands beside it: our own sums of it, from the step of the opening to the save's, in rows SECTOR_OPEN_SUMS.
+ ticklog.openings.SUMS={'po_shapes','pb_places','ie_sum','ma_sum','ox_opened_sum','vs_sum','dw_state'}
+ function ticklog.openings.sums(tick)
+  local rows,out={},{}
+  for i,kind in ipairs(ticklog.OWNER_ROWS) do rows[i]=tostring(gate.path_parallel_status(kind[1])) end
+  local all=' '..table.concat(rows,' ')..' '
+  for i,name in ipairs(ticklog.openings.SUMS) do out[i]=name..'='..(all:match(' sown_'..name..'=(%S+)') or '?') end
+  ticklog.write('SECTOR_OPEN_SUMS tick='..tick..' '..table.concat(out,' '))
+ end
+ -- The list of a step (a row SECTOR_OWNERS). A list that is not whole says nothing of who is missing in it.
+ function ticklog.openings.heard(row,tick)
+  local O,now,n,opened=ticklog.openings,{},0,{}
+  if not O.every then return end
+  for key,slot in row:gmatch(' (%x+)/(%d+)') do now[key]=slot;n=n+1 end
+  if n~=tonumber(row:match(' owned=(%d+)')) then ticklog.write('WARN SECTOR_OPEN_SAVE list_not_whole tick='..tick..' read='..n);return end
+  for key,slot in pairs(O.owners) do if not now[key] then opened[#opened+1]=key..'/'..slot end end
+  O.owners=now
+  if #opened==0 then return end
+  table.sort(opened);O.steps=O.steps+1
+  if (O.steps-1)%O.every~=0 or O.made>=O.MOST then return end
+  O.due={T=tick+O.BEHIND,opened=table.concat(opened,',')};O.to=O.due.T
+  O.sums(tick)
+ end
+ -- The save that is due, armed; its step, or nil.
+ function ticklog.openings.arm(tick)
+  local O,due=ticklog.openings,ticklog.openings.due
+  O.due=nil
+  local why=armed and 'another_save' or ticklog.milestone_busy and ticklog.milestone_busy() and 'milestone' or due.T<tick+2 and 'late' or nil
+  if not why and gate.save_arm(due.T,savepath,0,ticklog.save_raw(),ticklog.save_level())~=1 then why='arm' end
+  if why then ticklog.write('SECTOR_OPEN_SAVE none tick='..due.T..' why='..why..' opened='..due.opened..' at='..tick);return armed end
+  O.T,O.made=due.T,O.made+1
+  ticklog.write('PERIODIC_SAVE armed tick='..due.T..' at='..tick..' for=opening opened='..due.opened..' nth='..O.steps)
+  return due.T
+ end
  function ticklog.set_save_every(ticks,tick)
   assert(ticks==nil or (type(ticks)=='number' and ticks%1==0 and ticks>=300),'autosave: whole ticks >= 300 or nil')
   every=ticks;again,tries=nil,0
@@ -3814,8 +3956,13 @@ do
   end
   if armed and tick>armed then
    local state,t,bytes,sha,ms,why=tostring(gate.save_result()):match('^(%a+)|(%d+)|(%d+)|([^|]*)|(%d+)|(.*)$')
-   if (state=='done' or state=='saved') and tonumber(t)==armed then
+   if armed==ticklog.openings.T then   -- (a test's: nothing goes on from it, and nobody tries again)
+    if state=='done' and tonumber(t)==armed then periodic_row(t,bytes,sha,ms,tick)
+    elseif state=='saved' and tonumber(t)==armed then ticklog.save_made(armed,periodic_row,function(state,why,at) periodic_failed(ticklog.openings.T,state,why,at) end,tick)
+    else ticklog.write('SECTOR_OPEN_SAVE none tick='..armed..' why='..tostring(why)..' at='..tick) end
+   elseif (state=='done' or state=='saved') and tonumber(t)==armed then
     made[#made+1]=armed
+    if ticklog.sectors_saved then ticklog.sectors_saved(tick) end
     if ticklog.save_after then ticklog.save_after(armed,'periodic-t'..armed,tick) end   -- the inventories again, right after it
     adapt_report(armed,ms,tick)
     save_notice(string.format('Autosaved in %.1f s.',(tonumber(ms) or 0)/1000),4)
@@ -3832,6 +3979,8 @@ do
    end
    armed=nil
   end
+  if ticklog.openings.due then armed=ticklog.openings.arm(tick) end
+  if ticklog.openings.to and tick<=ticklog.openings.to then ticklog.openings.sums(tick) end
   if armed or not every then return end
   -- The next multiple of N past tick+1 on the session clock (N start-rate steps are N/hz seconds at any rate), as the tick
   -- it falls on at this tick's rate; at a fixed rate the clock is the tick. A multiple is saved once (save_multiple).
@@ -3893,6 +4042,13 @@ do
    return
   end
   suit_told=nil
+  -- Sectors with an owner are handed over first (ticklog.sectors_shut): the save is made as soon as that is done.
+  if multiple and ticklog.sectors_shut and ticklog.sectors_shut(tick+1) then
+   ticklog.save_multiple=multiple;again=tick+31
+   ticklog.write('PERIODIC_SAVE moved tick='..T..' for=sectors at='..tick)
+   return
+  end
+  if ticklog.sectors_ready and not ticklog.sectors_ready() then again=tick+31;return end
   -- As before a milestone's save: the slots' rows and the mission owners into the MD, so this save can be continued with
   -- every player kept (x4ls continue --save); once per tick, the same tick on every client (the first one T-30 or later).
   if prepared~=T then
@@ -4096,6 +4252,22 @@ function ticklog.join_t1(tick)
  if base and tick==base+1 then return true end
  return join_client.save_ticks~=nil and join_client.save_ticks[tick-1]==true
 end
+-- Far ships at rest (native_gate_far_rest: 1 idle ships, 2 traders without a trade, 3 both, 0 takes a save's setting back;
+-- md/native_gate_far_rest.xml sets two globals the patched AI scripts read, the save carries them). Raised at the session's
+-- first tick and after a join's save, on every client alike; native_gate_far_rest_turns=N: on and off in turns of N ticks.
+function ticklog.far_rest(tick)
+ local v,turns=cfg.native_gate_far_rest,cfg.native_gate_far_rest_turns
+ if turns then
+  if (tick-1)%turns~=0 then return end
+  if math.floor((tick-1)/turns)%2==1 then v=0 end
+ elseif tick~=1 and not ticklog.join_t1(tick) then return end
+ AddUITriggeredEvent('X4LAN_FarRest','Set',{tick=tick,idle=v%2,trade=math.floor(v/2)})
+end
+if cfg.native_gate_far_rest~=nil then
+ local v,turns=cfg.native_gate_far_rest,cfg.native_gate_far_rest_turns
+ assert(v==0 or v==1 or v==2 or v==3,'native_gate_far_rest accepts 0 to 3')
+ assert(turns==nil or (type(turns)=='number' and turns>=600 and turns%1==0),'native_gate_far_rest_turns accepts whole numbers from 600')
+end
 -- A join's save T lies at this tick or within the next two (every client of the session applied its SAVE_AT long before).
 function ticklog.save_near(tick)
  local at=join_client and join_client.save_ticks
@@ -4137,6 +4309,7 @@ function ticklog.beside(tick,sampled)
  local on=ticklog.beside_on
  if not on then
   local mode,parts=ticklog.pipe_checks()
+  if cfg.native_gate_sector_owner then mode=0 end   -- a turn (ticklog.sector_owner, in the report) writes the world beside them
   on={motion=mode>0 and math.floor(parts/32)%2==1,census=mode==2 and math.floor(parts/64)%2==1,args={},
    writes=cfg.native_gate_hash=='battle' and cfg.native_gate_snapshot_no_fixture~=true}
   ticklog.beside_on=on
@@ -5086,7 +5259,8 @@ local function drain_gravidar_watch(final)
   for _=1,16384 do
    local row=gate.ui_lazy_row(row_cursors.ui_lazy)
    if not row then break end
-   ticklog.write('UI_LAZY_ROW '..row);row_cursors.ui_lazy=row_cursors.ui_lazy+1
+   ticklog.write('UI_LAZY_ROW '..row) -- rows the ring has let go are passed over at once, not one line for each
+   row_cursors.ui_lazy=tonumber(row:match(' next=(%d+)')) or row_cursors.ui_lazy+1
   end
  end
  if cfg.native_gate_supply_rows then -- stations' supply-wares posts (native_gate_supply_rows)
@@ -5639,9 +5813,9 @@ function X4LAN_MAP_WATCH(tick)
  ticklog.write('MAP_WATCH tick='..tick..' '..row..' ships='..table.concat(ships,','))
 end
 local function pilot_ship_rows(tick)
- local rows={}
+ local rows,shared,owned={},nil,nil   -- the log's rows; those the PCs compare, once they are others; the slots left out there
  for slot=1,#cfg.native_gate_pilot_slots do
-  local runtime,saved=gate.pilot_ship(slot)
+  local runtime,saved,has_owner,x,y,z,yaw,pitch,roll=gate.pilot_ship(slot)
   local row=slot..'/'..tostring(saved or cfg.native_gate_pilot_slots[slot])
   if X4LAN_NATIVE_HYBRID and X4LAN_NATIVE_HYBRID.private(slot) then row=row..'/hybrid' -- its sector's state (native_gate_hybrid)
   elseif not runtime then row=row..'/unresolved'
@@ -5656,9 +5830,13 @@ local function pilot_ship_rows(tick)
      hull,shield,sector=GetComponentData(lua_id,'hullpercent','shieldpercent','sectorid')
      -- its sector with the pose (#111): a dead slot's suit is built where its ship last flew, not in the start's sector
      sector=sector and (tostring(ConvertIDTo64Bit(sector)):gsub('ULL$','')) or nil
+     -- Where one PC works out the place for all (sector sharing by the rule 'near') each PC has the ship some metres from the
+     -- others', and every PC makes the suit: there it is what the player's own PC told last, the same on every PC
+     -- (perf/sector_owner/flown.rs), and until that comes what it was while the place was everybody's.
      local dl=pilot_view.death_last[slot]
-     if dl then dl.x,dl.y,dl.z,dl.yaw,dl.pitch,dl.roll,dl.sector=p.x,p.y,p.z,math.deg(p.yaw),math.deg(p.pitch),math.deg(p.roll),sector
-     else pilot_view.death_last[slot]={x=p.x,y=p.y,z=p.z,yaw=math.deg(p.yaw),pitch=math.deg(p.pitch),roll=math.deg(p.roll),sector=sector} end
+     if has_owner~=1 or not (x or dl) then x,y,z,yaw,pitch,roll=p.x,p.y,p.z,p.yaw,p.pitch,p.roll end
+     if not dl then dl={};pilot_view.death_last[slot]=dl end
+     if x then dl.x,dl.y,dl.z,dl.yaw,dl.pitch,dl.roll,dl.sector=x,y,z,math.deg(yaw),math.deg(pitch),math.deg(roll),sector end
     else
      hull,shield=GetComponentData(lua_id,'hullpercent','shieldpercent')
     end
@@ -5680,12 +5858,20 @@ local function pilot_ship_rows(tick)
     end
     assert(type(hull)=='number' and type(shield)=='number','pilot ship health sample missing')
     row=row..string.format('/%.9g/%.9g/%.9g/%.9g/%.9g/%.9g/%.17g/%.17g',p.x,p.y,p.z,p.yaw,p.pitch,p.roll,hull,shield)
-   else row=row..'/dead' end
+   else row,has_owner=row..'/dead',nil end   -- a loss is compared, wherever it was
   end
+  -- One PC works out the place this ship is in for all (sector sharing by the rule 'near', perf/sector_owner). The others
+  -- hear every 15 steps where it is and what its hull and shields are, so between two tellings each PC has its own: not
+  -- compared, on every PC in the same steps. The log keeps what this PC has, and names the slots (owned=).
+  if has_owner==1 then
+   if not shared then shared={};for k=1,#rows do shared[k]=rows[k] end end
+   shared[slot]=slot..'/'..tostring(saved)..'/owned'
+   owned=(owned and owned..',' or '')..slot
+  elseif shared then shared[slot]=row end
   rows[#rows+1]=row
  end
  local text=table.concat(rows,',')
- log('PILOT_SHIPS tick='..tick..' '..text)
+ log('PILOT_SHIPS tick='..tick..' '..text..(owned and ' owned='..owned or ''))
  -- Diagnostic (native_gate_pilot_spawn_rows = true; not in the digest): each slot ship's spawn time, the double at Object +0x6e0
  -- (its bits, little endian as stored). X4 keeps a ship out of collisions for 30 s after it (hjr1).
  if type(cfg.native_gate_pilot_spawn_rows)=='number' and tick==cfg.native_gate_pilot_spawn_rows and gate.pilot_dump then
@@ -5711,7 +5897,7 @@ local function pilot_ship_rows(tick)
    if lo and hi then log('PILOT_CTRL tick='..tick..' slot='..slot..' hex='..lo..hi) end
   end
  end
- return 'PILOT_SHIPS_1:'..text
+ return 'PILOT_SHIPS_1:'..(shared and table.concat(shared,',') or text)
 end
 -- Sandbox order block (native_gate_pilot_block_orders): orders, travel/SETA
 -- and autopilot started from the interact menu or the map would run on this
@@ -5954,7 +6140,8 @@ local function death_suit(slot,ship)
   a.suitmacro=macro
   for id,count in tostring(wares):gmatch('([%w_]+):(%d+)') do a.wares=a.wares+1;a['w'..a.wares]=id;a['c'..a.wares]=tonumber(count) end
  end
- log('PILOT_RESPAWN_SUIT_WARES slot='..slot..' macro='..tostring(macro)..' wares='..tostring(wares))
+ log('PILOT_RESPAWN_SUIT_WARES slot='..slot..' macro='..tostring(macro)..' wares='..tostring(wares)..
+  string.format(' at=%.9g/%.9g/%.9g/%.9g/%.9g/%.9g',a.x,a.y,a.z,a.yaw,a.pitch,a.roll))   -- the same on every PC
  AddUITriggeredEvent('X4LAN_PilotRespawn','Suit',a)
 end
 -- The place of a ship that was shot down around a guest (players/slots/pilot_death.h pvehk_thrown_out): from there its suit
@@ -7577,6 +7764,7 @@ function pilot_view.arm_ui_replay(slot,window)
   console=type(cfg.native_gate_ui_replay_console)=='string' and function() local chunk=loadfile(string.format(cfg.native_gate_ui_replay_console,slot));if chunk then return chunk() end end or nil,console_tools=tools,
   mpp=cfg.native_gate_missions_per_player==true,   -- slots 2+ capture the events and missions families, applied in their own scope
   course_menus=cfg.native_gate_tempzone_local==true and gate.tempzone_local_course and true or nil,   -- Plot course to a place (K.course_menus)
+  sign_menus=cfg.native_gate_sector_owner and true or nil,   -- no order against a billboard (K.sign_menus)
   conv_slots=cfg.native_gate_conversation_slots==true,   -- a conversation belongs to the slot that started it (presentation/ui/replay/conversation_owner.h)
   -- Generic mission offers for slots 2+ (players/missions/mission_owners.h 'offers'): first 15 s into the window, then every 3
   -- minutes, the slots 3 s apart. native_gate_missions_per_player_offers = false leaves the offers to slot 1's sector.
@@ -8149,6 +8337,9 @@ do
  local K={OFFER_ASKS=1000,OFFERS_MAX=4096,DELAY=5,DELAY_PLAYER=2,LEAD=60,GAP=90,AGAIN=300,TRIES=90,WALK_TRIES=20,PREPARE=25,ASK_GAP=300,JOIN_LAG=10,
   SETTLED=240,   -- a report applied later than this behind its save changes nothing (the retry is prepared from AGAIN-PREPARE on)
   AGAIN_DESYNC=20,TRIES_DESYNC=400,STREAM_TRIES=5,ENDS=15,
+  SECTORS=5,   -- sectors with an owner are handed over before a save: looked at again after so many steps
+  PROVED=8,    -- a resync's save, and every client has said that all is handed over (ticklog.sectors_proved): made so many steps later
+  PRESS_WORD=900,PRESS_SAID=600,   -- a press's save, sectors shared out: steps the launcher's word may take, and between two rows
   END_LEAD=3,END_CALLS=3,END_SCENES=15,END_ALL=60,   -- M.end_scenes
   SUIT_LOOKS=8,   -- a resync's save, player 1 in its suit with no ship to go back to: that many looks (5 s), then a new ship (/respawn)
   SUIT_NET=90,    -- the same with a ship there, or not known: that many looks (60 s), then a new ship: a resync always comes
@@ -8388,7 +8579,7 @@ do
     ticklog.notice(k==M.own and 'the save waits for your cutscene' or who~='-' and ('the save waits for '..who.."'s cutscene") or 'the save waits for a cutscene to end')
    end
   end
-  if q.kind=='player' and q.slot==M.own and not again then
+  if q.kind=='player' and q.slot==M.own and not again and why~='sectors' then
    ticklog.urgent('save_failed','the game could not be saved ('..tostring(why)..')')   -- the player's own save: one chat line
    if M.mine and M.mine.label==q.label then M.mine.state='failed' end
    M.asked=nil
@@ -8706,20 +8897,66 @@ do
  -- Both asks below come from the session page's watch (onUpdate), where a click of the probe's is not captured (hl6, 7 Dec:
  -- asked, never replayed): they wait for this client's next frame (ticklog.milestones, as the quick save key's ask).
  M.save_asks={}   -- not M.asks: the continue's mission IDs asked of the MD (M.ask_missions); the shared name failed every frame of a continued game (hs3, 7 Dec)
+ -- A press's save takes the sectors of all players together the quick way (ticklog.sector_saves), and behind that only the
+ -- load makes the PCs' worlds one again. So with sectors shared out it is asked when that load follows for sure: the launcher
+ -- has the resync under way (its word through the relay, '1'), and X4 could save now. Until then the game goes on as it is.
+ -- MEASURED 25 Dec: a call kept X4 from saving for 2,200 steps behind the collecting; the launcher let the press go meanwhile.
+ -- 'wait', 'drop' or nil (now). The row is the one the launcher knows as 'put off': nothing runs out there while it stands.
+ function M.press_waits(a,tick)
+  if not (a.press and ticklog.sectors_shared and ticklog.sectors_shared()) then return nil end
+  local word=X4LAN_RESYNC_WORD=='1'
+  a.word=a.word or word
+  local name,since=' name=desync-t'..a.press..' slot='..M.own,tick-a.press
+  if not word then
+   if not a.word and since<K.PRESS_WORD then return 'wait' end
+   ticklog.write('PLAYER_SAVE dropped'..name..' why='..(a.word and 'cancelled' or 'no_word')..' at='..tick)
+   return 'drop'
+  end
+  local ok,possible=true,true
+  if type(IsSavingPossible)=='function' then ok,possible=pcall(IsSavingPossible,false) end
+  if not ok or possible then return nil end
+  if since>=K.TRIES_DESYNC*K.AGAIN_DESYNC then
+   ticklog.loud('PLAYER_SAVE_GAVE_UP',name:sub(2)..' why=is_saving_possible at='..tick,false)
+   return 'drop'
+  end
+  if not a.said or tick-a.said>=K.PRESS_SAID then
+   if not a.said then ticklog.notice('Resync: it waits for a call, cutscene or conversation to end (X4 cannot save during one) and goes on by itself then.') end
+   ticklog.write((a.said and 'WARN ' or '')..'PLAYER_SAVE postponed'..name..' why=call at='..tick)
+   a.said=tick
+  end
+  return 'wait'
+ end
  function M.ask_now(tick)
   local w=cfg.native_gate_pilot_window
   if type(w)=='table' and tick<=w[1] then return end   -- no click counts before the controls' first step: it waits for it
+  local waiting={}
   while M.save_asks[1] do
    local a=table.remove(M.save_asks,1)
-   local ok,why=M.raise({slot=tostring(M.own),file=a.file,name=a.name},a.from)
-   ticklog.write(a.row..' asked slot='..M.own..' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why))..(a.extra or '')..' at='..tick)
-   if ok and a.notice then ticklog.notice(a.notice) end
-   if not ok and a.file=='hostleft' then ticklog.host_left_saved={failed=tostring(why)} end
-   if not ok and a.from=='join' then   -- (M.join_dropped)
-    M.asked=nil;if M.mine and M.mine.state=='saving' then M.mine.state='failed' end
-    ticklog.notice('the save asked while a player joined was not made: please ask for it once more')
-   end
+   local waits=M.press_waits(a,tick)
+   if waits=='wait' then waiting[#waiting+1]=a
+   elseif not waits then M.ask_one(a,tick) end
   end
+  M.save_asks=waiting
+ end
+ function M.ask_one(a,tick)
+  local ok,why=M.raise({slot=tostring(M.own),file=a.file,name=a.name},a.from)
+  -- sectors=1: from here on the players' sectors go the quick way, so a Cancel comes too late (rejoin.py)
+  local extra=(a.extra or '')..(a.name=='desync' and ticklog.sectors_shared and ticklog.sectors_shared() and ' sectors=1' or '')
+  ticklog.write(a.row..' asked slot='..M.own..' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why))..extra..' at='..tick)
+  if ok and a.notice then ticklog.notice(a.notice) end
+  if not ok and a.file=='hostleft' then ticklog.host_left_saved={failed=tostring(why)} end
+  if not ok and a.from=='join' then   -- (M.join_dropped)
+   M.asked=nil;if M.mine and M.mine.state=='saving' then M.mine.state='failed' end
+   ticklog.notice('the save asked while a player joined was not made: please ask for it once more')
+  end
+ end
+ -- The sectors are to come back to their owners soon, and this PC, the host, has a save that is still to be made (X4 refuses
+ -- it, player 1 is on foot): made after that it would hold old orders for the ships of every shared sector. So the host
+ -- says that they stay together, as a click, for every client has to hear it in one step (M.hear, ticklog.sectors_hold).
+ function ticklog.saves_hold(tick)
+  if M.own~=(tonumber(cfg.native_gate_host_slot) or 1) or not (M.spec and M.spec.save) then return end
+  if not (M.queue[1] or ticklog.periodic_waits and ticklog.periodic_waits()) then return end
+  M.save_asks[#M.save_asks+1]={file='desync',name='desync-hold',from='desync',row='SECTOR_HOLD'}
  end
  function ticklog.host_left_save(tick)
   if not (M.spec and M.spec.save) then return false,'off' end
@@ -8729,9 +8966,12 @@ do
  -- The game went out of sync (the relay's first differing step, native_gate_desync_save; 7 Dec playtest item 19): the
  -- host asks for a save of the session at once, as a person's save (one tick on every client; each PC keeps its own
  -- world's file, so the host's PC has the host's world from right after the split: a game to continue from).
+ -- Every client hears from its name what it is for (M.hear): the host's press in a game in sync ('resync') or apart ('apart'),
+ -- or the split's own save (why nil), which nobody loads at once. The save is desync-t<T> for all three.
  function ticklog.desync_save(step,tick,why)
   if not (M.spec and M.spec.save) then return false,'off' end
-  M.save_asks[#M.save_asks+1]={file='desync',name='desync',from='desync',row='DESYNC_SAVE',extra=' first='..tostring(step),
+  M.save_asks[#M.save_asks+1]={file='desync',name=why=='resync' and 'desync' or why=='apart' and 'desync-apart' or 'desync-split',
+   from='desync',row='DESYNC_SAVE',extra=' first='..tostring(step),press=why~=nil and tick or nil,
    notice=why=='resync' and 'resync: saving the game for every player' or 'the game went out of sync: saving it for every player'}
   return true
  end
@@ -8789,6 +9029,20 @@ do
   local every=ticklog.save_every_now and ticklog.save_every_now()
   return {mine=M.mine,autosave=every and every/(60*M.hz) or nil,can=M.spec~=nil and M.spec.save==true}
  end
+ -- The save of those whose host left is the game's last, and has a minute and a half: whatever still waits for its turn
+ -- (a resync's or the split's for the sectors, a person's) would only stand in its way, and was the reason it was refused
+ -- (25 Dec, one_on_its_way: the play since the last save was lost). One X4 is making already is made first.
+ function M.make_way(tick)
+  for i=#M.queue,1,-1 do
+   local q=M.queue[i]
+   if not q.armed then
+    table.remove(M.queue,i)
+    ticklog.write((q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' dropped name='..tostring(q.label or q.name)..' slot='..tostring(q.slot)..
+     ' why=host_left at='..tick)
+    if q.kind=='player' and q.slot==M.own and M.mine and M.mine.label==q.label and M.mine.state=='saving' then M.mine.state='joined' end
+   end
+  end
+ end
  -- An autosave change heard by every client at the same tick: applied at T (the person's save's rule for its tick).
  -- The tick `delay` seconds after game time `age`: from the newest reference (tick, game time, steps a second) at or before
  -- it. References: the first tick, and the tick before every one whose game time did not go on at the reference's rate (a
@@ -8830,15 +9084,31 @@ do
    end
   end
  end
+ -- The players' sectors did not come together in time (ticklog.sector_saves, every client in one step): the resync's save is
+ -- dropped. The launcher lets the press go by this row, and that says the one line in the chat (mp_menu.resync_watch).
+ function ticklog.sectors_off(tick)
+  for i=#M.queue,1,-1 do
+   local q=M.queue[i]
+   if q.kind=='player' and q.file=='desync' and not q.armed then
+    X4LAN_RESYNC_OFF="The resync was called off: the players' parts of the world did not come together within a minute. The game goes on."
+    M.retry(q,'sectors',tick,'off')
+   end
+  end
+ end
  function M.hear(tick)
   local spec,queue,made=M.spec,M.queue,M.made
   while M.requests[1] and M.requests[1].age~=nil do
    local r=table.remove(M.requests,1)
    local slot,file,label=r.text:match('^(%d)|([%w_]+)|([%w_%-]+)$')
    if not slot or type(r.age)~='number' then ticklog.loud('PLAYER_SAVE_FAILED','why=request text='..r.text:sub(1,80)..' at='..tick,false)
+   elseif file=='desync' and label=='desync-hold' then   -- (no save: ticklog.saves_hold)
+    if ticklog.sectors_hold then ticklog.sectors_hold(math.max(M.step_at(r.age,K.DELAY_PLAYER),tick+1)) end
    elseif M.join_cut(r.age) then M.join_dropped({slot=tonumber(slot),file=file,label=label},M.join_cut(r.age),tick)
    elseif file=='autosave' then M.autosave_heard({slot=tonumber(slot),label=label,age=r.age},tick)
-   else M.heard[#M.heard+1]={kind='player',slot=tonumber(slot),file=file,label=label,age=r.age} end
+   else
+    local what=file=='desync' and label:match('^desync%-(%l+)$')   -- (ticklog.desync_save)
+    M.heard[#M.heard+1]={kind='player',slot=tonumber(slot),file=file,label=what and 'desync' or label,apart=what=='apart' or nil,split=what=='split' or nil,age=r.age}
+   end
   end
   while #M.heard>0 do
    local h=table.remove(M.heard,1)
@@ -8853,6 +9123,7 @@ do
     -- (by the request's own step, before anything this client's queue decides: X4LAN_TALK)
     if h.kind=='player' and spec.save then X4LAN_TALK.due(T-K.PREPARE,h.file,h.label..'-t'..T,h.age) end
     local busy=false
+    if h.file=='hostleft' then M.make_way(tick) end
     for _,q in ipairs(queue) do
      if T<q.T+K.GAP then T=q.T+K.GAP end
      busy=busy or q.kind=='player'
@@ -8861,10 +9132,17 @@ do
     if made[#made] and T<made[#made]+K.GAP then T=made[#made]+K.GAP end
     local row=h.kind=='player' and 'PLAYER_SAVE reached name='..name..' slot='..h.slot..' file='..h.file or 'MILESTONE reached name='..name
     ticklog.write(row..' age='..string.format('%.17g',h.age)..' due='..c..' save='..(spec.save and T or 'off')..' at='..tick)
+    -- (every save asked for, whatever becomes of it in this client's own queue: the same on every client)
+    -- (A resync's from the step on in which every client has heard it. MEASURED in 90 games: 58 requests, heard in one step
+    -- on both PCs, 22 steps or more before that one. Any other save's as late as may be: until then the sectors have owners.)
+    if spec.save and gate.save_arm and gate.save_result and ticklog.sectors_shut then
+     local press=h.file=='desync' and not h.split   -- (the split's own save: nobody loads it at once, so the proved way)
+     ticklog.sectors_shut(press and math.max(c,tick+1) or c+K.LEAD-K.PREPARE,press,h.apart)
+    end
     if spec.save and not (gate.save_arm and gate.save_result) then
      if not M.said then M.said=true;ticklog.write('MILESTONE_SAVE unavailable at='..tick..' (this gate has no periodic save)') end
     elseif not spec.save then
-    elseif h.kind=='player' and busy then   -- one person's save at a time: the one on its way serves
+    elseif h.kind=='player' and busy and h.file~='hostleft' then   -- one person's save at a time: the one on its way serves
      ticklog.write('PLAYER_SAVE dropped name='..name..' slot='..h.slot..' why=one_on_its_way at='..tick)
     if h.slot==M.own and M.mine and M.mine.label==h.label and M.mine.state=='saving' then M.mine.state='joined' end
     elseif T-K.PREPARE<tick then
@@ -9027,6 +9305,7 @@ do
    local state,t,bytes,sha,ms,why=tostring(gate.save_result()):match('^(%a+)|(%d+)|(%d+)|([^|]*)|(%d+)|(.*)$')
    if (state=='done' or state=='saved') and tonumber(t)==q.T then
     M.slot_after(M.name_of(q),q.T,tick)   -- the inventories again, right after the save (before its row: the sidecar has them)
+    if ticklog.sectors_saved then ticklog.sectors_saved(tick) end
     local kept={kept=true}   -- the save as it was made: another client's refusal can move the queue's own entry
     for key,value in pairs(q) do kept[key]=value end
     if q.kind=='player' and q.file=='desync' then table.remove(M.queue,1);M.made[#M.made+1]=q.T
@@ -9110,6 +9389,19 @@ do
     end
     return
    end
+   -- Not the save of those whose host left: the host's sectors come back to nobody any more, and this PC plays on with its own world.
+   if q.file~='hostleft' and ticklog.sectors_ready and not ticklog.sectors_ready(q.file=='desync') then   -- no try is used up
+    local T,name=q.T,M.name_of(q)
+    q.T=tick+K.PREPARE+K.SECTORS;M.order()
+    -- The launcher waits for a word of a resync's save 30 s; the hand-over may take longer (live 25 Dec: 1,690 steps).
+    q.holds=(q.holds or 0)+1
+    if q.holds==1 or q.holds%150==0 then
+     ticklog.write((q.holds>1 and 'WARN ' or '')..(q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' postponed name='..name..
+      ' tick='..T..' why=sectors retry='..q.T..' waits='..q.holds..' at='..tick)
+    end
+    return
+   end
+   if q.file=='desync' and q.holds and ticklog.sectors_proved and ticklog.sectors_proved() then q.T=math.min(q.T,tick+K.PROVED);M.order() end
    local walking,first={},false
    for k=1,M.slots_n() do
     if gate.pilot_foot_walking and gate.pilot_foot_walking(k)==1 and not M.gone(k,tick) then
@@ -9124,6 +9416,8 @@ do
     return
    end
    local name=M.name_of(q)
+   -- A save waits for no sectors when the host left: what this PC put off for the scripts of others' sectors comes back in any case (hold.rs).
+   if X4LAN_CONFIG.native_gate_sector_owner and gate.own_snap then gate.own_snap(23,tick,'wakes') end
    M.slot_rows(name,q.T,tick);M.snapshot(name,q.T,tick);M.diplomacy_keep(name,q.T,tick);q.ready=true
   end
   if tick>q.T-2 then   -- this client's gate took no arming: known to the others once the step is over, as every other outcome
@@ -10322,6 +10616,7 @@ local function pilot_frame(s,tick)
   -- Sampled: the declared receipt and the guns it read, to name a difference without a rerun.
   if ticklog.due(tick,60) then
    log('PILOT_RECEIPT tick='..tick..' '..receipt)
+   ticklog.players_look(tick)
    local guns=gate.pilot_fire_guns and gate.pilot_fire_guns()
    if guns then log('PILOT_FIRE_GUNS tick='..tick..' '..guns) end
   end
@@ -11482,6 +11777,11 @@ function ticklog.tempzone_unsynced(tick)
 end
 -- Three of frame()'s status rows in a function of their own: frame() is at LuaJIT's size limit of one function
 -- ("function too long for return fixup").
+-- The ships' ways (spline_phase/ways.rs): the end of the calculator's row, the only part of it that is the same on every PC.
+function ticklog.spline_ways(tick)
+ if not cfg.native_gate_spline_phase or not gate.spline_calc_watch_status then return end
+ ticklog.status('SPLINE_WAYS',tick,function() return tostring(gate.spline_calc_watch_status()):match('ways=.*') or 'none' end)
+end
 function ticklog.status_codes(tick)
  if cfg.native_gate_swarm_seed and gate.swarm_seed_status then ticklog.status('SWARM_SEED',tick,gate.swarm_seed_status,'swarm seed status unavailable') end
  if cfg.native_gate_ui_codes and gate.ui_codes_status then ticklog.status('UI_CODES',tick,gate.ui_codes_status,'ui codes status unavailable') end
@@ -13795,12 +14095,12 @@ stages.arm_rows=function()
   if cfg.native_gate_nav_mesh then
    local mode,model,pose,release=cfg.native_gate_nav_mesh,cfg.native_gate_nav_mesh_model,cfg.native_gate_nav_mesh_pose,cfg.native_gate_nav_mesh_release
    if mode=='async' and release=='agreed' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
-    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/model')
-    release='model'
+    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/apart')
+    release='apart'
    end
    assert(snapshot and (mode=='observe' or mode=='sync' or mode=='async') and (model==nil or (mode=='async' and type(model)=='string')) and
     (pose==nil or ((pose=='sim' or pose=='stock') and (pose~='sim' or mode~='observe'))) and
-    (release==nil or release=='model' or (release=='agreed' and mode=='async' and wire3 and gate.nav_mesh_report and gate.nav_mesh_agree)) and
+    (release==nil or release=='model' or ((release=='agreed' or release=='apart' and cfg.native_gate_nav_mesh_release=='agreed') and mode=='async' and wire3 and gate.nav_mesh_report and gate.nav_mesh_agree)) and
     gate.nav_mesh and gate.nav_mesh_status and gate.nav_mesh_row and gate.nav_mesh_frame and (mode~='async' or gate.nav_mesh_window) and
     gate.nav_mesh(mode,model,pose,release)==1,'nav mesh refused '..tostring(gate.nav_mesh_status and gate.nav_mesh_status()))
    log('NAV_MESH_ARMED mode='..mode..(model and ' model='..model or '')..(pose and ' pose='..pose or '')..(release and ' release='..release or ''))
@@ -14922,6 +15222,9 @@ stages.step_stop=function(s)
    if bg_stop then log('BACKGROUND_STOP '..bg_stop) end
    local pe_stop=ticklog.perf_engine_row()
    if pe_stop then log('PERF_ENGINE_STOP '..pe_stop) end
+   local pr_stop=ticklog.perf_rest_row(pe_stop)
+   if pr_stop then log('PERF_REST_STOP '..pr_stop) end
+   ticklog.perf_owner_stop(pe_stop)
    local sb_stop=ticklog.step_breakdown_row()
    if sb_stop then log('STEP_BREAKDOWN_STOP '..sb_stop) end
    local lists=ticklog.lists_row()
@@ -14931,6 +15234,9 @@ stages.step_stop=function(s)
    if lists then log('PLAYER_LISTS_STOP '..lists) end
    local pe_stop=ticklog.perf_engine_row()
    if pe_stop then log('PERF_ENGINE_STOP '..pe_stop) end
+   local pr_stop=ticklog.perf_rest_row(pe_stop)
+   if pr_stop then log('PERF_REST_STOP '..pr_stop) end
+   ticklog.perf_owner_stop(pe_stop)
    local sb_stop=ticklog.step_breakdown_row()
    if sb_stop then log('STEP_BREAKDOWN_STOP '..sb_stop) end
   end
@@ -15327,6 +15633,7 @@ end
 stages.step_rows=function(tick)
  local current=ticklog.tick
  local status_due=not current or current.status
+ if status_due then ticklog.spline_ways(tick) end
  if pilot_view.seta.armed then
   pilot_view.seta.frame(tick)
   if status_due then ticklog.status('SETA',tick,gate.seta_status,'seta status unavailable') end
@@ -15796,6 +16103,7 @@ stages.step_rows=function(tick)
  if status_due and (cfg.native_gate_gravidar_key_all or cfg.native_gate_gravidar_time_sync) then ticklog.status('GRAVIDAR_KEY',tick,gate.gravidar_key_status) end
  if cfg.native_gate_fork_save then ticklog.fork_save(tick) end
  if profile then profile.split('m_speech') end
+ if ticklog.sector_saves then ticklog.sector_saves(tick) end
  if ticklog.periodic_on and ticklog.periodic_on() then ticklog.periodic_save(tick) end
  if cfg.native_gate_milestones or cfg.native_gate_continue then ticklog.milestones(tick) end
  X4LAN_TALK.frame(tick)
@@ -15889,6 +16197,7 @@ stages.step_rows=function(tick)
  if cfg.native_gate_join_refresh_builds and join_client then
   if ticklog.join_t1(tick) then AddUITriggeredEvent('X4LAN_NativeGate','JoinRefreshBuilds',{}) end
  end
+ if cfg.native_gate_far_rest~=nil then ticklog.far_rest(tick) end
  -- Hot join diagnostic (native_gate_join_shipyards.xml): what Process_Ships reads, logged by every client at these ticks.
  if cfg.native_gate_join_shipyards then
   local mask=cfg.native_gate_join_shipyards_mask or 31   -- which reads run (native_gate_join_shipyards.xml)
@@ -15918,6 +16227,332 @@ stages.step_rows=function(tick)
   if cfg.native_gate_travel_diag and tick%60==30 then AddUITriggeredEvent('X4LAN_NativeCommands','TravelSample',{tick=tick}) end
  end
 end
+-- A save and sectors with an owner (X4MP_SECTOR_OWNER=far, engine/perf/sector_owner/travel.rs). A turn tells what the objects
+-- of a sector are. What its ships are ordered to do, what their pilots keep in mind and what its stations offer is its
+-- owner's alone until the sector is handed over. A save is one PC's whole world, and a resync or a continued game gives
+-- the host's to everybody: every ship in a sector of another player would go back to the orders it had when that sector
+-- was last nobody's. So before a save nobody is to own a sector, as for a join: the save waits until all are handed over
+-- (or for MOST steps, a resync's for QUICK, with a WARN row), and STAYS steps after it the owners come back.
+-- Who owns a sector decides what every client works out, so all of this is said by steps that are the same on every
+-- client: the step a save is asked for and the owners' records, never by what this client's own X4 refused.
+do
+ -- STAYS, MOST, LOOK: steps; asks: from which steps on a save is due, and whether a resync's: that one goes all at once,
+ -- for it ends the session (save:2, travel.rs hurries); since: shut from this step on; last: the latest ask; whole: since
+ -- when everything is told; first: sectors with an owner when it was shut; quick: since when a resync waits; calm: another
+ -- save waits, too. (One local: the main chunk is near LuaJIT's 200.)
+ -- A resync of a game in sync is called off QUICK steps after its press when none was handed over by then: its save is
+ -- dropped on every client in one step (sectors_off), one chat line says so, and the game goes on as it was. Behind the
+ -- first one there is no way back, for a sector that goes at once is told once (travel.rs hand_over) and is not the same
+ -- everywhere before the save is loaded; nor is there in a game out of sync (apart). Then the save is made as it is. (Not:
+ -- none for 600 steps. All are told one after the other, so the first ones go late: 1,010 steps in all with two turns each.)
+ -- native_gate_sector_saves=false (test games): no save waits, so two clients' saves right after a split can be compared.
+ -- ticklog.collecting: a resync has shut the sectors of a game in step. Its last turns tell no more than its save needs, so
+ -- from the first one on each client's world is a little its own until the host's is loaded: the step check is the short one
+ -- meanwhile (stages.step_report), for that is no desync. With `open` the whole check is back, whatever became of the save.
+ -- HOLD: so many steps before the owners come back the host is asked whether a save of its own still waits (saves_hold).
+ -- native_gate_sector_saves_quick=N (a test game): the session's first resync has N steps instead of QUICK, so that a game can
+ -- show what one called off half-way leaves behind (or one not whole); `off`: it had them, and the next one is as any.
+ -- An autosave keeps the sectors where they are (save:3): every owner tells once what a save of another client lacks, some 700
+ -- steps, and nobody stands still (engine/perf/sector_owner/saves.rs). native_gate_sector_saves='home': they are handed over
+ -- for it as before (save:1), and get owners again behind it; ='round': a resync's save is waited for in the new way, too
+ -- (save:4), so that a test game can show whether nobody has to stand still for that either.
+ -- WHAT WAS TOLD GROWS OLD, for the owners go on: a save that comes more than FRESH steps behind it (player 1 was in the suit,
+ -- X4 was in a call) has it told anew first: a desync's, tried again every 20 steps, as fast as the line takes it (hurry).
+ -- And from 'all have told all' to the save no other sector's people end what they do for a hand-over (saves.rs holds), so it
+ -- is over right behind the save (saved: the step it was heard of), or after TOLD steps without one.
+ -- told: it is waited for in this way; now: this step.
+ local S={STAYS=900,HOLD=300,MOST=6000,QUICK=1200,LOOK=10,LOOK_QUICK=2,FRESH=60,TOLD=100,asks={}}
+ local function how()
+  local way=cfg.native_gate_sector_saves
+  return S.resync and (way=='round' and 'save:4' or 'save:2') or way=='home' and 'save:1' or S.hurry and 'save:4' or 'save:3'
+ end
+ local function is_told() return tonumber(how():sub(6))>2 end
+ local function quick() return not S.off and tonumber(cfg.native_gate_sector_saves_quick) or S.QUICK end
+ local function open()
+  assert(gate.own_snap(22,0,'save:0'),'sector saves refused')
+  S.since,S.last,S.whole,S.first,S.resync,S.quick,S.apart,S.calm,S.proved,S.told,S.saved,S.hurry=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
+  ticklog.collecting=nil
+ end
+ -- A save is due after step `from`, which has not come yet on any client. False: no sector has an owner in this game.
+ function ticklog.sectors_shut(from,resync,apart)
+  if not (cfg.native_gate_sector_owner and gate.own_snap) or cfg.native_gate_sector_saves==false then return false end
+  S.asks[#S.asks+1]={from=from,resync=resync or nil,apart=apart or nil}
+  return true
+ end
+ function ticklog.sectors_shared() return cfg.native_gate_sector_owner~=nil and gate.own_snap~=nil and cfg.native_gate_sector_saves~=false end
+ -- Every client in one step: a save of the host still waits, so the owners come back later (ticklog.saves_hold).
+ function ticklog.sectors_hold(from) S.hold=math.max(S.hold or 0,from) end
+ -- Every sector is handed over, as far as a save now may wait for it; or all is told, and not long ago.
+ function ticklog.sectors_ready(hurry)
+  if S.asks[1]~=nil or S.since~=nil and S.whole==nil then return false end
+  if not (ticklog.sectors_shared() and is_told() and S.now) or S.whole and S.now-S.whole<=S.FRESH then return true end
+  S.asks[1]={from=S.now+1,resync=S.resync,apart=S.apart}
+  S.since,S.whole,S.proved,S.saved,S.hurry=nil,nil,nil,nil,hurry
+  return false
+ end
+ -- A save is made, heard of in step `tick`.
+ function ticklog.sectors_saved(tick) S.saved=S.told and tick or nil end
+ -- They are, for a resync, and it is no guess: every client has said that all it told is done (settled.rs). With somebody who
+ -- joined since the start nobody can say so, and steps are waited for instead (travel.rs is_whole).
+ function ticklog.sectors_proved() return S.whole~=nil and S.resync==true and S.proved==true end
+ -- Every client after every step, before the saves.
+ function ticklog.sector_saves(tick)
+  local resync=S.resync
+  S.now=tick
+  for i=#S.asks,1,-1 do
+   if S.asks[i].from<=tick then
+    local ask=table.remove(S.asks,i)
+    S.last=math.max(S.last or 0,ask.from)
+    if ask.resync then S.resync,S.quick,S.apart=true,tick,S.apart or ask.apart else S.calm=true end
+   end
+  end
+  if S.hold and S.hold<=tick then
+   if S.whole then S.last=math.max(S.last,S.hold);ticklog.write('SECTOR_SAVES held at='..tick) end
+   S.hold=nil
+  end
+  if not S.last then return end
+  if not S.since or S.resync~=resync then   -- (a resync's save may come while another one waits)
+   if S.told and not is_told() then S.whole,S.proved=nil,nil end   -- (all was told, and no sector is handed over yet)
+   S.since,S.first,S.told=S.since or tick,nil,is_told()
+   assert(gate.own_snap(22,0,how()),'sector saves refused')
+   ticklog.collecting=S.resync and not S.apart or nil   -- (a game out of step stays so for the relay: nothing is healed)
+   ticklog.write('SECTOR_SAVES '..(tonumber(how():sub(6))>2 and 'told' or 'shut')..' at='..tick..(S.resync and ' at_once=1' or '')..(ticklog.collecting and ' check=short' or ''))
+  end
+  if not S.whole and (tick-S.since)%(S.resync and S.LOOK_QUICK or S.LOOK)==0 then
+   local now=tostring(gate.own_snap(23,tick,'-'))
+   local whole,left=now:match(' whole=(%-?%d+)'),now:match(' left=(%d+)')
+   -- (this PC's own: milliseconds, its steps by what they were full of: reading/the line/on the way/scripts/the others, and
+   -- the milliseconds of the longest one)
+   local took=S.resync and now:match(' took=.*') or ''
+   S.first=S.first or left
+   if whole~='0' then
+    S.whole,S.proved=tick,whole=='1' and now:match(' joins=0%.')~=nil
+    ticklog.write('SECTOR_SAVES whole='..tostring(whole)..' steps='..tick-S.since..' at='..tick..took)
+   elseif S.resync and not S.apart and tick-S.quick>=quick() and left==S.first then
+    S.off=true
+    ticklog.write('WARN SECTOR_SAVES called_off steps='..tick-S.since..' left='..tostring(left)..' at='..tick..took)
+    if ticklog.sectors_off then ticklog.sectors_off(tick) end
+    if not S.calm then open();return end
+    S.resync,S.quick,ticklog.collecting=nil,nil,nil   -- (the other save waits on, as if there had been no resync)
+    S.told=is_told()
+    assert(gate.own_snap(22,0,how()),'sector saves refused')
+   elseif tick-S.since>=S.MOST or S.resync and tick-S.quick>=quick() then
+    S.whole=tick
+    local ships=tostring(gate.own_snap(23,tick,'ships')):match(' ships=%d+') or ''   -- (in the sectors left out: 0 is what we want)
+    ticklog.write('WARN SECTOR_SAVES not_whole steps='..tick-S.since..' left='..tostring(left)..ships..' at='..tick..took..' (the save has old orders for the ships of some sectors)')
+   end
+  end
+  local back=S.whole and (not S.told and math.max(S.last,S.whole)+S.STAYS or S.saved and S.saved+1 or S.whole+S.TOLD)
+  if back and tick>=back then
+   open()
+   ticklog.write('SECTOR_SAVES open at='..tick)
+  elseif back and tick==back-S.HOLD and ticklog.saves_hold then ticklog.saves_hold(tick) end
+ end
+ -- Whoever joins makes the saves the session makes, in the same steps, for preparing one takes runtime IDs: so how far the
+ -- wait for one is goes along. `t`, `f`: true and false; s: a text; -: nothing.
+ local KEYS={'since','last','whole','first','resync','quick','apart','calm','proved','told','saved','hurry','hold','off'}
+ local function word(v) return v==nil and '-' or v==true and 't' or v==false and 'f' or type(v)=='string' and 's'..v or string.format('%d',v) end
+ local function read(w)
+  if w=='-' then return nil elseif w=='t' then return true elseif w=='f' then return false end
+  return w:match('^s(%d+)$') or assert(tonumber(w),'sector saves: join state '..w)
+ end
+ if X4LAN_JOIN_CORE then
+  X4LAN_JOIN_CORE.provide('sector_saves',function()
+   local out={}
+   for i,key in ipairs(KEYS) do out[i]=word(S[key]) end
+   for _,ask in ipairs(S.asks) do out[#out+1]=word(ask.from)..':'..word(ask.resync)..':'..word(ask.apart) end
+   return 'v1|'..table.concat(out,',')
+  end,function(text)
+   local at=0
+   S.asks={}
+   for w in assert(tostring(text):match('^v1|(.+)$'),'sector saves: join state '..tostring(text)):gmatch('[^,]+') do
+    at=at+1
+    local from,resync,apart=w:match('^(%d+):([tf%-]):([tf%-])$')
+    if at<=#KEYS then S[KEYS[at]]=read(w)
+    else S.asks[#S.asks+1]={from=assert(tonumber(from),'sector saves: join state '..w),resync=read(resync),apart=read(apart)} end
+   end
+   assert(at>=#KEYS,'sector saves: join state '..tostring(text))
+   if S.since then assert(gate.own_snap and gate.own_snap(22,0,how()),'sector saves refused') end
+   ticklog.collecting=S.since and S.resync and not S.apart or nil
+  end)
+ end
+end
+
+-- Sectors with an owner (X4MP_SECTOR_OWNER, engine/perf/sector_owner; off by default): every PC but the owner leaves out
+-- the sector's movement and scripts and takes its state from the owner here, between two steps, at every
+-- native_gate_sector_owner.every steps (600): it writes one hash per object, the owner answers with the objects that
+-- differ, it admits them (session/own_snap); then mission scripts hear what happened there. native_gate_sector_owner = {dir='<folder every client reaches>',
+-- every=600, check=true|nil, spread=true|nil, lane=true|nil}; check: the reader hashes once more after it admitted and the owner compares
+-- again, so that a row says what is still apart. Every PC waits for the files of the others in the same step.
+-- spread: a sector without a player is no part of that stop; its owner reads it in portions over some steps and tells it
+-- by a record, one sector after the other, each once in `every` steps (engine/perf/sector_owner/turns.rs, op 21).
+-- lane (with spread, no dir): between players' PCs there is no folder; what an owner tells goes over the lane for big
+-- player data. The stop for a sector with a player in it has no such way yet: it fails there.
+function ticklog.sector_owner(tick)
+ if ticklog.sector_owners==nil then
+  local n,clients,far=0,tonumber(cfg.native_gate_clients) or 2,false
+  if gate.own_snap then
+   -- X4MP_SECTOR_OWNER=all: the rule shares the sectors out, as soon as every player's place is known. far: no sector
+   -- has an owner yet, they come and go by records (engine/perf/sector_owner/travel.rs).
+   local shared,why=gate.own_snap(19,tick,tostring(clients))
+   if not shared and tick<30 then return end
+   assert(shared,'the sectors cannot be shared out at '..tick..' '..tostring(why))
+   far=shared:find(' far=1',1,true)~=nil
+   if not shared:find(' sectors=0 ',1,true) then ticklog.write('SECTOR_OWNER_SHARE '..shared) end
+   -- far: nobody has a sector yet, and nobody is to ask. Each question is one for a stop, and before this PC has its turns
+   -- (op 21, below) that counts as a sector lost (travel.rs `count_unspread`). MEASURED (line-late2-0514): the first step of
+   -- somebody who joined was 4,414, behind `from`: 306 lost, two for each of 153 sectors, and the join was refused.
+   for slot=1,far and 0 or clients do
+    local scope=tostring(gate.own_snap(8,tick,'@'..slot))
+    assert(not scope:match(' found=0'),'X4MP_SECTOR_OWNER names a sector this universe does not have (slot '..slot..')')
+    n=n+(tonumber(scope:match(' sectors=(%d+)')) or 0)
+   end
+   gate.own_snap(8,tick,'-')
+  end
+  local o=cfg.native_gate_sector_owner
+  local lane=type(o)=='table' and o.lane==true and o.spread==true
+  local some=n>0 or far
+  assert(not some or lane or (type(o)=='table' and type(o.dir)=='string'),'sectors have an owner but native_gate_sector_owner.dir is not set')
+  ticklog.sector_owners=some and {every=tonumber(o.every) or 600,check=o.check==true,spread=o.spread==true,lane=lane,clients=clients,
+   path=(o.dir or '')..'/sector-'..(type(cfg.token)=='string' and cfg.token:gsub('[^%w]',''):sub(1,12) or 'run')..'-'}
+  if some then
+   -- What a ship that leaves such a sector is goes beside the messages, named in a record (pieces.rs).
+   assert(gate.own_snap(20,tick,lane and 'lane' or ticklog.sector_owners.path..'piece-'),'native_gate_sector_owner.dir is no place for a ship')
+   ticklog.write('SECTOR_OWNER_ARMED sectors='..n..(far and ' far=1' or '')..' every='..ticklog.sector_owners.every..' tick='..tick..
+    (ticklog.sector_owners.spread and ' spread=1' or '')..(lane and ' lane=1' or ''))
+  end
+ end
+ local owners=ticklog.sector_owners
+ if owners and owners.spread then
+  local row,why=gate.own_snap(21,tick,owners.every..' '..owners.clients)
+  assert(row,'a sector turn failed at '..tick..' '..tostring(why))
+  local turns,checks=row:match('^([^\n]*)\n?(.*)$')
+  if turns~='' then ticklog.write('SECTOR_OWNER_TURN tick='..tick..' '..turns) end
+  -- What another PC had after a turn, as this one, the owner, compared it.
+  if checks~='' then ticklog.write('SECTOR_OWNER_CHECK tick='..tick..' '..checks) end
+  -- Which PC works out which sector (perf/sector_owner/judge.rs, `owners`), in every sharing game: a row when that is another
+  -- list than before, and every 600 steps. Whoever compares the PCs' saves needs it.
+  row=gate.path_parallel_status and gate.path_parallel_status('owners')
+  if type(row)=='string' and row:sub(1,6)=='known=' then ticklog.write('SECTOR_OWNERS tick='..tick..' '..row);if ticklog.openings then ticklog.openings.heard(row,tick) end end
+  -- Everybody in a sector that opened, where they are and where they are going (perf/sector_owner/people_list.rs): it only
+  -- reads, and only for a full log (X4LS_LOG_ROWS), so a game as shipped has it, too, when that is on.
+  for _=1,ticklog.rows=='full' and gate.path_parallel_status and 64 or 0 do
+   row=gate.path_parallel_status('people')
+   if type(row)~='string' or row:sub(1,7)~='sector=' then break end
+   ticklog.write('SECTOR_OWNER_PEOPLE tick='..tick..' '..row)
+  end
+  -- check: a sector that had an owner and has none now stays out of the step's check, so its sums go to the log
+  -- (session/own_snap/sums.h); those of a sector that never had one, too, as the control.
+  if owners.check then
+   row,why=gate.own_snap(24,tick,tostring(owners.every))
+   if row~='' then ticklog.write('SECTOR_OWNER_SUMS '..tostring(row or ('tick='..tick..' failed='..tostring(why)))) end
+   for _=1,8 do -- what mission scripts asked of owned sectors, a row for each step (perf/sector_owner/asks.rs)
+    row=gate.own_snap(25,tick,'-')
+    if not row or row=='' then break end
+    ticklog.write('SECTOR_OWNER_ASKS '..row)
+   end
+  end
+  -- All stations and building sites (perf/sector_owner/station_list.rs): it only reads, so a game as shipped has it, too, when
+  -- its log is full (X4LS_LOG_ROWS), and nothing else of `check` with it.
+  for _=1,(owners.check or ticklog.rows=='full') and tick%owners.every==0 and 20 or 0 do
+   row=gate.own_snap(27,tick,tostring(owners.every))
+   if not row or row=='' then break end
+   ticklog.write('SECTOR_OWNER_STATIONS '..row)
+  end
+ end
+ if owners then ticklog.sector_lost(tick,owners) end
+ if not owners or tick==0 or tick%owners.every~=0 then return end
+ local own=tonumber(cfg.slot:sub(2))
+ local started=gate.qpc_us and gate.qpc_us() or 0
+ -- `decides`' sectors from it to `reader`: one name for the reader's hashes (.idx) and the owner's answer
+ local function path(round,decides,reader) return owners.path..tick..'-'..round..'-'..decides..'-'..reader..'.bin' end
+ local function step(op,round,decides,reader)
+  local scope=tostring(gate.own_snap(8,tick,'@'..decides))
+  if (tonumber(scope:match(' sectors=(%d+)')) or 0)>0 then
+   assert(not owners.lane,'a player is in a sector slot '..decides..' decides for: its carry has no way through the net yet')
+   local row,why=gate.own_snap(op,tick,path(round,decides,reader),60000)
+   ticklog.write('SECTOR_OWNER_CARRY tick='..tick..' round='..round..' op='..op..' owner='..decides..' reader='..reader..' '..
+    tostring(row or ('failed='..tostring(why))))
+   assert(row,'sector carry failed at '..tick..' op='..op..' '..tostring(why))
+  end
+  gate.own_snap(8,tick,'-')
+ end
+ local function others(what) for slot=1,owners.clients do if slot~=own then what(slot) end end end
+ for round=1,owners.check and 2 or 1 do
+  others(function(slot) step(5,round,slot,own) end)   -- my hashes of what the others decide for
+  others(function(slot) step(6,round,own,slot) end)   -- my answer to theirs
+  if round==1 then
+   others(function(slot) step(4,round,slot,own) end)   -- their answer taken into my world
+   -- What the ships and stations of these sectors hold and who has booked there (trade/holds.rs): the owner's, too, before
+   -- a script hears of anything.
+   step(17,round,own,'holds')
+   others(function(slot) step(18,round,slot,'holds') end)
+   -- What mission scripts are to hear from these sectors (engine/perf/sector_owner/events.rs): every owner writes its own
+   -- down, then every PC tells all of it, owner by owner. A script that hears looks there, and the sectors are the same
+   -- everywhere in this moment only.
+   step(12,round,own,'events')
+   for slot=1,owners.clients do step(13,round,slot,'events') end
+   -- Then the mission scripts that looked into one of these sectors since the last carry look again (looks.rs).
+   ticklog.write('SECTOR_OWNER_CARRY tick='..tick..' round='..round..' op=16 '..tostring(gate.own_snap(16,tick,'-')))
+  end
+ end
+ ticklog.write('SECTOR_OWNER_DONE tick='..tick..' us='..(gate.qpc_us and gate.qpc_us()-started or 0))
+end
+-- A change of an owned sector that not every PC could do (engine/perf/sector_owner/lacks.rs), or a message or a turn that did
+-- not come whole: the worlds part from there on. That never ends the session. The first one puts the game out of step as an
+-- unequal comparison does: from then on this PC's word of each step (step_report) has its slot in it, so it is no other
+-- PC's, also when all of them count the same loss. The relay's line, the notice and the host's Resync follow by themselves.
+-- A row says what was lost, and again when it is more (owners.lost_rows of them). X4MP_SECTOR_LOST=N: a test stops after N.
+function ticklog.sector_lost(tick,owners)
+ local lost=gate.own_snap(26,tick,'-')
+ if not lost or lost==owners.lost or not lost:find('^lost ') then return end
+ if not owners.lost then ticklog.lost_word='SECTOR_LOST_1:'..tostring(cfg.slot) end
+ owners.lost,owners.lost_rows=lost,(owners.lost_rows or 0)+1
+ if owners.lost_rows<=50 then
+  ticklog.write((owners.lost_rows==1 and 'WARN SECTOR_LOST first tick=' or 'SECTOR_LOST tick=')..tick..' '..lost)
+ end
+end
+-- What an owner tells everybody between two carries (engine/perf/sector_owner/records.rs): with this PC's next input
+-- message, in the section of the hybrid sectors, which cannot run beside it; every PC does it in the step the message
+-- belongs to, the owner too.
+ticklog.sector_records={
+ proposal=function(tick,budget)
+  -- Below 0 when the sections before have filled the message: nothing may be told then, but the step's work is done all the same.
+  local told,why=gate.own_snap(14,tick,tostring(math.max(0,budget)))
+  assert(told,'sector records failed at '..tick..' '..tostring(why))
+  return told~='' and told or nil
+ end,
+ apply=function(tick,inputs)
+  local text=table.concat(inputs,',')
+  if not text:find('%x') then return nil end
+  local row,why=gate.own_snap(15,tick,text)
+  assert(row,'sector records refused at '..tick..' '..tostring(why))
+  -- The ships that crossed out of an owned sector now, and what they are after it: the same row on every PC.
+  local crossed=row:match(' ship=.*')
+  if crossed then ticklog.write('SECTOR_OWNER_CROSSED tick='..tick..crossed) end
+  -- And how some of them flew on this PC till then (own_snap/solvers_of.h): each PC's own.
+  local was=row:match('( was=.-) ship=')
+  if was then ticklog.write('SECTOR_OWNER_WAS tick='..tick..was) end
+  -- Ships this PC did not have when they were to die or to cross: no PC may have such a row alone.
+  local gone=row:match(' gone=%S+')
+  if gone then ticklog.write('SECTOR_OWNER_GONE tick='..tick..gone) end
+  return row:match('done=%d+')
+ end,
+ -- What went into a message counts as told: of one that is thrown away nothing is ever done, so it is lost (sector_lost),
+ -- and the line goes on without it.
+ refused=function(tick,why)
+  ticklog.write('WARN SECTOR_RECORDS no_room tick='..tick..' why='..tostring(why))
+  gate.own_snap(14,tick,'refused')
+ end}
+-- They go before the runtime ID cells, which are cumulative and wait for room: beside a fight's hits those left none for the
+-- records of 120 steps in a row (step 1,300 of a two-player game), without them 14.
+ticklog.sector_order={'pilot','orders','hits','navmesh','octree','mapview','hybrid','ids'}
+function ticklog.sector_section()
+ input_section('hybrid','sector_owner',ticklog.sector_records)
+ if cfg.native_gate_input_priority==nil then X4LAN_NATIVE_INPUTS.set_priority(ticklog.sector_order) end
+end
+if cfg.native_gate_sector_owner then ticklog.sector_section() end
+
 -- What of the pilot receipt stays in the relay's check once the players are apart (sector loading on, for the rest of the
 -- session): only what every PC has and was told. Every field, who has it and how it is told: docs/native/history/short_check.md.
 --   PUIREP_1: step, number and hash of the menu calls all PCs were given. Not the fourth number, what X4 answered to them: a
@@ -15934,6 +16569,7 @@ function ticklog.apart_part(receipt,refs)
  return (calls or '')..';'..(trade and trade:gsub('^UITRADE_1:[^;]*','UITRADE_1:') or '')..';ref='..refs
 end
 stages.step_report=function(s,tick,input_state,pilot_receipt)
+ ticklog.sector_owner(tick)
  -- After this tick's fixture events, so their MD order is fixed relative to the identity steps.
  if X4LAN_LATE then X4LAN_LATE.frame(tick) end   -- a continued game's new players' hulls, before the identity setup
  local identity_state=identity and identity.frame(tick)
@@ -15971,14 +16607,15 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if gate.split_attention_state then sm,ssplit,sbub=gate.split_attention_state() end
  if sm==2 and ssplit==1 and not ticklog.satt_has_split then
   ticklog.satt_part()
-  log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub))
+  -- At once, never with the step's held rows: those are dropped unless it is a status step, and the players part on any step.
+  ticklog.write('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub))
  elseif sm==2 and join_joiner and not ticklog.satt_asked then
   -- Once, at a hot joiner's first step: the session's players were apart before it came, also when nobody is now. The
   -- octrees' part of the join tells it; without it the joiner would check more than the others do, and part at once.
   ticklog.satt_asked=true
   if cfg.native_gate_nav_octree=='agreed' and gate.nav_octree_status and (gate.nav_octree_status() or ''):find(' apart=1',1,true) then
    ticklog.satt_part()
-   log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub)..' from=join')
+   ticklog.write('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub)..' from=join')
   end
  end
  local satt_local=sm==2 and ticklog.satt_has_split==true
@@ -15994,6 +16631,8 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if ticklog.split then ticklog.split('c_nav') end
  if input_state then n=n+1;chunks[n]=input_state;len=len+1+#input_state end
  if parts then parts[7]=len end
+ -- Something is lost here that other PCs have (ticklog.sector_lost): out of step from now on. In the parts it is 'test'.
+ if ticklog.lost_word then n=n+1;chunks[n]=ticklog.lost_word;len=len+1+#ticklog.lost_word end
  -- Test only, a forced desync (native_gate_test_desync = {slot=K, tick=T, world=true|nil, once=true|nil}; D.EXCLUDED, never a session
  -- default): from step T on (only T with once=true), client K's digest carries one more field, naming a desync at T on
  -- every client (the automatic desync report's live proof, docs/NETPLAY.md "Problem reports"). world=true also signals
@@ -16136,8 +16775,9 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if profile then profile.mark('capture') end
  local digest_fn=gate.sha256 or X4LAN_SHA256.digest
  local hash
- if satt_local then
-  -- Bubble-aware relay digest: active only once players have genuinely split into disjoint bubbles (ssplit==1).
+ if satt_local or ticklog.collecting then
+  -- Bubble-aware relay digest: active only once players have genuinely split into disjoint bubbles (ssplit==1), and while
+  -- a resync takes the sectors together (ticklog.sector_saves). The parts' rows (DIGEST_PARTS) name every part all the same.
   -- Keeps global galaxy invariants (identity + inputs + the menu calls all PCs were given: ticklog.apart_part
   -- + forced test marker) strictly lockstep-verified while allowing per-bubble HA physics/navmesh to differ.
   local shared=ticklog.satt_shared
@@ -16147,6 +16787,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
   local forced=cfg.native_gate_test_desync
   if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
    and (not forced.once or tick==tonumber(forced.tick)) then sn=5;shared[5]='TEST_DESYNC_1' end
+  if ticklog.lost_word then sn=sn+1;shared[sn]=ticklog.lost_word end
   hash=digest_fn(table.concat(shared,'|',1,sn))
  else
   hash=digest_fn(data)
@@ -16914,7 +17555,7 @@ function mp_menu.save_again(slot,tick)
  local kind,st=mp_menu.split_now()
  local first=kind=='apart' and type(st.apart)=='table' and tonumber(st.apart.start) or nil
  local ok,asked=false,false
- if type(ticklog)=='table' and ticklog.desync_save then ok,asked=pcall(ticklog.desync_save,first or tick,tick,not first and 'resync' or nil) end
+ if type(ticklog)=='table' and ticklog.desync_save then ok,asked=pcall(ticklog.desync_save,first or tick,tick,first and 'apart' or 'resync') end
  local write=type(ticklog)=='table' and ticklog.write or log
  if ok and asked==true then
   write('RESYNC_PRESSED slot='..tostring(slot)..' insync='..tostring(not first)..' at='..tostring(tick)..' again='..tostring(n))
@@ -16930,6 +17571,7 @@ function mp_menu.resync_watch(slot,tick)
   local before=r.word
   r.word=word
   X4LAN_RESYNC_WORD=word   -- (global: the desync save's notice, earlier in the chunk: a restart under way or not)
+  if word then X4LAN_RESYNC_OFF=nil end   -- (why the game itself called a resync off: ticklog.sectors_off)
   log('RESYNC_WORD slot='..tostring(slot)..' word='..tostring(word or '-')..' at='..tostring(tick))
   if word=='1' and X4LAN_CHAT and X4LAN_CHAT.restart_said and X4LAN_CHAT.restart_said() then
    log('RESYNC_NOTICE_LEFT_OUT slot='..tostring(slot)..' why=restart_line')   -- the host's /restart line said it (native_gate_chat.lua)
@@ -16937,8 +17579,13 @@ function mp_menu.resync_watch(slot,tick)
    mp_menu.resync_notice(mp_menu.inplace_words('Resync: the game is saved and restarted for everyone, about 4 minutes. X4 closes and comes back by itself.'))
   elseif word==nil and before=='1' then
    r.called_off=true
-   local view=X4LAN_SYNCVIEW
-   mp_menu.resync_notice(type(view)=='table' and tonumber(view.out_first) and mp_menu.split_now()=='apart' and 'The restart was called off: the game goes on out of sync.'
+   -- (25 Dec: the press of a game in sync counted as the save of a split; the game parted 29 steps after its call-off and
+   -- nobody asked for one)
+   local w=mp_menu.watch
+   if w and w.pressed_in_sync then w.desync_asked,w.pressed_in_sync=nil,nil end
+   local view,off=X4LAN_SYNCVIEW,X4LAN_RESYNC_OFF
+   X4LAN_RESYNC_OFF=nil
+   mp_menu.resync_notice(off or type(view)=='table' and tonumber(view.out_first) and mp_menu.split_now()=='apart' and 'The restart was called off: the game goes on out of sync.'
     or 'The restart was called off: the game goes on.')
   end
  end
@@ -17318,9 +17965,10 @@ if X4LAN_RESYNC_UI==nil then
    local asked=false
    if type(ticklog)=='table' and ticklog.desync_save then
     -- (in sync, the host's resync as a way out of a stuck game or a long session's: the save's notice says resync)
-    local oka,done=pcall(ticklog.desync_save,first or tick,tick,not first and 'resync' or nil)
+    local oka,done=pcall(ticklog.desync_save,first or tick,tick,first and 'apart' or 'resync')
     asked=oka and done==true
    end
+   if w then w.pressed_in_sync=asked and not first and not prior or nil end   -- (called off, a later split asks its own save)
    if not asked then
     if w then w.desync_asked=prior end
     if restart then
@@ -18859,6 +19507,13 @@ function ticklog.step()
      ticklog.try(row_cursors.stop_navmesh_post, (tonumber(status.boot_phase) or 0) >= 3, true)
    end
    if gate.pilot_why then pcall(function() local why=gate.pilot_why();if why then log('PILOT_STOP_WHY '..why) end end) end
+   -- An owner's records that stop a session are counted here: the last row before it may be sixty steps old.
+   ticklog.try(function()
+    local pe_stop=ticklog.perf_engine_row()
+    local pr_stop=ticklog.perf_rest_row(pe_stop)
+    if pr_stop then log('PERF_ENGINE_STOP '..pe_stop);log('PERF_REST_STOP '..pr_stop) end
+    ticklog.perf_owner_stop(pe_stop)
+   end)
    if cfg.native_gate_render_rng_split then ticklog.try(function() log('RENDER_RNG_SPLIT_STOP '..tostring(gate.render_rng_split_status())) end) end
    if cfg.native_gate_spline_join_all and gate.spline_join_all_status then ticklog.try(function() log('SPLINE_JOIN_ALL_STOP '..tostring(gate.spline_join_all_status())) end) end
    if cfg.native_gate_ui_guard then ticklog.try(function() log('UI_GUARD_STOP '..tostring(gate.ui_guard_status())) end) end

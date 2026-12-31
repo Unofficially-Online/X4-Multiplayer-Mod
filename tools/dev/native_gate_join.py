@@ -286,10 +286,11 @@ FLIGHT_STATE, FLIGHT_SEGMENTS, FLIGHT_PAIRS, FLIGHT_PAIRS_PER, FLIGHT_BEZIER_AT 
 FLIGHT_RANGES = ((0x20, 0x40), (0x68, 0x78), (0xe8, 4), (0x120, 0xc), (0x130, 4))
 # Version 6 (session/join/join.h join_agent_rec): one per FLIGHT record, same portable IDs and order. The 18 words at AGENT_VALUE_AT,
 # the 10 bytes at AGENT_FLAG_AT (+ 2 zero), the waypoint, pending, group member and formation lengths, the updates since the Agent
-# waits for a transition (+0xf6c; the last flag), then the 6 words at AGENT_MADE_AT: its limits when X4 made it.
-AGENT = struct.Struct('<Q18I12sHHHHI6I')
-AGENT_OLDER = struct.Struct('<Q18I12sHHHHI')   # hosts before the 6 words; their digest is over these bytes
-AGENT_MADE_AT = (0x4e0, 0x4e4, 0x4e8, 0x4ec, 0x510, 0x514)
+# waits for a transition (+0xf6c; the last flag), then the 10 words at AGENT_MADE_AT: its limits when X4 made it.
+AGENT = struct.Struct('<Q18I12sHHHHI10I')
+# Hosts before those words, and hosts with the first 6 of them alone; their digest is over these bytes
+AGENT_OLDER = (struct.Struct('<Q18I12sHHHHI'), struct.Struct('<Q18I12sHHHHI6I'))
+AGENT_MADE_AT = (0x4e0, 0x4e4, 0x4e8, 0x4ec, 0x510, 0x514, 0x4f8, 0x4fc, 0x500, 0x50c)
 AGENT_VALUE_AT = (0x340, 0x344, 0x348, 0x34c, 0x358, 0x35c, 0x360, 0x364, 0x36c, 0x38c, 0x390, 0x4c8, 0x4d8, 0x504, 0x518, 0x51c, 0x520,
                   0xf34)
 AGENT_FLAG_AT = (0x4d0, 0x4d1, 0x4d2, 0x4d3, 0xf33, 0xf5e, 0xf5f, 0xf77, 0xf79, 0xf7a)
@@ -378,6 +379,9 @@ STEER_CLASSES = {0x2c4edc0: ((0x10, 2, 0), (0x18, 1, 0)),                       
                  0x2c4df30: ((0x10, 2, 0),)}                                                       # UndockBehaviour
 
 
+# A server serves the joins of older hosts too, whose packages have this version and shorter records of these sections (0.29.1
+# and older: AGTT without how a script told a ship to fly). The two X4 of one join are of one build and ask for the full length.
+OLDER_SIZES = {SEC_AGTT: 32}
 STEER_OLDER_TAIL = {0x2c4d048: 2}              # 0.29.0.3 and older carried two bytes more of this kind
 
 
@@ -473,7 +477,9 @@ LDC = struct.Struct('<Q113sB6x')   # LDC: the fields of a controller that flies 
 NAVT = struct.Struct('<Q30I')     # NAVT: a navigation controller's bank vectors +0x60..+0xaf, x, y, z lanes, two banks by role
 NMESH = struct.Struct('<Q')       # NMESH: the nav mesh receipt, its build count, then the folded terms (sorted, each once)
 NOCT = struct.Struct('<QQQQIBBBB')   # NOCT: the octree index table: a, b, c, d, class, flag, kind (0 head, 1 entry, 2 hidden, 3 shown), agreed, shown
-AGTT = struct.Struct('<QQQQ')        # AGTT: per AGENT record, the Agent's times +0x658, +0xf40, +0xf38 (the doubles' bits)
+AGTT = struct.Struct('<QQQQI12s')    # AGTT: per AGENT record, the Agent's times +0x658, +0xf40, +0xf38 (the doubles' bits), how a script told
+#                                      it to fly: the word +0xf68, the bytes +0xf32, +0xf78, +0xf59..+0xf5b, the rest 0
+AGTT_WAY = 5
 AGCB = struct.Struct('<Q1024s')      # AGCB: command and probes, by role if header flags & 2
 PBNK = struct.Struct('<QII'+NAV_BANK*2+'30I')   # PBNK: a pilot slot ship's Agent's banks by role (NAV's fields, NAVT's vectors)
 PEND = struct.Struct('<QII')         # PEND: a component's nonzero pending view cache flags (+0x1e0), padding
@@ -539,7 +545,7 @@ SMOV = struct.Struct('<Q64s')   # SMOV: a drifting wreck's part: its static move
 HWCF = struct.Struct('<QHHI')   # HWCF: a highway's access point: highway, index, the list's count, fraction (float bits)
 assert HWCF.size == 16
 HWCF_MAX = 256
-assert ANIL.size == 32 and ANIS.size == 136 and CUEI.size == 16 and FOBJ.size == 32 and SRCS.size == 40 and UNDK.size == 224 and LSTN.size == 40 and ARES.size == 224 and WARP.size == 88 and CONN.size == 32 and RESV.size == 144 and SPLM.size == 1264 and SPLME.size == 192 and GRAVN.size == 32 and GRAVP.size == 80 and GRAVQ.size == 48 and JOBE.size == 128 and EVQT.size == 32 and GRAVD.size == 24 and VIEWK.size == 24 and VIEWKC.size == 24 and VIEWF.size == 24 and VIEWP.size == 72 and SHOOT.size == 104 and ATTK.size == 48 and LIVEF.size == 16 and SPEC.size == 40 and NAVC.size == 104 and JOBS.size == 24 and GONE.size == 8 and BODY.size == 208 and BUPD.size == 16 and LDC.size == 128 and NAVT.size == 128 and NMESH.size == 8 and NOCT.size == 40 and AGTT.size == 32 and AGCB.size == 1032 and PBNK.size == 376 and PEND.size == 16 and GRAVB.size == 24 and VIEWL.size == 16 and IKV.size == 40 and RCNT.size == 16 and ECOS.size == 24 and SHPW.size == 56 and TRDN.size == 16 and NPCA.size == 64 and JOBG.size == 16 and CODE.size == 8 and ENGR.size == 40 and SHGR.size == 40 and BNDS.size == 216 and OMGS.size == 8776
+assert ANIL.size == 32 and ANIS.size == 136 and CUEI.size == 16 and FOBJ.size == 32 and SRCS.size == 40 and UNDK.size == 224 and LSTN.size == 40 and ARES.size == 224 and WARP.size == 88 and CONN.size == 32 and RESV.size == 144 and SPLM.size == 1264 and SPLME.size == 192 and GRAVN.size == 32 and GRAVP.size == 80 and GRAVQ.size == 48 and JOBE.size == 128 and EVQT.size == 32 and GRAVD.size == 24 and VIEWK.size == 24 and VIEWKC.size == 24 and VIEWF.size == 24 and VIEWP.size == 72 and SHOOT.size == 104 and ATTK.size == 48 and LIVEF.size == 16 and SPEC.size == 40 and NAVC.size == 104 and JOBS.size == 24 and GONE.size == 8 and BODY.size == 208 and BUPD.size == 16 and LDC.size == 128 and NAVT.size == 128 and NMESH.size == 8 and NOCT.size == 40 and AGTT.size == 48 and AGCB.size == 1032 and PBNK.size == 376 and PEND.size == 16 and GRAVB.size == 24 and VIEWL.size == 16 and IKV.size == 40 and RCNT.size == 16 and ECOS.size == 24 and SHPW.size == 56 and TRDN.size == 16 and NPCA.size == 64 and JOBG.size == 16 and CODE.size == 8 and ENGR.size == 40 and SHGR.size == 40 and BNDS.size == 216 and OMGS.size == 8776
 RECORDS = {SEC_IDS: IDS, SEC_CTX: CTX, SEC_WAKE: WAKE, SEC_WAKEVEC: WAKEVEC, SEC_MDHEAP: MDHEAP, SEC_HEALTH: HEALTH, SEC_POSE: POSE,
            SEC_SHIELD: SHIELD, SEC_NAV: NAV, SEC_ATTN: ATTN, SEC_KEYS: KEYS, SEC_PATH: PATH, SEC_REGION: REGION,
            SEC_FLIGHT: FLIGHT, SEC_SPLINE: SPLINE, SEC_AGENT: AGENT, SEC_ROUTE: ROUTE, SEC_PARAM: PARAM, SEC_DOCK: DOCK,
@@ -562,7 +568,7 @@ assert (IDS.size, CTX.size, WAKE.size, WAKEVEC.size, MDHEAP.size, HEALTH.size, P
 assert (SHIELD.size, NAV.size, ATTN.size, KEYS.size) == (40, 280, 24, 16)
 assert (PATH.size, REGION.size) == (32, 32)
 assert (FLIGHT.size, SPLINE.size) == (232, 176) and sum(n for _, n in FLIGHT_RANGES) == FLIGHT_STATE
-assert AGENT.size == 128 and AGENT_OLDER.size == 104 and ROUTE.size == 232
+assert AGENT.size == 144 and [older.size for older in AGENT_OLDER] == [104, 128] and ROUTE.size == 232
 assert PARAM.size == 1168 and DOCK.size == 200
 assert STEER.size == 832
 
@@ -1039,8 +1045,11 @@ def _records(kind, payload, count):
             raise JoinError(f'{SECTION_NAMES[kind]}_shape')
         return lines
     shape = RECORDS[kind]
-    if kind == SEC_AGENT and count and len(payload) == count*AGENT_OLDER.size:   # an older host's: 6 words fewer a record
-        shape = AGENT_OLDER
+    if kind == SEC_AGENT and count:   # an older host's: fewer words a record
+        shape = next((older for older in AGENT_OLDER if len(payload) == count*older.size), shape)
+    size = OLDER_SIZES.get(kind)
+    if size and count and len(payload) == count*size:   # an older host's: what it did not know reads as 0
+        payload = b''.join(payload[i*size:(i+1)*size]+bytes(shape.size-size) for i in range(count))
     if len(payload) != count*shape.size:
         raise JoinError(f'{SECTION_NAMES[kind]}_shape')
     return [shape.unpack_from(payload, i*shape.size) for i in range(count)]
@@ -1217,7 +1226,7 @@ def read_package(data):
         raise JoinError('noct_shape')
     agtt = sections.get('agtt', [])
     if version >= 13 and agtt and (len(agtt) != len(sections.get('agent', [])) or
-                                   any(r[0] != a[0] for r, a in zip(agtt, sections.get('agent', [])))):
+                                   any(r[0] != a[0] or any(r[5][AGTT_WAY:]) for r, a in zip(agtt, sections.get('agent', [])))):
         raise JoinError('agtt_shape')
     if version >= 13 and any(not r[0] or (i and sections['agcb'][i-1][0] >= r[0]) for i, r in enumerate(sections.get('agcb', []))):
         raise JoinError('agcb_shape')
@@ -1406,8 +1415,8 @@ def portable_text(sections):
     if 'health' in sections:                   # version 2 (and later): the world side table, one line per section
         for name, shape in world:
             records = sections.get(name, [])
-            if name == 'agent' and records and len(records[0]) == len(AGENT_OLDER.unpack(bytes(AGENT_OLDER.size))):
-                shape = AGENT_OLDER
+            if name == 'agent' and records:
+                shape = next((older for older in AGENT_OLDER if len(records[0]) == len(older.unpack(bytes(older.size)))), shape)
             digest = hashlib.sha256(b''.join(shape.pack(*r) for r in records)).hexdigest()
             lines.append(f'{name.upper()}|{len(records)}|{digest}')
     if 'solver' in sections:                   # version 10: which Agents hold a solver and under which model; not its bytes, not BULLET

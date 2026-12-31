@@ -230,6 +230,9 @@ fn launch(object: Address, mode: u32, start: u64, next: bool, shared: bool) -> O
     if other && !pipe_hud::requested() {
         return None;
     }
+    if !crate::perf::helpers::allow_queue() {
+        return None; // 0 pool threads (<= 3 CPUs): never queue so (d)-(f) never see a QUEUED job
+    }
     let guarded = mode >= 4;
     let mode = base(mode);
     let picture = LAST.get()?;
@@ -334,6 +337,9 @@ pub(super) fn run(object: Address) {
 /// `X4MP_PIPE_HUD`: the probe's step first, here; then X4's UI move, on the helper or here.
 fn run_apart(object: Address, mode: u32) {
     let apart = pipe_hud::probe_first(calls_capture::step_first);
+    if apart && ordinary() {
+        calls_capture::outside_ui(crate::perf::step_window::behind_step);
+    }
     if apart && ordinary() && rest::menus() {
         pipe_hud::cameras::ensure(); // the pictures rest with the menus
         calls_capture::leave_out();
@@ -404,17 +410,64 @@ pub(crate) fn beside_camera(object: Address, may: bool) -> bool {
     sent
 }
 
-/// The wall's early join: the simulation needs what the running UI move holds.
+/// The wall's early join: simulation hit the frozen-copy wall; wait only, never run UI inline here.
 extern "C" fn join_early() {
-    drain_if_pending();
+    drain_mid_operation();
+}
+
+/// Pending job owned by the calling thread, if any.
+fn pending_job_here() -> Option<Pending> {
+    let owner = OWNER.load(Acquire);
+    if owner != 0 && owner == os::thread_id() { PENDING.get() } else { None }
 }
 
 /// Join exactly once and return UI ownership before any following admission.
-fn finish(job: Pending, missed: bool) {
+/// `allow_inline` is `true` ONLY at normal joins (a)/(b)/(c)/slot 10 and `false` at mid-joins (d)-(f).
+fn finish(job: Pending, missed: bool, allow_inline: bool) {
     pipe_hud::cameras::walk_stands();
     let join = os::now_ns();
+    // Determinism: UI move is client-local presentation with pipe_events replay at this fixed join, so inline
+    // execution when unclaimed produces the same simulation state as helper execution.
+    if allow_inline
+        && crate::perf::helpers::inline_take_on()
+        && let Some((context, object, hud)) = worker::take()
+    {
+        events::arm(false);
+        pose_guard::open(pose_guard::User::UiMove, false);
+        PENDING.set(None);
+        take_back();
+        OWNER.store(0, Release);
+        crate::perf::helpers::record_taken_ui();
+        let mut span = None;
+        // Release pipe_events::LOCK before running inline UI move and its posts to avoid self-deadlock.
+        pipe_events::unlocked(|| {
+            let block = x4::tls::x4_block();
+            if pipe_hud::requested() {
+                c_api::pres_ui_mine();
+                span = Some(timing::measure(false, || {
+                    pipe_events::helper(Lane::Hud, || context.run_inline(block, object, hud, true))
+                }));
+                c_api::ui_depth_enter();
+                pipe_hud::applied(pipe_events::apply(Lane::Hud));
+                c_api::ui_depth_leave();
+                c_api::pres_ui_back();
+                c_api::pres_ui_unshare(i32::from(job.shared));
+            } else {
+                crate::perf::background::window::before_serial_ui();
+                span = Some(timing::measure(false, || context.run_inline(block, object, hud, false)));
+            }
+        });
+        if let Some(span) = span {
+            timing::taken(span, job.start, job.sent, job.early, missed);
+        }
+        if RETIRING.load(Acquire) {
+            restore();
+        }
+        return;
+    }
     let mut result = None;
-    pipe_copy::wall::lend(|| result = worker::wait());
+    pipe_events::unlocked(|| pipe_copy::wall::lend(|| result = worker::wait()));
+    crate::perf::helpers::record_wait_ui(os::now_ns().saturating_sub(join));
     events::arm(false);
     pose_guard::open(pose_guard::User::UiMove, false);
     PENDING.set(None);
@@ -442,22 +495,28 @@ fn finish(job: Pending, missed: bool) {
 
 /// Reentry on the helper is part of the current Move. A second Move on its issuer must wait.
 pub(super) fn before_move() {
-    let owner = OWNER.load(Acquire);
-    if owner != 0
-        && owner == os::thread_id()
-        && let Some(job) = PENDING.get()
-    {
-        finish(job, !job.next);
+    if let Some(job) = pending_job_here() {
+        finish(job, !job.next, true);
     }
 }
 
-/// The caller is the MoveWorker and a job of its own is out.
+/// The caller is the MoveWorker and a job of its own is out on the helper.
 pub(crate) fn pending_here() -> bool {
-    let owner = OWNER.load(Acquire);
-    owner != 0 && owner == os::thread_id() && PENDING.get().is_some()
+    pending_job_here().is_some()
 }
 
-/// Drain any stale pending UI helper job on the MoveWorker before a bank swap (Mode 6 safety fence).
+/// Mid-operation join ((d) ui_delivery, (e) pilot_slots/scope, (f) hud_thread.h, pipe_copy wall):
+/// always waits cleanly (`allow_inline = false`) with `pipe_events::LOCK` released, never steals inline.
+pub(crate) fn drain_mid_operation() {
+    if !enabled() {
+        return;
+    }
+    if let Some(job) = pending_job_here() {
+        finish(job, !job.next, false);
+    }
+}
+
+/// Drain any pending UI helper job on the MoveWorker at a normal join (a)/(b)/(c).
 pub(crate) fn drain_if_pending() {
     if enabled() {
         before_move();
@@ -495,10 +554,10 @@ pub(crate) fn picture(object: usize, hook: Address, ready: bool, render: impl Fn
     if let Some(job) = PENDING.get() {
         let (early, missed) = early_join(job, object, tick, ready);
         if early {
-            finish(job, missed);
+            finish(job, missed, true);
             render();
         } else {
-            guard::finally(render, || finish(job, false));
+            guard::finally(render, || finish(job, false, true));
         }
     } else {
         render();

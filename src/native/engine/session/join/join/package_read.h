@@ -52,6 +52,18 @@ static int join_text_take(join_tables *t, const char *name, size_t record, void 
     }
     return 1;
 }
+#ifdef X4_RUST_BRIDGE /* perf/sector_owner/one_sum.rs */
+extern int32_t x4sown_one_sum_holds(const unsigned char *data, size_t length, const unsigned char *own);
+#else
+static int32_t x4sown_one_sum_holds(const unsigned char *data, size_t length, const unsigned char *own) {
+    (void)data, (void)length, (void)own;
+    return 0;
+}
+#endif
+/* Whether the package has one sum and no hashes (join_package_build_own). */
+static int join_package_has_one_sum(const unsigned char *data, size_t size) {
+    return size >= 8 && !memcmp(data, "X4MPOS01", 8);
+}
 /* ROWS, word by word: by ship and place, each once, whole. */
 static int join_rows_whole(const uint64_t *words, uint32_t n) {
     uint64_t ship = 0, place = 0;
@@ -224,18 +236,27 @@ static int join_heat_merge(join_tables *t, const join_attk_rec *heat, uint32_t n
     t->nattk = i + k;
     return 1;
 }
-/* Every hash, every record shape, the portable digest; 0 with *why set. */
-static int join_package_parse(const unsigned char *data, size_t size, join_tables *t, const char **why) {
+/* Every hash (or the one sum), every record shape, the portable digest; 0 with *why set. */
+static int join_package_read(const unsigned char *data, size_t size, join_tables *t, const char **why) {
+    const int one_sum = join_package_has_one_sum(data, size);
+    const size_t tail = one_sum ? 16 : 32;
     memset(t, 0, sizeof(*t));
     *why = "package_length";
-    if (size < 96 + 32) {
+    if (size < 96 + tail) {
         return 0;
     }
     unsigned char sha[32];
-    lockstep_sha256(data, size - 32, sha);
-    *why = "package_sha";
-    if (memcmp(sha, data + size - 32, 32)) {
-        return 0;
+    if (one_sum) {
+        *why = "package_sum";
+        if (!x4sown_one_sum_holds(data, size - tail, data + size - tail)) {
+            return 0;
+        }
+    } else {
+        lockstep_sha256(data, size - tail, sha);
+        *why = "package_sha";
+        if (memcmp(sha, data + size - tail, 32)) {
+            return 0;
+        }
     }
     uint32_t version, count, slot, flags;
     uint64_t tick, game, real, reserved;
@@ -248,7 +269,7 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     memcpy(&slot, data + 80, 4);
     memcpy(&flags, data + 84, 4);
     memcpy(&reserved, data + 88, 8);
-    if (memcmp(data, "X4MPJN01", 8) || version < 1 || version > JOIN_PACKAGE_VERSION || reserved ||
+    if ((!one_sum && memcmp(data, "X4MPJN01", 8)) || version < 1 || version > JOIN_PACKAGE_VERSION || reserved ||
         count > 105) {
         return 0;
     }
@@ -269,7 +290,7 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
                           : version >= 3  ? JOIN_SEC_KEYS
                           : version >= 2  ? JOIN_SEC_POSE
                                           : JOIN_SEC_LUA;
-    size_t at = 96, end = size - 32;
+    size_t at = 96, end = size - tail;
     unsigned __int128 seen = 0; /* 128 bits: the section kinds pass 64 */
     for (uint32_t s = 0; s < count; s++) {
         uint32_t kind, n;
@@ -287,10 +308,12 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
         }
         seen |= (unsigned __int128)1 << kind;
         const unsigned char *payload = data + at + 48;
-        lockstep_sha256(payload, (size_t)bytes, sha);
-        if (memcmp(sha, data + at + 16, 32)) {
-            *why = "section_sha";
-            return 0;
+        if (!one_sum) {
+            lockstep_sha256(payload, (size_t)bytes, sha);
+            if (memcmp(sha, data + at + 16, 32)) {
+                *why = "section_sha";
+                return 0;
+            }
         }
         static const size_t sizes[] = {0,
                                        sizeof(join_gate_rec),
@@ -1236,7 +1259,11 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
             return 0;
         }
         for (uint32_t i = 0; i < t->nagtt; i++) {
-            if (t->agtt[i].portable != t->agent[i].portable) {
+            unsigned char other = 0;
+            for (uint32_t k = JOIN_AGTT_WAY; k < JOIN_AGTT_FLAGS; k++) {
+                other |= t->agtt[i].flag[k];
+            }
+            if (t->agtt[i].portable != t->agent[i].portable || other) {
                 *why = "agtt_shape";
                 return 0;
             }
@@ -1727,10 +1754,23 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     }
     unsigned char portable[16];
     *why = "portable_digest";
-    if (!join_portable(t, portable) || memcmp(portable, t->gate.portable, 16)) {
+    if (!one_sum && (!join_portable(t, portable) || memcmp(portable, t->gate.portable, 16))) {
         return 0;
     }
     *why = "ok";
     return 1;
+}
+/* A join's package: one with one sum is none. */
+static int join_package_parse(const unsigned char *data, size_t size, join_tables *t, const char **why) {
+    if (join_package_has_one_sum(data, size)) {
+        memset(t, 0, sizeof(*t));
+        *why = "package_own";
+        return 0;
+    }
+    return join_package_read(data, size, t, why);
+}
+/* A package another PC of this game made for these steps, with hashes or with one sum. */
+static int join_package_parse_own(const unsigned char *data, size_t size, join_tables *t, const char **why) {
+    return join_package_read(data, size, t, why);
 }
 #endif /* X4MP_RUST_JOIN */

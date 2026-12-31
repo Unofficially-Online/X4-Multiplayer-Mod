@@ -370,8 +370,8 @@ const BREAKUP_STEP: [Number; 4] = [
     (c"breakup_lost", c_api::breakup_lost_c),
 ];
 
-/// gate.poll([mode]): the counters and many modules' state as one table; nil off the UI thread.
-/// `'step'` in a running session gives the few live fields of a tick; else the full table.
+/// gate.poll([mode]): the counters and many modules' state as one table; nil off the UI thread. `'step'` while a
+/// session is active: only the ~23 fields a step needs, without the module counters and the 6 KB of text.
 pub fn poll(lua: &mut Lua) -> i32 {
     let mut s = GateStats::default();
     if c_api::poll_c(&mut s) == 0 {

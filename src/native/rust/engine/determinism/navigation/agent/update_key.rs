@@ -2,11 +2,12 @@
 //! back after in a __finally, nested agents continuing actor_all's stream (agent_execute).
 use x4::c::{Opaque, Word};
 use x4::guard::{self, Flow};
-use x4::{Ordering, gate, os};
+use x4::{Ordering, os};
 
 use super::c_api;
 use super::state::STATE;
 use super::types::{AgentFn, DOMAIN, Sample};
+use crate::perf::pipe_path::early;
 
 /// Run X4's update `original` for fixture actor `actor` (1-based), recording into `sample`. `rng` is the
 /// thread's random word (None: C's NULL; then nothing is seeded); agent_full runs every update full.
@@ -28,7 +29,7 @@ pub fn execute(
     guard::finally_flow(
         || {
             if restore_rng && let Some(word) = rng {
-                word.set(c_api::actor_seed(DOMAIN, gate::tick(), actor, 0, sample.calls.get(), 0));
+                word.set(c_api::actor_seed(DOMAIN, early::tick(), actor, 0, sample.calls.get(), 0));
             }
             sample.rng_before.set(rng.map_or(0, Word::get));
             original(agent, commands, dt, time, if STATE.patch.full.is_set() { 0 } else { cheap });

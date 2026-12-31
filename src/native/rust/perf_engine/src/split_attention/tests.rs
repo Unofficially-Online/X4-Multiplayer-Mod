@@ -15,7 +15,7 @@ use super::{
     SPLIT_HOLD_TICKS, SPLIT_RADIUS_M, STRIDE_EMPTY_4X, STRIDE_EVERY_TICK, STRIDE_QUIET_2X, SectorLoad,
     ShardError, ShardTopology, WareShardDelta, configure_planner, decode_ack, decode_economy_digest,
     decode_transfer_frame, encode_ack, encode_economy_digest, encode_puppet_frame, encode_transfer_frame,
-    evict_puppet_sector, fields, in_local_bubble, mode, on_step, pack_quat, parse_mode, plan_step,
+    evict_puppet_sector, fields, in_local_bubble, mode, mode_of, on_step, pack_quat, parse_mode, plan_step,
     puppet_table_digest, receive_puppet_frame, restore, set_mode, should_tick_oos_sector, unpack_quat,
     update_player, would_split_count,
 };
@@ -39,6 +39,20 @@ fn sample_delta(rid: u64, sector_id: u32, idx: usize) -> PuppetEntityDelta {
         shield_pct: (95u8).saturating_sub((idx as u8) * 4),
         order_tag: if idx.is_multiple_of(2) { ORDER_ATTACK } else { ORDER_MOVE },
         flags: ENTITY_FLAG_ALIVE | ENTITY_FLAG_FIRING | ENTITY_FLAG_BOOSTING,
+    }
+}
+
+/// By the rule `far` sector loading is off and by `near` on, whatever its switch says; by any other text it is what the
+/// switch says.
+#[test]
+fn owners_that_change_work_every_players_place_alike() {
+    for loading in [&b""[..], b"0", b"1", b"2"] {
+        assert_eq!((mode_of(loading, b"far"), mode_of(loading, b"far@900")), (MODE_OFF, MODE_OFF));
+        assert_eq!((mode_of(loading, b"near"), mode_of(loading, b"near@900")), (MODE_ACTIVE, MODE_ACTIVE));
+    }
+    for owners in [&b""[..], b"0", b"all", b"all@600", b"494953:1@600", b"farther", b"nearer"] {
+        let modes = [&b""[..], b"0", b"1", b"2", b"3", b"on", b"-"].map(|loading| mode_of(loading, owners));
+        assert_eq!(modes, [MODE_ACTIVE, MODE_OFF, MODE_OBSERVE, MODE_ACTIVE, MODE_OFF, MODE_OFF, MODE_OFF]);
     }
 }
 

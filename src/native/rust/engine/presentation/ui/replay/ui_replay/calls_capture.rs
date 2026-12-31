@@ -280,6 +280,14 @@ pub(super) fn step_first() -> bool {
     guard::finally(super::step_driver::step_first, || super::ui_scope::leave(scope))
 }
 
+/// `work` of the step itself between the probe's step and X4's UI move: outside the entry's depth.
+pub(super) fn outside_ui(work: fn()) {
+    preview_boundary(c_api::ui_depth_leave(), false, preview_counters);
+    guard::finally(work, || {
+        preview_boundary(c_api::ui_depth_enter(), true, preview_counters);
+    });
+}
+
 /// X4's UI move; what its menus ask of a container's needs lies in copies of their own until it ends.
 fn x4_move(object: Address, outer: bool) {
     if !outer {
@@ -301,7 +309,9 @@ pub(super) fn move_body(object: Address, outer: bool) {
         || {
             let skipped = driver && super::step_driver::skip_move();
             if !skipped {
-                crate::perf::pipe_copy::around(outer, object, || x4_move(object, outer));
+                crate::perf::pipe_copy::around(outer, object, || {
+                    crate::perf::map_profile::around(outer, || x4_move(object, outer))
+                });
             }
             if driver {
                 super::step_driver::finish(skipped);

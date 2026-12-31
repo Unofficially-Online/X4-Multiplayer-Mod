@@ -6,6 +6,7 @@ use x4::facts::Global;
 use super::state::STATE;
 use super::types::{FootState, HASH_DOMAIN, HASH_PRIME, NEGATIVE_ZERO_BITS};
 use super::{at, base, canonical_player};
+use crate::perf::sector_owner::compared;
 
 /// The bank's size in bytes.
 pub const BANK_BYTES: usize = walking_bank::proposed::SIZE as usize;
@@ -118,9 +119,15 @@ pub fn bank_hash() -> u64 {
     bank_hash_of(bank, player_flag)
 }
 
+/// The state the receipt names: where one PC alone moves slot 1 (`apart`), its ship lands and starts there some steps before
+/// it does on the others (perf/sector_owner/moors.rs), so in its seat is in its seat, in a dock or not.
+fn told_state(state: FootState, apart: bool) -> FootState {
+    if apart && state == FootState::DOCKED { FootState::SEATED } else { state }
+}
+
 /// The tick's receipt part after the replay: hashed while slot 1 walks or its context is on (pfoot_frame).
 pub fn frame() {
-    let state = STATE.state.get();
+    let state = told_state(STATE.state.get(), compared::is_apart(1));
     let on = STATE.on.is_set();
     let flag = (state.value() & 3) | if on { 4 } else { 0 } | if state == FootState::POST { 8 } else { 0 };
     STATE.frame_flag.set(flag as u8);
@@ -131,7 +138,19 @@ pub fn frame() {
 mod tests {
     use x4::data::walking_bank;
 
-    use super::{BANK_BYTES, bank_clear_own, bank_hash_of, bank_offset, canonicalize_bank_bytes};
+    use super::{
+        BANK_BYTES, FootState, bank_clear_own, bank_hash_of, bank_offset, canonicalize_bank_bytes, told_state,
+    };
+
+    /// THE FAULT: player 1 took off alone, and until the other PC heard of it the check had docked there and seated here. Who
+    /// is out of the seat is told as ever, and in a world all PCs share so is the dock.
+    #[test]
+    fn a_dock_is_not_told_where_one_pc_moves_the_player() {
+        let all =
+            [FootState::SEATED, FootState::LEAVING, FootState::WALKING, FootState::DOCKED, FootState::POST];
+        assert!(all.iter().all(|&own| told_state(own, false) == own));
+        assert_eq!(all.map(|own| told_state(own, true)), [all[0], all[1], all[2], all[0], all[4]]);
+    }
 
     /// Variant A (stale global across in-place resync): clients starting with FIRST_PERSON=0 vs 1 converge
     /// to identical non-local walking bank bytes and identical bank_hash after canonicalization.

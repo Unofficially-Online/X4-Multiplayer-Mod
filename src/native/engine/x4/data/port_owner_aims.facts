@@ -1,0 +1,13 @@
+# What a gun aims with, when a sector or a ship is handed over (session/own_snap/aims_of.h): X4's makers of the two kinds of
+# controllers, how a gun gets one, and how a ship gets the lists of what its guns may shoot at. Read in the 9.00 image.
+
+class gun_controller
+function make  0x7e5620  pin=0  status=proposed  -- (memory, target**, flag, cone): a controller for one target, which it counts itself; no target is allowed
+function make_several  0x7e91e0  pin=0  status=proposed  -- (memory, target**, first and end of more targets, flag, cone): one for several, each of them once
+
+class weapon
+function set_controller  0x81a410  pin=0  status=proposed  -- (gun, controller): stops and frees the one it had; not for none, that is stop_shooting
+
+class gun_lists
+function set  0x4eed90  pin=0  status=proposed  -- (lists, vector, the one before all others, guns lose who is not in it, none goes before all others, mode): takes the vector's memory and gives back what it had; an empty one leaves none
+function free_list  0x31da50  pin=0  status=proposed  -- (vector): lets go of whom it counts and frees its memory

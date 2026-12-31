@@ -36,7 +36,7 @@ pub use block::{
 pub(crate) use code::absolute_jump;
 pub use code::{CodePage, CodeWriter};
 pub use doors::{Door, Doors};
-pub use freeze::{Frozen, MAX_THREADS, freeze};
+pub use freeze::{Frozen, MAX_THREADS, freeze, stops};
 pub use page::{Anchor, OwnPage, Reach, Stub, Word, alloc_near, disp_fits, disp_to, make_jump_stub};
 pub use region::{CodeRegion, RegionWriter};
 pub use saving::{Answer, Entry, StubBytes, saving_stub_into};

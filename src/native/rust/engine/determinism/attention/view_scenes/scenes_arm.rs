@@ -4,11 +4,12 @@ use x4::data::physics_scene::proposed::SYNC_BODIES;
 use x4::image;
 use x4::{Address, Row};
 
-use super::c_api::{self, EXTRA_SCENES};
+use super::c_api::{self, TABLE_SCENES};
 use super::state::STATE;
 use super::table_latch;
 use super::types::*;
 use crate::diagnostics::crash_note::note_aside;
+use crate::perf::sector_owner::rides;
 
 /// Room for the SCENE_SYNC note.
 const NOTE_BYTES: usize = 96;
@@ -26,7 +27,7 @@ pub fn extra_count() -> u32 {
         (false, 5..) => slots - 2,
         _ => 2,
     };
-    wanted.min(EXTRA_SCENES as u32)
+    wanted.min(TABLE_SCENES as u32)
 }
 
 /// One more scene, when every one is held or rests; none when the table is full or X4 makes none. A sector
@@ -103,13 +104,17 @@ pub fn scenes_arm() -> bool {
         _ => return false,
     };
     STATE.spare_on.set(switch_read(c"X4LS_SCENE_SPARE"));
-    let mut made = [Address::NULL; EXTRA_SCENES];
+    let mut made = [Address::NULL; TABLE_SCENES];
     let count = extra_count() as usize;
     for scene in made.iter_mut().take(count) {
         *scene = scene_new();
         if scene.is_null() {
             return false;
         }
+    }
+    let put = |at, scene| c_api::extra_scene_set((TABLE_SCENES + at) as u32, scene);
+    if !rides::make(c_api::pilot_slot_count() as usize, scene_new, put) {
+        return false;
     }
     for entry in &STATE.entries {
         entry.clear();

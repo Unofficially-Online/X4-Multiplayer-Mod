@@ -48,6 +48,23 @@ static void pfslot_bank_exchange(unsigned k) {
         }
     }
 }
+/* Player k's walking bank as it is now: X4's own for player 1 and in slot k's scope, else its store. */
+static unsigned char *pfslot_bank_now(unsigned k) {
+    return k == 1 || pstk_scope_slot == k ? X4B(pnat_base, PFOOT_BANK) : pfslots[k].bank;
+}
+/* Player k runs, by their bank. */
+static int pfslot_runs(unsigned k) {
+    return pfslot_bank_now(k)[PFOOT_RUNS - PFOOT_BANK] != 0;
+}
+/* Every PC in the same step, for a player whom one PC alone moved: what X4's update writes in the bank begins anew, and they
+ * run or not as that PC told. The keys they hold stay held. */
+static void pfslot_bank_anew(unsigned k, int runs) {
+    unsigned char *const bank = pfslot_bank_now(k);
+    for (unsigned i = 0; i < PFOOT_BANK_SIZE; i++) {
+        bank[i] = pfoot_bank_moved(i) ? 0 : bank[i];
+    }
+    bank[PFOOT_RUNS - PFOOT_BANK] = runs != 0;
+}
 /* The swapped bytes as they are now (the canonical bank outside a scope). */
 static uint64_t pfslot_bank_hash_live(void) {
     uint64_t h = 0xcbf29ce484222325ULL;

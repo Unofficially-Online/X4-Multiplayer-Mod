@@ -1,0 +1,25 @@
+# Who a hit keeps from travelling (own_snap/halts_of.h): X4's list of what an object is under, and how it copies one.
+
+class influence_list
+function copy  0xa1f880  status=proposed  -- (a list, another): a new one of each of the other's, its time from now on; nobody hears of it
+field root  0x8  status=proposed  -- the tree's first node; a node: parent, left, right, colour, the kind (int, 0x20), the influence (0x28)
+field first  0x20  status=proposed  -- its lowest node; the list itself: none
+field count  0x28  status=proposed  -- how many nodes
+
+class disable_travel_influence
+global vtable  0x2b18838  status=proposed  -- vtable of U::DisableTravelInfluence; the kind it says is 0x13
+
+class continuous_profile
+global vtable  0x2b489b0  status=proposed  -- vtable of XLib::ContinuousProfile: how long an influence lasts
+field value  0x10  status=proposed  -- a float
+field start  0x18  status=proposed  -- when it began, a double
+field length  0x20  status=proposed  -- how long it lasts, in seconds, a double
+
+class envelope_profile
+global vtable  0x2b486b0  status=proposed  -- vtable of XLib::EnvelopeProfile: a launch out of a dock hangs three influences with one on a ship (0x5423c0)
+field start  0x18  status=proposed  -- when it began, a double
+field waits  0x28  status=proposed  -- how long until it rises, in seconds, a double
+field rises  0x30  status=proposed  -- how long it rises, the same
+field stays  0x38  status=proposed  -- how long it stays, the same; below 0: for ever
+field falls  0x40  status=proposed  -- how long it falls, the same
+field is_held  0x48  status=proposed  -- a byte; not 0: it does not end

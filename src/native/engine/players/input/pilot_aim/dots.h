@@ -62,7 +62,7 @@ static float paim_distance_answer(void *controller, int target_distance, uintptr
     if (!target || !paim_fn.distance || !pfire_now(&now)) {
         return PAIM_DOT_FAR;
     }
-    const float d2 = paim_fn.distance(target, gun, NULL, now, 1);
+    const float d2 = paim_fn.distance(target, gun, NULL, now, 1, 0);
     return isfinite(d2) && d2 >= 0.0f ? sqrtf(d2) : PAIM_DOT_FAR;
 }
 /* U::Weapon +0x2088, asked by the render for this client's own leased gun: X4's predicate, slot 16 yes. */

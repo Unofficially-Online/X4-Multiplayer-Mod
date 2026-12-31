@@ -7,7 +7,7 @@ use core::mem::offset_of;
 
 use x4::c::{slice, slice_mut};
 use x4::mem::prefetch;
-use x4::{Address, Cell, Ordering, gate, os, perf_hooks};
+use x4::{Address, Cell, Ordering, os, perf_hooks};
 
 use super::c_api;
 use super::keyed_turns::keyed_cheap_fast;
@@ -17,6 +17,8 @@ use super::state::STATE;
 use super::tables_make::{TOKEN_AUX, token_index, us};
 use super::types::{Group, MAP, MAX_BATCHES, MAX_TASKS, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
 use crate::perf::pipe_far::{self, lists, quiet, third};
+use crate::perf::pipe_path::early;
+use crate::perf::sector_owner::paused::{HELD, Paused, may_sleep};
 use crate::perf::v3_register;
 
 /// FNV-1a's offset basis.
@@ -286,7 +288,7 @@ pub(super) fn batch_hashes_by(of: impl Fn(usize) -> u64) -> u64 {
 /// Every formation member joined with its leader in the pass; the keyed turns' cheap flags; (members, full).
 fn leaders_and_turns(t: u32) -> (u64, u32) {
     let now = u64::from(STATE.now.get());
-    let tick_turn = if now != 0 { gate::tick() % now } else { 0 };
+    let tick_turn = if now != 0 { early::tick() % now } else { 0 };
     leaders_and_turns_with_turn(t, now, tick_turn)
 }
 
@@ -334,6 +336,7 @@ pub(super) fn leaders_and_turns_with_turn(t: u32, now: u64, tick_turn: u64) -> (
     let full_words = (t as usize).div_ceil(64).min(FULL_WORDS);
     let mut far = quiet::Leaver::begin(if now != 0 { t } else { 0 });
     let mut register = v3_register::Turns::begin();
+    let mut paused = Paused::begin();
     FULL_BITS.with_mut(|bits| {
         bits[..full_words].fill(0);
         let mut cur_word_idx = 0usize;
@@ -404,11 +407,13 @@ pub(super) fn leaders_and_turns_with_turn(t: u32, now: u64, tick_turn: u64) -> (
                     }
                 }
                 let mut turn_key = 0;
+                let mut waits = 0; // it is not its turn
                 let cheap = if now != 0 {
                     if kind == 0 {
-                        // Near batch: always full update (`cheap == 0`), skip `ids[i]` & `keyed_cheap_fast`.
-                        k_addr.offset(offset_of!(Task, cheap)).store_plain::<u8>(0);
-                        0
+                        // Near batch: full update (`cheap == 0`) or none (`HELD`), skip `ids[i]` & `keyed_cheap_fast`.
+                        let c = paused.near(k_addr.load_plain::<usize>());
+                        k_addr.offset(offset_of!(Task, cheap)).store_plain::<u8>(c);
+                        c
                     } else {
                         let key = if has_leader && leader_id != 0 {
                             leader_id
@@ -416,16 +421,25 @@ pub(super) fn leaders_and_turns_with_turn(t: u32, now: u64, tick_turn: u64) -> (
                             ids_base.offset(i as usize * size_of::<u64>()).load_plain::<u64>()
                         };
                         turn_key = key;
-                        let c = keyed_cheap_fast(key, 1, turns, turn);
+                        waits = keyed_cheap_fast(key, 1, turns, turn);
+                        let agent = k_addr.load_plain::<usize>();
+                        let rests = paused.rests(agent, key, leader_agent != 0);
+                        let c = if paused.holds(agent) {
+                            HELD
+                        } else {
+                            u8::from(waits != 0 || paused.keeps(agent) || rests)
+                        };
                         k_addr.offset(offset_of!(Task, cheap)).store_plain::<u8>(c);
                         c
                     }
                 } else {
                     k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>()
                 };
-                // A ship left out of the pass (X4MP_PIPE_FAR) joins no group: its update is not run.
-                let left = now != 0
-                    && (far.leaves(i, cheap != 0) | register.leaves(i, kind != 0, turn_key, cheap != 0));
+                // A ship left out of the pass (X4MP_PIPE_FAR) joins no group: its update is not run. By its own turn, also
+                // where the ship's sector stands (`paused`): a sleeper is visited then. One that is `HELD` does not sleep.
+                let sleeps = may_sleep(waits != 0, cheap);
+                let left =
+                    now != 0 && (far.leaves(i, sleeps) | register.leaves(i, kind != 0, turn_key, sleeps));
                 if let Some(leader) = joins
                     && !left
                 {
@@ -449,6 +463,7 @@ pub(super) fn leaders_and_turns_with_turn(t: u32, now: u64, tick_turn: u64) -> (
     });
     far.done();
     register.done();
+    paused.done();
     (members, full)
 }
 

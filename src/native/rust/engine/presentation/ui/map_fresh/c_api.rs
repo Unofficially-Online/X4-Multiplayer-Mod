@@ -17,6 +17,8 @@ pub const MAP_WANTS: u32 = 64;
 pub const MAP_FLAGS: u32 = 9;
 /// map_specs' MSPEC_KIND_VIEW: the map behaviours' kind.
 pub const KIND_VIEW: u32 = 8;
+/// X4's own kind where something came to a thing or left it.
+pub const KIND_CHANGED: u32 = 7;
 /// map_specs' MSPEC_MAP_TRUNCATION: X4's class 'object' (nothing below an object).
 pub const MAP_TRUNCATION: u32 = 0x49;
 

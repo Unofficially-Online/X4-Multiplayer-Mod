@@ -14,7 +14,8 @@
 //!   same order (`end`).
 //!
 //! What could not be done is counted in the row JOIN_NUMBERS and changes nothing else: the join goes on as without this.
-//! Players who are apart already by an earlier join are brought together by a Resync alone.
+//! Players who are apart already by an earlier join are brought together by a Resync alone. Where sectors have owners
+//! `perf::sector_owner` does all this for its own list, with the same word in the package, and this module nothing.
 //! History: docs/native/history/own_numbers.md
 use core::ffi::{CStr, c_char};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -32,7 +33,7 @@ use super::filed::{self, list_at, with_list, with_map};
 use super::{exchange, watch};
 use crate::determinism::creation::dead_objects;
 use crate::determinism::creation::id_maps::x4_needs::{BANK_ARRAY, BANK_SLOTS, GROUP_FLAGS, INSERTS};
-use crate::perf::switches;
+use crate::perf::{sector_owner, switches};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_JOIN_NUMBERS";
@@ -79,8 +80,12 @@ const REFUSED: u32 = 3;
 /// X4's code was not as known, or gave no memory: what was loaded has X4's numbers.
 const UNREAD: u32 = 4;
 
-/// The switch.
+/// The switch; where sectors have owners, what each of them told stands in the list too, and `perf::sector_owner::joiners`
+/// makes it even.
 fn is_on() -> bool {
+    if sector_owner::requested() {
+        return false;
+    }
     let mut text = [0; 8];
     let length = switches::setting(SWITCH, &mut text) as usize;
     text.get(..length) == Some(&b"1"[..])

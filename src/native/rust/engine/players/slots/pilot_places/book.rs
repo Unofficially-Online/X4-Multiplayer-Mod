@@ -172,9 +172,16 @@ impl Book {
         self.given[player as usize - 1] = Some((meant, before));
     }
 
-    /// This PC's copy of player `player`'s ship was put into a dock: where it was before says nothing any more.
+    /// This PC's copy of player `player`'s ship was put into a dock, or every PC's anew: where it was before says nothing
+    /// any more.
     pub(super) fn was_put(&mut self, player: u32) {
         self.past[player as usize - 1] = [None; STEPS];
+    }
+
+    /// Where this PC had the ship of player `player` in the step noted last.
+    pub(super) fn newest_of(&self, player: u32) -> Option<Place> {
+        let past = self.past.get((player as usize).checked_sub(1)?)?;
+        past[self.newest as usize % STEPS].filter(|(step, _)| *step == self.newest).map(|(_, place)| place)
     }
 }
 

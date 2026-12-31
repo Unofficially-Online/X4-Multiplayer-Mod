@@ -59,6 +59,7 @@ pub fn kick(original: PublishFn, worker: Address, timeout_ms: u32) -> bool {
             STATE.frames.bump();
             STATE.overlap.kicks.bump();
             STATE.overlap.pending.set(1);
+            crate::perf::helpers::flight_add(1);
             Flow::Done(true)
         },
         |abnormal| {
@@ -91,6 +92,7 @@ pub fn join(worker: Address, timeout_ms: u32) -> bool {
     overlap.sum_wait_us.set(overlap.sum_wait_us.get().wrapping_add(wait_us));
     overlap.idle.set(overlap.idle.get().wrapping_add(u64::from(ready == 1)));
     overlap.pending.set(0);
+    crate::perf::helpers::flight_sub(1);
     STATE.in_frame.swap(0, Ordering::SeqCst);
     overlap.joins.bump();
     if ok {

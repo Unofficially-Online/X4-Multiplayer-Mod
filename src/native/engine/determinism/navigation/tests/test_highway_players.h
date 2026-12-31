@@ -23,17 +23,19 @@ static uint64_t tdhwp_native_id(void *unused) {
     }
     return id;
 }
-/* X4's call for its player's ship: back into the highway, which asks whether the ship is its player's; a ship that
- * is not joins the traffic again. */
+/* X4's call for its player's ship: back into the highway, which asks whether the scene's player is in it, and whether the
+ * ship is its player's; a ship that is not joins the traffic again while such a player is there. */
 static unsigned tdhwp_left_scenes;
 static int tdhwp_stays; /* the ship does not come out */
 static void tdhwp_leave_scene(void *scene, void *ship) {
-    void *out = NULL, *highway = NULL;
+    void *out = NULL, *highway = NULL, *in = NULL;
     tdhwp_left_scenes++;
     memcpy(&highway, (unsigned char *)scene + X4_OFF_COMPONENT_PARENT, 8);
     memcpy((unsigned char *)ship + X4_OFF_COMPONENT_PARENT, &highway, 8);
+    hwp_out_rule(HWP_SITE_IN_SCENE, NULL, &in, scene, NULL);
+    void *up = in ? *(void **)((unsigned char *)in + X4_OFF_COMPONENT_PARENT) : NULL;
     hwp_out_rule(10, NULL, &out, ship, highway);
-    if (out != ship || tdhwp_stays) {
+    if (((up == highway || up == scene) && out != ship) || tdhwp_stays) {
         memcpy((unsigned char *)ship + X4_OFF_COMPONENT_PARENT, &scene, 8);
     }
 }
@@ -70,6 +72,8 @@ static void test_highway_players(void) {
     memset(highway, 0, sizeof(highway));
     memcpy(highway, &vt, 8);
     TDHWP_PUT(highway, HWP_SCENE, scene);
+    const int32_t with_scene = HWP_SCENE_LEVEL, without = HWP_SCENE_LEVEL - 1;
+    memcpy(highway + X4_OFF_COMPONENT_ATTENTION, &with_scene, 4);
     memset(other_highway, 0, sizeof(other_highway));
     memcpy(other_highway, &vt, 8);
     memset(scene, 0, sizeof(scene));
@@ -531,6 +535,37 @@ static void test_highway_players(void) {
         hwp_hand_installed = 0;
         hwp_takes = hwp_freed = hwp_left = 0;
         memset(hwp_records, 0, sizeof(hwp_records));
+        memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
+    }
+    /* X4 takes the scene down: the highway's level is below 8 by then, and each ship is let out. THE FAULT (hl40-loop, kit 0540,
+     * step 2,735): a player whose sector another PC works out flies there still, so the scene had its player, and the ship went
+     * straight back into a scene that has no highway a moment later */
+    for (unsigned k = 1; k <= 3; k++) {
+        unsigned char *parent = NULL;
+        void *out = NULL;
+        hwp_installed = 1;
+        memset(hwp_records, 0, sizeof(hwp_records));
+        memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
+        tdhwp_ships[k] = ships[k];
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, highway);
+        TDHWP_PUT(npc, X4_OFF_COMPONENT_PARENT, scene);
+        tdhwp_leave_scene(scene, npc);
+        memcpy(&parent, npc + X4_OFF_COMPONENT_PARENT, 8);
+        assert(parent == scene); /* while the scene lives X4 has it so */
+        memcpy(highway + X4_OFF_COMPONENT_ATTENTION, &without, 4);
+        tdhwp_leave_scene(scene, npc);
+        memcpy(&parent, npc + X4_OFF_COMPONENT_PARENT, 8);
+        assert(parent == highway);
+        /* nobody rides for that question alone: all others are answered as before */
+        for (unsigned i = 0; i < 10; i++) {
+            unsigned char *ctx = hwp_sites[i].ctx == HWP_CTX_CONTROLLER ? controller : i == 2 ? booster : scene;
+            out = npc;
+            hwp_out_rule(i, NULL, &out, ctx, NULL);
+            assert(out == (i == HWP_SITE_IN_SCENE ? NULL : ships[k]));
+        }
+        memcpy(highway + X4_OFF_COMPONENT_ATTENTION, &with_scene, 4);
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, zone);
+        TDHWP_PUT(npc, X4_OFF_COMPONENT_PARENT, highway);
         memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
     }
     /* the record table full (16 ships, each in its own highway, all live): counted, X4's answer */

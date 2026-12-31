@@ -92,10 +92,16 @@ told that one of their reports was lost, and the client did not send it again; t
 it, so all players stood still until the relay dropped the silent one. The rule before the cure had asked from further
 back. Now the oldest report still needed is the first of the quiet ticks before it (adapt_oldest_needed). A second hole
 of the same kind was found by reading: when F+1 has not run, the newest two entries do not say how far back its report
-lies, because a third is announced while steps of the first delay still wait; there it is F - kmax again. The test
+lies, because a third is announced while steps of the first delay still wait; there it is F - kmax. The test
 plays an outage of one datagram to 25 seconds in either direction, over every change of the delay, with a clean return
 or one more permit lost behind it. What ended the player's game was that last one: an outage alone makes the client
 wait and ask, only a loss behind it, while it runs on copies again, went unseen for 33 steps.
+
+## 2026-12-24: a waiting client asks for one report, not for kmax
+Every report sent again is answered and forwarded to all others. In a model with the real relay, eight players and one
+hitch of two seconds, it sent 19,352 datagrams in the worst second (0.29.0.3), and 15,384 when a step that has not run
+was asked for from F - kmax on. From F - kmax on, the first report that frees F+1 is known from the schedule: asked from
+there it is 3,558, and no game of the tests stands still.
 
 ## 2026-12-26: more copies of a report, on a line that loses packets only
 Every report takes the one before it along. When both packets are lost, everybody waits for the repeat after 100 ms: a

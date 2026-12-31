@@ -4,6 +4,7 @@ use x4::{Address, CText};
 use super::state::{bump, largest};
 use super::types::{ITEMS, Item, OVERRIDES, Pose, RawPose};
 use super::{c_api as c, pins_verify, pose_compute as pose, x4_needs as x};
+use crate::perf::pipe_path::drawn;
 
 /// Find an existing override in the order the predictors submitted them.
 pub fn find(object: Address) -> Option<u32> {
@@ -50,14 +51,14 @@ pub fn install(view: Address, engine: Address, read: impl Fn(usize) -> [f32; 3])
         mine.offset(i * size_of::<[f32; 4]>()).store_plain(read(i));
     }
     let slot = view.offset(x::BLOCK);
-    let expected = engine.value() as u64;
-    if slot.compare_exchange_u64(expected, mine.value() as u64) != expected {
-        return false;
-    }
+    // Before the word: `engines_block` finds X4's by it.
     let saved = c::swap(c::swap_count.get());
     saved.slot.set(slot);
     saved.engine.set(engine);
     saved.mine.set(mine);
+    if drawn::change(slot, engine, mine) != engine {
+        return false;
+    }
     c::swap_count.set(c::swap_count.get().wrapping_add(1));
     true
 }
@@ -74,6 +75,13 @@ pub fn private(block: Address) -> bool {
     (first..end).contains(&block.value())
 }
 
+/// X4's block behind ours at `block` (None: not one of ours); right as long as ours stands in a view bank.
+pub fn engines_block(block: Address) -> Option<Address> {
+    let first = c::private_block(0).value();
+    let stride = c::private_block(1).value().wrapping_sub(first);
+    private(block).then(|| c::swap(((block.value() - first) / stride) as u32).engine.get())
+}
+
 /// `object`'s view cache holds one of our private blocks now, in either bank (guarded reads).
 pub fn overlaid(object: Address) -> bool {
     (0..2).any(|bank| x::cache(object, bank).offset(x::BLOCK).read::<Address>().is_some_and(private))
@@ -83,9 +91,7 @@ pub fn overlaid(object: Address) -> bool {
 pub fn restore() {
     for i in (0..c::swap_count.get()).rev() {
         let saved = c::swap(i);
-        let mine = saved.mine.get().value() as u64;
-        let engine = saved.engine.get().value() as u64;
-        if saved.slot.get().compare_exchange_u64(mine, engine) != saved.mine.get().value() as u64 {
+        if drawn::change(saved.slot.get(), saved.mine.get(), saved.engine.get()) != saved.mine.get() {
             bump(&c::foreign);
             pins_verify::fail(CText::of(c"block_foreign"));
         } else {

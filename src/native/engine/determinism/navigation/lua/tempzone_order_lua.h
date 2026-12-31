@@ -37,7 +37,7 @@ static int lua_tempzone_near(lua_State *L) {
 
 /* gate.tempzone_order_status(): the module's status row, or nil. */
 static int lua_tempzone_order_status(lua_State *L) {
-    /* With the live and record fields: about 1150 characters at the widest values. */
+    /* With the live and record fields: about 1230 characters at the widest values. */
     char out[1536];
     int n = 0;
     out[0] = 0;

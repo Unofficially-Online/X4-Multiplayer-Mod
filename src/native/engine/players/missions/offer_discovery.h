@@ -10,11 +10,15 @@
  * X4's offer routine is hooked at its entry. Outside the gate's pass it answers "listed" with X4's own checks
  * and changes nothing, so every client's menus list what X4 would. In the slots' pass X4's own routine runs
  * for every offer of slot k or of nobody, inside slot k's scope: the memory and the event are slot k's,
- * at the same tick on every client. A behaviour change: discovery no longer waits for a menu to ask. */
+ * at the same tick on every client. A behaviour change: discovery no longer waits for a menu to ask.
+ * With sectors shared out (perf/sector_owner) a player is at another place on each PC: there one PC says for
+ * all which offers are new to that player, and every PC lets X4 note it in the step of that word
+ * (ofd_find_out). */
 
 /* Entry points (Lua method in players/missions/lua/offer_discovery_lua.h; other callers named).
  *   ofd_install()          gate.mpp_discovery(1): the probe, after missions per player
  *   ofd_pass(tick)         players/slots/pilot_slots.h: the slots' pass, frame thread; acts once a second
+ *   ofd_find_out(k, id)    perf/sector_owner/come_near: slot k's player finds the offer, on every PC at once
  *   ofd_entry(entry)       called by X4: the hooked entry of the offer routine (offer lists, the map's list)
  *   ofd_restore()          players/missions/mission_owners.h mpp_restore_hook: at the session's end
  *   ofd_status(out, cap)   players/missions/mission_owners.h: the " discovery=" part of the MPP status row */
@@ -145,6 +149,30 @@ static unsigned ofd_owner(const unsigned char *entry) {
     }
     return mpp_count || mpp_first_count ? mpp_slot_of(uimis_cue(id)) : 0u;
 }
+#ifdef X4_RUST_BRIDGE
+extern uint32_t x4sown_offer_teller(uint32_t k); /* perf/sector_owner/come_near: as ofd_teller_test */
+extern void x4sown_offer_tell(uint32_t k, const uint64_t *ids, uint32_t n);
+#else
+static uint32_t x4sown_offer_teller(uint32_t k) {
+    (void)k;
+    return 0;
+}
+static void x4sown_offer_tell(uint32_t k, const uint64_t *ids, uint32_t n) {
+    (void)k;
+    (void)ids;
+    (void)n;
+}
+#endif
+#define OFD_FOUND_MAX 16u /* offers one pass tells of a player: the next pass, a second later, has the rest */
+/* The offer is in the memory of X4's player of now. */
+static int ofd_remembered(const unsigned char *entry) {
+    unsigned char *player = ofd_player(), *vtable = NULL;
+    ofd_has_fn has = NULL;
+    uint64_t id = 0;
+    return player && read_local(player + OFD_MEMORY, &vtable, 8) && vtable &&
+           read_local(vtable + OFD_MEMORY_HAS, &has, 8) && has && read_local(entry, &id, 8) &&
+           has(player + OFD_MEMORY, id);
+}
 /* X4's own routine for every offer the list exports would ask about that is slot k's or nobody's, for X4's
  * player of now (slot k's); 1 when the manager's list could be read. */
 static int ofd_discover_all(unsigned char *m, unsigned k) {
@@ -157,6 +185,12 @@ static int ofd_discover_all(unsigned char *m, unsigned k) {
     if (n > OFD_OFFERS_MAX) {
         return 0;
     }
+    const uint32_t teller = ofd_teller_test >= 0 ? (uint32_t)ofd_teller_test : x4sown_offer_teller(k);
+    if (teller == 2u) {
+        return 1; /* another PC says what is new to this player */
+    }
+    uint64_t found[OFD_FOUND_MAX];
+    unsigned found_n = 0;
     ofd_thread = GetCurrentThreadId();
     ++ofd_depth;
     for (size_t i = 0; i < n; i++) {
@@ -168,12 +202,45 @@ static int ofd_discover_all(unsigned char *m, unsigned k) {
         if (owner && owner != k) {
             continue;
         }
+        if (teller == 1u && !ofd_remembered(entry) && ofd_listed(entry)) {
+            if (found_n < OFD_FOUND_MAX && read_local(entry, &found[found_n], 8)) {
+                ++found_n;
+            }
+            continue;
+        }
         if (ofd_entry(entry)) {
             InterlockedIncrement64(&ofd_listed_count);
         }
     }
     --ofd_depth;
+    if (ofd_tell_test) {
+        ofd_tell_test(k, found, found_n);
+    } else {
+        x4sown_offer_tell(k, found, found_n);
+    }
     return 1;
+}
+/* Every PC in the same step: X4 puts offer id into the memory of slot k's player and says that it was
+ * discovered, inside that slot's scope: 1 it was new, 0 it was not, -1 nobody was there to find it. */
+__attribute__((unused)) static int ofd_find_out(unsigned k, uint64_t id) {
+    if (!ofd_installed || !k || k > PILOT_SLOTS) {
+        return -1;
+    }
+    if (k >= 2 && (!pslots[k].player || !(ofd_scope_test ? ofd_scope_test(k, 1) : pslot_enter(k)))) {
+        InterlockedIncrement64(&ofd_refused);
+        return -1;
+    }
+    unsigned char *const player = ofd_player();
+    const ofd_add_fn add = ofd_add_test ? ofd_add_test : (ofd_add_fn)(void *)(X4P(OFD_ADD));
+    const int is_new = player ? add(player, &id, 1) != 0 : -1;
+    if (k >= 2) {
+        if (ofd_scope_test) {
+            ofd_scope_test(k, 0);
+        } else {
+            pslot_leave(k);
+        }
+    }
+    return is_new;
 }
 static int ofd_intact(void);
 /* The slots' pass at its phase, no scope open: slot 1 as X4's own player, slot k inside its scope.

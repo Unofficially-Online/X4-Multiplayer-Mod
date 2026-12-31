@@ -623,6 +623,8 @@ class Package(unittest.TestCase):
         self.assertTrue((out / 'X4-Online-0.26.6-linux-proton.run').is_file())
         with self.assertRaises(SystemExit):
             make_linux_package.main(['--kit', str(self.kit), '--version', 'v1', '--out', str(out)])
+        for good in ('0.26.6', '0.26.6-pre1', '0.29.9.9-experimental'):
+            self.assertTrue(make_linux_package.VERSION.match(good), good)
 
 
 SHELL = LINUX and shutil.which('sh') and os.geteuid() != 0

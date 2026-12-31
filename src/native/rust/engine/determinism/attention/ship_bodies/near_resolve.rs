@@ -1,14 +1,19 @@
 //! The rule both stubs ask (sbody_near), on the simulation thread X4 asks on: is a latched view point other than
 //! view point 1 the ship itself or within 250 km of it, measured with X4's own call, sum and constant. It reads
 //! the latched view points without their lock: the latch runs while the simulation is parked.
+//! Where the PCs share the sectors out by the rule `near` view point 1 is each PC's own player and not the same on all, so it is
+//! asked as the others are; and X4's own second test, by its player, is not asked at all (`stubs_write`). On a super highway
+//! only those count who fly on it: the PCs have a ship in a sector at different places (perf/sector_owner/highways). And in a
+//! sector only those who are in it, for a view into another one may be a view on that player's PC alone (perf/sector_owner/rides).
 use x4::c::Word;
 use x4::data::component;
 use x4::{Address, Ordering};
 
 use super::c_api::{self, VIEW_MAX, VIEW_PLAYERS};
 use super::state::STATE;
+use crate::perf::sector_owner::{self, rides};
 
-/// Yes when a view point 2..N is `ship` or within range of it; no when off, not in 'players' mode, without
+/// Yes when a view point 2..N (any, where the PCs share the sectors) is `ship` or within range of it; no when off, not in 'players' mode, without
 /// GetTransformRelativeTo, or when the thread has no game time. FLOAT: the distance is C's f32 sum in C's order.
 pub fn ship_near(ship: Address) -> bool {
     STATE.asks.fetch_add(1, Ordering::SeqCst);
@@ -21,8 +26,11 @@ pub fn ship_near(ship: Address) -> bool {
         return false;
     }
     let count = c_api::view_count().min(VIEW_MAX);
+    let is_shared = sector_owner::is_near();
+    let place = if is_shared { rides::whereabouts(ship) } else { None };
+    let mut is_beyond = false;
     let mut now: Option<Word<f64>> = None;
-    for index in 1..count {
+    for index in u32::from(!is_shared)..count {
         let point = c_api::view_point(index);
         if point.is_null()
             || point.offset(component::RUNTIME_ID.offset).read::<u64>() != Some(c_api::view_id(index))
@@ -42,9 +50,16 @@ pub fn ship_near(ship: Address) -> bool {
             }
         }
         if within_range(point, ship, now.expect("game time word")) {
+            if is_shared && rides::whereabouts(point) != place {
+                is_beyond = true;
+                continue;
+            }
             STATE.near.fetch_add(1, Ordering::SeqCst);
             return true;
         }
+    }
+    if is_shared {
+        rides::refused(is_beyond);
     }
     false
 }

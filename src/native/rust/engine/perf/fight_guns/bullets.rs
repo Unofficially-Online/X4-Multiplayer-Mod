@@ -16,6 +16,7 @@ use x4::{Address, Cell, Row, image, patch, registry};
 
 use crate::determinism::physics::bullet as entry;
 use crate::perf::fight_move;
+use crate::perf::sector_owner::shots;
 
 use super::batch::{self, Batch, CAP, Part};
 use super::escape::{self, Page};
@@ -98,6 +99,7 @@ pub(in crate::perf) fn key(shot: Address) -> u64 {
 
 /// A bullet's Move was called (any thread): true when it is only listed now.
 pub(crate) fn list(object: Opaque) -> bool {
+    shots::moves(Address::new(object.value()));
     BULLETS.list(object) || fight_move::bullets::list(object)
 }
 

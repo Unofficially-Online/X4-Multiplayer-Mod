@@ -167,9 +167,10 @@ static const float *test_paim_point(void *target, void *gun) {
 }
 static float test_paim_distance2;
 static int test_paim_distance_mode;
-static float test_paim_distance(void *target, void *gun, void *zero, double now, int mode) {
+static float test_paim_distance(void *target, void *gun, void *zero, double now, int mode, int lost) {
     (void)target;
     (void)gun;
+    (void)lost;
     assert(!zero && now == 12.5);
     test_paim_distance_mode = mode;
     return test_paim_distance2;

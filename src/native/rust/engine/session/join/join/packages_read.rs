@@ -3,13 +3,15 @@
 //! tables (the caller frees them, also after a refusal), the sections each version must hold, then the records'
 //! order and shapes (shapes_check), the header against the GATE record and the portable digest.
 //! A refusal names its reason as C's `why` texts do (the tests and the joiner's notes compare them).
+//! `parse_own` also reads a package with a quick sum (`packages_build::build_own`); to `parse` it is "package_own".
 use x4::CText;
 use x4::crt::CBlock;
 
 use super::c_api::{MAX_RECORDS, PACKAGE_VERSION, Part, PortableSha, TablesOut, VIEWS, gate_record_bytes};
-use super::packages_build::PACKAGE_SECTIONS;
+use super::packages_build::{OWN_MAGIC, PACKAGE_SECTIONS};
 use super::portables_digest::{self, PORTABLE_BYTES};
 use super::shapes_check;
+use crate::perf::sector_owner::one_sum::{self, SUM_BYTES};
 
 /// The package's magic (C's "X4MPJN01").
 const MAGIC: &[u8; 8] = b"X4MPJN01";
@@ -127,14 +129,32 @@ fn seen_run(seen: u128, first: Part, count: u32) -> bool {
 /// C's join_package_parse: the package in `data` read into `tables` (emptied first); false with `why` the
 /// reason.
 pub fn parse(data: &[u8], tables: TablesOut, why: &mut CText) -> bool {
-    tables.clear();
-    *why = CText::of(c"package_length");
-    if data.len() < HEADER_BYTES + SHA_BYTES {
+    if data.starts_with(OWN_MAGIC) {
+        tables.clear();
+        *why = CText::of(c"package_own");
         return false;
     }
-    let end = data.len() - SHA_BYTES;
-    *why = CText::of(c"package_sha");
-    if sha256(&data[..end]) != data[end..] {
+    parse_own(data, tables, why)
+}
+
+/// The same for a package another PC of this game made for these steps: with SHA-256 sums or with a quick one.
+pub fn parse_own(data: &[u8], tables: TablesOut, why: &mut CText) -> bool {
+    tables.clear();
+    let is_quick = data.starts_with(OWN_MAGIC);
+    let sum_bytes = if is_quick { SUM_BYTES } else { SHA_BYTES };
+    *why = CText::of(c"package_length");
+    if data.len() < HEADER_BYTES + sum_bytes {
+        return false;
+    }
+    let end = data.len() - sum_bytes;
+    let is_whole = if is_quick {
+        *why = CText::of(c"package_sum");
+        one_sum::holds(&data[..end], &data[end..])
+    } else {
+        *why = CText::of(c"package_sha");
+        sha256(&data[..end]) == data[end..]
+    };
+    if !is_whole {
         return false;
     }
     *why = CText::of(c"package_magic");
@@ -146,7 +166,7 @@ pub fn parse(data: &[u8], tables: TablesOut, why: &mut CText) -> bool {
     let slot = word32(data, 80);
     let flags = word32(data, 84);
     let reserved = word64(data, 88);
-    if &data[0..8] != MAGIC
+    if !is_quick && &data[0..8] != MAGIC
         || !(1..=PACKAGE_VERSION).contains(&version)
         || reserved != 0
         || count > SECTIONS_MAX
@@ -177,7 +197,7 @@ pub fn parse(data: &[u8], tables: TablesOut, why: &mut CText) -> bool {
         seen |= 1u128 << kind;
         let start = at + SECTION_HEAD_BYTES;
         let payload = &data[start..start + bytes as usize];
-        if sha256(payload) != data[at + 16..at + 48] {
+        if !is_quick && sha256(payload) != data[at + 16..at + 48] {
             *why = CText::of(c"section_sha");
             return false;
         }
@@ -260,7 +280,8 @@ pub fn parse(data: &[u8], tables: TablesOut, why: &mut CText) -> bool {
     }
     let mut portable = [0u8; PORTABLE_BYTES];
     *why = CText::of(c"portable_digest");
-    if !portables_digest::portable(gate, &mut portable) || portable != *tables.portable_room() {
+    if !is_quick && (!portables_digest::portable(gate, &mut portable) || portable != *tables.portable_room())
+    {
         return false;
     }
     *why = CText::of(c"ok");

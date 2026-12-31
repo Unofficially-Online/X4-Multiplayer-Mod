@@ -30,7 +30,7 @@ use x4::lockstep::mix;
 use x4::{Cell, Row, gate, image};
 
 use super::walk::{entries, ld, st};
-use super::{UNREAD, read, x4_needs as n};
+use super::{UNREAD, asks, read, x4_needs as n};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SECTOR_SPEEDS";
@@ -102,6 +102,12 @@ fn end_sooner(list: usize) -> bool {
 
 /// X4's build of `component` begins below `depth` others (frame thread), its own requests not read yet.
 pub(crate) fn before(component: usize, depth: i64) {
+    if depth == 0 && asks::on() {
+        asks::root(component);
+    }
+    if (depth == OBJECT_DEPTH || depth == OBJECT_DEPTH - 1) && asks::on() {
+        asks::note(component, ld::<usize>(component + n::SPEC_LIST), KEEPS.get());
+    }
     if depth != SECTOR_DEPTH && (depth != OBJECT_DEPTH || !KEEPS.get()) {
         return;
     }

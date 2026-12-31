@@ -2837,6 +2837,7 @@ class HostJob(netplay.Job):
         if files.recipe.get('rejoin') and start['mode'] != 'direct':   # a join game: never on the server's relay (S3)
             raise netplay.JobFailed(netplay.SLOTS_RELAY_REFUSAL, netplay.SLOTS_RELAY_HELP)
         game['network'] = dict(game['network'], mode=start['mode'])
+        netplay.sectors_as_the_relay_can(start, game['network'], self.flow.log)
         path = start.get('path') or ''
         if path:   # 'vlan': the others reach this PC over a virtual LAN (The connection path)
             game['network']['path'] = path

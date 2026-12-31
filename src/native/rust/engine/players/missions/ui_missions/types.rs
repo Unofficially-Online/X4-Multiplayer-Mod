@@ -27,8 +27,11 @@ pub const ASK_TALK: u8 = 8;
 /// As ASK_TALK for a talk with a person: the reference is the person's, a component's. No export.
 pub const ASK_PERSON: u8 = 9;
 /// As ASK for the accept of an offer: it is signalled to the person behind the offer, so that person must be here too.
-/// No export.
+/// Behind the reference what the offer holds on the asking PC (CONTENT bytes): another content here is a no, or each PC
+/// would play a mission of its own. No export.
 pub const ASK_OFFER: u8 = 10;
+/// The bytes of an offer's content (names_find's `content`).
+pub const CONTENT: usize = 4;
 /// As ASK for wares or a person handed over for a mission, with the references of the objects the signal names behind
 /// the mission's: each of them must be here too. Behind the two of a person's handover stands the person's number: they
 /// must be aboard the second. No export.

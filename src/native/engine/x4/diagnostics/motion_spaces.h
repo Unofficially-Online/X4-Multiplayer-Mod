@@ -99,7 +99,7 @@ static int mdg_visit_ship(unsigned char *child, void *context) {
         return 1;
     }
     const uint32_t klass = (uint32_t)(X4R(vtable));
-    const int in_near = (w->flags & MDG_FLAG_NEAR) != 0;
+    const int in_near = (w->flags & MDG_FLAG_NEAR) != 0 && !w->no_docks;
     if (!mdg_is_ship(klass)) {
         if (in_near && klass == MDG_STATION && mdg_live_known(child, NULL)) {
             return mdg_dock_tree(w, child, 0, NULL);
@@ -121,6 +121,7 @@ static int mdg_visit_ship(unsigned char *child, void *context) {
 static void mdg_space(mdg_walk *o, unsigned char *space, uint64_t runtime, unsigned flags) {
     const unsigned first = o->nrows;
     mdg_space_walk w = {.out = o, .space = mdg_key(runtime), .flags = flags};
+    w.no_docks = (flags & MDG_FLAG_NEAR) && mdg_was_owned(space);
     const int n = mdg_children(space, mdg_visit_ship, &w);
     o->children += w.children;
     o->dock_children += w.dock_children;
@@ -134,6 +135,9 @@ static void mdg_space(mdg_walk *o, unsigned char *space, uint64_t runtime, unsig
                                    : w.ships; /* 0xfffffffb: the docked walk's cap, 0xfffffffa: unreadable */
     if (w.dock_capped) {
         ++o->dock_capped;
+    }
+    if (!count && !(flags & MDG_FLAG_NEAR) && mdg_was_owned(space)) {
+        return; /* X4 lets an empty zone go within two seconds, and the look before the opening passes over it */
     }
     o->tally += mdg_mix(mdg_mix(flags, w.space), count); /* a sum: free of the spaces' order */
     if (o->overflow || o->nblocks >= MDG_SPACES_MAX) {

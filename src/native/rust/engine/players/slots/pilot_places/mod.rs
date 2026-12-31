@@ -19,6 +19,8 @@
 //! that is made in a dock (`berth.rs`): it cannot dock by itself, for it is set right on its way in. `X4MP_PILOT_DOCKS`: 1
 //! on, else (unset) off; only where the places are set right.
 //!
+//! A ship on a highway is not kept in metres there: `road.rs`.
+//!
 //! A ship that stays elsewhere for twenty seconds all the same is one chat line on this PC (`drift.rs`).
 //!
 //! `X4MP_PILOT_PLACES`: 0 off, 1 (unset) told and compared, nothing written, 2 on, 3 on with one fresh plan for all.
@@ -28,11 +30,14 @@
 mod anew;
 mod berth;
 mod book;
+pub(crate) mod carry;
 mod drift;
 mod message;
 mod place;
+mod road;
 mod steps_run;
 mod world;
 
 pub(crate) use message::is_ours;
+pub(crate) use road::newest_fields;
 pub(crate) use steps_run::{apply, fields, forget, is_valid, step, told};

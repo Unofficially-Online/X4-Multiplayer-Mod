@@ -66,6 +66,9 @@ static void noct_join_native(const noct_join_hide *h, uint32_t nh) {
         int held = 0;
         for (uint32_t k = 0; k < nh && !held; k++) {
             held = h[k].id && h[k].id * 2 + (h[k].flag & 1u) == r->key;
+            if (held && h[k].due == NOCT_OWN) {
+                r->due = NOCT_OWN; /* no index either: whoever asks next asks with everybody (own.h) */
+            }
         }
         if (held) {
             continue;
@@ -401,7 +404,7 @@ static unsigned noct_holders_read(noct_holder *h) {
     unsigned n = 0;
     EnterCriticalSection(&noct_lock);
     for (unsigned i = 0; i < NOCT_RECORDS && n < NOCT_RECORDS * 3 / 4; i++) {
-        if (noct_records[i].state != NOCT_R_FREE) {
+        if (noct_records[i].state != NOCT_R_FREE && !noct_is_own(&noct_records[i])) {
             h[n++] = (noct_holder){.key = noct_records[i].key, .live = noct_is_live(&noct_records[i])};
         }
     }
@@ -486,6 +489,9 @@ static int noct_join_models_with(noct_take_fn take, unsigned char *cache, int jo
         return 0;
     }
     noct_join_stale_wait();
+    if (!joiner) {
+        noct_own_out(cache);
+    }
     const unsigned n = noct_holders_read(h);
     unsigned there = 0;
     CRITICAL_SECTION *maps = (CRITICAL_SECTION *)(cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK);

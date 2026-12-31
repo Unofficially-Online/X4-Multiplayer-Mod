@@ -27,6 +27,8 @@ const FEW: u32 = 6;
 const SEATS: usize = 4;
 /// Parents followed from the camera's object and from the player.
 const DEPTH: usize = 12;
+/// Sentinel when a participant slot is not running a list item.
+const NO_ITEM: u32 = u32::MAX;
 
 /// One child X4 asked to queue itself.
 #[derive(Clone, Copy)]
@@ -64,6 +66,8 @@ static BY_ONE: AtomicBool = AtomicBool::new(false);
 static DRAWER: AtomicU32 = AtomicU32::new(0);
 /// The helpers' threads.
 static THREADS: [AtomicU32; SEATS] = [const { AtomicU32::new(0) }; SEATS];
+/// Current walk-item index per participant: slot 0 is the drawing thread, 1..=SEATS are helpers.
+static RUNNING_ITEM: [AtomicU32; SEATS + 1] = [const { AtomicU32::new(NO_ITEM) }; SEATS + 1];
 /// The drawing thread's X4 block.
 static CONTEXT: Cell<Option<Context>> = Cell::new(None);
 /// The drawing thread's view of a later player (none: player 1's).
@@ -173,6 +177,18 @@ pub(super) fn takes_part() -> bool {
     DRAWER.load(Relaxed) == me || THREADS.iter().any(|seat| seat.load(Relaxed) == me)
 }
 
+/// The walk-item index the calling thread is running, if it takes part in the current list.
+pub(super) fn current_item() -> Option<u32> {
+    let me = os::thread_id();
+    let slot = if DRAWER.load(Relaxed) == me {
+        0
+    } else {
+        THREADS.iter().position(|seat| seat.load(Relaxed) == me)? + 1
+    };
+    let item = RUNNING_ITEM[slot].load(Relaxed);
+    (item != NO_ITEM).then_some(item)
+}
+
 /// The list's length; it is empty from now on.
 fn cut() -> u32 {
     let count = COUNT.get();
@@ -274,14 +290,22 @@ fn run() {
     let count = cut();
     LISTED.fetch_add(u64::from(count), Relaxed);
     LONGEST.store(0, Relaxed);
+    sites::list_begin();
     DRAWER.store(os::thread_id(), Relaxed);
     let start = os::now_ns();
     let block = tls::x4_block();
-    if !helped() || count < FEW || block.is_null() {
+    let want = if helped() && count >= FEW && !block.is_null() {
+        HELPERS.load(Relaxed).min(SEATS as u32).min(count.saturating_sub(1))
+    } else {
+        0
+    };
+    // Determinism: client-local scene walk with per-seat render RNG; k = 0 and k = max preserve simulation.
+    let n_helpers = crate::perf::helpers::borrow_helpers(want);
+    if n_helpers == 0 {
         ALONE.fetch_add(1, Relaxed);
         BY_ONE.store(true, Relaxed);
         for i in 0..count as usize {
-            timed(ITEMS.at(i));
+            timed(0, i as u32, ITEMS.at(i));
         }
         BY_ONE.store(false, Relaxed);
     } else {
@@ -294,14 +318,16 @@ fn run() {
         OPEN.store(true, Release);
         guard::finally(
             || {
-                submit(generation, count);
-                let _ = drain(count);
+                submit(generation, n_helpers);
+                let _ = drain(0, count);
             },
             || {
                 let tail = os::now_ns();
                 DOOR.close();
                 OPEN.store(false, Release);
-                TAIL_NS.fetch_add(os::now_ns().saturating_sub(tail), Relaxed);
+                let wait = os::now_ns().saturating_sub(tail);
+                TAIL_NS.fetch_add(wait, Relaxed);
+                crate::perf::helpers::record_wait_plw(wait);
             },
         );
     }
@@ -310,30 +336,30 @@ fn run() {
     LONGEST_NS.fetch_add(LONGEST.load(Relaxed), Relaxed);
 }
 
-/// One item and its time.
-fn timed(item: Item) {
+/// One item and its time, publishing its walk-item index on `slot` while it runs.
+fn timed(slot: usize, index: u32, item: Item) {
     let start = os::now_ns();
-    ask(item);
+    RUNNING_ITEM[slot].store(index, Relaxed);
+    guard::finally(|| ask(item), || RUNNING_ITEM[slot].store(NO_ITEM, Relaxed));
     let ns = os::now_ns().saturating_sub(start);
     WORK_NS.fetch_add(ns, Relaxed);
     LONGEST.fetch_max(ns, Relaxed);
 }
 
 /// Items until none is left; the number done.
-fn drain(count: u32) -> u64 {
+fn drain(slot: usize, count: u32) -> u64 {
     let mut done = 0;
     while let Some(i) = DOOR.take(count) {
-        timed(ITEMS.at(i));
+        timed(slot, i as u32, ITEMS.at(i));
         done += 1;
     }
     done
 }
 
 /// Ask X4's job threads for help.
-fn submit(generation: u32, count: u32) {
+fn submit(generation: u32, helpers: u32) {
     let manager = image::load_value::<usize>(&job_thread_manager::global::INSTANCE) as *mut c_void;
-    let helpers = HELPERS.load(Relaxed).min(SEATS as u32).min(count.saturating_sub(1));
-    if manager.is_null() {
+    if helpers == 0 || manager.is_null() {
         return;
     }
     let thunk = pathing_batch_job::proposed::function::RUN.entry().as_c().cast::<c_void>();
@@ -381,7 +407,7 @@ fn help() {
             context.write(block);
             let word = tls::random_word().unwrap_or(0);
             tls::set_random_word(word ^ (seat as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-            HELPED.fetch_add(drain(OPENED.load(Relaxed)), Relaxed);
+            HELPED.fetch_add(drain(seat + 1, OPENED.load(Relaxed)), Relaxed);
         },
         || {
             saved.write(block);

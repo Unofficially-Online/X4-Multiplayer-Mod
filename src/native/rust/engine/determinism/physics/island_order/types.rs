@@ -34,5 +34,9 @@ pub const PIN_COPY: usize = 0x80;
 pub const WHICH_FIRST: u8 = 0;
 /// `which` of a body keyed by its owner's second record.
 pub const WHICH_SECOND: u8 = 1;
-/// `which` of a body keyed by its BodyID.
-pub const WHICH_BODY_ID: u8 = 2;
+/// `which` of a body keyed by where it stands, its owner's first record;
+pub const WHICH_PLACE: u8 = 2;
+/// its second one, whose body stands at the same place;
+pub const WHICH_PLACE_SECOND: u8 = 3;
+/// a body that is no owner's record.
+pub const WHICH_PLACE_ALONE: u8 = 4;

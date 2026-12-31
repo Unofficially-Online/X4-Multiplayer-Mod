@@ -161,6 +161,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_writer_poll), void (
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_portable), int (join_tables *t, uint8_t *out)), "c_api.rs function join_portable: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_package_build), int (join_tables *t, join_buf *b)), "c_api.rs function join_package_build: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_package_parse), int (const uint8_t *data, size_t size, join_tables *t, const char **why)), "c_api.rs function join_package_parse: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_package_build_own), int (join_tables *t, join_buf *b)), "c_api.rs function join_package_build_own: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_package_parse_own), int (const uint8_t *data, size_t size, join_tables *t, const char **why)), "c_api.rs function join_package_parse_own: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_admit_ai), int (const join_engine *e)), "c_api.rs function join_admit_ai: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_admit_md), int (const join_engine *e)), "c_api.rs function join_admit_md: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_cue_detail), void (const join_engine *e, size_t cue, char *out, size_t cap)), "c_api.rs function join_cue_detail: not the C prototype");

@@ -12,7 +12,8 @@
  *   model     'async' only: the release model 'base:geom:tile:safety:kmin:kmax:sync:coalesce'; nil: built in
  *   pose      'sim': the gather reads simulation poses on the join's thread; 'stock'/nil: X4's view caches
  *   release   'agreed' ('async' on the protocol 3 wire: released when every client built it, see
- *             gate.nav_mesh_report and gate.nav_mesh_agree) or 'model'/nil (at T + K) */
+ *             gate.nav_mesh_report and gate.nav_mesh_agree), 'apart' (the same where the clients may
+ *             ask for different plans) or 'model'/nil (at T + K) */
 static int lua_nav_mesh(lua_State *L) {
     size_t length = 0, model_length = 0, pose_length = 0, release_length = 0;
     const char *mode = p_lua_tolstring(L, 1, &length);
@@ -36,7 +37,9 @@ static int lua_nav_mesh(lua_State *L) {
     if (m != NMESH_OFF && !nmesh_set_pose(sim)) {
         m = NMESH_OFF;
     }
-    const int agreed = release && release_length == 6 && !memcmp(release, "agreed", 6);
+    const int agreed = release && release_length == 6 && !memcmp(release, "agreed", 6)  ? 1
+                       : release && release_length == 5 && !memcmp(release, "apart", 5) ? NMESH_APART
+                                                                                        : 0;
     if (release && !agreed && !(release_length == 5 && !memcmp(release, "model", 5))) {
         m = NMESH_OFF;
     }

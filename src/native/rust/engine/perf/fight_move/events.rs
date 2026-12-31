@@ -19,7 +19,7 @@ pub(super) fn item(i: usize) {
 
 /// Frame thread, after the last participant has left and the listed calls have run: apply the queues in walk order.
 pub(super) fn close() {
-    pipe_events::section_close();
+    pipe_events::section_close(super::owned::sector() == 0);
 }
 
 /// This thread is inside the event lock (only the owner can read its own number there).

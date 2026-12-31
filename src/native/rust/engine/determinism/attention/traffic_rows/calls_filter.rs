@@ -6,6 +6,7 @@ use super::targets_settle;
 use super::views_apply::{ours, skip};
 use super::x4_needs;
 use crate::determinism::attention::traffic_tells;
+use crate::perf::sector_owner::{craft, pictures};
 
 /// Count every call, but only record the ship and position when the placement will run.
 pub fn place(call: u32, ship: Address, position: Address, pose: Address, parent: Address) {
@@ -40,8 +41,24 @@ pub fn filter(traffic: Address, ship: Address, now: f64, start: f64, end: f64, l
 /// Is a player near this zone, and is it awake? The simulation asks the zone itself, as X4's zone movement does, and never
 /// the picture's two copies: after a late join one of the joiner's still held its load's level, and the joiner made a
 /// station's ships one step later than the others.
+/// Where the pass asks and goes on with the zone, that gets a random word of its own (`pictures`).
 /// Behind the pass's question X4 takes away the traffic that is over: who is in it hears it first (`traffic_tells`).
 pub fn near(zone: Address, copy: i8, sim: bool, call: u32) -> i8 {
+    let is_pass = call == c::NEAR + 1;
+    if is_pass && craft::is_quiet(zone) {
+        c::count_call(call);
+        traffic_tells::look(zone, true);
+        return 0; // X4 switches it off then, if it is on
+    }
+    let is_near = asked(zone, copy, sim, call);
+    if is_pass && is_near != 0 {
+        pictures::begins(zone);
+    }
+    is_near
+}
+
+/// See `near`.
+fn asked(zone: Address, copy: i8, sim: bool, call: u32) -> i8 {
     c::count_call(call);
     if !sim || zone.is_null() {
         return c::near(zone, copy, call);

@@ -19,6 +19,8 @@ use x4::hook::Code;
 use x4::{Address, Cell, Row, gate, image, patch, registry, tls};
 
 use crate::determinism::physics::hit_native::access_read;
+use crate::perf::ab::{self, Change};
+use crate::perf::fight_move::{batch::participating, owned};
 
 use super::batch::{self, Batch, CAP, Part};
 use super::escape::{self, Page};
@@ -157,9 +159,61 @@ pub(super) fn game<F: x4::facts::CFn>(rva: u32) -> F {
     image::address(rva).as_c_fn::<F>().expect("fight_guns function")
 }
 
-/// A weapon's Move was called (any thread): true when it is only listed now.
+/// A weapon's Move was called (any thread): true when it is only listed now, or has nothing to do.
 pub(crate) fn list(object: Opaque) -> bool {
     GUNS.list(object)
+        || GUNS.is_open() && if participating() { rests_on_helper(object) } else { rests_in_walk(object) }
+}
+
+/// A weapon that is not listed moves in the walk: nearly always one of a sector this PC alone works out
+/// (`sector_owner::local::stays_in_walk`). At rest it is left out here as part 1 leaves out a listed one, in its own place
+/// of the walk, where X4's Move would change nothing either. MEASURED on kit 0499 (busy save, sectors shared by `near`):
+/// 1,500 guns a step, 1,400 of them at rest, were listed until the sectors had owners, and 3 from then on: all others ran
+/// X4's whole Move on the frame thread.
+///
+/// Not asked for a gun whose ship moves in a batch (`fight_move`, X4MP_SECTOR_HELPERS): X4's Move is put off there at its entry,
+/// so `prove` would compare a gun that has not moved, and the look reads the effects of what the ship is docked at, which may
+/// be moving on another helper. Behind the batch each such Move comes here again, on the frame thread, but for the turrets
+/// `rests_on_helper` left out.
+fn rests_in_walk(object: Opaque) -> bool {
+    let gun = Address::new(object.value());
+    let seen = rest::look(gun);
+    if rest::proves() {
+        rest::compare_early(gun, seen);
+    }
+    if seen & rest::REST == 0 {
+        return false;
+    }
+    if rest::proves() {
+        rest::prove(gun, batch::portable(gun), || weapon::function::MOVE.as_c_fn::<Move>()(object), || false);
+    }
+    rest::count_in_walk();
+    true
+}
+
+/// A turret of a ship or a station that moves in the batch of an owned sector: at rest it is left out on its helper, and the
+/// frame thread has one call less behind the batch. MEASURED on kit 0506 (oh3-rate, X4MP_SECTOR_HELPERS=3, player 2, test
+/// machine with other games on it): 2,794 calls a step ran there, 2.6 ms. That most of them are guns at rest is INFERENCE
+/// from their number, 2,100 a step (`fg_rest_walk`); `sown_oh_kinds` counts and times them by kind.
+///
+/// The look reads the turret and what is its own alone, and its ship moves on this very helper. A gun that is no turret may
+/// ask the ship it is on, and that one's dock, for effects: it waits as before. Between here and the turret's turn only its own
+/// ship's zone check and attention can stir it (READING, share-rig): then it moves one step later, on this PC alone. With
+/// `prove` each one waits all the same and is looked at again in its turn (`fg_early_wrong`, and what stirred the first).
+fn rests_on_helper(object: Opaque) -> bool {
+    if owned::sector() == 0 || !ab::on(Change::GunsEarly) {
+        return false;
+    }
+    let gun = Address::new(object.value());
+    if !rest::is_turret(gun) || rest::look(gun) & rest::REST == 0 {
+        return false;
+    }
+    if rest::proves() {
+        rest::note_early(gun);
+        return false;
+    }
+    rest::count_on_helper();
+    true
 }
 
 /// C's weapon hook asks first.
@@ -283,6 +337,22 @@ extern "C" fn stop_aiming(gun: usize) {
         abandon(i, Why::Rest);
     }
     game::<One>(n::STOP_AIMING)(gun);
+}
+
+/// X4's own idle step of `gun`, which aims at nobody: joints that are not in their places turn on by the length of this
+/// thread's step. false: it has a controller, or its aim has yet to end, which would be posted; nothing was done.
+pub(crate) fn turns_home(gun: Address) -> bool {
+    let is_idle = is_idle(gun);
+    if is_idle {
+        game::<One>(n::STOP_AIMING)(gun.value());
+    }
+    is_idle
+}
+
+/// `gun` aims at nobody, and has no aim that has yet to end.
+pub(crate) fn is_idle(gun: Address) -> bool {
+    gun.offset(weapon::SHOOT_CONTROLLER).load_plain::<Address>().is_null()
+        && gun.offset(n::AIMING).load_plain::<u8>() == 0
 }
 
 /// The target note's call site: held back in part 1.

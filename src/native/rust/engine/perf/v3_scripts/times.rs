@@ -2,7 +2,8 @@
 //! its time, scripts in either place, mission scripts and scripts started by events too. For the question which search
 //! is worth code of our own; it changes no result. Each action's Execute stands in one table of X4's; the entry is ours
 //! while the switch is on.
-//! Row: script_times, by action name:runs:us, since the session began.
+//! Rows: script_times, by action name:runs:us, since the session began; script_worst, of those that once took a
+//! millisecond, name:us of the dearest run:runs of 1 ms and more:of 10 ms and more.
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::hook::Code;
@@ -64,6 +65,10 @@ const OURS: [Execute; ACTIONS] = [
 static ON: AtomicU32 = AtomicU32::new(0);
 /// By action: runs and their time, ns.
 static SPENT: [[AtomicU64; 2]; ACTIONS] = [const { [const { AtomicU64::new(0) }; 2] }; ACTIONS];
+/// By action: the dearest run, ns, then how many took a millisecond and more, ten and more.
+static WORST: [[AtomicU64; 3]; ACTIONS] = [const { [const { AtomicU64::new(0) }; 3] }; ACTIONS];
+/// A millisecond, ns.
+const MILLI: u64 = 1_000_000;
 
 /// In the place of action `N`'s Execute: X4's own, timed.
 extern "C" fn execute<const N: usize>(action: usize, state: usize, frame: usize) -> usize {
@@ -72,7 +77,14 @@ extern "C" fn execute<const N: usize>(action: usize, state: usize, frame: usize)
         image::address(ACTION[N].own).as_c_fn::<Execute>().map_or(0, |own| own(action, state, frame));
     let [runs, ns] = &SPENT[N];
     runs.fetch_add(1, Relaxed);
-    ns.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    let took = os::now_ns().saturating_sub(start);
+    ns.fetch_add(took, Relaxed);
+    if took >= MILLI {
+        let [dearest, one, ten] = &WORST[N];
+        dearest.fetch_max(took, Relaxed);
+        one.fetch_add(1, Relaxed);
+        ten.fetch_add(u64::from(took >= 10 * MILLI), Relaxed);
+    }
     answer
 }
 
@@ -128,6 +140,16 @@ pub(super) fn status(row: &mut Row<'_>) {
         row.append_text(action.name).append_text(":");
         row.append_u64(runs.load(Relaxed)).append_text(":");
         row.append_u64(ns.load(Relaxed) / 1000).append_text(",");
+    }
+    row.keep_whole_or_clear(mark, 0);
+    let mark = row.mark();
+    row.key("script_worst");
+    for (action, [dearest, one, ten]) in ACTION.iter().zip(&WORST) {
+        if one.load(Relaxed) != 0 {
+            row.append_text(action.name).append_text(":").append_u64(dearest.load(Relaxed) / 1000);
+            row.append_text(":").append_u64(one.load(Relaxed)).append_text(":");
+            row.append_u64(ten.load(Relaxed)).append_text(",");
+        }
     }
     row.keep_whole_or_clear(mark, 0);
 }

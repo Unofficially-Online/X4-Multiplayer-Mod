@@ -220,12 +220,69 @@ static void tidm_load_hook(void) {
            test_idm_reset_args[0] == 1 && test_idm_reset_args[3] == 4);
     InterlockedExchange(&idm_armed, 1);
     idm_world_reset(1, 2, 3, 4);
-    assert(idm_loads == 2 && idm_resets == 2 && !idm_armed && idm_next(mg) == 1u &&
-           idm_next(mh) == ((1ULL << 18) | 2u));
+    assert(idm_loads == 2 && idm_resets == 2 && !idm_armed && idm_next(mh) == ((1ULL << 18) | 2u));
+    /* The orders' map is that of an X4 that has just begun, and gives the same numbers from now on. */
+    static tidm_map n;
+    memset(&n, 0, sizeof(n));
+    assert(!memcmp(mg + IDM_F_INSERTS, n.m + IDM_F_INSERTS, IDM_F_BANKS + IDM_BANKS * 8u - IDM_F_INSERTS) &&
+           !strcmp(idm_result[0].why, "as_new") && !idm_result[0].next_after);
+    for (unsigned i = 1; i <= 100; i++) {
+        assert(tidm_assign(mg, (void *)(uintptr_t)0x77) == i && tidm_assign(n.m, (void *)(uintptr_t)0x77) == i);
+    }
+    tidm_free_banks(n.m);
     idm_map_test[0] = idm_map_test[1] = NULL;
     idm_original = NULL;
     DeleteCriticalSection((CRITICAL_SECTION *)(mg + 0x10));
     DeleteCriticalSection((CRITICAL_SECTION *)(mh + 0x10));
+    tidm_free_banks(mg);
+    tidm_free_banks(mh);
+}
+
+/* A world left two things in bank 0 and two in the last bank, the one of perf/sector_owner/numbers (among
+ * them a number nobody has and an object that has another number by now). The next world begins with the same
+ * numbers as on a PC where nothing was left, and the ends of the old things take none of them. Of the accounts
+ * the one in bank 0 keeps its number. */
+static void tidm_outlived(void) {
+    static tidm_map g, h;
+    memset(&g, 0, sizeof(g));
+    memset(&h, 0, sizeof(h));
+    unsigned char *mg = g.m, *mh = h.m;
+    InitializeCriticalSection((CRITICAL_SECTION *)(mg + 0x10));
+    InitializeCriticalSection((CRITICAL_SECTION *)(mh + 0x10));
+    uint64_t left[4][2] = {{0x11, 0}, {0x22, 0}, {0x33, 0}, {0x44, 0}}, account[2] = {0x55, 0};
+    left[0][1] = tidm_assign(mg, left[0]);
+    left[1][1] = tidm_assign(mg, left[1]) + 1u; /* it has another one by now */
+    account[1] = tidm_assign(mh, account);
+    unsigned char *own = calloc(1, IDM_BANK_BYTES);
+    assert(own);
+    memcpy(mg + IDM_F_BANKS + 7u * 8u, &own, 8);
+    for (unsigned i = 0; i < 2; i++) { /* slots 1 and 2 of bank 7, generation 1; the second is nobody's */
+        *(uint64_t *)(own + i * 8u) = i ? 0 : (uint64_t)(uintptr_t)left[2];
+        *(uint32_t *)(own + 0x18) |= 1u << (16u * i);
+        *(uint32_t *)(own + 0x1c) |= 1u << (16u + 4u * i);
+    }
+    left[2][1] = (1ULL << 18) | (7u * IDM_BANK_SLOTS + 1u);
+    const uint64_t other = left[1][1];
+    idm_map_test[0] = mg;
+    idm_map_test[1] = mh;
+    idm_original = test_idm_reset_stub;
+    idm_loads = idm_resets = idm_refusals = 0;
+    InterlockedExchange(&idm_armed, 1);
+    idm_world_reset(1, 2, 3, 4);
+    assert(idm_resets == 2 && !idm_refusals && idm_result[0].done && !idm_result[0].used &&
+           idm_result[0].dropped == 1 && !idm_next(mg) && !idm_bank(mg, 0));
+    assert(idm_outlived[0].numbers == 4 && idm_outlived[0].objects == 2 &&
+           idm_outlived[0].vtable == (uint32_t)(0x11u - (uint64_t)(uintptr_t)image));
+    assert(!left[0][1] && left[1][1] == other && !left[2][1]);
+    assert(account[1] == 1 && !idm_outlived[1].numbers && idm_next(mh) == ((1ULL << 18) | 2u));
+    char out[1024];
+    assert(idm_status(out, sizeof(out)) && strstr(out, " orders_outlived=4/2/") &&
+           strstr(out, " accounts_outlived=0/0/0"));
+    idm_map_test[0] = idm_map_test[1] = NULL;
+    idm_original = NULL;
+    DeleteCriticalSection((CRITICAL_SECTION *)(mg + 0x10));
+    DeleteCriticalSection((CRITICAL_SECTION *)(mh + 0x10));
+    free(own);
     tidm_free_banks(mg);
     tidm_free_banks(mh);
 }
@@ -299,6 +356,7 @@ static void test_id_maps(void) {
         idm_map_test[0] = idm_map_test[1] = NULL;
     }
     tidm_load_hook();
+    tidm_outlived();
     tidm_free_banks(ma);
     tidm_free_banks(mb);
     tidm_free_banks(mc);

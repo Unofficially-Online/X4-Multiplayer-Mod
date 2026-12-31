@@ -1,0 +1,88 @@
+# What an owned sector's script orders of a ship outside (perf/sector_owner/commands.rs): X4's actions ask for the object, or
+# for the order, and do nothing without one.
+
+class script_ask
+function object  0xd1f910  status=proposed  -- (expression, where the answer goes, frame, more, more): the ship or station the expression names, 0 for none; the answer's place
+function entity  0xd1af50  status=proposed  -- the same for a person or whatever else can run a script
+function zone  0xd1de00  status=proposed  -- the same for a zone
+function sector  0xd1d180  status=proposed  -- (expression, where the answer goes, frame): the same for a sector
+function cast  0x19efb18  status=proposed  -- X4's dynamic cast (object, 0, its known type, the type asked for, 0): the object as that, 0 when it is none
+
+class ai_order
+field ship  0x18  status=proposed  -- the runtime ID of the ship or station whose order it is
+
+class create_order_action
+function execute  0xbb60b0  status=proposed  -- (action, script state, frame): the object, the name, the marks, then the order; without an object nothing
+site object_call  0xbb60f3  in=execute  kind=call  target=script_ask.object  status=proposed  -- call rel32: whose order it is to be
+
+class cancel_all_orders_action
+function execute  0xbb6fa0  status=proposed  -- (action, script state, frame): the object, then all its orders go; without an object nothing
+site object_call  0xbb6fb2  in=execute  kind=call  target=script_ask.object  status=proposed  -- call rel32: whose orders go
+
+class start_script_action
+function execute  0xbb5620  status=proposed  -- (action, script state, frame): the pilot, the name, then the script; without a pilot nothing
+site object_call  0xbb5645  in=execute  kind=call  target=script_ask.entity  status=proposed  -- call rel32: who is to run it
+
+class initialise_control_entity_action
+function execute  0xbebea0  status=proposed  -- (action, script state, frame): a mission's script says that a person is at their post; without a post nothing
+function at_post  0x44f170  status=proposed  -- (ship or station, person): X4 starts the first script of the person at a post there, a pilot's only when it does not run (ai_director.start_pilot); low byte 0: nothing was started; ends in a jump to the ship's or station's own function
+site at_post_call  0xbec042  in=execute  kind=call  target=at_post  status=proposed  -- call rel32, the only one of at_post
+
+class set_object_commander_action
+function execute  0xbd5fa0  status=proposed  -- (action, script state, frame): sets the commander of an object, or takes it (the action's kind at +8); without an object nothing
+site object_call  0xbd5fbd  in=execute  kind=call  target=script_ask.object  status=proposed  -- call rel32: whose commander it is
+
+class cancel_order_action
+function execute  0xbb6dc0  status=proposed  -- (action, script state, frame): the order, its ship, then it goes; without an order nothing
+site order_call  0xbb6e55  in=execute  kind=call  target=script_ask.cast  status=proposed  -- call rel32: the order the number names
+
+class edit_order_param_action
+function execute  0xbb75f0  status=proposed  -- (action, script state, frame): the order, the parameter, its new value; without an order nothing
+site order_call  0xbb768a  in=execute  kind=call  target=script_ask.cast  status=proposed  -- call rel32: the order the number names
+
+class set_order_state_action
+function execute  0xbb70b0  status=proposed  -- (action, script state, frame): the order, its new state; without an order nothing
+site order_call  0xbb7146  in=execute  kind=call  target=script_ask.cast  status=proposed  -- call rel32: the order the number names
+
+# A place a ship reserves in a zone, so that nobody else is sent there.
+
+class zone_places
+function reserve  0x834f30  status=proposed  -- (zone, the place: whose, its number, until when, the transform, more): the zone keeps the place, the ship the zone; the number the ship has it under goes into the second, ~0 before
+
+class reserve_space_action
+function execute  0xbe2830  status=proposed  -- (action, script state, frame): the space, the place, then it is reserved
+site found_zone_call  0xbe2a92  in=execute  kind=call  target=zone_places.reserve  status=proposed  -- call rel32, in a sector: its zone there
+site own_zone_call  0xbe2ea0  in=execute  kind=call  target=zone_places.reserve  status=proposed  -- call rel32, in a zone or something in one
+
+class safe_position
+function evaluate  0xc72380  status=proposed  -- a script's safe position, reserved when it says so
+site reserve_call  0xc7305d  in=evaluate  kind=call  target=zone_places.reserve  status=proposed  -- call rel32: its place
+site in_zone_call  0xc72e84  in=evaluate  kind=call  target=zone.get_safe_pos  status=proposed  -- call rel32: the place in a zone
+site in_sector_call  0xc72f89  in=evaluate  kind=call  target=sector.get_safe_pos  status=proposed  -- call rel32: the place in a sector, with the place to keep or 0
+
+class get_zone_at_position_action
+function execute  0xbe3c40  status=proposed  -- (action, script state, frame): the zone at a place of a sector, made there when the script says so
+site find_call  0xbe3cbe  in=execute  kind=call  target=sector.find_zone_at  status=proposed  -- call rel32: the zone at that place
+
+class get_zone_exit_pos_action
+function execute  0xbe35a0  status=proposed  -- (action, script state, frame): a free place at the end of a zone, on the way to something
+site place_call  0xbe39a9  in=execute  kind=call  target=zone.get_safe_pos  status=proposed  -- call rel32: that place
+
+class find_region_object_action
+function execute  0xbf5f80  status=proposed  -- (action, script state, frame): find_asteroid_with_yield_in_sector and find_recyclable_with_yield_in_sector: rocks or wrecks at a place, made there when there are none; without a sector none
+field sector_expression  0x28  status=proposed  -- the script's words for the sector, inline: what `sector_call` hands over
+const for_wrecks  0x74d  status=proposed  -- the action's number (script_node.type) for find_recyclable_with_yield_in_sector; 0x74c is the one for asteroids
+site maker_call  0xbf63bc  in=execute  kind=call  target=mining.find_region_object  status=proposed  -- call rel32: one is made when none was found
+site region_search_call  0xbf6322  in=execute  kind=call  target=region.things_there  status=proposed  -- call rel32: once for each region of the cluster, only for a script that wants a list
+site sector_call  0xbf5fe2  in=execute  kind=call  target=script_ask.sector  status=proposed  -- call rel32: the sector they are to be in
+site store_search_call  0xbf6388  in=execute  kind=call  target=region.things_in_store  status=proposed  -- call rel32: the same in a sector somebody looks at
+
+class sector
+site safe_zone_call  0x786d63  in=get_safe_pos  kind=call  target=sector.find_zone_at  status=proposed  -- call rel32: the zone at that place
+
+class zone
+field is_temporary  0x540  status=proposed  -- .istempzone reads it (0x5be8b0): X4 made the zone for what is in it
+
+class cancel_space_reservation_action
+function execute  0xbe2ff0  status=proposed  -- (action, script state, frame): the zone, whose, the number, then it is free; without a zone nothing
+site zone_call  0xbe301a  in=execute  kind=call  target=script_ask.zone  status=proposed  -- call rel32: the zone

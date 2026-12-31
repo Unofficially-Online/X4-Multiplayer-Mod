@@ -4,7 +4,7 @@
 //! The calculator notes each job while the gate's thread waits for it (`queue_apply`), and a wait that was long stays
 //! until the next row has said it: ROUTE_WAIT, every 240 steps (`gate.created_identities_status(5)`). The times and
 //! the questions without an octree are a PC's own, all other numbers the same on every client.
-use x4::data::spline_request;
+use x4::data::{spline_point, spline_request};
 use x4::lua::Lua;
 use x4::{Address, AtomicI64, AtomicU64, Cell, Ordering, Row, gate};
 
@@ -24,16 +24,10 @@ const SHIPS: usize = 64;
 /// Room for the row.
 const STATUS_BYTES: usize = 4096;
 
-/// The request's points: the head node of a list (0xeb55a0 makes it with the first and the last one).
-const POINTS: usize = 0x00;
-/// How many points.
+/// How many points a request has.
 const POINT_COUNT: usize = 0x08;
-/// The runtime ID of the ship that asked (0xec0cb0 leaves it out of the obstacles).
-const OWNER: usize = 0x20;
 /// A node's neighbour before it; the one behind it stands at 0.
 const NODE_BEFORE: usize = 0x08;
-/// A node's place, three floats.
-const NODE_PLACE: usize = 0x10;
 
 /// What a job used: searches of X4's nav graph, their nodes, those that ran into the limit; questions for an octree
 /// that X4 has and that is not shown yet, because not every client has it (`nav_octree`).
@@ -145,7 +139,8 @@ fn mix(hash: u32, word: u32) -> u32 {
 fn ends(head: Address) -> u32 {
     [0, NODE_BEFORE].iter().fold(0, |hash, &side| {
         let node = head.offset(side).read::<Address>().filter(|node| !node.is_null());
-        let place = node.and_then(|node| node.offset(NODE_PLACE).read::<[u32; 3]>()).unwrap_or_default();
+        let place = node.and_then(|node| node.offset(spline_point::proposed::PLACE).read::<[u32; 3]>());
+        let place = place.unwrap_or_default();
         place.iter().fold(hash, |hash, &word| mix(hash, word))
     })
 }
@@ -161,9 +156,9 @@ fn look(request: Address, key: impl Fn(u64) -> u64) -> Job {
     let list = |at: usize| request.offset(at).read::<Address>().filter(|list| !list.is_null());
     let obstacles = list(spline_request::proposed::OBSTACLES).and_then(|v| v.read::<[usize; 2]>());
     Job {
-        ship: number(OWNER),
+        ship: number(spline_request::proposed::OWNER),
         goal: number(spline_request::proposed::RUNTIME_ID),
-        ask: list(POINTS).map_or(0, ends),
+        ask: list(spline_request::proposed::POINTS).map_or(0, ends),
         points: [count_points(request), 0],
         around: obstacles.map_or(0, |[first, end]| (end.saturating_sub(first) / size_of::<usize>()) as u32),
         ..Job::NONE
@@ -298,10 +293,10 @@ mod tests {
         two[2] = u64::from(turn);
         let ends = [0x1000u64, 0x1000 + 5 * 8];
         let mut request = [0u64; 24];
-        request[POINTS / 8] = at(&head);
+        request[spline_request::proposed::POINTS / 8] = at(&head);
         request[POINT_COUNT / 8] = 2;
         request[spline_request::proposed::OBSTACLES / 8] = at(&ends);
-        request[OWNER / 8] = 7;
+        request[spline_request::proposed::OWNER / 8] = 7;
         request[spline_request::proposed::RUNTIME_ID / 8] = 9;
         look(Address::new(at(&request) as usize), |id| id * 16)
     }

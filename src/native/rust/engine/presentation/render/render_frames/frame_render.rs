@@ -14,6 +14,7 @@ use super::passes_hold;
 use super::state::STATE;
 use super::table_mask;
 use super::types::{STARTED, STOP_REASON};
+use crate::perf::sector_owner::in_wait;
 
 /// The busy-wait bound of the pace (core/tick.h's GATE_PACE_SPIN_US).
 pub const PACE_SPIN_US: u64 = 1000;
@@ -104,7 +105,8 @@ pub fn after_frame() -> bool {
     true
 }
 
-/// The socket until `at` (or the first datagram), without busy waiting longer than a spin.
+/// The socket until `at` (or the first datagram), without busy waiting longer than a spin. An owner of sectors reads a portion
+/// of one instead when it fits (perf/sector_owner/in_wait).
 pub fn poll(at: i64) {
     let left = at.wrapping_sub(qpc());
     if left <= 0 {
@@ -113,6 +115,9 @@ pub fn poll(at: i64) {
     let mut wait_us = us(left);
     if wait_us <= PACE_SPIN_US {
         core::hint::spin_loop();
+        return;
+    }
+    if in_wait::read(wait_us) {
         return;
     }
     wait_us -= PACE_SPIN_US / 2;

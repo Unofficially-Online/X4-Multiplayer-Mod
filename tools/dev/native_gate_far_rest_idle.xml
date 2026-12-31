@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Far ships that idle stand still (prototype, native_gate_far_rest bit 1; off unless set). aiscripts/move.idle.xml flies a
+     ship that has nothing to do round its place, leg after leg (each leg: a safe place looked for and kept, a flight), until
+     its time is up, and then flies it back to its place: a safe place there, one more flight. In a busy save 1,600 of 13,400
+     ships do so at any moment, nearly all in sectors no player is in.
+     Here such a ship (nobody in its sector: attention below 'insector', the same on every client, native_gate_attention_all)
+     flies that last leg first and stands there until its time is up. The way back that X4 adds after the time (497 ships
+     flew it for 1,092 that idled: 45 per cent of the time again) is stood through too, so its caller goes on when it would
+     have. An idle move without an end looks again every one to two minutes. The first player who comes into the sector ends
+     the rest: the ship goes on at X4's own label 'start' with the time it has left, and flies X4's rounds.
+     The ships of player 1 and of the players' companies (global.$X4LAN_Companies) idle as before. The switch is
+     global.$X4LAN_FarRest, set at the same tick on every client and kept in the save (native_gate_far_rest.xml); without it a script here writes nothing.
+     No wait, move or called script is added or taken away: a saved script's place (label and index) means the same with and
+     without this file. Our own expressions only; X4's diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <add sel="/aiscript/interrupts">
+  <handler>
+   <conditions>
+    <event_object_changed_attention object="this.assignedcontrolled"/>
+    <check_value value="@$X4LAN_resting"/>
+    <check_value value="this.assignedcontrolled.attention ge attention.insector"/>
+    <check_value value="not $untilattentionchangeto or this.assignedcontrolled.attention lt $untilattentionchangeto"/>
+   </conditions>
+   <actions>
+    <set_value name="$X4LAN_resting" exact="false"/>
+    <abort_called_scripts resume="start"/>
+   </actions>
+  </handler>
+ </add>
+ <add sel="/aiscript/attention/actions/do_while/do_if[1]" pos="prepend">
+  <do_if value="@$X4LAN_resting and @$reservedspace.$zone">
+   <cancel_space_reservation component="this.assignedcontrolled" index="$reservedspace.$index" zone="$reservedspace.$zone"/>
+  </do_if>
+ </add>
+ <add sel="/aiscript/attention/actions/do_while/do_if[1]">
+  <do_if value="@$X4LAN_resting">
+   <get_safe_pos result="$randpos" sector="this.sector" value="$anchorpos_sector" object="this.sector" radius="this.assignedcontrolled.safesize/2m">
+    <spacereservation component="this.assignedcontrolled" index="$reservedspace.$index" duration="$reservedspace.$duration" safezone="$reservedspace.$zone">
+     <orientation orientation="look_away" refobject="this.assignedcontrolled"/>
+    </spacereservation>
+   </get_safe_pos>
+  </do_if>
+ </add>
+ <replace sel="/aiscript/attention/actions/do_while/do_if[1]/@value">$anchorpos_sector and (@$X4LAN_resting or ((@$randpos != $anchorpos_sector) and (not $zone_anchor.exists or (this.zone != $zone_anchor))))</replace>
+ <replace sel="/aiscript/attention/actions/do_while/wait/@min">if not @$X4LAN_resting then 100ms else (if $TimeOut lt 0 then 60s else [($TimeOut - player.age) * 1.3, 100ms].max)</replace>
+ <replace sel="/aiscript/attention/actions/do_while/wait/@max">if not @$X4LAN_resting then 500ms else (if $TimeOut lt 0 then 120s else [($TimeOut - player.age) * 1.6, 500ms].max)</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='$anchorpos_sector and this.sector']/@value">$anchorpos_sector and this.sector and not (@$X4LAN_resting and this.assignedcontrolled.attention lt attention.insector)</replace>
+ <add sel="/aiscript/attention/actions/do_while/do_if[1]" pos="before">
+  <do_if value="global.$X4LAN_FarRest?">
+   <set_value name="$X4LAN_resting" exact="global.$X4LAN_FarRest and not this.isplayerowned and (@global.$X4LAN_Companies.{'$' + this.ship.trueowner.id} != true) and this.assignedcontrolled.attention lt attention.insector"/>
+  </do_if>
+ </add>
+</diff>

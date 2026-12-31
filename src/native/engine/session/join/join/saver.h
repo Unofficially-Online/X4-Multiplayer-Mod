@@ -108,7 +108,10 @@ static void join_gate_fields(join_tables *t, uint64_t tick) {
     memcpy(t->gate.digest, digest, 64);
     t->gate.cid = join_cid_get();
     t->gate.unpaused = join_unpaused_get();
-    t->gate.flags = x4own_join_word(tick);
+    t->gate.flags = x4sown_join_word(tick); /* 0 where no sector has an owner: */
+    if (!t->gate.flags) {
+        t->gate.flags = x4own_join_word(tick);
+    }
 }
 /* The boundaries after T+1 .. T+10 that restore GRAVP: mended at T+1 and T+2, counted after. */
 #define JOIN_GRAVP_RESTORE_TICKS 10u
@@ -263,7 +266,8 @@ static void join_boundary(uint64_t completed) {
         /* X4MP_V3_REGISTER: every ship visited after T, as on the joiner. T from SAVE_AT, under no switch. */
         x4v3r_joined(completed);
         x4vis_join_even(completed);
-        x4own_join_even(completed); /* last: what is above may still end an order */
+        x4sown_join_even(completed); /* last, one of the two: what is above may still end an order */
+        x4own_join_even(completed);
         join_even_rows(completed, 0);
     }
     if (join_rx.based && completed == join_rx.t.gate.tick) { /* the joiner's own first join has just been */

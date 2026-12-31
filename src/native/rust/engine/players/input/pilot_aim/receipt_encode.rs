@@ -4,11 +4,13 @@
 use super::c_api;
 use super::state::STATE;
 use super::types::{EDGE, EDGES, EdgeRow, FOLD_DOMAIN, SLOTS};
+use crate::perf::sector_owner::shots;
 
 /// One aim folded: its slot, gun, path, answer, the point given (none: zeros) and the cone's cosine
-/// (paim_fold_note).
+/// (paim_fold_note). Not while one PC works the ship's place out for all: the others do not aim there. Asked at the aim, so
+/// that no aim is left over in the step in which the place gets an owner or loses it.
 pub fn fold_note(slot: u32, gun: u32, path: u32, answer: u32, out: Option<[f32; 3]>, cosine: f32) {
-    if slot < 1 || slot as usize > SLOTS {
+    if slot < 1 || slot as usize > SLOTS || !shots::guns_compared(c_api::slot_object(slot - 1)) {
         return;
     }
     let point = out.map_or(0, |p| u64::from(p[0].to_bits()) << 32 | u64::from(p[1].to_bits()));

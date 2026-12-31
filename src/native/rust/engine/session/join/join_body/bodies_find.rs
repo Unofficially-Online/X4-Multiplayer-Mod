@@ -38,6 +38,28 @@ pub fn find_body(object: Address, which: u32) -> Option<Body> {
         return None;
     }
     let scene = non_null(read.read::<Address>(record.offset(physics_body_record::proposed::SCENE))?)?;
+    let body = place_of(scene, id)?;
+    if read.read::<u32>(body.offset(jolt_body::proposed::ID))? != id
+        || read.read::<Address>(body.offset(jolt_body::proposed::USER_DATA))? != record
+    {
+        return None;
+    }
+    let motion = read.read::<Address>(body.offset(jolt_body::proposed::MOTION_PROPERTIES))?;
+    Some(Body { record, body, motion })
+}
+
+/// The body that stands at the place of the number `id` in `scene`: its own number, and the record it leads to. They need
+/// not be those `id` was given to. None: the place is free, or there is none.
+pub fn body_at(scene: Address, id: u32) -> Option<(u32, Address)> {
+    let read = reader();
+    let body = place_of(scene, id)?;
+    let own = read.read::<u32>(body.offset(jolt_body::proposed::ID))?;
+    Some((own, read.read::<Address>(body.offset(jolt_body::proposed::USER_DATA))?))
+}
+
+/// What stands at the place of the number `id` in the list of `scene`'s bodies; None: the place is free, or there is none.
+fn place_of(scene: Address, id: u32) -> Option<Address> {
+    let read = reader();
     let system = non_null(read.read::<Address>(scene.offset(physics_scene::proposed::SYSTEM))?)?;
     let lock_interface = non_null(
         read.read::<Address>(system.offset(physics_system::BODY_INTERFACE_NO_LOCK_LOCK_INTERFACE))?,
@@ -51,14 +73,7 @@ pub fn find_body(object: Address, which: u32) -> Option<Body> {
     }
     let bodies = non_null(read.read::<Address>(manager.offset(jolt_body_manager::proposed::BODIES))?)?;
     let body = non_null(read.read::<Address>(bodies.offset(index as usize * 8))?)?;
-    if body.value() & jolt_body_manager::proposed::FREE_SLOT_BIT as usize != 0
-        || read.read::<u32>(body.offset(jolt_body::proposed::ID))? != id
-        || read.read::<Address>(body.offset(jolt_body::proposed::USER_DATA))? != record
-    {
-        return None;
-    }
-    let motion = read.read::<Address>(body.offset(jolt_body::proposed::MOTION_PROPERTIES))?;
-    Some(Body { record, body, motion })
+    (body.value() & jolt_body_manager::proposed::FREE_SLOT_BIT as usize == 0).then_some(body)
 }
 
 /// The address, or None for NULL (C's `|| !p` after a read).

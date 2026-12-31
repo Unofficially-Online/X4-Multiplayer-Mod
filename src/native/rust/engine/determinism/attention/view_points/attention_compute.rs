@@ -16,6 +16,8 @@ use super::types::*;
 use x4::data::Universe;
 use x4::handle::AttentionRule;
 
+use crate::perf::sector_owner::highways;
+
 /// X4's call of compute_attention (slot 703) from SetAttention, redirected here (C's view_attention).
 /// Any thread (X4 computes levels while loading too); X4 calls back into it from inside an evaluation.
 pub fn attention_hook(object: Option<Component>) -> c_int {
@@ -23,12 +25,16 @@ pub fn attention_hook(object: Option<Component>) -> c_int {
     let rule =
         object.and_then(Component::compute_attention_fn).expect("compute_attention of the object X4 passed");
     kept_end::question_start();
-    STATE.lock.with(|| {
+    let level = STATE.lock.with(|| {
         if !x4::gate::on_frame_thread() {
             STATE.arming.foreign.fetch_add(1, Ordering::SeqCst);
         }
         attention_answer(rule, object)
-    })
+    });
+    if let Some(object) = object {
+        crate::perf::sector_owner::attention::worked_out(object, level);
+    }
+    level
 }
 
 /// One evaluation under the lock: the filters first, then the view points; 'observe' also computes X4's own level,
@@ -93,20 +99,25 @@ pub fn attention_answer(rule: AttentionRule, object: Option<Component>) -> c_int
 }
 
 /// The highest level any view point gives `object` (before the first latch: the live player object), then the
-/// phantom players' ships; when no point counts, X4's level with nobody as the player.
+/// phantom players' ships; when no point counts, X4's level with nobody as the player. On a highway that lies in no sector
+/// only those who fly there count, when the PCs share the sectors: see `highways`.
 pub fn attention_compute(rule: AttentionRule, object: Option<Component>) -> c_int {
     let saved_universe = universe_word().address();
     let saved_player = shadow_player_word().address();
     let (points, count) = viewpoints_get();
     let mut best = 0;
     let mut counted = 0u32;
+    let least = highways::least(object);
     STATE.depth.bump();
     if c_api::cutscene_cameras_shown() != 0 {
         // The shadow record's cutscene cameras, found again by their IDs.
         c_api::cutscene_anchors_place();
     }
     universe_word().store_address(shadow_record());
-    for &point in points.iter().take(count) {
+    for (index, &point) in points.iter().enumerate().take(count) {
+        if least.is_some() && !highways::looks_there(STATE.slots.at(index).into()) {
+            continue;
+        }
         best = best.max(level_from_point(point, rule, object));
         counted += 1;
     }
@@ -121,9 +132,10 @@ pub fn attention_compute(rule: AttentionRule, object: Option<Component>) -> c_in
         }
         index += 1;
     }
-    if counted == 0 {
+    if counted == 0 && !least.is_some_and(|least| least.is_highway) {
         best = level_seen_from(None, rule, object);
     }
+    best = least.map_or(best, |least| least.with(best));
     STATE.depth.drop_one();
     shadow_player_word().store_address(saved_player);
     universe_word().store_address(saved_universe);

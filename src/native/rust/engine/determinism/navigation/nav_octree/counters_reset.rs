@@ -109,6 +109,7 @@ fn snapshots() {
     c::set_max_parts(0);
     c::set_snap_waits(0);
     c::set_snap_live(0);
+    super::builds_track::unwanted_clear();
     c::set_snap_used(0);
     c::set_snap_gone(0);
     c::set_snap_captured(0);

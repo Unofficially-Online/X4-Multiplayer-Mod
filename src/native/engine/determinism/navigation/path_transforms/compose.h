@@ -357,6 +357,11 @@ static void *ptf_call_core(unsigned site, void *a, float *out, void *b, uint64_t
     const int is_dock_site = site >= PTF_SITE_DOCK && site <= PTF_SITE_TARGET_POINT;
     const int is_route_or_dock = site >= PTF_SITE_ROUTE && site <= PTF_SITE_TARGET_POINT;
     const unsigned nested = ptf_dock_depth;
+    if (site == PTF_SITE_LET_GO) {
+        *outcome = PTF_OUT_OUTSIDE;
+        InterlockedIncrement64(&ptf_outside);
+        return ptf_invoke_native(native, frame_native, a, out, vel, b, flag, include_vel);
+    }
     if (route || nested) {
         if (!ptf_on() || !stats.active || boot_phase != 3 || !manager ||
             !read_local(manager + PTF_PASS_TIME, &outside_time, 8) || !isfinite(outside_time)) {

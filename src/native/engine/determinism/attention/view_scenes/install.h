@@ -11,7 +11,7 @@ static void vsc_step(void *scene, double time) {
         return;
     }
     for (unsigned i = 0; i < VSC_EXTRA; i++) {
-        if (vsc_extra[i]) {
+        if (vsc_extra[i] && (i < VSC_TABLE || !x4sown_ride_idle(i - VSC_TABLE))) {
             step(vsc_extra[i], time);
             ++vsc_steps;
         }

@@ -43,6 +43,7 @@
  *   presentation/render/render_display/bank.h     view caches, view banks and the mark of a written bank
  *   presentation/render/render_display/sample.h   the walking camera, the step's sample of the camera
  *   presentation/render/render_display/wide.h     stage 3 beyond and below the camera's zone, the items
+ *   presentation/render/render_display/glide.h    a ship a record set anew glides to its place in the picture
  *   presentation/render/render_display/clock.h    the frame's display offset, the clocks and the judder
  *   presentation/render/render_display/pace.h     RENDER_PACE (the frames as shown), the clock's arming
  *   presentation/render/render_display/apply.h    slot 10's entry and the swaps of stage 3
@@ -57,6 +58,7 @@
 #include "presentation/render/render_display/bank.h"
 #include "presentation/render/render_display/sample.h"
 #include "presentation/render/render_display/wide.h"
+#include "presentation/render/render_display/glide.h"
 #include "presentation/render/render_display/clock.h"
 #include "presentation/render/render_display/pace.h"
 #include "presentation/render/render_display/apply.h"

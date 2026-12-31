@@ -27,10 +27,10 @@ fn part_id(runtime: u64) -> Identity {
     resolve(Identity { runtime, key, klass: klass as u8, which: 0 })
 }
 
-/// The native text helper requires more than nine bytes left. Its last word is always omitted.
+/// Eight hex digits for each word.
 fn packed(row: &mut Row, key: &str, words: &[u32]) {
     row.key(key);
-    for &word in &words[..words.len() - 1] {
+    for &word in words {
         row.append_hex_digits(word, 8);
     }
 }

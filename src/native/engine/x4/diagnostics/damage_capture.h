@@ -17,6 +17,7 @@
 #define KRING_HEAD 5u /* mov [rsp+8],rbx: moved to the trampoline as it is (no rip-relative operand) */
 #define KRING_ENTRIES 512u /* power of two (~260 bytes a row dumped) */
 #define KRING_FRAMES 6u
+#define MRING_ENTRIES 512u /* power of two (~130 bytes a row dumped): missiles alone, so thousands of steps back */
 #define KRING_STUB 0x40u /* page offsets: the entry's jmp lands at +0x40 (jmp [rip] -> dring_kill_hook) */
 #define KRING_TRAMPOLINE 0x60u /* X4's first instruction, then jmp [rip] -> the entry + 5 */
 #define DRING_POINTS (DRING_SITES + 1u) /* the 13 call sites and Kill's entry */
@@ -84,6 +85,12 @@ typedef struct {
 } kring_entry;
 static kring_entry kring_ring[KRING_ENTRIES];
 static volatile LONG64 kring_claimed;
+/* How each missile ended: its row once more, in a ring of its own. Bullets fill the one of all kills within some 100
+ * steps, and a missile that bursts on one PC alone parts the game much later: 281 steps in join85-three (0585), by a gun
+ * that still had it to shoot at on the other PCs. The killer is what it met; the caller tells its look ahead (0x606940),
+ * a touch (0x6065f0) and its time being up (0x606450) apart. */
+static kring_entry mring_ring[MRING_ENTRIES];
+static volatile LONG64 mring_claimed;
 typedef void (*kring_fn)(void *, int, void *, double);
 static kring_fn kring_native; /* tests: X4's Kill stood in (NULL: the trampoline) */
 static USHORT (*kring_capture_test)(void **, unsigned);
@@ -315,6 +322,9 @@ static uint32_t kring_rva(const void *p) {
     const uintptr_t a = (uintptr_t)p;
     return image && a >= (uintptr_t)image && a < (uintptr_t)X4P(0x6fa9000u) ? (uint32_t)X4R(a) : 0u;
 }
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_leave_death(const void *victim, int32_t reason, const void *killer, double time);
+#endif
 static __attribute__((noinline)) void dring_kill_hook(void *victim, int reason, void *killer, double time) {
     if (InterlockedCompareExchange(&dring_live, 0, 0) && victim) {
         const LONG64 n = InterlockedIncrement64(&kring_claimed);
@@ -351,8 +361,21 @@ static __attribute__((noinline)) void dring_kill_hook(void *victim, int reason, 
         while (kept < KRING_FRAMES) {
             k->frames[kept++] = 0;
         }
+        if (k->victim_vt == X4_RVA_MISSILE_VTABLE) {
+            const LONG64 m = InterlockedIncrement64(&mring_claimed);
+            kring_entry *own = &mring_ring[(uint64_t)(m - 1) & (MRING_ENTRIES - 1u)];
+            InterlockedExchange64(&own->seq, 0);
+            memcpy((unsigned char *)own + sizeof(own->seq), (const unsigned char *)k + sizeof(k->seq),
+                   sizeof(*own) - sizeof(own->seq));
+            InterlockedExchange64(&own->seq, m);
+        }
         InterlockedExchange64(&k->seq, n);
     }
+#ifdef X4_RUST_BRIDGE
+    if (x4sown_leave_death(victim, reason, killer, time)) { /* perf/sector_owner: every PC posts it at the next carry */
+        return;
+    }
+#endif
     (kring_native ? kring_native : (kring_fn)(void *)(dring_page + KRING_TRAMPOLINE))(victim, reason, killer,
                                                                                       time);
 }

@@ -18,6 +18,7 @@ static const char *lstr_why = "off";
 static unsigned char *lstr_page;
 static unsigned char lstr_patched[5];
 static lstr_fn lstr_original_test; /* tests: in place of the trampoline */
+static uint64_t lstr_own_test;     /* tests: the word a behaviour is made with behind the load; 0: by the owners' rule */
 static uint64_t *lstr_word_test; /* tests: in place of the thread's word */
 static int view_cas_bytes(unsigned rva, const unsigned char *expected, const unsigned char *value,
                           unsigned n); /* determinism/attention/view_points/view_points.h */
@@ -28,16 +29,22 @@ static uint64_t *lstr_word(void) {
     void **tls = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
     return tls && tls[0] ? (uint64_t *)((unsigned char *)tls[0] + 0x318) : NULL;
 }
-/* The ship's saved ID (0: none or unreadable). */
-static uint64_t lstr_ship(const unsigned char *model) {
-    unsigned char *agent = NULL, *component = NULL;
+/* The ship's runtime ID (0: none or unreadable) and, into `ship`, the ship. */
+static uint64_t lstr_runtime(const unsigned char *model, unsigned char **ship) {
+    unsigned char *agent = NULL;
     uint64_t runtime = 0;
-    if (!model || !read_local(model + 0x10, &agent, 8) || !agent ||
-        !read_local(agent + 0xef0, &component, 8) || !component || !read_local(component + 8, &runtime, 8) ||
-        !runtime) {
+    *ship = NULL;
+    if (!model || !read_local(model + 0x10, &agent, 8) || !agent || !read_local(agent + 0xef0, ship, 8) ||
+        !*ship || !read_local(*ship + 8, &runtime, 8)) {
         return 0;
     }
-    return world_identity_lookup(runtime);
+    return runtime;
+}
+/* The ship's saved ID (0: none or unreadable). */
+static uint64_t lstr_ship(const unsigned char *model) {
+    unsigned char *ship;
+    const uint64_t runtime = lstr_runtime(model, &ship);
+    return runtime ? world_identity_lookup(runtime) : 0;
 }
 /* The behaviour's class (vtable RVA, 0 unreadable) and the hash of the fields its constructor
  * writes (join_steer_classes; the class alone when unknown). */

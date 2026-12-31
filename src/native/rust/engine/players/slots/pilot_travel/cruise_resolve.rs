@@ -1,5 +1,6 @@
 //! The cruise under a menu: PlayerAutoPilotBehaviour's cruise speed (slot 17) and roll level (slot 5) answered
-//! for slot k's ship from slot k's own replayed input, X4's own answer for every other ship. FLOAT: C's f32
+//! for slot k's ship from slot k's own replayed input, X4's own answer for every other ship; player 1's, asked by a pass
+//! that runs beside the menus (X4MP_PATH_EARLY), from the inputs kept before that pass's release. FLOAT: C's f32
 //! operations in C's order (the velocity reaches X4's pathing).
 use x4::{Address, Ordering, data, math};
 
@@ -7,9 +8,10 @@ use super::c_api;
 use super::slot_find::slot_of;
 use super::state::STATE;
 use super::types::{NEAR_ZERO, SPEED_FLOATS};
+use crate::perf::pipe_path::early_player;
 
-/// The slot 2..N whose ship this behaviour flies for a player, with its Agent; None: X4's answer holds
-/// (ptrv_cruise_slot).
+/// The slot 2..N whose ship this behaviour flies for a player, with its Agent; slot 0 (C: none): X4's own player's;
+/// None: X4's answer holds (ptrv_cruise_slot).
 fn cruise_slot(behaviour: Address) -> Option<(u32, Address)> {
     if c_api::installed() == 0 {
         return None;
@@ -28,10 +30,25 @@ fn cruise_slot(behaviour: Address) -> Option<(u32, Address)> {
     }
     let ship = agent.offset(data::agent::proposed::NAVIGATION_AGENT_COMPONENT).read::<Address>()?;
     let k = slot_of(ship);
-    if k == 0 || c_api::scope_slot() == k {
+    if k != 0 && c_api::scope_slot() == k {
         return None;
     }
     Some((k, agent))
+}
+
+/// The part of its top speed slot k's ship is asked for: the forward input, else the throttle. None: X4's answer holds.
+fn wanted(k: u32) -> Option<f32> {
+    if k == 0 {
+        return early_player::cruise().map(|(ahead, _)| ahead);
+    }
+    let mut ahead = 0.0f32;
+    let mut throttle = 0.0f32;
+    if c_api::store_read_f32(k, data::player_input::global::LINEAR_Z.rva, &mut ahead) == 0
+        || c_api::store_read_f32(k, data::player_input::global::THROTTLE_DESIRED.rva, &mut throttle) == 0
+    {
+        return None;
+    }
+    Some(if math::fabsf(ahead) < NEAR_ZERO { throttle } else { ahead })
 }
 
 /// X4's own answer at `rva` (or the tests') (ptrv_cruise_original).
@@ -53,20 +70,11 @@ pub fn speed(behaviour: Address, speed: Address) -> usize {
     let rva = data::player_auto_pilot_behaviour::proposed::rva::AUTOPILOT_BEHAVIOUR_CRUISE_SPEED;
     STATE.counts.cruise_calls.fetch_add(1, Ordering::SeqCst);
     let Some((k, agent)) = cruise_slot(behaviour) else { return original(rva, behaviour, speed) };
-    let mut ahead = 0.0f32;
-    let mut throttle = 0.0f32;
-    if c_api::store_read_f32(k, data::player_input::global::LINEAR_Z.rva, &mut ahead) == 0
-        || c_api::store_read_f32(k, data::player_input::global::THROTTLE_DESIRED.rva, &mut throttle) == 0
-    {
-        return original(rva, behaviour, speed);
-    }
+    let Some(mut ahead) = wanted(k) else { return original(rva, behaviour, speed) };
     let Some(top) = agent.offset(data::agent::proposed::FLIGHT_LIMITS).read::<f32>() else {
         return original(rva, behaviour, speed);
     };
-    STATE.counts.cruise_slots.fetch_add(1, Ordering::SeqCst);
-    if math::fabsf(ahead) < NEAR_ZERO {
-        ahead = throttle;
-    }
+    STATE.counts.cruise_slots.fetch_add(i64::from(k != 0), Ordering::SeqCst);
     ahead *= top;
     let (x, y, z) = (
         speed_at(speed, 0).load_plain::<f32>(),
@@ -93,6 +101,10 @@ pub fn roll(behaviour: Address, unused: Address) -> usize {
     let rva = data::player_auto_pilot_behaviour::proposed::function::AUTOPILOT_BEHAVIOUR_ROLLS_LEVEL.rva;
     STATE.counts.cruise_calls.fetch_add(1, Ordering::SeqCst);
     let Some((k, _agent)) = cruise_slot(behaviour) else { return original(rva, behaviour, unused) };
+    if k == 0 {
+        let kept = early_player::cruise();
+        return kept.map_or_else(|| original(rva, behaviour, unused), |(_, level)| usize::from(level));
+    }
     let mut roll = 0.0f32;
     if c_api::store_read_f32(k, data::player_input::global::ROLL.rva, &mut roll) == 0 {
         return original(rva, behaviour, unused);

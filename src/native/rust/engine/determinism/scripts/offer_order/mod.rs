@@ -12,6 +12,8 @@
 //! station, whether it buys, the ware, the price, the amounts. The table itself stays as X4 made it: an offer can end
 //! while it is a key there, and a tree whose order hangs on it would lose its own entries.
 //!
+//! Where sectors have owners, lists of objects go the same way (`objects`).
+//!
 //! 0: X4's own order, only counted; 1: ours. The same value on every client. A client that cannot put it in ends the
 //! session (`stations::refused`).
 //! History: docs/native/history/offer_order.md
@@ -26,8 +28,11 @@ use x4::patch::{Site, Stub};
 use x4::{Address, Cell, Row, gate, image, lockstep, os, pin_ok};
 
 use crate::determinism::creation::world_identity;
+use crate::perf::sector_owner;
 use crate::perf::switches;
 use crate::players::factions::players_property::wares;
+
+mod objects;
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_OFFER_ORDER";
@@ -44,7 +49,9 @@ type Find = extern "C" fn(Address, u64, u32) -> Address;
 /// Where that sort stands.
 const SORT: u32 = 0x00d3_cdf0;
 /// Its call for `$table.keys.sorted`; every other call is the sort's own.
-static CALL: facts::Site = facts::Site::new(0x00ca_79c8, &[], None, SORT, SiteKind::Call, 0);
+static SORTS: facts::Site = facts::Site::new(0x00ca_79c8, &[], None, SORT, SiteKind::Call, 0);
+/// That call, ours.
+static CALL: Call = Call::new(&SORTS);
 /// Our jump's bytes.
 const PAGE: usize = 4096;
 
@@ -144,10 +151,46 @@ impl Entry {
 static SWITCHED: AtomicU32 = AtomicU32::new(UNREAD);
 /// 0: not tried in this session; 1: ours; 2: refused, or something was changed since.
 static ARMED: AtomicU32 = AtomicU32::new(0);
-/// The call, patched.
-static SITE: Site = Site::new();
-/// The jump it goes through (kept across sessions).
-static STUB: Cell<Option<Stub<PAGE>>> = Cell::new(None);
+
+/// One call of X4's that goes to us.
+struct Call {
+    /// Where it stands.
+    fact: &'static facts::Site,
+    /// The call, patched.
+    site: Site,
+    /// The jump it goes through (kept across sessions).
+    stub: Cell<Option<Stub<PAGE>>>,
+}
+
+impl Call {
+    /// The call `fact`, not taken yet.
+    const fn new(fact: &'static facts::Site) -> Self {
+        Self { fact, site: Site::new(), stub: Cell::new(None) }
+    }
+
+    /// It goes to `code` from now on, for `owner`; false: it could not be taken.
+    fn take(&'static self, owner: &'static CStr, code: Code) -> bool {
+        if self.site.installed() {
+            return true;
+        }
+        self.site.aim_call(self.fact, owner, None);
+        let stub = self.stub.get().or_else(|| Stub::near(self.fact, code, |start| self.site.reaches(start)));
+        let Some(stub) = stub else { return false };
+        self.stub.set(Some(stub));
+        self.site.aim_call(self.fact, owner, Some(stub.code()));
+        self.site.reaches(stub.code()) && self.site.install()
+    }
+
+    /// It still goes to us.
+    fn owned(&self) -> bool {
+        self.site.owned()
+    }
+
+    /// X4's call as it was; false: it did not go back.
+    fn put_back(&self) -> bool {
+        !self.site.installed() || self.site.restore()
+    }
+}
 
 /// What the sorts in a step showed.
 struct Counts {
@@ -177,21 +220,48 @@ struct Counts {
     last: Cell<[u64; 4]>,
 }
 
-/// Those of this session.
-static COUNTS: Counts = Counts {
-    lists: AtomicU64::new(0),
-    keys: AtomicU64::new(0),
-    ties: AtomicU64::new(0),
-    even: AtomicU64::new(0),
-    gone: AtomicU64::new(0),
-    nameless: AtomicU64::new(0),
-    over: AtomicU64::new(0),
-    sum: AtomicU64::new(0),
-    x4: AtomicU64::new(0),
-    most: AtomicU64::new(0),
-    took: [const { AtomicU64::new(0) }; 2],
-    last: Cell::new([0; 4]),
-};
+impl Counts {
+    /// Nothing yet.
+    const fn new() -> Self {
+        Self {
+            lists: AtomicU64::new(0),
+            keys: AtomicU64::new(0),
+            ties: AtomicU64::new(0),
+            even: AtomicU64::new(0),
+            gone: AtomicU64::new(0),
+            nameless: AtomicU64::new(0),
+            over: AtomicU64::new(0),
+            sum: AtomicU64::new(0),
+            x4: AtomicU64::new(0),
+            most: AtomicU64::new(0),
+            took: [const { AtomicU64::new(0) }; 2],
+            last: Cell::new([0; 4]),
+        }
+    }
+
+    /// Nothing again.
+    fn forget(&self) {
+        let counts = [
+            &self.lists,
+            &self.keys,
+            &self.ties,
+            &self.even,
+            &self.gone,
+            &self.nameless,
+            &self.over,
+            &self.sum,
+            &self.x4,
+            &self.most,
+        ];
+        for count in counts.into_iter().chain(&self.took) {
+            count.store(0, Relaxed);
+        }
+        self.last.set([0; 4]);
+    }
+}
+
+/// Those of this session: of the lists every PC makes, and of those the scripts of owned sectors make on one PC alone.
+static COUNTS: [Counts; 2] = [const { Counts::new() }; 2];
 
 /// The switch: 0, 1, or `UNSET` (no build of ours: the native Linux X4).
 fn requested() -> u32 {
@@ -220,7 +290,7 @@ pub(crate) fn step_begin() {
             }
             ARMED.store(if is_taken { 1 } else { 2 }, Relaxed);
         }
-        1 if !SITE.owned() => ARMED.store(2, Relaxed),
+        1 if !(CALL.owned() && objects::owned()) => ARMED.store(2, Relaxed),
         _ => {}
     }
 }
@@ -230,36 +300,24 @@ pub(crate) fn refused() -> bool {
     requested() == 1 && ARMED.load(Relaxed) == 2
 }
 
-/// The call ours, or false.
+/// The calls ours, or false.
 fn arm() -> bool {
     if !pin_ok(&order_registry::proposed::function::LOOKUP) {
         return false;
     }
-    if SITE.installed() {
-        return true;
-    }
-    SITE.aim_call(&CALL, c"offer_order", None);
-    let stub = STUB.get().or_else(|| Stub::near(&CALL, Code::of(sort as Sort), |start| SITE.reaches(start)));
-    let Some(stub) = stub else { return false };
-    STUB.set(Some(stub));
-    SITE.aim_call(&CALL, c"offer_order", Some(stub.code()));
-    SITE.reaches(stub.code()) && SITE.install()
+    CALL.take(c"offer_order", Code::of(sort as Sort)) && objects::arm()
 }
 
-/// X4's call as it was; false: it did not go back.
+/// X4's calls as they were; false: one did not go back.
 fn put_back() -> bool {
-    !SITE.installed() || SITE.restore()
+    CALL.put_back() & objects::put_back()
 }
 
 /// At the gate's stop; the counts begin anew with the next session.
 pub(crate) fn restore() -> bool {
     let is_back = ARMED.swap(0, Relaxed) == 0 || put_back();
-    let c = &COUNTS;
-    let counts = [&c.lists, &c.keys, &c.ties, &c.even, &c.gone, &c.nameless, &c.over, &c.sum, &c.x4, &c.most];
-    for count in counts.into_iter().chain(&c.took) {
-        count.store(0, Relaxed);
-    }
-    c.last.set([0; 4]);
+    COUNTS.iter().for_each(Counts::forget);
+    objects::forget();
     is_back
 }
 
@@ -368,6 +426,16 @@ fn list<'a>(begin: usize, length: usize) -> &'a mut [Value] {
     slice_mut(Address::new(begin).as_c().cast::<Value>(), length)
 }
 
+/// The frame thread works on a step.
+fn is_in_step() -> bool {
+    gate::active() && gate::boot_phase() == 3 && gate::tick() != 0 && gate::on_frame_thread()
+}
+
+/// What runs now runs on every PC: no work of a sector with an owner.
+fn is_everybodys() -> bool {
+    !sector_owner::requested() || !sector_owner::local::is_ones_own()
+}
+
 /// In the place of X4's call: offers go into our order, then X4's sort, which leaves equals as they stand.
 extern "C" fn sort(begin: usize, end: usize, count: usize, tree: usize) {
     let length = end.saturating_sub(begin) / size_of::<Value>();
@@ -379,14 +447,14 @@ extern "C" fn sort(begin: usize, end: usize, count: usize, tree: usize) {
     if length > 1 && list(begin, length).iter().all(|key| key.kind == OFFER) {
         sort_offers(|| list(begin, length), Address::new(tree), x4s);
     } else {
+        objects::sorts(list(begin, length));
         x4s();
     }
 }
 
 /// The offers of `tree`, listed at `keys`, in our order, then by `x4s`; in a step they are counted.
 fn sort_offers<'a>(keys: impl Fn() -> &'a mut [Value], tree: Address, x4s: impl Fn()) {
-    let is_in_step =
-        gate::active() && gate::boot_phase() == 3 && gate::tick() != 0 && gate::on_frame_thread();
+    let is_in_step = is_in_step();
     let began = os::now_ns();
     let mut entries = [Entry::NONE; ROOM];
     let known = entries.get_mut(..keys().len()).filter(|_| is_in_step);
@@ -406,16 +474,16 @@ fn sort_offers<'a>(keys: impl Fn() -> &'a mut [Value], tree: Address, x4s: impl 
     x4s(); // it moves the keys about: they are read anew behind it
     let sorted = os::now_ns();
     if is_in_step {
-        note(keys(), known);
+        let counts = &COUNTS[usize::from(!is_everybodys())];
+        note(counts, keys(), known);
         let took = (sorts - began) + (os::now_ns() - sorted);
-        COUNTS.took[0].fetch_add(took, Relaxed);
-        COUNTS.took[1].fetch_max(took, Relaxed);
+        counts.took[0].fetch_add(took, Relaxed);
+        counts.took[1].fetch_max(took, Relaxed);
     }
 }
 
-/// Counts a list as the script gets it; `entries` its offers, when it was looked at closely.
-fn note(keys: &[Value], entries: Option<&mut [Entry]>) {
-    let c = &COUNTS;
+/// Counts a list in `c` as the script gets it; `entries` its offers, when it was looked at closely.
+fn note(c: &Counts, keys: &[Value], entries: Option<&mut [Entry]>) {
     c.lists.fetch_add(1, Relaxed);
     c.keys.fetch_add(keys.len() as u64, Relaxed);
     c.most.fetch_max(keys.len() as u64, Relaxed);
@@ -439,17 +507,19 @@ fn note(keys: &[Value], entries: Option<&mut [Entry]>) {
     c.x4.store(as_x4_would(c.x4.load(Relaxed), entries), Relaxed);
 }
 
-/// The status row's fields. `oo_armed` 1 ours, 2 refused; `oo_on` 1 our order, 0 X4's. Alike on every PC: `oo_lists`,
-/// the offers in them (`oo_keys`), the pairs of equal need (`oo_ties`), the offers X4 no longer knew (`oo_gone`), all
-/// lists as the scripts got them (`oo_sum`), the last with a tie as step:station:ware:ware (`oo_last`). `oo_x4` is the
-/// same lists by the numbers of this PC: unlike with a like `oo_sum` = here two PCs would have parted without us.
-/// A PC's own: pairs only the number could part (`oo_even`), offers of a station without a shared key, lists too long,
-/// the longest, what a list cost in nanoseconds (mean:longest).
+/// The status row's fields. `oo_armed` 1 ours, 2 refused; `oo_on` 1 our order, 0 X4's. Of the lists every PC makes,
+/// alike: `oo_lists`, the offers in them (`oo_keys`), the pairs of equal need (`oo_ties`), the offers X4 no longer knew
+/// (`oo_gone`), all lists as the scripts got them (`oo_sum`), the last with a tie as step:station:ware:ware
+/// (`oo_last`). `oo_x4` is the same lists by the numbers of this PC: unlike with a like `oo_sum` = here two PCs would
+/// have parted without us. A PC's own: pairs only the number could part (`oo_even`), offers of a station without a
+/// shared key, lists too long, the longest, what a list cost in nanoseconds (mean:longest). Where sectors have owners,
+/// the lists of their scripts, which only one PC makes, stand apart (`oo_own`, as lists:pairs of equal
+/// need:nanoseconds:longest), and lists of objects are counted, too (`objects::fields`).
 pub(crate) fn fields(row: &mut Row<'_>) {
     if requested() == UNSET {
         return;
     }
-    let c = &COUNTS;
+    let [c, own] = &COUNTS;
     row.uint("oo_armed", ARMED.load(Relaxed)).uint("oo_on", requested());
     for (name, count) in [
         ("oo_lists", &c.lists),
@@ -465,13 +535,25 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     }
     row.hex64("oo_sum", c.sum.load(Relaxed));
     row.hex64("oo_x4", c.x4.load(Relaxed));
-    let [took, longest] = [0, 1].map(|at: usize| c.took[at].load(Relaxed));
-    row.u64("oo_ns", took / c.lists.load(Relaxed).max(1)).append_text(":").append_u64(longest);
+    let took = |of: &Counts| {
+        let [all, longest] = [0, 1].map(|at: usize| of.took[at].load(Relaxed));
+        [all / of.lists.load(Relaxed).max(1), longest]
+    };
+    let [mean, longest] = took(c);
+    row.u64("oo_ns", mean).append_text(":").append_u64(longest);
     let [step, station, one, next] = c.last.get();
     row.u64("oo_last", step);
     for word in [station, one, next] {
         row.append_text(":");
         row.append_hex64(word);
+    }
+    if sector_owner::requested() {
+        row.u64("oo_own", own.lists.load(Relaxed));
+        let [mean, longest] = took(own);
+        for count in [own.ties.load(Relaxed), mean, longest] {
+            row.append_text(":").append_u64(count);
+        }
+        objects::fields(row);
     }
 }
 

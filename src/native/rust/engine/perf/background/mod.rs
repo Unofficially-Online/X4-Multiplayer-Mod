@@ -163,6 +163,9 @@ fn workers() -> usize {
     if switches::setting(c"X4MP_BACKGROUND_WORKERS", &mut value) == 1 && (b'1'..=b'8').contains(&value[0]) {
         return (value[0] - b'0') as usize;
     }
+    if crate::perf::helpers::budget_configured() {
+        return (crate::perf::helpers::budget().background_workers as usize).clamp(1, pool::LIMIT);
+    }
     default_workers(os::processors() as usize)
 }
 
@@ -194,7 +197,9 @@ pub(crate) fn arm() {
     REFUSED.store(false, Ordering::Relaxed);
     LAST.store(0, Ordering::Relaxed);
     let _ = x4::perf_hooks::init_from_host();
-    if !requested() {
+    if !requested()
+        || (crate::perf::helpers::budget_configured() && crate::perf::helpers::budget().pool_threads == 0)
+    {
         return;
     }
     if !checks() || !boundary::install() || !pool::start(workers()) {
@@ -333,7 +338,7 @@ pub(crate) fn release(parked_us: u64) {
         return;
     }
     let parked = parked_us * 1000;
-    if !ON.load(Ordering::Acquire) {
+    if !ON.load(Ordering::Acquire) || !crate::perf::helpers::allow_queue() {
         stats::off(parked);
         return;
     }
@@ -359,7 +364,8 @@ pub(crate) fn finish() {
     let Some(pending) = PENDING.get() else { return };
     let batch = pending.batch;
     let due = os::now_ns();
-    if batch.has_work() && !pool::join() {
+    // Determinism: value-only packets are client-local read-only chunks; inline drain matches helpers.
+    if batch.has_work() && !pool::join_helping(true) {
         fail();
         return;
     }

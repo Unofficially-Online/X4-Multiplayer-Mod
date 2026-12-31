@@ -111,6 +111,7 @@ static int rc_arm(int group) {
             rc_place_asked[i] = rc_place_apart[i] = 0;
         }
         rc_place_x4 = rc_place_ours = rc_place_none = rc_place_helper = 0;
+        rc_trade_bays = rc_trade_apart = rc_trade_x4 = rc_trade_rest = 0;
         rc_stop = RC_STOP_REASON;
         memset((void *)rc_probe_counts, 0, sizeof(rc_probe_counts));
         memset(rc_jump_done, 0, sizeof(rc_jump_done));

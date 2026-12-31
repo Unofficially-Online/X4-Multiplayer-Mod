@@ -1377,6 +1377,20 @@ static void test_pilot_stock(void) {
         pnat_failed = 0;
         pnat_stage = "live";
         pilot_stage = "live";
+        /* THE FAULT: where one PC alone moves slot 1, the others adopt its controls behind the edge that came with the start:
+         * their flight control went off and stayed so. What was replayed last stays, on or off. */
+        pstk_flight = 1;
+        *flight = 0;
+        pstk_adopts(1);
+        assert(*flight == 1 && pstk_flight == 1);
+        pstk_flight = 0;
+        *flight = 1;
+        pstk_adopts(1);
+        assert(*flight == 0 && pstk_flight == 0);
+        *flight = 1;
+        pstk_flight = 1;
+        pstk_adopts(0);
+        assert(*flight == 0 && pstk_flight == 0 && pstk_flight_known == 1);
         *flight = 1;
         pfoot_armed = foot_armed_was;
         pfoot_state = foot_state_was;
@@ -1392,8 +1406,15 @@ static void test_pilot_stock(void) {
     }
     /* The map's Teleport took slot 1 out of its chair with flight control on, and no edge came: both words stay on
      * while it walks. In another ship's chair X4 clears its own; ours follows and the slot's client sends the on edge
-     * again, else the session stops PFOOT_GRACE ticks later. */
-    for (unsigned way = 0; way < 4; way++) {
+     * again, else the session stops PFOOT_GRACE ticks later. With the sectors shared (way 4) the word stays on
+     * on every PC and the new controls get it. */
+#ifdef X4_RUST_BRIDGE
+    const unsigned ways = 4; /* Rust answers x4sown_is_far there: pieces_verify.rs tests it */
+#else
+    const unsigned ways = 5;
+#endif
+    for (unsigned way = 0; way < ways; way++) {
+        const unsigned char stays = way == 4;
         static _Alignas(16) unsigned char other_ship[0x1000], other_ctl[0x100];
         unsigned char *const other = other_ship, *const ctl_was = pnat_controller, *const ship_was = pnat_ship;
         const uint64_t other_id = 0x21407, foot_tr_was = pfoot_transition_tick, issued_was = stats.issued,
@@ -1424,28 +1445,34 @@ static void test_pilot_stock(void) {
         pnat_controller = NULL;
         pveh_allow(40);
         /* 0: the word left on; 1: the same, K1 left the off edge out and the on edge is still to come; 2: a menu is
-         * open here, its edge comes by itself; 3: an ordinary seat, both words off */
+         * open here, its edge comes by itself; 3: an ordinary seat, both words off; 4: as 0, the sectors shared */
+#ifndef X4_RUST_BRIDGE
+        test_sown_far = stays;
+#endif
         pstk_flight = way == 3 ? 0u : 1u;
         pstk_flight_known = 1;
         *flight = 0;
-        pstk_local_active = way == 0;
+        pstk_local_active = way == 0 || stays;
         pfoot_k1_held = way == 1;
         memset(&pstk_build, 0, sizeof(pstk_build));
         stats.issued = 50;
         assert(pnat_check(other_ctl, counter, contexts));
         assert(pnat_ship == other_ship && pnat_controller == other_ctl && pveh_adopts == adopts_was + 1 &&
                pfoot_state == PFOOT_SEATED && pfoot_transition_tick == 50);
-        assert(*flight == 0 && pnat_flight_seen == 0 && pstk_flight == 0 && pstk_flight_known == 1);
-        assert(pstk_build.count == (way < 2 ? 1u : 0u));
-        if (way < 2) {
+        assert(*flight == stays && pnat_flight_seen == stays && pstk_flight == stays && pstk_flight_known == 1);
+        assert(pstk_build.count == (way < 2 || stays ? 1u : 0u));
+        if (way < 2 || stays) {
             assert(pstk_build.events[0].kind == PSTK_SPACE && pstk_build.events[0].id == 8u &&
                    pstk_build.events[0].value == 1u);
         }
         stats.issued = 50 + PFOOT_GRACE + 10; /* red without it: stock_flight_drift */
         assert(pnat_check(other_ctl, counter, contexts));
-        *flight = 1; /* a drift in the chair still stops */
+        *flight = !stays; /* a drift in the chair still stops */
         assert(!pnat_check(other_ctl, counter, contexts) && !strcmp(pnat_stage, "stock_flight_drift"));
         (void)pdeath_take_events();
+#ifndef X4_RUST_BRIDGE
+        test_sown_far = 0;
+#endif
         pnat_failed = 0;
         pnat_stage = "live";
         pilot_stage = "live";

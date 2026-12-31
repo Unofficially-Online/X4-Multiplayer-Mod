@@ -439,6 +439,21 @@ def hire_session(slot):
 
 
 class HireScopeTests(unittest.TestCase):
+    def test_the_fee_goes_to_the_same_ship_on_a_pc_that_has_another_number_for_it(self):
+        # X4 passes the ship as a plain number, each PC's own when sectors have owners: 300 here, 301 there.
+        lua, g = hire_session(1)
+        lua.execute("S.frame(40);"
+                    "function PAY() S.hire_scope('MapMenu.buttonHire',function() env.TransferPlayerMoneyTo(1500,300) end) end;"
+                    "LOCAL=1;S.tick=41;PAY()")
+        pushed = uirep.values(g.pushed)
+        self.assertEqual([p[2][:2] for p in pushed], ['10'], uirep.values(g.logs))
+        self.assertIn(g.gate.ui_replay_ref('300'), pushed[0][2])
+        other, h = hire_session(2)
+        other.execute("KNOWN['301']=KNOWN['300'];KNOWN['300']=nil;"
+                      "gate.ui_replay_resolve=function(h) for d,key in pairs(KNOWN) do if key==h:sub(17,24) then return d end end;return nil,'gone' end;"
+                      f"DUE={{[44]='1:73:{pushed[0][2]}'}};S.apply(44)")
+        self.assertEqual(uirep.values(h.stock_calls), ['TransferPlayerMoneyTo:1500,301ULL'], uirep.values(h.logs))
+
     def test_slot_1_pays_and_hires_in_call_order_on_every_client(self):
         calls = []
         for _ in (1, 2):

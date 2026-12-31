@@ -18,3 +18,8 @@ mod status_write;
 mod types;
 
 pub use state::STATE;
+
+/// What runs now is this PC's own display, no simulation.
+pub(crate) fn is_interface() -> bool {
+    callers_resolve::whose(false).local
+}

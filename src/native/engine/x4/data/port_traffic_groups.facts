@@ -41,3 +41,6 @@ function renew  0x82d930  status=proposed  -- (container, its zone): the groups 
 
 class pointer_vector
 function insert_range  0x33a500  status=proposed  -- (vector, place, first, end): the pointers from first to end put in at place
+
+class detached_from_mass_traffic_event
+function make  0xa6f0d0  pin=0  status=proposed  -- () -> a new one: the thing it is posted for is in no traffic any longer (as 0x831440 posts it)

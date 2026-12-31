@@ -298,9 +298,9 @@ static void test_physics_trace(void) {
         assert(strstr(
                 crow,
                 " class=02a2ad00 type=00/10 readable=1 part=0:0000000000000031 part_runtime=101 pose=3f800000"));
-        /* The trace's fixed hex buffers leave out the last word. */
+        /* All six words, the last number of the turn too. */
         char *pose = strstr(crow, " pose="), *user = strstr(crow, " user=");
-        assert(pose && user && user - (pose + 6) == 5 * 8);
+        assert(pose && user && user - (pose + 6) == 6 * 8);
         assert(ptrace_row(PTRACE_ROW_CHILD, 1, 1, crow, sizeof(crow)) > 0 &&
                strstr(crow, " child=1/3 class=02a2ad10 ") && strstr(crow, " part_runtime=0 pose=40000000"));
         assert(!ptrace_row(PTRACE_ROW_CHILD, 3, 1, crow, sizeof(crow)));
@@ -421,7 +421,7 @@ static void test_physics_trace(void) {
     assert(strstr(text, " layer=0001 children=0 shape=0000000000000000 mass="));
     {
         char *pre = strstr(text, " pre="), *post = strstr(text, " post=");
-        assert(pre && post && post - (pre + 5) == 12 * 8 && strlen(post + 6) == 12 * 8);
+        assert(pre && post && post - (pre + 5) == 13 * 8 && strlen(post + 6) == 13 * 8);
         int n = (int)strlen(text);
         assert(!ptrace_row(PTRACE_ROW_BODY, 0, 0, text, (size_t)n));
         assert(ptrace_row(PTRACE_ROW_BODY, 0, 0, text, (size_t)n + 1) == n);
@@ -432,7 +432,7 @@ static void test_physics_trace(void) {
            strstr(text, " sensor=0"));
     {
         char *settings = strstr(text, " settings="), *sensor = strstr(text, " sensor=");
-        assert(settings && sensor && sensor - (settings + 10) == 6 * 8);
+        assert(settings && sensor && sensor - (settings + 10) == 7 * 8);
     }
     /* A body created in its own tick (no key yet) is local in the digests; a
      * contact row with it gets its created ID once the boundary assigned it. */

@@ -133,95 +133,377 @@ pub(crate) fn write(row: &mut Row<'_>) {
     }
 }
 
-/// Dedicated `PERF_ENGINE` status row (`gate.path_parallel_status('perf')`) emitting `ui_thread`,
-/// `pres_hooks`, `own_ui`, `perf_engine` (`satt_*`, `lf_*`, `aff_*`, `pres_ctx_*`, `m3_*`, `m56_*`),
-/// `m2_bypasses`, `m3_bypasses`, `oos_stride`, and `bubble_remerge` with a full 4096 B budget.
+/// Bytes kept free behind the parts: 28 for the field that counts those left out, the rest for the row's name and step
+/// before them, for X4's log cuts the whole line. (MEASURED, s81b-long: the last number of 125 rows of 242 was cut in two.)
+const LEFT_OUT_ROOM: usize = 72;
+
+/// The parts of a row, each whole or not at all, and how many had no room: a reader that misses a field sees why.
+struct Parts<'row, 'out> {
+    /// The row they go into.
+    row: &'row mut Row<'out>,
+    /// How many had no room so far.
+    left_out: u32,
+}
+
+impl Parts<'_, '_> {
+    /// One more part.
+    fn add(&mut self, emit: impl FnOnce(&mut Row<'_>)) {
+        let mark = self.row.mark();
+        let fits = self.row.has_room(OPTIONAL_ROOM_GUARD) && {
+            emit(self.row);
+            self.row.keep_whole_or_clear(mark, LEFT_OUT_ROOM)
+        };
+        self.left_out += u32::from(!fits);
+    }
+}
+
+/// The `PERF_ENGINE` status row (`gate.path_parallel_status('perf')`). In a game whose sectors have owners it is the
+/// owners' alone, for their counters fill it: such a game is judged by them. The other modules are then in `PERF_MODULES`.
 pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
     row.text("pe", "on");
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_hud::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::render::parked::rest::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::trade_search::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::path_tidy::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_sound::fields);
-    if super::particles_beside::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::particles_beside::fields);
+    let mut parts = Parts { row, left_out: 0 };
+    if super::sector_owner::requested() {
+        parts.add(super::sector_owner::clock::fields);
+        parts.add(super::sector_owner::fields);
+        parts.add(super::sector_owner::told_fields);
+        parts.add(super::sector_owner::thing_fields);
+        parts.add(super::sector_owner::berth_fields);
+        parts.add(super::sector_owner::events::kinds);
+    } else {
+        modules(&mut parts);
+        parts.add(super::sector_owner::by_sector::fields); // else in `PERF_YOUNG`
+        parts.add(super::sector_owner::by_scene::fields);
     }
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::font_guard::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::space_guard::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::env_pool::fields);
-    append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pe_left_out", left_out);
+}
+
+/// The `PERF_REST` status row (`gate.path_parallel_status('rest')`): in a game whose sectors have owners the counters of
+/// theirs that came when `PERF_ENGINE` was full. Empty in every other game.
+pub(crate) fn write_perf_rest(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pr", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::job_ship_fields);
+    parts.add(super::sector_owner::galaxy_fields);
+    parts.add(super::sector_owner::deeds::fields);
+    parts.add(super::sector_owner::all_job_fields);
+    parts.add(super::sector_owner::asked::fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pr_left_out", left_out);
+}
+
+/// The `PERF_MODULES` status row (`gate.path_parallel_status('modules')`): the modules `PERF_ENGINE` has no room for in a
+/// game whose sectors have owners. They stood behind the owners' in `PERF_REST` until 0556, and from step 900 on that row
+/// was full (MEASURED): the ways' and the probes' counters were left out of it. Empty in every other game.
+pub(crate) fn write_perf_modules(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pq", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    modules(&mut parts);
+    let Parts { row, left_out } = parts;
+    row.uint("pq_left_out", left_out);
+}
+
+/// The `PERF_MORE` status row (`gate.path_parallel_status('more')`): the owners' newer counters, for which `PERF_REST` has
+/// no room: X4's log cuts a line at 8,191 letters, and a part that has no room is left out whole. Empty in every other game.
+pub(crate) fn write_perf_more(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pm", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::more_fields);
+    parts.add(super::sector_owner::kinds::fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pm_left_out", left_out);
+}
+
+/// The `PERF_NEWER` status row (`gate.path_parallel_status('newer')`): the owners' counters since `PERF_MORE` is nearly full;
+/// new ones go here. A part is whole or left out, and `more_fields` is one part: with these in it a long game's row would
+/// have lost them all. Empty in every other game.
+pub(crate) fn write_perf_newer(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pw", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::newer_fields);
+    if super::fight_move::owned::requested() {
+        parts.add(super::fight_move::owned::fields);
+    }
+    // On by default since `PERF_REST` is full: there it would put others out.
+    parts.add(super::trade_search::fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pw_left_out", left_out);
+}
+
+/// The `PERF_LAST` status row (`gate.path_parallel_status('last')`): the second half of the owners' newest counters, and
+/// what scripts heard and looked at, for which `PERF_ENGINE` had no room in most rows. Empty in every other game.
+pub(crate) fn write_perf_last(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pl", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::last_fields);
+    parts.add(super::sector_owner::events::fields);
+    parts.add(super::sector_owner::looks::fields);
+    parts.add(super::sector_owner::news::fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pl_left_out", left_out);
+}
+
+/// The `PERF_NEAR` status row (`gate.path_parallel_status('near')`): the owners' counters of what stands or flies near a
+/// player, and what scripts heard and looked at by kinds. Nearly full: new ones go into `PERF_FRESH`.
+/// Empty in every other game.
+pub(crate) fn write_perf_near(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pn", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::place_fields);
+    // These two had no room in `PERF_ENGINE` after a thousand steps of a long game.
+    parts.add(super::sector_owner::looks::kinds);
+    parts.add(super::sector_owner::news::kinds);
+    let Parts { row, left_out } = parts;
+    row.uint("pn_left_out", left_out);
+}
+
+/// The `PERF_HANDS` status row (`gate.path_parallel_status('hands')`): the owners' counters of what players do, sit in and
+/// learn. Nearly full: new ones go into `PERF_FRESH`. Empty in every other game.
+pub(crate) fn write_perf_hands(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("ph", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::player_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("ph_left_out", left_out);
+}
+
+/// The `PERF_LATEST` status row (`gate.path_parallel_status('latest')`): the owners' newer counters, whatever they are about.
+/// Nearly full: new ones go into `PERF_FRESH`. Empty in every other game.
+pub(crate) fn write_perf_latest(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pt", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::latest_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pt_left_out", left_out);
+}
+
+/// The `PERF_NEWEST` status row (`gate.path_parallel_status('newest')`): the owners' newer counters, whatever they are about.
+/// Nearly full: new ones go into `PERF_FRESH`. Empty in every other game.
+pub(crate) fn write_perf_newest(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("px", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::newest_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("px_left_out", left_out);
+}
+
+/// The `PERF_YOUNG` status row (`gate.path_parallel_status('young')`): the owners' newer counters, whatever they are about.
+/// Nearly full: new ones go into `PERF_FRESH`. Empty in every other game.
+pub(crate) fn write_perf_young(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("py", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::young_fields);
+    parts.add(super::sector_owner::by_sector::fields); // both only with X4MP_BY_SECTOR=1
+    parts.add(super::sector_owner::by_scene::fields);
+    let Parts { row, left_out } = parts;
+    row.uint("py_left_out", left_out);
+}
+
+/// The `PERF_FRESH` status row (`gate.path_parallel_status('fresh')`): the owners' newer counters, whatever they are about.
+/// New ones go into `PERF_SINCE`. Empty in every other game.
+pub(crate) fn write_perf_fresh(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pz", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::fresh_fields);
+    parts.add(crate::determinism::creation::world_created::rows_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pz_left_out", left_out);
+}
+
+/// The `PERF_SINCE` status row (`gate.path_parallel_status('since')`): the owners' newer counters, whatever they are about.
+/// Behind them the guns' (`fg_`, `fb_`), for which `PERF_REST` has no room. New ones go into `PERF_NOW`. Empty in every other
+/// game.
+pub(crate) fn write_perf_since(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pv", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::since_fields);
+    if super::fight_guns::requested() {
+        parts.add(super::fight_guns::fields);
+    }
+    let Parts { row, left_out } = parts;
+    row.uint("pv_left_out", left_out);
+}
+
+/// The `PERF_NOW` status row (`gate.path_parallel_status('now')`): the owners' newest counters, whatever they are about. New
+/// ones come here. Empty in every other game.
+pub(crate) fn write_perf_now(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pk", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::now_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pk_left_out", left_out);
+}
+
+/// The `PERF_UNLIKE` status row (`gate.path_parallel_status('unlike')`): the owners' counters of what is found otherwise on
+/// another PC and put right. Nearly full: new ones go into `PERF_FRESH`. Empty in every other game.
+pub(crate) fn write_perf_unlike(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pu", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::unlike_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pu_left_out", left_out);
+}
+
+/// Every module but the sectors' owners.
+fn modules(parts: &mut Parts<'_, '_>) {
+    // First: the row is full in a game with sharing, and whoever comes late is left out of it.
+    if super::fight_move::requested() {
+        parts.add(super::fight_move::fields);
+    }
+    parts.add(super::pipe_hud::fields);
+    parts.add(super::part_lists::fields);
+    if !super::sector_owner::requested() {
+        parts.add(super::trade_search::fields); // else in `PERF_NEWER`
+    }
+    parts.add(super::safe_place::fields);
+    parts.add(super::path_tidy::fields);
+    parts.add(super::v3_events::fields);
+    parts.add(super::v3_events::seen_fields);
+    parts.add(super::v3_events::touches::fields);
+    if super::helpers::requested() {
+        parts.add(super::helpers::fields);
+    }
+    parts.add(super::pipe_sound::fields);
+    if super::particles_beside::requested() {
+        parts.add(super::particles_beside::fields);
+    }
+    parts.add(super::traffic_early::fields);
+    parts.add(super::font_guard::fields);
+    parts.add(super::space_guard::fields);
+    parts.add(super::env_pool::fields);
+    parts.add(crate::presentation::render::parked::rest::fields);
+    parts.add(crate::presentation::ui::replay::ui_replay::ui_thread::fields);
     if super::pres_hooks::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
+        parts.add(super::pres_hooks::fields);
     }
     if super::v3_faction_picture::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_faction_picture::fields);
+        parts.add(super::v3_faction_picture::fields);
     }
     if super::v4_menu::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::v4_menu::fields);
+        parts.add(super::v4_menu::fields);
+    }
+    if super::ui_render_fast::requested() {
+        parts.add(super::ui_render_fast::fields);
     }
     if super::heap_search::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::heap_search::fields);
+        parts.add(super::heap_search::fields);
+    }
+    if super::cam_cull::requested() {
+        parts.add(super::cam_cull::fields);
+    }
+    if super::particles_early::requested() {
+        parts.add(super::particles_early::fields);
+    }
+    if super::step_gap::requested() {
+        parts.add(super::step_gap::fields);
     }
     if super::shape_due::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::shape_due::fields);
+        parts.add(super::shape_due::fields);
     }
     if super::names_kept::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::names_kept::fields);
+        parts.add(super::names_kept::fields);
     }
     if super::map_layers::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::map_layers::fields);
+        parts.add(super::map_layers::fields);
     }
     if super::lane_ways::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::lane_ways::fields);
+        parts.add(super::lane_ways::fields);
+        parts.add(super::way_pools::fields);
+        parts.add(super::clear_line::fields);
     }
     if super::own_ui::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
+        parts.add(super::own_ui::fields);
     }
     if super::pipe_anim::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_anim::fields);
+        parts.add(super::pipe_anim::fields);
     }
     if super::pipe_line::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_line::fields);
+        parts.add(super::pipe_line::fields);
     }
     if super::pipe_walk::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_walk::fields);
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_walk::spent_fields);
+        parts.add(super::pipe_walk::fields);
+        parts.add(super::pipe_walk::spent_fields);
     }
     if super::pipe_copy::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_copy::fields);
+        parts.add(super::pipe_copy::fields);
     }
-    if super::fight_move::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::fight_move::fields);
+    if super::map_profile::requested() {
+        parts.add(super::map_profile::fields);
+    }
+    if super::battle_avoid::requested() {
+        parts.add(super::battle_avoid::fields);
     }
     if super::pipe_events::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_events::fields);
+        parts.add(super::pipe_events::fields);
     }
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::dead_listeners::fields);
-    x4::perf_hooks::write_rows(row);
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::walk_root::fields);
-    if super::fight_guns::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::fight_guns::fields);
+    parts.add(super::dead_listeners::fields);
+    parts.left_out += x4::perf_hooks::write_rows(parts.row);
+    parts.add(super::walk_root::fields);
+    if super::fight_guns::requested() && !super::sector_owner::requested() {
+        parts.add(super::fight_guns::fields);
     }
     if super::m2_bypasses::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::m2_bypasses::fields);
+        parts.add(super::m2_bypasses::fields);
     }
     if super::m3_bypasses::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::m3_bypasses::fields);
+        parts.add(super::m3_bypasses::fields);
     }
     if super::oos_stride::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::oos_stride::fields);
+        parts.add(super::oos_stride::fields);
     }
     if super::bubble_remerge::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::bubble_remerge::fields);
+        parts.add(super::bubble_remerge::fields);
     }
     if super::octree_store::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::octree_store::fields);
+        parts.add(super::octree_store::fields);
     }
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::job_wake::fields);
+    parts.add(super::job_wake::fields);
+    parts.add(super::bank_writer::zones::fields);
     if super::probe_helpers::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::probe_helpers::fields);
+        parts.add(super::probe_helpers::fields);
     }
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::zones::fields);
 }
 
 /// Compact dedicated `PERF_W2` status row (kept for test coverage; delegates shared modules cleanly).
@@ -254,9 +536,13 @@ pub(crate) fn write_wave2(row: &mut Row<'_>) {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
+    use std::format;
+
     use x4::Row;
 
-    use super::{OPTIONAL_ROOM_GUARD, append_whole, write, write_perf_engine, write_wave2};
+    use super::{OPTIONAL_ROOM_GUARD, Parts, append_whole, write, write_perf_engine, write_wave2};
 
     /// Verify `append_whole` rolls back any overflowing section so `STATUS_ROW_CUT` never fires.
     #[test]
@@ -273,6 +559,43 @@ mod tests {
         assert!(row.fits());
         assert_eq!(row.len(), before);
         assert_eq!(row.finish(), before);
+    }
+
+    /// A part without room is left out whole, the next one still comes, and there is always room to say so.
+    #[test]
+    fn what_is_left_out_is_counted() {
+        for size in 100..400 {
+            let mut buf = [0u8; 400];
+            let mut row = Row::begin(&mut buf[..size]);
+            row.text("pe", "on");
+            let mut parts = Parts { row: &mut row, left_out: 0 };
+            parts.add(|r| {
+                r.uint("first", 1);
+            });
+            parts.add(|r| {
+                for i in 0..20u64 {
+                    r.u64("long_one", i);
+                }
+            });
+            parts.add(|r| {
+                r.uint("last", 3);
+            });
+            let left_out = parts.left_out;
+            row.uint("pe_left_out", left_out);
+            assert!(row.fits(), "{size}");
+            let length = row.finish();
+            let text = core::str::from_utf8(&buf[..length]).expect("text");
+            assert!(
+                text.starts_with("pe=on first=1 ") && text.ends_with(&format!(" pe_left_out={left_out}")),
+                "{text}"
+            );
+            assert_eq!(
+                left_out,
+                u32::from(!text.contains("long_one=19")) + u32::from(!text.contains("last=3")),
+                "{text}"
+            );
+            assert!(text.contains("long_one=0 ") == text.contains("long_one=19"), "{text}");
+        }
     }
 
     /// Verify `rows::write` fits inside 2048 bytes with generous headroom for full `bw_*` (~620 B) + default-ON modules.

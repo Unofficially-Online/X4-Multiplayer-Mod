@@ -12,6 +12,9 @@ static void test_nlh_update(void *model, const void *pose, float dt, double time
     }
     plan->last = time;
 }
+#ifdef X4_RUST_BRIDGE
+extern void x4ppar_flies_on(int on); /* navigation/path_parallel/alone.rs */
+#endif
 static void test_nlh_preview(void) {
     const uint32_t active = stats.active;
     const uint64_t issued = stats.issued;
@@ -61,6 +64,18 @@ static void test_nlh_preview(void) {
     nlh_step(&other, &other, 0.03125f, step);
     render_rng_in_slot = 0;
     assert(other.calls == 4 && nlh_steps_held == 3);
+#ifdef X4_RUST_BRIDGE
+    /* A ship that is flown on through steps it missed is no preview, though it is done in the UI's phase. */
+    test_nlh_plan flown = {0};
+    stats.active = 1;
+    uirep_ui_depth = 1;
+    x4ppar_flies_on(1);
+    nlh_step(&flown, &flown, 0.03125f, step);
+    x4ppar_flies_on(0);
+    nlh_step(&flown, &flown, 0.03125f, step + 0.03125);
+    uirep_ui_depth = 0;
+    assert(flown.calls == 1 && flown.last == step && nlh_steps_held == 4);
+#endif
     nlh_step_native = native;
     nlh_steps_held = held;
     nlh_step_tick = tick;

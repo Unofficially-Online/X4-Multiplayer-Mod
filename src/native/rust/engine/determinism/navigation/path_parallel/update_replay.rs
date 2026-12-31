@@ -15,7 +15,7 @@ use x4::guard::{self, Filter};
 use x4::mem::prefetch;
 use x4::sync::X4Lock;
 use x4::thread::Handle;
-use x4::{Address, Cell, Ordering, gate, image, lockstep};
+use x4::{Address, Cell, Ordering, image, lockstep};
 
 use super::c_api;
 use super::groups_run::ThreadContext;
@@ -25,6 +25,7 @@ use super::sleep;
 use super::state::STATE;
 use super::tables_make::{TOKEN_AUX, fail_at, job, tls_here, token_index};
 use super::types::{List, MAX_BATCHES, Node, Rank, TRAVEL_DOMAIN, Task, UpdateFn};
+use crate::perf::pipe_path::early;
 
 /// How far ahead the walk check asks for a task's node (6 Dec: the chain's misses, up to 1 ms of 19,800
 /// agents).
@@ -335,7 +336,7 @@ pub fn run_inline(manager: Address, n: u32) {
         head.offset(offset_of!(Node, next)).store_plain::<usize>(head.value());
         head.offset(offset_of!(Node, prev)).store_plain::<usize>(head.value());
         let mut list = List { head: head.value(), size: 0 };
-        let key = lockstep::seed(TRAVEL_DOMAIN, gate::tick(), u64::from(j.ordinal), 0, 0, 0);
+        let key = lockstep::seed(TRAVEL_DOMAIN, early::tick(), u64::from(j.ordinal), 0, 0, 0);
         let batch = Address::new(j.batch);
         let saved = ThreadContext::save(tls);
         guard::finally(
@@ -353,7 +354,7 @@ pub fn run_inline(manager: Address, n: u32) {
             }
         });
     }
-    STATE.timings.last_tick.set(gate::tick());
+    STATE.timings.last_tick.set(early::tick());
     STATE.timings.passes.bump();
     STATE.timings.batches.set(STATE.timings.batches.get().wrapping_add(u64::from(n)));
 }

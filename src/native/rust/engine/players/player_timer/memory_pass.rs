@@ -1,5 +1,5 @@
-//! X4's player remembers five kinds of things for a time: what it scanned, what a long-range scan showed it, whose panels it
-//! hacked, which mission offers it was told of, and which stations tell it their prices. In its Move one of the five is
+//! X4's player remembers five kinds of things for a time: which stations tell it their prices, what it scanned, whose panels it
+//! hacked, which mission offers it was told of, and what a long-range scan showed it. In its Move one of the five is
 //! looked through for what is over, and one number of the whole program says whose turn it is (six Moves a round, nothing in
 //! the sixth). X4 has one player. Here every player's Move turns that number, so with two players each memory was looked
 //! through for one of the two alone, and which one hung on how many Moves had run on this PC. With dynamic sector loading a
@@ -10,6 +10,13 @@
 //! Here the look belongs to the session's step: every player's memory number `step mod 6`, on every PC, in one order; so each
 //! memory is looked through as often as X4 has it for its one player. The Moves' own look is held off meanwhile (`hold`): the
 //! number is set to the turn in which X4 looks at nothing.
+//!
+//! WHAT IS IN A MEMORY is another matter. In a sector with an owner a player is somewhere else on each PC, so by the rule `near`
+//! two of them are each PC's own: the prices (`sector_owner::scans`) and the offers, whose time only the player's own PC renews
+//! (`sector_owner::come_near`; what scripts hear of an offer goes by record). MEASURED (near62-first, 0562, in step to its end):
+//! `memory_offers` 27 | 25 from 1,820 on, and from 2,655 on PC 2 had a memory with something in it more than PC 1. So
+//! `memory_looks` and those two are unlike there and mean nothing. `memory_has_`, how much is in each of them now, tells which it
+//! is.
 //!
 //! X4's own functions do it, inside the scope of the player, as in its Move. Frame thread, at the step's start, no scope open.
 //! When X4's code there is another one than expected, the Moves look, as before.
@@ -30,8 +37,17 @@ const LOOK_TAG: u64 = STAND_IN_TAG | 0x2_0000;
 /// X4's round of the memories, and the turn in which it looks at none and begins anew.
 const ROUND: u64 = 6;
 const NONE: u32 = 5;
-/// The memories in the player, in the order of X4's turns.
+/// The memories in the player, in the order of X4's turns (its classes: TradeSubscription, Scan, ControlPanelHack, MissionOffer and
+/// LongRangeScan`MemoryType`),
 const MEMORIES: [usize; 5] = [0x7410, 0x1_2ff0, 0x8_83b0, 0x8_90a0, 0x4_d9d0];
+/// and in the log: things let go, and how much there is.
+const NAMES: [(&str, &str); 5] = [
+    ("memory_prices", "memory_has_prices"),
+    ("memory_scans", "memory_has_scans"),
+    ("memory_hacks", "memory_has_hacks"),
+    ("memory_offers", "memory_has_offers"),
+    ("memory_long_scans", "memory_has_long_scans"),
+];
 /// In a memory: how many things it has.
 const ITEMS: usize = 0x38;
 /// In a memory's table of functions: the one that lets go of what is over.
@@ -101,6 +117,11 @@ extern "C" fn look(_player: Opaque) {
     }
 }
 
+/// The object of player `k`; NULL: there is none.
+fn player(k: u32) -> Address {
+    if k == 1 { slots::canonical_player() } else { c_api::slot_player(k) }
+}
+
 /// The memory whose turn it is in `step`; none in the sixth.
 fn turn(step: u64) -> Option<usize> {
     usize::try_from(step % ROUND).ok().filter(|&which| which < MEMORIES.len())
@@ -123,7 +144,7 @@ pub fn pass(step: u64) {
         return;
     }
     for k in 1..=LAST_SLOT {
-        let player = if k == 1 { slots::canonical_player() } else { c_api::slot_player(k) };
+        let player = player(k);
         let memory = player.offset(MEMORIES[which]);
         if player.is_null() || items(memory) == 0 {
             continue;
@@ -159,19 +180,20 @@ pub(super) fn clear() {
     TURN.set(Address::NULL);
 }
 
-/// Fields of the module's row, once a session looked. All but `memory_first` are the same on every PC.
+/// Fields of the module's row, once a session looked. All but `memory_first` are the same on every PC, where no sector has an owner.
 pub(super) fn fields(row: &mut Row<'_>) {
     if LIVE.load(Relaxed) != 0 {
-        written(row);
+        let players = || (1..=LAST_SLOT).map(player).filter(|own| !own.is_null());
+        written(row, MEMORIES.map(|place| players().map(|own| items(own.offset(place))).sum()));
     }
 }
 
-pub(super) fn written(row: &mut Row<'_>) {
+/// `inside`: how much is in each memory, of all players together.
+pub(super) fn written(row: &mut Row<'_>, inside: [u64; 5]) {
     row.u64("memory_looks", LOOKS.load(Relaxed));
     row.u64("memory_refused", REFUSED.load(Relaxed));
-    let names = ["memory_scans", "memory_long_scans", "memory_hacks", "memory_offers", "memory_prices"];
-    for (name, count) in names.into_iter().zip(&GONE) {
-        row.u64(name, count.load(Relaxed));
+    for ((gone, has), (count, much)) in NAMES.into_iter().zip(GONE.iter().zip(inside)) {
+        row.u64(gone, count.load(Relaxed)).u64(has, much);
     }
     row.u64("memory_first", FIRST.load(Relaxed));
 }

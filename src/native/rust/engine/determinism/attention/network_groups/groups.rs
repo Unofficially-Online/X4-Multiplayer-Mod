@@ -6,6 +6,8 @@ use x4::data::traffic_quota::proposed as quota;
 use x4::data::{r#macro, std_string};
 use x4::{Address, lockstep};
 
+use crate::perf::sector_owner::name_for_all;
+
 /// A group as words, sorted by them: what it is, how far it is, the place it had, where it is.
 pub(super) type Group = [u64; 4];
 
@@ -90,8 +92,8 @@ fn quotas(own: Address) -> impl Iterator<Item = Address> {
     pointers(own.offset(group::QUOTAS)).take(QUOTAS).filter(|at| !at.is_null())
 }
 
-/// The group at `at`, the `was`th, and how many of its quotas have no name. A place has the same runtime ID
-/// on every PC.
+/// The group at `at`, the `was`th, and how much of it has no name: its quotas, and the places it is between, which
+/// go by what every PC calls them (their runtime IDs differ where a sector had an owner).
 pub(super) fn read(at: Address, was: usize) -> (Group, u64) {
     let word = |offset: usize| at.offset(offset).read::<u64>().unwrap_or(0);
     let byte = |offset: usize| u64::from(at.offset(offset).read::<u8>().unwrap_or(0));
@@ -104,7 +106,12 @@ pub(super) fn read(at: Address, was: usize) -> (Group, u64) {
         state = with(state, used);
     }
     let kinds = u64::from(at.offset(group::KINDS).read::<u16>().unwrap_or(0));
-    let what = [word(group::FROM), word(group::TO), word(group::WHOSE), kinds];
+    let mut place = |offset: usize| {
+        let own = name_for_all(word(offset));
+        nameless += u64::from(own.is_none());
+        own.unwrap_or(0)
+    };
+    let what = [place(group::FROM), place(group::TO), place(group::WHOSE), kinds];
     let how = [word(group::BEGINS), word(group::ENDS), byte(group::GOES), byte(group::LAUNCHED)];
     let name = what.into_iter().fold(name, with);
     ([name, how.into_iter().fold(state, with), was as u64, at.value() as u64], nameless)

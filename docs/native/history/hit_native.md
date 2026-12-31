@@ -151,6 +151,51 @@ at once, orders took a part of every message); 0 in three battles. COMPUTED on t
 left for them in each message: 70 to 315 lost as it was, 0 to 86 when a hit may wait 24 steps, 0 to 74 with the lots of
 hit_claims.md alone, 0 with both. Not played yet.
 
+## 25 Dec: a player's own place (own_place.h, perf/sector_owner/shots.rs)
+
+With "each PC works out the place around its own player" the shots there are on one PC only. A claim is told to all, finds the
+shot there alone (no fault: with dynamic loading the receipts of hits are not compared), and comes 5 to 9 steps late, when some shots
+are gone: 891 of 959 counted (ship_lost.md, MEASURED). In the Move of a sector that has an owner X4's own hit counts at once now, and a claim for a
+shot that lies in one is answered 'projectile' on every PC. Rows at_once= (HIT_CLAIMS_STATUS, above 0 on the PC of a player who is hit
+in their own place) and not_ours= (each PC's own number).
+A shot in the air when a sector is handed over is on its owner's PC only. It does nothing any more from that step on, and
+ends by its own clock. The same in each step in which a look at a flying sector begins, for a ship that is put right has
+shots in the air that are otherwise. Behind a ship that was put, all missiles and flares there end as well, by X4's own end
+of what has had its time (sown_mi_cleared, equal; sown_mi_ended, each PC's own). sown_sh_handed, sown_sh_looked and
+sown_sh_sum are equal on all PCs, sown_sh_over is each PC's own. X4MP_SECTOR_SHOTS=0 leaves it as it was.
+29 Dec (row 161): until kit 0562 this ended NO shot, sown_sh_over was 0 in 15 games of 15 (kits 0514 to 0557b, MEASURED): it
+looked for them among the objects of the sector, and X4 has a shot in no list of its parent (join.md, 154). In
+oneway-owned-0557b 32 shots of a station's guns on PC 1 and 54 on PC 2, shot 25 to 60 steps before, looked along their way in the
+first step behind the opening, 1,233; they hit nothing there. Now the step notes the sector and the game time, and a shot asks at
+its next move: one that began up to that time in that sector is over. WANTED in a game: sown_sh_over above 0.
+The shots of a ship a player is in are over at the hand-over and at the first look, and from then on when that ship is put, not
+with each later look: every PC works it out then, and the looks read it with its guns. Else a player who shoots while another
+one comes hits next to nothing for as long as the looks take. sown_sh_guns (guns noted) and sown_sh_spared (moves of shots that
+flew on so) are equal on all PCs, or a shot is on one alone. NOT PLAYED: in no game with a row for each shot did a player shoot
+during a hand-over. Not covered: the shots in the air at the hand-over itself (2 to 16 of a player who shoots, MEASURED);
+sown_sh_players counts the shots of those guns that were over all the same, on each PC its own. A shot knows its gun by the
+address, which X4 gives away when the gun is dead, so each look first forgets the guns that are not there any more, or dead
+without a parent: X4 finds such a one as long as anybody holds it, and who does differs from PC to PC (share-audit, 29 Dec).
+Limits: hits under way in the steps before a place gets its owner are lost, once each time; a beam that burns in the step of a
+hand-over burns on for its picture only.
+
+## 25 Dec: whom a gun aims at, at a hand-over (session/own_snap/aims_of.h)
+
+In an owned sector only the owner's guns work, so only there does a turret choose its target, and only there do scripts give a
+ship the lists its guns may shoot at. The turn that closes a sector told a gun's last shot, magazine, mode and whether it is out,
+but not whom it aims at: behind the hand-over three turrets of s77-first aimed at another ship on the other PC (MEASURED in its
+two saves). Now the closing turn, a ship that crosses and one that is told once more bring the gun's shoot controller (kind,
+target or targets, its times, what it worked out last), the joints that are on their way, both barrels, and each ship's and
+station's lists for the ten modes. X4's own functions make, set and end the controllers and the lists; the owner's aim posts were
+long since told, so the old controller goes without one (READING). A player's trigger is left alone: every PC makes it.
+A gun's record has one number for all of it, so every look at a ship, the part GUNS of a sector's row and a crossing's guns= see
+a difference. In the TURN row: aims=told/given/cleared (above 0 behind a battle: "I stand"), aims_lost= has to stay 0 (a target
+this PC does not have), aims_stiff= too (joints told for a gun that has none here: X4 makes them when somebody comes near, from
+attention 7 on (READING), so the other player's view has to count before the last turn is taken in), aims_left= counts at the teller what found no room or has no name, lists= ships whose lists were
+otherwise. X4MP_SECTOR_AIMS=0 on every PC leaves it as it was. Cost (FORECAST): one record of 64 bytes a ship, three or four a
+gun that aims, in closing turns and crossings only. NOT COMPILED, NOT PLAYED.
+Not covered: the part of a target a script aims at, a gun's heat, the sound of a beam that stops.
+
 ## 25 Dec: a shot that touched a player's ship is that hit's alone (kept.h)
 
 A hit on a player's ship counts 5 to 9 steps after its shot touched it (the owner's claim comes round), and only while the shot

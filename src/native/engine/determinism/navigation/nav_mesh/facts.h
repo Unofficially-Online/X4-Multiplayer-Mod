@@ -49,9 +49,11 @@
 /* GetNodeTransform(component, out, part, time, post, animated, 0): the live part pose */
 #define NMESH_NODE X4_RVA_POSITIONAL_GET_NODE_TRANSFORM
 #define NMESH_REQUEST 0x75b440u /* the rebuild request (nav owner, box) */
+#define NMESH_ASK 0x1087df0u /* (cache, id, really, set): asks for a plan, in this one of the four sets */
+#define NMESH_SET_ERASE 0xc9920u /* (set, &id): out of one of them; under the sets' lock */
 /* the gather: call [rax+0x14c0], a component's bounds, once a component (watch) */
 #define NMESH_BOUNDS_SITE 0x1088bf6u
-#define NMESH_SITES 15u
+#define NMESH_SITES 17u
 #define NMESH_POSE_SITES 9u /* sites 9 and 10: the gather's links and animated parts ('sim') */
 #define NMESH_WAIT_SITE 2u
 /* Every site but the wait is a 5-byte call (e8 rel32 to the function); the wait is a 6-byte import call
@@ -77,7 +79,10 @@ static const struct {
         {0x6b869cu, NMESH_SLOTS_POST, 5},
         /* 13 and 14, the same two of a station's walkable module (0x6b2c60, for a rebuilt plan too) */
         {0x6b304au, NMESH_SLOTS_POST, 5},
-        {0x6b30c9u, NMESH_SLOTS_POST, 5}};
+        {0x6b30c9u, NMESH_SLOTS_POST, 5},
+        /* 15 and 16, the same two for a rebuilt plan of a room or ship (0x6b86d0) */
+        {0x6b8787u, NMESH_SLOTS_POST, 5},
+        {0x6b881cu, NMESH_SLOTS_POST, 5}};
 /* The sizes the thread's emptiness test reads (0x1087adb): the four priority sets and the rebuild list. */
 static const unsigned nmesh_count_offsets[5] = {0x248u, 0x288u, 0x2c8u, 0x308u,
                                                 X4_OFF_NAV_MESH_CACHE_REBUILD_LIST_SIZE};
@@ -138,3 +143,5 @@ typedef void (*nmesh_gtr_fn)(void *, float *, double, void *, unsigned char);
 typedef float *(*nmesh_part_pose_fn)(void *, void *);
 typedef float *(*nmesh_node_fn)(void *, float *, void *, double, unsigned char, unsigned char, void *);
 typedef void (*nmesh_request_fn)(void *, void *);
+typedef uint64_t (*nmesh_ask_fn)(void *, uint64_t, unsigned char, unsigned);
+typedef uint64_t (*nmesh_erase_fn)(void *, const uint64_t *);

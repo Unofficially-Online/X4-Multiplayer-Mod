@@ -1,10 +1,10 @@
 //! During the HUD scope, make the drawn pose visible to the scripts that place boxes and the lead marker.
 use x4::Address;
-use x4::guard::{self, Filter};
 
 use super::state::STATE;
 use super::types::{HUD, SHIPS, Ship};
 use super::{c_api, poses_compute, x4_needs};
+use crate::perf::pipe_path::drawn;
 
 /// Copy an aligned engine block only while its cached parent agrees with the prediction.
 fn copy_block(ship: &Ship, bank: u32, mine: Address) -> Option<(Address, Address)> {
@@ -50,8 +50,7 @@ fn install(ship: &Ship, bank: u32, offset: f64) {
     if !update_pose(ship, offset, mine) {
         return;
     }
-    let original = engine.value() as u64;
-    if slot.compare_exchange_u64(original, mine.value() as u64) != original {
+    if !drawn::put(slot, engine, mine) {
         return;
     }
     STATE.saved[STATE.hud_count.get()].slot.set(slot);
@@ -98,10 +97,7 @@ pub fn leave() {
     while STATE.hud_count.get() != 0 {
         STATE.hud_count.drop_one();
         let i = STATE.hud_count.get();
-        let _ = guard::catch(Filter::AccessViolation, || {
-            let saved = &STATE.saved[i];
-            let expected = c_api::block(i).value() as u64;
-            saved.slot.get().compare_exchange_u64(expected, saved.engine.get().value() as u64)
-        });
+        let saved = &STATE.saved[i];
+        drawn::take(saved.slot.get(), c_api::block(i), saved.engine.get());
     }
 }

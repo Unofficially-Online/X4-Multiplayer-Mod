@@ -18,7 +18,9 @@ pub fn overlaps(source: Address, bytes: usize) -> bool {
     (0..c_api::PATCHERS).any(|module| c_api::patcher_overlaps(module, source, bytes))
         || crate::perf::camera_guard::overlaps(source, bytes)
         || crate::perf::pipe_events::overlaps(source, bytes)
+        || crate::perf::fight_move::overlaps(source, bytes)
         || crate::perf::pose_guard::overlaps(source, bytes)
+        || crate::players::factions::company_accounts::overlaps(source, bytes)
         || crate::perf::fight_move::overlaps(source, bytes)
 }
 
@@ -49,6 +51,8 @@ pub fn patch_view(source: Address, copy: &mut [u8]) {
     }
     crate::perf::camera_guard::unpatch_copy(source, copy);
     crate::perf::pipe_events::unpatch_copy(source, copy);
+    crate::perf::fight_move::unpatch_copy(source, copy);
     crate::perf::pose_guard::unpatch_copy(source, copy);
+    crate::players::factions::company_accounts::unpatch_copy(source, copy);
     crate::perf::fight_move::unpatch_copy(source, copy);
 }

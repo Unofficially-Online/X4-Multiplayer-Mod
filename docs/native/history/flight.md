@@ -64,6 +64,7 @@ both clients for the same target and flew two curves (angles 1.757/0.560 against
 else of the model apart); it ended 64, 572 or more ticks apart and once hit a station on one client only. So both
 angles start at 0 (straight ahead), whoever builds the model and when; X4's own two draws are still made, and the
 later ones are the Agent's keyed stream. A fixture actor gets its keyed angles after this. A hot joiner's model in
-mid-wander is the join's to carry (join_world's JOIN_STEER_LOCAL).
+mid-wander is the join's to carry (join_world's JOIN_STEER_LOCAL; found by reading on 25 Dec that the record still held
+zeros there and the joiner kept its own 0: a mine or a fleeing ship would have flown another curve on the joiner).
 
 ## 2026-12-02: both X4 builds.

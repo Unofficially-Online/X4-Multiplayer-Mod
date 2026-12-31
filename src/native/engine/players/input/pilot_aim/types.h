@@ -105,7 +105,8 @@ typedef unsigned char (*paim_manual_fn)(void *);
 typedef void **(*paim_target_fn)(void *, void **, void *);
 typedef float (*paim_float_fn)(void *);
 /* X4's functions the range gate, the cone and the lock ask. */
-typedef float (*paim_distance_fn)(void *, void *, void *, double, int);
+/* X4 writes into the sixth place, whatever it is given: it must be ours to lose. */
+typedef float (*paim_distance_fn)(void *, void *, void *, double, int, int);
 typedef float (*paim_range_fn)(void *, unsigned);
 typedef struct {
     const float *(*point)(void *, void *); /* 520fc0(target, gun) */

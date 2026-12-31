@@ -16,7 +16,7 @@ static void ptrace_resolve(ptrace_id *id) {
 }
 static int ptrace_hex(char *out, size_t cap, const uint32_t *words, unsigned n) {
     int k = 0;
-    for (unsigned i = 0; i < n && (size_t)k + 9 < cap; i++) {
+    for (unsigned i = 0; i < n && (size_t)k + 9 <= cap; i++) {
         k += snprintf(out + k, cap - (size_t)k, "%08x", words[i]);
     }
     return k;

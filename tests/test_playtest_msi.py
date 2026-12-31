@@ -844,6 +844,18 @@ class Installer(unittest.TestCase):
             for installed in ('0.26.5', '0.26.5.1'):   # what 0.26.5.1's and 0.26.6's rows must find: at or above 0.0.0, no top
                 self.assertGreaterEqual(three(installed), three(low))
 
+    def test_an_experimental_release_gives_windows_numbers_alone(self):
+        """0.29.9.9-experimental: Windows Installer refuses a ProductVersion with letters; the full name stands in the comments."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            manifest = fake_release_kit(tmp / 'kit')
+            made = msi.build(tmp / 'kit', tmp / 'x4-online.msi', version='0.29.9.9-experimental')
+            db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
+            properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
+            self.assertEqual((made['version'], properties['ProductVersion']), ('0.29.9.9', '0.29.9.9'))
+            self.assertEqual(properties['ARPCOMMENTS'], 'X4 Online 0.29.9.9-experimental, release ' + manifest['release'])
+            del db
+
     def test_a_release_kit_is_refused_unless_whole_unchanged_and_private_free(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -926,8 +938,11 @@ class ReleaseVersions(unittest.TestCase):
         self.assertEqual(msi.release_version('0.26.5.1'), '0.26.5.1')
         self.assertEqual(msi.release_version('v0.26.5.01'), '0.26.5.1')
         self.assertEqual(msi.release_version('255.255.65535.65535'), '255.255.65535.65535')
+        self.assertEqual(msi.release_version('v0.29.9.9-experimental'), '0.29.9.9-experimental')
+        self.assertEqual(msi.release_version('0.29.10-experimental2'), '0.29.10-experimental2')
         for bad in ('0.23', 'rk23', '0.23.0-beta', '256.0.0', '0.256.0', '0.0.65536', '', 'v',
-                    '0.26.5.65536', '0.26.5.1.0', '0.26.5.', '0.26.5.1-pre1'):
+                    '0.26.5.65536', '0.26.5.1.0', '0.26.5.', '0.26.5.1-pre1',
+                    '0.29.9.9-', '0.29.9.9-Experimental', '0.29.9.9-experimental-2', '-experimental'):
             with self.assertRaises(SystemExit, msg=bad):
                 msi.release_version(bad)
 

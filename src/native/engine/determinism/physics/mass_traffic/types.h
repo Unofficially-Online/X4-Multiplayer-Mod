@@ -26,6 +26,12 @@
 #define MT_STALL_FRAMES 6u
 #define MT_READY X4_OFF_MASS_TRAFFIC_UPDATE_TASK_READY /* traffic task: pass done, ready for the next kick */
 #define MT_TASK_LOCK X4_OFF_MASS_TRAFFIC_UPDATE_TASK_WAKE_LOCK
+/* what X4's start of the pass reads (MoveWorker::Run 0xef4777, one of mt_pins) */
+#define MT_SUSPENDED 0x18u
+#define MT_ENDING 0x1cu
+#define MT_GARBAGE 0x20u /* members to delete: a pass although suspended */
+#define MT_PARKED 0xa0u  /* the thread waits for its wake event */
+#define MT_WAKE 0xa8u
 #define MT_REGION_READY X4_OFF_REGION_MANAGER_READY
 #define MT_REGION_LOCK 0x118u
 

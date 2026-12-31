@@ -282,6 +282,33 @@ impl CpuTopology {
         }
     }
 
+    /// Wide-mask placement for `<= 8` logical CPUs (`X4MP_HELPER_POOL` bit 4): keeps `MoveWorker`'s soft
+    /// ideal core on core 0, avoids stranding SMT siblings or an exclusive 1-core Presentation island, and
+    /// guarantees every role mask is a superset of `plan(process_mask)` so no borrowed `JobThread` is ever
+    /// pinned narrower than before.
+    pub fn plan_few_cores(&self, process_mask: u64) -> PlacementPlan {
+        let base = self.plan(process_mask);
+        let (allowed, len) = self.filter_allowed(process_mask);
+        let slice = &allowed[..len];
+        if slice.is_empty() || len > 8 {
+            return base;
+        }
+        let all = mask_of(slice) & process_mask;
+        let move_worker_mask = base.move_worker_mask;
+        let wide = if len <= 4 {
+            all
+        } else {
+            let rest = all & !move_worker_mask;
+            if rest != 0 { rest } else { all }
+        };
+        PlacementPlan {
+            move_worker_mask,
+            sim_workers_mask: (wide | base.sim_workers_mask) & process_mask,
+            presentation_mask: (wide | base.presentation_mask) & process_mask,
+            background_mask: (wide | base.background_mask) & process_mask,
+        }
+    }
+
     /// Filter registered cores to `process_mask` and sort ascending by `logical_id`.
     fn filter_allowed(&self, process_mask: u64) -> ([CoreInfo; MAX_LOGICAL_CPUS], usize) {
         let mut out = [CoreInfo::default(); MAX_LOGICAL_CPUS];

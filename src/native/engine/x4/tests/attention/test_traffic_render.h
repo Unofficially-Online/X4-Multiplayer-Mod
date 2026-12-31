@@ -123,6 +123,28 @@ static void test_tp_meet(unsigned char *network, unsigned char *object) {
     rc_stub_calls[TP_RENDER_CALL] = stubs;
     rc_stub_calls[TQ_CHECK_CALL] = checks;
 }
+/* The switch as the arm reads it: from the environment, through the reset, into the row. */
+static void test_tp_switch(void) {
+    static const struct {
+        const char *text;
+        const char *row;
+        unsigned stretch;
+    } cases[] = {{"0", ",still:0/0/0", 0},  {"0t3", ",still:0/0/0", 3},  {"2t40", ",still:2/0/0", 40},
+                 {"1", ",still:2/0/0", 0},  {"x", ",still:2/0/0", 0},    {"tt", ",still:2/0/0", 0},
+                 {"2t", ",still:2/0/0", 0}, {"2t999", ",still:2/0/0", 0}, {"0t3000000", ",still:2/0/0", 0},
+                 {NULL, ",still:2/0/0", 0}};
+    char before[16] = {0}, status[400];
+    const DWORD had = GetEnvironmentVariableA("X4MP_PICTURE_STILL", before, sizeof(before));
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        SetEnvironmentVariableA("X4MP_PICTURE_STILL", cases[i].text);
+        tp_reset();
+        tp_mode = TP_VIEW;
+        tp_status(status, sizeof(status));
+        assert(strstr(status, cases[i].row) && tp_stretch == cases[i].stretch);
+    }
+    SetEnvironmentVariableA("X4MP_PICTURE_STILL", had && had < sizeof(before) ? before : NULL);
+    tp_reset();
+}
 /* The render pass writes nothing by default; held times (tp_still 0) must be undone after the native call. */
 static void test_tp_render(unsigned char *network, unsigned char *object) {
     const double before = 5.0;
@@ -387,7 +409,9 @@ static void test_tp_lanes(void) {
     status_row row = status_begin(text, sizeof(text));
     tp_lanes_status(&row);
     assert(status_end(&row) > 0);
-    snprintf(other, sizeof(other), "traffic_lanes=1/3/%016llx/%016llx traffic_lanes_last=40/3 traffic_lanes_bad=0",
+    snprintf(other, sizeof(other),
+             "traffic_lanes=1/3/%016llx/%016llx traffic_lanes_last=40/3 traffic_lanes_bad=0 "
+             "traffic_lanes_at=40:0000000000000000:3:0",
              (unsigned long long)sum[1], (unsigned long long)order[1]);
     assert(strstr(text, other));
     /* a list that is none, and a lane that is none: counted, nothing half added */

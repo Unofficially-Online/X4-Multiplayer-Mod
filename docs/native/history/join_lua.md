@@ -54,3 +54,12 @@ Many setters' comments still say "default off" (ECOS, TRDN, JOBG, CODE, ENGR, RE
 FOBJ, LSTN, GRAVP settled, PORD, UNDK, ARES, ATTN set, VIEWL, GRAVN extra, SHGR, BNDS, OMGS). They are off in the gate
 and in native_gate_defaults.lua, but the join overlays turn every one of them on in a session with joinable slots
 (JOIN_DEFAULT_ON). The setters' Switches block in the header says which are join defaults.
+
+## Sectors with an owner (25 Dec 2026)
+
+While somebody joins no sector has an owner, and at first none had one afterwards until every PC loaded again: owners name
+orders and trades by X4's number, and the PC that loaded the save had others. Now the save holds behind the step in which
+every PC put its free numbers in order (`own_snap` op 22, `at:<step>`), the loaded things get their numbers out of the file
+(perf/sector_owner/filed.rs), and the 'sector_words' provider carries what else has to be alike: op 23 `words:<from>` gives
+them in parts, op 22 `words:` takes them. When nobody joins any more every PC tells one number for each list; the same
+everywhere, and sectors get owners again (perf/sector_owner/joiners.rs).

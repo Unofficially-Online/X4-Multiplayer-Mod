@@ -15,6 +15,7 @@ fn ticks_to_us(ticks: i64, frequency: i64) -> u64 {
 /// The pathing kick: the frame starts.
 pub fn begin() {
     SIM_STARTED.set(os::performance_counter());
+    crate::perf::step_gap::entered();
 }
 
 /// The FrameTick wait: the frame's length noted, the start cleared; nothing without a start.
@@ -26,4 +27,5 @@ pub fn end() {
     let frequency = frequency();
     SIM_US.set(ticks_to_us(now.wrapping_sub(SIM_STARTED.get()), frequency));
     SIM_STARTED.set(0);
+    crate::perf::step_gap::ended();
 }

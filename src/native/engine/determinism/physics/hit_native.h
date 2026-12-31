@@ -4,6 +4,7 @@
  * The agreed claims (hit_claims.h) run X4's own hit handler on every client, in the same order.
  * On in every session: native_gate_hit_claims = 'victim'. Hits on other ships stay X4's own.
  * X4MP_HIT_THROUGH=2: behind a blanked hit the ray looks on, so another ship there is hit on every client alike.
+ * In a sector one PC works out for all X4's own hit stands and nobody claims (hit_native/own_place.h).
  * History: docs/native/history/hit_native.md */
 
 #ifndef X4MP_RUST_HIT_NATIVE /* the C module; Rust: src/native/rust/engine */
@@ -22,6 +23,7 @@
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_hit_claims   'victim' (default) | 'shooter' (also true) | 'first'; 'carry': Lua test carrier
+ *   X4MP_HIT_HOLD            0 (default) | 1..200: a test's, hits wait until so many are there (resolve.h)
  *   X4MP_HIT_KEPT            1 (default) | 0 (kept.h); the same on every client
  *   X4MP_HIT_NAMES           1 (default) | 0 (names.h); the same on every client
  *   X4MP_HIT_THROUGH         0 (default) | 1 verify | 2 on (through.h); the same on every client
@@ -52,6 +54,7 @@
 #include "determinism/physics/hit_native/owner.h"
 #include "determinism/physics/hit_native/names.h"
 #include "determinism/physics/hit_native/through.h"
+#include "determinism/physics/hit_native/own_place.h"
 #include "determinism/physics/hit_native/kept.h"
 #include "determinism/physics/hit_native/hit_log.h"
 #include "determinism/physics/hit_native/cast.h"

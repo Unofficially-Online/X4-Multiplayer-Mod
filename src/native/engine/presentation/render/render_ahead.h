@@ -441,7 +441,7 @@ static void rahead_hud_one(const rahead_ship *a, unsigned bank, double offset) {
     for (unsigned i = 0; i < 4; i++) {
         memcpy(mine + 16 * i, pose + 4 * i, 12);
     }
-    if (InterlockedCompareExchangePointer((void *volatile *)(vc + RDISP_VC_BLOCK), mine, block) != block) {
+    if (!x4ppath_place_put(vc + RDISP_VC_BLOCK, block, mine)) {
         return;
     }
     rahead_hud[rahead_hud_count].slot = vc + RDISP_VC_BLOCK;
@@ -476,8 +476,7 @@ static void rahead_hud_leave(void) {
     while (rahead_hud_count) {
         const unsigned i = --rahead_hud_count;
         __try {
-            InterlockedCompareExchangePointer((void *volatile *)rahead_hud[i].slot, rahead_hud[i].engine,
-                                              rahead_blocks[i]);
+            x4ppath_place_take(rahead_hud[i].slot, rahead_blocks[i], rahead_hud[i].engine);
         } /* another pointer there: X4's, it stands */
         __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
                                                                    : EXCEPTION_CONTINUE_SEARCH) {

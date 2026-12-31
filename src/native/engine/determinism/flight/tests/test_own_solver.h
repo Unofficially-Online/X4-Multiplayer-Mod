@@ -793,6 +793,25 @@ static void test_own_solver_native_image(const char *path) {
     }
     assert(!osolv_failed && osolv_one_exact == exact + 39 && osolv_chain(30, 40) &&
            osolv_replay(30, 40, OSOLV_REAL) && osolv_bits_equal(osolv_work->pose, osolv_post(40)->pose));
+#ifndef X4MP_RUST_JOIN_WORLD
+    { /* X4's own solver has no address where the join takes every word for a number (join_solver_numbers) */
+        const uint64_t *const numbers = join_solver_numbers();
+        unsigned addresses = 0, moved = 0;
+        for (unsigned at = 0; at < JOIN_SOLVER_BYTES; at += 8u) {
+            const int is_one = (int)(numbers[at / 512u] >> (at / 8u % 64u) & 1u);
+            uint64_t q;
+            memcpy(&q, b + at, 8);
+            const int in_x4 = q >= (uintptr_t)image && q < (uintptr_t)X4P(JOIN_FLIGHT_IMAGE);
+            const int is_ours = JOIN_HEAPISH(q) && !join_solver_number(q) && join_mapped_os(q);
+            const int is_address = q - (uintptr_t)b < JOIN_SOLVER_BYTES || in_x4 || is_ours;
+            assert(!(is_address && is_one));
+            addresses += is_address != 0;
+            moved += is_one && q;
+        }
+        assert(addresses > 30u && moved > 200u);
+        printf("  X4's solver after 40 steps: %u addresses, %u numbers above 0, none in the other's place\n", addresses, moved);
+    }
+#endif
     { /* the dynamic step rate: from a known switch's step on the path takes the new step (35 -> 25 Hz at step 43), before it the old */
         const unsigned hz = gate_tick_hz, pending = trate_pending;
         const uint64_t epoch = trate_epoch, switches = trate_switches;

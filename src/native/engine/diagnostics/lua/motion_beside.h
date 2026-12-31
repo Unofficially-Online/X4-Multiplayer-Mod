@@ -15,15 +15,7 @@ static struct {
     volatile LONG next, left; /* the next piece, and those not finished */
     char text[96];
 } mdg_lane;
-#ifdef X4_RUST_BRIDGE
-int x4_ahead_start(uint32_t lane, void (*job)(void));
-int x4_ahead_join(uint32_t lane);
-void x4_ahead_differs(uint32_t lane);
-#else
-#define x4_ahead_start(lane, job) ((job)(), 1)
-#define x4_ahead_join(lane) 1
-#define x4_ahead_differs(lane) ((void)0)
-#endif
+#include "core/ahead.h"
 #define MDG_LANE 0u
 #define MDG_LANE_TWO 2u /* 1 is the census's */
 static void mdg_lane_job(void) {

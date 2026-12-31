@@ -122,5 +122,6 @@ pub fn status_write(row: &mut Row<'_>) -> bool {
     row.i64("rec_wait_max_us", wait_max_us);
     row.i64("rec_named", now(&record.named));
     row.i64("rec_nameless", now(&record.nameless));
+    row.i64("rec_owned", now(&record.owned));
     row.fits()
 }

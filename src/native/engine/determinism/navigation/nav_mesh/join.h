@@ -49,6 +49,7 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
     QueryPerformanceCounter(&t0);
     QueryPerformanceFrequency(&frequency);
     nmesh_join_thread = GetCurrentThreadId();
+    nmesh_in_turn(cache, tick);
     EnterCriticalSection(&nmesh_lock);
     nmesh_gate_close_locked(NMESH_GATE_FORCED); /* a join is never before the gate */
     nmesh_time = now;
@@ -64,6 +65,7 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
     int stalled = 0;
     for (;;) {
         nmesh_gq_serve(); /* 'sim' poses: a build's gather, handed over by the cache's thread */
+        const nmesh_asked asked = nmesh_ask(cache);
         EnterCriticalSection(&nmesh_lock);
         int64_t pending = nmesh_pending(cache);
         if (pending < 0) {
@@ -78,7 +80,8 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
             }
         }
         int due = 0, busy_fail = 0;
-        const int idle = nmesh_idle_locked(cache, tick, pending, &due, &busy_fail);
+        const int is_new = nmesh_owned_locked(tick, &asked);
+        const int idle = nmesh_idle_locked(cache, tick, pending, &due, &busy_fail) && !is_new;
         if (busy_fail) {
             nmesh_joining = 0;
             LeaveCriticalSection(&nmesh_lock);
@@ -142,10 +145,13 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
             if (klass == WORLD_KEY_NONE) {
                 ++nmesh_unkeyed;
             }
-            if (!nmesh_join_here[i]) {
+            /* One PC's own (owned.h): a build that is not told, as every one in the steps of a late join is not, was never
+             * judged, so it is asked for here, in the same step on every PC. Or no object at the take: the menu's (above). */
+            const int is_own = nmesh_join_owned[i] || (nmesh_is_owned && nmesh_is_owned(nmesh_join_ids[i]));
+            if (is_own || !nmesh_join_here[i]) {
                 ++nmesh_gone;
                 continue;
-            } /* no object at the take: the menu's (above) */
+            }
             if (nmesh_exists && !nmesh_exists(nmesh_join_ids[i])) {
                 ++nmesh_ended; /* ended while its mesh was made, and this PC's map let it go already: it folds */
             }

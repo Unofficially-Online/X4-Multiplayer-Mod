@@ -116,6 +116,10 @@ pub(super) const ALL_MASK: u32 = (1u32 << SITES) - 1;
 /// Bitmask covering the 13 `X4MP_SPIKE_LOG` timing sites (`0x7ffc`).
 pub(super) const SPIKE_MASK: u32 = ALL_MASK & !OOS_MASK;
 
+/// The site `sector_owner::by_sector` needs beside those: the step of a physics scene. (The Moves of sectors it counts where
+/// `OOS_MASK` is in, as in every game since the far sectors have their own pace.)
+pub(super) const COUNTED_MASK: u32 = 1u32 << IDX_PHYS_STEP;
+
 /// Static descriptor for one dual-pinned X4 function-entry hook site.
 pub(super) struct Spec {
     /// Function entry 9.00 RVA (`611726`; mapped onto `634655` via `build_table.h`).

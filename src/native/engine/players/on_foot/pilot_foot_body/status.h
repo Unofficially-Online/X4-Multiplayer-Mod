@@ -140,6 +140,12 @@ static int pfbody_status(char *out, size_t capacity) {
     status_append_i64(&row, pfbody_camera_guarded);
     status_append_text(&row, "/");
     status_append_i64(&row, pfbody_camera_reverted);
+    status_key(&row, "camera_caller");
+    if (pfbody_camera_caller) {
+        status_append_hex_u64(&row, (uint64_t)pfbody_camera_caller);
+    } else {
+        status_append_text(&row, "-");
+    }
     status_i64(&row, "made_unheard", script_rng_load.made_unheard);
     const int n = status_end(&row);
     if (n <= 0 || (size_t)n >= capacity) {

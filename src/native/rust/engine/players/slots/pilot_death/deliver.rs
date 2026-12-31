@@ -8,6 +8,7 @@ use super::forward_calls::MAX;
 use super::state::STATE;
 use super::types::PLAYER_SLOTS;
 use super::{c_api, x4_needs};
+use crate::perf::sector_owner::late::handed_on;
 
 /// What a company is told, not one player: a finished trade, and the library's five notices (research unlocked,
 /// production started, finished and cancelled, blueprint added; research_owner's notices). X4 tells its player,
@@ -54,11 +55,14 @@ pub fn leave(scope: i32) {
     }
 }
 
-/// Both signs forward to the same player's shared listeners.
+/// Both signs forward to the same player's shared listeners, who hear the event as the player's own did (`handed_on`).
 pub fn forward(scope: i32, event: Opaque, time: f64) {
     let slot = scope.unsigned_abs();
     if (2..=PLAYER_SLOTS).contains(&slot) {
-        c_api::event_forward(slot, Address::new(event.value()), time);
+        let player = c_api::slot_player(slot).value();
+        handed_on(player, event.value(), || {
+            c_api::event_forward(slot, Address::new(event.value()), time);
+        });
     }
 }
 
@@ -241,45 +245,51 @@ pub fn after(source: Opaque, event: Opaque, due: f64) {
         if !company_event(kind) {
             return;
         }
-        // Step A: continue / hot-join recovery — owned slot k >= 2 cue left on P_1 (both modes).
-        if source_slot >= 2
-            && c_api::seated(source_slot) != 0
-            && has_matching_listener(kind, first, source_slot, src)
-        {
-            with_slot_scope(source_slot, || {
-                notify_listeners(kind, first, src, ev, due, source_slot, src);
-            });
-        }
-        // Step B: co-op fan-out (never crosses split-company boundaries).
-        if !slot_is_coop(source_slot) {
-            return;
-        }
-        if source_slot >= 2 && has_matching_listener(kind, first, 1, Address::NULL) {
-            notify_listeners(kind, first, first, ev, due, 1, Address::NULL);
-        }
-        for m in 2..=PLAYER_SLOTS {
-            if m == source_slot || c_api::seated(m) == 0 || !slot_is_coop(m) {
-                continue;
-            }
-            let player_m = c_api::slot_player(m);
-            if player_m.is_null() {
-                continue;
-            }
-            let own_has = has_matching_listener(kind, player_m, 0, Address::NULL);
-            let p1_has = source_slot != 1 && has_matching_listener(kind, first, m, player_m);
-            if !own_has && !p1_has {
-                continue;
-            }
-            with_slot_scope(m, || {
-                if own_has {
-                    notify_listeners(kind, player_m, player_m, ev, due, 0, Address::NULL);
-                }
-                if p1_has {
-                    notify_listeners(kind, first, player_m, ev, due, m, player_m);
-                }
-            });
-        }
+        handed_on(src.value(), ev.value(), || completed(kind, source_slot, src, ev, due));
     });
+}
+
+/// What `ev` of type `kind`, due at `due`, tells a company: X4 delivered it at `src`, the player of `source_slot`.
+fn completed(kind: u32, source_slot: u32, src: Address, ev: Address, due: f64) {
+    let first = c_api::first_player();
+    // Step A: continue / hot-join recovery — owned slot k >= 2 cue left on P_1 (both modes).
+    if source_slot >= 2
+        && c_api::seated(source_slot) != 0
+        && has_matching_listener(kind, first, source_slot, src)
+    {
+        with_slot_scope(source_slot, || {
+            notify_listeners(kind, first, src, ev, due, source_slot, src);
+        });
+    }
+    // Step B: co-op fan-out (never crosses split-company boundaries).
+    if !slot_is_coop(source_slot) {
+        return;
+    }
+    if source_slot >= 2 && has_matching_listener(kind, first, 1, Address::NULL) {
+        notify_listeners(kind, first, first, ev, due, 1, Address::NULL);
+    }
+    for m in 2..=PLAYER_SLOTS {
+        if m == source_slot || c_api::seated(m) == 0 || !slot_is_coop(m) {
+            continue;
+        }
+        let player_m = c_api::slot_player(m);
+        if player_m.is_null() {
+            continue;
+        }
+        let own_has = has_matching_listener(kind, player_m, 0, Address::NULL);
+        let p1_has = source_slot != 1 && has_matching_listener(kind, first, m, player_m);
+        if !own_has && !p1_has {
+            continue;
+        }
+        with_slot_scope(m, || {
+            if own_has {
+                notify_listeners(kind, player_m, player_m, ev, due, 0, Address::NULL);
+            }
+            if p1_has {
+                notify_listeners(kind, first, player_m, ev, due, m, player_m);
+            }
+        });
+    }
 }
 
 /// Missing and unreadable entries are empty, as are matching endpoints.

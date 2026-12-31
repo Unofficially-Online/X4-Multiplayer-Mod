@@ -8,6 +8,7 @@ use super::c_api::{self, Why};
 use super::state::STATE;
 use super::types::{ARGS, HEAD, INPUT_DOCK, OFFSET, REF, STRING_MAX, Staged, VECTOR, Vector, hook, op};
 use super::{activities_adapt, calls_capture, refs_encode, targets_stub};
+use crate::perf::sector_owner::{comes_out, trade_computer};
 
 /// The object of a runtime ID through X4's map (C's uirep_component): NULL when X4's find is unknown, the map
 /// unreadable or the ID unknown.
@@ -95,6 +96,9 @@ mod to_c {
 /// A reference's object (C's uirep_resolve), with the runtime ID and the object as found (NULL when gone).
 pub fn resolve(bytes: &[u8; REF]) -> (Resolved, u64, Address) {
     let (runtime, check) = refs_encode::get_ref(bytes);
+    if check == refs_encode::NAMELESS {
+        return (Resolved::Gone, runtime, Address::NULL);
+    }
     let object = living(runtime);
     // With sector loading on a runtime ID alone names nothing: it can be a stranger's on another PC. So a reference
     // sent without an identity is gone on every PC, the sender's too, and an identity that is not here is gone as well.
@@ -255,7 +259,13 @@ fn run_call(slot: u32, data: &[u8], why: Why) -> Ran {
         STATE.calls_applied.fetch_add(1, Ordering::SeqCst);
         return Ran::Applied;
     }
-    c_api::forward(hook_index, &a);
+    let said = c_api::forward(hook_index, &a);
+    if matches!(hook_index, hook::AP_START | hook::AP_STOP) {
+        comes_out::pressed(slot);
+    }
+    if hook_index == hook::UNDOCK {
+        trade_computer::takes_off(said as u32);
+    }
     if slot == 1 && hook_index == hook::UNDOCK {
         c_api::vehicle_allow(c_api::stats_issued());
     }

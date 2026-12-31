@@ -5,7 +5,9 @@ use x4::data::{component, object_nav_octree_builder as builder, thread_state};
 use x4::{Address, os};
 
 use super::types::{CAPTURED, PENDING, Part, Snapshot};
-use super::{c_api as c, models_track, snapshots_capture, snapshots_track, x4_needs};
+use super::{
+    builds_track, c_api as c, models_track, snapshots_capture, snapshots_track, visibility_apply, x4_needs,
+};
 use crate::perf::octree_store;
 
 /// The builder's original parts collector, or its replacement in the C test.
@@ -21,6 +23,8 @@ enum Source {
     Wait,
     /// Fall back to the original collector.
     Live,
+    /// The request was dropped: no parts, and no octree.
+    Unwanted,
 }
 
 /// Guard the object and ID reads separately, then sample the trigger-parts flag directly.
@@ -103,6 +107,10 @@ fn replay(builder: Address, item: Snapshot, append: Option<Append>) {
 
 /// The main thread never waits for its own join. Keep the lock across any vector growth.
 fn choose(key: u64, main: bool, builder: Address, append: Option<Append>) -> Source {
+    if visibility_apply::unwanted(key) {
+        builds_track::drop_build();
+        return Source::Unwanted;
+    }
     let own = snapshots_track::find(key).map(|slot| slot.get());
     let (item, waits) = match models_track::source(key, own) {
         models_track::Source::Model(item) => (Some(item), false),
@@ -139,7 +147,7 @@ pub fn fill(original: Option<Collector>, append: Option<Append>, builder: Addres
     if let Some(key) = request(builder) {
         loop {
             match c::locked(|| choose(key, main, builder, append)) {
-                Source::Snapshot => return,
+                Source::Snapshot | Source::Unwanted => return,
                 Source::Wait => c::wait_for_snapshot(),
                 Source::Live => break,
             }

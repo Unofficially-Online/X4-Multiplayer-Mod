@@ -230,6 +230,8 @@ x4::c_api! {
         fn need_copies() -> u64 = "ul_needs.copies";
         fn need_copy_us() -> u64 = "ul_need_us()";
         fn need_none() -> u64 = "ul_needs.none";
+        fn clear_notes() = "ul_note_clear()";
+        fn note_last(what: c_uint) -> u64 = "ul_note_last(what)";
         fn status_done_c(name: CText, out: *mut c_char, capacity: usize, answer: c_int) -> c_int =
             "srow_done(name, out, capacity, answer)";
         fn published_rows() -> i64 = "InterlockedCompareExchange64(&ul_rows, 0, 0)";

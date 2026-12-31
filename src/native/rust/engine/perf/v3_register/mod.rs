@@ -8,6 +8,7 @@
 //! - when X4 carries out an order for it, for its formation or that names it, or has one waiting (`wake`): every change
 //!   of a ship from outside the pass goes through that queue but one;
 //! - when X4 wrote its flight parameters (`slots`), which is that one;
+//! - when its state came from the PC that decides for its sector (`told`), written by hand and without an order;
 //! - when a ship of its batch came or went and its formation has another place for it (asked then).
 //!
 //! While no ship came or went, a pass lays out nothing: the task table, the keys, the agent map and the walk's list
@@ -417,6 +418,28 @@ pub(crate) fn joined(step: u64) {
     JOINED.store(step, Relaxed);
 }
 
+/// The frame thread, between two steps: the ships of `runtimes` have just got their Agents, controllers and banks from
+/// another PC (session/own_snap: a carry, a turn, a crossing). They and their formations are awake in the next pass.
+/// None: nobody says which ships, everybody is.
+pub(crate) fn told(runtimes: Option<&[u64]>) {
+    if !wake::watching() {
+        return;
+    }
+    if runtimes.is_none_or(|runtimes| !wake::told(runtimes)) {
+        DONE.set(None);
+    }
+}
+
+/// `agent`'s ship counts as visited in the last pass: the stamp its controller has is meant (`stamp_of`).
+fn visited(agent: Address) {
+    let pass = PASS.get();
+    if pass.mode != 0
+        && let Some(i) = map_get(agent.value())
+    {
+        place(&TABLES[usize::from(pass.tables[1])].state, i).store_plain::<u8>(AWAKE);
+    }
+}
+
 /// The end of the walk's view (pathing thread): each ship's turn written down, the sleepers left out.
 pub(crate) struct Turns {
     /// The pass.
@@ -489,7 +512,7 @@ pub(crate) fn stamp_of(agent: Address, stamped: f64) -> Option<(u64, u32)> {
 }
 
 /// For C (session/world_nav.h: the world check's and the join's look at a ship; session/join/join/saver.h and
-/// path_orders.h: the step of a join).
+/// path_orders.h: the step of a join; session/own_snap/own_snap.h: a state from another PC).
 mod to_c {
     x4::c_api_function! {
         [] x4v3r stamp_of(agent: usize, time: *mut f64, bank: *mut u32) -> i32 = {
@@ -504,6 +527,9 @@ mod to_c {
     }
     x4::c_api_function! { [] x4v3r joined(step: u64) = super::joined(step) }
     x4::c_api_function! { [] x4v3r apply_orders(manager: usize) = super::wake::apply_orders(manager) }
+    x4::c_api_function! { [] x4v3r watches() -> i32 = i32::from(super::wake::watching()) }
+    x4::c_api_function! { [] x4v3r told(runtimes: *const u64, count: usize) =
+    super::told((!runtimes.is_null()).then(|| x4::c::slice(runtimes, count))) }
 }
 
 /// The last step's stamp: its time and the bank it read.

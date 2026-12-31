@@ -878,6 +878,175 @@ static void test_rw_fail(int line, const char *what) {
         if (!(c))                       \
             test_rw_fail(__LINE__, #c); \
     } while (0)
+/* What a record moved a ship by (render_display/glide.h): the picture goes on from where it had the ship and comes to its
+ * place in about a second; nothing else is drawn elsewhere in a step's own frame. */
+static rdisp_xf test_rg_jump; /* the other ship is so much further: from step test_rg_from on */
+static double test_rg_from;
+static uint64_t test_rg_told[3];
+static uint32_t test_rg_tell(uint64_t *out, uint32_t room) {
+    const uint32_t n = room && test_rg_told[0] ? 1u : 0u;
+    if (n) {
+        memcpy(out, test_rg_told, sizeof(test_rg_told));
+    }
+    test_rg_told[0] = 0;
+    return n;
+}
+/* Step `tick` at world step n, the ship told in it when `is_told`. */
+static void test_rg_step(uint64_t tick, double n, int is_told) {
+    rdisp_xf c, s, o;
+    float f[16];
+    if (is_told) {
+        test_rg_told[0] = (uint64_t)(uintptr_t)test_rd_objects[TRD_OTHER];
+        test_rg_told[1] = 0x1000 + TRD_OTHER;
+        test_rg_told[2] = tick;
+    }
+    stats.issued = tick;
+    test_rd_world(n);
+    if (n >= test_rg_from) {
+        test_rd_poses(n, &c, &s, &o);
+        rdisp_advance(&o, test_rg_jump.t, test_rg_jump.r, 1.0, &o);
+        test_rd_floats(&o, f);
+        memcpy(test_rd_blocks[TRD_OTHER], f, 64);
+    }
+    test_rd_slot10(0);
+}
+/* Drawn is the ship as it flew at step n, `left` of the jump behind that. */
+static int test_rg_is(double n, double left) {
+    rdisp_xf c, s, o;
+    double dp[3], w[3];
+    test_rd_poses(n, &c, &s, &o);
+    for (unsigned i = 0; i < 3; i++) {
+        dp[i] = (1.0 - left) * test_rg_jump.t[i];
+        w[i] = (1.0 - left) * test_rg_jump.r[i];
+    }
+    rdisp_advance(&o, dp, w, 1.0, &o);
+    return test_rd_near(test_rd_seen_pose[TRD_OTHER], &o, 1e-4);
+}
+static void test_rg_world(int mode, double from, double x, double turn) {
+    test_rd_engine();
+    test_rd_reset(mode, mode);
+    rdisp_glide_count = 0;
+    rdisp_glided = rdisp_glide_full = 0;
+    rdisp_glide_m = 0;
+    memset(&test_rg_jump, 0, sizeof(test_rg_jump));
+    test_rg_jump.t[0] = x;
+    test_rg_jump.r[1] = turn; /* a rotation vector here */
+    test_rg_from = from;
+}
+static void test_rd_glide(void) {
+    const unsigned saved_hz = gate_tick_hz, saved_fps = rf_fps;
+    const int saved_mode = render_rng_mode, saved_far = rdisp_wide_on, saved_used = used;
+    const uint64_t saved_issued = stats.issued;
+    int (*saved_claimed)(uint64_t) = rdisp_claimed;
+    uint32_t (*saved_told)(uint64_t *, uint32_t) = rdisp_glide_told;
+    rdisp_claimed = NULL;
+    rdisp_glide_told = test_rg_tell;
+    rdisp_wide_on = 0;
+    gate_tick_hz = 30;
+    rf_fps = 60;
+    stats.active = 1;
+    render_rng_mode = RENDER_RNG_SPLIT;
+    rf_ready_flag = 1;
+    rdisp_is_a_override = test_rd_is_a;
+    /* Its record's step moves it by 30 m and turns it: the step's own frame draws it as it flew on, and nothing else
+     * elsewhere; between the steps it comes nearer. */
+    test_rg_world(RDISP_EXTRAPOLATE, 3, 30, 0.2);
+    test_rg_step(10, 1, 0);
+    test_rg_step(11, 2, 0);
+    TRW_CHECK(!rdisp_glide_count && test_rd_seen_block[TRD_OTHER] == test_rd_blocks[TRD_OTHER]);
+    const uint64_t swapped = rdisp_swapped;
+    test_rg_step(12, 3, 1);
+    TRW_CHECK(rdisp_glide_count == 1 && test_rg_is(3, 1.0) && rdisp_swapped == swapped + 1 &&
+              test_rd_seen_block[TRD_STATION] == test_rd_blocks[TRD_STATION] && test_rd_engine_blocks());
+    TRW_CHECK(rdisp_glide_m > 29.9 && rdisp_glide_m < 30.1 && !rdisp_snaps);
+    test_rd_render(0.5);
+    TRW_CHECK(test_rg_is(3.5, rdisp_glide_left(0.5)) && test_rd_engine_blocks() && rdisp_check());
+    /* The next step begins where the frames before it ended. */
+    test_rg_step(13, 4, 0);
+    TRW_CHECK(test_rg_is(4, rdisp_glide_left(1.0)));
+    for (unsigned i = 0; i < 6; i++) {
+        test_rg_step(14 + i, 5 + i, 0);
+    }
+    TRW_CHECK(rdisp_glide_count == 1 && test_rg_is(10, rdisp_glide_left(7.0)));
+    /* In the end it is where it is, and the picture leaves it alone. */
+    for (unsigned i = 0; i < 60; i++) {
+        test_rg_step(20 + i, 11 + i, 0);
+    }
+    TRW_CHECK(!rdisp_glide_count && rdisp_glided == 1 &&
+              test_rd_seen_block[TRD_OTHER] == test_rd_blocks[TRD_OTHER]);
+    /* The view may show it a step later than its record was done. */
+    test_rg_world(RDISP_EXTRAPOLATE, 4, 30, 0.2);
+    test_rg_step(10, 1, 0);
+    test_rg_step(11, 2, 0);
+    test_rg_step(12, 3, 1);
+    TRW_CHECK(test_rg_is(3, 1.0));
+    test_rg_step(13, 4, 0);
+    TRW_CHECK(rdisp_glide_count == 1 && test_rg_is(4, 1.0));
+    /* Nobody told it: it jumps, as ever. */
+    test_rg_world(RDISP_EXTRAPOLATE, 3, 30, 0.2);
+    test_rg_step(10, 1, 0);
+    test_rg_step(11, 2, 0);
+    test_rg_step(12, 3, 0);
+    TRW_CHECK(!rdisp_glide_count && test_rd_seen_block[TRD_OTHER] == test_rd_blocks[TRD_OTHER]);
+    /* Told and not moved: the same picture. Moved by kilometres: at once. */
+    test_rg_world(RDISP_EXTRAPOLATE, 3, 0, 0);
+    test_rg_step(10, 1, 0);
+    test_rg_step(11, 2, 0);
+    test_rg_step(12, 3, 1);
+    TRW_CHECK(test_rg_is(3, 1.0) && rdisp_glide_m < 0.01);
+    test_rg_world(RDISP_EXTRAPOLATE, 3, 5000, 0);
+    test_rg_step(10, 1, 0);
+    test_rg_step(11, 2, 0);
+    test_rg_step(12, 3, 1);
+    TRW_CHECK(test_rg_is(3, 0.0) && rdisp_snaps == 1);
+    /* A step behind: the record's step draws it where the step before had it. */
+    test_rg_world(RDISP_INTERPOLATE, 3, 30, 0.2);
+    test_rg_step(10, 1, 0);
+    test_rg_step(11, 2, 0);
+    test_rg_step(12, 3, 1);
+    TRW_CHECK(test_rg_is(2, 1.0));
+    test_rg_step(13, 4, 0);
+    TRW_CHECK(test_rg_is(3, 1.0));
+    test_rd_render(0.5);
+    TRW_CHECK(test_rg_is(3.5, 0.5 + 0.5 * rdisp_glide_left(1.0)) && test_rd_engine_blocks());
+    /* More than there is room for, and one that is gone. */
+    test_rg_world(RDISP_EXTRAPOLATE, 1e9, 0, 0);
+    stats.issued = 100;
+    for (unsigned i = 0; i <= RDISP_GLIDES; i++) {
+        rdisp_glide_add(test_rd_camera + i, 7, 100);
+    }
+    TRW_CHECK(rdisp_glide_count == RDISP_GLIDES && rdisp_glide_full == 1);
+    test_rg_step(101, 1, 0);
+    TRW_CHECK(!rdisp_glide_count && !rdisp_glided);
+    rdisp_glide_told = saved_told;
+    rdisp_claimed = saved_claimed;
+    rdisp_wide_on = saved_far;
+    used = saved_used;
+    rdisp_glide_full = 0;
+    rdisp_glide_m = 0;
+    rdisp_armed = 0;
+    rdisp_active = 0;
+    rdisp_camera_mode = rdisp_motion_mode = RDISP_OFF;
+    rdisp_stage = "off";
+    rdisp_is_a_override = NULL;
+    rdisp_cam_reset();
+    rdisp_items_reset();
+    rf_ready_flag = 0;
+    rf_gap_first = rf_interval = rf_estimate = rf_frame_start = 0;
+    *(unsigned char **)(X4P(RDISP_UNIVERSE)) = NULL;
+    *(uint32_t *)(X4P(RDISP_VIEW_INDEX)) = 0;
+    gate_tick_hz = saved_hz;
+    rf_fps = saved_fps;
+    render_rng_mode = saved_mode;
+    stats.issued = saved_issued;
+    stats.active = 0;
+    render_rng_calls = render_rng_steps = render_rng_unknown = render_rng_ids = 0;
+    render_rng_frame = UINT64_MAX;
+    rf_slot10_r_us = rf_slot10_step_us = rf_slot10_r_calls = 0;
+    render_rng_failures = 0;
+    render_rng_stage = "idle";
+    assert(!test_rw_failed);
+}
 static void test_rd_far_step(uint64_t tick, double n) {
     test_rw_world(n);
     test_rd_step(tick, n);
@@ -2004,6 +2173,7 @@ static void test_render_display(void) {
     test_rd_arm();
     test_rd_boot_point();
     test_rd_flow();
+    test_rd_glide();
     test_rd_far();
     test_rd_follow();
     test_rd_others();

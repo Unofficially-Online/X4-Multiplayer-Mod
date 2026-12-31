@@ -318,6 +318,10 @@ void x4ppar_ppar_pipe_stop(void);
 static inline void ppar_pipe_stop(void) {
     x4ppar_ppar_pipe_stop();
 }
+int x4ppar_ppar_early_taken(void);
+static inline int ppar_early_taken(void) {
+    return x4ppar_ppar_early_taken();
+}
 void x4ppar_ppar_ui_thread_install(void);
 static inline void ppar_ui_thread_install(void) {
     x4ppar_ppar_ui_thread_install();

@@ -1,11 +1,15 @@
 //! The gate boundary: classify the frame's creations, retire the gone, resolve parents first and give IDs (C's
 //! world_created/resolve.h).
+use core::sync::atomic::AtomicUsize;
+
 use x4::sync::SrwLock;
-use x4::{Address, AtomicI32, Cell, Ordering, image, mem};
+use x4::{Address, AtomicI32, Cell, Ordering, gate, image, mem};
 
 use super::c_api::{self, Finder};
 use super::ids_compute::{fold, key_at, make_id};
-use super::live_find::{find_id, find_runtime, find_runtime_position, live_add, live_remove, map_slot};
+use super::live_find::{
+    find_id, find_runtime, find_runtime_position, is_by_place, live_add, live_remove, map_slot, tick_of,
+};
 use super::reads_guard::{connection_of, macro_of, read_address, read_u64};
 use super::state::STATE;
 use super::types::{
@@ -95,6 +99,12 @@ pub fn row(
     }
     ring.set_at((index as u64 % LOG as u64) as usize, record);
     STATE.row_cursor.store(index + 1, Ordering::SeqCst);
+}
+
+/// The row of the live `object`, which got the ID `id` in this step (`live_find::name`) and lies in what has the ID `parent`.
+pub(crate) fn says(object: Address, id: u64, parent: u64) {
+    let kind = read_address(object).map_or(u32::MAX, |vtable| type_of(vtable.value()));
+    row(ROW_ASSIGN, gate::tick() as u32, id, parent, kind, 0, THREAD_MOVEWORKER, object);
 }
 
 /// Capacity of each bank in the per-frame removed runtime-ID queue.
@@ -285,10 +295,20 @@ fn sweep_removed(tick: u64, finder: &Finder, bank: usize, removed_count: usize) 
 }
 
 /// The parent's ID of a candidate: Some when resolved, None while the parent waits in this frame (C's
-/// created_parent).
+/// created_parent). In a sector with an owner the sector names it, not the zone it lies in; and the ship somebody left in it,
+/// where that is known (`bailed`), or a mission's script let it fall out of (`let_fall`).
 fn parent_of(c: &Candidate) -> Option<u64> {
     if c.parent_runtime == 0 {
-        return Some(0);
+        return Some(without_place(c, 0));
+    }
+    if let Some(ship) = crate::perf::sector_owner::bailed::left(c.runtime) {
+        return Some(ship);
+    }
+    if let Some(ship) = crate::perf::sector_owner::let_fall::named_by(c.object, c.runtime) {
+        return Some(ship);
+    }
+    if let Some(sector) = crate::perf::sector_owner::local::named_by(c.object, c.runtime) {
+        return Some(sector);
     }
     if c.parent_runtime != u64::MAX {
         let mut id = c_api::world_identity_lookup(c.parent_runtime);
@@ -306,7 +326,68 @@ fn parent_of(c: &Candidate) -> Option<u64> {
         }
     }
     STATE.orphans.set(STATE.orphans.get() + 1);
-    Some(ORPHAN)
+    Some(without_place(c, ORPHAN))
+}
+
+/// Rows of names without a place in which this PC's own things of this frame would have stood (`without_place`): the first
+/// `OWN_COUNT`. One more is not noted, which only a counter misses.
+static OWN_ROWS: [Cell<u64>; 64] = [const { Cell::new(0) }; 64];
+/// See `OWN_ROWS`.
+static OWN_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// What stands for the parent of `c`, which has none or one without an ID: `plain`, but for what this PC alone made
+/// (`local::named_apart`).
+fn without_place(c: &Candidate, plain: u64) -> u64 {
+    let row = key_at(plain, c.r#type, c.r#macro, c.slot);
+    let count = OWN_COUNT.load(Ordering::Relaxed);
+    if let Some(apart) = crate::perf::sector_owner::local::named_apart(c.object, c.runtime) {
+        if let Some(free) = OWN_ROWS.get(count) {
+            free.set(row);
+            OWN_COUNT.store(count + 1, Ordering::Relaxed);
+        }
+        return apart;
+    }
+    if OWN_ROWS[..count].iter().any(|own| own.get() == row) {
+        crate::perf::sector_owner::local::spares();
+    }
+    plain
+}
+
+/// IDs of other PCs that one frame can take over.
+const ADOPTS: usize = 256;
+/// Those this frame has taken over (`live_find::adopt`): the first `ADOPTED_COUNT`.
+static ADOPTED: [Cell<u64>; ADOPTS] = [const { Cell::new(0) }; ADOPTS];
+/// See `ADOPTED`.
+static ADOPTED_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// This frame takes over the ID `id`. False: no room.
+pub(super) fn adopts(id: u64) -> bool {
+    let count = ADOPTED_COUNT.load(Ordering::SeqCst);
+    let Some(free) = ADOPTED.get(count) else {
+        return false;
+    };
+    free.set(id);
+    ADOPTED_COUNT.store(count + 1, Ordering::SeqCst);
+    true
+}
+
+/// The step in the ID of `c`, which hangs on what has the ID `parent`: this one, `tick`. But when that ID is another PC's,
+/// or that hangs in this frame on something with such an ID, it is the one in `parent`: there all of it was made in one
+/// step. Without an ID taken over it is always `tick`. What hangs on something named by its place is named so, too, whenever it
+/// is made.
+fn step_for(tick: u64, c: &Candidate, parent: u64) -> u64 {
+    if is_by_place(parent) {
+        return tick_of(parent);
+    }
+    let count = ADOPTED_COUNT.load(Ordering::SeqCst);
+    if count == 0 {
+        return tick;
+    }
+    let parents = STATE.parents.get().expect("created_parents");
+    let slot: MapSlot = parents.at(map_slot(parents, c.parent_runtime));
+    let candidates = STATE.candidates.get().expect("created_candidates");
+    let is_new = || slot.stamp == STATE.stamp.get() && candidates.at(slot.value as usize).created == parent;
+    if ADOPTED[..count].iter().any(|own| own.get() == parent) || is_new() { tick_of(parent) } else { tick }
 }
 
 /// Give candidate `position` its ID under `parent`: the key's next ordinal, the first free salt (C's created_give).
@@ -323,13 +404,14 @@ fn give(tick: u64, position: usize, parent: u64) -> bool {
     let ordinal = slot.value;
     slot.value += 1;
     ordinals.set_at(at, slot);
+    let step = step_for(tick, &c, parent);
     for salt in 0..SALTS {
-        let id = make_id(tick, the_key, ordinal, salt);
+        let id = make_id(step, the_key, ordinal, salt);
         if find_id(id) != 0 {
             STATE.rehash.set(STATE.rehash.get() + 1);
             continue;
         }
-        if !live_add(c.runtime, id, tick as u32) {
+        if !live_add(c.runtime, id, step as u32) {
             return fail(x4::CText::of(c"live_full"));
         }
         named_numbers::named(id, c.runtime);
@@ -339,6 +421,7 @@ fn give(tick: u64, position: usize, parent: u64) -> bool {
         STATE.assigned.set(STATE.assigned.get() + 1);
         STATE.last_assigned.set(STATE.last_assigned.get() + 1);
         fold(tick, id, parent ^ (u64::from(c.r#type) << 32) ^ u64::from(ordinal));
+        crate::perf::sector_owner::local::has_name(c.runtime, id);
         row(
             ROW_ASSIGN,
             tick as u32,
@@ -414,6 +497,10 @@ fn candidate_of(tick: u64, runtime: u64, thread: u32, finder: &Finder) -> Option
         }
         Some(_) => {}
     }
+    // Whether it is in its ship's bay or still in the store below goes by who sees the ship, and so by the PC.
+    if let Some(ship) = crate::perf::sector_owner::laid_out::launched_from(c.object, runtime) {
+        (c.parent_runtime, c.slot) = (ship, 0);
+    }
     Some(c)
 }
 
@@ -421,6 +508,7 @@ fn candidate_of(tick: u64, runtime: u64, thread: u32, finder: &Finder) -> Option
 /// false on a failure (C's created_resolve).
 pub fn resolve(tick: u64, count: usize, note: impl Fn(usize) -> (u64, u32), finder: &Finder) -> bool {
     STATE.last_assigned.set(0);
+    OWN_COUNT.store(0, Ordering::Relaxed);
     if count == 0 {
         return true;
     }
@@ -571,6 +659,7 @@ fn frame_core(tick: u64, finder: Option<&Finder>, event_driven: bool) -> bool {
             } else {
                 resolve(tick, count as usize, note, finder)
             };
+            ADOPTED_COUNT.store(0, Ordering::SeqCst);
             // Consumers that cache lookups (world_identity_generation) revalidate.
             if STATE.assigned.get() + STATE.retired.get() != changes {
                 c_api::generation_bump();
@@ -578,6 +667,11 @@ fn frame_core(tick: u64, finder: Option<&Finder>, event_driven: bool) -> bool {
             ok
         })
     };
+    // It asks for the new objects' keys, which takes the lock: not before it is free.
+    if ok && let Some(made) = STATE.candidates.get() {
+        let made = (0..STATE.last_assigned.get() as usize).map(|i| made.at(i).runtime);
+        crate::perf::sector_owner::told::made(made);
+    }
     STATE.frames.set(STATE.frames.get() + 1);
     STATE.last_tick.set(tick);
     if ok {

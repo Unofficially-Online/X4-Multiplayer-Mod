@@ -35,12 +35,15 @@ fn ask_bytes(base: Address) -> [u8; ASK_BYTES] {
 }
 
 /// Stub 1, for the page's start: X4's compare, `jne` over the question to the jump to X4's second test.
-pub fn zone_stub(base: Address) -> [u8; ZONE_STUB_BYTES] {
+/// `is_shared`, the PCs share the sectors out by the rule `near`: `jne` to the question itself. X4's second test begins with the
+/// place its first one found and adds to it, so with a player who is not turned it says yes to any ship, however far (READ,
+/// 0x7d8262 and 0x7d82d1); and it asks about player 1's copy, which the PCs then have at different places.
+pub fn zone_stub(base: Address, is_shared: bool) -> [u8; ZONE_STUB_BYTES] {
     let mut bytes = [0u8; ZONE_STUB_BYTES];
     let ask_at = ZONE_HEAD.len() + 1;
     let goon_at = ask_at + ASK_BYTES;
     bytes[..ZONE_HEAD.len()].copy_from_slice(&ZONE_HEAD);
-    bytes[ZONE_HEAD.len()] = (goon_at - ask_at) as u8;
+    bytes[ZONE_HEAD.len()] = if is_shared { 0 } else { (goon_at - ask_at) as u8 };
     bytes[ask_at..goon_at].copy_from_slice(&ask_bytes(base));
     bytes[goon_at..]
         .copy_from_slice(&jump_absolute(image::address_in(base, site::WANTS_BODIES_SECOND_TEST.rva)));
@@ -62,7 +65,7 @@ pub fn far_stub(base: Address) -> [u8; FAR_STUB_BYTES] {
 /// Both stubs into `page` (a page of PAGE_BYTES; only the stubs' bytes are written), jumping into the image at
 /// `base` (sbody_write_stubs).
 pub fn stubs_write(page: &mut [u8], base: Address) {
-    page[..ZONE_STUB_BYTES].copy_from_slice(&zone_stub(base));
+    page[..ZONE_STUB_BYTES].copy_from_slice(&zone_stub(base, false));
     let far = FAR_STUB_OFFSET as usize;
     page[far..far + FAR_STUB_BYTES].copy_from_slice(&far_stub(base));
 }

@@ -14,6 +14,7 @@
 /* What is known of a model beside its parts. */
 typedef struct {
     unsigned klass; /* the class and portable key of the object its parts are from */
+    unsigned own;   /* that object's record was this PC's own: no other PC has these parts */
     uint64_t portable;
     uint64_t key; /* that object's runtime ID and the flag */
     uint64_t content, cells; /* the octree's; 0 while it is not worked out here */
@@ -154,9 +155,13 @@ static void noct_models_settle(const uint64_t *keys, unsigned count, uint64_t ti
         if (klass == WORLD_KEY_NONE) {
             continue;
         }
-        if (i < NOCT_MODELS) {
+        const noct_record *r = noct_find(keys[at]);
+        const unsigned own = r && noct_is_own(r);
+        if (i < NOCT_MODELS) { /* the lowest; one everybody asked for before this PC's own */
             const noct_origin *first = &noct_origins[i];
-            if (first->klass < klass || (first->klass == klass && first->portable <= portable)) {
+            if (first->own < own ||
+                (first->own == own &&
+                 (first->klass < klass || (first->klass == klass && first->portable <= portable)))) {
                 continue;
             }
         } else if (noct_model_count < NOCT_MODELS) {
@@ -166,9 +171,19 @@ static void noct_models_settle(const uint64_t *keys, unsigned count, uint64_t ti
             return;
         }
         noct_models[i] = (noct_snap){.key = model, .tick = tick, .state = NOCT_S_PENDING};
-        noct_origins[i] = (noct_origin){.klass = klass, .portable = portable, .key = keys[at]};
+        noct_origins[i] = (noct_origin){.klass = klass, .own = own, .portable = portable, .key = keys[at]};
     }
-    for (unsigned i = known; i < noct_model_count; i++) {
+    for (unsigned i = 0; i < noct_model_count; i++) {
+        if (noct_models[i].state != NOCT_S_PENDING) {
+            continue;
+        }
+        const noct_snap *from = noct_snap_find(noct_origins[i].key);
+        if (i < known && (!from || from->state != NOCT_S_CAPTURED)) { /* told by an owner, and gone since (told.h) */
+            ++noct_told_missing;
+            noct_model_forget(noct_models[i].key);
+            --i;
+            continue;
+        }
         if (!noct_model_keep(i)) {
             noct_fail("model_memory");
             return;
@@ -198,6 +213,12 @@ static int noct_model_source(uint64_t key, const noct_snap *own, const noct_snap
     }
     return model && own && own->state == NOCT_S_CAPTURED && own->tick >= noct_settled ? NOCT_FROM_WAIT
                                                                                       : NOCT_FROM_OWN;
+}
+/* The own request key is worked out from parts no other PC has: 0 for a model whose parts are everybody's. */
+static int noct_model_is_own(uint64_t key) {
+    const uint64_t model = noct_model_building(key);
+    const unsigned i = model ? noct_model_find(model) : NOCT_MODELS;
+    return i == NOCT_MODELS || noct_origins[i].own;
 }
 /* Count an octree whose parts were put in for the request key. */
 static void noct_model_count_use(uint64_t key) {

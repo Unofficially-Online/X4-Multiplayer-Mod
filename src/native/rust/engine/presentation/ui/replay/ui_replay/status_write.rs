@@ -68,6 +68,8 @@ fn counts(row: &mut Row<'_>) {
         row.append_i64(c_api::cine_calls(kind)).append_text("/");
     }
     row.append_i64(c_api::cine_repeats());
+    row.key("cine_view").append_i64(c_api::cine_view_dropped()).append_text("/");
+    row.append_i64(c_api::cine_view_replayed());
     row.key("other_ship").append_i64(c_api::other_ship_refused()).append_text("/");
     row.append_i64(c_api::other_ship_skipped());
 }

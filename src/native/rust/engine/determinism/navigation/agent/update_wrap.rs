@@ -13,6 +13,7 @@ use super::ship_identify::identify;
 use super::state::STATE;
 use super::types::{ACTOR_SLOTS, AgentFn, LIMIT_WORDS};
 use super::update_key::execute;
+use crate::perf::pipe_path::early;
 
 /// X4's Agent update (C's `(agent_fn)(X4P(AGENT_ORIGINAL))`).
 fn original() -> AgentFn {
@@ -59,8 +60,8 @@ fn update_body(agent: Opaque, commands: Opaque, dt: f32, time: f64, cheap: u8) {
         return;
     };
     let sample = &STATE.samples[index];
-    if sample.tick.get() != gate::tick() {
-        sample.tick.set(gate::tick());
+    if sample.tick.get() != early::tick() {
+        sample.tick.set(early::tick());
         sample.calls.set(0);
         sample.cheap.set(0);
         sample.applied_cheap.set(0);

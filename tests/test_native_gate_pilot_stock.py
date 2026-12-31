@@ -435,6 +435,33 @@ class StockProbeTests(unittest.TestCase):
         self.assertIn('death_suit:2/777', client.values('calls'))
         self.assertTrue(any('PILOT_RESPAWN_SUIT slot=2 accepted=1' in line for line in client.values('logs')))
 
+    def test_the_suit_of_a_place_with_an_owner_is_where_its_player_s_pc_told_the_ship(self):
+        # Sector sharing by the rule 'near': each PC has the ship some metres from the others', and every PC makes the suit.
+        client = StockClient(2, slots_all=True, native_gate_pilot_death=True, native_gate_pilot_death_suit=True, native_gate_pilot_present=True,
+                             native_gate_pilot_ship_state=True)
+        inputs, lua = ['', ''], client.lua
+        for tick in range(1, WINDOW[0]+1):
+            client.tick(tick, inputs)
+        lua.execute("""told={}
+          local gate=package.loadlib('gate')()
+          gate.pilot_ship=function(slot) return 100+slot,'0',1,unpack(told) end""")
+        def suit(tick):
+            lua.execute("death_events='die:2,suit:2'")
+            client.tick(tick, inputs)
+            event = lua.eval('ui_events[#ui_events]').param
+            return event.x, event.y, event.z, round(event.yaw), event.pitch, event.roll, event.sector
+        # Nothing told yet: where it was while the place was everybody's.
+        self.assertEqual(suit(WINDOW[0]+1), (1, 102, 3, 180, 0, 0, 'lua:100'))
+        # The place is noted at a step's end, so a suit made in the step after it has it.
+        lua.execute('told={50,60,70,math.pi/2,0,0}')
+        client.tick(WINDOW[0]+2, inputs)
+        self.assertEqual(suit(WINDOW[0]+3), (50, 160, 70, 90, 0, 0, 'lua:100'))
+        # A step with nothing new keeps that.
+        lua.execute('told={}')
+        client.tick(WINDOW[0]+4, inputs)
+        self.assertEqual(suit(WINDOW[0]+5), (50, 160, 70, 90, 0, 0, 'lua:100'))
+        self.assertTrue(any('PILOT_RESPAWN_SUIT_WARES slot=2 ' in line and line.endswith(' at=50/160/70/90/0/0') for line in client.values('logs')))
+
     def test_the_stay_arms_the_suit_rule_plus_four_and_a_staying_slot_gets_its_air(self):
         # native_gate_pilot_death_stay: a player whose ship is destroyed lives on in its suit where it died (the gate's
         # suit value + 4); a slot 2..N's 'stay' event is a suited slot's: its oxygen pause and hull floor (SuitAir).

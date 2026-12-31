@@ -63,6 +63,12 @@ instructions on a trampoline (the short `jne` as a near one to 0x4b7411, its `mo
 test. Inside the scope a question about the slot's own faction is also asked about the simulation's player faction:
 known when either knows it. The slot's own things are its own; the rest is what the session has discovered.
 
+With sector owners (24 Dec 2026) only the owner's client works in a sector, so what a player's ship found there became
+known on that client alone, and stood in that client's save alone. Now nothing in an owned sector becomes known by X4's
+setters directly (slot 758: objects 0x6d3df0, spaces 0x7ed860, people 0x554fa0; the script action's slot 756 lets all
+know): the owner tells it, and X4's setter does it on every client in the same step, where every mission script that
+waits for event_object_known_to_player hears it (perf/sector_owner/known.rs). Read in X4's code, not played yet.
+
 ## Own property's information
 
 "Is this piece of information unlocked for the player" (the export IsInfoUnlockedForPlayer and eleven more callers ->

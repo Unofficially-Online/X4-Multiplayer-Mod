@@ -145,7 +145,7 @@ fn armed() -> bool {
 pub(crate) fn hand(run: Run, argument: Address) -> bool {
     join(Why::Next);
     let block = tls::x4_block();
-    if !ordinary() || block.is_null() || !armed() {
+    if !ordinary() || block.is_null() || !crate::perf::helpers::allow_queue() || !armed() {
         KEPT.fetch_add(1, Relaxed);
         return false;
     }
@@ -307,7 +307,8 @@ fn serve_parts(run: impl Fn()) -> u32 {
             continue;
         }
         let start = os::now_ns();
-        run();
+        crate::perf::helpers::flight_add(1);
+        guard::finally(&run, || crate::perf::helpers::flight_sub(1));
         PARTS.fetch_add(1, Relaxed);
         PART_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
         if !over(helper) {

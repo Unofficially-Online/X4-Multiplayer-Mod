@@ -14,6 +14,8 @@
 //!    also when the radar is over. Whoever else asks for a unit may write it: the radar is joined first (`lookup`).
 //!    A retired unit (its object left the radar) is replaced by an empty one in the radar's next pass: its factor is
 //!    the empty one's from the start (`factor`).
+//!    A mission script that a ship's script starts from inside itself (an event delivered at once) runs in this place too.
+//!    It gets no copy but this step's units, the radar joined before: what it sees in its own place (`answer`).
 //! 2. What it reads live of the world (an object's pose, its state, its end): the places that make a script wait for
 //!    the pathing pass (pipe_path/writers) make it wait for the radar as well (`before_change`).
 //! 3. Its events: kept apart until the scripts are over (`radar_posts`).
@@ -22,6 +24,7 @@
 //!
 //! Rows: v4r the switch; v4r_late steps whose radar was joined behind the scripts or by one of them, v4r_first those of
 //! 1 and of the off halves; v4r_copies answers from the copies; v4r_unit_waits and v4r_change_waits the joins by 1 and 2;
+//! v4r_missions the questions of mission scripts from inside a ship's script, the same on every PC as v4r_copies is;
 //! v4r_foreign changes by another thread while the radar ran (0, or the proof is void); v4r_kept and v4r_back the events.
 //! What is left of the wait: GRAVIDAR_OVERLAP's sum_wait_us.
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -33,6 +36,7 @@ use super::super::ab::{self, Change};
 use super::super::switches;
 use super::radar_posts;
 use crate::determinism::navigation::path_parallel::c_api;
+use crate::determinism::scripts::md::script_rng::{self, Running};
 use crate::determinism::scripts::radar::gravidar_shadow;
 
 /// Off.
@@ -63,11 +67,19 @@ static WANTED: AtomicU32 = AtomicU32::new(OFF);
 static OPEN: AtomicBool = AtomicBool::new(false);
 /// The radar's pass is still to be joined (frame thread writes).
 static LATE: AtomicBool = AtomicBool::new(false);
-/// Steps joined late; steps joined first; answers from copies; joins for a unit; joins for a change; foreign changes.
-static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// Steps joined late; steps joined first; answers from copies; joins for a unit; joins for a change; foreign changes;
+/// questions of mission scripts.
+static COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 /// Their names.
-const NAMES: [&str; 6] =
-    ["v4r_late", "v4r_first", "v4r_copies", "v4r_unit_waits", "v4r_change_waits", "v4r_foreign"];
+const NAMES: [&str; 7] = [
+    "v4r_late",
+    "v4r_first",
+    "v4r_copies",
+    "v4r_unit_waits",
+    "v4r_change_waits",
+    "v4r_foreign",
+    "v4r_missions",
+];
 
 /// The switch: '0'..='2'; anything else is refused.
 fn parse(length: u32, first: u8) -> Option<u32> {
@@ -204,16 +216,33 @@ fn reads_only(caller: usize) -> bool {
     READERS.iter().any(|&(entry, bytes)| caller.wrapping_sub(image::address(entry).value()) < bytes)
 }
 
+/// X4's own questions about contacts get the copies as at the publish now, not the units: whoever answers one of them from
+/// the units (perf/v3_events) leaves it to X4 meanwhile.
+pub(crate) fn answers_from_copies() -> bool {
+    OPEN.load(Relaxed)
+}
+
 /// X4's unit lookup is asked while the shadow's window is open: what `caller` gets.
 pub(crate) fn lookup(caller: usize) -> i32 {
     if !OPEN.load(Relaxed) || !gate::on_frame_thread() {
         return LIVE;
     }
-    if reads_only(caller) {
-        COUNTS[2].fetch_add(1, Relaxed);
-        return COPY;
+    let reads = reads_only(caller);
+    let is_mission = reads && matches!(script_rng::running(), Some(Running::Mission(_)));
+    if reads {
+        COUNTS[if is_mission { 6 } else { 2 }].fetch_add(1, Relaxed);
     }
-    if LATE.load(Relaxed) { JOIN } else { LIVE }
+    answer(reads, is_mission, LATE.load(Relaxed))
+}
+
+/// What a question gets while the scripts of ships run: one that only `reads` the copy, but a mission script's none; all
+/// others the unit, and when the radar's pass is still to be joined (`late`), it is before.
+fn answer(reads: bool, is_mission: bool, late: bool) -> i32 {
+    match (reads && !is_mission, late) {
+        (true, _) => COPY,
+        (false, true) => JOIN,
+        (false, false) => LIVE,
+    }
 }
 
 /// The lookup's `JOIN`, the caller's bucket lock given back.
@@ -290,6 +319,16 @@ mod tests {
         assert_eq!(next(BESIDE, BESIDE, true, never), Ok(BESIDE));
         assert_eq!(next(BESIDE, OFF, true, || false), Err("v4_posts"));
         assert_eq!(next(OFF, OFF, true, never), Ok(OFF));
+    }
+
+    /// A ship's script gets the copy, whether the radar is over or not. Who may write the unit, and a mission script, get the
+    /// unit itself, never before the radar is over.
+    #[test]
+    fn only_a_ship_s_reading_gets_the_copy() {
+        assert_eq!([true, false].map(|late| answer(true, false, late)), [COPY; 2]);
+        for (reads, is_mission) in [(false, false), (true, true)] {
+            assert_eq!([true, false].map(|late| answer(reads, is_mission, late)), [JOIN, LIVE]);
+        }
     }
 
     /// Without a unit X4's answer, with one its own factor; a retired one answers as the empty one that replaces it.

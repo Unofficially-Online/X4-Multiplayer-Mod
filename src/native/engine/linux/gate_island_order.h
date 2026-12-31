@@ -66,28 +66,31 @@ static int lxio_pointer_like(const unsigned char *p, size_t n) {
     }
     return hits;
 }
-/* A body's part of the key: its owner's portable ID and record (keyed 1), else its BodyID (keyed 0). */
+/* A body's part of the key: its owner's portable ID and record (keyed 1), else its place (keyed 0). */
 static int lxio_body(const unsigned char *body, uint64_t *key, unsigned char *which) {
     unsigned char *record = NULL, *owner = NULL, *records[2] = {NULL, NULL};
     uint64_t runtime = 0;
-    uint32_t id = 0;
     *key = 0;
-    *which = 3;
+    *which = 4; /* nobody's record */
     if (body && gate_read_local(body + 0x50, &record, 8) && record && gate_read_local(record, &owner, 8) &&
         owner && gate_read_local(owner + 8, &runtime, 8) && runtime &&
         gate_read_local(owner + LXIO_RECORDS, records, 16)) {
         const uint64_t k = lxio_owner_key(runtime);
-        if (k && (record == records[0] || record == records[1])) {
-            *key = k;
+        if (record == records[0] || record == records[1]) {
             *which = record == records[0] ? 0u : 1u;
-            return 1;
+            if (k) {
+                *key = k;
+                return 1;
+            }
+            *which += 2u; /* both records' bodies can stand at one place */
         }
     }
     if (body) {
-        gate_read_local(body + 0x70, &id, 4);
+        unsigned char place[0x20]; /* the position's three floats, the turn's four at +0x10 */
+        if (gate_read_local(body, place, sizeof(place))) {
+            *key = lxio_fnv(lxio_fnv(0xcbf29ce484222325ull, place, 12), place + 0x10, 16);
+        }
     }
-    *key = id;
-    *which = 2;
     return 0;
 }
 /* The key of one constraint, Windows' bytes; 0 when unreadable. */

@@ -94,6 +94,7 @@ static void rdisp_sample(void) {
         rdisp_items_reset();
     } else if (rdisp_motion_mode) {
         rdisp_sample_items(bank);
+        rdisp_glide_step();
         if (rdisp_items_valid) {
             rahead_step();
         }
@@ -154,21 +155,25 @@ static int rdisp_swap_in(unsigned char *vc, unsigned char *engine, const float p
     for (unsigned i = 0; i < 4; i++) {
         memcpy(mine + 16 * i, pose + 4 * i, 12);
     }
-    if (InterlockedCompareExchangePointer((void *volatile *)(vc + RDISP_VC_BLOCK), mine, engine) != engine) {
-        return 0;
-    }
+    /* before the word: a helper of an early pathing pass finds X4's block by it (perf/pipe_path/drawn.rs) */
     rdisp_swaps[rdisp_swap_count].slot = vc + RDISP_VC_BLOCK;
     rdisp_swaps[rdisp_swap_count].engine = engine;
     rdisp_swaps[rdisp_swap_count].mine = mine;
+    if (x4ppath_place_change(vc + RDISP_VC_BLOCK, engine, mine) != engine) {
+        return 0;
+    }
     ++rdisp_swap_count;
     return 1;
 }
 static void rdisp_apply_items(double s, unsigned *moved, unsigned *swapped, unsigned *stale, double *disp) {
     const rdisp_item *items = rdisp_items[rdisp_gen];
     unsigned count = rdisp_item_count[rdisp_gen];
+    /* A step's own frame, in which nothing but what glides is drawn elsewhere than it is. */
+    const int glides_alone = s == 0.0 && !rahead_count;
     for (unsigned i = 0; i < count; i++) {
         const rdisp_item *it = &items[i];
-        if (!it->moved && !it->ahead) {
+        const rdisp_glide *glide = rdisp_glide_at(i);
+        if (!glide && (glides_alone || (!it->moved && !it->ahead))) {
             continue;
         }
         ++*moved;
@@ -192,10 +197,16 @@ static void rdisp_apply_items(double s, unsigned *moved, unsigned *swapped, unsi
         float shown[16];
         rdisp_xf_from(it->pose, &b);
         if (!it->ahead || !rahead_shown(it->ahead, s, &d)) {
-            if (!it->moved) {
+            if (!it->moved && !glide) {
                 continue;
             }
-            rdisp_advance(&b, it->dp, it->w, s, &d);
+            d = b;
+            if (it->moved) {
+                rdisp_advance(&b, it->dp, it->w, s, &d);
+            }
+            if (glide) {
+                rdisp_glide_show(glide, s, &d);
+            }
         }
         memcpy(shown, it->pose, 64);
         rdisp_xf_to(&d, shown);

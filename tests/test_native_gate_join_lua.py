@@ -185,6 +185,64 @@ class Client(unittest.TestCase):
         unknown.apply(9100, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, 9157, mask=3, nonce=3)), 3)
         self.assertEqual(len(list(self.g.armed.values())), 1)
 
+    def test_a_save_waits_until_no_sector_has_an_owner(self):
+        # engine/perf/sector_owner/travel.rs: every client hears that somebody joins; while the owners hand over, nobody
+        # does anything for the save, and the savers say 'busy' once it can be made, so that the relay asks again.
+        self.lua.execute('''
+          saves,joins,whole={},{},false
+          function make_owners(slot)
+            return X4LAN_JOIN_CORE.client{slot=slot,log=function(t) logs[#logs+1]=t end,
+              arm=function(t,k,mask) armed[#armed+1]=t..'/'..k..'/'..mask;return true end,
+              save_at=function(k,t,mask) saves[#saves+1]=k..'@'..t end,
+              joins=function(k,on) joins[#joins+1]=k..(on and '+' or '-') end,whole=function() return whole end,
+              result=function() return result end,handover=function() end}
+          end''')
+        ask = lambda tick: self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, tick, mask=1, nonce=1))
+        saver, other = self.g.make_owners(1), self.g.make_owners(2)
+        for c in (saver, other):
+            c.apply(560, ask(600), 3)
+            self.assertIsNone(c.proposal(700, 480))
+            self.assertIsNone(c.save_ticks[600])
+        self.assertEqual([list(rows.values()) for rows in (self.g.joins, self.g.saves, self.g.armed)], [['3+', '3+'], [], []])
+        self.g.whole = True
+        record = join.decode_record(saver.proposal(701, 480))
+        self.assertEqual((record['op'], record['tick'], record['reason']), ('failed', 600, 'busy'))
+        self.assertIsNone(other.proposal(701, 480))
+        self.assertIsNone(saver.proposal(702, 480))
+        for c in (saver, other):                                                             # asked again
+            c.apply(720, ask(760), 3)
+        self.assertEqual((list(self.g.saves.values()), list(self.g.armed.values())), (['3@760', '3@760'], ['760/3/1']))
+        self.assertTrue(saver.save_ticks[760] and other.save_ticks[760])
+        # MEASURED on 25 Dec, the first such save with a third player: the pathing batches and the radars' contacts of two
+        # PCs that played in step differed, and the join was refused. So a saver tells no key to compare.
+        self.g.result = f'done|760|3|5|{"ab"*32}|{"cd"*16}|0|-'
+        record = join.decode_record(saver.proposal(761, 480))
+        self.assertEqual((record['op'], record['tick'], record['package'], record['portable']),
+                         ('saved', 760, 'ab'*32, join.OWN_WORLD))
+        self.assertTrue(any('JOIN_RESULT done|760|3|5|' in row and 'cd'*16 in row for row in self.g.logs.values()))
+        other.apply(762, self.inputs(join.encode_record(join.OP_SAVED, 3, 760, size=5, package=b'1'*32, portable=b'\0'*16), '', ''), 3)
+        self.assertIn('JOIN_NOT_COMPARED tick=762 from=1 k=3 save_tick=760 owners=1', list(self.g.logs.values()))
+        parted = self.g.make_owners(1)                                   # out of step once: compared as ever
+        parted.parted = 640
+        parted.apply(720, ask(760), 3)
+        self.assertEqual(join.decode_record(parted.proposal(761, 480))['portable'], 'cd'*16)
+        # Too long for the relay to wait: 'busy' all the same. An ABORT ends the wait, and the owners may come back.
+        self.g.whole = False
+        late, given_up = self.g.make_owners(1), self.g.make_owners(1)
+        for c in (late, given_up):
+            c.apply(560, ask(600), 3)
+        self.assertIsNone(late.proposal(2359, 480))
+        self.assertEqual(join.decode_record(late.proposal(2360, 480))['reason'], 'busy')
+        given_up.apply(570, self.inputs('', '', join.encode_record(join.OP_ABORT, 3, 569, reason=join.REASON_CODES['timeout'])), 3)
+        self.assertIsNone(given_up.proposal(9999, 480))
+        self.assertEqual(self.g.joins[len(self.g.joins)], '3-')
+        self.assertLess(self.K.WAIT_STEPS, join.SAVED_WAIT_S*20)
+        self.g.whole = None                                                                  # owners that never hand over
+        never = self.g.make_owners(1)
+        never.apply(560, ask(600), 3)
+        self.assertEqual(join.decode_record(never.proposal(561, 480))['reason'], 'not_possible')
+        self.assertEqual((saver.owners, never.owners), (True, False))
+
     def test_records_outside_their_slot_are_refused(self):
         c = self.g.make(1)
         c.apply(560, self.inputs('', join.encode_record(join.OP_HANDOVER, 3, 700), ''), 3)       # control in slot 2's blob

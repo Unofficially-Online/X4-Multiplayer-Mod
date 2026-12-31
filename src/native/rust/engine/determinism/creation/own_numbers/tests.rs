@@ -201,12 +201,41 @@ fn x4s_own_bank_stays() {
     assert_eq!(own.give_back(list.at(), OWN_FIRST.into(), || 1), None);
 }
 
+/// What the check of every step has of a list moves when the simulation takes a number: not by a look's own one, not by one
+/// that is given back.
+#[test]
+fn the_next_number_moves_when_one_is_taken() {
+    let (list, own) = (List::new(20), Bank::new());
+    let before = watch::head(list.at());
+    let taken = list.take();
+    let after = watch::head(list.at());
+    assert_ne!(before, after);
+    list.look(&own);
+    assert_eq!(watch::head(list.at()), after);
+    list.give_back(&own, taken);
+    assert_eq!(watch::head(list.at()), after);
+}
+
 /// The sum sees the order, not only which numbers are free.
 #[test]
 fn the_sum_is_of_the_order() {
     let [one, other] = [[1u64, 2, 3], [1, 3, 2]].map(|numbers| watch::sum(numbers.into_iter()));
     assert_ne!(one, other);
     assert_eq!(watch::sum((1..=1024).chain([7])), watch::sum(1..=1024));
+}
+
+/// Two PCs take the same numbers in the same order, one of them a step later: that is no longer the same. When a number is
+/// given back does not count.
+#[test]
+fn a_number_taken_later_is_seen() {
+    let all = |steps: [u64; 3]| {
+        let done = [(watch::TAKEN, 5), (watch::TAKEN, 6), (watch::GIVEN, 5)];
+        done.into_iter()
+            .zip(steps)
+            .fold(0, |sum, ((kind, number), step)| watch::with(sum, kind, number, step))
+    };
+    assert_ne!(all([100, 100, 101]), all([100, 101, 101]));
+    assert_eq!(all([100, 100, 101]), all([100, 100, 102]));
 }
 
 /// A page opened, looked at and shut; another pair; a page open while an apply asks: the applies' words are never those

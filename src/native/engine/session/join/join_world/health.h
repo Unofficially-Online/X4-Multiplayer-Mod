@@ -55,6 +55,9 @@ static int join_attn_settled(unsigned char *object, uint32_t level);
 #endif
 
 #ifndef X4MP_RUST_JOIN_WORLD
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4sown_kept_dead(uint64_t runtime, uintptr_t object);
+#endif
 /* X4's component lookup; tests replace it and its map. */
 typedef void *(*join_find_fn)(void *map, uint64_t runtime, unsigned mode);
 /* in Rust: session/join/join_world/state.rs */
@@ -82,7 +85,13 @@ static unsigned char *join_object_of(uint64_t runtime, unsigned mode) {
     }
     unsigned char *object = find(map, runtime, mode);
     uint64_t id = 0;
-    return object && join_read(object + 8, &id, 8) && id == runtime ? object : NULL;
+    object = object && join_read(object + 8, &id, 8) && id == runtime ? object : NULL;
+#ifdef X4_RUST_BRIDGE
+    if (object && x4sown_kept_dead(runtime, (uintptr_t)object)) {
+        return NULL; /* dead, and there for X4's scripts alone (perf/sector_owner/remains) */
+    }
+#endif
+    return object;
 }
 static unsigned char *join_object(uint64_t runtime) {
     return join_object_of(runtime, 4);

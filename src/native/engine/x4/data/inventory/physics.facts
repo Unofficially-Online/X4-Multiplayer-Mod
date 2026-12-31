@@ -190,6 +190,7 @@ const size  0x24  status=proposed  -- positions 1 and 2, three lambdas (+0x18, +
 
 class jolt_compound_shape
 const sub_shape_size  0x28  status=proposed  -- one sub-shape entry: shape, position, rotation, user data
+field centre_of_mass  0x20  status=proposed  -- CompoundShape::mCenterOfMass, three floats
 field sub_shape_count  0x50  status=proposed  -- CompoundShape::mSubShapes size
 field sub_shapes  0x60  status=proposed  -- the sub-shape array
 
@@ -240,6 +241,7 @@ class jolt_motion_properties
 field jolt_motion_velocity  0x0  status=proposed  -- linear velocity (+0x10 angular)
 field inverse_inertia  0x20  status=proposed  -- MotionProperties inverse inertia diagonal (+0x20..+0x2c) and rotation (+0x30..+0x3c)
 field inverse_mass  0x58  status=proposed  -- MotionProperties::mInvMass
+field allowed_dofs  0x7a  status=proposed  -- byte: MotionProperties::mAllowedDOFs (0x147eaa0 writes it)
 const portable_size  0x5c  status=proposed  -- 92 bytes: velocities, inertia, force, torque, inverse mass (before the process-local indices)
 const head  0x60  status=proposed  -- first 0x60 bytes of MotionProperties (velocities first)
 field jolt_motion_active_index  0x70  status=proposed  -- mIndexInActiveBodies
@@ -260,6 +262,8 @@ const process_body_pair_order_resume  0x13d5ff7  status=proposed  -- resume afte
 const process_body_pair_order_keep  0x13d6000  status=proposed  -- jae target (keep the order)
 
 class jolt_shape
+slot middle  2  status=proposed  -- GetCenterOfMass: the middle of its mass, to the 16 bytes at the second argument
+slot masses  7  status=proposed  -- GetMassProperties: its mass and how hard it is to turn, to the 80 bytes at the second argument
 const subtype_mutable_compound  0x8  status=proposed  -- EShapeSubType::MutableCompound
 const subtype_defined_mass  0x11  status=proposed  -- X4's defined-mass decorated shape subtype
 field type  0x18  status=proposed  -- Shape::mShapeType (+0x19 subtype)
@@ -268,6 +272,7 @@ field decorated_inner  0x20  status=proposed  -- a decorated shape's inner shape
 class jolt_sub_shape
 field pose  0x8  status=proposed  -- position and rotation words (24 bytes)
 field user_data  0x20  status=proposed  -- the sub-shape's user data
+field is_unturned  0x24  status=proposed  -- byte: 1, its rotation counts as none (0x140cf20 writes it, CompoundShape::GetMassProperties 0x1423890 reads it)
 
 class jolt_world_contact_point
 field cached  0xc0  status=proposed  -- CachedContactPoint pointer
@@ -306,6 +311,13 @@ pin rbtree_rebalance  0xb32e0  len=0x60  status=proposed  -- red-black tree inse
 function waypoint_tree_emplace  0x966d90  pin=0x60  status=proposed  -- BuildLanes 0x8b38b0 waypoint map emplace (group policy)
 pin repair_box_block  0x89878b  len=0x45  status=proposed  -- 0x45 bytes around the call 0x8987a0 in 0x8985b0 (repair and welding drones' behaviour, made when a repair starts): a part's box laid into its ship's frame (group policy)
 site repair_box_site  0x8987a0  kind=call  target=0x3dde10  status=proposed  -- call 103: e8 call of 0x3dde10 in 0x8985b0, the part to be mended against its ship, group policy
+pin trade_ship_place  0x7d3030  len=0x9e  status=proposed  -- (ship, out, space): where a docked ship will stand when its ride into the bay is over; the first 0x9e bytes: parent a bay, then a dock movement controller (group policy)
+pin trade_seller_place_block  0x83cec2  len=0x62  status=proposed  -- 0x62 bytes around the call 0x83cef7 in 0x83cd60, which makes one trade's own traffic network (group policy)
+pin trade_buyer_place_block  0x83cf26  len=0x66  status=proposed  -- 0x66 bytes around the call 0x83cf71 in 0x83cd60 (group policy)
+pin trade_place_anew_block  0x11ef538  len=0x23  status=proposed  -- 0x23 bytes around the call 0x11ef548 in 0x11ef220, which puts docked ships' places right (group policy)
+site trade_seller_place_site  0x83cef7  kind=call  target=0x7d3030  status=proposed  -- call 104: e8 call of 0x7d3030 in 0x83cd60, the trade's seller, group policy
+site trade_buyer_place_site  0x83cf71  kind=call  target=0x7d3030  status=proposed  -- call 105: e8 call of 0x7d3030 in 0x83cd60, the trade's buyer, group policy
+site trade_place_anew_site  0x11ef548  kind=call  target=0x7d3030  status=proposed  -- call 106: e8 call of 0x7d3030 in 0x11ef220, group policy
 function ship_update_filters  0x8c0180  status=proposed  -- pin 0x2cf bytes from 0x8c0180 (group traffic_pass)
 function make_real_ship  0x8bfb40  pin=0  status=proposed  -- makes a mass traffic member a real ship, from the reuse cache (comment only)
 function draw  0xfb36d0  pin=0  status=proposed  -- the draw the traffic pass stub replaces (original target of call 53)
@@ -526,6 +538,7 @@ field bodies  0x20  status=verified  -- body slot list
 field body_count  0x28  status=audited  -- uint32: bodies in the system
 field free_list_head  0x30  status=verified  -- the body manager's free-list head
 const get_bodies_size  0x11d  status=proposed  -- pinned length, 285 bytes
+field body_interface  0x1d0  status=proposed  -- the BodyInterface with locks: Body_UpdateShape 0xbff80 gives it to NotifyShapeChanged
 field body_interface_no_lock_lock_interface  0x1b8  status=audited  -- PhysicsSystem::Init 0x13d3200 stores +0x198 here: the no-lock BodyInterface whose first member is its lock-interface pointer (the locking one at +0x1d0)
 field deterministic_simulation  0x2ac  status=proposed  -- mDeterministicSimulation
 field active_bodies  0x680  status=proposed  -- u64: bodies in its active list

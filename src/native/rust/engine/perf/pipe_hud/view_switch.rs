@@ -30,6 +30,7 @@ use x4::patch::{self, CodePage, Site};
 use x4::{Cell, Row, image, os, thread};
 
 use super::{cameras, foot_way, outlines, view_blocks};
+use crate::perf::part_lists;
 use crate::perf::pipe_path::place_writes;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
@@ -85,7 +86,8 @@ static ENTRIES: [facts::Site; DOORS] = [
 const VIEWS: usize = 4;
 /// From this one on they change the tree of objects.
 const TREE: usize = 7;
-/// This one sets what moves an object relative to its parent; the scripts' guard beside the path pass asks here too.
+/// A place relative to the parent set: a movement controller (`part_lists` wants to know; the scripts' guard beside the path
+/// pass asks here too).
 const PLACE: usize = 9;
 /// This one reads the way on foot.
 const WAY: usize = 11;
@@ -239,7 +241,8 @@ extern "C" fn switch<const I: usize>(a: usize, b: usize, c: usize, d: usize, e: 
         TREES.fetch_add(u64::from(I >= TREE), Relaxed);
         wait();
     }
-    let answer = x4.map_or(0, |x4| x4(a, b, c, d, e, f));
+    let own = || x4.map_or(0, |x4| x4(a, b, c, d, e, f));
+    let answer = if I == PLACE { part_lists::controller_set(a, own) } else { own() };
     if helper && I < VIEWS {
         view_blocks::fresh();
     }

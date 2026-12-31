@@ -132,6 +132,12 @@ SAVE_TROUBLE = re.compile(r'PLAYER_SAVE_(FAILED|RETRY|GAVE_UP|WAITS) name=desync
 # Cancel and a new press (the new one is 'one_on_its_way': the one put off serves it), so the word outlives both.
 SAVE_PUT_OFF = re.compile(r'PLAYER_SAVE postponed name=desync-t\d+ .*?\bwhy=(\S+)')
 SAVE_ARMED = re.compile(r'PLAYER_SAVE armed name=desync-t\d+ ')
+# The players' sectors go to everybody before the press's save, and briefly: no PC's world is whole again before the host's
+# is loaded, so from here on there is no way back (the probe's ticklog.sector_saves). A Cancel would let the game go on out of
+# sync, so it is refused, until the game itself gives the resync up, opens the sectors again or cannot save.
+SECTORS_SHUT = re.compile(r'SECTOR_SAVES shut at=\d+ at_once=1 check=short')
+SECTORS_ASKED = re.compile(r'DESYNC_SAVE asked slot=\d+ ok=true .*\bsectors=1\b')   # (every PC hears it, 3 to 4 s before the shut)
+SECTORS_OPEN = re.compile(r'SECTOR_SAVES (?:open|called_off) ')
 # Every X4 heard the press: the save is made at the step save=T, some 60 to 150 steps on, on every PC. A game that makes 2.7
 # steps a second needs 35 s for them: the press was let go before its save was due, and every press after it (25 Dec).
 SAVE_AGREED = re.compile(r'PLAYER_SAVE reached name=desync\S* .*?\bsave=(\d+) at=(\d+)')
@@ -160,6 +166,8 @@ TEXT = {
              "since then is lost.",
     # the host's line while the game puts the press's save off (SAVE_PUT_OFF), at once
     'save_put_off': 'Resync: the save waits: {why}. The resync goes on by itself {when}. Cancel ends it.',
+    'too_late': "Resync: it cannot be cancelled any more, the players' parts of the world are being put together already. "
+                'It goes on by itself.',
     'save_slow': 'Resync: the game runs slowly or waits for a player at the moment, so its save takes longer than usual. '
                  'The resync goes on by itself. Cancel ends it.',
     # ...and with the earlier save offered: that one costs play, the wait costs none
@@ -255,6 +263,7 @@ WHY = {'manual': 'it restarts only when the host presses Resync', 'recent': 'it 
        'server': "the server's relay cannot restart a game with drop-in slots yet (the server needs an update)",
        'save_missing': f"the host's game did not finish its save: no word of it from X4 {SAVE_WORD_S} s after the press",
        'save_refused': 'X4 refused to save the game',
+       'sectors': "the players' parts of the world did not come together within a minute",
        'left': 'the host left the game before it was saved', 'ended': 'the game ended before it was saved'}
 
 
@@ -286,6 +295,11 @@ def save_put_off(why):
         return 'player 1 has just died', 'in a few seconds, once player 1 has a new ship'
     if why == 'walking':
         return 'player 1 is walking', 'once player 1 sits in a ship'
+    if why == 'sectors':   # each PC works out sectors of its own: all of them go back to everybody first
+        return "the players' parts of the world are put together first", 'once that is done, within a minute'
+    if why == 'call':   # before anything is saved or put together: the probe's M.press_waits
+        return 'X4 cannot save during a call, a cutscene or a conversation; end or skip it, or ask the player who has it to', \
+            'once it is over'
     return f'the game puts it off ({why})', 'once the game can be saved'
 
 
@@ -950,6 +964,7 @@ class Watch:
         self.left_game = False   # host: its X4 left the game and stands at the start menu (LEFT_AT_MENU)
         self.put_off = None      # host: why the game puts its desync save off now (SAVE_PUT_OFF), None: it does not
         self.put_off_at = None   # host: the clock when this press's save was last seen put off (the waits run from there)
+        self.collecting = False  # host: the players' sectors are being put together for this press's save (SECTORS_SHUT)
         self.agreed = None       # host: (steps to the save, its step, the clock when X4 said so): the game is on its way there
         self.agreed_step = None  # host: (the newest step a row named since, the clock then)
         self.agreed_at = None    # host: the clock when it was last seen on its way: the waits run from there
@@ -1289,6 +1304,9 @@ class Watch:
             self.log('rejoin: the host cancelled the join resync: the players sent back join on by themselves; nothing more')
             self.phase, self.manual, self.cancel = 'cancelled', False, True
             self.why = 'cancel'
+        elif self.phase == 'saving' and self.collecting and not self.left_game and self.stopped is None:
+            self.log("rejoin: the host's Cancel comes too late: the players' sectors are being put together already")
+            self.show('saving', TEXT['too_late'], True, news=TEXT['too_late'])
         elif self.phase == 'saving':
             self.log('rejoin: the host cancelled the restart')
             self.cancel = True
@@ -1301,6 +1319,7 @@ class Watch:
         if found:
             self.press_tick, self.press_seen, self.save_word = int(found.group(2)), now, None
             self.left_game = False   # (pressed in the running game: a row from before it says nothing of this press)
+            self.no_call()
             return
         found = SAVE_ASKED.search(line)
         if found:
@@ -1308,6 +1327,11 @@ class Watch:
                 self.save_word = ('not_asked', None, found.group(3) or 'not asked', now)
             elif self.save_word is None:
                 self.save_word = ('asked', None, '', now)
+            self.no_call()
+            self.collecting = self.collecting or bool(SECTORS_ASKED.search(line))
+            return
+        if 'SECTOR_SAVES' in line:
+            self.collecting = bool(SECTORS_SHUT.search(line)) or self.collecting and not SECTORS_OPEN.search(line)
             return
         found = SAVE_AGREED.search(line)
         if found:
@@ -1329,11 +1353,17 @@ class Watch:
             return
         found = SAVE_TROUBLE.search(line)
         if found:
-            self.put_off = self.agreed = None
+            self.put_off, self.agreed, self.collecting = None, None, False
             if found.group(1) in ('FAILED', 'RETRY', 'WAITS'):
                 self.save_retries += 1
             self.save_word = ('gave_up' if found.group(1) == 'GAVE_UP' else 'refused', int(found.group(2)), found.group(3), now)
             self.save_talk = found.group(4) or ''
+
+    def no_call(self):
+        """A press whose save waits for the end of a call is asked for behind it, so the call named before is over. No row
+        says so by itself, and while a reason stands nothing runs out. The other reasons are of a save already asked for."""
+        if self.put_off == 'call':
+            self.put_off = None
 
     def save_from(self, now):
         """The clock the waits for the save run from at the earliest: now, while the game is on its way to the step its
@@ -1345,7 +1375,7 @@ class Watch:
                 self.agreed = None   # it is there, or it stands still: the waits run
             else:
                 self.agreed_at = now
-                if now - seen > SLOW_TELL_S and not self.slow_said:
+                if now - seen > SLOW_TELL_S and not self.slow_said and not self.collecting and self.put_off is None:
                     self.slow_said = True
                     self.log(f'rejoin: the game runs slowly: its save is agreed {steps} steps after the word of it, {now - seen:.0f} s '
                              'ago; it is waited for')
@@ -1416,6 +1446,8 @@ class Watch:
         if word is not None and word[1] is not None and floor is not None and word[1] <= floor:
             word = None   # a row of an older save (the split's)
         if word is not None and word[0] in ('refused', 'gave_up', 'not_asked'):
+            if word[2] == 'sectors':   # the game itself called it off, on every PC (the probe's sectors_off), and goes on
+                return 'sectors'
             talks = self.save_talk if self.save_talk.isdigit() else ''
             reason, _ = save_refusal(word[2], talks and f'player {talks}', self.save_talk == 'own')   # the log's: no names
             shown, act = save_refusal(word[2], talks and self.slot_label(talks), self.save_talk == 'own')
@@ -1637,7 +1669,7 @@ class Watch:
         if self.desync is None and self.manual:   # the host's resync of a game in sync: it goes on as it was
             if why == 'cancel':
                 return TEXT['cancelled_in_sync']
-            again = ' Press Resync to try again.' if why in ('save', 'relay', 'save_missing', 'save_refused') else ''
+            again = ' Press Resync to try again.' if why in ('save', 'relay', 'save_missing', 'save_refused', 'sectors') else ''
             return f"The resync did not happen ({self.why_words(why)}): the game goes on.{again}"
         saved = desync_save(self.run_dir)
         verdict = self.heal_verdict() if why == 'manual' else 'apart'
@@ -2145,7 +2177,8 @@ class Watch:
                 if trouble:
                     self.give_up(trouble)
                     return
-            if self.saved is None and self.fallback is None and not self.manual and \
+            shares = self.put_off == 'sectors'   # that ends by itself, and an earlier save costs play: none is taken or offered
+            if self.saved is None and self.fallback is None and not self.manual and not shares and \
                     now - max(self.since, self.save_from(now)) > SAVE_FALLBACK_S:
                 self.fallback = fallback_save(self.run_dir) or False
                 if self.fallback:
@@ -2153,7 +2186,7 @@ class Watch:
                     self.log(f"rejoin: no desync save after {SAVE_FALLBACK_S} s (X4 refused it): the restart continues the "
                              f"newest earlier save {self.fallback['save'].name} (tick {self.fallback['tick']}) instead")
                     self.show('saving', TEXT['fallback'].format(label=self.fallback['label'], tick=self.fallback['tick']), True)
-            if self.saved is None and self.manual and self.offer is None and floor is not None and \
+            if self.saved is None and self.manual and self.offer is None and floor is not None and not shares and \
                     now - max(self.since, self.agreed_at or 0) > SAVE_FALLBACK_S:
                 # after the host's press no earlier save is taken by itself: it is offered to the host (never the press's
                 # own save: every desync save after the floor is the press's)

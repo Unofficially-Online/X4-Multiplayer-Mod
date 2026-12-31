@@ -292,8 +292,19 @@ static LONG64 test_dring_removals(unsigned char *victim, unsigned char *bare) {
     for (unsigned i = 0; i < 2u * KRING_ENTRIES; i++) {
         dring_kill_hook(i & 1 ? victim : bare, 0xd, NULL, 0.5);
     }
+    /* a missile that meets something: a row among all kills, and one in the missiles' own ring */
+    {
+        static unsigned char missile[0x300];
+        const uint64_t id = 0x9999;
+        memcpy(missile, &(void *){X4P(X4_RVA_MISSILE_VTABLE)}, 8);
+        memcpy(missile + 8, &id, 8);
+        assert(mring_claimed == 0);
+        dring_kill_hook(missile, 17, bare, 0.5);
+        assert(mring_claimed == 1 && mring_ring[0].seq == 1 && mring_ring[0].tick == 307 &&
+               mring_ring[0].victim == 0x9999 && mring_ring[0].killer == 0x7777 && mring_ring[0].reason == 17);
+    }
     const LONG64 kills = kring_claimed;
-    assert(kills == 2 + 2 * (LONG64)KRING_ENTRIES && test_kring_calls == 3 + 2 * KRING_ENTRIES);
+    assert(kills == 3 + 2 * (LONG64)KRING_ENTRIES && test_kring_calls == 4 + 2 * KRING_ENTRIES);
     return kills;
 }
 
@@ -328,7 +339,8 @@ static void test_dring_report(const char *file, LONG64 claimed, LONG64 areas, LO
 #endif
         assert(test_dring_rows(text, "D seq=") == DRING_ENTRIES &&
                test_dring_rows(text, "A seq=") == DRING_AREAS &&
-               test_dring_rows(text, "K seq=") == KRING_ENTRIES && strstr(text, "\nEND rows=") &&
+               test_dring_rows(text, "K seq=") == KRING_ENTRIES &&
+               strstr(text, "\nM 307 r9999 reason=17 met=r7777 ") && strstr(text, "\nEND rows=") &&
                strstr(text, "cut=0\n"));
         char want[64];
         snprintf(want, sizeof(want), "\nD seq=%lld tick=", (long long)(claimed - DRING_ENTRIES + 1));
@@ -359,7 +371,7 @@ static void test_dring_wrap(const char *file, LONG64 kills, unsigned char *victi
     }
     const LONG64 claimed = dring_claimed, areas = dring_area_claimed;
     assert(claimed == 2 + 3 * (LONG64)DRING_ENTRIES && areas > (LONG64)DRING_AREAS);
-    unsigned rows = 0, torn = 0, shots = 0;
+    unsigned rows = 0, torn = 0, shots = 0, places = 0;
 #ifndef X4MP_RUST_HIT_NATIVE
     /* and more shots than are kept, each row as wide as one gets */
     for (unsigned i = 0; i < HITN_SHOTS_KEPT; i++) {
@@ -369,7 +381,6 @@ static void test_dring_wrap(const char *file, LONG64 kills, unsigned char *victi
     hitn_shots_seen = HITN_SHOTS_KEPT + 3u;
     shots = HITN_SHOTS_KEPT;
 #endif
-    unsigned places = 0;
 #ifndef X4MP_RUST_REGION_CAMERA
     const LONG64 places_seen = rc_places_seen;
     rc_places_kept[0] = (rc_place_kept){70, 0, 7, 8, 0, {5, 0, 0}, {5, 0, 0}, {5, 0, 0}, "-"};
@@ -378,7 +389,7 @@ static void test_dring_wrap(const char *file, LONG64 kills, unsigned char *victi
     places = 2;
 #endif
     assert(dring_write(NULL, 7, &rows, &torn) && torn == 0 &&
-           rows == DRING_ENTRIES + DRING_AREAS + KRING_ENTRIES + shots + places);
+           rows == DRING_ENTRIES + DRING_AREAS + KRING_ENTRIES + 1 + shots + places);
     char status[1024];
     assert(dring_status(status, sizeof(status)) > 0 &&
            strstr(status, "installed=1 intact=1 stage=armed sites=13 ") && strstr(status, ",area:") &&
@@ -415,6 +426,8 @@ static void test_dring_restore(unsigned char first[][5], const unsigned char *kf
     kring_capture_test = NULL;
     kring_claimed = 0;
     memset(kring_ring, 0, sizeof(kring_ring));
+    mring_claimed = 0;
+    memset(mring_ring, 0, sizeof(mring_ring));
     VirtualFree(dring_page, 0, MEM_RELEASE);
     dring_page = NULL;
     dring_native = NULL;

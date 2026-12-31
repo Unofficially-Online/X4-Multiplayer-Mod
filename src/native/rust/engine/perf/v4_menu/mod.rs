@@ -1,4 +1,4 @@
-//! X4's menus with the still parts left out (`X4MP_V4_MENU`, default `0`).
+//! X4's menus with the still parts left out (`X4MP_V4_MENU`, default `2`; `0` off).
 //!
 //! X4 makes a menu or the open map from a stock of some 170 rows with 13 cells each, all of them parts of one panel, and
 //! walks the whole stock in every step: once for what is on and at which time (`Presentation::Update`'s walk), once for

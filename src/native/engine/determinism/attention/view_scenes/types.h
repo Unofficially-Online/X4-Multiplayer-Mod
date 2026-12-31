@@ -1,11 +1,13 @@
 /* View scenes, part: the types and numbers tests and neighbours use (outside the Rust switch). */
 
-#define VSC_EXTRA 15u
+#define VSC_TABLE 15u /* the table's new scenes C, D, E.. */
+/* Behind them one per player for the super highways, made only where the PCs share the sectors out (rides.h). */
+#define VSC_EXTRA (VSC_TABLE + VIEW_MAX)
 static void *volatile vsc_extra[VSC_EXTRA];
-/* B and the new scenes: one per sector other than view point 1's, and as many again that rest (VSC_GRACE) */
-#define VSC_ENTRIES (VSC_EXTRA + 1u)
+/* B and the table's new scenes: one per sector other than view point 1's, and as many again that rest (VSC_GRACE) */
+#define VSC_ENTRIES (VSC_TABLE + 1u)
 _Static_assert(VSC_ENTRIES >= 2u * (VIEW_MAX - 1u),
-               "VSC_EXTRA: a scene for every other view point and one more for each that moves away");
+               "VSC_TABLE: a scene for every other view point and one more for each that moves away");
 #define VSC_GRACE 600u
 #define VSC_BODIES 0x10000u
 #define VSC_SCENE_A X4_RVA_PHYSICS_SCENE_MAIN

@@ -145,6 +145,8 @@ x4::c_api! {
             owner_take::turn_owner(k, entered != 0, scope);
         fn cvo_may(slot: c_uint) -> c_int = flag(owner_take::may(slot));
         fn cvo_foreign() -> c_int = flag(owner_take::foreign());
+        fn cvo_start_told() = starts_queue::told();
+        fn cvo_start_queued(slot: c_uint) = starts_queue::queued(slot);
         #[hook] fn cvo_start_execute(action: *mut c_void, state: *mut c_void, frame: *mut c_void) -> u64 = starts_queue::execute(Opaque::of_value(action as usize), Opaque::of_value(state as usize), Opaque::of_value(frame as usize));
         fn cvo_start_install_at(at: *mut u8) -> c_int = flag(starts_queue::install(at_address(at)));
         fn cvo_start_intact_at(at: *const u8) -> c_int = flag(starts_queue::intact(at_address(at)));
@@ -204,6 +206,8 @@ x4::c_api! {
         fn line_read_c(manager: Address, line: *mut c_void) -> c_int = "cvo_line_read(manager, (cvo_line *)line)";
         fn start_entry(at: Address) -> Address = "(unsigned char *)cvo_start_slot(at)";
         fn start_word(at: Address) -> Address = "(unsigned char *)*cvo_start_slot(at)";
+        fn start_told_c() = "cvo_start_told()";
+        fn start_queued_c(slot: c_uint) = "cvo_start_queued(slot)";
         fn start_hook() -> Address = "(unsigned char *)(void *)cvo_start_execute";
         fn start_pins(at: Address) -> c_int = "cvo_start_pins(at, (uintptr_t)at)";
         fn dialog_entry() -> Address = "X4P(CVO_DIALOG_VTABLE) + 8u * CVO_DIALOG_SLOT";

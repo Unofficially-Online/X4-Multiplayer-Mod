@@ -23,6 +23,10 @@
 #define PFSLOT_CONVERSATION 0x38ee230u /* the conversation manager (pointer): +0x1a0 == 1 idle (706cc0) */
 #define PFSLOT_POSITION 0x6ab8u /* Player: control position */
 #define PFSLOT_FPC_READY 0x80u /* FPC: its first update ran (d81ec0 -> d7cdb0 otherwise) */
+#define PFSLOT_FPC_UPDATED 0x88u /* FPC: the game time of its last update (double) */
+#define PFSLOT_FPC_SINCE 0x60u /* FPC: since when it goes to its seat (double); a second later it is there */
+#define PFSLOT_ZONE_CLASS 0x6d /* U::Zone */
+#define PFSLOT_ZONE_PHYSICS 0x1d78u /* Zone vfunc: its physics scene, NULL none */
 #define PFSLOT_FPC_SEAT 0x2e0u /* FPC: in its seat (the pose held at +0x2b0..0x2d0) */
 #define PFSLOT_FPC_CLASS 0x16
 #define PFSLOT_SHIP_CLASS 0x70

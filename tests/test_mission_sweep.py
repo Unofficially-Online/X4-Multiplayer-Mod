@@ -108,11 +108,17 @@ class ScriptOpTests(unittest.TestCase):
           missions={offers=function() return OFFERS end,missions_now=function() return MISSIONS end}
           session={slot_signal=function(k,name,value,extra) note('slot_signal:'..k..':'..name..':'..extra[1]..':'..extra[2]..':'..tostring(ids[extra[3]]));return 'signalled' end}
           tools={gate=gate,C=C,env=env,own_slot=%d,missions=missions,session=session,
-            slot_lua=function(s) return make_id(tostring(s+1000)) end}
+            slot_lua=function(s) return make_id(tostring(s+1000)) end,
+            saved_lua=function(s) return make_id('saved '..s) end}
           by=X4LAN_UI_REPLAY_CORE.script(%s,0,tools)
           function run(t) local out={};for _,e in ipairs(by[t] or {}) do out[#out+1]=tostring(e.call()) end;return table.concat(out,'|') end
         ''' % (own, plan))
         return lua, g
+
+    def test_gm_force_asks_at_the_stations_near_another_ship(self):
+        lua, g = self.compile("{{1,'gm_force','GM_LargeSupply',1,2,'000000000001e9c2'}}")
+        self.assertEqual(lua.eval('run(1)'), 'signalled GM_LargeSupply:1 slot=2')
+        self.assertEqual(values(g.calls), ['slot_signal:2:x4lan_gm_force:GM_LargeSupply:1:saved 000000000001e9c2'])
 
     def test_gm_force_and_god_are_canonical_and_gm_force_asks_in_the_slots_scope(self):
         lua, g = self.compile("{{1,'gm_force','GM_Destroy_Objects',3,2},{2,'god',1}}")

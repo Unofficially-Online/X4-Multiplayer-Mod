@@ -6,9 +6,10 @@ use x4::Address;
 
 use super::anchors_set::{a_home_set, a_pin_from, anchor_set};
 use super::state::STATE;
-use super::table_latch::{entry_assign, first_free, point_read, points_count};
+use super::table_latch::{entry_assign, first_free, holders, last_free, point_read};
 use super::types::*;
 use super::{asks_log, c_api};
+use crate::perf::sector_owner::rides;
 
 /// Whose slot-943 answer: Zone's or Highway's.
 #[derive(Clone, Copy)]
@@ -27,17 +28,21 @@ pub fn lazy_scene(sector: Address) -> Address {
     if c_api::presentation_open() != 0 {
         return Address::NULL;
     }
-    // The first view point there decides: a free entry, or none.
-    let mut found = (0..points_count())
-        .find(|&i| point_read(i).is_some_and(|point| c_api::ancestor(point, SECTOR) == sector))
-        .map(|i| (c_api::view_point(i as u32), i as u32));
+    // The first who is there decides: a free entry, or none.
+    let holders = holders();
+    let mut found = (0..holders.count)
+        .find(|&i| holders.read(i).is_some_and(|point| c_api::ancestor(point, SECTOR) == sector))
+        .map(|i| (holders.point(i), i as u32));
     let room = STATE.arrival_room.get();
     let arrival = found.is_none() && !room.is_null() && c_api::ancestor(room, SECTOR) == sector;
     if arrival {
         found = Some((room, STATE.arrival_view.get()));
     }
     let Some((point, view)) = found else { return Address::NULL };
-    let Some((entry, free)) = first_free(sector, c_api::issued_tick()) else { return Address::NULL };
+    let tick = c_api::issued_tick();
+    let Some((entry, free)) = first_free(sector, tick).or_else(|| last_free(tick)) else {
+        return Address::NULL;
+    };
     entry_assign(entry, point, view, sector);
     STATE.lazy.bump();
     STATE.assigns.bump();
@@ -118,7 +123,8 @@ pub fn a_keeps_sector(sector: Address) -> bool {
     if now.is_null() || c_api::ancestor(now, SECTOR) != sector {
         return false;
     }
-    (0..points_count()).filter_map(point_read).any(|point| c_api::ancestor(point, SECTOR) == sector)
+    let holders = holders();
+    (0..holders.count).filter_map(|i| holders.read(i)).any(|point| c_api::ancestor(point, SECTOR) == sector)
 }
 
 /// X4's own slot-943 answer, or the test's replacement.
@@ -134,6 +140,11 @@ fn native_answer(asker: Asker, zone: Address) -> Address {
 pub fn scene_resolve(asker: Asker, zone: Address) -> Address {
     if STATE.active.load(Ordering::SeqCst) == 0 {
         return native_answer(asker, zone);
+    }
+    if matches!(asker, Asker::Highway)
+        && let Some(scene) = rides::answer(zone, || native_answer(asker, zone))
+    {
+        return scene;
     }
     let sector = c_api::ancestor(zone, SECTOR);
     if !sector.is_null()
@@ -178,7 +189,7 @@ pub fn scene_resolve(asker: Asker, zone: Address) -> Address {
 pub fn scene_of(zone: Address) -> Address {
     let sector = if zone.is_null() { Address::NULL } else { c_api::ancestor(zone, SECTOR) };
     if sector.is_null() {
-        return Address::NULL;
+        return rides::scene(zone);
     }
     if let Some(entry) = STATE.entries.iter().find(|entry| entry.sector.get() == sector) {
         return entry.scene.get();

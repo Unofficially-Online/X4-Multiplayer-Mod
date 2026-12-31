@@ -166,9 +166,17 @@ static char tp_near_view(void *zone, char copy) {
 }
 /* The traffic task's own pass: one step's, the ships' thread parked. */
 static char tp_near_task(void *zone, char copy) {
+    if (x4sown_craft_quiet(zone)) { /* X4 switches it off then, if it is on */
+        InterlockedIncrement64(&rc_stub_calls[TP_NEAR_CALL + 1]);
+        x4tells_look(zone, 1);
+        return 0;
+    }
     const char is_near = tp_near_at(zone, copy, tp_mode != TP_OFF, TP_NEAR_CALL + 1);
     if (tp_mode != TP_OFF) {
         x4tells_look(zone, !is_near);
+    }
+    if (is_near) {
+        x4sown_pictures_begins(zone);
     }
     return is_near;
 }

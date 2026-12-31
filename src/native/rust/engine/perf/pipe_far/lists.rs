@@ -666,14 +666,16 @@ impl Linker {
         let mut controller = Address::NULL;
         let mut runtime = 0u64;
         let mut own = true;
+        let mut rides = false;
         // as the walk: every word is read only when the one before it holds
         let admitted = !object.is_null()
             && {
-                controller = object.offset(positional::MOVEMENT_CONTROLLER).load_plain::<Address>();
+                let first = object.offset(positional::MOVEMENT_CONTROLLER).load_plain::<Address>();
+                (controller, rides) = walk::path_of(first, Address::new(self.vtable), |at| at.load_plain());
                 !controller.is_null()
             }
             && {
-                own = controller.load_plain::<usize>() == self.vtable;
+                own = !rides && controller.load_plain::<usize>() == self.vtable;
                 controller.offset(navigation_controller::OWNER).load_plain::<Address>() == object
             }
             && controller.offset(navigation_controller::AGENT).load_plain::<Address>() == agent
@@ -708,7 +710,10 @@ impl Linker {
             place(&LINK, i).store_plain::<u8>(NEW);
         }
         if !own && admitted {
-            OTHERS.put(ship.i); // a player's, or none of ours: the frame thread asks
+            if rides && self.slept && self.clock.ready {
+                slept(controller, &self.clock);
+            }
+            OTHERS.put(ship.i); // a player's, a riding ship's, or none of ours: the frame thread asks
             return false;
         }
         admitted && self.clock.ready && self.stamp(controller, key, klass, runtime)
@@ -785,6 +790,8 @@ struct Told {
     hash: u64,
     /// The players' controllers.
     players: u32,
+    /// The ships that ride.
+    riders: u32,
     /// Its batches, for the next one.
     spans: Spans,
     /// The pass that laid them out.
@@ -842,27 +849,32 @@ fn tasks() -> Address {
     crate::determinism::navigation::path_parallel::tasks_table()
 }
 
-/// The players' controllers among the ships: all `OTHERS` must be (as the walk admits them).
-fn players(vtable: Address) -> Option<u32> {
-    let n = OTHERS.count()?;
-    for k in 0..n {
-        let controller = controller_of(OTHERS.at.at(k))?;
-        if !walk::admits(controller.load_plain::<Address>(), vtable) {
+/// The players' controllers among the ships, and the ships that ride as a highway's traffic: all `OTHERS` must be one
+/// or the other (as the walk admits them).
+fn players(vtable: Address) -> Option<(u32, u32)> {
+    let (mut players, mut riders) = (0, 0);
+    for k in 0..OTHERS.count()? {
+        let (controller, rides) = controller_of(OTHERS.at.at(k), vtable)?;
+        let own = controller.load_plain::<Address>();
+        if !walk::admits(own, vtable) {
             return None;
         }
+        players += u32::from(own != vtable);
+        riders += u32::from(rides);
     }
-    Some(n as u32)
+    Some((players, riders))
 }
 
-/// The controller of task `i`, read again.
-fn controller_of(i: u32) -> Option<Address> {
+/// The controller of task `i` that follows its path, read again, and whether the ship rides.
+fn controller_of(i: u32, vtable: Address) -> Option<(Address, bool)> {
     let agent = tasks().offset(i as usize * TASK_BYTES).load_plain::<Address>();
     let object = agent.offset(navigation_agent::COMPONENT).load_plain::<Address>();
     if object.is_null() {
         return None;
     }
-    let controller = object.offset(positional::MOVEMENT_CONTROLLER).load_plain::<Address>();
-    (!controller.is_null()).then_some(controller)
+    let first = object.offset(positional::MOVEMENT_CONTROLLER).load_plain::<Address>();
+    let (controller, rides) = walk::path_of(first, vtable, |at| at.load_plain());
+    (!controller.is_null()).then_some((controller, rides))
 }
 
 /// The walk's hash over the records `at` gives.
@@ -948,7 +960,7 @@ fn told(vtable: Address, generation: u32) -> Option<Told> {
     let last = LAST.get();
     let seen = last.of_pass(jobs, LAID_OUT.get().n);
     let laid = batches_now(visited, &seen)?;
-    let players = players(vtable)?;
+    let (players, riders) = players(vtable)?;
     let spans = jobs.map_or(laid, |jobs| last.with(jobs, &laid));
     let members = spans.ships();
     let whole = walk::STATE.walk.valid.is_set();
@@ -999,7 +1011,7 @@ fn told(vtable: Address, generation: u32) -> Option<Told> {
     };
     let walked =
         Walked { skipped: tally.skipped, unmapped: tally.unmapped, created: tally.created, same: as_it_was };
-    Some(Told { walked, members, hash, players, spans, pass: PASS.get(), tally, from })
+    Some(Told { walked, members, hash, players, riders, spans, pass: PASS.get(), tally, from })
 }
 
 /// path_determinism's walk asks here first (frame thread, its identity generation read): the answer, or None and the
@@ -1043,8 +1055,8 @@ pub(crate) fn answer(
         let careful = truth.as_ref().is_some_and(|t| t.same && !told.walked.same);
         c.careful.fetch_add(u64::from(careful), Relaxed);
         let right = truth.as_ref().is_some_and(says)
-            && (state.members.get(), state.hash.get(), state.players.get())
-                == (told.members, told.hash, told.players)
+            && (state.members.get(), state.hash.get(), state.players.get(), state.riders.get())
+                == (told.members, told.hash, told.players, told.riders)
             && (told.from..told.members).all(|k| {
                 let (x, y) = (MADE.at(k as usize), walk::TABLES.seq.at(k as usize));
                 Member { generation: 0, sealed_miss: 0, ..x } == Member { generation: 0, sealed_miss: 0, ..y }
@@ -1065,6 +1077,7 @@ pub(crate) fn answer(
     state.manager.set(manager);
     state.hash.set(told.hash);
     state.players.set(told.players);
+    state.riders.set(told.riders);
     LAST.set(told.spans);
     LAST_PASS.set(told.pass);
     TALLY.set(told.tally);
@@ -1095,9 +1108,10 @@ fn gather(clock: &Clock, count: u32, stores: bool) -> Option<(u64, usize)> {
     let mut plain = PLAIN.load(Relaxed);
     let ids = crate::determinism::navigation::path_parallel::ids_table();
     let classes = crate::determinism::navigation::path_parallel::classes_table();
+    let vtable = image::address(navigation_controller::global::VTABLE.rva);
     for k in 0..OTHERS.count().or(some)? {
         let i = OTHERS.at.at(k);
-        let controller = controller_of(i)?;
+        let (controller, _) = controller_of(i, vtable)?;
         match kind(controller, clock) {
             Kind::Plain => {
                 if stores {

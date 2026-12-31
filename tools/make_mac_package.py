@@ -50,8 +50,8 @@ def version_of(msi, version=None):
         if not m:
             refuse(f'{Path(msi).name}: name the version with --version (the installer is not X4-Online-<version>.msi)')
         text = m[1]
-    if not re.fullmatch(r'\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-pre\d+)?', text):
-        refuse(f'{text!r} is no release version (0.26.5, 0.26.5.3, 0.26.6-pre1)')
+    if not re.fullmatch(r'\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-(pre\d+|experimental\d*))?', text):
+        refuse(f'{text!r} is no release version (0.26.5, 0.26.5.3, 0.26.6-pre1, 0.29.9.9-experimental)')
     return text
 
 

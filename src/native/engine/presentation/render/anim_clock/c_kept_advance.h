@@ -217,10 +217,31 @@ static void *animc_pick(void *targets, void *unit, unsigned site) {
     }
     return r;
 }
-/* The two pick calls' stubs. */
-static void *animc_pick_a(void *targets, void *unit) {
-    return animc_pick(targets, unit, 1);
+/* ---- A state that is named begins now ---- */
+
+#ifdef X4_RUST_BRIDGE
+/* perf/sector_owner/stages.rs: what `unit` has played to its end goes out of its list when it is the picked
+ * state's own, so X4 goes on to that at once. */
+void x4sown_state_named(uintptr_t unit, uintptr_t picked, uint32_t which, double now, unsigned (*draws)(void));
+#else
+static void x4sown_state_named(uintptr_t unit, uintptr_t picked, uint32_t which, double now,
+                               unsigned (*draws)(void)) {
+    (void)unit, (void)picked, (void)which, (void)now, (void)draws;
+}
+#endif
+/* which, two bits: X4's second pick; a first one behind which X4 may pick once more. */
+enum { ANIMC_PICKED_SECOND = 1, ANIMC_PICKS_AGAIN = 2 };
+static void *animc_named(void *unit, void *picked, uint32_t which) {
+    const double *const now = animc_installed ? animc_now() : NULL;
+    if (now && isfinite(*now)) {
+        x4sown_state_named((uintptr_t)unit, (uintptr_t)picked, which, *now, animc_context);
+    }
+    return picked;
+}
+/* The two pick calls' stubs. again: X4's own word that a second pick may follow the first. */
+static void *animc_pick_a(void *targets, void *unit, uint32_t again) {
+    return animc_named(unit, animc_pick(targets, unit, 1), again ? ANIMC_PICKS_AGAIN : 0u);
 }
 static void *animc_pick_b(void *targets, void *unit) {
-    return animc_pick(targets, unit, 2);
+    return animc_named(unit, animc_pick(targets, unit, 2), ANIMC_PICKED_SECOND);
 }

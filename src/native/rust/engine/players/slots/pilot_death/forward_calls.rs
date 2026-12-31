@@ -6,6 +6,7 @@ use x4::{Address, image};
 use super::shared_listeners::{self, Mapping};
 use super::types::PLAYER_SLOTS;
 use super::{answers, c_api, x4_needs};
+use crate::perf::sector_owner::late::at_once;
 
 /// Bound on one dispatch's saved listeners, including null entries.
 pub const MAX: usize = 512;
@@ -184,9 +185,10 @@ pub fn from(slot: u32, first: Address, own: Address, event: Address, now: f64) {
     }
 }
 
-/// Reject invalid slots before reading the corresponding player.
+/// Reject invalid slots before reading the corresponding player. Those who listen hear it from that player (`at_once`).
 pub fn forward(k: u32, event: Address, now: f64) {
     if (2..=PLAYER_SLOTS).contains(&k) {
-        from(k, c_api::first_player(), c_api::slot_player(k), event, now);
+        let own = c_api::slot_player(k);
+        at_once(own.value(), event.value(), || from(k, c_api::first_player(), own, event, now));
     }
 }

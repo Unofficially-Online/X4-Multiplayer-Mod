@@ -11,6 +11,7 @@ use super::config_read::config;
 use super::lock_resolve::lock_ok;
 use super::receipt_encode::{edge_note, fold_note};
 use super::record_read::{gun_at, record};
+use super::ship_place_resolve;
 use super::state::{STATE, bump_slot, count};
 use super::types::{AimCall, LockState, STEER_ASSIST, STEER_MANUAL, path};
 
@@ -99,7 +100,7 @@ pub fn aim(call: &AimCall) -> u8 {
         fold_note(slot, index, path::LOCK, u32::from(locked), out, 0.0);
         return turn(slot, call.controller, locked);
     }
-    let t = c_api::frame_of(ship, call.space);
+    let t = ship_place_resolve::frame(slot, ship, ship, call.space);
     let applied = c_api::apply(&t, &p);
     let q = [applied[0], applied[1], applied[2], 0.0f32];
     if !q[0].is_finite() || !q[1].is_finite() || !q[2].is_finite() {

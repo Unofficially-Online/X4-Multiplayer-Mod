@@ -51,6 +51,16 @@ pub fn level_recompute(component: Component) {
     STATE.counts.refreshing.drop_one();
 }
 
+/// The level `level_recompute` would give the component, which keeps the one it has.
+pub fn level_worked_out(component: Component) -> c_int {
+    STATE.counts.refreshing.bump();
+    let level = super::attention_compute::attention_hook(Some(component));
+    STATE.counts.refreshing.drop_one();
+    // X4 asks nothing more about this one, as it does behind a question of its own.
+    super::kept_end::question_start();
+    level
+}
+
 /// Recomputes the component and every ancestor that keeps its own level, bottom-up as X4 propagates (one without
 /// its own level is skipped: SetAttention would set it to 1).
 pub fn chain_refresh(component: Option<Component>) {

@@ -2,8 +2,8 @@
  * The tables are those every solver names, the same thirteen at the same 34 places in 162 solvers of a
  * played session. Every accepted build must know them both ways, else its players' solvers are refused.
  * The record holds 9.00 numbers, the joiner's block the places of the joiner's own program. A place one
- * of the two maps does not know: that solver is refused, nothing of it written. Included by
- * session/join/tests/test_join.h, behind tpcsv_ctl. */
+ * of the two maps does not know, or another table than the joiner's own block has there: that solver is
+ * refused, nothing of it written. Included by session/join/tests/test_join.h, behind tpcsv_ctl. */
 static const uint32_t two_maps_table[] = {0x2a23060u, 0x2a236a8u, 0x2a24338u, 0x2c1f0f8u, 0x2c1f180u,
                                           0x2c1fdb0u, 0x2c203c8u, 0x2c209e0u, 0x2c44cd0u, 0x2c44d40u,
                                           0x2c44dc8u, 0x2c45178u, 0x2c451e8u};
@@ -38,12 +38,21 @@ static void two_maps_send(join_tables *c, unsigned from) {
         assert(q == two_maps_table[i]);
     }
 }
+/* The joiner's block has its tables, as X4 makes a solver. */
+static void two_maps_own(void) {
+    unsigned char *b = two_maps_block(1);
+    *(uintptr_t *)tpcsv_ctl[1] = (uintptr_t)X4P(PSLOT_VTABLE);
+    *(uintptr_t *)(b + 0x48) = (uintptr_t)X4P(0x2c1f0f8);
+    for (unsigned i = 0; i < TWO_MAPS_TABLES; i++) {
+        *(uintptr_t *)(b + TWO_MAPS_AT + 8u * i) = (uintptr_t)X4P(two_maps_table[i]);
+    }
+}
 /* The record into the joiner's block, twice: written, then equal. */
 static void two_maps_take(join_tables *s, const join_tables *mine, unsigned to) {
     unsigned char *b = two_maps_block(1);
     x4_build = to;
-    *(uintptr_t *)tpcsv_ctl[1] = (uintptr_t)X4P(PSLOT_VTABLE);
-    memset(b + TWO_MAPS_AT, 0, 8u * TWO_MAPS_TABLES);
+    two_maps_own();
+    b[0x10] = (unsigned char)(s->pcsv[0].data[0x10] ^ 1u);
     join_admit_pcsv(s, mine);
     assert(join_pcsv_written == 1 && !join_pcsv_missing && !join_pcsv_shape);
     for (unsigned i = 0; i < TWO_MAPS_TABLES; i++) {
@@ -71,6 +80,40 @@ static void two_maps_hole(join_tables *s, const join_tables *mine, unsigned to) 
     assert(join_pcsv_shape == 1 && !join_pcsv_written && !join_pcsv_equal);
     assert(join_rx.solver_unknown == ++two_maps.unknown && b[0x10] == a[0x10]);
     assert(*(const uintptr_t *)(b + TWO_MAPS_AT) == (uintptr_t)X4P(two_maps_table[0]));
+}
+/* The number of another program's table lies in X4's code, which the joiner's map knows; or it names another
+ * thing's table, or the one of the next place: refused, too, nothing written. So is a record that names a place
+ * more or less than the joiner's block. Behind them the record as it was is taken. */
+static void two_maps_foreign(join_tables *s, const join_tables *mine, unsigned to) {
+    static const uint32_t foreign[] = {0x1000u, PSLOT_VTABLE, 0x2a236a8u};
+    unsigned char *b = two_maps_block(1);
+    x4_build = to;
+    two_maps_own();
+    for (unsigned i = 0; i < sizeof(foreign) / sizeof(*foreign); i++) {
+        const uint64_t q = foreign[i];
+        const unsigned char was = (unsigned char)(s->pcsv[0].data[0x10] ^ 1u);
+        assert(x4_rva900(x4_rva(foreign[i])) == foreign[i]); /* the map alone lets it pass */
+        b[0x10] = was;
+        memcpy(s->pcsv[0].data + TWO_MAPS_AT, &q, 8);
+        assert(join_solver_shape(s->pcsv, 1));
+        join_admit_pcsv(s, mine);
+        assert(join_pcsv_shape == 1 && !join_pcsv_written && !join_pcsv_equal);
+        assert(join_rx.solver_unknown == ++two_maps.unknown && b[0x10] == was);
+        assert(*(const uintptr_t *)(b + TWO_MAPS_AT) == (uintptr_t)X4P(two_maps_table[0]));
+    }
+    const uint64_t own = two_maps_table[0];
+    memcpy(s->pcsv[0].data + TWO_MAPS_AT, &own, 8);
+    for (unsigned more = 0; more < 2; more++) {
+        uintptr_t *const word = (uintptr_t *)(b + TWO_MAPS_AT + (more ? 8u * TWO_MAPS_TABLES : 0u));
+        const uintptr_t was = *word, other = more ? (uintptr_t)X4P(two_maps_table[0]) : 0;
+        *word = other;
+        join_admit_pcsv(s, mine);
+        assert(join_pcsv_shape == 1 && !join_pcsv_written && !join_pcsv_equal);
+        assert(join_rx.solver_unknown == ++two_maps.unknown && *word == other);
+        *word = was;
+    }
+    join_admit_pcsv(s, mine);
+    assert(join_pcsv_written == 1 && !join_pcsv_shape);
 }
 /* The sender's map (build `from`) does not know one place: flagged, no list, refused by every joiner. */
 static void two_maps_place(join_tables *s, const join_tables *mine, unsigned from) {
@@ -117,6 +160,7 @@ static void tpcsv_two_maps(join_tables *s, const join_tables *mine) {
             two_maps_send(&c, from);
             s->pcsv = c.pcsv;
             two_maps_take(s, mine, to);
+            two_maps_foreign(s, mine, to);
             two_maps_hole(s, mine, to);
             free(c.pcsv);
         }
