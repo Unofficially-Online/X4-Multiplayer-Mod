@@ -81,12 +81,14 @@ static ASKS: AtomicU64 = AtomicU64::new(0);
 static SUM: AtomicU64 = AtomicU64::new(0);
 /// Those that would have been answered otherwise here.
 static LEFT: AtomicU64 = AtomicU64::new(0);
-/// Ties that counted, for somebody was on the way to a ship's chair.
+/// Ties that counted, for somebody was on the way to a ship's chair,
 static COMING: AtomicU64 = AtomicU64::new(0);
+/// and of those, walkers whose speed mark was 0 and only `clips::has_way` kept the chair taken.
+static WAY: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&ASKS, &SUM, &LEFT, &COMING].iter().for_each(|own| own.store(0, Relaxed));
+    [&ASKS, &SUM, &LEFT, &COMING, &WAY].iter().for_each(|own| own.store(0, Relaxed));
 }
 
 /// Somebody who is tied to a place.
@@ -160,8 +162,9 @@ fn left_out(object: Address, place: Address) -> i32 {
     let is_chair = attention::chain(object).any(pilot::is_ship) && chair.is_some_and(has_chair);
     walkers
         .filter(|own| {
-            let is_coming = is_chair && persons::walks(own.who);
+            let (is_coming, by_way) = if is_chair { persons::walks(own.who) } else { (false, false) };
             COMING.fetch_add(is_coming.into(), Relaxed);
+            WAY.fetch_add(by_way.into(), Relaxed);
             !is_coming
         })
         .map(|own| own.takes)
@@ -202,4 +205,9 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.hex64("sown_vc_sum", SUM.load(Relaxed));
     row.u64("sown_vc_left", LEFT.load(Relaxed));
     row.u64("sown_vc_coming", COMING.load(Relaxed));
+}
+
+/// Its part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_vc_way", WAY.load(Relaxed));
 }

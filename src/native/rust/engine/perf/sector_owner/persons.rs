@@ -991,9 +991,18 @@ pub(super) extern "C" fn on_walk(
     near_row::put(Put::Walks, who, walk, |()| true);
 }
 
-/// The live `person` is on the way to somewhere on this PC.
-pub(super) fn walks(person: Address) -> bool {
-    is_person(person) && person.offset(WALKING).load_plain::<u8>() != 0
+/// Whether a live person is on a way: X4's speed mark (`WALKING`), or a pending walk (`clips::has_way`)
+/// when going slower than 0.2 m/s (start, turn, final bit before sitting). Second: by `has_way` alone.
+pub(super) const fn is_on_a_way(walking: bool, has_way: bool) -> (bool, bool) {
+    (walking || has_way, !walking && has_way)
+}
+
+/// The live `person` is on the way to somewhere on this PC: `(on_way, by_way_only)`.
+pub(super) fn walks(person: Address) -> (bool, bool) {
+    if !is_person(person) {
+        return (false, false);
+    }
+    is_on_a_way(person.offset(WALKING).load_plain::<u8>() != 0, clips::has_way(person))
 }
 
 /// X4 sends who stands in a transporter through it: the station, where it writes who goes, the room and the place in it from

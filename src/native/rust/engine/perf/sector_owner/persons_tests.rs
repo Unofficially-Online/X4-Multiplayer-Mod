@@ -3,7 +3,8 @@ extern crate std;
 
 use super::persons::{
     BODY, MOVES, Missed, Person, WALKS, WAY, begins, comes_near, covers, dice_kept, has, has_turned, is_left,
-    is_news, is_old, laid, leans, may_cover, near_by, show_missed, swept, turn_of, turned, while_begins,
+    is_news, is_old, is_on_a_way, laid, leans, may_cover, near_by, show_missed, swept, turn_of, turned,
+    while_begins,
 };
 
 /// Somebody stands in the thing 7.
@@ -122,6 +123,10 @@ fn a_way_counts_to_its_end() {
         assert_eq!(Person { state, ..STANDS }.walks(), is_on_a_way);
     }
     assert!(is_news(Some(Person { state: BODY | WAY, ..STANDS }), STANDS));
+    assert_eq!(is_on_a_way(false, false), (false, false));
+    assert_eq!(is_on_a_way(false, true), (true, true));
+    assert_eq!(is_on_a_way(true, false), (true, false));
+    assert_eq!(is_on_a_way(true, true), (true, false));
 }
 
 /// A small step aside of somebody who stands is told when it is looked for, and is none of the news of every step.
